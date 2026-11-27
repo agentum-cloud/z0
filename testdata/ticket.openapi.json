@@ -12,6 +12,7 @@
               "invalid_header",
               "unsupported_media",
               "body_too_large",
+              "not_acceptable",
               "invalid_body",
               "invalid_record",
               "invalid_batch",
@@ -49,6 +50,7 @@
                     "invalid_header",
                     "unsupported_media",
                     "body_too_large",
+                    "not_acceptable",
                     "invalid_body",
                     "invalid_record",
                     "invalid_batch",
@@ -269,6 +271,45 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/": {
+      "get": {
+        "description": "Answers only in application/vnd.z0+json; a client that knows this URL finds the rest from it (docs/hypermedia.md).",
+        "operationId": "entry",
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "the entry document"
+          },
+          "406": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Accept names nothing but other types"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "an error"
+          }
+        },
+        "summary": "the entry of the service: a link to every resource"
+      }
+    },
     "/tickets": {
       "get": {
         "operationId": "list_tickets",
@@ -417,6 +458,11 @@
                     "items"
                   ],
                   "type": "object"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
                 }
               }
             },

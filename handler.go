@@ -48,7 +48,7 @@ func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), params: map[string]param{}, sorts: map[string]sortKey{}}
+		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), searchDocs: searchDocs(r), params: map[string]param{}, sorts: map[string]sortKey{}}
 		for _, p := range filterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -77,6 +77,7 @@ func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 			}
 		}
 	}
+	mux.HandleFunc("GET /{$}", entry(rs, o.basePath))
 	return problemRouter(mux), nil
 }
 
@@ -128,13 +129,14 @@ func canonicalID(s string) string {
 }
 
 type resourceHandler struct {
-	fieldDocs []map[string]any // the _fields of the resource, made once
-	base      string           // the base path option: what the proxy in front removed
-	r         Resource
-	store     Store
-	params    map[string]param   // filter parameters by name
-	sorts     map[string]sortKey // sort keys by name
-	sortNames []string
+	fieldDocs  []map[string]any // the _fields of the resource, made once
+	searchDocs []map[string]any // the fields of its search control
+	base       string           // the base path option: what the proxy in front removed
+	r          Resource
+	store      Store
+	params     map[string]param   // filter parameters by name
+	sorts      map[string]sortKey // sort keys by name
+	sortNames  []string
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -158,10 +160,16 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 		recs = []Record{}
 	}
 	page := map[string]any{"items": recs}
+	next := ""
 	if len(recs) > limit {
 		recs = recs[:limit]
 		page["items"] = recs
-		page["next"] = encodeCursor(q.SortField, q.Desc, recs[limit-1])
+		next = encodeCursor(q.SortField, q.Desc, recs[limit-1])
+		page["next"] = next
+	}
+	if wantsHyper(req) {
+		replyDoc(w, http.StatusOK, h.collectionDoc(req, recs, next))
+		return
 	}
 	reply(w, http.StatusOK, page)
 }

@@ -46,3 +46,21 @@ func etagOf(version int64, hyper bool) string {
 	}
 	return fmt.Sprintf(`"%d"`, version)
 }
+
+// acceptsHyper says whether an address that answers only in z0 Hypermedia (the entry)
+// may answer: Accept is absent, or has a range that z0 Hypermedia fits with a weight above 0.
+func acceptsHyper(req *http.Request) bool {
+	if strings.TrimSpace(req.Header.Get("Accept")) == "" {
+		return true
+	}
+	for _, part := range strings.Split(req.Header.Get("Accept"), ",") {
+		mt, params, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err != nil || (mt != mediaHyper && mt != "application/*" && mt != "*/*") {
+			continue
+		}
+		if q, err := strconv.ParseFloat(params["q"], 64); params["q"] == "" || err != nil || q > 0 {
+			return true
+		}
+	}
+	return false
+}

@@ -115,7 +115,10 @@ func TestTheSpecIsTheTable(t *testing.T) {
 		}
 		unmarshal(t, raw, &spec)
 		inSpec := 0
-		for _, item := range spec.Paths {
+		for path, item := range spec.Paths {
+			if path == "/" { // the entry of the service, not an operation of a resource
+				continue
+			}
 			for method := range item {
 				if method != "parameters" {
 					inSpec++

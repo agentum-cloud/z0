@@ -328,8 +328,8 @@ func TestHandlerMatchesSpec(t *testing.T) {
 			}
 		}
 	}
-	if ops != 8 {
-		t.Errorf("spec has %d operations, want 8", ops)
+	if ops != 9 { // the 8 of the table and the entry of the service
+		t.Errorf("spec has %d operations, want 9", ops)
 	}
 }
 

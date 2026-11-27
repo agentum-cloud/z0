@@ -38,6 +38,13 @@ func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
 			item[strings.ToLower(op.Method)] = specOperation(r, op)
 		}
 	}
+	paths["/"] = obj{"get": obj{"operationId": "entry", "summary": "the entry of the service: a link to every resource",
+		"description": "Answers only in " + mediaHyper + "; a client that knows this URL finds the rest from it (docs/hypermedia.md).",
+		"responses": obj{
+			"200":     obj{"description": "the entry document", "content": obj{mediaHyper: hyperContent}},
+			"406":     problemResp("the Accept names nothing but other types"),
+			"default": problemResp("an error"),
+		}}}
 	schemas["problem"] = obj{ // RFC 9457 problem details
 		"type": "object",
 		"properties": obj{
@@ -151,7 +158,7 @@ func specSuccess(r Resource, op Operation, ref obj) obj {
 		resp["headers"] = headers
 		resp["content"] = obj{"application/json": obj{"schema": ref}, mediaHyper: hyperContent}
 	case ResultPage:
-		resp["content"] = obj{"application/json": obj{"schema": obj{
+		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
 			"type": "object",
 			"properties": obj{
 				"items": obj{"type": "array", "items": ref},

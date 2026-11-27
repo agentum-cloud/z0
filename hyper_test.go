@@ -1,6 +1,7 @@
 package z0
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -186,7 +187,11 @@ func TestIfMatchTakesEitherTag(t *testing.T) {
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	body := `{"title":"abcd"}`
-	for tag, want := range map[string]int{`"1.z0"`: 200, `"2"`: 200, `"2.z0"`: 412, `"1"`: 412, `"1.zz"`: 412, `"x.z0"`: 412} {
+	for _, c := range []struct {
+		tag  string
+		want int
+	}{{`"1.z0"`, 200}, {`"2"`, 200}, {`"2.z0"`, 412}, {`"1"`, 412}, {`"1.zz"`, 412}, {`"x.z0"`, 412}} { // in this order: each 200 makes a version
+		tag, want := c.tag, c.want
 		if w := call(h, "PUT", "/tickets/"+id, body, map[string]string{"If-Match": tag}); w.Code != want {
 			t.Errorf("If-Match %s: %d, want %d: %s", tag, w.Code, want, w.Body)
 		}
@@ -301,5 +306,158 @@ func TestABatchStaysPlain(t *testing.T) {
 	w := call(h, "POST", "/tickets/batch", `{"operations":[{"op":"create","body":{"title":"abc"}}]}`, asHyper)
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || len(w.Header().Values("ETag")) != 0 || !strings.Contains(w.Body.String(), `"results"`) {
 		t.Errorf("%d %q %s", w.Code, w.Header().Get("Content-Type"), w.Body)
+	}
+}
+
+func twoResources(t *testing.T, opts ...Option) http.Handler {
+	t.Helper()
+	h, err := Handler([]Resource{ticket, order}, NewMemoryStore(ticket, order), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestTheEntry(t *testing.T) {
+	h := twoResources(t)
+	for _, accept := range []string{"", "*/*", mediaHyper, "application/*", "application/json, " + mediaHyper + ";q=0.1"} {
+		hdr := map[string]string{}
+		if accept != "" {
+			hdr["Accept"] = accept
+		}
+		w := call(h, "GET", "/", "", hdr)
+		d := doc(t, w)
+		want := map[string]any{"self": map[string]any{"href": "/"}, "item": []any{
+			map[string]any{"name": "ticket", "href": "/tickets"}, map[string]any{"name": "order", "href": "/orders"}}}
+		if w.Code != 200 || !reflect.DeepEqual(d["_links"], want) || len(d) != 1 || !slices.Contains(w.Header().Values("Vary"), "Accept") {
+			t.Errorf("Accept %q: %d %s", accept, w.Code, w.Body)
+		}
+	}
+	for _, accept := range []string{"application/json", "text/html", mediaHyper + ";q=0", "application/json, text/plain"} {
+		if w := call(h, "GET", "/", "", map[string]string{"Accept": accept}); w.Code != 406 || codeOf(t, w) != codeNotAcceptable {
+			t.Errorf("Accept %q: %d %s", accept, w.Code, w.Body)
+		}
+	}
+	// under a prefix the entry says so, and what it links to answers
+	p := http.StripPrefix("/api", twoResources(t, WithBasePath("/shop")))
+	d := doc(t, call(p, "GET", "/api/", "", asHyper))
+	items := d["_links"].(map[string]any)["item"].([]any)
+	if d["_links"].(map[string]any)["self"].(map[string]any)["href"] != "/shop/api/" || items[0].(map[string]any)["href"] != "/shop/api/tickets" {
+		t.Errorf("%v", d["_links"])
+	}
+	if w := call(h, "GET", items[1].(map[string]any)["href"].(string)[len("/shop/api"):], "", asHyper); w.Code != 200 {
+		t.Errorf("an item of the entry: %d", w.Code)
+	}
+}
+
+func TestACollectionInHypermedia(t *testing.T) {
+	h := ticketServer(t)
+	var ids []string
+	for _, title := range []string{"one", "two", "three"} {
+		ids = append(ids, createTicket(t, h, `{"title":"`+title+`"}`))
+	}
+	w := call(h, "GET", "/tickets?limit=2&status=open", "", asHyper)
+	d := doc(t, w)
+	links := d["_links"].(map[string]any)
+	href := func(rel string, m map[string]any) string {
+		l, _ := m[rel].(map[string]any)
+		s, _ := l["href"].(string)
+		return s
+	}
+	if w.Code != 200 || href("self", links) != "/tickets?limit=2&status=open" || href("first", links) != "/tickets?limit=2&status=open" ||
+		!strings.HasPrefix(href("next", links), "/tickets?cursor=") || !strings.HasSuffix(href("next", links), "&limit=2&status=open") {
+		t.Fatalf("%d %v", w.Code, links)
+	}
+	items := d["_items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("%d items", len(items))
+	}
+	for i, it := range items {
+		m := it.(map[string]any)
+		if m["id"] != ids[i] || m["_fields"] != nil || href("self", m["_links"].(map[string]any)) != "/tickets/"+ids[i] || len(m["_controls"].(map[string]any)) != 3 {
+			t.Errorf("item %d: %v", i, m)
+		}
+	}
+	if !reflect.DeepEqual(d["_fields"], doc(t, call(h, "GET", "/tickets/"+ids[0], "", asHyper))["_fields"]) {
+		t.Error("_fields of a collection and of a record differ")
+	}
+	// the next page: its self has the cursor, and it is the last
+	d2 := doc(t, call(h, "GET", href("next", links), "", asHyper))
+	l2 := d2["_links"].(map[string]any)
+	if href("self", l2) != href("next", links) || href("first", l2) != "/tickets?limit=2&status=open" || l2["next"] != nil || len(d2["_items"].([]any)) != 1 {
+		t.Errorf("page 2: %v", d2)
+	}
+	// no query at all
+	if l := doc(t, call(h, "GET", "/tickets", "", asHyper))["_links"].(map[string]any); href("self", l) != "/tickets" || href("first", l) != "/tickets" {
+		t.Errorf("no query: %v", l)
+	}
+	// the plain list is what it was
+	var plain map[string]any
+	unmarshal(t, call(h, "GET", "/tickets?limit=2", "", nil).Body.Bytes(), &plain)
+	if plain["items"] == nil || plain["_items"] != nil {
+		t.Errorf("plain: %v", plain)
+	}
+	// the deleted ones show with restore only
+	call(h, "DELETE", "/tickets/"+ids[1], "", nil)
+	var gone map[string]any
+	for _, it := range doc(t, call(h, "GET", "/tickets?include_deleted=true", "", asHyper))["_items"].([]any) {
+		if it.(map[string]any)["id"] == ids[1] {
+			gone = it.(map[string]any)
+		}
+	}
+	if gone == nil || gone["_links"].(map[string]any)["self"] != nil || !reflect.DeepEqual(controlNames(controlsOf(gone)), []string{"restore"}) {
+		t.Errorf("a deleted record in a list: %v", gone)
+	}
+}
+
+func TestTheControlsOfACollection(t *testing.T) {
+	h := ticketServer(t)
+	d := doc(t, call(h, "GET", "/tickets", "", asHyper))
+	c := controlsOf(d)
+	if !reflect.DeepEqual(controlNames(c), []string{"create", "search"}) {
+		t.Fatalf("%v", c)
+	}
+	if !reflect.DeepEqual(c["create"], map[string]any{"method": "POST", "href": "/tickets", "type": "application/json"}) ||
+		c["search"]["method"] != "GET" || c["search"]["href"] != "/tickets" || c["search"]["type"] != nil {
+		t.Errorf("%v", c)
+	}
+	// each field of search is a parameter of the list in OpenAPI, and each parameter but cursor is a field
+	raw, err := OpenAPI([]Resource{ticket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage
+	}
+	unmarshal(t, raw, &spec)
+	var list struct{ Parameters []struct{ Name string } }
+	unmarshal(t, spec.Paths["/tickets"]["get"], &list)
+	var inSpec, inDoc []string
+	for _, p := range list.Parameters {
+		if p.Name != "cursor" {
+			inSpec = append(inSpec, p.Name)
+		}
+	}
+	for _, f := range c["search"]["fields"].([]any) {
+		inDoc = append(inDoc, f.(map[string]any)["name"].(string))
+	}
+	slices.Sort(inSpec)
+	slices.Sort(inDoc)
+	if !reflect.DeepEqual(inSpec, inDoc) {
+		t.Errorf("search fields %v, the list parameters %v", inDoc, inSpec)
+	}
+	byName := map[string]map[string]any{}
+	for _, f := range c["search"]["fields"].([]any) {
+		byName[f.(map[string]any)["name"].(string)] = f.(map[string]any)
+	}
+	if !reflect.DeepEqual(byName["status"]["options"], []any{"open", "closed"}) || byName["created_at_gte"]["type"] != "time" ||
+		byName["limit"]["maximum"] != 200.0 || byName["limit"]["default"] != 50.0 || byName["include_deleted"]["default"] != false ||
+		!slices.Contains(byName["sort"]["options"].([]any), any("-updated_at")) || byName["sort"]["default"] != "created_at" {
+		t.Errorf("%v", byName)
+	}
+	// run it as the spec says: a value for some fields, the others left out
+	d = doc(t, call(h, "GET", "/tickets?status=open&limit=1", "", asHyper))
+	if len(d["_items"].([]any)) > 1 {
+		t.Errorf("limit: %v", d["_items"])
 	}
 }

@@ -1,20 +1,24 @@
 package z0
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
 // root is where the service is, for the hrefs of a document: the path that
 // http.StripPrefix took off (the request as sent has it) and the one a proxy took
 // off (WithBasePath says it). It is a path, never a host.
-func (h resourceHandler) root(req *http.Request) string {
+func (h resourceHandler) root(req *http.Request) string { return rootOf(h.base, req) }
+
+func rootOf(base string, req *http.Request) string {
 	uri, _, _ := strings.Cut(req.RequestURI, "?")
 	prefix := ""
 	if p := req.URL.EscapedPath(); strings.HasPrefix(uri, "/") && strings.HasSuffix(uri, p) {
 		prefix = strings.TrimSuffix(uri, p)
 	}
-	return h.base + prefix
+	return base + prefix
 }
 
 func link(href string) map[string]any { return map[string]any{"href": href} }
@@ -54,7 +58,7 @@ func fieldDocs(r Resource) []map[string]any {
 // recordDoc is the document of a record: its members, its links, its fields and the
 // controls its state offers. A deleted record has no self, since its address
 // answers 404, and only the controls that need a deleted record.
-func (h resourceHandler) recordDoc(req *http.Request, rec Record) map[string]any {
+func (h resourceHandler) recordDoc(req *http.Request, rec Record, withFields bool) map[string]any {
 	doc := make(map[string]any, len(rec)+3)
 	for k, v := range rec {
 		doc[k] = v
@@ -80,6 +84,109 @@ func (h resourceHandler) recordDoc(req *http.Request, rec Record) map[string]any
 		}
 		controls[op.Name] = c
 	}
-	doc["_links"], doc["_fields"], doc["_controls"] = links, h.fieldDocs, controls
+	doc["_links"], doc["_controls"] = links, controls
+	if withFields {
+		doc["_fields"] = h.fieldDocs
+	}
 	return doc
+}
+
+// controlName is the name of an operation's control: the row's own, but the list is a search.
+func controlName(op Operation) string {
+	if op.Name == "list" {
+		return "search"
+	}
+	return op.Name
+}
+
+// searchDocs is the fields of the search control of r: one for each query parameter of
+// the list, read from the same lists the handler and OpenAPI read.
+func searchDocs(r Resource) []map[string]any {
+	var out []map[string]any
+	for _, p := range filterParams(r) {
+		d := map[string]any{"name": p.Name, "type": p.Type.String()}
+		for _, f := range r.Fields {
+			if f.Name == p.Field && p.Op == "eq" && f.Enum != nil {
+				d["options"] = f.Enum
+			}
+		}
+		out = append(out, d)
+	}
+	var sorts []string
+	for _, k := range sortKeys(r) {
+		sorts = append(sorts, k.Name, "-"+k.Name)
+	}
+	return append(out,
+		map[string]any{"name": "sort", "type": "string", "options": sorts, "default": "created_at"},
+		map[string]any{"name": "limit", "type": "int", "minimum": 1, "maximum": maxLimit, "default": defaultLimit},
+		map[string]any{"name": "include_deleted", "type": "bool", "default": false})
+}
+
+// collectionDoc is the document of a page of records: the links of the page, the fields
+// once, each record as a document without them, and the controls of the collection.
+// next is the cursor of the next page, "" on the last.
+func (h resourceHandler) collectionDoc(req *http.Request, recs []Record, next string) map[string]any {
+	collection := h.root(req) + "/" + h.r.Plural
+	vals, _ := url.ParseQuery(req.URL.RawQuery) // it parsed, or the list would have refused it
+	href := func(cursor string) string {
+		v := url.Values{}
+		for k, vs := range vals {
+			v[k] = vs
+		}
+		v.Del("cursor")
+		if cursor != "" {
+			v.Set("cursor", cursor)
+		}
+		if len(v) == 0 {
+			return collection
+		}
+		return collection + "?" + v.Encode()
+	}
+	links := map[string]any{"self": link(href(vals.Get("cursor"))), "first": link(href(""))}
+	if next != "" {
+		links["next"] = link(href(next))
+	}
+	items := make([]any, len(recs))
+	for i, rec := range recs {
+		items[i] = h.recordDoc(req, rec, false)
+	}
+	controls := map[string]any{}
+	for _, op := range operations(h.r) {
+		if op.On != OnCollection || op.Body == BodyBatch { // the batch is plain JSON only
+			continue
+		}
+		c := map[string]any{"method": op.Method, "href": collection + op.Path}
+		if t := bodyType(op.Body); t != "" {
+			c["type"] = t
+		}
+		if op.Name == "list" {
+			c["fields"] = h.searchDocs
+		}
+		controls[controlName(op)] = c
+	}
+	return map[string]any{"_links": links, "_fields": h.fieldDocs, "_items": items, "_controls": controls}
+}
+
+// entry answers the root of the service: a link to every resource, and nothing else.
+func entry(rs []Resource, base string) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if !acceptsHyper(req) {
+			problem(w, http.StatusNotAcceptable, codeNotAcceptable, "the entry of the service is only in "+mediaHyper)
+			return
+		}
+		root := rootOf(base, req)
+		items := make([]any, len(rs))
+		for i, r := range rs {
+			items[i] = map[string]any{"name": r.Name, "href": root + "/" + r.Plural}
+		}
+		replyDoc(w, http.StatusOK, map[string]any{"_links": map[string]any{"self": link(root + "/"), "item": items}})
+	}
+}
+
+// replyDoc answers with a z0 Hypermedia document.
+func replyDoc(w http.ResponseWriter, code int, d map[string]any) {
+	w.Header().Set("Content-Type", mediaHyper)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(d)
 }

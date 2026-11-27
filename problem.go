@@ -17,6 +17,7 @@ const (
 	codeInvalidHeader      = "invalid_header"      // an If-Match or an Idempotency-Key that cannot be used
 	codeUnsupportedMedia   = "unsupported_media"   // a body that is not JSON
 	codeBodyTooLarge       = "body_too_large"      // a body over the limit
+	codeNotAcceptable      = "not_acceptable"      // an Accept that names nothing the address can answer
 	codeInvalidBody        = "invalid_body"        // a body that is not one JSON object
 	codeInvalidRecord      = "invalid_record"      // a record whose fields do not pass their checks
 	codeInvalidBatch       = "invalid_batch"       // a batch that is not made as a batch is
@@ -30,7 +31,7 @@ const (
 )
 
 // problemCodes lists the codes, for the OpenAPI document.
-var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge,
+var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed,
 	codeUniqueConflict, codeContention, codeKeyReused, codeInternal}
 
