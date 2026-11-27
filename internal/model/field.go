@@ -65,7 +65,7 @@ func textLimit(f Field) int {
 // indexedLong says the field is a String that an index holds (Filter, Sort or Unique) and may be longer than MaxIndexed
 // characters; an Enum is as long as its longest value.
 func (f Field) indexedLong() bool {
-	if f.Type != String || !(f.Filter || f.Sort || f.Unique) {
+	if f.Type != String || (!f.Filter && !f.Sort && !f.Unique) {
 		return false
 	}
 	n := textLimit(f)
