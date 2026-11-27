@@ -26,15 +26,6 @@ var systemFields = []struct {
 	{"deleted_by", map[string]any{"type": "string"}, "text", plain},
 }
 
-func isSystem(name string) bool {
-	for _, f := range systemFields {
-		if f.name == name {
-			return true
-		}
-	}
-	return false
-}
-
 // stripSystem removes the system fields a client sent; they are read-only.
 func stripSystem(rec Record) {
 	for _, f := range systemFields {
@@ -63,7 +54,7 @@ func stampOf(req *http.Request) Stamp {
 
 // set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.
 func (s Stamp) set(rec Record, prefix string) {
-	rec[prefix+"_at"] = s.At.UTC().Format(time.RFC3339Nano)
+	rec[prefix+"_at"] = s.At.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano) // what timestamptz keeps
 	if s.By != "" {
 		rec[prefix+"_by"] = s.By
 	} else {

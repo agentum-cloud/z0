@@ -1,6 +1,9 @@
 package z0
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 type obj = map[string]any
 
@@ -102,6 +105,31 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			op["responses"].(obj)["409"] = problemResp("a Unique field already has this value")
 		}
 	}
+	for _, r := range rs { // answers every operation can give, and the Location of a created record
+		item := paths["/"+r.Plural+"/{id}"].(obj)
+		post := paths["/"+r.Plural].(obj)["post"].(obj)
+		post["responses"].(obj)["201"].(obj)["headers"].(obj)["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
+		patch := item["patch"].(obj)["responses"].(obj)
+		if patch["409"] == nil {
+			patch["409"] = problemResp("the record kept changing; try again")
+		}
+		item["delete"].(obj)["responses"].(obj)["400"] = problemResp("the If-Match header cannot be used")
+		for method, op := range item {
+			if method != "parameters" {
+				op.(obj)["responses"].(obj)["default"] = problemResp("any other error")
+			}
+		}
+		for _, op := range []obj{paths["/"+r.Plural].(obj)["get"].(obj), post, item["get"].(obj), item["put"].(obj), item["patch"].(obj),
+			item["delete"].(obj), paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)} {
+			if op["summary"] == nil { // "list_orders" reads "List orders"
+				words := strings.ReplaceAll(op["operationId"].(string), "_", " ")
+				op["summary"] = strings.ToUpper(words[:1]) + words[1:]
+			}
+		}
+		paths["/"+r.Plural].(obj)["get"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
+		post["responses"].(obj)["default"] = problemResp("any other error")
+		paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
+	}
 	schemas["problem"] = obj{ // RFC 9457 problem details
 		"type": "object",
 		"properties": obj{
@@ -113,6 +141,7 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 	}
 	doc := obj{
 		"openapi":    "3.1.0",
+		"servers":    []obj{{"url": "/"}},                        // ponytail: the paths are relative to where the handler is mounted; take the prefix as a parameter when one is used
 		"info":       obj{"title": "z0 API", "version": "0.0.0"}, // ponytail: fixed info, take it as a parameter when a caller needs another
 		"paths":      paths,
 		"components": obj{"schemas": schemas},
@@ -167,6 +196,7 @@ func patchSchema(r Resource) obj {
 			c[k] = v
 		}
 		c["type"] = []string{types[f.Type].schema["type"].(string), "null"}
+		delete(c, "required") // a patch may name part of an object
 		props[f.Name] = c
 	}
 	return obj{"type": "object", "properties": props, "additionalProperties": false}

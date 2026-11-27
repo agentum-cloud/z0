@@ -332,8 +332,8 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 			t.Errorf("%s should not document 409", op)
 		}
 	}
-	for op, got := range has409(order) {
-		if got {
+	for op, got := range has409(order) { // PATCH can still give up after repeated clashes
+		if got && op != "patch /orders/{id}" {
 			t.Errorf("order has no Unique field, yet %s documents 409", op)
 		}
 	}
@@ -351,7 +351,7 @@ func TestUniqueRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `CREATE UNIQUE INDEX "products_u6" ON "products" ("sku") WHERE "deleted_at" IS NULL;`
+	want := `CREATE UNIQUE INDEX "products_sku_key" ON "products" ("sku") WHERE "deleted_at" IS NULL;`
 	if !strings.Contains(ddl, want) {
 		t.Errorf("missing %s in:\n%s", want, ddl)
 	}
@@ -391,6 +391,200 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 	for _, q := range []string{"contact=NEW%40Example.COM", "contact=new%40example.com"} {
 		if got := names(get(t, h, q)); got != "x" {
 			t.Errorf("?%s found %q, want the one record", q, got)
+		}
+	}
+}
+
+func TestQueryStringIsNeverHalfRead(t *testing.T) {
+	h := productServer(t)
+	for _, query := range []string{"name=a%zz", "name=a;b", "price=%", "name=%0"} {
+		if w := do(h, "GET", "/products?"+query, ""); w.Code != 400 {
+			t.Errorf("?%s: want 400, got %d, %d items", query, w.Code, strings.Count(w.Body.String(), `"id"`))
+		}
+	}
+}
+
+func TestStringsPostgreSQLCannotHoldAreRefused(t *testing.T) {
+	h := productServer(t)
+	for name, body := range map[string]string{
+		"NUL": `{"name":"a\u0000b","price":1,"listed_at":"2026-11-01T08:00:00Z"}`,
+	} {
+		if w := do(h, "POST", "/products", body); w.Code != 400 {
+			t.Errorf("%s in a body: want 400, got %d %s", name, w.Code, w.Body)
+		}
+	}
+	for _, query := range []string{"name=%00", "name=%ff", "contact=a%00%40example.com"} {
+		if w := do(h, "GET", "/products?"+query, ""); w.Code != 400 {
+			t.Errorf("?%s: want 400, got %d", query, w.Code)
+		}
+	}
+}
+
+func TestTimeIsCanonicalAndInRange(t *testing.T) {
+	h := productServer(t)
+	post := func(listed string) *httptest.ResponseRecorder {
+		return do(h, "POST", "/products", `{"name":"t","price":1,"listed_at":"`+listed+`"}`)
+	}
+	// an offset and nanoseconds come back as UTC microseconds, and the filter reads them the same way
+	w := post("2026-11-27T15:04:05.123456789+07:00")
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"listed_at":"2026-11-27T08:04:05.123456Z"`) {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if got := names(get(t, h, "listed_at=2026-11-27T15:04:05.123456%2B07:00")); got != "t" {
+		t.Errorf("filter by the same time in another zone found %q", got)
+	}
+	// years PostgreSQL cannot hand back as RFC 3339 are refused
+	for _, bad := range []string{"9999-12-31T23:00:00-05:00", "0000-01-01T00:00:00+01:00", "10000-01-01T00:00:00Z"} {
+		if w := post(bad); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d %s", bad, w.Code, w.Body)
+		}
+	}
+	if w := post("9999-12-31T23:59:59Z"); w.Code != 201 {
+		t.Errorf("the last second of 9999: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/products?listed_at_gte=2026-11-27T15:04:05+07:00", ""); w.Code != 400 || !strings.Contains(w.Body.String(), "%2B") {
+		t.Errorf("a raw + should say to write %%2B: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestMergePatchMergesObjects(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"A","price":{"amount":1050,"currency":"USD"}}`)
+	path := "/orders/" + id
+	if w := do(h, "PATCH", path, `{"price":{"currency":"EUR"}}`); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"amount":1050`) || !strings.Contains(w.Body.String(), `"currency":"EUR"`) {
+		t.Fatalf("patching one member of Money: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"price":{"amount":7}}`); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"amount":7`) || !strings.Contains(w.Body.String(), `"currency":"EUR"`) {
+		t.Fatalf("patching the other member: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"price":{"currency":null}}`); w.Code != 400 { // a Money without a currency is not a Money
+		t.Errorf("removing a member the type needs: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"price":null}`); w.Code != 200 || strings.Contains(w.Body.String(), `"price"`) {
+		t.Errorf("removing the whole value: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"price":{"amount":1,"currency":"USD"}}`); w.Code != 200 { // a whole value where there was none
+		t.Errorf("setting it again: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestRouterErrorsAreProblems(t *testing.T) {
+	h := newServer(t)
+	for name, c := range map[string]struct {
+		method, path string
+		want         int
+	}{
+		"unknown path":       {"GET", "/nope", 404},
+		"unknown subpath":    {"GET", "/orders/1/2/3", 404},
+		"method not allowed": {"PUT", "/orders", 405},
+		"options":            {"OPTIONS", "/orders", 405},
+		"head on restore":    {"GET", "/orders/00000000-0000-4000-8000-000000000000/restore", 405},
+	} {
+		w := do(h, c.method, c.path, "")
+		if w.Code != c.want || w.Header().Get("Content-Type") != "application/problem+json" {
+			t.Errorf("%s: %d %q %s", name, w.Code, w.Header().Get("Content-Type"), w.Body)
+		}
+		if c.want == 405 && w.Header().Get("Allow") == "" {
+			t.Errorf("%s: no Allow header", name)
+		}
+	}
+}
+
+func TestIdsAreCanonical(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"A"}`)
+	if w := do(h, "GET", "/orders/"+strings.ToUpper(id), ""); w.Code != 200 {
+		t.Errorf("an upper-case id: %d", w.Code)
+	}
+	for _, bad := range []string{strings.ReplaceAll(id, "-", ""), id + "0", "1", "%20" + id} {
+		if w := do(h, "GET", "/orders/"+bad, ""); w.Code != 404 {
+			t.Errorf("id %q: want 404, got %d", bad, w.Code)
+		}
+	}
+}
+
+func TestLocationAndCacheControl(t *testing.T) {
+	h := newServer(t)
+	w := do(h, "POST", "/orders", `{"number":"A"}`)
+	var rec Record
+	json.Unmarshal(w.Body.Bytes(), &rec)
+	if w.Header().Get("Location") != "/orders/"+rec["id"].(string) || w.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Errorf("Location %q, Cache-Control %q", w.Header().Get("Location"), w.Header().Get("Cache-Control"))
+	}
+	// mounted under a prefix, the Location keeps the prefix the client used
+	api := http.StripPrefix("/api", h)
+	w = do(api, "POST", "/api/orders", `{"number":"B"}`)
+	json.Unmarshal(w.Body.Bytes(), &rec)
+	if w.Header().Get("Location") != "/api/orders/"+rec["id"].(string) {
+		t.Errorf("Location under a prefix: %q", w.Header().Get("Location"))
+	}
+	if w := do(h, "GET", "/orders", ""); w.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Errorf("list Cache-Control %q", w.Header().Get("Cache-Control"))
+	}
+}
+
+func TestSpecDocumentsEveryAnswer(t *testing.T) {
+	raw, _ := OpenAPI([]Resource{order})
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage
+	}
+	json.Unmarshal(raw, &spec)
+	for path, item := range spec.Paths {
+		for method, op := range item {
+			if method == "parameters" {
+				continue
+			}
+			var o struct{ Responses map[string]json.RawMessage }
+			json.Unmarshal(op, &o)
+			if o.Responses["default"] == nil {
+				t.Errorf("%s %s has no default response", method, path)
+			}
+		}
+	}
+	for _, want := range []string{"patch /orders/{id}:409", "delete /orders/{id}:400", "post /orders:201"} {
+		method, rest, _ := strings.Cut(want, " ")
+		path, code, _ := strings.Cut(rest, ":")
+		var o struct{ Responses map[string]json.RawMessage }
+		json.Unmarshal(spec.Paths[path][method], &o)
+		if o.Responses[code] == nil {
+			t.Errorf("%s %s should document %s", method, path, code)
+		}
+	}
+	if !strings.Contains(string(spec.Paths["/orders"]["post"]), `"Location"`) {
+		t.Error("the 201 should document its Location header")
+	}
+}
+
+func TestIndexNamesAndClashes(t *testing.T) {
+	long := strings.Repeat("a", 40)
+	r := Resource{Name: "x", Plural: long, Fields: []Field{{Name: long, Type: String, Unique: true}, {Name: long[:39] + "b", Type: String, Unique: true}}}
+	idx := r.UniqueIndexes()
+	if len(idx) != 2 || len(idx[0].Name) > 63 || len(idx[1].Name) > 63 || idx[0].Name == idx[1].Name {
+		t.Errorf("long names: %+v", idx)
+	}
+	// a name does not depend on where the field sits
+	a := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: "a", Type: String, Unique: true}, {Name: "b", Type: String}}}
+	b := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: "b", Type: String}, {Name: "a", Type: String, Unique: true}}}
+	if a.UniqueIndexes()[0].Name != b.UniqueIndexes()[0].Name {
+		t.Error("the index name moved with the field")
+	}
+	// a table may not take the name of another resource's index
+	one := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: "a", Type: String, Unique: true}}}
+	two := Resource{Name: "u", Plural: "ts_a_key"}
+	if _, err := SQL([]Resource{one, two}); err == nil {
+		t.Error("a plural equal to an index name should be refused")
+	}
+	// names ending like a filter operator we may add are kept free
+	for _, name := range []string{"opt_in", "x_ne", "is_null", "x_prefix", "x_contains"} {
+		bad := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: name, Type: String, Filter: true}}}
+		if bad.Validate() == nil {
+			t.Errorf("a filtered field called %s should be refused", name)
+		}
+		fine := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: name, Type: String}}}
+		if err := fine.Validate(); err != nil {
+			t.Errorf("%s without Filter: %v", name, err)
 		}
 	}
 }

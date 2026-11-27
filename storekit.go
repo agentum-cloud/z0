@@ -1,6 +1,9 @@
 package z0
 
-import "fmt"
+import (
+	"fmt"
+	"hash/fnv"
+)
 
 // Column is one PostgreSQL column of a resource's table; Def is what follows
 // the name in CREATE TABLE.
@@ -88,17 +91,29 @@ func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
 	return t.codec.enc(v)[0], true
 }
 
-// UniqueIndex is the partial unique index of a field with Unique. The name is the
-// plural and the position of the field, so it fits PostgreSQL's 63 bytes, and a
-// Store finds the field of a violated index by it.
+// UniqueIndex is the partial unique index of a field with Unique. The name is
+// the plural and the field, cut and hashed to fit PostgreSQL's 63 bytes, so it
+// does not change when fields are added or moved, and a Store finds the field of
+// a violated index by it.
 type UniqueIndex struct{ Name, Field string }
 
 func (r Resource) UniqueIndexes() []UniqueIndex {
 	var out []UniqueIndex
-	for i, f := range r.Fields {
+	for _, f := range r.Fields {
 		if f.Unique {
-			out = append(out, UniqueIndex{fmt.Sprintf("%s_u%d", r.Plural, i+1), f.Name})
+			out = append(out, UniqueIndex{indexName(r.Plural + "_" + f.Name + "_key"), f.Name})
 		}
 	}
 	return out
+}
+
+// indexName keeps a name within 63 bytes; a longer one keeps its start and ends
+// in a hash of the whole, so two long names stay different.
+func indexName(name string) string {
+	if len(name) <= 63 {
+		return name
+	}
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	return fmt.Sprintf("%s_%08x", name[:54], h.Sum32())
 }

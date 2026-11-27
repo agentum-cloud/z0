@@ -21,16 +21,19 @@ const (
 )
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
+//
 // Every record answer carries ETag, the record's version; PUT, PATCH and DELETE
 // honour If-Match (RFC 9110) and answer 412 when the version is not current.
-// DELETE hides a record and POST .../restore brings it back.
-// A list takes filters, a sort and a cursor (see Query); include_deleted shows
-// deleted records too.
-// ponytail: include_deleted is open to every caller until there is authorization;
-// text and Money fields cannot be sorted, Money cannot be filtered, and there is
-// no in, contains or null filter; no auth, no If-None-Match (304), no way to require If-Match (428), no filter or sort on list, and no way
-// to erase a record for good (personal-data erasure needs one); each is added
-// when a module needs it.
+// DELETE hides a record and POST .../restore brings it back. A list takes
+// filters, a sort and a cursor (see Query); include_deleted shows deleted
+// records too. Every error is an RFC 9457 problem, the router's own included.
+//
+// ponytail: include_deleted is open to every caller until there is
+// authorization; text and Money fields cannot be sorted, Money cannot be
+// filtered, and there is no in, contains or null filter; no auth, no
+// If-None-Match (304), no way to require If-Match (428), and no way to erase a
+// record for good (personal-data erasure needs one); each is added when a
+// module needs it.
 func Handler(rs []Resource, store Store) (http.Handler, error) {
 	if err := validateAll(rs); err != nil {
 		return nil, err
@@ -54,7 +57,50 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 		mux.HandleFunc("POST "+base+"/{id}/restore", h.restore)
 		mux.HandleFunc("DELETE "+base+"/{id}", h.delete)
 	}
-	return mux, nil
+	return problemRouter(mux), nil
+}
+
+// problemRouter makes the answers the router gives on its own (404 for a path
+// no resource has, 405 for a method it does not take) RFC 9457 problems too.
+func problemRouter(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		h, pattern := mux.Handler(req)
+		if pattern != "" {
+			mux.ServeHTTP(w, req) // not h: only the mux sets the path values ({id})
+			return
+		}
+		p := &statusProbe{header: w.Header()} // the router's own text answer is read for its status and Allow header, then dropped
+		h.ServeHTTP(p, req)
+		switch p.code {
+		case http.StatusNotFound:
+			w.Header().Del("X-Content-Type-Options")
+			problem(w, p.code, "no such path")
+		case http.StatusMethodNotAllowed:
+			w.Header().Del("X-Content-Type-Options")
+			problem(w, p.code, "this path does not take "+req.Method)
+		default: // a redirect to the clean path
+			w.WriteHeader(p.code)
+		}
+	})
+}
+
+type statusProbe struct {
+	header http.Header
+	code   int
+}
+
+func (p *statusProbe) Header() http.Header         { return p.header }
+func (p *statusProbe) Write(b []byte) (int, error) { return len(b), nil }
+func (p *statusProbe) WriteHeader(code int)        { p.code = code }
+
+// id is the id of the request path in its canonical form, or "" when the path
+// holds no UUID, which no record has. Both Stores see the same text.
+func (h resourceHandler) id(req *http.Request) string {
+	id := strings.ToLower(req.PathValue("id"))
+	if _, ok := parseUUID(id); !ok {
+		return ""
+	}
+	return id
 }
 
 type resourceHandler struct {
@@ -91,7 +137,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
-	rec, ok, err := h.store.Get(req.Context(), h.r.Name, req.PathValue("id"))
+	rec, ok, err := h.store.Get(req.Context(), h.r.Name, h.id(req))
 	switch {
 	case err != nil:
 		h.fail(w, req, err)
@@ -115,6 +161,8 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, req, err)
 		return
 	}
+	base, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
+	w.Header().Set("Location", strings.TrimSuffix(base, "/")+"/"+rec["id"].(string))
 	replyRecord(w, http.StatusCreated, rec)
 }
 
@@ -127,7 +175,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, found, err := h.store.Update(req.Context(), h.r.Name, req.PathValue("id"), rec, stampOf(req), cond)
+	rec, found, err := h.store.Update(req.Context(), h.r.Name, h.id(req), rec, stampOf(req), cond)
 	switch {
 	case errors.Is(err, ErrPreconditionFailed):
 		changed(w)
@@ -139,6 +187,33 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	default:
 		replyRecord(w, http.StatusOK, rec)
 	}
+}
+
+// mergePatch applies the JSON Merge Patch of RFC 7396 to target and returns the
+// result, leaving target alone: an object member is merged into the member of
+// target, any other value replaces it, and null removes it. At the top level null
+// stays as a nil value, so the check can say a required field cannot be removed.
+func mergePatch(target, patch map[string]any, top bool) map[string]any {
+	out := make(map[string]any, len(target))
+	for k, v := range target {
+		out[k] = v
+	}
+	for k, v := range patch {
+		switch pv := v.(type) {
+		case nil:
+			if top {
+				out[k] = nil
+			} else {
+				delete(out, k)
+			}
+		case map[string]any:
+			base, _ := out[k].(map[string]any)
+			out[k] = mergePatch(base, pv, false)
+		default:
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // patch applies a JSON Merge Patch (RFC 7396): a present field is set, null
@@ -158,7 +233,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	id := req.PathValue("id")
+	id := h.id(req)
 	for try := 0; try < patchTries; try++ {
 		cur, found, err := h.store.Get(req.Context(), h.r.Name, id)
 		switch {
@@ -169,14 +244,8 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 			problem(w, http.StatusNotFound, "not found")
 			return
 		}
-		merged := make(Record, len(cur)+len(patch)) // a copy: stored records are never changed in place
-		for k, v := range cur {
-			merged[k] = v
-		}
-		stripSystem(merged) // the store sets them again
-		for k, v := range patch {
-			merged[k] = v
-		}
+		merged := Record(mergePatch(cur, patch, true)) // a copy: stored records are never changed in place
+		stripSystem(merged)                            // the store sets them again
 		if err := h.check(merged); err != nil {
 			problem(w, http.StatusBadRequest, err.Error())
 			return
@@ -212,7 +281,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
-	rec, found, err := h.store.Restore(req.Context(), h.r.Name, req.PathValue("id"), stampOf(req))
+	rec, found, err := h.store.Restore(req.Context(), h.r.Name, h.id(req), stampOf(req))
 	switch {
 	case conflict(w, err):
 	case err != nil:
@@ -229,7 +298,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	found, err := h.store.Delete(req.Context(), h.r.Name, req.PathValue("id"), stampOf(req), cond)
+	found, err := h.store.Delete(req.Context(), h.r.Name, h.id(req), stampOf(req), cond)
 	switch {
 	case errors.Is(err, ErrPreconditionFailed):
 		changed(w)
@@ -358,6 +427,7 @@ func replyRecord(w http.ResponseWriter, code int, rec Record) {
 
 func reply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "private, no-cache") // revalidate with the ETag; no shared cache keeps a record
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
 }

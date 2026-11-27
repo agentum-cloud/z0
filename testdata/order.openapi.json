@@ -154,10 +154,6 @@
                 "type": "string"
               }
             },
-            "required": [
-              "amount",
-              "currency"
-            ],
             "type": [
               "object",
               "null"
@@ -476,8 +472,19 @@
               }
             },
             "description": "invalid parameter"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
           }
-        }
+        },
+        "summary": "List orders"
       },
       "post": {
         "operationId": "create_order",
@@ -507,6 +514,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "Location": {
+                "description": "the URL of the new record",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -529,8 +542,19 @@
               }
             },
             "description": "the Content-Type is not JSON"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
           }
-        }
+        },
+        "summary": "Create order"
       }
     },
     "/orders/{id}": {
@@ -549,6 +573,16 @@
         "responses": {
           "204": {
             "description": "deleted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
           },
           "404": {
             "content": {
@@ -569,6 +603,16 @@
               }
             },
             "description": "the record changed since the If-Match version"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
           }
         },
         "summary": "hide the record; restore brings it back"
@@ -603,8 +647,19 @@
               }
             },
             "description": "not found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
           }
-        }
+        },
+        "summary": "Get order"
       },
       "parameters": [
         {
@@ -682,6 +737,16 @@
             },
             "description": "not found"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record kept changing; try again"
+          },
           "412": {
             "content": {
               "application/problem+json": {
@@ -701,6 +766,16 @@
               }
             },
             "description": "the Content-Type is not JSON"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
           }
         },
         "summary": "JSON Merge Patch: a field is set, null removes it, absent is kept"
@@ -785,8 +860,19 @@
               }
             },
             "description": "the Content-Type is not JSON"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
           }
-        }
+        },
+        "summary": "Update order"
       }
     },
     "/orders/{id}/restore": {
@@ -830,10 +916,25 @@
               }
             },
             "description": "not found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
           }
         },
         "summary": "bring a deleted record back"
       }
     }
-  }
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ]
 }

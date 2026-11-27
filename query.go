@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -103,13 +104,18 @@ func sortKeys(r Resource) []sortKey {
 // parseQuery reads the query string of a list request. Any parameter it does
 // not know is an error, so a misspelt filter cannot quietly return everything.
 func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
-	vals := req.URL.Query()
+	q := Query{Limit: defaultLimit, SortField: "created_at", SortType: Time}
+	// not req.URL.Query(), which drops a pair it cannot read and so would turn a
+	// broken filter into no filter at all
+	vals, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return q, fmt.Errorf("the query string is malformed: %v", err)
+	}
 	names := make([]string, 0, len(vals))
 	for n := range vals {
 		names = append(names, n)
 	}
 	sort.Strings(names) // a fixed order, so the same bad request always gets the same message
-	q := Query{Limit: defaultLimit, SortField: "created_at", SortType: Time}
 	cursor := ""
 	for _, name := range names {
 		vs := vals[name]
@@ -147,7 +153,11 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 			}
 			val, ok := paramValue(p.Type, v)
 			if !ok {
-				return q, fmt.Errorf("query parameter %q: %q is not a valid value", name, v)
+				hint := ""
+				if p.Type == Time && strings.Contains(v, " ") {
+					hint = " (a + in a URL means a space; write a time zone offset as %2B)"
+				}
+				return q, fmt.Errorf("query parameter %q: %q is not a valid value%s", name, v, hint)
 			}
 			q.Filters = append(q.Filters, Filter{p.Field, p.Type, p.Op, val})
 		}

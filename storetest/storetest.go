@@ -404,6 +404,12 @@ func concurrentUpdates(t *testing.T, s z0.Store) {
 	for err := range errs {
 		t.Error(err)
 	}
+	// every update counted: a store that lets two read the same version and both
+	// write it (a lost update) ends below 9
+	got, _, _ := s.Get(ctx, "order", id)
+	if version(got) != 9 {
+		t.Errorf("after 8 updates of version 1 the version is %d, want 9", version(got))
+	}
 }
 
 func version(rec z0.Record) int64 { return z0.Version(rec) }

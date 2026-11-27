@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/jackc/pgx/v5"
@@ -42,7 +43,16 @@ func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{pool: pool, tables: map[string]*table{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	for _, r := range rs {
+		var exists bool
+		if err := pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", `"`+r.Plural+`"`).Scan(&exists); err != nil {
+			return nil, fmt.Errorf("postgres: looking for the table of %q: %w", r.Name, err)
+		}
+		if !exists {
+			return nil, fmt.Errorf("postgres: the table %q of resource %q does not exist; run the DDL of z0.SQL first", r.Plural, r.Name)
+		}
 		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string]string{}}
 		for _, u := range r.UniqueIndexes() {
 			t.unique[u.Name] = u.Field

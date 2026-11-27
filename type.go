@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Type int
@@ -125,7 +126,7 @@ var types = map[Type]typeInfo{
 	Int:    {map[string]any{"type": "integer", "format": "int64"}, validInt, col("bigint"), intCodec, nil},
 	Bool:   {map[string]any{"type": "boolean"}, func(v any) bool { _, ok := v.(bool); return ok }, col("boolean"), plain, nil},
 	Time: {map[string]any{"type": "string", "format": "date-time"},
-		str(func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil }), col("timestamptz"), timeCodec, nil},
+		str(validTime), col("timestamptz"), timeCodec, normalizeTime},
 	Email:  {map[string]any{"type": "string", "format": "email", "description": "kept in lower case"}, str(validEmail), col("text"), plain, strings.ToLower},
 	Phone:  {map[string]any{"type": "string", "pattern": e164.String()}, str(e164.MatchString), col("text"), plain, nil}, // no standard format name for phone
 	URL:    {map[string]any{"type": "string", "format": "uri"}, str(validURL), col("text"), plain, nil},
@@ -145,7 +146,8 @@ var types = map[Type]typeInfo{
 func str(f func(string) bool) func(any) bool {
 	return func(v any) bool {
 		s, ok := v.(string)
-		return ok && f(s)
+		// PostgreSQL refuses a NUL and bytes that are not UTF-8, so every string type does
+		return ok && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && f(s)
 	}
 }
 
@@ -222,4 +224,32 @@ func validMoney(v any) bool {
 	}
 	c, ok := m["currency"].(string)
 	return ok && currencyCode.MatchString(c)
+}
+
+// validTime accepts RFC 3339 times whose UTC year is 1 to 9999, which is what
+// can be written back as RFC 3339 after PostgreSQL has converted it to UTC.
+func validTime(s string) bool {
+	t, err := time.Parse(time.RFC3339, s)
+	y := t.UTC().Year()
+	return err == nil && y >= 1 && y <= 9999
+}
+
+// normalizeTime is the canonical form of a time: UTC, microseconds (what
+// timestamptz keeps), no trailing zeros. A value that is not a time is left
+// alone for the check to refuse.
+func normalizeTime(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return s
+	}
+	return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+}
+
+// String is the name the API uses for a type, so an error says "email", not 6.
+func (t Type) String() string {
+	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain", "money"}
+	if t >= 0 && int(t) < len(names) {
+		return names[t]
+	}
+	return fmt.Sprintf("Type(%d)", int(t))
 }
