@@ -54,7 +54,7 @@ func TestTheTableSaysWhatEachOperationNeeds(t *testing.T) {
 	}{
 		"list": {StateAny, false, false}, "create": {StateAny, false, true}, "get": {StateLive, false, false},
 		"update": {StateLive, true, false}, "patch": {StateLive, true, true}, "delete": {StateLive, true, false},
-		"restore": {StateDeleted, false, true}, "batch": {StateAny, false, true},
+		"restore": {StateDeleted, true, true}, "batch": {StateAny, false, true},
 	}
 	for _, op := range operations(order) {
 		w, ok := want[op.Name]

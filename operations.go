@@ -146,7 +146,7 @@ func operations(r Resource) []Operation {
 		}),
 		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", Operation{
 			Summary: "bring a deleted record back",
-			Needs:   StateDeleted, Writes: true, Result: ResultRecord, Success: 200, SuccessMsg: "restored", Idempotent: true,
+			Needs:   StateDeleted, Writes: true, Result: ResultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
 			Outcomes: []Outcome{notFound, {409, textClash, IfUnique}},
 		}),
 		op("batch", "batch_"+r.Plural, http.MethodPost, "/batch", Operation{
