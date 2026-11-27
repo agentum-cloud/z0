@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Record is one stored row, user fields and system fields together. A Record
@@ -70,6 +71,15 @@ type Tx interface {
 	// Update replaces the record that has rec's id, with the same Unique rule. It
 	// returns ErrNotFound when there is no such record.
 	Update(resource string, rec Record) error
+
+	// LoadKey returns the answer kept for an Idempotency-Key, if it was kept at
+	// or after since.
+	LoadKey(actor, key string, since time.Time) (KeyRecord, bool, error)
+	// SaveKey keeps an answer under its (Actor, Key); an older one kept before
+	// since is replaced, a fresher one is an error.
+	SaveKey(k KeyRecord, since time.Time) error
+	// PurgeKeys forgets the keys kept before the given time and says how many.
+	PurgeKeys(before time.Time) (int, error)
 }
 
 // newID returns a random UUID (version 4).
@@ -90,6 +100,7 @@ type memStore struct {
 	mu     sync.Mutex
 	tables map[string]*memTable
 	unique map[string][]Field // the Unique fields of each resource
+	keys   map[[2]string]KeyRecord
 }
 
 // NewMemoryStore returns a Store that lives in memory, for tests and demos. It
@@ -97,7 +108,7 @@ type memStore struct {
 // built with.
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
 func NewMemoryStore(rs ...Resource) Store {
-	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]Field{}}
+	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]Field{}, keys: map[[2]string]KeyRecord{}}
 	s.declare(rs)
 	return s
 }
@@ -127,17 +138,10 @@ func (s *memStore) table(name string) *memTable {
 	return t
 }
 
-// undo is one change of a transaction, kept to take it back.
-type undo struct {
-	t    *memTable
-	id   string
-	prev Record // nil when the record was new
-}
-
 type memTx struct {
 	s     *memStore
 	write bool
-	log   []undo
+	undos []func() // take back the changes of the transaction, last first
 }
 
 func (s *memStore) Do(_ context.Context, fn func(tx Tx) error) (err error) {
@@ -163,16 +167,10 @@ func (s *memStore) View(_ context.Context, fn func(tx Tx) error) error {
 }
 
 func (tx *memTx) rollback() {
-	for i := len(tx.log) - 1; i >= 0; i-- {
-		u := tx.log[i]
-		if u.prev == nil {
-			delete(u.t.rows, u.id)
-			u.t.order = u.t.order[:len(u.t.order)-1] // the undone inserts come last first
-		} else {
-			u.t.rows[u.id] = u.prev
-		}
+	for i := len(tx.undos) - 1; i >= 0; i-- {
+		tx.undos[i]()
 	}
-	tx.log = nil
+	tx.undos = nil
 }
 
 // clash returns the ConflictError of rec against the other live records of t, or
@@ -213,7 +211,10 @@ func (tx *memTx) Insert(resource string, rec Record) error {
 	if err := tx.clash(resource, t, rec); err != nil {
 		return err
 	}
-	tx.log = append(tx.log, undo{t: t, id: id})
+	tx.undos = append(tx.undos, func() {
+		delete(t.rows, id)
+		t.order = t.order[:len(t.order)-1] // the undone inserts come last first
+	})
 	t.rows[id] = rec
 	t.order = append(t.order, id)
 	return nil
@@ -232,7 +233,7 @@ func (tx *memTx) Update(resource string, rec Record) error {
 	if err := tx.clash(resource, t, rec); err != nil {
 		return err
 	}
-	tx.log = append(tx.log, undo{t: t, id: id, prev: prev})
+	tx.undos = append(tx.undos, func() { t.rows[id] = prev })
 	t.rows[id] = rec
 	return nil
 }
@@ -278,4 +279,48 @@ next:
 		rows = []Record{}
 	}
 	return rows, nil
+}
+
+func (tx *memTx) LoadKey(actor, key string, since time.Time) (KeyRecord, bool, error) {
+	k, ok := tx.s.keys[[2]string{actor, key}]
+	if !ok || k.At.Before(since) {
+		return KeyRecord{}, false, nil
+	}
+	return k, true, nil
+}
+
+func (tx *memTx) SaveKey(k KeyRecord, since time.Time) error {
+	if !tx.write {
+		return ErrReadOnly
+	}
+	id := [2]string{k.Actor, k.Key}
+	prev, had := tx.s.keys[id]
+	if had && !prev.At.Before(since) {
+		return fmt.Errorf("z0: the key %q is already kept", k.Key)
+	}
+	tx.undos = append(tx.undos, func() {
+		if had {
+			tx.s.keys[id] = prev
+		} else {
+			delete(tx.s.keys, id)
+		}
+	})
+	tx.s.keys[id] = k
+	return nil
+}
+
+func (tx *memTx) PurgeKeys(before time.Time) (int, error) {
+	if !tx.write {
+		return 0, ErrReadOnly
+	}
+	n := 0
+	for id, k := range tx.s.keys {
+		if k.At.Before(before) {
+			prev := k
+			tx.undos = append(tx.undos, func() { tx.s.keys[id] = prev })
+			delete(tx.s.keys, id)
+			n++
+		}
+	}
+	return n, nil
 }

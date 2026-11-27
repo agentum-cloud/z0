@@ -105,6 +105,22 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			op["responses"].(obj)["409"] = problemResp("a Unique field already has this value")
 		}
 	}
+	for _, r := range rs { // the Idempotency-Key of the writes that are not idempotent already
+		item := paths["/"+r.Plural+"/{id}"].(obj)
+		keyParam := obj{"name": "Idempotency-Key", "in": "header", "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+			"schema": obj{"type": "string", "minLength": 1, "maxLength": 255}}
+		replay := obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
+		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["patch"].(obj), paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)} {
+			params, _ := op["parameters"].([]obj)
+			op["parameters"] = append(params, keyParam)
+			op["responses"].(obj)["422"] = problemResp("the Idempotency-Key was used with a different request")
+			for code, resp := range op["responses"].(obj) {
+				if code[0] == '2' && code != "204" {
+					resp.(obj)["headers"].(obj)["Idempotent-Replayed"] = replay
+				}
+			}
+		}
+	}
 	for _, r := range rs { // answers every operation can give, and the Location of a created record
 		item := paths["/"+r.Plural+"/{id}"].(obj)
 		post := paths["/"+r.Plural].(obj)["post"].(obj)

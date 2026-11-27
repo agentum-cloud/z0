@@ -27,7 +27,10 @@
 // Every record has the system fields id (a UUID v4), version (its ETag),
 // created_at, updated_at and deleted_at with the matching _by fields; a client
 // cannot write them and a resource cannot declare a field of the same name.
-// Delete hides a record and restore brings it back. Errors are RFC 9457
+// Delete hides a record and restore brings it back. A POST or PATCH sent with an
+// Idempotency-Key is made once however often it is sent: the answer is kept with
+// the write, in the same transaction, and replayed for a day (see [PurgeKeys]).
+// Errors are RFC 9457
 // problems. A list takes filters (?total_gte=5), a sort (?sort=-total) and a
 // cursor; which fields allow it is declared with Filter and Sort, and the
 // indexes come from the same declaration.

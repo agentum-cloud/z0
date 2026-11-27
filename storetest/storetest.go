@@ -155,6 +155,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
 		"Transactions":  transactions,
 		"ReadOnlyView":  readOnlyView,
 		"LostUpdates":   lostUpdates,
+		"Keys":          keys,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
 	}
@@ -606,5 +607,85 @@ func lostUpdates(t *testing.T, s z0.Store) {
 	got, _ := get(t, s, "order", id)
 	if got["version"] != json.Number("9") {
 		t.Errorf("after 8 writes of version 1 the version is %v, want 9", got["version"])
+	}
+}
+
+// keys: what a Store keeps for the Idempotency-Keys. A key is read back whole,
+// it is the key of its actor only, an old one is not read and is replaced, a
+// fresh one cannot be saved over, and a transaction that fails keeps none.
+func keys(t *testing.T, s z0.Store) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	day := 24 * time.Hour
+	k := z0.KeyRecord{Actor: "ann", Key: "k1", Fingerprint: []byte{1, 2, 3}, Status: 201, ETag: `"1"`,
+		Location: "/orders/x", Body: []byte(`{"a":1}` + "\n"), At: now}
+	save := func(k z0.KeyRecord, since time.Time) error {
+		return s.Do(ctx, func(tx z0.Tx) error { return tx.SaveKey(k, since) })
+	}
+	load := func(actor, key string, since time.Time) (got z0.KeyRecord, ok bool) {
+		if err := s.View(ctx, func(tx z0.Tx) (err error) { got, ok, err = tx.LoadKey(actor, key, since); return }); err != nil {
+			t.Fatalf("LoadKey: %v", err)
+		}
+		return
+	}
+	if err := save(k, now.Add(-day)); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := load("ann", "k1", now.Add(-day))
+	if !ok || got.Status != 201 || got.ETag != `"1"` || got.Location != "/orders/x" || string(got.Body) != string(k.Body) ||
+		string(got.Fingerprint) != string(k.Fingerprint) || !got.At.Equal(now) {
+		t.Fatalf("a key read back: %+v (%v), kept %+v", got, ok, k)
+	}
+	if _, ok := load("bob", "k1", now.Add(-day)); ok {
+		t.Error("a key is read by another actor")
+	}
+	if _, ok := load("ann", "k2", now.Add(-day)); ok {
+		t.Error("a key that was never kept is read")
+	}
+	if _, ok := load("ann", "k1", now.Add(time.Second)); ok {
+		t.Error("a key kept before 'since' is read")
+	}
+
+	// a fresh key cannot be saved over, an old one can
+	if err := save(k, now.Add(-day)); err == nil {
+		t.Error("a second save of a fresh key was accepted")
+	}
+	newer := k
+	newer.Status, newer.At = 200, now.Add(time.Hour)
+	if err := save(newer, now.Add(30*time.Minute)); err != nil { // the kept one is older than 'since'
+		t.Errorf("saving over an old key: %v", err)
+	}
+	if got, _ := load("ann", "k1", now.Add(-day)); got.Status != 200 {
+		t.Errorf("the old key was not replaced: %+v", got)
+	}
+
+	// a failed transaction keeps no key
+	boom := errors.New("boom")
+	err := s.Do(ctx, func(tx z0.Tx) error {
+		other := k
+		other.Key = "k3"
+		if err := tx.SaveKey(other, now.Add(-day)); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatal(err)
+	}
+	if _, ok := load("ann", "k3", now.Add(-day)); ok {
+		t.Error("a key was kept by a transaction that failed")
+	}
+	if err := s.View(ctx, func(tx z0.Tx) error { return tx.SaveKey(k, now) }); !errors.Is(err, z0.ErrReadOnly) {
+		t.Errorf("SaveKey in a View: %v", err)
+	}
+
+	// purging forgets the old ones and counts them
+	if n, err := z0.PurgeKeys(ctx, s, now.Add(-day)); err != nil || n != 0 {
+		t.Errorf("a purge of nothing old: %d %v", n, err)
+	}
+	if n, err := z0.PurgeKeys(ctx, s, now.Add(2*time.Hour)); err != nil || n != 1 {
+		t.Errorf("a purge of the one key: %d %v", n, err)
+	}
+	if _, ok := load("ann", "k1", now.Add(-day)); ok {
+		t.Error("a purged key is read")
 	}
 }

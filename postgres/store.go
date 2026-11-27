@@ -45,13 +45,12 @@ func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 	s := &Store{pool: pool, tables: map[string]*table{}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if err := s.needTable(ctx, keysTable, "Idempotency-Keys"); err != nil {
+		return nil, err
+	}
 	for _, r := range rs {
-		var exists bool
-		if err := pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", `"`+r.Plural+`"`).Scan(&exists); err != nil {
-			return nil, fmt.Errorf("postgres: looking for the table of %q: %w", r.Name, err)
-		}
-		if !exists {
-			return nil, fmt.Errorf("postgres: the table %q of resource %q does not exist; run the DDL of z0.SQL first", r.Plural, r.Name)
+		if err := s.needTable(ctx, r.Plural, fmt.Sprintf("resource %q", r.Name)); err != nil {
+			return nil, err
 		}
 		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string]string{}}
 		for _, u := range r.UniqueIndexes() {
@@ -73,6 +72,20 @@ func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 		s.tables[r.Name] = t
 	}
 	return s, nil
+}
+
+// keysTable is the table z0.SQL writes for the Idempotency-Keys.
+const keysTable = "z0_idempotency"
+
+func (s *Store) needTable(ctx context.Context, name, what string) error {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", `"`+name+`"`).Scan(&exists); err != nil {
+		return fmt.Errorf("postgres: looking for the table of %s: %w", what, err)
+	}
+	if !exists {
+		return fmt.Errorf("postgres: the table %q of %s does not exist; run the DDL of z0.SQL first", name, what)
+	}
+	return nil
 }
 
 func (s *Store) table(resource string) (*table, error) {
@@ -97,6 +110,7 @@ func (t *table) fail(err error) error {
 
 // db is what a pool and a transaction both do.
 type db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
@@ -275,4 +289,39 @@ func (tx *pgTx) List(resource string, q z0.Query) ([]z0.Record, error) {
 		recs = []z0.Record{}
 	}
 	return recs, err
+}
+
+func (tx *pgTx) LoadKey(actor, key string, since time.Time) (z0.KeyRecord, bool, error) {
+	k := z0.KeyRecord{Actor: actor, Key: key}
+	err := tx.q.QueryRow(tx.ctx, `SELECT "fingerprint", "status", "etag", "location", "body", "created_at" FROM "`+keysTable+
+		`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" >= $3`, actor, key, since).
+		Scan(&k.Fingerprint, &k.Status, &k.ETag, &k.Location, &k.Body, &k.At)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return z0.KeyRecord{}, false, nil
+	}
+	return k, err == nil, err
+}
+
+// SaveKey drops the same key if it is older than since, then inserts: a fresher
+// one makes the insert fail on the primary key (23505), and Do runs the
+// transaction again, which then finds the key and replays it.
+func (tx *pgTx) SaveKey(k z0.KeyRecord, since time.Time) error {
+	if !tx.write {
+		return z0.ErrReadOnly
+	}
+	if _, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" < $3`,
+		k.Actor, k.Key, since); err != nil {
+		return err
+	}
+	_, err := tx.q.Exec(tx.ctx, `INSERT INTO "`+keysTable+`" ("actor", "key", "fingerprint", "status", "etag", "location", "body", "created_at")
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, k.Actor, k.Key, k.Fingerprint, k.Status, k.ETag, k.Location, k.Body, k.At)
+	return err
+}
+
+func (tx *pgTx) PurgeKeys(before time.Time) (int, error) {
+	if !tx.write {
+		return 0, z0.ErrReadOnly
+	}
+	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE "created_at" < $1`, before)
+	return int(tag.RowsAffected()), err
 }

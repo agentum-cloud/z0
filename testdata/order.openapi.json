@@ -488,6 +488,18 @@
       },
       "post": {
         "operationId": "create_order",
+        "parameters": [
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -511,6 +523,12 @@
             "headers": {
               "ETag": {
                 "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
                 "schema": {
                   "type": "string"
                 }
@@ -542,6 +560,16 @@
               }
             },
             "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
           },
           "default": {
             "content": {
@@ -681,6 +709,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -711,6 +749,12 @@
             "headers": {
               "ETag": {
                 "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
                 "schema": {
                   "type": "string"
                 }
@@ -766,6 +810,16 @@
               }
             },
             "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
           },
           "default": {
             "content": {
@@ -888,6 +942,18 @@
       ],
       "post": {
         "operationId": "restore_order",
+        "parameters": [
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -904,6 +970,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -916,6 +988,16 @@
               }
             },
             "description": "not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
           },
           "default": {
             "content": {

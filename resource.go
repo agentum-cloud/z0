@@ -81,6 +81,9 @@ func validateAll(rs []Resource) error {
 		if err := r.Validate(); err != nil {
 			return err
 		}
+		if strings.HasPrefix(r.Plural, "z0_") {
+			return fmt.Errorf("resource %q: a plural may not start with z0_, which z0 keeps for its own tables", r.Name)
+		}
 		if names[r.Name] || plurals[r.Plural] {
 			return fmt.Errorf("resource %q: name or plural %q already used", r.Name, r.Plural)
 		}

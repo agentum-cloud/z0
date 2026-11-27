@@ -23,6 +23,7 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
 		"Unique":          apiUnique,
 		"ConcurrentPatch": apiConcurrentPatch,
 		"ContendedPatch":  apiContendedPatch,
+		"Idempotency":     apiIdempotency,
 		"SameAnswers":     apiSameAnswers,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -330,5 +331,66 @@ func apiContendedPatch(t *testing.T, h http.Handler) {
 	}
 	if g := call(h, "GET", path, ""); g.hdr.Get("ETag") != `"`+strconv.Itoa(n+1)+`"` {
 		t.Errorf("ETag %q, want one version per patch", g.hdr.Get("ETag"))
+	}
+}
+
+// apiIdempotency: a key makes one write however often, and however many at once,
+// it is sent.
+func apiIdempotency(t *testing.T, h http.Handler) {
+	n := func() int {
+		var p struct{ Items []z0.Record }
+		json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p)
+		return len(p.Items)
+	}
+	first := call(h, "POST", "/orders", `{"number":"A","total":5}`, "Idempotency-Key", "k1")
+	again := call(h, "POST", "/orders", `{"total":5, "number":"A"}`, "Idempotency-Key", "k1")
+	if first.code != 201 || again.code != 201 || again.body != first.body || again.hdr.Get("Idempotent-Replayed") != "true" ||
+		first.hdr.Get("Idempotent-Replayed") != "" || again.hdr.Get("Location") != first.hdr.Get("Location") {
+		t.Fatalf("a replay: %d %q / %d %q", first.code, first.body, again.code, again.body)
+	}
+	if other := call(h, "POST", "/orders", `{"number":"B"}`, "Idempotency-Key", "k1"); other.code != 422 {
+		t.Errorf("the key with another request: %d %s", other.code, other.body)
+	}
+	if n() != 1 {
+		t.Fatalf("%d records after a replay and a refusal, want 1", n())
+	}
+
+	// a failed write keeps no key: the same key works once the request does
+	if w := call(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"A"}`); w.code != 201 {
+		t.Fatal(w.body)
+	}
+	dup := `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"A"}`
+	if w := call(h, "POST", "/products", dup, "Idempotency-Key", "k2"); w.code != 409 {
+		t.Fatalf("a clash: %d", w.code)
+	}
+	if w := call(h, "POST", "/products", strings.Replace(dup, `"A"`, `"B"`, 1), "Idempotency-Key", "k2"); w.code != 201 || w.hdr.Get("Idempotent-Replayed") != "" {
+		t.Errorf("the key of a failed request, used again: %d %q", w.code, w.hdr.Get("Idempotent-Replayed"))
+	}
+
+	// many at once: one record, one answer
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	bodies := map[string]int{}
+	replays, failures := 0, 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := call(h, "POST", "/orders", `{"number":"C"}`, "Idempotency-Key", "k3")
+			mu.Lock()
+			defer mu.Unlock()
+			bodies[w.body]++
+			if w.code != 201 {
+				failures++
+			}
+			if w.hdr.Get("Idempotent-Replayed") == "true" {
+				replays++
+			}
+		}()
+	}
+	wg.Wait()
+	if failures != 0 || len(bodies) != 1 || replays != 7 || n() != 2 {
+		t.Errorf("8 requests with one key: %d failures, %d different answers, %d replays, %d records; want 0, 1, 7, 2",
+			failures, len(bodies), replays, n())
 	}
 }

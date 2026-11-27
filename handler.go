@@ -1,6 +1,7 @@
 package z0
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -165,7 +167,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	by := stampOf(req)
-	h.write(w, req, http.StatusCreated, func(tx Tx) (Record, bool, error) {
+	h.write(w, req, http.StatusCreated, rec, func(tx Tx) (Record, bool, error) {
 		rec, err := opCreate(tx, h.r.Name, rec, by)
 		return rec, true, err
 	})
@@ -181,7 +183,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	by := stampOf(req)
-	h.write(w, req, http.StatusOK, func(tx Tx) (Record, bool, error) {
+	h.write(w, req, http.StatusOK, rec, func(tx Tx) (Record, bool, error) {
 		return opReplace(tx, h.r.Name, h.id(req), rec, by, cond)
 	})
 }
@@ -201,7 +203,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	by := stampOf(req)
-	h.write(w, req, http.StatusOK, func(tx Tx) (Record, bool, error) {
+	h.write(w, req, http.StatusOK, patch, func(tx Tx) (Record, bool, error) {
 		return opPatch(tx, h.r.Name, h.id(req), patch, h.check, by, cond)
 	})
 }
@@ -212,7 +214,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	by := stampOf(req)
-	h.write(w, req, http.StatusOK, func(tx Tx) (Record, bool, error) {
+	h.write(w, req, http.StatusOK, nil, func(tx Tx) (Record, bool, error) {
 		return opRestore(tx, h.r.Name, h.id(req), by, cond)
 	})
 }
@@ -223,7 +225,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	by := stampOf(req)
-	h.write(w, req, http.StatusNoContent, func(tx Tx) (Record, bool, error) {
+	h.write(w, req, http.StatusNoContent, nil, func(tx Tx) (Record, bool, error) {
 		found, err := opDelete(tx, h.r.Name, h.id(req), by, cond)
 		return nil, found, err
 	})
@@ -231,18 +233,55 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 
 // write runs one change in a transaction and answers for it. do may run more
 // than once; it says which record the change made and whether there was one to
-// change. The answer for a 204 has no body.
-func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code int, do func(tx Tx) (Record, bool, error)) {
-	var rec Record
-	var found bool
-	err := h.store.Do(req.Context(), func(tx Tx) (err error) {
-		rec, found, err = do(tx)
+// change. payload is what the request asked for, so an Idempotency-Key can tell
+// the same request from another. A 204 has no body.
+//
+// With an Idempotency-Key, the key and the answer are read and kept in the same
+// transaction as the change (see idem.go): a request whose key has an answer gets
+// that answer and changes nothing.
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code int, payload any, do func(tx Tx) (Record, bool, error)) {
+	key, ok := idemKey(w, req)
+	if !ok {
 		return
+	}
+	by := stampOf(req).By
+	fp := fingerprint(req, payload)
+	var res response
+	var found, replayed bool
+	err := h.store.Do(req.Context(), func(tx Tx) error {
+		found, replayed = false, false
+		since := time.Now().Add(-keyTTL)
+		if key != "" {
+			k, kept, err := tx.LoadKey(by, key, since)
+			if err != nil {
+				return err
+			}
+			if kept {
+				if !bytes.Equal(k.Fingerprint, fp) {
+					return errKeyReused
+				}
+				res, found, replayed = response{k.Status, k.ETag, k.Location, k.Body}, true, true
+				return nil
+			}
+		}
+		rec, ok, err := do(tx)
+		if err != nil || !ok {
+			return err
+		}
+		found = true
+		res = respond(req, code, rec)
+		if key != "" {
+			return tx.SaveKey(KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: res.etag,
+				Location: res.location, Body: res.body, At: time.Now()}, since)
+		}
+		return nil
 	})
 	var inv *invalid
 	switch {
 	case errors.Is(err, errPreconditionFailed):
 		changed(w)
+	case errors.Is(err, errKeyReused):
+		problem(w, http.StatusUnprocessableEntity, "this Idempotency-Key was used with a different request")
 	case conflict(w, err):
 	case errors.Is(err, ErrContention):
 		problem(w, http.StatusConflict, "the record kept changing; try again")
@@ -252,14 +291,8 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		h.fail(w, req, err)
 	case !found:
 		problem(w, http.StatusNotFound, "not found")
-	case code == http.StatusNoContent:
-		w.WriteHeader(code)
 	default:
-		if code == http.StatusCreated {
-			base, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
-			w.Header().Set("Location", strings.TrimSuffix(base, "/")+"/"+rec["id"].(string))
-		}
-		replyRecord(w, code, rec)
+		res.write(w, replayed)
 	}
 }
 

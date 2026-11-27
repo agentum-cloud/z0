@@ -1,0 +1,255 @@
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func keyed(h http.Handler, method, path, body, key string) *httptest.ResponseRecorder {
+	return send(h, method, path, body, "Idempotency-Key", key)
+}
+
+func countOrders(t *testing.T, h http.Handler) int {
+	t.Helper()
+	var p page
+	json.Unmarshal(do(h, "GET", "/orders?limit=200", "").Body.Bytes(), &p)
+	return len(p.Items)
+}
+
+func TestIdempotentCreateReplays(t *testing.T) {
+	h := newServer(t)
+	first := keyed(h, "POST", "/orders", `{"number":"A","total":5}`, "key-1")
+	again := keyed(h, "POST", "/orders", `{"number":"A","total":5}`, "key-1")
+	if first.Code != 201 || again.Code != 201 {
+		t.Fatalf("codes %d, %d", first.Code, again.Code)
+	}
+	if again.Body.String() != first.Body.String() {
+		t.Errorf("the replay is not the first answer:\n%s\n%s", first.Body, again.Body)
+	}
+	for _, name := range []string{"ETag", "Location", "Content-Type"} {
+		if again.Header().Get(name) != first.Header().Get(name) || first.Header().Get(name) == "" {
+			t.Errorf("%s: first %q, replay %q", name, first.Header().Get(name), again.Header().Get(name))
+		}
+	}
+	if first.Header().Get("Idempotent-Replayed") != "" || again.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("Idempotent-Replayed: first %q, replay %q", first.Header().Get("Idempotent-Replayed"), again.Header().Get("Idempotent-Replayed"))
+	}
+	if n := countOrders(t, h); n != 1 {
+		t.Errorf("%d records after a replay, want 1", n)
+	}
+	// the same data in another order of keys and with other spacing is the same request
+	if r := keyed(h, "POST", "/orders", ` { "total": 5, "number": "A" } `, "key-1"); r.Code != 201 || r.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("the same request written differently: %d %q", r.Code, r.Header().Get("Idempotent-Replayed"))
+	}
+	// the key may be sent quoted, as the draft writes it, or bare, as Stripe does
+	if r := keyed(h, "POST", "/orders", `{"number":"A","total":5}`, `"key-1"`); r.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("a quoted key is another key: %d", r.Code)
+	}
+	if n := countOrders(t, h); n != 1 {
+		t.Errorf("%d records, want 1", n)
+	}
+}
+
+func TestIdempotencyKeyWithAnotherRequestIsRefused(t *testing.T) {
+	h := newServer(t)
+	first := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
+	id := create(t, h, `{"number":"B"}`)
+	for name, r := range map[string]*httptest.ResponseRecorder{
+		"another body":   keyed(h, "POST", "/orders", `{"number":"A2"}`, "k"),
+		"another path":   keyed(h, "POST", "/orders/"+id+"/restore", "", "k"),
+		"another method": keyed(h, "PATCH", "/orders/"+id, `{"number":"A"}`, "k"),
+	} {
+		if r.Code != 422 || r.Header().Get("Content-Type") != "application/problem+json" {
+			t.Errorf("%s: %d %s", name, r.Code, r.Body)
+		}
+	}
+	if first.Code != 201 || countOrders(t, h) != 2 {
+		t.Errorf("a refused request changed something: %d records", countOrders(t, h))
+	}
+}
+
+// TestKeyOfAFailedRequestCanBeUsedAgain: only an answer that was made is kept.
+func TestKeyOfAFailedRequestCanBeUsedAgain(t *testing.T) {
+	h := productServer(t)
+	body := func(sku string) string {
+		return `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"` + sku + `"}`
+	}
+	if w := keyed(h, "POST", "/products", `{"name":1}`, "k"); w.Code != 400 { // refused before anything is written
+		t.Fatalf("a bad body: %d", w.Code)
+	}
+	if w := do(h, "POST", "/products", body("A")); w.Code != 201 {
+		t.Fatal(w.Code)
+	}
+	if w := keyed(h, "POST", "/products", body("A"), "k"); w.Code != 409 { // rolled back with its key
+		t.Fatalf("a clash: %d", w.Code)
+	}
+	w := keyed(h, "POST", "/products", body("B"), "k")
+	if w.Code != 201 || w.Header().Get("Idempotent-Replayed") != "" {
+		t.Errorf("the same key, now with a request that works: %d replayed=%q %s", w.Code, w.Header().Get("Idempotent-Replayed"), w.Body)
+	}
+	if w := keyed(h, "POST", "/products", body("B"), "k"); w.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("and now it replays: %d", w.Code)
+	}
+}
+
+func TestIdempotentPatchAndRestore(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"A"}`)
+	path := "/orders/" + id
+	p1 := keyed(h, "PATCH", path, `{"total":5}`, "p")
+	p2 := keyed(h, "PATCH", path, `{"total":5}`, "p")
+	if p1.Code != 200 || p2.Body.String() != p1.Body.String() || p2.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatalf("patch replay: %d %d %q", p1.Code, p2.Code, p2.Header().Get("Idempotent-Replayed"))
+	}
+	if g := do(h, "GET", path, ""); g.Header().Get("ETag") != `"2"` {
+		t.Errorf("a replayed patch wrote again: ETag %q", g.Header().Get("ETag"))
+	}
+	if p3 := keyed(h, "PATCH", path, `{"total":6}`, "p2"); p3.Header().Get("ETag") != `"3"` {
+		t.Errorf("a new key is a new write: %q", p3.Header().Get("ETag"))
+	}
+
+	// a replay is the answer that was, not the state now
+	do(h, "DELETE", path, "")
+	r1 := keyed(h, "POST", path+"/restore", "", "r")
+	do(h, "DELETE", path, "")
+	r2 := keyed(h, "POST", path+"/restore", "", "r")
+	if r1.Code != 200 || r2.Body.String() != r1.Body.String() || r2.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("restore replay: %d %d", r1.Code, r2.Code)
+	}
+	if g := do(h, "GET", path, ""); g.Code != 404 {
+		t.Errorf("the replay did not restore the record again: GET %d", g.Code)
+	}
+
+	// PUT, DELETE and GET are idempotent already and take no key
+	for _, c := range [][3]string{{"PUT", path, `{"number":"Z"}`}, {"GET", path, ""}} {
+		keyed(h, c[0], c[1], c[2], "ignored")
+	}
+	r := keyed(h, "POST", path+"/restore", "", "r3")
+	if r.Header().Get("Idempotent-Replayed") != "" {
+		t.Errorf("a fresh key replayed: %q", r.Header().Get("Idempotent-Replayed"))
+	}
+}
+
+func TestIdempotencyKeysBelongToTheActor(t *testing.T) {
+	h := newServer(t)
+	ann, bob := asActor(h, "ann"), asActor(h, "bob")
+	a1 := keyed(ann, "POST", "/orders", `{"number":"A"}`, "k")
+	b1 := keyed(bob, "POST", "/orders", `{"number":"A"}`, "k")
+	a2 := keyed(ann, "POST", "/orders", `{"number":"A"}`, "k")
+	if a1.Code != 201 || b1.Code != 201 || a1.Body.String() == b1.Body.String() {
+		t.Fatalf("two actors, one key: %d %d", a1.Code, b1.Code)
+	}
+	if a2.Body.String() != a1.Body.String() || a2.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("ann's replay: %d", a2.Code)
+	}
+	if n := countOrders(t, h); n != 2 {
+		t.Errorf("%d records, want 2", n)
+	}
+}
+
+func TestIdempotencyKeyShape(t *testing.T) {
+	h := newServer(t)
+	for name, key := range map[string]string{
+		"too long":  strings.Repeat("k", 256),
+		"a space":   "two words",
+		"not ASCII": "khóa",
+		"empty":     `""`, // the quotes of the draft around nothing
+	} {
+		if w := keyed(h, "POST", "/orders", `{"number":"A"}`, key); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", name, w.Code)
+		}
+	}
+	if w := keyed(h, "POST", "/orders", `{"number":"A"}`, strings.Repeat("k", 255)); w.Code != 201 {
+		t.Errorf("255 characters: %d", w.Code)
+	}
+	if w := keyed(h, "POST", "/orders", `{"number":"B"}`, ""); w.Code != 201 { // an empty header is no key
+		t.Errorf("an empty key: %d", w.Code)
+	}
+}
+
+func TestKeysAreForgottenAfterAPurge(t *testing.T) {
+	store := NewMemoryStore(order)
+	h, _ := Handler([]Resource{order}, store)
+	keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
+	if n, err := PurgeKeys(context.Background(), store, time.Now().Add(-time.Hour)); err != nil || n != 0 {
+		t.Fatalf("a purge of what is not old: %d %v", n, err)
+	}
+	if n, err := PurgeKeys(context.Background(), store, time.Now().Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("a purge of everything: %d %v", n, err)
+	}
+	if w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k"); w.Code != 201 || w.Header().Get("Idempotent-Replayed") != "" {
+		t.Errorf("after the purge the key is new: %d", w.Code)
+	}
+	if n := countOrders(t, h); n != 2 {
+		t.Errorf("%d records, want 2", n)
+	}
+}
+
+func TestOneKeyAtTheSameTimeWritesOnce(t *testing.T) {
+	h := newServer(t)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	bodies := map[string]int{}
+	replays := 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
+			mu.Lock()
+			defer mu.Unlock()
+			bodies[w.Body.String()]++
+			if w.Header().Get("Idempotent-Replayed") == "true" {
+				replays++
+			}
+			if w.Code != 201 {
+				t.Errorf("%d %s", w.Code, w.Body)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(bodies) != 1 || replays != 7 || countOrders(t, h) != 1 {
+		t.Errorf("%d different answers, %d replays, %d records; want 1, 7, 1", len(bodies), replays, countOrders(t, h))
+	}
+}
+
+func TestSpecDocumentsTheKey(t *testing.T) {
+	raw, _ := OpenAPI([]Resource{order})
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage
+	}
+	json.Unmarshal(raw, &spec)
+	has := func(path, method string) (key, c422 bool) {
+		op := string(spec.Paths[path][method])
+		return strings.Contains(op, `"Idempotency-Key"`), strings.Contains(op, `"422"`)
+	}
+	for _, c := range [][2]string{{"/orders", "post"}, {"/orders/{id}", "patch"}, {"/orders/{id}/restore", "post"}} {
+		if key, c422 := has(c[0], c[1]); !key || !c422 {
+			t.Errorf("%s %s should document the key and 422", c[1], c[0])
+		}
+	}
+	for _, c := range [][2]string{{"/orders", "get"}, {"/orders/{id}", "get"}, {"/orders/{id}", "put"}, {"/orders/{id}", "delete"}} {
+		if key, _ := has(c[0], c[1]); key {
+			t.Errorf("%s %s takes no key", c[1], c[0])
+		}
+	}
+	if !strings.Contains(string(spec.Paths["/orders"]["post"]), `"Idempotent-Replayed"`) {
+		t.Error("the 201 should document the replay header")
+	}
+}
+
+func TestZ0PrefixIsReservedAndTheKeyTableIsInTheDDL(t *testing.T) {
+	if _, err := SQL([]Resource{{Name: "x", Plural: "z0_things"}}); err == nil {
+		t.Error("a plural that starts with z0_ should be refused")
+	}
+	ddl, err := SQL([]Resource{order})
+	if err != nil || !strings.Contains(ddl, `CREATE TABLE "z0_idempotency"`) {
+		t.Errorf("the DDL has no table for the keys: %v", err)
+	}
+}
