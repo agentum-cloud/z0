@@ -1,6 +1,6 @@
-// Package server is the MCP server of z0: two tools, open and run, that read z0 Hypermedia
+// Package mcp is the MCP server of z0: two tools, open and run, that read z0 Hypermedia
 // (docs/hypermedia.md) and know no resource. See docs/mcp.md.
-package server
+package mcp
 
 import (
 	"context"
@@ -53,8 +53,9 @@ type Server struct {
 	client *http.Client
 }
 
-// New makes the MCP server for the service at zurl.
-func New(zurl string) (*mcp.Server, error) {
+// New makes the MCP server for the service at zurl. An Option changes how the service is reached; the rules of the
+// address, the headers, the redirects, the size and the log are the same for every one.
+func New(zurl string, opts ...Option) (*mcp.Server, error) {
 	base, err := NewBase(zurl)
 	if err != nil {
 		return nil, err
@@ -63,6 +64,9 @@ func New(zurl string) (*mcp.Server, error) {
 		Timeout:       callTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // a redirect is never followed
 	}}
+	for _, o := range opts {
+		o(s)
+	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "z0-mcp", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: Instructions})
 	no, yes := false, true
 	mcp.AddTool(srv, &mcp.Tool{

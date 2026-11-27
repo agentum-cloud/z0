@@ -2,11 +2,15 @@ package z0
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // migrateCommand runs migrate diff NAME, lint or check over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
@@ -68,3 +72,32 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	}
 	return 0
 }
+
+// mcpCommand serves MCP on stdin and stdout against the service serve would run: the same store, the same check at start, and logs on stderr only.
+func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, c config) int {
+	fail := func(err error) int {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return 1
+	}
+	store, closeStore, err := openStore(ctx, rs, getenv, stderr)
+	if err != nil {
+		return fail(err)
+	}
+	defer closeStore()
+	api, err := newAPI(rs, store, c)
+	if err != nil {
+		return fail(err)
+	}
+	srv, err := newMCP(api, c)
+	if err != nil {
+		return fail(err)
+	}
+	if err := srv.Run(ctx, &sdk.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}}); err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
+		return fail(err)
+	}
+	return 0
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }

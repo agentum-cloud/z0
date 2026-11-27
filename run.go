@@ -8,12 +8,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/agentum-cloud/z0/internal/explorer"
+	"github.com/agentum-cloud/z0/internal/mcp"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Option changes what [Run] serves.
@@ -22,6 +25,7 @@ type Option func(*config)
 type config struct {
 	basePath   string
 	noExplorer bool
+	noMCP      bool
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
@@ -30,21 +34,26 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // WithoutExplorer leaves out the page at /_explorer, which draws the links, fields and controls of what it opens.
 func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 
-// Run is the program of the application: it runs the command of os.Args (serve when there is none, ddl, migrate diff|lint|check) over
+// WithoutMCP leaves out /mcp, the MCP server that lets an AI agent open and run what the API offers; it is on by default.
+// There is no authentication yet, so /mcp has the same exposure as the API.
+func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
+
+// Run is the program of the application: it runs the command of os.Args (serve when there is none, ddl, mcp, migrate diff|lint|check) over
 // schemas, the explicit list of the schema types such as schema.All, and exits with 0 when it went well, 1 when it could not
 // (also when migrate lint or check found something), 2 for a command or flag it does not know. serve answers until SIGINT or
-// SIGTERM. The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the output of
+// SIGTERM; mcp speaks MCP on stdin and stdout against the same service, with the same environment. The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the output of
 // ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused); PORT says the port
 // (localhost:8080 when it is not set); Z0_SCHEMA_CHECK=warn lets serve start on a database that differs from the declarations;
 // Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
 func Run(schemas []any, opts ...Option) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr, schemas, opts...)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr, schemas, opts...)
 	stop()
 	os.Exit(code)
 }
 
 const usage = `usage: <app> [serve]                 serve the API (the default)
+       <app> mcp                     serve MCP on stdin and stdout
        <app> ddl                     print the DDL of the tables
        <app> migrate diff NAME       write the migration that reaches the declarations
        <app> migrate lint            analyze the migrations
@@ -52,13 +61,13 @@ const usage = `usage: <app> [serve]                 serve the API (the default)
 migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.
 `
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []any, opts ...Option) int {
+func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, schemas []any, opts ...Option) int {
 	cmd, rest := "serve", args
 	if len(args) > 0 {
 		cmd, rest = args[0], args[1:]
 	}
 	switch cmd {
-	case "serve", "ddl":
+	case "serve", "ddl", "mcp":
 		f := flagSet(cmd, stderr)
 		if f.Parse(rest) != nil || f.NArg() != 0 {
 			return usageError(stderr)
@@ -83,6 +92,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		_, _ = io.WriteString(stdout, ddl)
 		return 0
 	}
+	if cmd == "mcp" {
+		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, newConfig(opts))
+	}
 	return serve(ctx, rs, getenv, stdout, stderr, newConfig(opts))
 }
 
@@ -106,8 +118,30 @@ func newConfig(opts []Option) config {
 	return c
 }
 
-// newHandler serves the resources over store, and their OpenAPI document at /openapi.json.
+// newHandler serves the API (see newAPI) and, unless WithoutMCP says not, the MCP server at /mcp. The MCP server reaches the API
+// itself, in this process, never through /mcp, and /mcp is no resource of the API.
 func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
+	api, err := newAPI(rs, store, c)
+	if err != nil || c.noMCP {
+		return api, err
+	}
+	srv, err := newMCP(api, c)
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil))
+	mux.Handle("/", api)
+	return mux, nil
+}
+
+// newMCP makes the MCP server over api, the handler a reverse proxy at the base path would call.
+func newMCP(api http.Handler, c config) (*sdk.Server, error) {
+	return mcp.New(mcp.InProcessURL+strings.TrimRight(c.basePath, "/")+"/", mcp.InProcess(api))
+}
+
+// newAPI serves the resources over store, and their OpenAPI document at /openapi.json.
+func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
 	if !c.noExplorer {
 		ropts = append(ropts, rest.WithPage("GET /_explorer", explorer.Page))

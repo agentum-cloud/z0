@@ -7,13 +7,13 @@ import (
 	"log"
 	"os"
 
-	"github.com/agentum-cloud/z0/cmd/z0-mcp/server"
+	z0mcp "github.com/agentum-cloud/z0/internal/mcp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func main() {
 	log.SetOutput(os.Stderr)
-	srv, err := server.New(os.Getenv("Z0_URL"))
+	srv, err := z0mcp.New(os.Getenv("Z0_URL"))
 	if err != nil {
 		log.Fatal(err)
 	}

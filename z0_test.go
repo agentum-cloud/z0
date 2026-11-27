@@ -239,17 +239,17 @@ func env(kv map[string]string) func(string) string { return func(k string) strin
 func TestRunExitCodes(t *testing.T) {
 	var out, errb bytes.Buffer
 	ctx := context.Background()
-	if c := run(ctx, []string{"migrate"}, env(nil), &out, &errb, []any{Order{}}); c != 2 {
+	if c := run(ctx, []string{"migrate"}, env(nil), nil, &out, &errb, []any{Order{}}); c != 2 {
 		t.Errorf("an unknown command: %d", c)
 	}
-	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), &out, &errb, nil); c != 1 {
+	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, nil); c != 1 {
 		t.Errorf("an empty list: %d", c)
 	}
-	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), &out, &errb, []any{noEmbed{}}); c != 1 {
+	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []any{noEmbed{}}); c != 1 {
 		t.Errorf("a bad schema: %d", c)
 	}
 	errb.Reset()
-	if c := run(ctx, nil, env(nil), &out, &errb, []any{Order{}}); c != 1 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
+	if c := run(ctx, nil, env(nil), nil, &out, &errb, []any{Order{}}); c != 1 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
 		t.Errorf("no store: %d %q", c, errb.String())
 	}
 }
@@ -259,7 +259,7 @@ func TestRunServesAndStopsCleanly(t *testing.T) {
 	var out, errb safeBuffer
 	code := make(chan int, 1)
 	go func() {
-		code <- run(ctx, []string{"serve"}, env(map[string]string{"Z0_STORE": "memory", "PORT": "0"}), &out, &errb, []any{Order{}})
+		code <- run(ctx, []string{"serve"}, env(map[string]string{"Z0_STORE": "memory", "PORT": "0"}), nil, &out, &errb, []any{Order{}})
 	}()
 	for !strings.Contains(out.String(), "serving on") {
 		select {

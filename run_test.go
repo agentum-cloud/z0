@@ -97,7 +97,7 @@ func do(t *testing.T, getenv func(string) string, schemas []any, args ...string)
 	var o, e syncBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	code = run(ctx, args, getenv, &o, &e, schemas)
+	code = run(ctx, args, getenv, nil, &o, &e, schemas)
 	return code, o.String(), e.String()
 }
 
@@ -120,7 +120,7 @@ func start(t *testing.T, getenv func(string) string, schemas []any) *app {
 		}
 		return getenv(k)
 	}
-	go func() { a.done <- run(ctx, nil, g, &o, &e, schemas) }()
+	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas) }()
 	t.Cleanup(func() { cancel() })
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if s := o.String(); strings.Contains(s, "serving on") {

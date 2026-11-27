@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/cmd/z0-mcp/server"
+	z0mcp "github.com/agentum-cloud/z0/internal/mcp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -35,7 +35,7 @@ type agent struct {
 
 func start(t *testing.T, url, prefix string) *agent {
 	t.Helper()
-	srv, err := server.New(url + prefix + "/")
+	srv, err := z0mcp.New(url + prefix + "/")
 	if err != nil {
 		t.Fatal(err)
 	}

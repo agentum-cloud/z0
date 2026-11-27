@@ -1,4 +1,4 @@
-package server
+package mcp
 
 import "testing"
 
