@@ -10,10 +10,10 @@ import (
 	"strings"
 )
 
-// Base is Z0_URL, checked once at start.
+// Base is the entry URL, checked once at start.
 type Base struct {
 	u      *url.URL
-	prefix string // path of Z0_URL, ends in "/"
+	prefix string // path of the entry URL, ends in "/"
 }
 
 func canonHost(u *url.URL) string {
@@ -37,7 +37,7 @@ func NewBase(raw string) (*Base, error) {
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("Z0_URL: http(s)://host[:port]/path/ only")
+		return nil, errors.New("the entry URL must be http(s)://host[:port]/path/")
 	}
 	u.Host = canonHost(u)
 	p := u.EscapedPath()
@@ -48,7 +48,7 @@ func NewBase(raw string) (*Base, error) {
 }
 
 // Resolve returns the URL to send for an href taken from a document or the agent,
-// or an error; it never returns a URL outside Z0_URL's origin and path.
+// or an error; it never returns a URL outside the origin and path of the entry URL.
 func (b *Base) Resolve(href string) (*url.URL, error) {
 	if href == "" {
 		return b.u, nil
@@ -80,7 +80,7 @@ func (b *Base) Resolve(href string) (*url.URL, error) {
 		return nil, errors.New("other origin")
 	}
 	if p := r.EscapedPath(); p+"/" != b.prefix && !strings.HasPrefix(p, b.prefix) {
-		return nil, errors.New("outside Z0_URL path")
+		return nil, errors.New("outside the path of the entry URL")
 	}
 	return r, nil
 }
