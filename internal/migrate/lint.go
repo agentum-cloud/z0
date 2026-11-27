@@ -39,22 +39,16 @@ type Diagnostic struct {
 // ponytail: no SQL parser is given to the analyzers, so a NOT NULL column added
 // after an UPDATE that fills it is still reported; the caller reads the text.
 func Lint(ctx context.Context, cfg Config, n int) ([]Diagnostic, error) {
-	dir, err := migrate.NewLocalDir(cfg.Dir)
+	ss, err := open(cfg)
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate.Validate(dir); err != nil {
-		return nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", cfg.Dir, err)
-	}
+	defer ss.close()
+	dir, db, drv := ss.dir, ss.db, ss.drv
 	files, err := dir.Files()
 	if err != nil {
 		return nil, err
 	}
-	db, drv, err := openDev(cfg.DevURL)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = db.Close() }()
 	restore, err := drv.Snapshot(ctx)
 	if _, ok := errors.AsType[*migrate.NotCleanError](err); ok {
 		return nil, fmt.Errorf("the development database holds tables of its own (%v): use an empty one, it is replayed and wiped", err)

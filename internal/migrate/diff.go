@@ -84,18 +84,12 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*m
 	if err != nil {
 		return nil, nil, err
 	}
-	dir, err := migrate.NewLocalDir(cfg.Dir)
+	ss, err := open(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := migrate.Validate(dir); err != nil {
-		return nil, nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", cfg.Dir, err)
-	}
-	db, drv, err := openDev(cfg.DevURL)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = db.Close() }()
+	defer ss.close()
+	dir, drv := ss.dir, ss.drv
 	// ponytail: the one schema "public", like Realm.
 	p, err := migrate.NewPlanner(concurrent{drv}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
@@ -149,6 +143,31 @@ func (d concurrent) PlanChanges(ctx context.Context, name string, changes []sche
 	}
 	return p, nil
 }
+
+// session is the migration directory, checked, and the development database of a Config.
+type session struct {
+	dir migrate.Dir
+	db  *sql.DB
+	drv migrate.Driver
+}
+
+// open checks the directory (atlas.sum against the files) and opens the development database.
+func open(cfg Config) (*session, error) {
+	dir, err := migrate.NewLocalDir(cfg.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate.Validate(dir); err != nil {
+		return nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", cfg.Dir, err)
+	}
+	db, drv, err := openDev(cfg.DevURL)
+	if err != nil {
+		return nil, err
+	}
+	return &session{dir, db, drv}, nil
+}
+
+func (s *session) close() { _ = s.db.Close() }
 
 // openDev opens the development database and Atlas's PostgreSQL driver on it.
 func openDev(url string) (*sql.DB, migrate.Driver, error) {
