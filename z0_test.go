@@ -26,7 +26,7 @@ type Order struct{ Schema }
 
 func (Order) Fields() []Field {
 	return []Field{
-		String("number").Filter(),
+		String("number").MaxLen(100).Filter(),
 		Int("total").Optional().Filter(),
 		Bool("paid").Optional().Filter(),
 		Time("placed_at").Optional().Filter(),

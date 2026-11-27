@@ -11,7 +11,7 @@ type Invoice struct{ z0.Schema }
 // Fields lists the fields of an invoice.
 func (Invoice) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("number").Unique().Filter(),
+		z0.String("number").MaxLen(100).Unique().Filter(),
 		z0.Enum("status").Values("open", "paid").Default("open").Optional().Filter(),
 		z0.Int("total").Min(0).Sort(),
 		z0.Email("contact").Optional(),

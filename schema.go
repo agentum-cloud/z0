@@ -4,10 +4,12 @@
 package z0
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -21,7 +23,7 @@ import (
 //	type Order struct{ z0.Schema }
 //
 //	func (Order) Fields() []z0.Field {
-//		return []z0.Field{z0.String("number").Unique(), z0.Int("total").Optional()}
+//		return []z0.Field{z0.String("number").MaxLen(100).Unique(), z0.Int("total").Optional()}
 //	}
 type Schema struct{}
 
@@ -33,20 +35,30 @@ type where struct {
 	field  map[string]pos
 }
 
+// declError is a fault of a declaration and the place it is at, which is empty when it has none.
+type declError struct {
+	at  pos
+	msg string
+}
+
+func (e *declError) Error() string {
+	if e.at.file == "" {
+		return "z0: " + e.msg
+	}
+	return e.at.String() + ": " + e.msg
+}
+
 // at is the error for text msg of the resource and field it is about, led by the place of the field, or of the Fields method.
 func (w where) at(field, msg string) error {
 	p, ok := w.field[field]
 	if !ok {
 		p = w.fields
 	}
-	if p.file == "" {
-		return errors.New("z0: " + msg)
-	}
-	return errors.New(p.String() + ": " + msg)
+	return &declError{p, msg}
 }
 
 // resources makes the resources of the declared schema types. It returns all the errors at once, one per problem, each led by the
-// file and line where its field is declared.
+// file and line where its field is declared, in the order of the files and lines (an error with no place is last).
 func resources(schemas []any) ([]model.Resource, error) {
 	if len(schemas) == 0 {
 		return nil, errors.New("z0: no schema: pass the generated list, z0.Run(schema.All)")
@@ -57,7 +69,7 @@ func resources(schemas []any) ([]model.Resource, error) {
 	index := map[string]int{} // the schema of each resource name, the last when it is declared twice
 	for i, s := range schemas {
 		r, w, err := resourceOf(s)
-		own = append(own, []error{err})
+		own = append(own, flat(err))
 		if r.Name != "" {
 			rs = append(rs, r)
 			wheres[r.Name], index[r.Name] = w, i
@@ -71,7 +83,27 @@ func resources(schemas []any) ([]model.Resource, error) {
 	for _, e := range own {
 		errs = append(errs, e...)
 	}
+	slices.SortStableFunc(errs, func(a, b error) int { return cmp.Compare(rank(a), rank(b)) })
 	return rs, errors.Join(errs...)
+}
+
+// flat is the errors inside err, which resourceOf returns as an errors.Join.
+func flat(err error) []error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		return j.Unwrap()
+	}
+	if err == nil {
+		return nil
+	}
+	return []error{err}
+}
+
+// rank is the key that orders errors: the file, then the line; an error that has no place goes last.
+func rank(err error) string {
+	if e, ok := err.(*declError); ok && e.at.file != "" {
+		return fmt.Sprintf("0%s:%09d", e.at.file, e.at.line)
+	}
+	return "1"
 }
 
 // resourceOf makes the resource of one schema type; its errors are those of the type and of its builders, not yet those of validation.

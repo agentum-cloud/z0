@@ -17,7 +17,7 @@ type Order struct{ z0.Schema }
 // Fields lists the fields of an order.
 func (Order) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("number").Unique().Filter(),
+		z0.String("number").MaxLen(100).Unique().Filter(),
 		z0.Enum("status").Values("new", "paid", "shipped").Default("new").Optional().Filter(),
 		z0.Int("total").Min(0).Optional().Filter(),
 		z0.Bool("paid").Optional().Filter(),

@@ -43,12 +43,12 @@ var product = model.Resource{
 	Name:   "product",
 	Plural: "products",
 	Fields: []model.Field{
-		{Name: "name", Type: model.String, Filter: true},
+		{Name: "name", Type: model.String, MaxLength: 100, Filter: true},
 		{Name: "price", Type: model.Int, Filter: true, Sort: true},
 		{Name: "listed_at", Type: model.Time, Filter: true, Sort: true},
 		{Name: "active", Type: model.Bool, Optional: true, Filter: true},
 		{Name: "contact", Type: model.Email, Optional: true, Filter: true},
-		{Name: "sku", Type: model.String, Optional: true, Unique: true},
+		{Name: "sku", Type: model.String, MaxLength: 100, Optional: true, Unique: true},
 	},
 }
 

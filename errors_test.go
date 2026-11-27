@@ -83,7 +83,7 @@ func TestDuplicateReservedAndEnumDefaultTogether(t *testing.T) {
 	for i, want := range []string{
 		fmt.Sprintf("errors_test.go:%d: resource \"many_faults\": field \"x\" is duplicated", l+2),
 		fmt.Sprintf("errors_test.go:%d: resource \"many_faults\": field \"id\" is duplicated or reserved", l+3),
-		fmt.Sprintf("errors_test.go:%d: resource \"many_faults\": field \"e\": the Default z", l+4),
+		fmt.Sprintf("errors_test.go:%d: resource \"many_faults\": field \"e\": the Default \"z\"", l+4),
 	} {
 		if len(got) != 3 || !strings.HasPrefix(got[i], want) {
 			t.Fatalf("line %d: want prefix %q in\n%s", i, want, err)
@@ -99,15 +99,16 @@ func (oddPlural) Fields() []Field {
 	return []Field{String("a")}
 }
 
-// A fault of the resource itself is at its Fields method, and a fault found across resources is at the later one.
+// A fault of the resource itself is at its Fields method, and a fault found across resources is at the later one; the
+// faults come in the order of their lines, whichever resource they belong to.
 func TestAResourceFaultIsAtItsFieldsMethod(t *testing.T) {
 	_, err := resources([]any{oddPlural{}, typoA{}, typoA{}})
 	if err == nil {
 		t.Fatal("no error")
 	}
 	got := strings.Split(err.Error(), "\n")
-	last := fmt.Sprintf("errors_test.go:%d: resource \"typoa\": name or plural", lines["a"]-2)
-	if len(got) != 4 || !strings.HasPrefix(got[0], fmt.Sprintf("errors_test.go:%d: resource \"odd_plural\": plural", lines["op"]-2)) || !strings.HasPrefix(got[3], last) {
+	first := fmt.Sprintf("errors_test.go:%d: resource \"typoa\": name or plural", lines["a"]-2)
+	if len(got) != 4 || !strings.HasPrefix(got[0], first) || !strings.HasPrefix(got[3], fmt.Sprintf("errors_test.go:%d: resource \"odd_plural\": plural", lines["op"]-2)) {
 		t.Fatalf("\n%s", err)
 	}
 }

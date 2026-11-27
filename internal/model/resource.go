@@ -73,7 +73,7 @@ func (r Resource) check() (ps []*Problem) {
 	for _, sf := range SystemFields { // added by z0
 		seen[sf.Name] = true
 	}
-	fieldsOK := true
+	var sound []Field // the fields with no problem
 	for _, f := range r.Fields {
 		n := len(ps)
 		switch {
@@ -87,29 +87,33 @@ func (r Resource) check() (ps []*Problem) {
 				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type))
 			} else if err := f.validateRules(); err != nil {
 				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q: %v", r.Name, f.Name, err))
-			} else if f.Sort && (!ordered(f.Type) || f.Optional) {
-				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs an Int or Time field that is not Optional", r.Name, f.Name))
-			} else if f.Filter {
+			} else {
+				if f.Sort && (!ordered(f.Type) || f.Optional) {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs an Int or Time field that is not Optional", r.Name, f.Name))
+				}
+				if f.indexedLong() {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is a String with Filter, Sort or Unique, so it needs MaxLen(%d) or less: an index entry holds 2,704 bytes and a character takes up to 4", r.Name, f.Name, MaxIndexed))
+				}
 				for _, suffix := range futureOps {
-					if strings.HasSuffix(f.Name, suffix) {
+					if f.Filter && strings.HasSuffix(f.Name, suffix) {
 						ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators z0 may add", r.Name, f.Name, suffix))
 						break
 					}
 				}
 			}
 		}
-		fieldsOK = fieldsOK && len(ps) == n
+		if len(ps) == n {
+			sound = append(sound, f)
+		}
 	}
-	if !fieldsOK { // the filter parameters are made from sound fields only
-		return ps
-	}
+	// the filter parameters are made from sound fields only
 	params := map[string]bool{}
 	for _, name := range reservedParams {
 		params[name] = true
 	}
-	for _, p := range FilterParams(r) {
+	for _, p := range FilterParams(Resource{Fields: sound}) {
 		if params[p.Name] {
-			ps = append(ps, bad(r.Name, "", "resource %q: filter parameter %q is used twice or is reserved (rename a field)", r.Name, p.Name))
+			ps = append(ps, bad(r.Name, p.Field, "resource %q: filter parameter %q is used twice or is reserved (rename a field)", r.Name, p.Name))
 		}
 		params[p.Name] = true
 	}

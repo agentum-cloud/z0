@@ -18,7 +18,7 @@ import (
 // fixture has every kind of index: Filter, Sort, Unique, and a type of each family.
 var fixture = []model.Resource{
 	{Name: "order", Plural: "orders", Fields: []model.Field{
-		{Name: "number", Type: model.String, Filter: true},
+		{Name: "number", Type: model.String, MaxLength: 100, Filter: true},
 		{Name: "total", Type: model.Int, Optional: true, Filter: true},
 		{Name: "paid", Type: model.Bool, Optional: true, Filter: true},
 		{Name: "placed_at", Type: model.Time, Optional: true, Filter: true},
@@ -26,7 +26,7 @@ var fixture = []model.Resource{
 		{Name: "phone", Type: model.Phone, Optional: true},
 	}},
 	{Name: "product", Plural: "products", Fields: []model.Field{
-		{Name: "sku", Type: model.String, Unique: true},
+		{Name: "sku", Type: model.String, MaxLength: 100, Unique: true},
 		{Name: "rank", Type: model.Int, Sort: true},
 	}},
 }

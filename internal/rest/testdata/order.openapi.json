@@ -39,6 +39,7 @@
             "type": "string"
           },
           "number": {
+            "maxLength": 100,
             "type": "string"
           },
           "paid": {
@@ -104,6 +105,7 @@
             ]
           },
           "number": {
+            "maxLength": 100,
             "type": [
               "string",
               "null"

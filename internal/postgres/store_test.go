@@ -153,7 +153,7 @@ func TestRetryRules(t *testing.T) {
 // plans: both come from model.Resource.Columns, and this shows it.
 func TestTheStoreWritesTheColumnsOfTheRealm(t *testing.T) {
 	rs := []model.Resource{{Name: "order", Plural: "orders", Fields: []model.Field{
-		{Name: "number", Type: model.String, Unique: true},
+		{Name: "number", Type: model.String, MaxLength: 100, Unique: true},
 		{Name: "total", Type: model.Int, Optional: true, Filter: true},
 	}}}
 	s, err := postgres.New(newDB(t, rs), rs)

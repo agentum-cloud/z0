@@ -45,6 +45,39 @@ type Field struct {
 	Min, Max *int64
 }
 
+// The most characters a String may have when its field sets no MaxLen, and the most an indexed String (Filter,
+// Sort or Unique) may have: at 4 bytes a character, 500 stay under the 2,704 bytes that a PostgreSQL btree entry
+// can hold, so a longer value answers 400 and never reaches the index to fail there with a 500.
+const (
+	MaxString  = 4000
+	MaxIndexed = 500
+)
+
+// textLimit is the most characters a value of the field may have: its MaxLength, else 4,000 for a String that is no
+// Enum (its list bounds it), else 0 (the type gives its own bound, or none).
+func textLimit(f Field) int {
+	if f.MaxLength == 0 && f.Type == String && f.Enum == nil {
+		return MaxString
+	}
+	return f.MaxLength
+}
+
+// indexedLong says the field is a String that an index holds (Filter, Sort or Unique) and may be longer than MaxIndexed
+// characters; an Enum is as long as its longest value.
+func (f Field) indexedLong() bool {
+	if f.Type != String || !(f.Filter || f.Sort || f.Unique) {
+		return false
+	}
+	n := textLimit(f)
+	if f.Enum != nil {
+		n = 0
+		for _, v := range f.Enum {
+			n = max(n, utf8.RuneCountInString(v))
+		}
+	}
+	return n > MaxIndexed
+}
+
 // isOK is true for the answer of Violation that says there is none.
 func isOK(code, _ string) bool { return code == "" }
 
@@ -71,12 +104,12 @@ func DefaultValue(f Field) any {
 func Violation(f Field, v any) (code, why string) {
 	switch x := v.(type) {
 	case string:
-		n := utf8.RuneCountInString(x)
+		n, limit := utf8.RuneCountInString(x), textLimit(f)
 		switch {
 		case f.MinLength > 0 && n < f.MinLength:
 			return CodeTooShort, fmt.Sprintf("have at least %d characters", f.MinLength)
-		case f.MaxLength > 0 && n > f.MaxLength:
-			return codeTooLong, fmt.Sprintf("have at most %d characters", f.MaxLength)
+		case limit > 0 && n > limit:
+			return codeTooLong, fmt.Sprintf("have at most %d characters", limit)
 		case f.Enum != nil && !slices.Contains(f.Enum, x):
 			return CodeNotInEnum, "be one of " + strings.Join(f.Enum, ", ")
 		}
@@ -123,10 +156,10 @@ func (f Field) validateRules() error {
 		d := DefaultValue(f)
 		switch {
 		case !Types[f.Type].Check(d):
-			return fmt.Errorf("the Default %v is not a valid %s", f.Default, f.Type)
+			return fmt.Errorf("the Default %#v is not a valid %s", f.Default, f.Type)
 		case !isOK(Violation(f, d)):
 			_, why := Violation(f, d)
-			return fmt.Errorf("the Default %v must %s", f.Default, why)
+			return fmt.Errorf("the Default %#v must %s", f.Default, why)
 		case f.Unique:
 			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
 		}
@@ -142,9 +175,9 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	if f.MinLength > 0 {
 		c["minLength"] = f.MinLength
 	}
-	if f.MaxLength > 0 {
-		if m, ok := c["maxLength"].(int); !ok || f.MaxLength < m {
-			c["maxLength"] = f.MaxLength
+	if n := textLimit(f); n > 0 {
+		if m, ok := c["maxLength"].(int); !ok || n < m {
+			c["maxLength"] = n
 		}
 	}
 	if f.Enum != nil {

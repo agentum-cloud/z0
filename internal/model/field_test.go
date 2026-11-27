@@ -11,7 +11,7 @@ var ticket = Resource{
 	Plural: "tickets",
 	Fields: []Field{
 		{Name: "title", Type: String, MinLength: 3, MaxLength: 20},
-		{Name: "status", Type: String, Optional: true, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
+		{Name: "status", Type: String, MaxLength: 100, Optional: true, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
 		{Name: "priority", Type: Int, Optional: true, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
 		{Name: "reporter", Type: Email, Optional: true, MaxLength: 30},
 		{Name: "done", Type: Bool, Optional: true, Default: false},
@@ -43,7 +43,7 @@ func TestFieldRulesAreHeldToTheType(t *testing.T) {
 		"Default outside Enum":             {Type: String, Optional: true, Enum: []string{"a"}, Default: "b"},
 		"Default below Min":                {Type: Int, Optional: true, Min: new(int64(1)), Default: 0},
 		"Default too short":                {Type: String, Optional: true, MinLength: 3, Default: "ab"},
-		"Default on a Unique field":        {Type: String, Optional: true, Unique: true, Default: "x"},
+		"Default on a Unique field":        {Type: String, MaxLength: 100, Optional: true, Unique: true, Default: "x"},
 		"Default that is no email":         {Type: Email, Optional: true, Default: "nobody"},
 	}
 	for name, f := range cases {

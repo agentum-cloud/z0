@@ -9,7 +9,7 @@
 //
 //	func (Order) Fields() []z0.Field {
 //		return []z0.Field{
-//			z0.String("number").Unique().Filter(),
+//			z0.String("number").MaxLen(100).Unique().Filter(),
 //			z0.Enum("status").Values("new", "paid").Default("new").Optional(),
 //			z0.Int("total").Optional().Min(0),
 //		}

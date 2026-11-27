@@ -281,7 +281,7 @@ func TestUsage(t *testing.T) {
 
 type Product struct{ Schema }
 
-func (Product) Fields() []Field { return []Field{String("sku").Unique()} }
+func (Product) Fields() []Field { return []Field{String("sku").MaxLen(100).Unique()} }
 
 // The names sort the files that one second would give the same version.
 func TestMigrateDiffThenCheckThenLint(t *testing.T) {
