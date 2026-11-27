@@ -22,7 +22,10 @@ func (r Resource) Validate() error {
 	if !ident.MatchString(r.Plural) {
 		return fmt.Errorf("resource %q: plural %q must match %s", r.Name, r.Plural, ident)
 	}
-	seen := map[string]bool{"id": true} // id is added by z0
+	seen := map[string]bool{}
+	for _, sf := range systemFields { // added by z0
+		seen[sf.name] = true
+	}
 	for _, f := range r.Fields {
 		if !ident.MatchString(f.Name) {
 			return fmt.Errorf("resource %q: field name %q must match %s", r.Name, f.Name, ident)

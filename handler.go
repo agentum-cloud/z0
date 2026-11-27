@@ -91,7 +91,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, err := h.store.Create(h.r.Name, rec)
+	rec, err := h.store.Create(h.r.Name, rec, stampOf(req))
 	if err != nil {
 		fail(w, err)
 		return
@@ -104,7 +104,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, found, err := h.store.Update(h.r.Name, req.PathValue("id"), rec)
+	rec, found, err := h.store.Update(h.r.Name, req.PathValue("id"), rec, stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -139,7 +139,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	for k, v := range cur {
 		merged[k] = v
 	}
-	delete(merged, "id")
+	stripSystem(merged) // the store sets them again
 	for k, v := range patch {
 		merged[k] = v
 	}
@@ -152,7 +152,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 			delete(merged, k)
 		}
 	}
-	rec, found, err := h.store.Update(h.r.Name, id, merged)
+	rec, found, err := h.store.Update(h.r.Name, id, merged, stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -164,7 +164,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
-	rec, found, err := h.store.Restore(h.r.Name, req.PathValue("id"))
+	rec, found, err := h.store.Restore(h.r.Name, req.PathValue("id"), stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -176,7 +176,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
-	found, err := h.store.Delete(h.r.Name, req.PathValue("id"))
+	found, err := h.store.Delete(h.r.Name, req.PathValue("id"), stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -198,7 +198,7 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Recor
 		problem(w, http.StatusBadRequest, "body must be a JSON object")
 		return nil, false
 	}
-	delete(rec, "id") // read-only, set by the store
+	stripSystem(rec) // read-only, set by the store
 	return rec, true
 }
 

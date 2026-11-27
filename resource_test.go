@@ -22,6 +22,8 @@ func TestResourceValidate(t *testing.T) {
 			r.Fields = append(r.Fields, Field{Name: "number", Type: Int})
 		}, true},
 		{"reserved id", func(r *Resource) { r.Fields[0].Name = "id" }, true},
+		{"reserved created_at", func(r *Resource) { r.Fields[0].Name = "created_at" }, true},
+		{"reserved deleted_by", func(r *Resource) { r.Fields[0].Name = "deleted_by" }, true},
 		{"bad name chars", func(r *Resource) { r.Name = "my order" }, true},
 		{"trailing junk", func(r *Resource) { r.Name = "order!" }, true},
 		{"bad plural chars", func(r *Resource) { r.Plural = "orders/../x" }, true},

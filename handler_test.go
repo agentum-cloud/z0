@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newServer(t *testing.T) http.Handler {
@@ -378,45 +380,112 @@ func TestPatch(t *testing.T) {
 	}
 }
 
+// create posts a record and returns its id.
+func create(t *testing.T, h http.Handler, body string) string {
+	t.Helper()
+	w := do(h, "POST", "/orders", body)
+	var rec Record
+	if err := json.Unmarshal(w.Body.Bytes(), &rec); err != nil || w.Code != 201 {
+		t.Fatalf("create %s: %d %s", body, w.Code, w.Body)
+	}
+	return rec["id"].(string)
+}
+
 func TestSoftDeleteAndRestore(t *testing.T) {
 	h := newServer(t)
-	for _, n := range []string{"n1", "n2", "n3"} {
-		do(h, "POST", "/orders", `{"number":"`+n+`"}`)
-	}
-	if w := do(h, "DELETE", "/orders/2", ""); w.Code != 204 {
+	id1 := create(t, h, `{"number":"n1"}`)
+	id2 := create(t, h, `{"number":"n2"}`)
+	id3 := create(t, h, `{"number":"n3"}`)
+	if w := do(h, "DELETE", "/orders/"+id2, ""); w.Code != 204 {
 		t.Fatalf("delete: %d", w.Code)
 	}
 	if w := do(h, "GET", "/orders", ""); strings.Contains(w.Body.String(), "n2") {
 		t.Fatalf("deleted record in list: %s", w.Body)
 	}
 	for _, m := range []string{"GET", "DELETE"} {
-		if w := do(h, m, "/orders/2", ""); w.Code != 404 {
+		if w := do(h, m, "/orders/"+id2, ""); w.Code != 404 {
 			t.Errorf("%s deleted: %d", m, w.Code)
 		}
 	}
 	for _, m := range []string{"PUT", "PATCH"} {
-		if w := do(h, m, "/orders/2", `{"number":"x"}`); w.Code != 404 {
+		if w := do(h, m, "/orders/"+id2, `{"number":"x"}`); w.Code != 404 {
 			t.Errorf("%s deleted: %d", m, w.Code)
 		}
 	}
 	// pagination skips the deleted record
-	if w := do(h, "GET", "/orders?limit=1&cursor=1", ""); !strings.Contains(w.Body.String(), `"n3"`) {
-		t.Errorf("page after 1 should skip the deleted 2: %s", w.Body)
+	if w := do(h, "GET", "/orders?limit=1&cursor="+id1, ""); !strings.Contains(w.Body.String(), `"n3"`) {
+		t.Errorf("page after n1 should skip the deleted n2: %s", w.Body)
 	}
 
-	if w := do(h, "POST", "/orders/2/restore", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"n2"`) {
+	if w := do(h, "POST", "/orders/"+id2+"/restore", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"n2"`) ||
+		strings.Contains(w.Body.String(), "deleted_") {
 		t.Fatalf("restore: %d %s", w.Code, w.Body)
 	}
-	if w := do(h, "GET", "/orders/2", ""); w.Code != 200 {
+	if w := do(h, "GET", "/orders/"+id2, ""); w.Code != 200 {
 		t.Errorf("get after restore: %d", w.Code)
 	}
 	w := do(h, "GET", "/orders", "")
 	if b := w.Body.String(); !(strings.Index(b, "n1") < strings.Index(b, "n2") && strings.Index(b, "n2") < strings.Index(b, "n3")) {
 		t.Errorf("restored record lost its place: %s", b)
 	}
-	for _, id := range []string{"2", "99"} { // live, and never existed
+	for _, id := range []string{id3, "99"} { // live, and never existed
 		if w := do(h, "POST", "/orders/"+id+"/restore", ""); w.Code != 404 {
 			t.Errorf("restore %s: want 404, got %d", id, w.Code)
 		}
+	}
+}
+
+var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func asActor(h http.Handler, id string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
+	})
+}
+
+func TestSystemFields(t *testing.T) {
+	h := newServer(t)
+	ann, bob := asActor(h, "ann"), asActor(h, "bob")
+	get := func(id string) Record {
+		var rec Record
+		json.Unmarshal(do(h, "GET", "/orders/"+id, "").Body.Bytes(), &rec)
+		return rec
+	}
+
+	// a client cannot write system fields, and the id is a UUID v4
+	id := create(t, ann, `{"number":"A","id":"x","created_by":"mallory","deleted_at":"2020-01-01T00:00:00Z"}`)
+	rec := get(id)
+	if !uuidV4.MatchString(id) || rec["created_by"] != "ann" || rec["updated_by"] != "ann" || rec["deleted_at"] != nil {
+		t.Fatalf("after create: %v", rec)
+	}
+	created, err := time.Parse(time.RFC3339Nano, rec["created_at"].(string))
+	if err != nil || rec["updated_at"] != rec["created_at"] {
+		t.Fatalf("created_at %v, updated_at %v (%v)", rec["created_at"], rec["updated_at"], err)
+	}
+
+	// PUT and PATCH by someone else move updated_*, never created_*
+	for _, req := range [][2]string{{"PUT", `{"number":"B"}`}, {"PATCH", `{"total":5}`}} {
+		if w := do(bob, req[0], "/orders/"+id, req[1]); w.Code != 200 {
+			t.Fatalf("%s: %d %s", req[0], w.Code, w.Body)
+		}
+		rec = get(id)
+		upd, _ := time.Parse(time.RFC3339Nano, rec["updated_at"].(string))
+		if rec["created_by"] != "ann" || rec["created_at"] != created.UTC().Format(time.RFC3339Nano) ||
+			rec["updated_by"] != "bob" || upd.Before(created) {
+			t.Fatalf("after %s: %v", req[0], rec)
+		}
+	}
+
+	// delete and restore: the restorer is updated_by, deleted_* is gone
+	do(ann, "DELETE", "/orders/"+id, "")
+	if w := do(bob, "POST", "/orders/"+id+"/restore", ""); w.Code != 200 ||
+		strings.Contains(w.Body.String(), "deleted_") || !strings.Contains(w.Body.String(), `"updated_by":"bob"`) {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+
+	// no actor: the _by fields are absent, not empty
+	rec = get(create(t, h, `{"number":"C"}`))
+	if _, ok := rec["created_by"]; ok || rec["created_at"] == nil {
+		t.Fatalf("without an actor: %v", rec)
 	}
 }

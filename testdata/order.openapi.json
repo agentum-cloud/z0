@@ -8,11 +8,30 @@
             "format": "email",
             "type": "string"
           },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
           "domain": {
             "format": "hostname",
             "type": "string"
           },
           "id": {
+            "format": "uuid",
             "readOnly": true,
             "type": "string"
           },
@@ -52,6 +71,15 @@
           "total": {
             "format": "int64",
             "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
           },
           "website": {
             "format": "uri",

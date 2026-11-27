@@ -99,7 +99,14 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 
 // schema is the JSON schema of r; id is added by z0 and read-only.
 func schema(r Resource) obj {
-	props := obj{"id": obj{"type": "string", "readOnly": true}}
+	props := obj{}
+	for _, sf := range systemFields {
+		c := obj{"readOnly": true}
+		for k, v := range sf.schema {
+			c[k] = v
+		}
+		props[sf.name] = c
+	}
 	var required []string
 	for _, f := range r.Fields {
 		props[f.Name] = types[f.Type].schema
