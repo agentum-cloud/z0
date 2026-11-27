@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -67,9 +68,8 @@ func newInvalid(errs []fieldError) *invalid {
 // record and for a Unique field that is taken, with the index of the operation
 // when it came from a batch; an item has a status only then.
 func errorItems(err error, status int, code, detail string) []map[string]any {
-	var ie *itemError
 	index := -1
-	if errors.As(err, &ie) {
+	if ie, ok := errors.AsType[*itemError](err); ok {
 		index, err = ie.index, ie.err
 	}
 	item := func(field, code, detail string) map[string]any {
@@ -111,9 +111,7 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
 	p := map[string]any{"status": status, "title": http.StatusText(status), "code": code, "detail": detail}
-	for k, v := range extra {
-		p[k] = v
-	}
+	maps.Copy(p, extra)
 	_ = json.NewEncoder(w).Encode(p)
 }
 

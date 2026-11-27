@@ -19,7 +19,7 @@ const mediaHyper = "application/vnd.z0+json"
 // such an Accept, or with only */*, the answer is the plain JSON.
 func wantsHyper(req *http.Request) bool {
 	hyper, other := 0.0, 0.0
-	for _, part := range strings.Split(req.Header.Get("Accept"), ",") {
+	for part := range strings.SplitSeq(req.Header.Get("Accept"), ",") {
 		mt, params, err := mime.ParseMediaType(strings.TrimSpace(part))
 		if err != nil {
 			continue
@@ -56,7 +56,7 @@ func acceptsHyper(req *http.Request) bool {
 	if strings.TrimSpace(req.Header.Get("Accept")) == "" {
 		return true
 	}
-	for _, part := range strings.Split(req.Header.Get("Accept"), ",") {
+	for part := range strings.SplitSeq(req.Header.Get("Accept"), ",") {
 		mt, params, err := mime.ParseMediaType(strings.TrimSpace(part))
 		if err != nil || (mt != mediaHyper && mt != "application/*" && mt != "*/*") {
 			continue

@@ -6,6 +6,7 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strconv"
 	"time"
@@ -125,9 +126,7 @@ func StampRestore(old Record, by Stamp) Record {
 
 func copyRecord(r Record) Record {
 	c := make(Record, len(r))
-	for k, v := range r {
-		c[k] = v
-	}
+	maps.Copy(c, r)
 	return c
 }
 

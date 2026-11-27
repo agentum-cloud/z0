@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -89,9 +91,7 @@ func newest() model.Query {
 
 func copyRec(r model.Record) model.Record {
 	c := make(model.Record, len(r))
-	for k, v := range r {
-		c[k] = v
-	}
+	maps.Copy(c, r)
 	return c
 }
 
@@ -238,7 +238,7 @@ func pages(t *testing.T, s model.Store, resource string, q model.Query, size int
 	t.Helper()
 	var out []model.Record
 	q.Limit = size
-	for n := 0; n < 100; n++ {
+	for range 100 {
 		page := list(t, s, resource, q)
 		out = append(out, page...)
 		if len(page) < size {
@@ -357,16 +357,16 @@ func queries(t *testing.T, s model.Store) {
 		q := byPrice
 		q.Desc = desc
 		whole := run(q)
-		prices := ""
+		var prices strings.Builder
 		for _, r := range whole {
-			prices += string(r["price"].(json.Number)) + " "
+			prices.WriteString(string(r["price"].(json.Number)) + " ")
 		}
 		want := "10 20 20 30 30 30 40 "
 		if desc {
 			want = "40 30 30 30 20 20 10 "
 		}
-		if prices != want {
-			t.Errorf("sort by price desc=%v: %s, want %s", desc, prices, want)
+		if prices.String() != want {
+			t.Errorf("sort by price desc=%v: %s, want %s", desc, prices.String(), want)
 		}
 		for _, size := range []int{1, 2, 3} {
 			if got := names(pages(t, s, "product", q, size)); got != names(whole) {
@@ -469,10 +469,8 @@ func unique(t *testing.T, s model.Store) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	wins, clashes := 0, 0
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range 8 {
+		wg.Go(func() {
 			_, err := create(20+i, "Z")
 			mu.Lock()
 			defer mu.Unlock()
@@ -484,7 +482,7 @@ func unique(t *testing.T, s model.Store) {
 			default:
 				t.Errorf("writer %d: %v", i, err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if wins != 1 || clashes != 7 {
@@ -589,10 +587,8 @@ func lostUpdates(t *testing.T, s model.Store) {
 	rec := insert(t, s, "order", 0, model.Record{"number": "a"})
 	id := rec["id"].(string)
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range 8 {
+		wg.Go(func() {
 			err := s.Do(ctx, func(tx model.Tx) error {
 				cur, ok, err := tx.Get("order", id)
 				if err != nil || !ok {
@@ -607,7 +603,7 @@ func lostUpdates(t *testing.T, s model.Store) {
 			if err != nil {
 				t.Errorf("writer %d: %v", i, err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	got, _ := get(t, s, "order", id)

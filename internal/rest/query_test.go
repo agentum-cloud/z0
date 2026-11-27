@@ -110,7 +110,7 @@ func TestListFiltersAndSort(t *testing.T) {
 	for _, sort := range []string{"price", "-price", "listed_at", "-listed_at"} {
 		var all []string
 		q := "limit=2&sort=" + sort
-		for n := 0; n < 10; n++ {
+		for range 10 {
 			p := get(t, h, q)
 			all = append(all, strings.Fields(names(p))...)
 			if p.Next == "" {

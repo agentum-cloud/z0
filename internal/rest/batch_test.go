@@ -252,15 +252,13 @@ func TestBatchAtTheSameTimeLosesNothing(t *testing.T) {
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range 8 {
+		wg.Go(func() {
 			code, _, body := batch(h, "orders", fmt.Sprintf(`{"op":"patch","id":%q,"body":{"total":%d}},{"op":"create","body":{"number":"N%d"}}`, id, i, i))
 			if code != 200 {
 				t.Errorf("%d %s", code, body)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if n := len(ordersWith(t, h)); n != 9 {

@@ -25,7 +25,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 	if len(Types) != int(TypeCount) {
 		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)
 	}
-	for ty := Type(0); ty < TypeCount; ty++ {
+	for ty := range TypeCount {
 		info, ok := Types[ty]
 		v, hasSample := samples[ty]
 		switch {

@@ -69,7 +69,7 @@ func (b *Base) Resolve(href string) (*url.URL, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, seg := range strings.Split(u.Path, "/") {
+	for seg := range strings.SplitSeq(u.Path, "/") {
 		if seg == "." || seg == ".." {
 			return nil, errors.New("dot segment")
 		}

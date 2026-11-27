@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -111,9 +112,7 @@ func result(r reply) *mcp.CallToolResult {
 // fail is a refusal of the program itself, as an error result.
 func fail(msg string, extra map[string]any) *mcp.CallToolResult {
 	m := map[string]any{"error": msg}
-	for k, v := range extra {
-		m[k] = v
-	}
+	maps.Copy(m, extra)
 	b, _ := json.Marshal(m)
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
 }

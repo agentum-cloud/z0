@@ -204,10 +204,8 @@ func TestOneKeyAtTheSameTimeWritesOnce(t *testing.T) {
 	var mu sync.Mutex
 	bodies := map[string]int{}
 	replays := 0
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
 			mu.Lock()
 			defer mu.Unlock()
@@ -218,7 +216,7 @@ func TestOneKeyAtTheSameTimeWritesOnce(t *testing.T) {
 			if w.Code != 201 {
 				t.Errorf("%d %s", w.Code, w.Body)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if len(bodies) != 1 || replays != 7 || countOrders(t, h) != 1 {

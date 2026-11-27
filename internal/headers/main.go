@@ -108,7 +108,7 @@ func transform(rel, src string) (string, bool) {
 
 // generated says whether the file declares itself generated, in the comment lines before the package clause.
 func generated(src string) bool {
-	for _, l := range strings.Split(src, "\n") {
+	for l := range strings.SplitSeq(src, "\n") {
 		if strings.HasPrefix(l, "package ") {
 			return false
 		}

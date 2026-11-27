@@ -367,8 +367,7 @@ func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 	dec := jsontext.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
 	var rec model.Record
 	if err := model.Decode(dec, &rec); err != nil || rec == nil { // null decodes to a nil map
-		var tooBig *http.MaxBytesError
-		if errors.As(err, &tooBig) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", maxBody))
 			return nil, false
 		}

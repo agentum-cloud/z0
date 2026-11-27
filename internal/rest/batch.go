@@ -163,8 +163,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldErro
 		h.normalize(op.body)
 		if name != "patch" { // a patch is checked after it is merged
 			h.defaults(op.body)
-			var inv *invalid
-			if errors.As(h.check(op.body), &inv) {
+			if inv, ok := errors.AsType[*invalid](h.check(op.body)); ok {
 				return op, "", inv.errs
 			}
 		}

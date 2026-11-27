@@ -274,13 +274,11 @@ func TestConcurrentPatches(t *testing.T) {
 		`{"website":"https://example.com"}`, `{"domain":"example.com"}`}
 	var wg sync.WaitGroup
 	for _, p := range patches {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if w := do(h, "PATCH", "/orders/"+id, p); w.Code != 200 {
 				t.Errorf("PATCH %s: %d %s", p, w.Code, w.Body)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	w := do(h, "GET", "/orders/"+id, "")

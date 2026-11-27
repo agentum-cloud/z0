@@ -141,15 +141,13 @@ func apiIfMatch(t *testing.T, h http.Handler) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	codes := map[int]int{}
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range 8 {
+		wg.Go(func() {
 			c := call(h, "PUT", path, `{"number":"w`+string(rune('a'+i))+`"}`, "If-Match", `"2"`).code
 			mu.Lock()
 			codes[c]++
 			mu.Unlock()
-		}()
+		})
 	}
 	wg.Wait()
 	if codes[200] != 1 || codes[412] != 7 {
@@ -219,7 +217,7 @@ func apiUnique(t *testing.T, h http.Handler) {
 	if d := post("A"); d.code != 409 || !strings.Contains(d.body, "sku") {
 		t.Fatalf("a second A: %d %s", d.code, d.body)
 	}
-	for i := 0; i < 2; i++ { // a Unique field may be empty any number of times
+	for range 2 { // a Unique field may be empty any number of times
 		if n := post(""); n.code != 201 {
 			t.Errorf("no sku: %d %s", n.code, n.body)
 		}
@@ -236,15 +234,13 @@ func apiUnique(t *testing.T, h http.Handler) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	codes := map[int]int{}
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			c := post("Z").code
 			mu.Lock()
 			codes[c]++
 			mu.Unlock()
-		}()
+		})
 	}
 	wg.Wait()
 	if codes[201] != 1 || codes[409] != 7 {
@@ -261,13 +257,11 @@ func apiConcurrentPatch(t *testing.T, h http.Handler) {
 		`{"website":"https://example.com"}`, `{"domain":"example.com"}`, `{"placed_at":"2026-01-01T00:00:00Z"}`}
 	var wg sync.WaitGroup
 	for _, p := range patches {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if c := call(h, "PATCH", path, p); c.code != 200 {
 				t.Errorf("PATCH %s: %d %s", p, c.code, c.body)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	g := call(h, "GET", path, "")
@@ -319,15 +313,13 @@ func apiContendedPatch(t *testing.T, h http.Handler) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	codes := map[int]int{}
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range n {
+		wg.Go(func() {
 			c := call(h, "PATCH", path, `{"total":`+strconv.Itoa(i)+`}`).code
 			mu.Lock()
 			codes[c]++
 			mu.Unlock()
-		}()
+		})
 	}
 	wg.Wait()
 	if codes[200] != n {
@@ -386,10 +378,8 @@ func apiIdempotency(t *testing.T, h http.Handler) {
 	var mu sync.Mutex
 	bodies := map[string]int{}
 	replays, failures := 0, 0
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			w := call(h, "POST", "/orders", `{"number":"C"}`, "Idempotency-Key", "k3")
 			mu.Lock()
 			defer mu.Unlock()
@@ -400,7 +390,7 @@ func apiIdempotency(t *testing.T, h http.Handler) {
 			if w.hdr.Get("Idempotent-Replayed") == "true" {
 				replays++
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if failures != 0 || len(bodies) != 1 || replays != 7 || n() != 2 {
@@ -465,15 +455,13 @@ func apiBatch(t *testing.T, h http.Handler) {
 
 	// batches at the same time: every one lands, and none loses a write of another
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range 8 {
+		wg.Go(func() {
 			r := batch(`{"op":"patch","id":"` + id + `","body":{"total":` + strconv.Itoa(i) + `}},{"op":"create","body":{"number":"N` + strconv.Itoa(i) + `"}}`)
 			if r.code != 200 {
 				t.Errorf("a batch among batches: %d %s", r.code, r.body)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if g := call(h, "GET", "/orders/"+id, ""); g.hdr.Get("ETag") != `"10"` { // create, the batch of three, eight more

@@ -6,6 +6,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,9 +138,7 @@ func (f Field) validateRules() error {
 // declares added. A patch schema leaves Default out, since a patch does not use it.
 func JSONSchema(f Field, patch bool) map[string]any {
 	c := map[string]any{}
-	for k, v := range Types[f.Type].Schema {
-		c[k] = v
-	}
+	maps.Copy(c, Types[f.Type].Schema)
 	if f.MinLength > 0 {
 		c["minLength"] = f.MinLength
 	}

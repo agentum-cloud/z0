@@ -5,6 +5,7 @@ package rest
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -184,9 +185,7 @@ func schema(r model.Resource) obj {
 	props := obj{}
 	for _, sf := range model.SystemFields {
 		c := obj{"readOnly": true}
-		for k, v := range sf.Schema {
-			c[k] = v
-		}
+		maps.Copy(c, sf.Schema)
 		props[sf.Name] = c
 	}
 	var required []string
@@ -245,9 +244,7 @@ func listParams(r model.Resource) []obj {
 	}
 	for _, p := range model.FilterParams(r) {
 		s := obj{}
-		for k, v := range model.Types[p.Type].Schema {
-			s[k] = v
-		}
+		maps.Copy(s, model.Types[p.Type].Schema)
 		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.OpWords[p.Op] + " the value", "schema": s})
 	}
 	return ps

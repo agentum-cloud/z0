@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -92,8 +93,8 @@ func (s *memStore) View(_ context.Context, fn func(tx model.Tx) error) error {
 }
 
 func (tx *memTx) rollback() {
-	for i := len(tx.undos) - 1; i >= 0; i-- {
-		tx.undos[i]()
+	for _, v := range slices.Backward(tx.undos) {
+		v()
 	}
 	tx.undos = nil
 }

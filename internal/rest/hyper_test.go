@@ -5,6 +5,7 @@ package rest
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -230,9 +231,7 @@ func TestAReplayIsMadeInTheRepresentationAsked(t *testing.T) {
 
 func mergeHdr(a, b map[string]string) map[string]string {
 	out := map[string]string{}
-	for k, v := range a {
-		out[k] = v
-	}
+	maps.Copy(out, a)
 	for k, v := range b {
 		if v != "" {
 			out[k] = v
@@ -472,7 +471,7 @@ func TestTheControlsOfACollection(t *testing.T) {
 func linksOf(t *testing.T, w *httptest.ResponseRecorder) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, part := range strings.Split(w.Header().Get("Link"), ", <") {
+	for part := range strings.SplitSeq(w.Header().Get("Link"), ", <") {
 		part = strings.TrimPrefix(part, "<")
 		target, rest, ok := strings.Cut(part, ">; rel=\"")
 		if !ok || !strings.HasSuffix(rest, `"`) {

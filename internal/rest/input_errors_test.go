@@ -75,7 +75,7 @@ func TestAWrongTypeSaysWhatIsExpected(t *testing.T) {
 			t.Errorf("%s: %d %s, want wrong_type saying %q", body, w.Code, w.Body, say)
 		}
 	}
-	for ty := model.Type(0); ty < model.TypeCount; ty++ {
+	for ty := range model.TypeCount {
 		if model.Types[ty].Form == "" {
 			t.Errorf("the type %v has no form to name in an error", ty)
 		}

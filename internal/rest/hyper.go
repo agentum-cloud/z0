@@ -5,6 +5,7 @@ package rest
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -66,9 +67,7 @@ func fieldDocs(r model.Resource) []map[string]any {
 // controls its state offers: a deleted record offers only the controls that need one.
 func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFields bool) map[string]any {
 	doc := make(map[string]any, len(rec)+3)
-	for k, v := range rec {
-		doc[k] = v
-	}
+	maps.Copy(doc, rec)
 	id, _ := rec["id"].(string)
 	collection := h.root(req) + "/" + h.r.Plural
 	live := engine.IsLive(rec)
@@ -131,10 +130,7 @@ func (h resourceHandler) pageLinks(req *http.Request, next string) (self, first,
 	collection := h.root(req) + "/" + h.r.Plural
 	vals, _ := url.ParseQuery(req.URL.RawQuery) // it parsed, or the list would have refused it
 	href := func(cursor string) string {
-		v := url.Values{}
-		for k, vs := range vals {
-			v[k] = vs
-		}
+		v := vals.Clone()
 		v.Del("cursor")
 		if cursor != "" {
 			v.Set("cursor", cursor)

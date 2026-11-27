@@ -3,6 +3,8 @@
 
 package engine
 
+import "maps"
+
 import "github.com/agentum-cloud/z0/internal/model"
 
 // The rules of the API, written once against Tx: what a create, a replace, a
@@ -119,9 +121,7 @@ func OpRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) 
 // stays as a nil value, so the check can say a required field cannot be removed.
 func MergePatch(target, patch map[string]any, top bool) map[string]any {
 	out := make(map[string]any, len(target))
-	for k, v := range target {
-		out[k] = v
-	}
+	maps.Copy(out, target)
 	for k, v := range patch {
 		switch pv := v.(type) {
 		case nil:

@@ -68,12 +68,12 @@ func ticks(s string) []string {
 // tableRows are the cells of each row of the markdown table in s, without the header.
 func tableRows(s string) [][]string {
 	var rows [][]string
-	for _, l := range strings.Split(s, "\n") {
+	for l := range strings.SplitSeq(s, "\n") {
 		if !strings.HasPrefix(l, "|") || strings.HasPrefix(l, "|---") {
 			continue
 		}
 		var cells []string
-		for _, c := range strings.Split(strings.Trim(l, "|"), "|") {
+		for c := range strings.SplitSeq(strings.Trim(l, "|"), "|") {
 			cells = append(cells, strings.TrimSpace(c))
 		}
 		rows = append(rows, cells)
@@ -116,7 +116,7 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 		types51 = append(types51, strings.Trim(r[0], "`"))
 	}
 	var codeTypes []string
-	for ty := model.Type(0); ty < model.TypeCount; ty++ {
+	for ty := range model.TypeCount {
 		codeTypes = append(codeTypes, ty.String())
 	}
 	if !reflect.DeepEqual(sorted(types51), sorted(codeTypes)) {
@@ -217,7 +217,7 @@ func TestTheTextListsTheCodesAndTheSystemFields(t *testing.T) {
 			t.Errorf("the text names a code %q that the code does not have", tok)
 		}
 	}
-	para := strings.SplitN(strings.TrimSpace(section(t, text, "## 4. System fields")), "\n\n", 2)[0]
+	para, _, _ := strings.Cut(strings.TrimSpace(section(t, text, "## 4. System fields")), "\n\n")
 	var names []string
 	for _, sf := range model.SystemFields {
 		names = append(names, sf.Name)
