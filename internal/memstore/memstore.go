@@ -1,6 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+// Package memstore is a model.Store that lives in memory, for tests, demos and Z0_STORE=memory.
 package memstore
 
 import (

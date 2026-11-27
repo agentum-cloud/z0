@@ -1,6 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+// Package rest serves the resources over HTTP: the handlers, the OpenAPI document, the hypermedia documents, the problems of RFC
+// 9457, idempotency keys, batches and the guard of the request.
 package rest
 
 import (

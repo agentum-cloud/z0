@@ -1,6 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+// Package explorer serves the explorer: one page that reads z0 Hypermedia and draws what a document says.
 package explorer
 
 import (

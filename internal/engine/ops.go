@@ -1,15 +1,14 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+// Package engine holds the rules of the API, written once against model.Tx: what a create, a replace, a delete, a restore and
+// a patch do to a record and to its system fields, how a record is checked, and how the edges between records hold. Every
+// Store runs them unchanged, inside its own transaction.
 package engine
 
 import "maps"
 
 import "github.com/agentum-cloud/z0/internal/model"
-
-// The rules of the API, written once against Tx: what a create, a replace, a
-// delete, a restore and a patch do to a record and to its system fields. Every
-// Store runs them unchanged, inside its own transaction.
 
 // GetLive returns the record when it exists and is not deleted.
 func GetLive(tx model.Tx, resource, id string) (model.Record, bool, error) {
@@ -28,6 +27,7 @@ func checkVersion(old model.Record, ifMatch int64) error {
 	return nil
 }
 
+// OpCreate stamps rec as new, checks the records it names, and inserts it.
 func OpCreate(tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
 	rec = model.StampCreate(rec, by)
 	if err := checkTargets(tx, r, rec); err != nil {
@@ -89,7 +89,7 @@ func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by mo
 	return rec, true, nil
 }
 
-// opDelete hides the live record id.
+// OpDelete hides the live record id.
 func OpDelete(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	old, ok, err := GetLive(tx, r.Name, id)
 	if err != nil || !ok {
@@ -105,7 +105,7 @@ func OpDelete(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch 
 	return rec, true, tx.Update(r.Name, rec)
 }
 
-// opRestore brings a deleted record back. A record that is not deleted is
+// OpRestore brings a deleted record back. A record that is not deleted is
 // returned as it is: asking again for what is already so is not an error.
 func OpRestore(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	old, ok, err := tx.Get(r.Name, id)
@@ -128,7 +128,7 @@ func OpRestore(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch
 	return rec, true, nil
 }
 
-// mergePatch applies the JSON Merge Patch of RFC 7396 to target and returns the
+// MergePatch applies the JSON Merge Patch of RFC 7396 to target and returns the
 // result, leaving target alone: an object member is merged into the member of
 // target, any other value replaces it, and null removes it. At the top level null
 // stays as a nil value, so the check can say a required field cannot be removed.
