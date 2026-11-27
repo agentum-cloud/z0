@@ -198,7 +198,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 			// No answer to COMMIT (the connection dropped, or the request ended), or the server or the pooler said the
 			// connection is gone (a FATAL, or class 08): the transaction may be written. Any other answer (a PgError,
 			// a COMMIT the server turned into a rollback, or a context that was done before COMMIT was sent) is final. Never run again: that could write twice.
-			return fmt.Errorf("%w: %v", model.ErrOutcomeUnknown, err)
+			return fmt.Errorf("%w: %w", model.ErrOutcomeUnknown, err)
 		}
 		if !isPg {
 			return err
@@ -215,7 +215,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 					return ctx.Err()
 				}
 			}
-			return fmt.Errorf("%w: %v", model.ErrContention, err)
+			return fmt.Errorf("%w: %w", model.ErrContention, err)
 		case "23505", "23P01":
 			if unique++; unique < 2 {
 				continue
