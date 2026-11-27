@@ -115,6 +115,19 @@ func TestAReferenceAddedToATableWithRows(t *testing.T) {
 			if got, err := migrate.Drift(ctx, db, withEdge(true)); err != nil || len(got) != 0 {
 				t.Errorf("drift after the optional edge: %v, %v", got, err)
 			}
+			// the second step: fill the column with a live customer; then it is NOT NULL, as the required declaration says
+			for _, q := range []string{
+				`INSERT INTO customers (id, version, created_at, updated_at, name) VALUES ('00000000-0000-4000-8000-000000000001', 1, now(), now(), 'C')`,
+				`UPDATE orders SET customer_id = '00000000-0000-4000-8000-000000000001'`,
+				`ALTER TABLE orders ALTER COLUMN customer_id SET NOT NULL`,
+			} {
+				if _, err := db.ExecContext(ctx, q); err != nil {
+					t.Fatalf("%s: %v", q, err)
+				}
+			}
+			if got, err := migrate.Drift(ctx, db, withEdge(false)); err != nil || len(got) != 0 {
+				t.Errorf("drift after the fill and NOT NULL: %v, %v", got, err)
+			}
 			continue
 		}
 		if len(ds) == 0 || !strings.Contains(ds[0].Code, "MF103") || err == nil || !strings.Contains(err.Error(), "23502") {
