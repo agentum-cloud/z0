@@ -206,13 +206,30 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]Difference, 
 	if enc != "UTF8" {
 		out = append(out, Difference{Kind: Encoding, Text: fmt.Sprintf("the database encoding is %s, z0 needs UTF8", enc)})
 	}
+	// Atlas reads a column of a domain as a user-defined type and shows no default of the domain.
+	domains := map[string]bool{}
+	rows, err := db.QueryContext(ctx, `SELECT typname FROM pg_type WHERE typtype = 'd' AND typdefault IS NOT NULL AND typnamespace = 'public'::regnamespace`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		domains[n] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	for _, c := range changes {
 		switch c := c.(type) {
 		case *schema.AddTable:
 			out = append(out, Difference{Table: c.T.Name, Kind: TableMissing, Text: fmt.Sprintf("table %q is missing", c.T.Name)})
 		case *schema.ModifyTable:
 			for _, m := range c.Changes {
-				out = append(out, driftOf(c.T.Name, m)...)
+				out = append(out, driftOf(c.T.Name, m, domains)...)
 			}
 		default:
 			out = append(out, Difference{Kind: DifferenceOther, Text: fmt.Sprintf("the schema differs: %T", c)})
@@ -236,10 +253,16 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]Difference, 
 }
 
 // fillsItself reports a column whose value the database supplies: serial (Atlas shows the sequence
-// as the type, with no default), identity, or generated.
-func fillsItself(c *schema.Column) bool {
-	if _, ok := c.Type.Type.(*postgres.SerialType); ok {
+// as the type, with no default), identity, generated, or of a domain that has a default (domains
+// is the set of those, in "public").
+func fillsItself(c *schema.Column, domains map[string]bool) bool {
+	switch t := c.Type.Type.(type) {
+	case *postgres.SerialType:
 		return true
+	case *postgres.UserDefinedType:
+		if domains[t.T] {
+			return true
+		}
 	}
 	for _, a := range c.Attrs {
 		switch a.(type) {
@@ -251,7 +274,7 @@ func fillsItself(c *schema.Column) bool {
 }
 
 // driftOf names one change of a table: from is the database, to the declaration.
-func driftOf(table string, c schema.Change) []Difference {
+func driftOf(table string, c schema.Change, domains map[string]bool) []Difference {
 	d := func(name string, k Kind, f string, a ...any) Difference {
 		return Difference{Table: table, Name: name, Kind: k, Text: fmt.Sprintf(f, a...)}
 	}
@@ -259,7 +282,7 @@ func driftOf(table string, c schema.Change) []Difference {
 	case *schema.AddColumn:
 		return []Difference{d(c.C.Name, ColumnMissing, "column %q of table %q is missing", c.C.Name, table)}
 	case *schema.DropColumn:
-		if !c.C.Type.Null && c.C.Default == nil && !fillsItself(c.C) { // z0 never writes it, so every create fails
+		if !c.C.Type.Null && c.C.Default == nil && !fillsItself(c.C, domains) { // z0 never writes it, so every create fails
 			return []Difference{d(c.C.Name, ColumnExtraRequired, "column %q of table %q is not declared and is NOT NULL without a default: every create fails (drop the column, or declare the field)", c.C.Name, table)}
 		}
 		return []Difference{d(c.C.Name, ColumnExtra, "column %q of table %q is not declared", c.C.Name, table)}

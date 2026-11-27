@@ -218,3 +218,30 @@ func TestAMissingUniqueIndexBlocksAndAMissingPlainOneDoesNot(t *testing.T) {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
+
+// A NOT NULL column the declarations lack refuses every create, unless its domain gives it a default.
+func TestAnExtraNotNullColumnOfADomainWithADefaultDoesNotBlock(t *testing.T) {
+	db, u := ddlDB(t)
+	for _, s := range []string{`CREATE DOMAIN plain_n AS int`, `CREATE DOMAIN dflt_n AS int DEFAULT 7`,
+		`ALTER TABLE orders ADD COLUMN a plain_n NOT NULL DEFAULT 1`, // its own default
+		`ALTER TABLE orders ADD COLUMN b dflt_n NOT NULL`,
+		`ALTER TABLE products ADD COLUMN c plain_n NOT NULL DEFAULT 1`} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	if _, err := db.Exec(`ALTER TABLE products ALTER COLUMN c DROP DEFAULT`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := migrate.Drift(context.Background(), readOnly(t, u), fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocking := map[string]bool{}
+	for _, d := range got {
+		blocking[d.Name] = d.Kind == migrate.ColumnExtraRequired
+	}
+	if blocking["a"] || blocking["b"] || !blocking["c"] {
+		t.Errorf("a (own default), b (domain default) must not block, c (none) must: %+v", got)
+	}
+}
