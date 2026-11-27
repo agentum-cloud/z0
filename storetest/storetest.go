@@ -4,6 +4,7 @@ package storetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -38,6 +39,7 @@ var product = z0.Resource{
 		{Name: "listed_at", Type: z0.Time, Required: true, Filter: true, Sort: true},
 		{Name: "active", Type: z0.Bool, Filter: true},
 		{Name: "contact", Type: z0.Email, Filter: true},
+		{Name: "sku", Type: z0.String, Unique: true},
 	},
 }
 
@@ -88,6 +90,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
 		"Missing":           missing,
 		"ListAndCursor":     listAndCursor,
 		"Queries":           queries,
+		"Unique":            unique,
 		"ConcurrentUpdates": concurrentUpdates,
 		"IfMatch":           ifMatch,
 	} {
@@ -471,5 +474,93 @@ func ifMatch(t *testing.T, s z0.Store) {
 	wg.Wait()
 	if wins != 1 || refused != 7 {
 		t.Errorf("%d writers won and %d were refused, want 1 and 7", wins, refused)
+	}
+}
+
+func conflicts(err error, field string) bool {
+	var ce *z0.ConflictError
+	return errors.As(err, &ce) && ce.Field == field && errors.Is(err, z0.ErrConflict)
+}
+
+func unique(t *testing.T, s z0.Store) {
+	body := func(sku any) z0.Record {
+		rec := z0.Record{"name": "n", "price": json.Number("1"), "listed_at": "2026-11-01T08:00:00Z"}
+		if sku != nil {
+			rec["sku"] = sku
+		}
+		return rec
+	}
+	create := func(i int, sku any) (z0.Record, error) { return s.Create(ctx, "product", body(sku), at(i, "")) }
+
+	a, err := create(1, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idA := a["id"].(string)
+	if _, err := create(2, "A"); !conflicts(err, "sku") {
+		t.Errorf("a second A: %v, want a conflict on sku", err)
+	}
+	b, err := create(3, "B")
+	if err != nil {
+		t.Fatalf("B: %v", err)
+	}
+	for i := 4; i <= 5; i++ { // NULL is never equal to NULL
+		if _, err := create(i, nil); err != nil {
+			t.Errorf("a record without sku, the %dth: %v", i, err)
+		}
+	}
+
+	// an update may keep its own value but not take another's
+	if _, ok, err := s.Update(ctx, "product", idA, body("A"), at(6, ""), 0); err != nil || !ok {
+		t.Errorf("Update keeping its own sku: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := s.Update(ctx, "product", idA, body("B"), at(7, ""), 0); !conflicts(err, "sku") || ok {
+		t.Errorf("Update to B: ok=%v err=%v, want a conflict", ok, err)
+	}
+	if got, _, _ := s.Get(ctx, "product", idA); got["sku"] != "A" {
+		t.Errorf("a refused Update changed the record: %v", got)
+	}
+
+	// a deleted record frees its value; restoring it needs the value free again
+	if ok, err := s.Delete(ctx, "product", idA, at(8, ""), 0); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	a2, err := create(9, "A")
+	if err != nil {
+		t.Fatalf("A after A was deleted: %v", err)
+	}
+	if _, ok, err := s.Restore(ctx, "product", idA, at(10, "")); !conflicts(err, "sku") || ok {
+		t.Errorf("Restore while A is taken: ok=%v err=%v, want a conflict", ok, err)
+	}
+	s.Delete(ctx, "product", a2["id"].(string), at(11, ""), 0)
+	if _, ok, err := s.Restore(ctx, "product", idA, at(12, "")); err != nil || !ok {
+		t.Errorf("Restore once A is free: ok=%v err=%v", ok, err)
+	}
+	_ = b
+
+	// of writers that all want the same value, one wins
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	wins, clashes := 0, 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := create(20+i, "Z")
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				wins++
+			case conflicts(err, "sku"):
+				clashes++
+			default:
+				t.Errorf("writer %d: %v", i, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins != 1 || clashes != 7 {
+		t.Errorf("%d writers won and %d clashed, want 1 and 7", wins, clashes)
 	}
 }

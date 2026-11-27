@@ -23,7 +23,7 @@ func main() {
 		Name:   "order",
 		Plural: "orders",
 		Fields: []z0.Field{
-			{Name: "number", Type: z0.String, Required: true, Filter: true},
+			{Name: "number", Type: z0.String, Required: true, Filter: true, Unique: true},
 			{Name: "total", Type: z0.Int, Filter: true},
 			{Name: "paid", Type: z0.Bool, Filter: true},
 			{Name: "placed_at", Type: z0.Time, Filter: true},
@@ -35,7 +35,7 @@ func main() {
 		},
 	}}
 
-	var store z0.Store = z0.NewMemoryStore()
+	var store z0.Store = z0.NewMemoryStore(orders)
 	if *db != "" {
 		store = openPostgres(*db, orders)
 	}

@@ -13,6 +13,18 @@ import (
 // Record is one stored row, user fields and system fields together.
 type Record map[string]any
 
+// ErrConflict matches the error of a write that would give two live records the
+// same value in a Unique field; the error itself is a *ConflictError.
+var ErrConflict = errors.New("z0: unique field conflict")
+
+// ConflictError names the Unique field that already has the value.
+type ConflictError struct{ Field string }
+
+func (e *ConflictError) Error() string {
+	return "z0: a record with this " + e.Field + " already exists"
+}
+func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
+
 // ErrPreconditionFailed is returned by Update and Delete when ifMatch is set
 // and is not the version of the record.
 var ErrPreconditionFailed = errors.New("z0: precondition failed")
@@ -45,10 +57,40 @@ type memTable struct {
 type memStore struct {
 	mu     sync.Mutex
 	tables map[string]*memTable
+	unique map[string][]Field // the Unique fields of each resource
 }
 
-// NewMemoryStore returns a Store that lives in memory, for tests and demos.
-func NewMemoryStore() Store { return &memStore{tables: map[string]*memTable{}} }
+// NewMemoryStore returns a Store that lives in memory, for tests and demos. It
+// needs rs to know which fields are Unique.
+// ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
+func NewMemoryStore(rs []Resource) Store {
+	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]Field{}}
+	for _, r := range rs {
+		for _, f := range r.Fields {
+			if f.Unique {
+				s.unique[r.Name] = append(s.unique[r.Name], f)
+			}
+		}
+	}
+	return s
+}
+
+// clash returns the ConflictError of rec (the record with id, or a new one when
+// id is "") against the live records of t, or nil. s.mu must be held.
+func (s *memStore) clash(resource string, t *memTable, id string, rec Record) error {
+	for _, f := range s.unique[resource] {
+		v := rec[f.Name]
+		if v == nil {
+			continue
+		}
+		for other, row := range t.rows {
+			if other != id && row["deleted_at"] == nil && row[f.Name] != nil && compareValue(f.Type, row[f.Name], v) == 0 {
+				return &ConflictError{Field: f.Name}
+			}
+		}
+	}
+	return nil
+}
 
 // newID returns a random UUID (version 4).
 func newID() string {
@@ -131,6 +173,9 @@ func (s *memStore) Create(_ context.Context, resource string, rec Record, by Sta
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
+	if err := s.clash(resource, t, "", rec); err != nil {
+		return nil, err
+	}
 	rec = StampCreate(rec, by)
 	id := rec["id"].(string)
 	t.rows[id] = rec
@@ -148,6 +193,9 @@ func (s *memStore) Update(_ context.Context, resource, id string, rec Record, by
 	}
 	if ifMatch != 0 && Version(old) != ifMatch {
 		return nil, false, ErrPreconditionFailed
+	}
+	if err := s.clash(resource, t, id, rec); err != nil {
+		return nil, false, err
 	}
 	rec = StampUpdate(old, rec, by)
 	t.rows[id] = rec
@@ -176,6 +224,9 @@ func (s *memStore) Restore(_ context.Context, resource, id string, by Stamp) (Re
 	old, ok := t.rows[id]
 	if !ok || old["deleted_at"] == nil {
 		return nil, false, nil
+	}
+	if err := s.clash(resource, t, id, old); err != nil {
+		return nil, false, err
 	}
 	rec := StampRestore(old, by)
 	t.rows[id] = rec

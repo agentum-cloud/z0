@@ -11,4 +11,7 @@ type Field struct {
 	// gives it an index. Only a Required Int or Time field can be sorted, so the
 	// column is never NULL.
 	Sort bool
+	// Unique means no two live records have the same value here; a write that
+	// would make one answers 409. A NULL is never equal to another. Not for Money.
+	Unique bool
 }

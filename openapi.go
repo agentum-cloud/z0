@@ -84,6 +84,16 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			},
 		}
 	}
+	for _, r := range rs {
+		if len(r.UniqueIndexes()) == 0 {
+			continue
+		}
+		item := paths["/"+r.Plural+"/{id}"].(obj)
+		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["put"].(obj), item["patch"].(obj),
+			paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)} {
+			op["responses"].(obj)["409"] = problemResp("a Unique field already has this value")
+		}
+	}
 	schemas["problem"] = obj{ // RFC 9457 problem details
 		"type": "object",
 		"properties": obj{

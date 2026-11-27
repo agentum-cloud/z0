@@ -1,5 +1,7 @@
 package z0
 
+import "fmt"
+
 // Column is one PostgreSQL column of a resource's table; Def is what follows
 // the name in CREATE TABLE.
 type Column struct{ Name, Def string }
@@ -84,4 +86,19 @@ func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
 		return nil, false
 	}
 	return t.codec.enc(v)[0], true
+}
+
+// UniqueIndex is the partial unique index of a field with Unique. The name is the
+// plural and the position of the field, so it fits PostgreSQL's 63 bytes, and a
+// Store finds the field of a violated index by it.
+type UniqueIndex struct{ Name, Field string }
+
+func (r Resource) UniqueIndexes() []UniqueIndex {
+	var out []UniqueIndex
+	for i, f := range r.Fields {
+		if f.Unique {
+			out = append(out, UniqueIndex{fmt.Sprintf("%s_u%d", r.Plural, i+1), f.Name})
+		}
+	}
+	return out
 }

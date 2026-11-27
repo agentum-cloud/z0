@@ -15,7 +15,7 @@ import (
 
 func newServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{order}, NewMemoryStore())
+	h, err := Handler([]Resource{order}, NewMemoryStore([]Resource{order}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestConcurrentPatches(t *testing.T) {
 }
 
 func TestHandlerRejectsBadResources(t *testing.T) {
-	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
+	if _, err := Handler([]Resource{order, order}, NewMemoryStore(nil)); err == nil {
 		t.Fatal("want error for duplicate resources")
 	}
 }

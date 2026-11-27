@@ -3,6 +3,7 @@ package z0
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -18,12 +19,13 @@ var product = Resource{
 		{Name: "listed_at", Type: Time, Required: true, Filter: true, Sort: true},
 		{Name: "active", Type: Bool, Filter: true},
 		{Name: "contact", Type: Email, Filter: true},
+		{Name: "sku", Type: String, Unique: true},
 	},
 }
 
 func productServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{product}, NewMemoryStore())
+	h, err := Handler([]Resource{product}, NewMemoryStore([]Resource{product}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,5 +256,102 @@ func TestValidateListRules(t *testing.T) {
 		if err := c.r.Validate(); (err != nil) != c.wantErr {
 			t.Errorf("%s: Validate() = %v, wantErr %v", name, err, c.wantErr)
 		}
+	}
+}
+
+func TestUniqueOverHTTP(t *testing.T) {
+	h := productServer(t)
+	post := func(sku string) *httptest.ResponseRecorder {
+		return do(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"`+sku+`"}`)
+	}
+	idOf := func(w *httptest.ResponseRecorder) string {
+		var r Record
+		json.Unmarshal(w.Body.Bytes(), &r)
+		return r["id"].(string)
+	}
+	a := post("A")
+	if a.Code != 201 {
+		t.Fatalf("A: %d %s", a.Code, a.Body)
+	}
+	dup := post("A")
+	if dup.Code != 409 || dup.Header().Get("Content-Type") != "application/problem+json" || !strings.Contains(dup.Body.String(), "sku") {
+		t.Fatalf("a second A: %d %s", dup.Code, dup.Body)
+	}
+	b := post("B")
+	// PUT and PATCH to a taken value, and to its own
+	path := "/products/" + idOf(b)
+	if w := do(h, "PUT", path, `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"A"}`); w.Code != 409 {
+		t.Errorf("PUT to a taken sku: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"sku":"A"}`); w.Code != 409 {
+		t.Errorf("PATCH to a taken sku: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"sku":"B"}`); w.Code != 200 {
+		t.Errorf("PATCH to its own sku: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"sku":null}`); w.Code != 200 { // a unique field may be empty
+		t.Errorf("PATCH removing sku: %d %s", w.Code, w.Body)
+	}
+	// delete frees the value, restore of the old one then conflicts
+	idA := idOf(a)
+	do(h, "DELETE", "/products/"+idA, "")
+	if w := post("A"); w.Code != 201 {
+		t.Fatalf("A after delete: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/products/"+idA+"/restore", ""); w.Code != 409 {
+		t.Errorf("restore while A is taken: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
+	has409 := func(r Resource) map[string]bool {
+		raw, _ := OpenAPI([]Resource{r})
+		var spec struct {
+			Paths map[string]map[string]json.RawMessage
+		}
+		json.Unmarshal(raw, &spec)
+		out := map[string]bool{}
+		for path, item := range spec.Paths {
+			for method, op := range item {
+				if method != "parameters" {
+					out[method+" "+path] = strings.Contains(string(op), `"409"`)
+				}
+			}
+		}
+		return out
+	}
+	with := has409(product)
+	for _, op := range []string{"post /products", "put /products/{id}", "patch /products/{id}", "post /products/{id}/restore"} {
+		if !with[op] {
+			t.Errorf("%s should document 409", op)
+		}
+	}
+	for _, op := range []string{"get /products", "get /products/{id}", "delete /products/{id}"} {
+		if with[op] {
+			t.Errorf("%s should not document 409", op)
+		}
+	}
+	for op, got := range has409(order) {
+		if got {
+			t.Errorf("order has no Unique field, yet %s documents 409", op)
+		}
+	}
+}
+
+func TestUniqueRules(t *testing.T) {
+	with := func(f Field) Resource { return Resource{Name: "t", Plural: "ts", Fields: []Field{f}} }
+	if err := with(Field{Name: "a", Type: Money, Unique: true}).Validate(); err == nil {
+		t.Error("Unique on Money should be refused")
+	}
+	if err := with(Field{Name: "a", Type: Email, Unique: true}).Validate(); err != nil {
+		t.Errorf("Unique on Email: %v", err)
+	}
+	ddl, err := SQL([]Resource{product})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `CREATE UNIQUE INDEX "products_u6" ON "products" ("sku") WHERE "deleted_at" IS NULL;`
+	if !strings.Contains(ddl, want) {
+		t.Errorf("missing %s in:\n%s", want, ddl)
 	}
 }

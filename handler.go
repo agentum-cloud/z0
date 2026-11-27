@@ -104,6 +104,9 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	rec, err := h.store.Create(req.Context(), h.r.Name, rec, stampOf(req))
+	if conflict(w, err) {
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -124,6 +127,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case errors.Is(err, ErrPreconditionFailed):
 		changed(w)
+	case conflict(w, err):
 	case err != nil:
 		fail(w, err)
 	case !found:
@@ -190,6 +194,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			continue // someone else wrote first: read again and redo the merge
+		case conflict(w, err):
 		case err != nil:
 			fail(w, err)
 		case !found:
@@ -205,6 +210,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	rec, found, err := h.store.Restore(req.Context(), h.r.Name, req.PathValue("id"), stampOf(req))
 	switch {
+	case conflict(w, err):
 	case err != nil:
 		fail(w, err)
 	case !found:
@@ -328,6 +334,16 @@ func reply(w http.ResponseWriter, code int, v any) {
 // problem answers with an RFC 9457 problem details document.
 // ponytail: no type or instance members; add a type URI per error kind when
 // clients need to branch on it.
+// conflict answers 409 when err says a Unique field already has the value.
+func conflict(w http.ResponseWriter, err error) bool {
+	var ce *ConflictError
+	if !errors.As(err, &ce) {
+		return false
+	}
+	problem(w, http.StatusConflict, fmt.Sprintf("a record with this %s already exists", ce.Field))
+	return true
+}
+
 func problem(w http.ResponseWriter, code int, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(code)

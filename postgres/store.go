@@ -22,9 +22,10 @@ const maxAttempts = 10
 
 type table struct {
 	r      z0.Resource
-	cols   map[string]bool // column names
-	name   string          // quoted
-	sel    string          // SELECT <columns> FROM <table>
+	cols   map[string]bool   // column names
+	unique map[string]string // unique index name to its field
+	name   string            // quoted
+	sel    string            // SELECT <columns> FROM <table>
 	insert string
 	update string // UPDATE: every column but id, WHERE id = $1
 }
@@ -42,7 +43,10 @@ func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 	}
 	s := &Store{pool: pool, tables: map[string]*table{}}
 	for _, r := range rs {
-		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}}
+		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string]string{}}
+		for _, u := range r.UniqueIndexes() {
+			t.unique[u.Name] = u.Field
+		}
 		var cols, marks, sets []string
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true
@@ -59,6 +63,17 @@ func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 		s.tables[r.Name] = t
 	}
 	return s, nil
+}
+
+// fail turns the violation of a unique index into the ConflictError of its field.
+func (t *table) fail(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		if field, ok := t.unique[pe.ConstraintName]; ok {
+			return &z0.ConflictError{Field: field}
+		}
+	}
+	return err
 }
 
 func (s *Store) table(resource string) (*table, error) {
@@ -193,7 +208,7 @@ func (s *Store) Create(ctx context.Context, resource string, rec z0.Record, by z
 		_, err := tx.Exec(ctx, t.insert, t.r.Values(out)...)
 		return err
 	})
-	return out, err
+	return out, t.fail(err)
 }
 
 func (s *Store) Update(ctx context.Context, resource, id string, rec z0.Record, by z0.Stamp, ifMatch int64) (z0.Record, bool, error) {
@@ -238,7 +253,10 @@ func (s *Store) change(ctx context.Context, resource, id string, live bool, ifMa
 		out, found = next(old), true
 		return t.write(ctx, tx, out)
 	})
-	return out, found, err
+	if err != nil { // no record when the write failed
+		return nil, false, t.fail(err)
+	}
+	return out, found, nil
 }
 
 // run executes fn in a SERIALIZABLE transaction. It retries on 40001 and 40P01

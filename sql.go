@@ -59,6 +59,9 @@ func writeTable(b *strings.Builder, r Resource) error {
 		}
 		fmt.Fprintf(b, "CREATE INDEX ON %s (%s) WHERE \"deleted_at\" IS NULL;\n", table, strings.Join(cols, ", "))
 	}
+	for _, u := range r.UniqueIndexes() {
+		fmt.Fprintf(b, "CREATE UNIQUE INDEX %s ON %s (%s) WHERE \"deleted_at\" IS NULL;\n", quote(u.Name), table, quote(u.Field))
+	}
 	index("created_at", "id")
 	index("updated_at", "id")
 	for _, f := range r.Fields {
