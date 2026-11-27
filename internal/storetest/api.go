@@ -60,6 +60,7 @@ func Post(rs []model.Resource, s model.Store, path, body string) (code int, answ
 // versioned wraps h so that a write that names no version names the current one:
 // the checks that are not about If-Match need not carry it. A request that sets
 // the header itself, even to "", is passed on as it is.
+// A copy of it is in internal/rest/autoversion_test.go (that package's tests cannot import this one); keep the two in step.
 func versioned(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		path := strings.TrimSuffix(req.URL.Path, "/restore")

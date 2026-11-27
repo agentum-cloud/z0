@@ -17,6 +17,11 @@ func newMemory(t *testing.T, rs []model.Resource) model.Store { return memstore.
 func TestMemoryStore(t *testing.T)    { storetest.Run(t, newMemory) }
 func TestMemoryStoreAPI(t *testing.T) { storetest.RunAPI(t, newMemory) }
 
+// TestMemoryStoreRunsAgain: the API holds when every write runs twice, as a retried PostgreSQL transaction does.
+func TestMemoryStoreRunsAgain(t *testing.T) {
+	storetest.RunAPI(t, func(t *testing.T, rs []model.Resource) model.Store { return storetest.Rerun(memstore.New(rs...)) })
+}
+
 // TestUnknownResource: a Store knows only the resources it was made for, as the PostgreSQL Store does.
 func TestUnknownResource(t *testing.T) {
 	s := memstore.New(model.Resource{Name: "Known"})
