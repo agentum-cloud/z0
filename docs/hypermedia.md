@@ -1,6 +1,6 @@
 # z0 Hypermedia
 
-**Status: draft 1, accepted by Calvin 2026-11-27.** Media type `application/vnd.z0+json`, not registered. This file
+**Status: draft 1.** Media type `application/vnd.z0+json`, not registered. This file
 says what z0 will answer; where the code does not yet, §10 lists the difference.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
@@ -199,7 +199,7 @@ correctly.
 
 ## 10. Where the code is not yet
 
-This draft is ahead of the code in these places; each is a story.
+This draft is ahead of the code in these places.
 - Nothing answers `application/vnd.z0+json` yet, nor `GET /`, and `If-Match` reads `"3"` and not `"3.z0"`.
 - `href`s will be built from the request, with the base path of the handler (`WithBasePath`, built) added when a proxy
   removes it.

@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Package e2e drives the MCP server against a real z0 handler. It is a module of its own, never
 // installed, so the program's module needs no z0 and no replace. It replays the scenario of the walker
 // of z0 (walker_test.go in the library) through the two tools alone: a model that knows the entry

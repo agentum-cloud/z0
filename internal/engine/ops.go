@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 package engine
 
 import "github.com/agentum-cloud/z0/internal/model"

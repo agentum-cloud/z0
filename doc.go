@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Package z0 serves a declaration of resources as an HTTP API with its OpenAPI 3.1 description, hypermedia and an explorer.
 //
 // A resource is a struct that embeds [Schema] and lists its [Field]s:

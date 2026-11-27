@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Command app is the application the end-to-end tests start as a process: one resource, ticket, on a memory store or on PostgreSQL (DATABASE_URL).
 // E2E_BASE_PATH is the prefix a reverse proxy in front of it removes.
 package main

@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Package migrate describes the database of the declarations as an Atlas realm
 // and writes its DDL. It never connects to a database and never runs DDL: a
 // person reads the text and the team's own tool applies it.

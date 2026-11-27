@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Command z0-mcp is an MCP server for a z0 service: two tools, open and run, that read z0 Hypermedia.
 // Z0_URL is the entry URL of the service. It speaks MCP on stdin and stdout; its log goes to stderr.
 package main

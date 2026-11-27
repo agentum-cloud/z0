@@ -1,5 +1,8 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Command layers checks that the files of the root package keep to their layers: a use of a name declared in a file that goes
-// to another package must be a use of a package of a lower layer (see the hub's Epic 2). It reads a table of "file package"
+// to another package must be a use of a package of a lower layer (see bin/layers.txt). It reads a table of "file package"
 // lines, parses the production files of the current directory and resolves every use with go/types.
 package main
 
@@ -23,15 +26,13 @@ import (
 
 var layer = map[string]int{"model": 0, "engine": 1, "memstore": 2, "migrate": 2, "rest": 3, "explorer": 3, "facade": 4}
 
-// pkgLayer is the table of the Epic: the layer of each package of the module, by its directory ("." is the root package z0). A
+// pkgLayer is the table of the layers: the layer of each package of the module, by its directory ("." is the root package z0). A
 // package that is not here is not checked yet; one that is here may import only a package of a lower layer.
 var pkgLayer = map[string]int{
 	"internal/generate": 0, "internal/model": 0, "internal/engine": 1,
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
 	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 3,
 	"internal/storetest": 4, ".": 5,
-	// the public storetest forwards to internal/storetest for the users of the library until story 2.7; it is above the root, so nothing inside internal/ may import it
-	"storetest": 6,
 }
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the

@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Package mcp is the MCP server of z0: two tools, open and run, that read z0 Hypermedia
 // (docs/hypermedia.md) and know no resource. See docs/mcp.md.
 package mcp

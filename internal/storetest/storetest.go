@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Package storetest holds the tests every Store must pass. Run tests the
 // storage a Store provides, through Tx; RunAPI tests the API on top of it, over
 // HTTP, so the rules written once in z0 (versions, If-Match, soft delete, unique

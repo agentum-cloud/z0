@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Command z0 is the tool of the z0 library. `z0 generate [dir]` writes z0_gen.go, the list of the schema types of the package in
 // dir (default "."); `z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date, for CI. Exit codes: 0 ok,
 // 1 error, 2 usage.

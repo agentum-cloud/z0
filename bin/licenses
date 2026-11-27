@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
 # bin/licenses: writes THIRD_PARTY.md, the list of the modules linked into z0 and its programs with their versions and licenses.
 # The license is read from the LICENSE file of each module in the module cache and classified by its text.
 # bin/licenses -check writes nothing and exits 1 when THIRD_PARTY.md is out of date. A license it cannot classify stops it.

@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Package generate writes z0_gen.go, the explicit list of the schema types of a package: `var All = []any{A{}, B{}}`.
 // It reads the syntax only (go/parser, no type loading): a schema type is a package-level struct type with an embedded
 // field named Schema, selected from the import of module github.com/agentum-cloud/z0 under whatever name the file gives it.

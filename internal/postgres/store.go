@@ -1,3 +1,6 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
 // Package postgres is the PostgreSQL Store of z0. Its tables are the ones
 // migrate.DDL writes. Every write transaction runs at SERIALIZABLE and is run again
 // when PostgreSQL asks for it.
