@@ -1,11 +1,13 @@
 package z0
 
 import (
+	"context"
 	"flag"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -48,5 +50,16 @@ func TestThePublicNamesStillWork(t *testing.T) {
 	}
 	if spec, err := OpenAPI([]Resource{order}, WithBasePath("/api")); err != nil || len(spec) == 0 {
 		t.Fatalf("OpenAPI: %v", err)
+	}
+}
+
+// The two functions of the root that only the stores of other packages call still forward: a new record is made, and a purge of a
+// store with no Idempotency-Key forgets none.
+func TestTheForwardingFuncsStillWork(t *testing.T) {
+	if r := NewRecord(Record{"number": "A"}, Stamp{}); r["number"] != "A" {
+		t.Fatalf("NewRecord: %v", r)
+	}
+	if n, err := PurgeKeys(context.Background(), NewMemoryStore(order), time.Now()); err != nil || n != 0 {
+		t.Fatalf("PurgeKeys: %d %v", n, err)
 	}
 }
