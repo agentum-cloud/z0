@@ -18,7 +18,7 @@ func keyed(h http.Handler, method, path, body, key string) *httptest.ResponseRec
 func countOrders(t *testing.T, h http.Handler) int {
 	t.Helper()
 	var p page
-	json.Unmarshal(do(h, "GET", "/orders?limit=200", "").Body.Bytes(), &p)
+	unmarshal(t, do(h, "GET", "/orders?limit=200", "").Body.Bytes(), &p)
 	return len(p.Items)
 }
 
@@ -224,7 +224,7 @@ func TestSpecDocumentsTheKey(t *testing.T) {
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
 	}
-	json.Unmarshal(raw, &spec)
+	unmarshal(t, raw, &spec)
 	has := func(path, method string) (key, c422 bool) {
 		op := string(spec.Paths[path][method])
 		return strings.Contains(op, `"Idempotency-Key"`), strings.Contains(op, `"422"`)

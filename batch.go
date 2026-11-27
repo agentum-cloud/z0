@@ -2,6 +2,7 @@ package z0
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -54,11 +55,15 @@ func (h resourceHandler) batch(w http.ResponseWriter, req *http.Request) {
 	}
 	ops, bad, err := h.parseBatch(raw)
 	if err != nil {
-		problem(w, http.StatusBadRequest, err.Error())
+		problem(w, http.StatusBadRequest, codeInvalidBatch, err.Error())
 		return
 	}
 	if len(bad) > 0 {
-		problemWith(w, http.StatusBadRequest, fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(bad), len(ops)),
+		faulty := map[any]bool{} // an operation with several faults is one operation
+		for _, b := range bad {
+			faulty[b["index"]] = true
+		}
+		problemWith(w, http.StatusBadRequest, codeInvalidBatch, fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(faulty), len(ops)),
 			map[string]any{"errors": bad})
 		return
 	}
@@ -80,7 +85,7 @@ func (h resourceHandler) parseBatch(raw Record) (ops []batchOp, bad []map[string
 		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", maxBatch)
 	}
 	fault := func(i int, format string, args ...any) {
-		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "detail": fmt.Sprintf(format, args...)})
+		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": codeInvalidOperation, "detail": fmt.Sprintf(format, args...)})
 	}
 	for i, item := range list {
 		m, ok := item.(map[string]any)
@@ -89,69 +94,75 @@ func (h resourceHandler) parseBatch(raw Record) (ops []batchOp, bad []map[string
 			ops = append(ops, batchOp{})
 			continue
 		}
-		op, problem := h.parseOp(m)
+		op, problem, fields := h.parseOp(m)
 		if problem != "" {
 			fault(i, "%s", problem)
+		}
+		for _, fe := range fields { // a fault of a field of the body is an item of its own
+			bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": fe.code, "field": fe.field, "detail": fe.detail})
 		}
 		ops = append(ops, op)
 	}
 	return ops, bad, nil
 }
 
-// parseOp checks one operation; the second result is what is wrong with it, or "".
-func (h resourceHandler) parseOp(m map[string]any) (batchOp, string) {
+// parseOp checks one operation; the second result is what is wrong with it, or "",
+// and the third the faults of the fields of its body.
+func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldError) {
 	for k := range m {
 		if k != "op" && k != "id" && k != "if_match" && k != "body" {
-			return batchOp{}, fmt.Sprintf("unknown member %q", k)
+			return batchOp{}, fmt.Sprintf("unknown member %q", k), nil
 		}
 	}
 	name, _ := m["op"].(string)
 	if !batchOps[name] {
-		return batchOp{}, `op must be "create", "update", "patch", "delete" or "restore"`
+		return batchOp{}, `op must be "create", "update", "patch", "delete" or "restore"`, nil
 	}
 	op := batchOp{op: name}
 	if _, has := m["id"]; has != (name != "create") {
 		if name == "create" {
-			return op, "a create has no id; the record gets one"
+			return op, "a create has no id; the record gets one", nil
 		}
-		return op, name + " needs the id of the record"
+		return op, name + " needs the id of the record", nil
 	}
 	if name != "create" {
 		id, _ := m["id"].(string)
 		if op.id = canonicalID(id); op.id == "" {
-			return op, "id must be a UUID"
+			return op, "id must be a UUID", nil
 		}
 	}
 	if v, has := m["if_match"]; has {
 		n, ok := v.(json.Number)
 		version, err := n.Int64()
 		if name == "create" || !ok || err != nil || version < 1 {
-			return op, "if_match must be the version of the record, a whole number from 1, and a create has none"
+			return op, "if_match must be the version of the record, a whole number from 1, and a create has none", nil
 		}
 		op.ifMatch = version
 	}
 	body, hasBody := m["body"]
 	if needsBody := name == "create" || name == "update" || name == "patch"; hasBody != needsBody {
 		if needsBody {
-			return op, name + " needs a body"
+			return op, name + " needs a body", nil
 		}
-		return op, name + " has no body"
+		return op, name + " has no body", nil
 	}
 	if hasBody {
 		rec, ok := body.(map[string]any)
 		if !ok {
-			return op, "body must be an object"
+			return op, "body must be an object", nil
 		}
 		op.body = Record(rec)
 		stripSystem(op.body)
 		h.normalize(op.body)
 		if name != "patch" { // a patch is checked after it is merged
-			if err := h.check(op.body); err != nil {
-				return op, err.Error()
+			h.defaults(op.body)
+			var inv *invalid
+			if errors.As(h.check(op.body), &inv) {
+				return op, "", inv.errs
 			}
 		}
 	}
-	return op, ""
+	return op, "", nil
 }
 
 // runBatch does the operations in order inside tx. It may run more than once,

@@ -56,13 +56,13 @@ func call(h http.Handler, method, path, body string, hdr ...string) reply {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	r := reply{code: w.Code, hdr: w.Header(), body: w.Body.String()}
-	json.Unmarshal(w.Body.Bytes(), &r.rec)
+	_ = json.Unmarshal(w.Body.Bytes(), &r.rec) // a 204 has no body
 	return r
 }
 
 func as(h http.Handler, actor string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), actor)))
+		h.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), z0.Actor{ID: actor})))
 	})
 }
 
@@ -246,8 +246,7 @@ func apiConcurrentPatch(t *testing.T, h http.Handler) {
 	r := mustCreate(t, h, "orders", `{"number":"A"}`)
 	path := "/orders/" + r.rec["id"].(string)
 	patches := []string{`{"total":7}`, `{"paid":true}`, `{"contact":"a@example.com"}`, `{"phone":"+84901234567"}`,
-		`{"website":"https://example.com"}`, `{"domain":"example.com"}`, `{"placed_at":"2026-01-01T00:00:00Z"}`,
-		`{"price":{"amount":5,"currency":"USD"}}`}
+		`{"website":"https://example.com"}`, `{"domain":"example.com"}`, `{"placed_at":"2026-01-01T00:00:00Z"}`}
 	var wg sync.WaitGroup
 	for _, p := range patches {
 		wg.Add(1)
@@ -260,21 +259,13 @@ func apiConcurrentPatch(t *testing.T, h http.Handler) {
 	}
 	wg.Wait()
 	g := call(h, "GET", path, "")
-	for _, k := range []string{"total", "paid", "contact", "phone", "website", "domain", "placed_at", "price"} {
+	for _, k := range []string{"total", "paid", "contact", "phone", "website", "domain", "placed_at"} {
 		if g.rec[k] == nil {
 			t.Errorf("a patch was lost: %s is missing in %s", k, g.body)
 		}
 	}
-	if g.hdr.Get("ETag") != `"9"` {
-		t.Errorf("ETag %q, want one version per patch (\"9\")", g.hdr.Get("ETag"))
-	}
-
-	// a patch inside an object merges it
-	if c := call(h, "PATCH", path, `{"price":{"currency":"EUR"}}`); c.code != 200 {
-		t.Fatalf("patch of one member: %d %s", c.code, c.body)
-	}
-	if g := call(h, "GET", path, ""); !strings.Contains(g.body, `"amount":5`) || !strings.Contains(g.body, `"EUR"`) {
-		t.Errorf("the other member was lost: %s", g.body)
+	if g.hdr.Get("ETag") != `"8"` {
+		t.Errorf("ETag %q, want one version per patch (\"8\")", g.hdr.Get("ETag"))
 	}
 }
 
@@ -340,7 +331,9 @@ func apiContendedPatch(t *testing.T, h http.Handler) {
 func apiIdempotency(t *testing.T, h http.Handler) {
 	n := func() int {
 		var p struct{ Items []z0.Record }
-		json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p)
+		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
+			t.Fatal(err)
+		}
 		return len(p.Items)
 	}
 	first := call(h, "POST", "/orders", `{"number":"A","total":5}`, "Idempotency-Key", "k1")
@@ -404,7 +397,9 @@ func apiBatch(t *testing.T, h http.Handler) {
 	}
 	numbers := func() string {
 		var p struct{ Items []z0.Record }
-		json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p)
+		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
+			t.Fatal(err)
+		}
 		var out []string
 		for _, r := range p.Items {
 			out = append(out, r["number"].(string))

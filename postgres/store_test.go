@@ -46,7 +46,7 @@ func newDB(t *testing.T, rs []z0.Resource) *pgxpool.Pool {
 	if _, err := admin.Exec(context.Background(), "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)") })
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)") })
 
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {

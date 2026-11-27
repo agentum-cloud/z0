@@ -85,15 +85,18 @@ func TestTheHandlerServesTheTable(t *testing.T) {
 		}
 	}
 	for path, methods := range known {
-		if strings.HasSuffix(path, "/batch") {
-			continue // "batch" is also an {id}, which no record has, so the router sends GET, PUT, PATCH and DELETE to the record routes
-		}
 		for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			if methods[m] {
 				continue
 			}
-			if w := withType(h, m, path, `{}`, "application/json"); w.Code != 405 {
+			w := withType(h, m, path, `{}`, "application/json")
+			if w.Code != 405 {
 				t.Errorf("%s %s is not in the table and answers %d, want 405", m, path, w.Code)
+			}
+			for have := range methods { // Allow says what the path does take
+				if !strings.Contains(w.Header().Get("Allow"), have) {
+					t.Errorf("%s %s: Allow %q lacks %s", m, path, w.Header().Get("Allow"), have)
+				}
 			}
 		}
 	}
@@ -110,7 +113,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 		var spec struct {
 			Paths map[string]map[string]json.RawMessage
 		}
-		json.Unmarshal(raw, &spec)
+		unmarshal(t, raw, &spec)
 		inSpec := 0
 		for _, item := range spec.Paths {
 			for method := range item {
@@ -134,7 +137,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 				Parameters  []struct{ Name string }
 				Responses   map[string]json.RawMessage
 			}
-			json.Unmarshal(raw, &o)
+			unmarshal(t, raw, &o)
 			has := func(name string) bool {
 				for _, p := range o.Parameters {
 					if p.Name == name {
@@ -149,7 +152,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 			if o.Responses[itoa(op.Success)] == nil || o.Responses["default"] == nil {
 				t.Errorf("%s has no answer for its success %d", op.Key(r), op.Success)
 			}
-			if (o.Responses["415"] != nil) != (op.Body != BodyNone) || (o.Responses["412"] != nil && !op.Version && op.Name != "batch") ||
+			if (o.Responses["415"] != nil) != (op.Body != BodyNone) || (o.Responses["413"] != nil) != (op.Body != BodyNone) || (o.Responses["412"] != nil && !op.Version && op.Name != "batch") ||
 				(o.Responses["422"] != nil) != op.Idempotent {
 				t.Errorf("%s: 415, 412 or 422 do not follow from its row", op.Key(r))
 			}

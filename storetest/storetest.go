@@ -29,8 +29,6 @@ var order = z0.Resource{
 		{Name: "phone", Type: z0.Phone},
 		{Name: "website", Type: z0.URL},
 		{Name: "domain", Type: z0.Domain},
-		{Name: "price", Type: z0.Money},
-		{Name: "invoice_currency", Type: z0.Currency},
 	},
 }
 
@@ -68,7 +66,6 @@ func full(number string) z0.Record {
 		"number": number, "total": json.Number("-7"), "paid": false,
 		"placed_at": "2026-11-27T08:00:00Z", "contact": "a@example.com", "phone": "+84901234567",
 		"website": "https://example.com", "domain": "example.com",
-		"price": map[string]any{"amount": json.Number("1050"), "currency": "USD"}, "invoice_currency": "EUR",
 	}
 }
 
@@ -591,7 +588,7 @@ func lostUpdates(t *testing.T, s z0.Store) {
 			err := s.Do(ctx, func(tx z0.Tx) error {
 				cur, ok, err := tx.Get("order", id)
 				if err != nil || !ok {
-					return fmt.Errorf("Get: %v %v", ok, err)
+					return fmt.Errorf("get: %v %v", ok, err)
 				}
 				next := copyRec(cur)
 				v, _ := cur["version"].(json.Number).Int64()

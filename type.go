@@ -24,9 +24,15 @@ const (
 	Phone
 	URL
 	Domain
-	Money
-	Currency
 	typeCount // the number of types, not a type
+)
+
+// The longest value of Email, URL and Domain, in bytes; the schema says the same as
+// the check (for text that is not ASCII it says more, since it counts characters).
+const (
+	maxEmail  = 254
+	maxURL    = 2048
+	maxDomain = 253
 )
 
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
@@ -34,75 +40,54 @@ const (
 type typeInfo struct {
 	schema  map[string]any
 	check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
-	columns []column         // the PostgreSQL columns that hold a value of this type
-	codec   codec            // converts a value to and from those columns
+	sqlType string           // the PostgreSQL type of the column that holds a value of this type
+	codec   codec            // converts a value to and from that column
 	// normalize, when set, gives the one canonical form of a string value. The
 	// handler applies it to every body and filter value, so two spellings of
 	// one value cannot be two records, or get past a Unique field.
 	normalize func(string) string
 }
 
-// column is one PostgreSQL column of a field; the name is the field name plus suffix.
-type column struct{ suffix, sqlType string }
-
-func col(sqlType string) []column { return []column{{"", sqlType}} }
-
-// codec converts a Record value to column values and back. enc gets a non-nil
-// value and returns one value per column; dec gets the column values and
-// returns nil when the value is NULL.
+// codec converts a Record value to its column value and back. enc gets a non-nil
+// value; dec gets the column value and returns nil when it is NULL.
 type codec struct {
-	enc func(v any) []any
-	dec func(vals []any) any
+	enc func(v any) any
+	dec func(v any) any
 }
 
 var (
-	plain = codec{ // one column that holds the value as it is
-		enc: func(v any) []any { return []any{v} },
-		dec: func(vals []any) any { return vals[0] },
+	plain = codec{ // the column holds the value as it is
+		enc: func(v any) any { return v },
+		dec: func(v any) any { return v },
 	}
 	intCodec = codec{
-		enc: func(v any) []any { n, _ := v.(json.Number).Int64(); return []any{n} },
-		dec: func(vals []any) any {
-			if n, ok := vals[0].(int64); ok {
+		enc: func(v any) any { n, _ := v.(json.Number).Int64(); return n },
+		dec: func(v any) any {
+			if n, ok := v.(int64); ok {
 				return json.Number(strconv.FormatInt(n, 10))
 			}
 			return nil
 		},
 	}
 	timeCodec = codec{ // the Record holds RFC 3339 text, the column a time
-		enc: func(v any) []any { t, _ := time.Parse(time.RFC3339, v.(string)); return []any{t} },
-		dec: func(vals []any) any {
-			if t, ok := vals[0].(time.Time); ok {
+		enc: func(v any) any { t, _ := time.Parse(time.RFC3339, v.(string)); return t },
+		dec: func(v any) any {
+			if t, ok := v.(time.Time); ok {
 				return t.UTC().Format(time.RFC3339Nano)
 			}
 			return nil
 		},
 	}
-	moneyCodec = codec{
-		enc: func(v any) []any {
-			m := v.(map[string]any)
-			n, _ := m["amount"].(json.Number).Int64()
-			return []any{n, m["currency"]}
-		},
-		dec: func(vals []any) any {
-			n, ok1 := vals[0].(int64)
-			c, ok2 := vals[1].(string)
-			if !ok1 || !ok2 {
-				return nil
-			}
-			return map[string]any{"amount": json.Number(strconv.FormatInt(n, 10)), "currency": c}
-		},
-	}
 	uuidCodec = codec{ // the Record holds the text form, the column 16 bytes
-		enc: func(v any) []any {
+		enc: func(v any) any {
 			b, ok := parseUUID(v.(string))
 			if !ok {
-				return []any{nil}
+				return nil
 			}
-			return []any{b}
+			return b
 		},
-		dec: func(vals []any) any {
-			if b, ok := vals[0].([16]byte); ok {
+		dec: func(v any) any {
+			if b, ok := v.([16]byte); ok {
 				return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 			}
 			return nil
@@ -126,60 +111,42 @@ var types = map[Type]typeInfo{
 	String: {
 		schema:  map[string]any{"type": "string"},
 		check:   str(func(string) bool { return true }),
-		columns: col("text"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 	Int: {
 		schema:  map[string]any{"type": "integer", "format": "int64"},
 		check:   validInt,
-		columns: col("bigint"), codec: intCodec,
+		sqlType: "bigint", codec: intCodec,
 	},
 	Bool: {
 		schema:  map[string]any{"type": "boolean"},
 		check:   func(v any) bool { _, ok := v.(bool); return ok },
-		columns: col("boolean"), codec: plain,
+		sqlType: "boolean", codec: plain,
 	},
 	Time: {
 		schema:  map[string]any{"type": "string", "format": "date-time"},
 		check:   str(validTime),
-		columns: col("timestamptz"), codec: timeCodec, normalize: normalizeTime,
+		sqlType: "timestamptz", codec: timeCodec, normalize: normalizeTime,
 	},
 	Email: {
-		schema:  map[string]any{"type": "string", "format": "email", "description": "kept in lower case"},
+		schema:  map[string]any{"type": "string", "format": "email", "maxLength": maxEmail, "description": "kept in lower case"},
 		check:   str(validEmail),
-		columns: col("text"), codec: plain, normalize: strings.ToLower,
+		sqlType: "text", codec: plain, normalize: strings.ToLower,
 	},
 	Phone: {
 		schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
 		check:   str(e164.MatchString),
-		columns: col("text"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 	URL: {
-		schema:  map[string]any{"type": "string", "format": "uri"},
+		schema:  map[string]any{"type": "string", "format": "uri", "maxLength": maxURL},
 		check:   str(validURL),
-		columns: col("text"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 	Domain: {
-		schema:  map[string]any{"type": "string", "format": "hostname"},
+		schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": maxDomain},
 		check:   str(validDomain),
-		columns: col("text"), codec: plain,
-	},
-	Money: {
-		schema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"amount":   map[string]any{"type": "integer", "format": "int64", "description": "minor units, e.g. cents"},
-				"currency": currencySchema(),
-			},
-			"required":             []string{"amount", "currency"},
-			"additionalProperties": false,
-		},
-		check:   validMoney,
-		columns: []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}, codec: moneyCodec,
-	},
-	Currency: {
-		schema:  currencySchema(),
-		check:   str(validCurrency),
-		columns: col("char(3)"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 }
 
@@ -206,7 +173,7 @@ func validInt(v any) bool {
 // tighten when sign-ups need it.
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
-	return err == nil && a.Address == s && len(s) <= 254
+	return err == nil && a.Address == s && len(s) <= maxEmail
 }
 
 // e164 is the international phone format: "+" and up to 15 digits, no spaces.
@@ -219,7 +186,7 @@ var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 // tighten before z0 ever fetches a stored URL itself.
 func validURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= 2048
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= maxURL
 }
 
 var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -229,7 +196,7 @@ var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // ponytail: the TLD is not checked against the public list, and Unicode names
 // must arrive as punycode; add x/net/idna when users type Unicode.
 func validDomain(s string) bool {
-	if len(s) > 253 {
+	if len(s) > maxDomain {
 		return false
 	}
 	labels := strings.Split(s, ".")
@@ -242,25 +209,6 @@ func validDomain(s string) bool {
 		}
 	}
 	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
-}
-
-// validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else;
-// the currency is a Currency.
-// Amounts may be negative (refunds, credits).
-func validMoney(v any) bool {
-	m, ok := v.(map[string]any)
-	if !ok || len(m) != 2 {
-		return false
-	}
-	n, ok := m["amount"].(json.Number)
-	if !ok {
-		return false
-	}
-	if _, err := n.Int64(); err != nil {
-		return false
-	}
-	c, ok := m["currency"].(string)
-	return ok && validCurrency(c)
 }
 
 // validTime accepts RFC 3339 times whose UTC year is 1 to 9999, which is what
@@ -284,7 +232,7 @@ func normalizeTime(s string) string {
 
 // String is the name the API uses for a type, so an error says "email", not 6.
 func (t Type) String() string {
-	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain", "money", "currency"}
+	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain"}
 	if t >= 0 && int(t) < len(names) {
 		return names[t]
 	}

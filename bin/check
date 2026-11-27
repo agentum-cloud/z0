@@ -1,0 +1,11 @@
+#!/bin/sh
+# bin/check: everything that must be true before a commit is pushed. Stops at the first failure.
+# Z0_TEST_PG overrides the PostgreSQL the postgres/ tests use; they are skipped when none answers.
+set -eu
+cd "$(dirname "$0")/.."
+echo "gofmt";         test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+echo "go vet";        go vet ./...
+echo "golangci-lint"; golangci-lint run ./...
+echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
+echo "go test";       go test -race -count=1 ./...
+echo "bin/check: ok"

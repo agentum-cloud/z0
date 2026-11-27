@@ -3,6 +3,7 @@ package z0
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,13 +39,20 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		"properties": obj{
 			"status": obj{"type": "integer"},
 			"title":  obj{"type": "string"},
+			"code":   obj{"type": "string", "enum": problemCodes, "description": "which failure; stable, for a client to branch on"},
 			"detail": obj{"type": "string"},
-			"errors": obj{"type": "array", "description": "the operations of a batch at fault", "items": obj{
-				"type": "object", "required": []string{"index", "status", "detail"},
-				"properties": obj{"index": obj{"type": "integer"}, "status": obj{"type": "integer"}, "detail": obj{"type": "string"}},
+			"errors": obj{"type": "array", "description": "every fault: of a field of the record, a Unique field that is taken, or an operation of a batch", "items": obj{
+				"type": "object", "required": []string{"code", "detail"},
+				"properties": obj{
+					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
+					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
+					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
+					"code":   obj{"type": "string", "enum": append(slices.Clone(fieldCodes), problemCodes...), "description": "the fault of a field, or the problem code of the operation"},
+					"detail": obj{"type": "string"},
+				},
 			}},
 		},
-		"required": []string{"status", "title"},
+		"required": []string{"status", "title", "code"},
 	}
 	doc := obj{
 		"openapi":    "3.1.0",
@@ -96,6 +104,7 @@ func specOperation(r Resource, op Operation) obj {
 		}
 	}
 	if op.Body != BodyNone {
+		responses["413"] = problemResp("the body is larger than 1 MiB")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
 	if op.Version {
@@ -154,7 +163,7 @@ func schema(r Resource) obj {
 	}
 	var required []string
 	for _, f := range r.Fields {
-		props[f.Name] = types[f.Type].schema
+		props[f.Name] = f.jsonSchema(false)
 		if f.Required {
 			required = append(required, f.Name)
 		}
@@ -177,11 +186,15 @@ func problemResp(desc string) obj {
 func patchSchema(r Resource) obj {
 	props := obj{}
 	for _, f := range r.Fields {
-		c := obj{}
-		for k, v := range types[f.Type].schema {
-			c[k] = v
-		}
+		c := obj(f.jsonSchema(true))
 		c["type"] = []string{types[f.Type].schema["type"].(string), "null"}
+		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
+			vals := make([]any, 0, len(e)+1)
+			for _, v := range e {
+				vals = append(vals, v)
+			}
+			c["enum"] = append(vals, nil)
+		}
 		delete(c, "required") // a patch may name part of an object
 		props[f.Name] = c
 	}

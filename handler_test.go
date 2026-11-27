@@ -44,7 +44,7 @@ func TestCRUD(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	var created Record
-	json.Unmarshal(w.Body.Bytes(), &created)
+	unmarshal(t, w.Body.Bytes(), &created)
 	id, _ := created["id"].(string)
 	if id == "" {
 		t.Fatalf("create returned no id: %s", w.Body)
@@ -86,11 +86,13 @@ func TestBadBodies(t *testing.T) {
 		"fraction as int": `{"number":"a","total":1.5}`,
 		"int for string":  `{"number":1}`,
 		"bad time":        `{"number":"a","placed_at":"yesterday"}`,
-		"too large":       `{"number":"` + strings.Repeat("x", maxBody) + `"}`,
 	} {
 		if w := do(h, "POST", "/orders", body); w.Code != 400 {
 			t.Errorf("%s: want 400, got %d", name, w.Code)
 		}
+	}
+	if w := do(h, "POST", "/orders", `{"number":"`+strings.Repeat("x", maxBody)+`"}`); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+		t.Errorf("a body over the limit: %d %s", w.Code, w.Body)
 	}
 	if w := do(h, "POST", "/orders", `{"number":"a","placed_at":"2026-11-27T08:00:00Z","paid":true}`); w.Code != 201 {
 		t.Errorf("good time and bool: %d %s", w.Code, w.Body)
@@ -186,32 +188,11 @@ func TestDomain(t *testing.T) {
 	}
 }
 
-func TestMoney(t *testing.T) {
-	h := newServer(t)
-	for price, want := range map[string]int{
-		`{"amount":1050,"currency":"USD"}`:                201,
-		`{"amount":0,"currency":"VND"}`:                   201,
-		`{"amount":-500,"currency":"EUR"}`:                201, // refund
-		`{"amount":10.5,"currency":"USD"}`:                400, // minor units are whole
-		`{"amount":"1050","currency":"USD"}`:              400,
-		`{"amount":1050}`:                                 400,
-		`{"currency":"USD"}`:                              400,
-		`{"amount":1050,"currency":"usd"}`:                400,
-		`{"amount":1050,"currency":"US"}`:                 400,
-		`{"amount":1050,"currency":"USD","x":1}`:          400,
-		`{"amount":9223372036854775808,"currency":"USD"}`: 400, // over int64
-		`"10 USD"`: 400,
-		`1050`:     400,
-	} {
-		body := `{"number":"A","price":` + price + `}`
-		if w := do(h, "POST", "/orders", body); w.Code != want {
-			t.Errorf("%s: want %d, got %d", price, want, w.Code)
-		}
-	}
-	// the stored value comes back as sent
-	w := do(h, "POST", "/orders", `{"number":"A","price":{"amount":1050,"currency":"USD"}}`)
-	if !strings.Contains(w.Body.String(), `"price":{"amount":1050,"currency":"USD"}`) {
-		t.Errorf("price not echoed: %s", w.Body)
+// unmarshal reads a JSON answer and fails the test when it is not JSON.
+func unmarshal(t *testing.T, data []byte, v any) {
+	t.Helper()
+	if err := json.Unmarshal(data, v); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, data)
 	}
 }
 
@@ -233,7 +214,7 @@ func TestETagAndIfMatch(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":1}`)
 	var c Record
-	json.Unmarshal(w.Body.Bytes(), &c)
+	unmarshal(t, w.Body.Bytes(), &c)
 	path := "/orders/" + c["id"].(string)
 	if w.Header().Get("ETag") != `"1"` {
 		t.Fatalf("create ETag %q", w.Header().Get("ETag"))
@@ -336,7 +317,7 @@ func TestHandlerMatchesSpec(t *testing.T) {
 			var op struct {
 				Responses map[string]json.RawMessage `json:"responses"`
 			}
-			json.Unmarshal(rawOp, &op)
+			unmarshal(t, rawOp, &op)
 			ops++
 			w := do(h, strings.ToUpper(method), strings.ReplaceAll(path, "{id}", "42"), `{}`)
 			if _, ok := op.Responses[strconv.Itoa(w.Code)]; !ok {
@@ -394,7 +375,7 @@ func TestPagination(t *testing.T) {
 		Items []Record
 		Next  string
 	}
-	json.Unmarshal(w.Body.Bytes(), &first)
+	unmarshal(t, w.Body.Bytes(), &first)
 	do(h, "DELETE", "/orders/"+first.Items[0]["id"].(string), "")
 	w = do(h, "GET", "/orders?limit=1&cursor="+first.Next, "")
 	if !strings.Contains(w.Body.String(), `"n2"`) {
@@ -415,16 +396,14 @@ func TestPagination(t *testing.T) {
 // types, and an entry whose check rejects a valid value.
 func TestEveryTypeAcceptsASample(t *testing.T) {
 	samples := map[Type]any{
-		String:   "a",
-		Int:      json.Number("1"),
-		Bool:     true,
-		Time:     "2026-11-27T08:00:00Z",
-		Email:    "a@example.com",
-		Phone:    "+84901234567",
-		URL:      "https://example.com",
-		Domain:   "example.com",
-		Money:    map[string]any{"amount": json.Number("1"), "currency": "USD"},
-		Currency: "USD",
+		String: "a",
+		Int:    json.Number("1"),
+		Bool:   true,
+		Time:   "2026-11-27T08:00:00Z",
+		Email:  "a@example.com",
+		Phone:  "+84901234567",
+		URL:    "https://example.com",
+		Domain: "example.com",
 	}
 	if len(types) != int(typeCount) {
 		t.Errorf("%d entries in types for %d constants", len(types), typeCount)
@@ -435,7 +414,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		switch {
 		case !ok:
 			t.Errorf("type %d has no entry in types", ty)
-		case info.schema == nil || info.check == nil || len(info.columns) == 0:
+		case info.schema == nil || info.check == nil || info.sqlType == "":
 			t.Errorf("type %d has an incomplete entry", ty)
 		case !hasSample:
 			t.Errorf("type %d has no sample here", ty)
@@ -449,7 +428,7 @@ func TestPatch(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":10,"paid":true}`)
 	var c Record
-	json.Unmarshal(w.Body.Bytes(), &c)
+	unmarshal(t, w.Body.Bytes(), &c)
 	path := "/orders/" + c["id"].(string)
 	get := func() string { return do(h, "GET", path, "").Body.String() }
 
@@ -519,7 +498,7 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 	}
 	// pagination skips the deleted record
 	var first struct{ Next string }
-	json.Unmarshal(do(h, "GET", "/orders?limit=1", "").Body.Bytes(), &first)
+	unmarshal(t, do(h, "GET", "/orders?limit=1", "").Body.Bytes(), &first)
 	if w := do(h, "GET", "/orders?limit=1&cursor="+first.Next, ""); !strings.Contains(w.Body.String(), `"n3"`) {
 		t.Errorf("page after n1 should skip the deleted n2: %s", w.Body)
 	}
@@ -532,7 +511,7 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 		t.Errorf("get after restore: %d", w.Code)
 	}
 	w := do(h, "GET", "/orders", "")
-	if b := w.Body.String(); !(strings.Index(b, "n1") < strings.Index(b, "n2") && strings.Index(b, "n2") < strings.Index(b, "n3")) {
+	if b := w.Body.String(); strings.Index(b, "n1") >= strings.Index(b, "n2") || strings.Index(b, "n2") >= strings.Index(b, "n3") {
 		t.Errorf("restored record lost its place: %s", b)
 	}
 	// restoring what is not deleted is not an error, and changes nothing
@@ -549,7 +528,7 @@ var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 
 func asActor(h http.Handler, id string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
+		h.ServeHTTP(w, r.WithContext(WithActor(r.Context(), Actor{ID: id})))
 	})
 }
 
@@ -558,7 +537,7 @@ func TestSystemFields(t *testing.T) {
 	ann, bob := asActor(h, "ann"), asActor(h, "bob")
 	get := func(id string) Record {
 		var rec Record
-		json.Unmarshal(do(h, "GET", "/orders/"+id, "").Body.Bytes(), &rec)
+		unmarshal(t, do(h, "GET", "/orders/"+id, "").Body.Bytes(), &rec)
 		return rec
 	}
 
@@ -688,5 +667,32 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "secret") {
 		t.Errorf("the query string reached the log: %s", logs.String())
+	}
+}
+
+// TestTheLimitsOfTheTextTypes: the schema and the check give the same longest value.
+func TestTheLimitsOfTheTextTypes(t *testing.T) {
+	for ty, limit := range map[Type]int{Email: maxEmail, URL: maxURL, Domain: maxDomain} {
+		info := types[ty]
+		if info.schema["maxLength"] != limit {
+			t.Errorf("%v: the schema says %v, the limit is %d", ty, info.schema["maxLength"], limit)
+		}
+		long := map[Type]func(n int) string{
+			Email: func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" },
+			URL:   func(n int) string { return "https://example.com/" + strings.Repeat("a", n-len("https://example.com/")) },
+			Domain: func(n int) string {
+				tail := "com"
+				if (n-len(tail))%2 == 1 {
+					tail = "xcom"
+				}
+				return strings.Repeat("a.", (n-len(tail))/2) + tail
+			},
+		}[ty]
+		if v := long(limit); len(v) != limit || !info.check(v) {
+			t.Errorf("%v: a value of %d bytes should be valid", ty, limit)
+		}
+		if v := long(limit + 1); len(v) != limit+1 || info.check(v) {
+			t.Errorf("%v: a value of %d bytes should be refused", ty, limit+1)
+		}
 	}
 }

@@ -24,18 +24,18 @@ func main() {
 		Plural: "orders",
 		Fields: []z0.Field{
 			{Name: "number", Type: z0.String, Required: true, Filter: true, Unique: true},
-			{Name: "total", Type: z0.Int, Filter: true},
+			{Name: "status", Type: z0.String, Filter: true, Enum: []string{"new", "paid", "shipped"}, Default: "new"},
+			{Name: "total", Type: z0.Int, Filter: true, Min: new(int64(0))},
 			{Name: "paid", Type: z0.Bool, Filter: true},
 			{Name: "placed_at", Type: z0.Time, Filter: true},
 			{Name: "contact", Type: z0.Email},
 			{Name: "phone", Type: z0.Phone},
 			{Name: "website", Type: z0.URL},
 			{Name: "domain", Type: z0.Domain},
-			{Name: "price", Type: z0.Money},
 		},
 	}}
 
-	var store z0.Store = z0.NewMemoryStore(orders...)
+	store := z0.NewMemoryStore(orders...)
 	if *db != "" {
 		store = openPostgres(*db, orders)
 	}
@@ -52,7 +52,7 @@ func main() {
 	mux.Handle("/", api)
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(spec)
+		_, _ = w.Write(spec)
 	})
 
 	log.Printf("listening on http://%s", *addr)

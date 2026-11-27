@@ -10,20 +10,18 @@ import (
 type Column struct{ Name, Def string }
 
 // Columns lists the columns of r's table in order: system fields, then the
-// fields of r (a Money field takes two). SQL, Values and FromValues agree with it.
+// fields of r. SQL, Values and FromValues agree with it.
 func (r Resource) Columns() []Column {
 	var cs []Column
 	for _, sf := range systemFields {
 		cs = append(cs, Column{sf.name, sf.sql})
 	}
 	for _, f := range r.Fields {
-		for _, c := range types[f.Type].columns {
-			def := c.sqlType
-			if f.Required {
-				def += " NOT NULL"
-			}
-			cs = append(cs, Column{f.Name + c.suffix, def})
+		def := types[f.Type].sqlType
+		if f.Required {
+			def += " NOT NULL"
 		}
+		cs = append(cs, Column{f.Name, def})
 	}
 	return cs
 }
@@ -32,19 +30,18 @@ func (r Resource) Columns() []Column {
 // Times become time.Time, integers int64 and the id [16]byte.
 func (r Resource) Values(rec Record) []any {
 	var out []any
-	put := func(name string, c codec, n int) {
+	put := func(name string, c codec) {
 		if v := rec[name]; v != nil {
-			out = append(out, c.enc(v)...)
+			out = append(out, c.enc(v))
 		} else {
-			out = append(out, make([]any, n)...)
+			out = append(out, nil)
 		}
 	}
 	for _, sf := range systemFields {
-		put(sf.name, sf.codec, 1)
+		put(sf.name, sf.codec)
 	}
 	for _, f := range r.Fields {
-		t := types[f.Type]
-		put(f.Name, t.codec, len(t.columns))
+		put(f.Name, types[f.Type].codec)
 	}
 	return out
 }
@@ -53,24 +50,23 @@ func (r Resource) Values(rec Record) []any {
 func (r Resource) FromValues(vals []any) Record {
 	rec := Record{}
 	i := 0
-	take := func(name string, c codec, n int) {
-		if v := c.dec(vals[i : i+n]); v != nil {
+	take := func(name string, c codec) {
+		if v := c.dec(vals[i]); v != nil {
 			rec[name] = v
 		}
-		i += n
+		i++
 	}
 	for _, sf := range systemFields {
-		take(sf.name, sf.codec, 1)
+		take(sf.name, sf.codec)
 	}
 	for _, f := range r.Fields {
-		t := types[f.Type]
-		take(f.Name, t.codec, len(t.columns))
+		take(f.Name, types[f.Type].codec)
 	}
 	return rec
 }
 
-// ColumnValue converts the Record form of a value of field (a declared field of
-// one column, or created_at or updated_at) to the value of its column. ok is
+// ColumnValue converts the Record form of a value of field (a declared field, or
+// created_at or updated_at) to the value of its column. ok is
 // false when field is no such field or v is not a valid value of its type.
 func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
 	t := types[Time]
@@ -85,10 +81,10 @@ func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
 			return nil, false
 		}
 	}
-	if len(t.columns) != 1 || !t.check(v) {
+	if !t.check(v) {
 		return nil, false
 	}
-	return t.codec.enc(v)[0], true
+	return t.codec.enc(v), true
 }
 
 // UniqueIndex is the partial unique index of a field with Unique. The name is

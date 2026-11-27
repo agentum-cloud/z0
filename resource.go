@@ -44,11 +44,11 @@ func (r Resource) Validate() error {
 		if _, ok := types[f.Type]; !ok {
 			return fmt.Errorf("resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type)
 		}
-		if f.Sort && !(ordered(f.Type) && f.Required) {
-			return fmt.Errorf("resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name)
+		if err := f.validateRules(); err != nil {
+			return fmt.Errorf("resource %q: field %q: %v", r.Name, f.Name, err)
 		}
-		if f.Unique && len(types[f.Type].columns) != 1 {
-			return fmt.Errorf("resource %q: field %q cannot be Unique: its type spans several columns", r.Name, f.Name)
+		if f.Sort && (!ordered(f.Type) || !f.Required) {
+			return fmt.Errorf("resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name)
 		}
 		if f.Filter {
 			for _, suffix := range futureOps {
@@ -56,9 +56,6 @@ func (r Resource) Validate() error {
 					return fmt.Errorf("resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators z0 may add", r.Name, f.Name, suffix)
 				}
 			}
-		}
-		if f.Filter && len(types[f.Type].columns) != 1 {
-			return fmt.Errorf("resource %q: field %q cannot be filtered: its type spans several columns", r.Name, f.Name)
 		}
 	}
 	params := map[string]bool{}

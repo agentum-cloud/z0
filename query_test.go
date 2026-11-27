@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -245,8 +246,6 @@ func TestValidateListRules(t *testing.T) {
 		"filtered and sorted":   {with(Field{Name: "a", Type: Int, Required: true, Filter: true, Sort: true}), false},
 		"sort not required":     {with(Field{Name: "a", Type: Int, Sort: true}), true},
 		"sort text":             {with(Field{Name: "a", Type: String, Required: true, Sort: true}), true},
-		"sort money":            {with(Field{Name: "a", Type: Money, Required: true, Sort: true}), true},
-		"filter money":          {with(Field{Name: "a", Type: Money, Filter: true}), true},
 		"reserved name":         {with(Field{Name: "limit", Type: Int, Filter: true}), true},
 		"reserved cursor":       {with(Field{Name: "cursor", Type: String, Filter: true}), true},
 		"a field called sort":   {with(Field{Name: "sort", Type: String}), false}, // not filterable, so no parameter
@@ -267,7 +266,7 @@ func TestUniqueOverHTTP(t *testing.T) {
 	}
 	idOf := func(w *httptest.ResponseRecorder) string {
 		var r Record
-		json.Unmarshal(w.Body.Bytes(), &r)
+		unmarshal(t, w.Body.Bytes(), &r)
 		return r["id"].(string)
 	}
 	a := post("A")
@@ -310,7 +309,7 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 		var spec struct {
 			Paths map[string]map[string]json.RawMessage
 		}
-		json.Unmarshal(raw, &spec)
+		unmarshal(t, raw, &spec)
 		out := map[string]bool{}
 		for path, item := range spec.Paths {
 			for method, op := range item {
@@ -341,9 +340,6 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 
 func TestUniqueRules(t *testing.T) {
 	with := func(f Field) Resource { return Resource{Name: "t", Plural: "ts", Fields: []Field{f}} }
-	if err := with(Field{Name: "a", Type: Money, Unique: true}).Validate(); err == nil {
-		t.Error("Unique on Money should be refused")
-	}
 	if err := with(Field{Name: "a", Type: Email, Unique: true}).Validate(); err != nil {
 		t.Errorf("Unique on Email: %v", err)
 	}
@@ -368,7 +364,7 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	var rec Record
-	json.Unmarshal(w.Body.Bytes(), &rec)
+	unmarshal(t, w.Body.Bytes(), &rec)
 	path := "/products/" + rec["id"].(string)
 
 	// another spelling of the same address is the same address
@@ -380,7 +376,7 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 	// the same in PUT, PATCH and in a filter
 	other := do(h, "POST", "/products", body("zed@example.com", "d@example.com"))
 	var o Record
-	json.Unmarshal(other.Body.Bytes(), &o)
+	unmarshal(t, other.Body.Bytes(), &o)
 	otherPath := "/products/" + o["id"].(string)
 	if w := do(h, "PATCH", otherPath, `{"login":"ANN@example.com"}`); w.Code != 409 {
 		t.Errorf("PATCH to another spelling of a taken login: %d %s", w.Code, w.Body)
@@ -447,26 +443,18 @@ func TestTimeIsCanonicalAndInRange(t *testing.T) {
 	}
 }
 
+// TestMergePatchMergesObjects is the example of RFC 7396 §3: an object member is
+// merged, any other value replaces, and null removes below the top.
 func TestMergePatchMergesObjects(t *testing.T) {
-	h := newServer(t)
-	id := create(t, h, `{"number":"A","price":{"amount":1050,"currency":"USD"}}`)
-	path := "/orders/" + id
-	if w := do(h, "PATCH", path, `{"price":{"currency":"EUR"}}`); w.Code != 200 ||
-		!strings.Contains(w.Body.String(), `"amount":1050`) || !strings.Contains(w.Body.String(), `"currency":"EUR"`) {
-		t.Fatalf("patching one member of Money: %d %s", w.Code, w.Body)
+	target := map[string]any{"a": "b", "c": map[string]any{"d": "e", "f": "g"}}
+	patch := map[string]any{"a": "z", "c": map[string]any{"f": nil}}
+	got := mergePatch(target, patch, true)
+	want := map[string]any{"a": "z", "c": map[string]any{"d": "e"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("merged to %v, want %v", got, want)
 	}
-	if w := do(h, "PATCH", path, `{"price":{"amount":7}}`); w.Code != 200 ||
-		!strings.Contains(w.Body.String(), `"amount":7`) || !strings.Contains(w.Body.String(), `"currency":"EUR"`) {
-		t.Fatalf("patching the other member: %d %s", w.Code, w.Body)
-	}
-	if w := do(h, "PATCH", path, `{"price":{"currency":null}}`); w.Code != 400 { // a Money without a currency is not a Money
-		t.Errorf("removing a member the type needs: %d %s", w.Code, w.Body)
-	}
-	if w := do(h, "PATCH", path, `{"price":null}`); w.Code != 200 || strings.Contains(w.Body.String(), `"price"`) {
-		t.Errorf("removing the whole value: %d %s", w.Code, w.Body)
-	}
-	if w := do(h, "PATCH", path, `{"price":{"amount":1,"currency":"USD"}}`); w.Code != 200 { // a whole value where there was none
-		t.Errorf("setting it again: %d %s", w.Code, w.Body)
+	if target["c"].(map[string]any)["f"] != "g" {
+		t.Error("the target was changed")
 	}
 }
 
@@ -509,14 +497,14 @@ func TestLocationAndCacheControl(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A"}`)
 	var rec Record
-	json.Unmarshal(w.Body.Bytes(), &rec)
+	unmarshal(t, w.Body.Bytes(), &rec)
 	if w.Header().Get("Location") != "/orders/"+rec["id"].(string) || w.Header().Get("Cache-Control") != "private, no-cache" {
 		t.Errorf("Location %q, Cache-Control %q", w.Header().Get("Location"), w.Header().Get("Cache-Control"))
 	}
 	// mounted under a prefix, the Location keeps the prefix the client used
 	api := http.StripPrefix("/api", h)
 	w = do(api, "POST", "/api/orders", `{"number":"B"}`)
-	json.Unmarshal(w.Body.Bytes(), &rec)
+	unmarshal(t, w.Body.Bytes(), &rec)
 	if w.Header().Get("Location") != "/api/orders/"+rec["id"].(string) {
 		t.Errorf("Location under a prefix: %q", w.Header().Get("Location"))
 	}
@@ -530,14 +518,14 @@ func TestSpecDocumentsEveryAnswer(t *testing.T) {
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
 	}
-	json.Unmarshal(raw, &spec)
+	unmarshal(t, raw, &spec)
 	for path, item := range spec.Paths {
 		for method, op := range item {
 			if method == "parameters" {
 				continue
 			}
 			var o struct{ Responses map[string]json.RawMessage }
-			json.Unmarshal(op, &o)
+			unmarshal(t, op, &o)
 			if o.Responses["default"] == nil {
 				t.Errorf("%s %s has no default response", method, path)
 			}
@@ -547,7 +535,7 @@ func TestSpecDocumentsEveryAnswer(t *testing.T) {
 		method, rest, _ := strings.Cut(want, " ")
 		path, code, _ := strings.Cut(rest, ":")
 		var o struct{ Responses map[string]json.RawMessage }
-		json.Unmarshal(spec.Paths[path][method], &o)
+		unmarshal(t, spec.Paths[path][method], &o)
 		if o.Responses[code] == nil {
 			t.Errorf("%s %s should document %s", method, path, code)
 		}
