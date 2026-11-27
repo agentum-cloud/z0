@@ -141,8 +141,8 @@ func TestABadSchemaIsRefusedByName(t *testing.T) {
 		schema any
 		want   string
 	}{
-		{noEmbed{}, "noEmbed"}, {noFields{}, "noFields"}, {nilField{}, "nilField"},
-		{badValues{}, "badValues"}, {bareEnum{}, "bareEnum"}, {42, "int"},
+		{noEmbed{}, "noEmbed"}, {noFields{}, "noFields"}, {nilField{}, `"nil_field"`},
+		{badValues{}, `"bad_values"`}, {bareEnum{}, `"bare_enum"`}, {42, "int"},
 	} {
 		if _, err := resources([]any{tc.schema}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%T: %v", tc.schema, err)
@@ -203,7 +203,7 @@ func TestNamesAndPluralsAreFixed(t *testing.T) {
 		{Status{}, "status", "statuses"}, {Box{}, "box", "boxes"}, {Analysis{}, "analysis", "analyses"}, {Quiz{}, "quiz", "quizzes"},
 		{Person{}, "person", "people"}, {Child{}, "child", "children"}, {Index{}, "index", "indices"}, {News{}, "news", "news"},
 	} {
-		r, err := resourceOf(tc.schema)
+		r, _, err := resourceOf(tc.schema)
 		if err != nil || r.Name != tc.name || r.Plural != tc.plural {
 			t.Errorf("%T: %q %q %v, want %q %q", tc.schema, r.Name, r.Plural, err, tc.name, tc.plural)
 		}
@@ -216,7 +216,7 @@ func (Octopus) Fields() []Field { return []Field{String("a")} }
 func (Octopus) Plural() string  { return "octopodes" }
 
 func TestPluralCanBeOverridden(t *testing.T) {
-	if r, err := resourceOf(Octopus{}); err != nil || r.Plural != "octopodes" {
+	if r, _, err := resourceOf(Octopus{}); err != nil || r.Plural != "octopodes" {
 		t.Errorf("%q %v", r.Plural, err)
 	}
 }

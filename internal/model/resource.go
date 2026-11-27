@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -21,42 +22,83 @@ var ident = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 // operator later cannot turn a field that exists into a clash.
 var futureOps = []string{"_in", "_ne", "_null", "_prefix", "_contains"}
 
-// Validate returns the first problem found in r, or nil.
+// Problem is one fault of a declaration. Resource and Field say where (Field is "" for a fault of the resource), and Error is
+// the whole text, which names both.
+type Problem struct {
+	Resource, Field string
+	Msg             string
+}
+
+func (p *Problem) Error() string { return p.Msg }
+
+// Problems returns the faults inside err, which Validate and ValidateAll return as an errors.Join of them, in order.
+func Problems(err error) (ps []*Problem) {
+	switch e := err.(type) {
+	case nil:
+	case *Problem:
+		ps = append(ps, e)
+	case interface{ Unwrap() []error }:
+		for _, x := range e.Unwrap() {
+			ps = append(ps, Problems(x)...)
+		}
+	}
+	return ps
+}
+
+func bad(resource, field, format string, args ...any) *Problem {
+	return &Problem{Resource: resource, Field: field, Msg: fmt.Sprintf(format, args...)}
+}
+
+// Validate returns every problem found in r as an errors.Join of *Problem, or nil.
 func (r Resource) Validate() error {
+	ps := r.check()
+	errs := make([]error, len(ps))
+	for i, p := range ps {
+		errs[i] = p
+	}
+	return errors.Join(errs...)
+}
+
+func (r Resource) check() (ps []*Problem) {
 	if !ident.MatchString(r.Name) {
-		return fmt.Errorf("resource name %q must match %s", r.Name, ident)
+		ps = append(ps, bad(r.Name, "", "resource name %q must match %s", r.Name, ident))
 	}
 	if !ident.MatchString(r.Plural) {
-		return fmt.Errorf("resource %q: plural %q must match %s", r.Name, r.Plural, ident)
+		ps = append(ps, bad(r.Name, "", "resource %q: plural %q must match %s", r.Name, r.Plural, ident))
 	}
 	seen := map[string]bool{}
 	for _, sf := range SystemFields { // added by z0
 		seen[sf.Name] = true
 	}
+	fieldsOK := true
 	for _, f := range r.Fields {
-		if !ident.MatchString(f.Name) {
-			return fmt.Errorf("resource %q: field name %q must match %s", r.Name, f.Name, ident)
-		}
-		if seen[f.Name] {
-			return fmt.Errorf("resource %q: field %q is duplicated or reserved", r.Name, f.Name)
-		}
-		seen[f.Name] = true
-		if _, ok := Types[f.Type]; !ok {
-			return fmt.Errorf("resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type)
-		}
-		if err := f.validateRules(); err != nil {
-			return fmt.Errorf("resource %q: field %q: %v", r.Name, f.Name, err)
-		}
-		if f.Sort && (!ordered(f.Type) || f.Optional) {
-			return fmt.Errorf("resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name)
-		}
-		if f.Filter {
-			for _, suffix := range futureOps {
-				if strings.HasSuffix(f.Name, suffix) {
-					return fmt.Errorf("resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators z0 may add", r.Name, f.Name, suffix)
+		n := len(ps)
+		switch {
+		case !ident.MatchString(f.Name):
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field name %q must match %s", r.Name, f.Name, ident))
+		case seen[f.Name]:
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is duplicated or reserved", r.Name, f.Name))
+		default:
+			seen[f.Name] = true
+			if _, ok := Types[f.Type]; !ok {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type))
+			} else if err := f.validateRules(); err != nil {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q: %v", r.Name, f.Name, err))
+			} else if f.Sort && (!ordered(f.Type) || f.Optional) {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name))
+			} else if f.Filter {
+				for _, suffix := range futureOps {
+					if strings.HasSuffix(f.Name, suffix) {
+						ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators z0 may add", r.Name, f.Name, suffix))
+						break
+					}
 				}
 			}
 		}
+		fieldsOK = fieldsOK && len(ps) == n
+	}
+	if !fieldsOK { // the filter parameters are made from sound fields only
+		return ps
 	}
 	params := map[string]bool{}
 	for _, name := range reservedParams {
@@ -64,25 +106,30 @@ func (r Resource) Validate() error {
 	}
 	for _, p := range FilterParams(r) {
 		if params[p.Name] {
-			return fmt.Errorf("resource %q: filter parameter %q is used twice or is reserved (rename a field)", r.Name, p.Name)
+			ps = append(ps, bad(r.Name, "", "resource %q: filter parameter %q is used twice or is reserved (rename a field)", r.Name, p.Name))
 		}
 		params[p.Name] = true
 	}
-	return nil
+	return ps
 }
 
-// ValidateAll checks every resource and that names and plurals are unique.
+// ValidateAll checks every resource and that names and plurals are unique. It returns every problem as an errors.Join of *Problem, in
+// the order of the declarations: a problem of one resource does not hide another's.
 func ValidateAll(rs []Resource) error {
+	var ps []*Problem
 	names, plurals := map[string]bool{}, map[string]bool{}
-	for _, r := range rs {
-		if err := r.Validate(); err != nil {
-			return err
-		}
+	ok := make([]bool, len(rs))
+	for i, r := range rs {
+		own := r.check()
+		ps = append(ps, own...)
+		ok[i] = len(own) == 0
 		if strings.HasPrefix(r.Plural, "z0_") {
-			return fmt.Errorf("resource %q: a plural may not start with z0_, which z0 keeps for its own tables", r.Name)
+			ps = append(ps, bad(r.Name, "", "resource %q: a plural may not start with z0_, which z0 keeps for its own tables", r.Name))
+			ok[i] = false
 		}
 		if names[r.Name] || plurals[r.Plural] {
-			return fmt.Errorf("resource %q: name or plural %q already used", r.Name, r.Plural)
+			ps = append(ps, bad(r.Name, "", "resource %q: name or plural %q already used", r.Name, r.Plural))
+			ok[i] = false
 		}
 		names[r.Name], plurals[r.Plural] = true, true
 	}
@@ -90,13 +137,20 @@ func ValidateAll(rs []Resource) error {
 	for _, r := range rs {
 		taken[r.Plural] = true
 	}
-	for _, r := range rs {
+	for i, r := range rs {
+		if !ok[i] { // the indexes come from sound fields only
+			continue
+		}
 		for _, ix := range r.Table().Indexes {
 			if taken[ix.Name] {
-				return fmt.Errorf("resource %q: the index %q has the name of a table or another index (rename a field)", r.Name, ix.Name)
+				ps = append(ps, bad(r.Name, "", "resource %q: the index %q has the name of a table or another index (rename a field)", r.Name, ix.Name))
 			}
 			taken[ix.Name] = true
 		}
 	}
-	return nil
+	errs := make([]error, len(ps))
+	for i, p := range ps {
+		errs[i] = p
+	}
+	return errors.Join(errs...)
 }

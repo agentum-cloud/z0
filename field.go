@@ -2,7 +2,11 @@ package z0
 
 import (
 	"errors"
-	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -10,7 +14,27 @@ import (
 // Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Email], [Phone], [URL], [Domain]
 // and [Enum] only.
 type Field interface {
-	build() (model.Field, error)
+	build() (model.Field, pos, error)
+}
+
+// pos is a place in the user's source: where a builder was called, or where a Fields method begins.
+type pos struct {
+	file string
+	line int
+}
+
+// String is file:line, the path as the working directory sees it when the file is below it, else its base name; "" for no place.
+func (p pos) String() string {
+	if p.file == "" {
+		return ""
+	}
+	name := filepath.Base(p.file)
+	if wd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(wd, p.file); err == nil && !strings.HasPrefix(rel, "..") {
+			name = filepath.ToSlash(rel)
+		}
+	}
+	return name + ":" + strconv.Itoa(p.line)
 }
 
 // FieldBuilder is a field and what it allows; every method returns it. A field is required unless [FieldBuilder.Optional] says so.
@@ -18,22 +42,28 @@ type FieldBuilder struct {
 	f    model.Field
 	enum bool
 	err  error
+	pos  pos // where the user called the builder
 }
 
-func (b *FieldBuilder) build() (model.Field, error) {
+func (b *FieldBuilder) build() (model.Field, pos, error) {
 	switch {
 	case b == nil:
-		return model.Field{}, errors.New("a nil field")
+		return model.Field{}, pos{}, errors.New("a nil field")
 	case b.err != nil:
-		return model.Field{}, fmt.Errorf("field %q: %w", b.f.Name, b.err)
+		return b.f, b.pos, b.err
 	case b.enum && len(b.f.Enum) == 0:
-		return model.Field{}, fmt.Errorf("field %q: an Enum needs its Values", b.f.Name)
+		return b.f, b.pos, errors.New("an Enum needs its Values")
 	}
-	return b.f, nil
+	return b.f, b.pos, nil
 }
 
+// newField is called by a builder that the user called, so the user is two frames up.
 func newField(name string, t model.Type) *FieldBuilder {
-	return &FieldBuilder{f: model.Field{Name: name, Type: t}}
+	b := &FieldBuilder{f: model.Field{Name: name, Type: t}}
+	if _, file, line, ok := runtime.Caller(2); ok {
+		b.pos = pos{file, line}
+	}
+	return b
 }
 
 // String is a text field.
