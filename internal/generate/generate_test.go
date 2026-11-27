@@ -137,7 +137,7 @@ func TestStale(t *testing.T) {
 func TestExampleIsGenerated(t *testing.T) {
 	dir := filepath.Join("..", "..", "examples", "orders", "z0", "schema")
 	want, n, err := Plan(dir)
-	if err != nil || n != 2 {
+	if err != nil || n != 3 {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
 	have, err := os.ReadFile(filepath.Join(dir, File))

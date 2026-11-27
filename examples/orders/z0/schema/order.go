@@ -20,3 +20,6 @@ func (Order) Fields() []z0.Field {
 		z0.Domain("domain").Optional(),
 	}
 }
+
+// Edges lists what an order names: its customer, which must be live when the order is written.
+func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }

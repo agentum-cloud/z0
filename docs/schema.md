@@ -31,6 +31,9 @@ func (Order) Fields() []z0.Field {
 		z0.Domain("domain").Optional(),
 	}
 }
+
+// Edges lists what an order names: its customer, which must be live when the order is written.
+func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
 `go generate` writes the list of every such type in the package, so the program can name them (there is no registry):
@@ -43,7 +46,7 @@ package schema
 import "github.com/agentum-cloud/z0"
 
 // All lists every schema type of the package; run go generate after adding or removing one.
-var All = []z0.Interface{Order{}, Product{}}
+var All = []z0.Interface{Customer{}, Order{}, Product{}}
 ```
 
 The program hands the list to `z0.Run`:
@@ -114,6 +117,34 @@ Every text field (String, Email, Phone, URL, Domain, Enum) follows these rules.
   `例子.广告` and `XN--FSQU00A.xn--4rr70v` are the same value, `xn--fsqu00a.xn--4rr70v`. An Email is checked the same way but
   stored as typed.
 - Database: it must be UTF8; `serve` refuses another encoding.
+
+### Edges
+
+An edge is a reference from one resource to another. The resource that holds the key declares it in an optional `Edges` method (the example's `Order` above):
+`z0.To("customer", Customer{})` gives the order a field `customer_id`, the id of a live customer, and the customer a link back to
+its orders. The `Order` is the one that names, so an edge is one-to-many; `Unique()` makes it one-to-one.
+
+| Method | Effect |
+|---|---|
+| `Ref(name)` | the name of the link back on the target (else the plural of the resource that holds the key); needed when two edges of one resource name the same target |
+| `Optional()` | a write may leave `customer_id` out or null; the column allows NULL |
+| `Unique()` | no two live records name the same target; a write that would make one answers 409 |
+
+What z0 does with it:
+
+- A create, replace, patch or restore that names a target that is not there, or is deleted, answers 400 `unknown_reference`; a missing
+  required `customer_id` answers 400 like any required field. A record may name itself.
+- A delete of a record that a live record names answers 409 `referenced`; delete the referrers first (a deleted record names nothing).
+  Restoring a record whose target was deleted answers 400 `unknown_reference` until the target is restored.
+- Both checks read inside the write's SERIALIZABLE transaction, so a write and a delete that cross end with exactly one of them refused.
+- In the document, `customer_id` is a uuid string; `_links.customer` points to the customer, the customer has
+  `_links.orders` (`/orders?customer_id=<id>`), and `_fields` types it `ref` with the address of the list to choose from
+  (see [hypermedia](hypermedia.md)). `customer_id` is filterable, and indexed. The OpenAPI answers carry the links too.
+- In the database it is `customer_id uuid NOT NULL REFERENCES customers(id)` with an index. The key proves that the target exists, and
+  the checks above that it is live; a database that lost the key is reported by the check at start, not stopped.
+- A declared field named `customer_id` next to the edge is refused, as is an edge to a type that is not in the package.
+- Adding an edge to a resource that has rows: a required column cannot be added to them (`go run . migrate lint` says so,
+  MF103). Declare the edge `Optional()` first, fill the column with the ids of live customers, then drop `Optional()`.
 
 ## 3. Run
 
@@ -211,7 +242,7 @@ order.go:17: resource "order": field "total" cannot be sorted: Sort needs an Int
 ```
 
 A line is also given for a type that does not embed `z0.Schema`, a missing `Fields` method, a duplicated field, an Enum with
-no `Values` or a `Default` that is not one of them.
+no `Values` or a `Default` that is not one of them, an edge whose target is not declared, and an edge named like a field.
 
 A request body must be valid UTF-8 JSON with no repeated member name (RFC 7493); otherwise the answer is 400 `invalid_body`, and the
 `detail` names the rule and where it was broken.

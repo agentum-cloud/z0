@@ -34,6 +34,7 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store
 		"Batch":           apiBatch,
 		"SameAnswers":     apiSameAnswers,
 		"Hypermedia":      apiHypermedia,
+		"References":      apiReferences,
 		"Text":            apiText,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -603,5 +604,75 @@ func apiHypermedia(t *testing.T, h http.Handler) {
 	}
 	if after := call(h, "GET", next["href"].(string), ""); after.code != 200 || len(after.rec["items"].([]any)) != 1 { // the next of a document, read as plain JSON
 		t.Errorf("the page after: %d %s", after.code, after.body)
+	}
+}
+
+// apiReferences: a record names live targets only (400 unknown_reference), and a target that a live record names is not
+// deleted (409 referenced); a record may name itself, and two records that name each other are deletable once one lets go.
+func apiReferences(t *testing.T, h http.Handler) {
+	id := func(r reply) string { return r.rec["id"].(string) }
+	want := func(what string, r reply, code int, text string) {
+		t.Helper()
+		if r.code != code || !strings.Contains(r.body, text) {
+			t.Errorf("%s: %d %s, want %d %s", what, r.code, r.body, code, text)
+		}
+	}
+	c := id(mustCreate(t, h, "customers", `{"name":"c"}`))
+	want("create naming a ghost", call(h, "POST", "/parcels", `{"customer_id":"`+unknown+`"}`), 400, "unknown_reference")
+	want("create naming nothing", call(h, "POST", "/parcels", `{}`), 400, "customer_id")
+	gone := id(mustCreate(t, h, "customers", `{"name":"gone"}`))
+	if d := call(h, "DELETE", "/customers/"+gone, ""); d.code != 204 {
+		t.Fatalf("delete of an unreferenced customer: %d %s", d.code, d.body)
+	}
+	want("create naming a deleted record", call(h, "POST", "/parcels", `{"customer_id":"`+gone+`"}`), 400, "unknown_reference")
+	p := id(mustCreate(t, h, "parcels", `{"customer_id":"`+c+`"}`))
+	for _, m := range []string{"PUT", "PATCH"} {
+		want(m+" naming a ghost", call(h, m, "/parcels/"+p, `{"customer_id":"`+unknown+`"}`), 400, "unknown_reference")
+		want(m+" naming a deleted record", call(h, m, "/parcels/"+p, `{"customer_id":"`+gone+`"}`), 400, "unknown_reference")
+	}
+	want("delete of a referenced customer", call(h, "DELETE", "/customers/"+c, ""), 409, "referenced")
+	if l := call(h, "GET", "/parcels?customer_id="+c, ""); l.code != 200 || !strings.Contains(l.body, p) {
+		t.Errorf("the parcels of the customer: %d %s", l.code, l.body)
+	}
+	if d := call(h, "DELETE", "/parcels/"+p, ""); d.code != 204 {
+		t.Fatalf("delete of the parcel: %d", d.code)
+	}
+	if d := call(h, "DELETE", "/customers/"+c, ""); d.code != 204 {
+		t.Fatalf("delete of the customer once its parcel is deleted: %d %s", d.code, d.body)
+	}
+	want("restore of a parcel whose customer was deleted", call(h, "POST", "/parcels/"+p+"/restore", ""), 400, "unknown_reference")
+	if r := call(h, "POST", "/customers/"+c+"/restore", ""); r.code != 200 {
+		t.Fatalf("restore of the customer: %d %s", r.code, r.body)
+	}
+	if r := call(h, "POST", "/parcels/"+p+"/restore", ""); r.code != 200 {
+		t.Errorf("restore of the parcel once its customer is back: %d %s", r.code, r.body)
+	}
+
+	// a record that names itself counts itself as live, and is not its own referrer
+	n := id(mustCreate(t, h, "nodes", `{}`))
+	if r := call(h, "PATCH", "/nodes/"+n, `{"parent_id":"`+n+`"}`); r.code != 200 {
+		t.Fatalf("a node names itself: %d %s", r.code, r.body)
+	}
+	if d := call(h, "DELETE", "/nodes/"+n, ""); d.code != 204 {
+		t.Errorf("delete of a node that names itself: %d %s", d.code, d.body)
+	}
+	if r := call(h, "POST", "/nodes/"+n+"/restore", ""); r.code != 200 {
+		t.Errorf("restore of a node that names itself: %d %s", r.code, r.body)
+	}
+	// two that name each other: neither goes while the other is live and names it
+	a, b := id(mustCreate(t, h, "nodes", `{}`)), id(mustCreate(t, h, "nodes", `{}`))
+	for _, e := range [][2]string{{a, b}, {b, a}} {
+		if r := call(h, "PATCH", "/nodes/"+e[0], `{"parent_id":"`+e[1]+`"}`); r.code != 200 {
+			t.Fatalf("a node names another: %d %s", r.code, r.body)
+		}
+	}
+	want("delete of one of a mutual pair", call(h, "DELETE", "/nodes/"+a, ""), 409, "referenced")
+	if r := call(h, "PATCH", "/nodes/"+b, `{"parent_id":null}`); r.code != 200 {
+		t.Fatalf("a node lets go: %d %s", r.code, r.body)
+	}
+	for _, x := range []string{a, b} {
+		if d := call(h, "DELETE", "/nodes/"+x, ""); d.code != 204 {
+			t.Errorf("delete of %s once the pair is broken: %d %s", x, d.code, d.body)
+		}
 	}
 }

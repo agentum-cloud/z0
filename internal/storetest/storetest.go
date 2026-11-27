@@ -52,8 +52,17 @@ var product = model.Resource{
 	},
 }
 
-// Resources are the resources the tests use; the Store under test must have their tables.
-func Resources() []model.Resource { return []model.Resource{order, product} }
+// customer, parcel and node are the edges: a parcel names its customer, a node may name another node (or itself).
+var (
+	customer = model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String}}}
+	parcel   = model.Resource{Name: "parcel", Plural: "parcels", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true}}}
+	node     = model.Resource{Name: "node", Plural: "nodes", Fields: []model.Field{{Name: "parent_id", Type: model.Ref, Target: "node", Optional: true, Filter: true}}}
+)
+
+// Resources are the resources the tests use, linked; the Store under test must have their tables.
+func Resources() []model.Resource {
+	return model.Link([]model.Resource{order, product, customer, parcel, node})
+}
 
 var (
 	ctx  = context.Background()

@@ -41,7 +41,7 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-// Every example file (but the second type) is in the README and in schema.md byte for byte, and every Go block of both is an example file
+// Every example file (but the other types) is in the README and in schema.md byte for byte, and every Go block of both is an example file
 // (which go build compiles).
 func TestGoBlocksAreTheExamples(t *testing.T) {
 	names := examples(t)
@@ -57,7 +57,7 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 			for _, b := range blocks {
 				found = found || b[1] == f
 			}
-			if !found && !strings.HasSuffix(names[i], "/product.go") { // a second type, the same as order.go
+			if !found && !strings.HasSuffix(names[i], "/product.go") && !strings.HasSuffix(names[i], "/customer.go") { // more types, like order.go
 				t.Errorf("%s: no Go block is the bytes of %s", doc, names[i])
 			}
 		}
