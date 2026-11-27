@@ -66,7 +66,8 @@ type Tx interface {
 	// List returns the page q asks for: the records that satisfy every filter,
 	// the live ones only unless q.IncludeDeleted, in the order of q, after q.After.
 	List(resource string, q Query) ([]Record, error)
-	// Insert stores a new record. A Unique clash with a live record is a *ConflictError.
+	// Insert stores a new record. A Unique clash with a live record, or an id that any record has (a
+	// deleted one too), is a *ConflictError.
 	Insert(resource string, rec Record) error
 	// Update replaces the record that has rec's id, with the same Unique rule. It
 	// returns ErrNotFound when there is no such record.

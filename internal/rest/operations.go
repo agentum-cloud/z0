@@ -101,6 +101,7 @@ const (
 	textNotFound   = "not found"
 	textInvalid    = "invalid"
 	textClash      = "a Unique field already has this value"
+	textTaken      = "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
 	textBusy       = "the record kept changing; try again"
 	textReferenced = "a live record still names it"
 	textBadHeader  = "the If-Match header cannot be used"
@@ -132,7 +133,7 @@ func operations(r model.Resource) []operation {
 		}),
 		op("create", "create_"+r.Name, http.MethodPost, "", operation{
 			Writes: true, Body: bodyRecord, Result: resultRecord, Success: 201, SuccessMsg: "created", Idempotent: true,
-			Outcomes: []outcome{{400, textInvalid, always}, {409, textClash, ifUnique}},
+			Outcomes: []outcome{{400, textInvalid, always}, {409, textTaken, always}},
 		}),
 		op("get", "get_"+r.Name, http.MethodGet, "/{id}", operation{
 			Needs: stateLive, Result: resultRecord, Success: 200, SuccessMsg: r.Name,

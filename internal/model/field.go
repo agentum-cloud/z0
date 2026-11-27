@@ -215,9 +215,10 @@ const (
 	CodeTooSmall     = "too_small"           // a number below Min
 	CodeTooLarge     = "too_large"           // a number above Max
 	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
+	CodeInvalidID    = "invalid_id"          // an id a client chose that is not a UUID version 4
 
 	CodeUnknownReference = "unknown_reference" // an edge that names a record that is not there, or is deleted
 )
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeUnknownReference}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeUnknownReference}

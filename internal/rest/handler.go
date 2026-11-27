@@ -195,7 +195,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
-	rec, ok := h.body(w, req)
+	rec, ok := h.body(w, req, true)
 	if !ok {
 		return
 	}
@@ -211,7 +211,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, ok := h.body(w, req)
+	rec, ok := h.body(w, req, false)
 	if !ok {
 		return
 	}
@@ -409,12 +409,18 @@ func syntaxDetail(err error) string {
 var quoted = regexp.MustCompile("`[^`]*`")
 
 // body reads a body that must be a whole record: engine.Prepare, defaults and check included.
-func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
+func (h resourceHandler) body(w http.ResponseWriter, req *http.Request, create bool) (model.Record, bool) {
 	rec, ok := readObject(w, req)
 	if !ok {
 		return nil, false
 	}
-	if err := engine.Prepare(h.r, rec, false); err != nil {
+	var err error
+	if create { // a create may choose its id
+		err = engine.PrepareCreate(h.r, rec)
+	} else {
+		err = engine.Prepare(h.r, rec, false)
+	}
+	if err != nil {
 		problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 		return nil, false
 	}

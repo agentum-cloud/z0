@@ -215,7 +215,8 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, s
 		}
 		controls[controlName(op)] = c
 	}
-	return map[string]any{"_links": links, "_fields": h.fields(req), "_items": items, "_controls": controls}
+	fields := append(h.fields(req), map[string]any{"name": "id", "type": "string"}) // a create may choose its id
+	return map[string]any{"_links": links, "_fields": fields, "_items": items, "_controls": controls}
 }
 
 // entry answers the root of the service: a link to every resource and to every page (the explorer, the OpenAPI document).

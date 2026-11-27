@@ -119,6 +119,18 @@ func CanonicalID(s string) string {
 	return id
 }
 
+// ClientIDPattern is ClientID as a regular expression, for OpenAPI.
+const ClientIDPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+
+// ClientID is the id a client may choose for a create: a UUID version 4 (the
+// version nibble 4, the variant 10), in canonical lower case. ok is false for
+// anything else: upper case, a version 7 or 1, the nil UUID, text that is no UUID.
+func ClientID(v any) (id string, ok bool) {
+	s, _ := v.(string)
+	id = CanonicalID(s)
+	return id, id == s && id != "" && id[14] == '4' && strings.Contains("89ab", id[19:20])
+}
+
 // UUIDText is the text form of a UUID: 8-4-4-4-12 hex digits in lower case. A Record
 // holds an id in it and the Stores write it the same way.
 func UUIDText(b [16]byte) string { return uuid.UUID(b).String() }

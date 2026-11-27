@@ -36,6 +36,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	for _, r := range rs {
 		schemas[r.Name] = schema(r)
 		schemas[r.Name+"_patch"] = patchSchema(r)
+		schemas[r.Name+"_create"] = createSchema(r)
 		for _, op := range operations(r) {
 			path := "/" + r.Plural + op.Path
 			item, ok := paths[path].(obj)
@@ -123,7 +124,11 @@ func specOperation(r model.Resource, op operation) obj {
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
 	case bodyRecord:
-		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
+		body := ref
+		if op.Name == "create" { // the one write that may carry an id
+			body = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
+		}
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": body}}}
 	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
@@ -247,6 +252,14 @@ func problemResp(desc string) obj {
 
 // patchSchema is the merge-patch body of r: every field optional, and null
 // allowed because null removes a field.
+// createSchema is the body of a create: the record, whose id the client may choose.
+func createSchema(r model.Resource) obj {
+	s := schema(r)
+	s["properties"].(obj)["id"] = obj{"type": "string", "format": "uuid", "pattern": model.ClientIDPattern,
+		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
+	return s
+}
+
 func patchSchema(r model.Resource) obj {
 	props := obj{}
 	for _, f := range r.Fields {

@@ -88,9 +88,12 @@ func (s Stamp) set(rec Record, prefix string) {
 // The stamp functions say what each change does to the system fields, once, for
 // every Store: create and update take rec over, the others return a new Record.
 
-// StampCreate sets id, created_* and updated_* on rec.
+// StampCreate sets id, created_* and updated_* on rec. An id already in rec is the
+// one the client chose (engine.PrepareCreate checked it); there is none otherwise.
 func StampCreate(rec Record, by Stamp) Record {
-	rec["id"] = newID()
+	if rec["id"] == nil {
+		rec["id"] = newID()
+	}
 	setVersion(rec, 1)
 	by.set(rec, "created")
 	by.set(rec, "updated")

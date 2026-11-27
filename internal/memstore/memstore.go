@@ -129,7 +129,7 @@ func (tx *memTx) Insert(resource string, rec model.Record) error {
 	}
 	id := rec["id"].(string)
 	if _, ok := t.rows[id]; ok {
-		return fmt.Errorf("z0: record %s already exists", id)
+		return &model.ConflictError{Field: "id"} // taken, even by a deleted record
 	}
 	if err := tx.clash(resource, t, rec); err != nil {
 		return err

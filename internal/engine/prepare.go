@@ -65,6 +65,30 @@ func Prepare(r model.Resource, rec model.Record, patch bool) error {
 	return Check(r, rec)
 }
 
+// PrepareCreate is Prepare for a create, which may carry the id the client chose:
+// a UUID version 4 in lower case (model.ClientID), else the fault /id
+// invalid_id, listed with the other faults of the record. A good id stays in rec;
+// StampCreate uses it.
+func PrepareCreate(r model.Resource, rec model.Record) error {
+	chosen, has := rec["id"]
+	id, ok := model.ClientID(chosen)
+	err := Prepare(r, rec, false)
+	if !has {
+		return err
+	}
+	if ok {
+		rec["id"] = id
+		return err
+	}
+	faults := []FieldError{{"/id", model.CodeInvalidID, `field "id" must be a UUID version 4 in lower case`}}
+	if inv, isInv := err.(*Invalid); isInv {
+		faults = append(faults, inv.Errs...)
+	} else if err != nil {
+		return err
+	}
+	return newInvalid(faults)
+}
+
 // Check holds rec to the declared fields: no unknown key, required present, types
 // match, the limits kept. Its error is an *Invalid that lists every fault, the
 // declared fields in their order and then the unknown members in theirs.

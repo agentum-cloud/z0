@@ -73,6 +73,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource) (*Store, 
 		for _, u := range r.UniqueIndexes() {
 			t.unique[u.Name] = u.Field
 		}
+		t.unique[r.Plural+"_pkey"] = "id" // a client-chosen id that is taken, even by a deleted record
 		var cols, marks, sets []string
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true
