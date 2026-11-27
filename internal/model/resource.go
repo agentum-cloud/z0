@@ -108,8 +108,8 @@ func (r Resource) check() (ps []*Problem) {
 	}
 	// the filter parameters are made from sound fields only
 	params := map[string]bool{}
-	for _, name := range reservedParams {
-		params[name] = true
+	for _, lp := range ListParams {
+		params[lp.Name] = true
 	}
 	for _, p := range FilterParams(Resource{Fields: sound}) {
 		if params[p.Name] {

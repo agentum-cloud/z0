@@ -232,20 +232,32 @@ func patchSchema(r model.Resource) obj {
 // listParams are the query parameters of the list of r: paging, sort, deleted
 // and one per filter, all read from the same lists the handler uses.
 func listParams(r model.Resource) []obj {
-	var sorts []string
-	for _, k := range model.SortKeys(r) {
-		sorts = append(sorts, k.Name, "-"+k.Name)
-	}
-	ps := []obj{
-		{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}},
-		{"name": "cursor", "in": "query", "description": "the next value of the previous page; it belongs to the sort that made it", "schema": obj{"type": "string"}},
-		{"name": "sort", "in": "query", "description": "a - in front sorts downwards; the record id breaks ties",
-			"schema": obj{"type": "string", "enum": sorts, "default": "created_at"}},
-		{"name": "include_deleted", "in": "query", "description": "also list the deleted records", "schema": obj{"type": "boolean", "default": false}},
+	var ps []obj
+	for _, p := range model.ListParams {
+		s := obj{}
+		maps.Copy(s, model.Types[p.Type].Schema)
+		delete(s, "format") // a list parameter is a plain integer, not an int64
+		if p.Default != nil {
+			s["default"] = p.Default
+		}
+		if p.Max != 0 {
+			s["minimum"], s["maximum"] = p.Min, p.Max
+		}
+		if p.Name == "sort" {
+			s["enum"] = model.SortOptions(r)
+		}
+		q := obj{"name": p.Name, "in": "query", "schema": s}
+		if p.Desc != "" {
+			q["description"] = p.Desc
+		}
+		ps = append(ps, q)
 	}
 	for _, p := range model.FilterParams(r) {
 		s := obj{}
 		maps.Copy(s, model.Types[p.Type].Schema)
+		if p.Enum != nil {
+			s["enum"] = p.Enum
+		}
 		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + opWords[p.Op] + " the value", "schema": s})
 	}
 	return ps

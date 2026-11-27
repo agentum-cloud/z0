@@ -442,6 +442,10 @@
             "in": "query",
             "name": "status",
             "schema": {
+              "enum": [
+                "open",
+                "closed"
+              ],
               "type": "string"
             }
           }

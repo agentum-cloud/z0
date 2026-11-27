@@ -107,21 +107,25 @@ func searchDocs(r model.Resource) []map[string]any {
 	var out []map[string]any
 	for _, p := range model.FilterParams(r) {
 		d := map[string]any{"name": p.Name, "type": p.Type.String()}
-		for _, f := range r.Fields {
-			if f.Name == p.Field && p.Op == "eq" && f.Enum != nil {
-				d["options"] = f.Enum
-			}
+		if p.Enum != nil {
+			d["options"] = p.Enum
 		}
 		out = append(out, d)
 	}
-	var sorts []string
-	for _, k := range model.SortKeys(r) {
-		sorts = append(sorts, k.Name, "-"+k.Name)
+	for _, p := range model.ListParams {
+		if p.Link {
+			continue
+		}
+		d := map[string]any{"name": p.Name, "type": p.Type.String(), "default": p.Default}
+		if p.Max != 0 {
+			d["minimum"], d["maximum"] = p.Min, p.Max
+		}
+		if p.Name == "sort" {
+			d["options"] = model.SortOptions(r)
+		}
+		out = append(out, d)
 	}
-	return append(out,
-		map[string]any{"name": "sort", "type": "string", "options": sorts, "default": "created_at"},
-		map[string]any{"name": "limit", "type": "int", "minimum": 1, "maximum": maxLimit, "default": defaultLimit},
-		map[string]any{"name": "include_deleted", "type": "bool", "default": false})
+	return out
 }
 
 // pageLinks are the hrefs of a page of the list: its own, the first, and the next ("" on the last

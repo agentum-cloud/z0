@@ -19,7 +19,7 @@ import (
 // parseQuery reads the query string of a list request. Any parameter it does
 // not know is an error, so a misspelt filter cannot quietly return everything.
 func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
-	q := model.Query{Limit: defaultLimit, SortField: "created_at", SortType: model.Time}
+	q := model.Query{Limit: model.DefaultLimit, SortField: model.DefaultSort, SortType: model.Time}
 	// not req.URL.Query(), which drops a pair it cannot read and so would turn a
 	// broken filter into no filter at all
 	vals, err := url.ParseQuery(req.URL.RawQuery)
@@ -41,8 +41,8 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 		switch name {
 		case "limit":
 			n, err := strconv.Atoi(v)
-			if err != nil || n < 1 || n > maxLimit {
-				return q, fmt.Errorf("limit must be an integer from 1 to %d", maxLimit)
+			if err != nil || n < 1 || n > model.MaxLimit {
+				return q, fmt.Errorf("limit must be an integer from 1 to %d", model.MaxLimit)
 			}
 			q.Limit = n
 		case "cursor":
@@ -74,8 +74,8 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 				}
 				return q, fmt.Errorf("query parameter %q: %q must be %s%s", name, v, model.Types[p.Type].Form, hint)
 			}
-			if enum := h.enumOf(p); enum != nil && !slices.Contains(enum, v) { // a value no record can have is a mistake, not an empty list
-				return q, fmt.Errorf("query parameter %q: %q is not one of: %s", name, v, strings.Join(enum, ", "))
+			if p.Enum != nil && !slices.Contains(p.Enum, v) { // a value no record can have is a mistake, not an empty list
+				return q, fmt.Errorf("query parameter %q: %q is not one of: %s", name, v, strings.Join(p.Enum, ", "))
 			}
 			q.Filters = append(q.Filters, model.Filter{Field: p.Field, Type: p.Type, Op: p.Op, Value: val})
 		}
@@ -88,14 +88,4 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 		q.After = pos
 	}
 	return q, nil
-}
-
-// enumOf is the Enum of the field a filter parameter is on; only a text field has one, and it has no ranges.
-func (h resourceHandler) enumOf(p model.Param) []string {
-	for _, f := range h.r.Fields {
-		if f.Name == p.Field {
-			return f.Enum
-		}
-	}
-	return nil
 }

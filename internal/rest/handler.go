@@ -31,9 +31,7 @@ func stampOf(req *http.Request) model.Stamp {
 }
 
 const (
-	maxBody      = 1 << 20
-	defaultLimit = 50
-	maxLimit     = 200
+	maxBody = 1 << 20
 )
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
