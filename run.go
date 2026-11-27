@@ -46,7 +46,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // (also when migrate lint or check found something), 2 for a command or flag it does not know. serve answers until SIGINT or
 // SIGTERM; mcp speaks MCP on stdin and stdout against the same service, with the same environment. The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the output of
 // ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused); PORT says the port
-// (localhost:8080 when it is not set); Z0_SCHEMA_CHECK=warn lets serve start on a database that differs from the declarations;
+// (localhost:8080 when it is not set); Z0_SCHEMA_CHECK=warn lets serve start on a database that differs from the declarations (but not on one that lacks a unique index);
 // Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
 func Run(schemas []any, opts ...Option) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

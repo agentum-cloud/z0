@@ -81,7 +81,7 @@ func (r Resource) Table() Table {
 		if f.Sort {
 			index(f.Name, "id") // ORDER BY name, id and the keyset after it
 		}
-		if f.Filter {
+		if f.Filter && !f.Unique { // the unique index answers name = x
 			index(f.Name, "created_at", "id") // name = x, in the default order
 		}
 	}

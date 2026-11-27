@@ -260,3 +260,27 @@ func TestABrokenFileNamesItselfAndLeavesTheDatabaseClean(t *testing.T) {
 		t.Errorf("the database holds %v", got)
 	}
 }
+
+func TestAnIndexOnAnExistingTableIsBuiltConcurrently(t *testing.T) {
+	_, devURL := scratch(t)
+	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
+	ctx := context.Background()
+	first, err := migrate.Diff(ctx, cfg, changed(), "a_orders") // no index on field 0 yet
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := os.ReadFile(filepath.Join(cfg.Dir, first)); strings.Contains(string(text), "CONCURRENTLY") || strings.Contains(string(text), "txmode") {
+		t.Errorf("the indexes of a new table are plain, in a file that runs in a transaction:\n%s", text)
+	}
+	file, err := migrate.Diff(ctx, cfg, fixture, "b_filter") // the Filter comes back: an index on a table that exists
+	if err != nil || file == "" {
+		t.Fatalf("%q, %v", file, err)
+	}
+	text, _ := os.ReadFile(filepath.Join(cfg.Dir, file))
+	if !strings.Contains(string(text), "CREATE INDEX CONCURRENTLY") || !strings.Contains(string(text), "-- atlas:txmode none") {
+		t.Errorf("the index of an existing table must be concurrent, outside a transaction:\n%s", text)
+	}
+	if err := migrate.Check(ctx, cfg, fixture); err != nil { // the file replays with the directive
+		t.Error(err)
+	}
+}

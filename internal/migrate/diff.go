@@ -14,6 +14,7 @@ import (
 
 	"ariga.io/atlas/sql/migrate"
 	"ariga.io/atlas/sql/postgres"
+	"ariga.io/atlas/sql/schema"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -96,7 +97,7 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*m
 	}
 	defer func() { _ = db.Close() }()
 	// ponytail: the one schema "public", like Realm.
-	p, err := migrate.NewPlanner(drv, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+	p, err := migrate.NewPlanner(concurrent{drv}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
 	var (
 		clean *migrate.NotCleanError
@@ -111,6 +112,42 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*m
 		return nil, nil, fmt.Errorf("the migration file %s does not replay: %w", bad.File.Name(), bad.Err)
 	}
 	return p, dir, err
+}
+
+// concurrent makes the index a diff adds to a table that already exists a CREATE INDEX CONCURRENTLY, which
+// takes no lock that blocks writes, in a file that runs outside a transaction (PostgreSQL refuses the statement in one).
+// The indexes of a table the diff creates are built with it, in the same file, and stay plain.
+type concurrent struct{ migrate.Driver }
+
+func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
+	changes, err := d.Driver.SchemaDiff(from, to, opts...)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range changes {
+		if m, ok := c.(*schema.ModifyTable); ok {
+			for _, mc := range m.Changes {
+				if a, ok := mc.(*schema.AddIndex); ok {
+					a.Extra = append(a.Extra, &postgres.Concurrently{})
+				}
+			}
+		}
+	}
+	return changes, nil
+}
+
+func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
+	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range p.Changes {
+		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
+			p.AddDirectiveOnce("-- atlas:txmode none")
+			break
+		}
+	}
+	return p, nil
 }
 
 // openDev opens the development database and Atlas's PostgreSQL driver on it.

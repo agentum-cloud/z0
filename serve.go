@@ -114,14 +114,14 @@ func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, w
 	}
 	var blocking []string
 	for _, d := range ds {
-		if d.Kind.Blocking() && !warn {
+		if d.Kind.Blocking() && (!warn || d.Kind.Unwaivable()) {
 			blocking = append(blocking, "  "+d.Text)
 			continue
 		}
 		_, _ = fmt.Fprintln(stderr, "z0: warning:", d.Text)
 	}
 	if len(blocking) > 0 {
-		return fmt.Errorf("the database does not match the declarations:\n%s\nrun `<app> ddl` and apply it, or `<app> migrate diff NAME` and apply the file (Z0_SCHEMA_CHECK=warn starts anyway)", strings.Join(blocking, "\n"))
+		return fmt.Errorf("the database does not match the declarations:\n%s\nrun `<app> ddl` and apply it, or `<app> migrate diff NAME` and apply the file (Z0_SCHEMA_CHECK=warn starts anyway, except where a unique index is missing)", strings.Join(blocking, "\n"))
 	}
 	return nil
 }

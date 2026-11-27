@@ -236,6 +236,48 @@ func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
 	}
 }
 
+func TestDriftBlocks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		sql  []string
+		want string
+	}{
+		{"a removed field whose column refuses null", []string{`ALTER TABLE orders ADD COLUMN gone text NOT NULL DEFAULT ''`, `ALTER TABLE orders ALTER COLUMN gone DROP DEFAULT`}, `column "gone" of table "orders" is not declared and is NOT NULL without a default`},
+		{"a required field with a null in it", []string{`ALTER TABLE orders ALTER COLUMN number DROP NOT NULL`, `INSERT INTO orders (id, version, created_at, updated_at) VALUES (gen_random_uuid(), 1, now(), now())`}, `column "number" of table "orders" holds nulls`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := applied(t)
+			exec(t, u, c.sql...)
+			code, _, errs := do(t, envOf("DATABASE_URL", u), []any{Order{}})
+			if code != 1 || !strings.Contains(errs, c.want) {
+				t.Fatalf("%d %s", code, errs)
+			}
+			a := start(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []any{Order{}})
+			if !strings.Contains(a.stderr.String(), "warning: ") {
+				t.Errorf("not a warning:\n%s", a.stderr)
+			}
+		})
+	}
+}
+
+type Sku struct{ Schema }
+
+func (Sku) Fields() []Field { return []Field{String("code").MaxLen(50).Unique()} }
+
+// A missing unique index blocks the start even with Z0_SCHEMA_CHECK=warn.
+func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
+	u := scratch(t)
+	_, ddl, _ := do(t, envOf(), []any{Sku{}}, "ddl")
+	exec(t, u, ddl)
+	exec(t, u, `DROP INDEX skus_code_key`)
+	for _, env := range [][]string{{"DATABASE_URL", u}, {"DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"}} {
+		code, _, errs := do(t, envOf(env...), []any{Sku{}})
+		if code != 1 || !strings.Contains(errs, `unique index "skus_code_key" of table "skus" is missing`) {
+			t.Errorf("%v: %d %s", env, code, errs)
+		}
+	}
+}
+
 func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 	u := scratchWith(t, "WITH ENCODING 'LATIN1' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'")
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []any{Order{}})

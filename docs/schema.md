@@ -134,7 +134,7 @@ The environment says where the records are kept:
 | `DATABASE_URL` | a PostgreSQL whose tables your team made from `ddl` or the migrations |
 | `Z0_STORE=memory` | keeps the records in memory, lost at exit |
 | `PORT` | the port (`localhost:8080` when not set) |
-| `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations (section 5) |
+| `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on |
 
 Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set; none or both is refused. The development database is never
@@ -176,8 +176,11 @@ destructive, data-dependent and incompatible changes.
 When `serve` or `mcp` starts on `DATABASE_URL`, it reads the tables of the declarations (and the table of idempotency
 keys) in the schema `public` and compares them. These stop the start, and the message says what to run: a table or column
 that is missing, a column of another type, a column that is NOT NULL although the field is optional, a missing unique
-index. These only print a warning: an undeclared column or index, a missing plain index, a nullable column of a required
-field. `Z0_SCHEMA_CHECK=warn` turns the first group into warnings too. Tables z0 does not declare are never looked at.
+index, a column z0 does not declare that is NOT NULL without a default (every create would fail), a column of a required
+field that already holds a null. These only print a warning: an undeclared column that allows null or has a default, an
+undeclared index, a missing plain index, a nullable column of a required field with no null in it. `Z0_SCHEMA_CHECK=warn`
+turns the first group into warnings too, except a missing unique index: without it two records may share a value the API
+promises is unique. Tables z0 does not declare are never looked at.
 
 ## 6. Errors you will see
 

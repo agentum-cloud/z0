@@ -17,6 +17,7 @@ import (
 	"ariga.io/atlas/sql/schema"
 	"ariga.io/atlas/sql/sqlcheck"
 	"ariga.io/atlas/sql/sqlclient"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -135,31 +136,38 @@ func inspect(ctx context.Context, drv migrate.Driver) (*schema.Realm, error) {
 type Kind string
 
 const (
-	TableMissing    Kind = "table is missing"
-	ColumnMissing   Kind = "column is missing"
-	ColumnExtra     Kind = "column is not declared"
-	ColumnType      Kind = "column has another type"
-	ColumnNotNull   Kind = "column is NOT NULL, declared to allow null"
-	ColumnNullable  Kind = "column allows null, declared required"
-	UniqueMissing   Kind = "unique index is missing"
-	IndexMissing    Kind = "index is missing"
-	IndexExtra      Kind = "index is not declared"
-	DifferenceOther Kind = "differs"
-	Encoding        Kind = "database encoding is not UTF8"
+	TableMissing        Kind = "table is missing"
+	ColumnMissing       Kind = "column is missing"
+	ColumnExtra         Kind = "column is not declared"
+	ColumnType          Kind = "column has another type"
+	ColumnNotNull       Kind = "column is NOT NULL, declared to allow null"
+	ColumnNullable      Kind = "column allows null, declared required"
+	ColumnNulls         Kind = "column holds nulls, declared required"
+	ColumnExtraRequired Kind = "column is not declared and refuses null"
+	UniqueMissing       Kind = "unique index is missing"
+	IndexMissing        Kind = "index is missing"
+	IndexExtra          Kind = "index is not declared"
+	DifferenceOther     Kind = "differs"
+	Encoding            Kind = "database encoding is not UTF8"
 )
 
 // Blocking says the difference makes the application unsafe to start: the
 // tables or columns it reads and writes are not there, are of another type,
-// refuse a null it may write, lack the unique index that answers 409, or sit in
-// a database that is not UTF8 (a Chinese value fails at write time). The rest
-// only warns.
+// refuse a null it may write, lack the unique index that answers 409, hold nulls
+// where a value is declared, have a column z0 never writes that refuses a null
+// (every create would fail), or sit in a database that is not UTF8 (a Chinese
+// value fails at write time). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, UniqueMissing, Encoding:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding:
 		return true
 	}
 	return false
 }
+
+// Unwaivable says the difference blocks the start even when the caller chose to go on: without the unique index two
+// records may share a value that the API promises is unique.
+func (k Kind) Unwaivable() bool { return k == UniqueMissing }
 
 // Difference is one finding of Drift. Name is the column or the index, empty
 // for a table; Text says it in words.
@@ -216,6 +224,20 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]Difference, 
 			out = append(out, Difference{Kind: DifferenceOther, Text: fmt.Sprintf("the schema differs: %T", c)})
 		}
 	}
+	for i, d := range out { // a required column is a problem only when a row already lacks the value
+		if d.Kind != ColumnNullable {
+			continue
+		}
+		var nulls bool
+		q := "SELECT EXISTS (SELECT 1 FROM " + pgx.Identifier{d.Table}.Sanitize() + " WHERE " + pgx.Identifier{d.Name}.Sanitize() + " IS NULL)"
+		if err := db.QueryRowContext(ctx, q).Scan(&nulls); err != nil {
+			return nil, err
+		}
+		if nulls {
+			out[i].Kind = ColumnNulls
+			out[i].Text = fmt.Sprintf("column %q of table %q holds nulls, declared required: a record read from it lacks the value (fill them, or declare the field Optional)", d.Name, d.Table)
+		}
+	}
 	return out, nil
 }
 
@@ -228,6 +250,9 @@ func driftOf(table string, c schema.Change) []Difference {
 	case *schema.AddColumn:
 		return []Difference{d(c.C.Name, ColumnMissing, "column %q of table %q is missing", c.C.Name, table)}
 	case *schema.DropColumn:
+		if !c.C.Type.Null && c.C.Default == nil { // z0 never writes it, so every create fails
+			return []Difference{d(c.C.Name, ColumnExtraRequired, "column %q of table %q is not declared and is NOT NULL without a default: every create fails (drop the column, or declare the field)", c.C.Name, table)}
+		}
 		return []Difference{d(c.C.Name, ColumnExtra, "column %q of table %q is not declared", c.C.Name, table)}
 	case *schema.ModifyColumn:
 		var out []Difference

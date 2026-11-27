@@ -50,3 +50,18 @@ func TestResourceValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestAFilterOnAUniqueFieldAddsNoIndex(t *testing.T) {
+	r := Resource{Name: "order", Plural: "orders", Fields: []Field{
+		{Name: "number", Type: String, MaxLength: 100, Filter: true, Unique: true},
+		{Name: "city", Type: String, MaxLength: 100, Filter: true},
+	}}
+	var cols []string
+	for _, ix := range r.Table().Indexes {
+		cols = append(cols, strings.Join(ix.Columns, ","))
+	}
+	got := strings.Join(cols, " ")
+	if strings.Contains(got, "number,created_at") || !strings.Contains(got, "city,created_at,id") || !strings.Contains(got, "number ") {
+		t.Errorf("indexes: %s", got)
+	}
+}
