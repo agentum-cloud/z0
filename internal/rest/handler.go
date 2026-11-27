@@ -303,11 +303,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		found = true
 		res = h.respond(req, code, rec)
 		if key != "" {
-			etag := ""
-			if rec["version"] != nil {
-				etag = etagOf(model.Version(rec), false)
-			}
-			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res, etag), At: time.Now()}, since)
+			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res), At: time.Now()}, since)
 		}
 		return nil
 	})
@@ -343,7 +339,10 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (model
 	if !ok {
 		return nil, false
 	}
-	_ = engine.Prepare(h.r, rec, true) // a patch is never checked here
+	if err := engine.Prepare(h.r, rec, true); err != nil { // a patch is never checked here
+		h.fail(w, req, err)
+		return nil, false
+	}
 	return rec, true
 }
 

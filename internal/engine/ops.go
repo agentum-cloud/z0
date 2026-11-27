@@ -13,7 +13,7 @@ import "github.com/agentum-cloud/z0/internal/model"
 
 func IsLive(rec model.Record) bool { return rec["deleted_at"] == nil }
 
-// getLive returns the record when it exists and is not deleted.
+// GetLive returns the record when it exists and is not deleted.
 func GetLive(tx model.Tx, resource, id string) (model.Record, bool, error) {
 	rec, ok, err := tx.Get(resource, id)
 	if err != nil || !ok || !IsLive(rec) {
@@ -38,7 +38,7 @@ func OpCreate(tx model.Tx, resource string, rec model.Record, by model.Stamp) (m
 	return rec, nil
 }
 
-// opReplace makes rec (the new user fields) the record id; ok is false when
+// OpReplace makes rec (the new user fields) the record id; ok is false when
 // there is no live record.
 func OpReplace(tx model.Tx, resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	old, ok, err := GetLive(tx, resource, id)

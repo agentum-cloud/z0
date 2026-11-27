@@ -93,7 +93,6 @@ const keptVersion = 1
 type kept struct {
 	V        int             `json:"v"`
 	Status   int             `json:"status"`
-	ETag     string          `json:"etag,omitempty"`
 	Location string          `json:"location,omitempty"`
 	Body     json.RawMessage `json:"body"`
 }
@@ -115,8 +114,8 @@ func decodeKept(value []byte) (response, error) {
 }
 
 // encodeKept is the Value of the KeyRecord that keeps res.
-func encodeKept(res response, etag string) []byte {
-	b, _ := json.Marshal(kept{V: keptVersion, Status: res.code, ETag: etag, Location: res.location, Body: plainBody(res.rec)}) // plainBody ends in a newline, which Marshal compacts
+func encodeKept(res response) []byte {
+	b, _ := json.Marshal(kept{V: keptVersion, Status: res.code, Location: res.location, Body: plainBody(res.rec)}) // plainBody ends in a newline, which Marshal compacts
 	return b
 }
 
