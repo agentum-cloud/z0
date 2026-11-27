@@ -309,7 +309,7 @@ func TestConcurrentPatches(t *testing.T) {
 }
 
 func TestHandlerRejectsBadResources(t *testing.T) {
-	if _, err := Handler([]model.Resource{order, order}, memstore.New()); err == nil {
+	if _, err := Handler([]model.Resource{order, order}, memstore.New(order)); err == nil {
 		t.Fatal("want error for duplicate resources")
 	}
 }
