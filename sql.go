@@ -31,28 +31,15 @@ func quote(name string) string { return `"` + name + `"` } // names match ident,
 func writeTable(b *strings.Builder, r Resource) error {
 	var defs []string
 	seen := map[string]bool{}
-	add := func(name, def string) error {
-		if seen[name] {
-			return fmt.Errorf("resource %q: column %q is produced twice (a field name collides with another field's column)", r.Name, name)
+	for _, c := range r.Columns() {
+		if seen[c.Name] {
+			return fmt.Errorf("resource %q: column %q is produced twice (a field name collides with another field's column)", r.Name, c.Name)
 		}
-		seen[name] = true
-		defs = append(defs, "  "+quote(name)+" "+def)
-		return nil
-	}
-	for _, sf := range systemFields {
-		add(sf.name, sf.sql)
+		seen[c.Name] = true
+		defs = append(defs, "  "+quote(c.Name)+" "+c.Def)
 	}
 	for _, f := range r.Fields {
 		cols := types[f.Type].columns
-		for _, c := range cols {
-			def := c.sqlType
-			if f.Required {
-				def += " NOT NULL"
-			}
-			if err := add(f.Name+c.suffix, def); err != nil {
-				return err
-			}
-		}
 		if len(cols) > 1 && !f.Required { // all of a multi-column value, or none of it
 			var nulls []string
 			for _, c := range cols {

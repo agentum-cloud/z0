@@ -12,14 +12,15 @@ var systemFields = []struct {
 	name   string
 	schema map[string]any
 	sql    string // the column definition after the name
+	codec  codec
 }{
-	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid PRIMARY KEY"},
-	{"created_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL"},
-	{"updated_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL"},
-	{"created_by", map[string]any{"type": "string"}, "text"},
-	{"updated_by", map[string]any{"type": "string"}, "text"},
-	{"deleted_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz"},
-	{"deleted_by", map[string]any{"type": "string"}, "text"},
+	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid PRIMARY KEY", uuidCodec},
+	{"created_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL", timeCodec},
+	{"updated_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL", timeCodec},
+	{"created_by", map[string]any{"type": "string"}, "text", plain},
+	{"updated_by", map[string]any{"type": "string"}, "text", plain},
+	{"deleted_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", timeCodec},
+	{"deleted_by", map[string]any{"type": "string"}, "text", plain},
 }
 
 func isSystem(name string) bool {
@@ -65,4 +66,51 @@ func (s Stamp) set(rec Record, prefix string) {
 	} else {
 		delete(rec, prefix+"_by")
 	}
+}
+
+// The Stamp functions say what each change does to the system fields, once, for
+// every Store. Create takes rec over; the others return a new Record.
+
+// StampCreate sets id, created_* and updated_* on rec.
+func StampCreate(rec Record, by Stamp) Record {
+	rec["id"] = newID()
+	by.set(rec, "created")
+	by.set(rec, "updated")
+	return rec
+}
+
+// StampUpdate makes rec (the new user fields) the replacement of old: id and
+// created_* are kept, updated_* is set. It takes rec over.
+func StampUpdate(old, rec Record, by Stamp) Record {
+	rec["id"] = old["id"]
+	rec["created_at"] = old["created_at"]
+	if v, ok := old["created_by"]; ok {
+		rec["created_by"] = v
+	}
+	by.set(rec, "updated")
+	return rec
+}
+
+// StampDelete returns old with deleted_* set.
+func StampDelete(old Record, by Stamp) Record {
+	rec := copyRecord(old)
+	by.set(rec, "deleted")
+	return rec
+}
+
+// StampRestore returns old with deleted_* cleared and updated_* set.
+func StampRestore(old Record, by Stamp) Record {
+	rec := copyRecord(old)
+	delete(rec, "deleted_at")
+	delete(rec, "deleted_by")
+	by.set(rec, "updated")
+	return rec
+}
+
+func copyRecord(r Record) Record {
+	c := make(Record, len(r))
+	for k, v := range r {
+		c[k] = v
+	}
+	return c
 }

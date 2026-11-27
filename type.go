@@ -1,10 +1,13 @@
 package z0
 
 import (
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/mail"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,6 +33,7 @@ type typeInfo struct {
 	schema  map[string]any
 	check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
 	columns []column         // the PostgreSQL columns that hold a value of this type
+	codec   codec            // converts a value to and from those columns
 }
 
 // column is one PostgreSQL column of a field; the name is the field name plus suffix.
@@ -37,18 +41,91 @@ type column struct{ suffix, sqlType string }
 
 func col(sqlType string) []column { return []column{{"", sqlType}} }
 
-// types is the one list of valid types. Validate, the handler, OpenAPI and SQL
-// all read it, so a new Type is added here and in the const block above.
+// codec converts a Record value to column values and back. enc gets a non-nil
+// value and returns one value per column; dec gets the column values and
+// returns nil when the value is NULL.
+type codec struct {
+	enc func(v any) []any
+	dec func(vals []any) any
+}
+
+var (
+	plain = codec{ // one column that holds the value as it is
+		enc: func(v any) []any { return []any{v} },
+		dec: func(vals []any) any { return vals[0] },
+	}
+	intCodec = codec{
+		enc: func(v any) []any { n, _ := v.(json.Number).Int64(); return []any{n} },
+		dec: func(vals []any) any {
+			if n, ok := vals[0].(int64); ok {
+				return json.Number(strconv.FormatInt(n, 10))
+			}
+			return nil
+		},
+	}
+	timeCodec = codec{ // the Record holds RFC 3339 text, the column a time
+		enc: func(v any) []any { t, _ := time.Parse(time.RFC3339, v.(string)); return []any{t} },
+		dec: func(vals []any) any {
+			if t, ok := vals[0].(time.Time); ok {
+				return t.UTC().Format(time.RFC3339Nano)
+			}
+			return nil
+		},
+	}
+	moneyCodec = codec{
+		enc: func(v any) []any {
+			m := v.(map[string]any)
+			n, _ := m["amount"].(json.Number).Int64()
+			return []any{n, m["currency"]}
+		},
+		dec: func(vals []any) any {
+			n, ok1 := vals[0].(int64)
+			c, ok2 := vals[1].(string)
+			if !ok1 || !ok2 {
+				return nil
+			}
+			return map[string]any{"amount": json.Number(strconv.FormatInt(n, 10)), "currency": c}
+		},
+	}
+	uuidCodec = codec{ // the Record holds the text form, the column 16 bytes
+		enc: func(v any) []any {
+			b, ok := parseUUID(v.(string))
+			if !ok {
+				return []any{nil}
+			}
+			return []any{b}
+		},
+		dec: func(vals []any) any {
+			if b, ok := vals[0].([16]byte); ok {
+				return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+			}
+			return nil
+		},
+	}
+)
+
+// parseUUID reads the 8-4-4-4-12 hex form.
+func parseUUID(s string) (b [16]byte, ok bool) {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return b, false
+	}
+	h := strings.ReplaceAll(s, "-", "")
+	n, err := hex.Decode(b[:], []byte(h))
+	return b, err == nil && n == 16
+}
+
+// types is the one list of valid types. Validate, the handler, OpenAPI, SQL and
+// the Stores all read it, so a new Type is added here and in the const block above.
 var types = map[Type]typeInfo{
-	String: {map[string]any{"type": "string"}, str(func(string) bool { return true }), col("text")},
-	Int:    {map[string]any{"type": "integer", "format": "int64"}, validInt, col("bigint")},
-	Bool:   {map[string]any{"type": "boolean"}, func(v any) bool { _, ok := v.(bool); return ok }, col("boolean")},
+	String: {map[string]any{"type": "string"}, str(func(string) bool { return true }), col("text"), plain},
+	Int:    {map[string]any{"type": "integer", "format": "int64"}, validInt, col("bigint"), intCodec},
+	Bool:   {map[string]any{"type": "boolean"}, func(v any) bool { _, ok := v.(bool); return ok }, col("boolean"), plain},
 	Time: {map[string]any{"type": "string", "format": "date-time"},
-		str(func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil }), col("timestamptz")},
-	Email:  {map[string]any{"type": "string", "format": "email"}, str(validEmail), col("text")},
-	Phone:  {map[string]any{"type": "string", "pattern": e164.String()}, str(e164.MatchString), col("text")}, // no standard format name for phone
-	URL:    {map[string]any{"type": "string", "format": "uri"}, str(validURL), col("text")},
-	Domain: {map[string]any{"type": "string", "format": "hostname"}, str(validDomain), col("text")},
+		str(func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil }), col("timestamptz"), timeCodec},
+	Email:  {map[string]any{"type": "string", "format": "email"}, str(validEmail), col("text"), plain},
+	Phone:  {map[string]any{"type": "string", "pattern": e164.String()}, str(e164.MatchString), col("text"), plain}, // no standard format name for phone
+	URL:    {map[string]any{"type": "string", "format": "uri"}, str(validURL), col("text"), plain},
+	Domain: {map[string]any{"type": "string", "format": "hostname"}, str(validDomain), col("text"), plain},
 	Money: {map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -57,7 +134,7 @@ var types = map[Type]typeInfo{
 		},
 		"required":             []string{"amount", "currency"},
 		"additionalProperties": false,
-	}, validMoney, []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}},
+	}, validMoney, []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}, moneyCodec},
 }
 
 // str makes the check of a type whose value is a JSON string.

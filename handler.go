@@ -53,7 +53,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 		}
 		limit = n
 	}
-	recs, err := h.store.List(h.r.Name, req.URL.Query().Get("cursor"), limit+1) // one extra says whether a next page exists
+	recs, err := h.store.List(req.Context(), h.r.Name, req.URL.Query().Get("cursor"), limit+1) // one extra says whether a next page exists
 	if errors.Is(err, ErrBadCursor) {
 		problem(w, http.StatusBadRequest, "cursor is not valid")
 		return
@@ -75,7 +75,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
-	rec, ok, err := h.store.Get(h.r.Name, req.PathValue("id"))
+	rec, ok, err := h.store.Get(req.Context(), h.r.Name, req.PathValue("id"))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -91,7 +91,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, err := h.store.Create(h.r.Name, rec, stampOf(req))
+	rec, err := h.store.Create(req.Context(), h.r.Name, rec, stampOf(req))
 	if err != nil {
 		fail(w, err)
 		return
@@ -104,7 +104,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, found, err := h.store.Update(h.r.Name, req.PathValue("id"), rec, stampOf(req))
+	rec, found, err := h.store.Update(req.Context(), h.r.Name, req.PathValue("id"), rec, stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -126,7 +126,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	id := req.PathValue("id")
-	cur, found, err := h.store.Get(h.r.Name, id)
+	cur, found, err := h.store.Get(req.Context(), h.r.Name, id)
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -152,7 +152,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 			delete(merged, k)
 		}
 	}
-	rec, found, err := h.store.Update(h.r.Name, id, merged, stampOf(req))
+	rec, found, err := h.store.Update(req.Context(), h.r.Name, id, merged, stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -164,7 +164,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
-	rec, found, err := h.store.Restore(h.r.Name, req.PathValue("id"), stampOf(req))
+	rec, found, err := h.store.Restore(req.Context(), h.r.Name, req.PathValue("id"), stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)
@@ -176,7 +176,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
-	found, err := h.store.Delete(h.r.Name, req.PathValue("id"), stampOf(req))
+	found, err := h.store.Delete(req.Context(), h.r.Name, req.PathValue("id"), stampOf(req))
 	switch {
 	case err != nil:
 		fail(w, err)

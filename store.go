@@ -1,6 +1,7 @@
 package z0
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -16,21 +17,20 @@ var ErrBadCursor = errors.New("z0: bad cursor")
 // Store keeps the records of every resource. A stored Record is never changed
 // in place; callers that edit one copy it first.
 //
-// The Store owns the system fields (see systemFields): Create sets id,
-// created_* and updated_*; Update keeps id and created_* and sets updated_*;
-// Delete sets deleted_*; Restore clears deleted_* and sets updated_*. A false
-// ok means no such live record (for Restore, no such deleted one).
+// The Store owns the system fields (see systemFields) and applies the Stamp*
+// functions for them. A false ok means no such live record (for Restore, no
+// such deleted one).
 type Store interface {
 	// List returns at most limit live records after the record with id after
 	// ("" means from the start), in the Store's own stable order. The cursor is
 	// the id of the last record of a page, so it stays valid when that record is deleted.
-	List(resource, after string, limit int) ([]Record, error)
-	Get(resource, id string) (rec Record, ok bool, err error)
-	Create(resource string, rec Record, by Stamp) (Record, error)
-	Update(resource, id string, rec Record, by Stamp) (Record, bool, error)
+	List(ctx context.Context, resource, after string, limit int) ([]Record, error)
+	Get(ctx context.Context, resource, id string) (rec Record, ok bool, err error)
+	Create(ctx context.Context, resource string, rec Record, by Stamp) (Record, error)
+	Update(ctx context.Context, resource, id string, rec Record, by Stamp) (Record, bool, error)
 	// Delete hides the record from List, Get, Update and Delete; Restore brings it back.
-	Delete(resource, id string, by Stamp) (bool, error)
-	Restore(resource, id string, by Stamp) (rec Record, ok bool, err error)
+	Delete(ctx context.Context, resource, id string, by Stamp) (bool, error)
+	Restore(ctx context.Context, resource, id string, by Stamp) (rec Record, ok bool, err error)
 }
 
 type memTable struct {
@@ -72,7 +72,7 @@ func (t *memTable) live(id string) (Record, bool) {
 	return rec, ok && rec["deleted_at"] == nil
 }
 
-func (s *memStore) List(resource, after string, limit int) ([]Record, error) {
+func (s *memStore) List(_ context.Context, resource, after string, limit int) ([]Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
@@ -96,28 +96,26 @@ func (s *memStore) List(resource, after string, limit int) ([]Record, error) {
 	return out, nil
 }
 
-func (s *memStore) Get(resource, id string) (Record, bool, error) {
+func (s *memStore) Get(_ context.Context, resource, id string) (Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.table(resource).live(id)
 	return rec, ok, nil
 }
 
-func (s *memStore) Create(resource string, rec Record, by Stamp) (Record, error) {
+func (s *memStore) Create(_ context.Context, resource string, rec Record, by Stamp) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
-	id := newID()
-	rec["id"] = id
-	by.set(rec, "created")
-	by.set(rec, "updated")
+	rec = StampCreate(rec, by)
+	id := rec["id"].(string)
 	t.rows[id] = rec
 	t.pos[id] = len(t.order)
 	t.order = append(t.order, id)
 	return rec, nil
 }
 
-func (s *memStore) Update(resource, id string, rec Record, by Stamp) (Record, bool, error) {
+func (s *memStore) Update(_ context.Context, resource, id string, rec Record, by Stamp) (Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
@@ -125,17 +123,12 @@ func (s *memStore) Update(resource, id string, rec Record, by Stamp) (Record, bo
 	if !ok {
 		return nil, false, nil
 	}
-	rec["id"] = id
-	rec["created_at"] = old["created_at"]
-	if v, ok := old["created_by"]; ok {
-		rec["created_by"] = v
-	}
-	by.set(rec, "updated")
+	rec = StampUpdate(old, rec, by)
 	t.rows[id] = rec
 	return rec, true, nil
 }
 
-func (s *memStore) Delete(resource, id string, by Stamp) (bool, error) {
+func (s *memStore) Delete(_ context.Context, resource, id string, by Stamp) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
@@ -143,13 +136,11 @@ func (s *memStore) Delete(resource, id string, by Stamp) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	rec := copyRecord(old)
-	by.set(rec, "deleted")
-	t.rows[id] = rec
+	t.rows[id] = StampDelete(old, by)
 	return true, nil
 }
 
-func (s *memStore) Restore(resource, id string, by Stamp) (Record, bool, error) {
+func (s *memStore) Restore(_ context.Context, resource, id string, by Stamp) (Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
@@ -157,18 +148,7 @@ func (s *memStore) Restore(resource, id string, by Stamp) (Record, bool, error) 
 	if !ok || old["deleted_at"] == nil {
 		return nil, false, nil
 	}
-	rec := copyRecord(old)
-	delete(rec, "deleted_at")
-	delete(rec, "deleted_by")
-	by.set(rec, "updated")
+	rec := StampRestore(old, by)
 	t.rows[id] = rec
 	return rec, true, nil
-}
-
-func copyRecord(r Record) Record {
-	c := make(Record, len(r))
-	for k, v := range r {
-		c[k] = v
-	}
-	return c
 }
