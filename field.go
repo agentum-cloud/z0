@@ -116,12 +116,16 @@ func (b *FieldBuilder) Sort() *FieldBuilder { b.f.Sort = true; return b }
 // Default is the value a create or a replace gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 
-// MinLen and MaxLen bound a text field, in characters.
+// MinLen sets the fewest characters (code points) a text field may hold; a shorter value answers 400.
 func (b *FieldBuilder) MinLen(n int) *FieldBuilder { b.f.MinLength = n; return b }
+
+// MaxLen sets the most characters (code points) a text field may hold; a longer value answers 400.
 func (b *FieldBuilder) MaxLen(n int) *FieldBuilder { b.f.MaxLength = n; return b }
 
-// Min and Max bound an Int field.
+// Min sets the smallest value an Int field may hold; a smaller one answers 400.
 func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
+
+// Max sets the largest value an Int field may hold; a larger one answers 400.
 func (b *FieldBuilder) Max(n int64) *FieldBuilder { b.f.Max = &n; return b }
 
 // Values lists the values of an [Enum]; on any other field it is an error of the schema.

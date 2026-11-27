@@ -6,8 +6,14 @@ package rest
 import (
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -111,8 +117,10 @@ func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
 }
 
 // TestTheCodesAreOneList: the codes in the spec are those the code can answer with,
-// and no code is used twice.
+// and no code is used twice. Every code constant of the program (go/ast, not a list)
+// is in its list and is sent somewhere besides.
 func TestTheCodesAreOneList(t *testing.T) {
+	codesOfTheProgram(t)
 	seen := map[string]bool{}
 	for _, c := range append(slices.Clone(problemCodes), model.FieldCodes...) {
 		if seen[c] || c == "" || strings.ToLower(c) != c || strings.ContainsAny(c, " -") {
@@ -139,4 +147,74 @@ func TestTheCodesAreOneList(t *testing.T) {
 	if strings.Join(p.Required, ",") != "status,title,code" {
 		t.Errorf("required: %v", p.Required)
 	}
+}
+
+// codesOfTheProgram reads the non-test source of internal/ and of the root: a constant named code or Code followed by a
+// capital must be an element of problemCodes or model.FieldCodes, which hold nothing else, and must be used once more.
+func codesOfTheProgram(t *testing.T) {
+	t.Helper()
+	declared, listed := map[string]bool{}, map[string]bool{}
+	uses := map[string]int{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "examples" || d.Name() == "testdata") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ValueSpec:
+				for i, id := range n.Names {
+					if isCode(id.Name) {
+						declared[id.Name] = true
+					}
+					if (id.Name == "problemCodes" || id.Name == "FieldCodes") && i < len(n.Values) {
+						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
+							listed[strings.TrimPrefix(types.ExprString(e), "model.")] = true
+						}
+					}
+				}
+			case *ast.Ident:
+				uses[n.Name]++
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(declared) < 20 {
+		t.Fatalf("found %d code constants, the walk misses files", len(declared))
+	}
+	for c := range declared {
+		if !listed[c] {
+			t.Errorf("%s is a code constant that no list of codes names", c)
+		}
+		if uses[c] < 3 { // its declaration, its place in the list, and a place that sends it
+			t.Errorf("%s is declared but never sent (its declaration and its list are two of the three uses)", c)
+		}
+	}
+	for c := range listed {
+		if !declared[c] {
+			t.Errorf("%s is in a list of codes and is no code constant", c)
+		}
+	}
+}
+
+func isCode(name string) bool {
+	rest, ok := strings.CutPrefix(name, "code")
+	if !ok {
+		rest, ok = strings.CutPrefix(name, "Code")
+	}
+	return ok && rest != "" && rest[0] >= 'A' && rest[0] <= 'Z'
 }

@@ -41,13 +41,17 @@ func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 // There is no authentication yet, so /mcp has the same exposure as the API.
 func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 
-// Run is the program of the application: it runs the command of os.Args (serve when there is none, ddl, mcp, migrate diff|lint|check) over
-// schemas, the explicit list of the schema types such as schema.All, and exits with 0 when it went well, 1 when it could not
-// (also when migrate lint or check found something), 2 for a command or flag it does not know. serve answers until SIGINT or
-// SIGTERM; mcp speaks MCP on stdin and stdout against the same service, with the same environment. The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the output of
-// ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused); PORT says the port
-// (localhost:8080 when it is not set); Z0_SCHEMA_CHECK=warn lets serve start on a database that differs from the declarations (but not on one that lacks a unique index);
-// Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
+// Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
+// types such as schema.All, and exits with 0 when it went well, 1 when it could not (also when migrate lint or check
+// found something), 2 for a command or flag it does not know.
+//
+// The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
+// the same service, with the same environment) and migrate diff|lint|check.
+//
+// The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
+// output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
+// PORT says the port (localhost:8080 when it is not set); Z0_SCHEMA_CHECK=warn lets serve start on a database that
+// differs from the declarations (but not on one that lacks a unique index); Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
 func Run(schemas []any, opts ...Option) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr, schemas, opts...)
@@ -148,21 +152,15 @@ func newMCP(api http.Handler, c config) (*sdk.Server, error) {
 func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
 	if !c.noExplorer {
-		ropts = append(ropts, rest.WithPage("GET /_explorer", explorer.Page))
-	}
-	api, err := rest.Handler(rs, store, ropts...)
-	if err != nil {
-		return nil, err
+		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))
 	}
 	spec, err := rest.OpenAPI(rs, rest.WithBasePath(c.basePath))
 	if err != nil {
 		return nil, err
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/", api)
-	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
+	ropts = append(ropts, rest.WithPage("service-desc", "GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(spec)
-	})
-	return mux, nil
+	}))
+	return rest.Handler(rs, store, ropts...)
 }

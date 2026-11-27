@@ -40,7 +40,7 @@ func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 		err = admin.Ping(ctx)
 	}
 	if err != nil {
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+		storetest.NoPostgres(t, dsn, err)
 	}
 	t.Cleanup(admin.Close)
 

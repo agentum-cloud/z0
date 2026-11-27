@@ -86,9 +86,9 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			}
 		}
 	}
-	mux.HandleFunc("GET /{$}", entry(rs, o.basePath))
-	for pattern, page := range o.pages {
-		mux.HandleFunc(pattern, page)
+	mux.HandleFunc("GET /{$}", entry(rs, o.basePath, o.pages))
+	for pattern, p := range o.pages {
+		mux.HandleFunc(pattern, p.h)
 	}
 	return problemRouter(mux), nil
 }

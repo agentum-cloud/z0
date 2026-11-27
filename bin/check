@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # bin/check: everything that must be true before a commit is pushed. Stops at the first failure.
-# Z0_TEST_PG overrides the PostgreSQL the postgres/ tests use; they are skipped when none answers.
+# Z0_TEST_PG overrides the PostgreSQL the tests use (default: a PostgreSQL 18 at 127.0.0.1:5464, user and password z0).
+# The tests that need it fail when none answers (Z0_REQUIRE_PG); a plain go test skips them.
 set -eu
+export Z0_REQUIRE_PG=1
 cd "$(dirname "$0")/.."
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
 free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')

@@ -5,6 +5,7 @@ package rest
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"reflect"
 	"regexp"
@@ -248,7 +249,8 @@ func TestTheExamplesOfTheTextAreWhatZ0Sends(t *testing.T) {
 			t.Errorf("%s: z0 sends\n%s\nthe text says\n%s", name, gj, wj)
 		}
 	}
-	h := twoResources(t)
+	page := func(http.ResponseWriter, *http.Request) {}
+	h := twoResources(t, WithPage("service-desc", "GET /openapi.json", page), WithPage("service-doc", "GET /_explorer", page))
 	same("the entry", call(h, "GET", "/", "", asHyper).Body.Bytes(), firstJSON(t, section(t, text, "### 3.1")))
 
 	example := firstJSON(t, section(t, text, "### 3.2"))

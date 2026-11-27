@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // defaultDSN is a PostgreSQL 18 on the local machine (user and password z0, port 5464); Z0_TEST_PG overrides it.
@@ -32,7 +34,7 @@ func newPostgres(t *testing.T) string {
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+		storetest.NoPostgres(t, dsn, err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

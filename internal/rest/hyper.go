@@ -185,19 +185,32 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, s
 	return map[string]any{"_links": links, "_fields": h.fieldDocs, "_items": items, "_controls": controls}
 }
 
-// entry answers the root of the service: a link to every resource, and nothing else.
-func entry(rs []model.Resource, base string) http.HandlerFunc {
+// entry answers the root of the service: a link to every resource and to every page (the explorer, the OpenAPI document).
+// A browser, which asks for text/html, is sent to the explorer when there is one.
+func entry(rs []model.Resource, base string, pages map[string]extra) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		root := rootOf(base, req)
+		links := map[string]any{"self": link(root + "/")}
+		hrefs := map[string]string{}
+		for pattern, p := range pages {
+			_, path, _ := strings.Cut(pattern, " ")
+			hrefs[p.rel] = root + path
+			links[p.rel] = link(hrefs[p.rel])
+		}
+		if href, ok := hrefs["service-doc"]; ok && wantsHTML(req) {
+			http.Redirect(w, req, href, http.StatusSeeOther)
+			return
+		}
 		if !acceptsHyper(req) {
 			problem(w, http.StatusNotAcceptable, codeNotAcceptable, "the entry of the service is only in "+mediaHyper)
 			return
 		}
-		root := rootOf(base, req)
 		items := make([]any, len(rs))
 		for i, r := range rs {
 			items[i] = map[string]any{"name": r.Name, "href": root + "/" + r.Plural}
 		}
-		replyDoc(w, http.StatusOK, map[string]any{"_links": map[string]any{"self": link(root + "/"), "item": items}})
+		links["item"] = items
+		replyDoc(w, http.StatusOK, map[string]any{"_links": links})
 	}
 }
 

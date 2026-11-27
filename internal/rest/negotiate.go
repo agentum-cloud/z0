@@ -18,7 +18,20 @@ const mediaHyper = "application/vnd.z0+json"
 // type with a weight above 0, and no other JSON range has a higher one. Without
 // such an Accept, or with only */*, the answer is the plain JSON.
 func wantsHyper(req *http.Request) bool {
-	hyper, other := 0.0, 0.0
+	q := weights(req)
+	return q[mediaHyper] > 0 && q[mediaHyper] >= max(q["application/json"], q["application/*"], q["*/*"])
+}
+
+// wantsHTML says whether the client is a browser: its Accept names text/html with a weight above 0, not below
+// application/json or application/*, and not z0 Hypermedia.
+func wantsHTML(req *http.Request) bool {
+	q := weights(req)
+	return q["text/html"] > 0 && q[mediaHyper] == 0 && q["text/html"] >= max(q["application/json"], q["application/*"])
+}
+
+// weights is the weight of each media range of the Accept header, the highest when a range is named twice.
+func weights(req *http.Request) map[string]float64 {
+	w := map[string]float64{}
 	for part := range strings.SplitSeq(req.Header.Get("Accept"), ",") {
 		mt, params, err := mime.ParseMediaType(strings.TrimSpace(part))
 		if err != nil {
@@ -30,14 +43,9 @@ func wantsHyper(req *http.Request) bool {
 				q = v
 			}
 		}
-		switch mt {
-		case mediaHyper:
-			hyper = max(hyper, q)
-		case "application/json", "application/*", "*/*":
-			other = max(other, q)
-		}
+		w[mt] = max(w[mt], q)
 	}
-	return hyper > 0 && hyper >= other
+	return w
 }
 
 // etagOf is the entity-tag of version in a representation: "3" for the plain JSON and
