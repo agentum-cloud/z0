@@ -116,7 +116,8 @@ func copyRecord(r Record) Record {
 // version is the version of rec: 1 when created, one more after every write.
 // It is the record's ETag.
 func version(rec Record) int64 {
-	n, _ := rec["version"].(json.Number).Int64()
+	v, _ := rec["version"].(json.Number) // a record without one is version 0
+	n, _ := v.Int64()
 	return n
 }
 

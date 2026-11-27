@@ -347,8 +347,8 @@ func TestHandlerMatchesSpec(t *testing.T) {
 			}
 		}
 	}
-	if ops != 7 {
-		t.Errorf("spec has %d operations, want 7", ops)
+	if ops != 8 {
+		t.Errorf("spec has %d operations, want 8", ops)
 	}
 }
 

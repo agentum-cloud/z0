@@ -24,6 +24,7 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
 		"ConcurrentPatch": apiConcurrentPatch,
 		"ContendedPatch":  apiContendedPatch,
 		"Idempotency":     apiIdempotency,
+		"Batch":           apiBatch,
 		"SameAnswers":     apiSameAnswers,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -392,5 +393,76 @@ func apiIdempotency(t *testing.T, h http.Handler) {
 	if failures != 0 || len(bodies) != 1 || replays != 7 || n() != 2 {
 		t.Errorf("8 requests with one key: %d failures, %d different answers, %d replays, %d records; want 0, 1, 7, 2",
 			failures, len(bodies), replays, n())
+	}
+}
+
+// apiBatch: a batch is one transaction. What it wrote is all there or none of it
+// is, whatever its operations were, and batches made at the same time lose nothing.
+func apiBatch(t *testing.T, h http.Handler) {
+	batch := func(ops string, hdr ...string) reply {
+		return call(h, "POST", "/orders/batch", `{"operations":[`+ops+`]}`, hdr...)
+	}
+	numbers := func() string {
+		var p struct{ Items []z0.Record }
+		json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p)
+		var out []string
+		for _, r := range p.Items {
+			out = append(out, r["number"].(string))
+		}
+		return strings.Join(out, " ")
+	}
+	id := mustCreate(t, h, "orders", `{"number":"A"}`).rec["id"].(string)
+
+	ok := batch(`{"op":"create","body":{"number":"B"}},{"op":"create","body":{"number":"C"}},{"op":"patch","id":"` + id + `","body":{"total":1}}`)
+	if ok.code != 200 || numbers() != "A B C" {
+		t.Fatalf("a batch: %d %s -> %s", ok.code, ok.body, numbers())
+	}
+
+	// the last operation fails: the creates before it are rolled back
+	bad := batch(`{"op":"create","body":{"number":"D"}},{"op":"create","body":{"number":"E"}},{"op":"delete","id":"` + unknown + `"}`)
+	if bad.code != 404 || !strings.Contains(bad.body, `"index":2`) || numbers() != "A B C" {
+		t.Errorf("a batch with a missing record: %d %s -> %s", bad.code, bad.body, numbers())
+	}
+	stale := batch(`{"op":"create","body":{"number":"F"}},{"op":"update","id":"` + id + `","if_match":9,"body":{"number":"A2"}}`)
+	if stale.code != 412 || numbers() != "A B C" {
+		t.Errorf("a batch with a stale version: %d -> %s", stale.code, numbers())
+	}
+
+	// a clash between two operations of one batch
+	p := func(sku string) string {
+		return `{"op":"create","body":{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"` + sku + `"}}`
+	}
+	if r := call(h, "POST", "/products/batch", `{"operations":[`+p("S")+`,`+p("S")+`]}`); r.code != 409 {
+		t.Errorf("two creates of one sku: %d %s", r.code, r.body)
+	}
+	if r := call(h, "GET", "/products", ""); strings.Contains(r.body, `"sku":"S"`) {
+		t.Errorf("the first of the two stayed: %s", r.body)
+	}
+
+	// one key, one batch
+	k1 := batch(`{"op":"create","body":{"number":"K"}}`, "Idempotency-Key", "bk")
+	k2 := batch(`{"op":"create","body":{"number":"K"}}`, "Idempotency-Key", "bk")
+	if k1.code != 200 || k2.body != k1.body || k2.hdr.Get("Idempotent-Replayed") != "true" || numbers() != "A B C K" {
+		t.Errorf("a batch with a key: %d %d -> %s", k1.code, k2.code, numbers())
+	}
+
+	// batches at the same time: every one lands, and none loses a write of another
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := batch(`{"op":"patch","id":"` + id + `","body":{"total":` + strconv.Itoa(i) + `}},{"op":"create","body":{"number":"N` + strconv.Itoa(i) + `"}}`)
+			if r.code != 200 {
+				t.Errorf("a batch among batches: %d %s", r.code, r.body)
+			}
+		}()
+	}
+	wg.Wait()
+	if g := call(h, "GET", "/orders/"+id, ""); g.hdr.Get("ETag") != `"10"` { // create, the batch of three, eight more
+		t.Errorf("ETag %q after 8 batches, want one version each (\"10\")", g.hdr.Get("ETag"))
+	}
+	if n := len(strings.Fields(numbers())); n != 12 {
+		t.Errorf("%d records, want 12", n)
 	}
 }

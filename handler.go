@@ -55,6 +55,7 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 		base := "/" + r.Plural
 		mux.HandleFunc("GET "+base, h.list)
 		mux.HandleFunc("POST "+base, h.create)
+		mux.HandleFunc("POST "+base+"/batch", h.batch)
 		mux.HandleFunc("GET "+base+"/{id}", h.get)
 		mux.HandleFunc("PUT "+base+"/{id}", h.update)
 		mux.HandleFunc("PATCH "+base+"/{id}", h.patch)
@@ -99,8 +100,11 @@ func (p *statusProbe) WriteHeader(code int)        { p.code = code }
 
 // id is the id of the request path in its canonical form, or "" when the path
 // holds no UUID, which no record has. Both Stores see the same text.
-func (h resourceHandler) id(req *http.Request) string {
-	id := strings.ToLower(req.PathValue("id"))
+func (h resourceHandler) id(req *http.Request) string { return canonicalID(req.PathValue("id")) }
+
+// canonicalID is s in lower case when it is a UUID, "" when it is not.
+func canonicalID(s string) string {
+	id := strings.ToLower(s)
 	if _, ok := parseUUID(id); !ok {
 		return ""
 	}
@@ -276,17 +280,16 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		}
 		return nil
 	})
-	var inv *invalid
+	if code, detail, known := problemFor(err); known {
+		var extra map[string]any
+		var ie *itemError
+		if errors.As(err, &ie) { // an operation of a batch: say which
+			extra = map[string]any{"errors": []map[string]any{{"index": ie.index, "status": code, "detail": detail}}}
+		}
+		problemWith(w, code, detail, extra)
+		return
+	}
 	switch {
-	case errors.Is(err, errPreconditionFailed):
-		changed(w)
-	case errors.Is(err, errKeyReused):
-		problem(w, http.StatusUnprocessableEntity, "this Idempotency-Key was used with a different request")
-	case conflict(w, err):
-	case errors.Is(err, ErrContention):
-		problem(w, http.StatusConflict, "the record kept changing; try again")
-	case errors.As(err, &inv):
-		problem(w, http.StatusBadRequest, inv.msg)
 	case err != nil:
 		h.fail(w, req, err)
 	case !found:
@@ -304,7 +307,20 @@ func jsonBody(req *http.Request) bool {
 }
 
 // decode reads the request body as a JSON object; it answers 400 itself on failure.
+// decode reads the request body as a record: the object of readObject without
+// the system fields, which are read-only, and with its values in canonical form.
 func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Record, bool) {
+	rec, ok := readObject(w, req)
+	if !ok {
+		return nil, false
+	}
+	stripSystem(rec) // read-only, set by the store
+	h.normalize(rec)
+	return rec, true
+}
+
+// readObject reads the request body as one JSON object; it answers 400 or 415 itself on failure.
+func readObject(w http.ResponseWriter, req *http.Request) (Record, bool) {
 	// ponytail: a body over maxBody answers 400, not 413, and only the first
 	// problem is reported; add 413 and an errors array when a client needs them.
 	if !jsonBody(req) {
@@ -322,8 +338,6 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Recor
 		problem(w, http.StatusBadRequest, "body must be one JSON object and nothing after it")
 		return nil, false
 	}
-	stripSystem(rec) // read-only, set by the store
-	h.normalize(rec)
 	return rec, true
 }
 
@@ -400,10 +414,6 @@ func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 	return n, true
 }
 
-func changed(w http.ResponseWriter) {
-	problem(w, http.StatusPreconditionFailed, "the record changed since the If-Match version; fetch it again")
-}
-
 // replyRecord answers with a record and its ETag.
 func replyRecord(w http.ResponseWriter, code int, rec Record) {
 	w.Header().Set("ETag", `"`+strconv.FormatInt(version(rec), 10)+`"`)
@@ -420,22 +430,43 @@ func reply(w http.ResponseWriter, code int, v any) {
 // problem answers with an RFC 9457 problem details document.
 // ponytail: no type or instance members; add a type URI per error kind when
 // clients need to branch on it.
-// conflict answers 409 when err says a Unique field already has the value.
-func conflict(w http.ResponseWriter, err error) bool {
-	var ce *ConflictError
-	if !errors.As(err, &ce) {
-		return false
-	}
-	problem(w, http.StatusConflict, fmt.Sprintf("a record with this %s already exists", ce.Field))
-	return true
-}
+func problem(w http.ResponseWriter, code int, detail string) { problemWith(w, code, detail, nil) }
 
-func problem(w http.ResponseWriter, code int, detail string) {
+// problemWith adds extension members (RFC 9457 §3.2), such as the errors of a batch.
+func problemWith(w http.ResponseWriter, code int, detail string, extra map[string]any) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]any{
-		"status": code, "title": http.StatusText(code), "detail": detail,
-	})
+	p := map[string]any{"status": code, "title": http.StatusText(code), "detail": detail}
+	for k, v := range extra {
+		p[k] = v
+	}
+	json.NewEncoder(w).Encode(p)
+}
+
+// errMissing says an operation named a record that is not there.
+var errMissing = errors.New("z0: no such record")
+
+// problemFor is the answer an error of a write stands for; known is false for an
+// error that is the server's own.
+func problemFor(err error) (code int, detail string, known bool) {
+	var inv *invalid
+	var ce *ConflictError
+	switch {
+	case err == nil:
+	case errors.Is(err, errPreconditionFailed):
+		return http.StatusPreconditionFailed, "the record changed since the If-Match version; fetch it again", true
+	case errors.Is(err, errKeyReused):
+		return http.StatusUnprocessableEntity, "this Idempotency-Key was used with a different request", true
+	case errors.As(err, &ce):
+		return http.StatusConflict, fmt.Sprintf("a record with this %s already exists", ce.Field), true
+	case errors.Is(err, ErrContention):
+		return http.StatusConflict, "the record kept changing; try again", true
+	case errors.Is(err, errMissing):
+		return http.StatusNotFound, "not found", true
+	case errors.As(err, &inv):
+		return http.StatusBadRequest, inv.msg, true
+	}
+	return 0, "", false
 }
 
 // fail answers 500 and logs the error; the client learns nothing of it. The log

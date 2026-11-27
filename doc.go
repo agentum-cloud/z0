@@ -30,7 +30,8 @@
 // Delete hides a record and restore brings it back. A POST or PATCH sent with an
 // Idempotency-Key is made once however often it is sent: the answer is kept with
 // the write, in the same transaction, and replayed for a day (see [PurgeKeys]).
-// Errors are RFC 9457
+// POST /orders/batch makes up to 100 changes (create, update, patch, delete,
+// restore) in one transaction, all of them or none. Errors are RFC 9457
 // problems. A list takes filters (?total_gte=5), a sort (?sort=-total) and a
 // cursor; which fields allow it is declared with Filter and Sort, and the
 // indexes come from the same declaration.

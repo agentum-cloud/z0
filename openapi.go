@@ -29,6 +29,7 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		id := []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 
 		schemas[r.Name+"_patch"] = patchSchema(r)
+		paths["/"+r.Plural+"/batch"] = batchSpec(r)
 		patchBody := obj{"required": true, "content": obj{"application/merge-patch+json": obj{
 			"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}}}
 		paths["/"+r.Plural+"/{id}/restore"] = obj{
@@ -91,7 +92,7 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		item := paths["/"+r.Plural+"/{id}"].(obj)
 		content := item["patch"].(obj)["requestBody"].(obj)["content"].(obj)
 		content["application/json"] = content["application/merge-patch+json"]
-		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["put"].(obj), item["patch"].(obj)} {
+		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["put"].(obj), item["patch"].(obj), paths["/"+r.Plural+"/batch"].(obj)["post"].(obj)} {
 			op["responses"].(obj)["415"] = problemResp("the Content-Type is not JSON")
 		}
 	}
@@ -110,7 +111,8 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		keyParam := obj{"name": "Idempotency-Key", "in": "header", "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
 			"schema": obj{"type": "string", "minLength": 1, "maxLength": 255}}
 		replay := obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
-		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["patch"].(obj), paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)} {
+		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["patch"].(obj), paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj),
+			paths["/"+r.Plural+"/batch"].(obj)["post"].(obj)} {
 			params, _ := op["parameters"].([]obj)
 			op["parameters"] = append(params, keyParam)
 			op["responses"].(obj)["422"] = problemResp("the Idempotency-Key was used with a different request")
@@ -145,6 +147,7 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		paths["/"+r.Plural].(obj)["get"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
 		post["responses"].(obj)["default"] = problemResp("any other error")
 		paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
+		paths["/"+r.Plural+"/batch"].(obj)["post"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
 	}
 	schemas["problem"] = obj{ // RFC 9457 problem details
 		"type": "object",
@@ -152,6 +155,10 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			"status": obj{"type": "integer"},
 			"title":  obj{"type": "string"},
 			"detail": obj{"type": "string"},
+			"errors": obj{"type": "array", "description": "the operations of a batch at fault", "items": obj{
+				"type": "object", "required": []string{"index", "status", "detail"},
+				"properties": obj{"index": obj{"type": "integer"}, "status": obj{"type": "integer"}, "detail": obj{"type": "string"}},
+			}},
 		},
 		"required": []string{"status", "title"},
 	}
