@@ -3,5 +3,7 @@
 # same or a higher layer fails (the table pkgLayer of internal/layers). Layers: model 0, engine 1, memstore 2, migrate 2, rest 3, explorer 3, facade 4
 # (what a user names, which no layer below may know).
 # A file that is listed twice, or not at all, is an error.
-facade.go facade
 doc.go facade
+schema.go facade
+field.go facade
+run.go facade

@@ -1,0 +1,100 @@
+package z0
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Email], [Phone], [URL], [Domain]
+// and [Enum] only.
+type Field interface {
+	build() (model.Field, error)
+}
+
+// FieldBuilder is a field and what it allows; every method returns it. A field is required unless [FieldBuilder.Optional] says so.
+type FieldBuilder struct {
+	f    model.Field
+	enum bool
+	err  error
+}
+
+func (b *FieldBuilder) build() (model.Field, error) {
+	switch {
+	case b == nil:
+		return model.Field{}, errors.New("a nil field")
+	case b.err != nil:
+		return model.Field{}, fmt.Errorf("field %q: %w", b.f.Name, b.err)
+	case b.enum && len(b.f.Enum) == 0:
+		return model.Field{}, fmt.Errorf("field %q: an Enum needs its Values", b.f.Name)
+	}
+	return b.f, nil
+}
+
+func newField(name string, t model.Type) *FieldBuilder {
+	return &FieldBuilder{f: model.Field{Name: name, Type: t}}
+}
+
+// String is a text field.
+func String(name string) *FieldBuilder { return newField(name, model.String) }
+
+// Int is a whole number.
+func Int(name string) *FieldBuilder { return newField(name, model.Int) }
+
+// Bool is true or false.
+func Bool(name string) *FieldBuilder { return newField(name, model.Bool) }
+
+// Time is a point in time.
+func Time(name string) *FieldBuilder { return newField(name, model.Time) }
+
+// Email is an email address, kept in lower case.
+func Email(name string) *FieldBuilder { return newField(name, model.Email) }
+
+// Phone is a phone number.
+func Phone(name string) *FieldBuilder { return newField(name, model.Phone) }
+
+// URL is a web address.
+func URL(name string) *FieldBuilder { return newField(name, model.URL) }
+
+// Domain is a domain name.
+func Domain(name string) *FieldBuilder { return newField(name, model.Domain) }
+
+// Enum is a text field with a list of the only values it may have; [FieldBuilder.Values] gives the list.
+func Enum(name string) *FieldBuilder {
+	b := newField(name, model.String)
+	b.enum = true
+	return b
+}
+
+// Optional lets a write leave the field out or null.
+func (b *FieldBuilder) Optional() *FieldBuilder { b.f.Optional = true; return b }
+
+// Unique allows no two live records the same value; a write that would make one answers 409.
+func (b *FieldBuilder) Unique() *FieldBuilder { b.f.Unique = true; return b }
+
+// Filter lets a list be filtered by the field, and gives it an index.
+func (b *FieldBuilder) Filter() *FieldBuilder { b.f.Filter = true; return b }
+
+// Sort lets a list be sorted by the field, and gives it an index. Only a required Int or Time can be sorted.
+func (b *FieldBuilder) Sort() *FieldBuilder { b.f.Sort = true; return b }
+
+// Default is the value a create or a replace gives the field when the body has none.
+func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
+
+// MinLen and MaxLen bound a text field, in characters.
+func (b *FieldBuilder) MinLen(n int) *FieldBuilder { b.f.MinLength = n; return b }
+func (b *FieldBuilder) MaxLen(n int) *FieldBuilder { b.f.MaxLength = n; return b }
+
+// Min and Max bound an Int field.
+func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
+func (b *FieldBuilder) Max(n int64) *FieldBuilder { b.f.Max = &n; return b }
+
+// Values lists the values of an [Enum]; on any other field it is an error of the schema.
+func (b *FieldBuilder) Values(v ...string) *FieldBuilder {
+	if !b.enum {
+		b.err = errors.New("Values is only for an Enum")
+	}
+	b.f.Enum = v
+	return b
+}

@@ -9,25 +9,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/cmd/z0-mcp/server"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-var ticket = z0.Resource{
-	Name:   "ticket",
-	Plural: "tickets",
-	Fields: []z0.Field{
-		{Name: "title", Type: z0.String, MinLength: 3, MaxLength: 20},
-		{Name: "status", Type: z0.String, Optional: true, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
-		{Name: "priority", Type: z0.Int, Optional: true, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
-		{Name: "reporter", Type: z0.Email, Optional: true, MaxLength: 30},
-		{Name: "done", Type: z0.Bool, Optional: true, Default: false},
-	},
-}
 
 // reply is what the tools return.
 type reply struct {
@@ -44,11 +33,9 @@ type agent struct {
 	seen map[string]bool
 }
 
-func start(t *testing.T, h http.Handler, prefix string) *agent {
+func start(t *testing.T, url, prefix string) *agent {
 	t.Helper()
-	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
-	srv, err := server.New(ts.URL + prefix + "/")
+	srv, err := server.New(url + prefix + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,23 +158,8 @@ func controls(d map[string]any) map[string]any {
 	return c
 }
 
-// stores are what the scenario runs on: every Store of z0, PostgreSQL included when one answers.
-var stores = []struct {
-	name string
-	make func(t *testing.T, rs []z0.Resource) z0.Store
-}{
-	{"memory", func(_ *testing.T, rs []z0.Resource) z0.Store { return z0.NewMemoryStore(rs...) }},
-	{"postgres", newPostgres},
-}
-
 func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
-	for _, s := range stores {
-		t.Run(s.name, func(t *testing.T) { knowsOnlyTheEntry(t, s.make) })
-	}
-}
-
-func knowsOnlyTheEntry(t *testing.T, mk func(*testing.T, []z0.Resource) z0.Store) {
-	a := start(t, mustHandler(t, mk), "")
+	a := start(t, startApp(t, ""), "")
 
 	// the entry, and the resource by its name
 	var tickets string
@@ -281,26 +253,16 @@ func knowsOnlyTheEntry(t *testing.T, mk func(*testing.T, []z0.Resource) z0.Store
 	}
 }
 
-func mustHandler(t *testing.T, mk func(*testing.T, []z0.Resource) z0.Store) http.Handler {
-	t.Helper()
-	rs := []z0.Resource{ticket}
-	h, err := z0.Handler(rs, mk(t, rs))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
-
 // TestBehindAPrefix: the service is mounted under /api, as the library's handler is behind
 // http.StripPrefix, and the program's address rule keeps to it.
 func TestBehindAPrefix(t *testing.T) {
-	for _, s := range stores {
-		t.Run(s.name, func(t *testing.T) { behindAPrefix(t, s.make) })
+	u, err := url.Parse(startApp(t, "/api"))
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func behindAPrefix(t *testing.T, mk func(*testing.T, []z0.Resource) z0.Store) {
-	a := start(t, http.StripPrefix("/api", mustHandler(t, mk)), "/api")
+	proxy := httptest.NewServer(http.StripPrefix("/api", httputil.NewSingleHostReverseProxy(u)))
+	t.Cleanup(proxy.Close)
+	a := start(t, proxy.URL, "/api")
 	entry := a.open("")
 	item := entry.Document["_links"].(map[string]any)["item"].([]any)[0].(map[string]any)
 	if item["href"] != "/api/tickets" || hrefOf(entry.Document, "self") != "/api/" {
