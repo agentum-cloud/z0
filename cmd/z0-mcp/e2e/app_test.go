@@ -29,12 +29,18 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// startApp runs the application on a memory store at a free port, under basePath when it is not empty, and returns its URL.
-func startApp(t *testing.T, basePath string) string {
+// startApp runs the application at a free port, under basePath when it is not empty, on the PostgreSQL
+// database dbURL or, when that is empty, on a memory store, and returns its URL.
+func startApp(t *testing.T, basePath, dbURL string) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, appBinary)
-	cmd.Env = append(os.Environ(), "Z0_STORE=memory", "PORT=0", "E2E_BASE_PATH="+basePath)
+	cmd.Env = append(os.Environ(), "PORT=0", "E2E_BASE_PATH="+basePath, "DATABASE_URL=", "Z0_STORE=")
+	if dbURL == "" {
+		cmd.Env = append(cmd.Env, "Z0_STORE=memory")
+	} else {
+		cmd.Env = append(cmd.Env, "DATABASE_URL="+dbURL)
+	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

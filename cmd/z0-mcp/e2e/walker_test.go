@@ -158,8 +158,24 @@ func controls(d map[string]any) map[string]any {
 	return c
 }
 
+// stores are what the scenario runs on: a memory store, and PostgreSQL when one answers. Each returns the
+// DATABASE_URL of the application, empty for memory.
+var stores = []struct {
+	name string
+	make func(t *testing.T) string
+}{
+	{"memory", func(*testing.T) string { return "" }},
+	{"postgres", newPostgres},
+}
+
 func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
-	a := start(t, startApp(t, ""), "")
+	for _, s := range stores {
+		t.Run(s.name, func(t *testing.T) { knowsOnlyTheEntry(t, s.make(t)) })
+	}
+}
+
+func knowsOnlyTheEntry(t *testing.T, dbURL string) {
+	a := start(t, startApp(t, "", dbURL), "")
 
 	// the entry, and the resource by its name
 	var tickets string
@@ -256,7 +272,13 @@ func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
 // TestBehindAPrefix: the service is mounted under /api, as the library's handler is behind
 // http.StripPrefix, and the program's address rule keeps to it.
 func TestBehindAPrefix(t *testing.T) {
-	u, err := url.Parse(startApp(t, "/api"))
+	for _, s := range stores {
+		t.Run(s.name, func(t *testing.T) { behindAPrefix(t, s.make(t)) })
+	}
+}
+
+func behindAPrefix(t *testing.T, dbURL string) {
+	u, err := url.Parse(startApp(t, "/api", dbURL))
 	if err != nil {
 		t.Fatal(err)
 	}

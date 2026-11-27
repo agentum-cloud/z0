@@ -1,4 +1,4 @@
-// Command app is the application the end-to-end tests start as a process: one resource, ticket, on a memory store.
+// Command app is the application the end-to-end tests start as a process: one resource, ticket, on a memory store or on PostgreSQL (DATABASE_URL).
 // E2E_BASE_PATH is the prefix a reverse proxy in front of it removes.
 package main
 
