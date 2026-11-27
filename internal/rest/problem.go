@@ -4,7 +4,6 @@
 package rest
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -90,15 +89,10 @@ func problem(w http.ResponseWriter, status int, code, detail string) {
 
 // problemWith adds extension members (RFC 9457 §3.2), such as the errors of a batch.
 func problemWith(w http.ResponseWriter, status int, code, detail string, extra map[string]any) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
 	p := map[string]any{"status": status, "title": http.StatusText(status), "code": code, "detail": detail}
 	maps.Copy(p, extra)
-	_ = json.NewEncoder(w).Encode(p)
+	writeBody(w, status, "application/problem+json", encode(p))
 }
-
-// errMissing says an operation named a record that is not there.
-var errMissing = errors.New("z0: no such record")
 
 // problemFor is the answer an error of a write stands for; known is false for an
 // error that is the server's own.
@@ -114,11 +108,11 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case errors.As(err, &ce):
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.Field), true
 	case errors.Is(err, model.ErrContention):
-		return http.StatusConflict, codeContention, "the record kept changing; try again", true
+		return http.StatusConflict, codeContention, textBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):
 		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
-	case errors.Is(err, errMissing):
-		return http.StatusNotFound, codeNotFound, "not found", true
+	case errors.Is(err, model.ErrNotFound):
+		return http.StatusNotFound, codeNotFound, textNotFound, true
 	case errors.As(err, &inv):
 		return http.StatusBadRequest, codeInvalidRecord, inv.Msg, true
 	}

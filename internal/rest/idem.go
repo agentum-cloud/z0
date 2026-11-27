@@ -148,12 +148,8 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 			etag = etagOf(model.Version(res.rec), false)
 		}
 	}
-	if body != nil {
-		w.Header().Set("Content-Type", ctype)
-		w.Header().Set("Cache-Control", "private, no-cache") // revalidate with the ETag; no shared cache keeps a record
-		if etag != "" {
-			w.Header().Set("ETag", etag)
-		}
+	if body != nil && etag != "" {
+		w.Header().Set("ETag", etag)
 	}
 	if res.location != "" {
 		w.Header().Set("Location", res.location)
@@ -161,8 +157,7 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	if replayed {
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
-	w.WriteHeader(code)
-	_, _ = w.Write(body)
+	writeBody(w, code, ctype, body)
 }
 
 // PurgeKeys forgets the Idempotency-Keys kept before the given time and says

@@ -234,7 +234,7 @@ func (h resourceHandler) runBatch(tx model.Tx, ops []batchOp, by model.Stamp) (m
 			err = errNoBatchCase
 		}
 		if err == nil && !found {
-			err = errMissing
+			err = model.ErrNotFound
 		}
 		if err != nil {
 			return nil, false, &itemError{i, err}

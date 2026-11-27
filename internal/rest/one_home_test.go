@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
 	"slices"
 	"strconv"
 	"testing"
@@ -111,5 +112,25 @@ func TestBatchCoversWrites(t *testing.T) {
 	}
 	if got := batchNames(ticket); !slices.Equal(got, []string{"create", "update", "patch", "delete", "restore"}) {
 		t.Errorf("the batch holds %v", got)
+	}
+}
+
+// Every answer with a body, an error as well as a record, is written by writeBody and so carries
+// the same Cache-Control; and the not-found error of a Store is the one problemFor maps to 404.
+func TestEveryAnswerWithABodyIsWrittenOnce(t *testing.T) {
+	h := ticketServer(t)
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/tickets/6f9619ff-8b86-4011-b42d-00c04fc964ff", ""}, // a problem
+		{"POST", "/tickets", `{"title":"abc"}`},                      // a record
+		{"GET", "/tickets", ""},                                      // a page
+		{"GET", "/tickets?nope=1", ""},                               // a problem
+	} {
+		w := do(h, c.method, c.path, c.body)
+		if got := w.Header().Get("Cache-Control"); got != "private, no-cache" || w.Header().Get("Content-Type") == "" {
+			t.Errorf("%s %s answers %d with Cache-Control %q, Content-Type %q", c.method, c.path, w.Code, got, w.Header().Get("Content-Type"))
+		}
+	}
+	if status, _, detail, ok := problemFor(model.ErrNotFound); !ok || status != http.StatusNotFound || detail != textNotFound {
+		t.Errorf("model.ErrNotFound answers %d %q", status, detail)
 	}
 }

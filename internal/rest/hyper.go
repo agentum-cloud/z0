@@ -4,7 +4,6 @@
 package rest
 
 import (
-	"encoding/json"
 	"maps"
 	"net/http"
 	"net/url"
@@ -220,8 +219,5 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 
 // replyDoc answers with a z0 Hypermedia document.
 func replyDoc(w http.ResponseWriter, code int, d map[string]any) {
-	w.Header().Set("Content-Type", mediaHyper)
-	w.Header().Set("Cache-Control", "private, no-cache")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(d)
+	writeBody(w, code, mediaHyper, encode(d))
 }

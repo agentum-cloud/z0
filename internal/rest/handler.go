@@ -182,7 +182,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
-		problem(w, http.StatusNotFound, codeNotFound, "not found")
+		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
 		h.send(w, req, response{code: http.StatusOK, rec: rec}, false)
 	}
@@ -317,7 +317,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	case err != nil:
 		h.fail(w, req, err)
 	case !found:
-		problem(w, http.StatusNotFound, codeNotFound, "not found")
+		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
 		h.send(w, req, res, replayed)
 	}
@@ -429,11 +429,24 @@ func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 	return n, true
 }
 
-func reply(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "private, no-cache") // revalidate with the ETag; no shared cache keeps a record
+func reply(w http.ResponseWriter, code int, v any) { writeBody(w, code, "application/json", encode(v)) }
+
+// encode is v as JSON and a newline; a Record holds only JSON values, so it cannot fail.
+func encode(v any) []byte {
+	b, _ := json.Marshal(v)
+	return append(b, '\n')
+}
+
+// writeBody is the one place an answer with a body gets its Content-Type and Cache-Control, and is
+// written: a record is revalidated with its ETag, and no shared cache keeps a record or an error.
+// A write that fails is a client that left. Headers such as ETag are set before the call.
+func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
+	if body != nil {
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v) // a Record holds only JSON values; a write that fails is a client that left
+	_, _ = w.Write(body)
 }
 
 // fail answers 500 and logs the error; the client learns nothing of it. The log
