@@ -93,7 +93,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource) (*Store, 
 }
 
 // keysTable is the table of the Idempotency-Keys; its columns are those of
-// model.KeysTable, in order: actor, key, then what a KeyRecord holds.
+// model.KeysTable, in order: actor, key, fingerprint, value, created_at.
 var (
 	keysTable  = model.KeysTable.Name
 	keysSelect = quoteAll(model.KeysTable.Columns[2:])
@@ -355,7 +355,7 @@ func (tx *pgTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bo
 	k := model.KeyRecord{Actor: actor, Key: key}
 	err := tx.q.QueryRow(tx.ctx, `SELECT `+keysSelect+` FROM "`+keysTable+
 		`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" >= $3`, actor, key, since).
-		Scan(&k.Fingerprint, &k.Status, &k.ETag, &k.Location, &k.Body, &k.At)
+		Scan(&k.Fingerprint, &k.Value, &k.At)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.KeyRecord{}, false, nil
 	}
@@ -373,7 +373,7 @@ func (tx *pgTx) SaveKey(k model.KeyRecord, since time.Time) error {
 		k.Actor, k.Key, since); err != nil {
 		return err
 	}
-	_, err := tx.q.Exec(tx.ctx, `INSERT INTO "`+keysTable+`" (`+keysInsert+`) VALUES (`+keysMarks+`)`, k.Actor, k.Key, k.Fingerprint, k.Status, k.ETag, k.Location, k.Body, k.At)
+	_, err := tx.q.Exec(tx.ctx, `INSERT INTO "`+keysTable+`" (`+keysInsert+`) VALUES (`+keysMarks+`)`, k.Actor, k.Key, k.Fingerprint, k.Value, k.At)
 	return err
 }
 

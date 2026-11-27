@@ -618,8 +618,7 @@ func lostUpdates(t *testing.T, s model.Store) {
 func keys(t *testing.T, s model.Store) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	day := 24 * time.Hour
-	k := model.KeyRecord{Actor: "ann", Key: "k1", Fingerprint: []byte{1, 2, 3}, Status: 201, ETag: `"1"`,
-		Location: "/orders/x", Body: []byte(`{"a":1}` + "\n"), At: now}
+	k := model.KeyRecord{Actor: "ann", Key: "k1", Fingerprint: []byte{1, 2, 3}, Value: []byte(`{"a":1}` + "\n"), At: now}
 	save := func(k model.KeyRecord, since time.Time) error {
 		return s.Do(ctx, func(tx model.Tx) error { return tx.SaveKey(k, since) })
 	}
@@ -633,7 +632,7 @@ func keys(t *testing.T, s model.Store) {
 		t.Fatal(err)
 	}
 	got, ok := load("ann", "k1", now.Add(-day))
-	if !ok || got.Status != 201 || got.ETag != `"1"` || got.Location != "/orders/x" || string(got.Body) != string(k.Body) ||
+	if !ok || string(got.Value) != string(k.Value) ||
 		string(got.Fingerprint) != string(k.Fingerprint) || !got.At.Equal(now) {
 		t.Fatalf("a key read back: %+v (%v), kept %+v", got, ok, k)
 	}
@@ -652,11 +651,11 @@ func keys(t *testing.T, s model.Store) {
 		t.Error("a second save of a fresh key was accepted")
 	}
 	newer := k
-	newer.Status, newer.At = 200, now.Add(time.Hour)
+	newer.Value, newer.At = []byte(`{"a":2}`), now.Add(time.Hour)
 	if err := save(newer, now.Add(30*time.Minute)); err != nil { // the kept one is older than 'since'
 		t.Errorf("saving over an old key: %v", err)
 	}
-	if got, _ := load("ann", "k1", now.Add(-day)); got.Status != 200 {
+	if got, _ := load("ann", "k1", now.Add(-day)); string(got.Value) != `{"a":2}` {
 		t.Errorf("the old key was not replaced: %+v", got)
 	}
 

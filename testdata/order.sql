@@ -38,10 +38,7 @@ CREATE TABLE "z0_idempotency" (
   "actor" text NOT NULL,
   "key" text NOT NULL,
   "fingerprint" bytea NOT NULL,
-  "status" integer NOT NULL,
-  "etag" text NOT NULL,
-  "location" text NOT NULL,
-  "body" bytea NOT NULL,
+  "value" bytea NOT NULL,
   "created_at" timestamptz NOT NULL,
   PRIMARY KEY ("actor", "key")
 );

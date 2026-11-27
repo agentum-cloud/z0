@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,6 +84,40 @@ func (h resourceHandler) respond(req *http.Request, code int, rec model.Record) 
 		res.location = h.root(req) + "/" + h.r.Plural + "/" + rec["id"].(string)
 	}
 	return res
+}
+
+// keptVersion is the version of the encoding of a kept answer (KeyRecord.Value); a Store keeps the bytes whole.
+const keptVersion = 1
+
+// kept is the answer that is kept under an Idempotency-Key.
+type kept struct {
+	V        int             `json:"v"`
+	Status   int             `json:"status"`
+	ETag     string          `json:"etag,omitempty"`
+	Location string          `json:"location,omitempty"`
+	Body     json.RawMessage `json:"body"`
+}
+
+// decodeKept reads what a KeyRecord holds back into the answer it was made from.
+func decodeKept(value []byte) (response, error) {
+	var k kept
+	if err := json.Unmarshal(value, &k); err != nil {
+		return response{}, err
+	}
+	if k.V != keptVersion {
+		return response{}, errors.New("version " + strconv.Itoa(k.V) + " of the encoding is not known")
+	}
+	var rec model.Record
+	if err := model.Unmarshal(k.Body, &rec); err != nil {
+		return response{}, err
+	}
+	return response{code: k.Status, location: k.Location, rec: rec}, nil
+}
+
+// encodeKept is the Value of the KeyRecord that keeps res.
+func encodeKept(res response, etag string) []byte {
+	b, _ := json.Marshal(kept{V: keptVersion, Status: res.code, ETag: etag, Location: res.location, Body: plainBody(res.rec)}) // plainBody ends in a newline, which Marshal compacts
+	return b
 }
 
 // plainBody is the JSON of rec as the plain API answers it.

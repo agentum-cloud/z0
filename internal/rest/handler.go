@@ -300,11 +300,11 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 				if !bytes.Equal(k.Fingerprint, fp) {
 					return errKeyReused
 				}
-				var kept model.Record
-				if err := model.Unmarshal(k.Body, &kept); err != nil {
+				var err error
+				if res, err = decodeKept(k.Value); err != nil {
 					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
 				}
-				res, found, replayed = response{code: k.Status, location: k.Location, rec: kept}, true, true
+				found, replayed = true, true
 				return nil
 			}
 		}
@@ -319,8 +319,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 			if rec["version"] != nil {
 				etag = etagOf(model.Version(rec), false)
 			}
-			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: etag,
-				Location: res.location, Body: plainBody(rec), At: time.Now()}, since)
+			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res, etag), At: time.Now()}, since)
 		}
 		return nil
 	})

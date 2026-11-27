@@ -130,7 +130,7 @@ func TestPurgeKeysTick(t *testing.T) {
 	now := time.Now()
 	save := func(key string, at time.Time) {
 		if err := s.Do(t.Context(), func(tx model.Tx) error {
-			return tx.SaveKey(model.KeyRecord{Key: key, Status: 201, At: at}, at.Add(-time.Hour))
+			return tx.SaveKey(model.KeyRecord{Key: key, Value: []byte("{}"), At: at}, at.Add(-time.Hour))
 		}); err != nil {
 			t.Fatal(err)
 		}

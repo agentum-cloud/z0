@@ -90,7 +90,7 @@ func TestRealmHasTheColumnsAndIndexesOfTheOldDDL(t *testing.T) {
 		t.Errorf("products indexes:\n%s\nwant\n%s", strings.Join(idx, "|"), want)
 	}
 	cols, idx, pk = shape(realm.Schemas[0], "z0_idempotency")
-	if len(cols) != 8 || cols[0] != "actor text NOT NULL" || cols[6] != "body bytea NOT NULL" || pk != "actor key " || strings.Join(idx, "") != "z0_idempotency_created_at_idx (created_at)" {
+	if len(cols) != 5 || cols[0] != "actor text NOT NULL" || cols[3] != "value bytea NOT NULL" || pk != "actor key " || strings.Join(idx, "") != "z0_idempotency_created_at_idx (created_at)" {
 		t.Errorf("keys table: %v %v %q", cols, idx, pk)
 	}
 }

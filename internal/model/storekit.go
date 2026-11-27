@@ -40,8 +40,8 @@ type Table struct {
 var KeysTable = Table{
 	Name: "z0_idempotency",
 	Columns: []Column{
-		{"actor", "text", false}, {"key", "text", false}, {"fingerprint", "bytea", false}, {"status", "integer", false},
-		{"etag", "text", false}, {"location", "text", false}, {"body", "bytea", false}, {"created_at", "timestamptz", false},
+		{"actor", "text", false}, {"key", "text", false}, {"fingerprint", "bytea", false}, {"value", "bytea", false},
+		{"created_at", "timestamptz", false},
 	},
 	PrimaryKey: []string{"actor", "key"},
 	Indexes:    []Index{{Name: "z0_idempotency_created_at_idx", Columns: []string{"created_at"}}},

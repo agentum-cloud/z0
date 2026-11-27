@@ -86,9 +86,6 @@ type Tx interface {
 type KeyRecord struct {
 	Actor, Key  string    // the key belongs to whoever sent it ("" until there is authentication)
 	Fingerprint []byte    // of the request that made the answer; a different request under the key is refused
-	Status      int       // the answer
-	ETag        string    //
-	Location    string    //
-	Body        []byte    //
+	Value       []byte    // the answer, as the API encoded it; a Store keeps it whole and reads none of it
 	At          time.Time // when it was kept
 }
