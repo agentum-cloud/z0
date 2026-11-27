@@ -99,14 +99,14 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	case hyper:
 		var buf bytes.Buffer
 		_ = json.NewEncoder(&buf).Encode(h.recordDoc(req, res.rec, true))
-		body, ctype, etag = buf.Bytes(), mediaHyper, etagOf(version(res.rec), true)
+		body, ctype, etag = buf.Bytes(), mediaHyper, etagOf(Version(res.rec), true)
 		if code == http.StatusNoContent {
 			code = http.StatusOK
 		}
 	case code != http.StatusNoContent:
 		body = plainBody(res.rec)
 		if isRecord {
-			etag = etagOf(version(res.rec), false)
+			etag = etagOf(Version(res.rec), false)
 		}
 	}
 	if body != nil {

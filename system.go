@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// systemFields are added to every resource by z0. The Store sets them, the
+// SystemFields are added to every resource by z0. The Store sets them, the
 // client cannot write them, and a resource cannot declare a field of the same name.
-var systemFields = []struct {
-	name   string
-	schema map[string]any
+var SystemFields = []struct {
+	Name   string
+	Schema map[string]any
 	sql    string // the column definition after the name
 	codec  codec
 }{
@@ -28,10 +28,10 @@ var systemFields = []struct {
 	{"deleted_by", map[string]any{"type": "string"}, "text", plain},
 }
 
-// stripSystem removes the system fields a client sent; they are read-only.
-func stripSystem(rec Record) {
-	for _, f := range systemFields {
-		delete(rec, f.name)
+// StripSystem removes the system fields a client sent; they are read-only.
+func StripSystem(rec Record) {
+	for _, f := range SystemFields {
+		delete(rec, f.Name)
 	}
 }
 
@@ -63,7 +63,7 @@ func ActorFrom(ctx context.Context) Actor {
 	return a
 }
 
-func stampOf(req *http.Request) Stamp {
+func StampOf(req *http.Request) Stamp {
 	return Stamp{At: time.Now(), By: ActorFrom(req.Context()).ID}
 }
 
@@ -80,8 +80,8 @@ func (s Stamp) set(rec Record, prefix string) {
 // The stamp functions say what each change does to the system fields, once, for
 // every Store: create and update take rec over, the others return a new Record.
 
-// stampCreate sets id, created_* and updated_* on rec.
-func stampCreate(rec Record, by Stamp) Record {
+// StampCreate sets id, created_* and updated_* on rec.
+func StampCreate(rec Record, by Stamp) Record {
 	rec["id"] = newID()
 	setVersion(rec, 1)
 	by.set(rec, "created")
@@ -89,11 +89,11 @@ func stampCreate(rec Record, by Stamp) Record {
 	return rec
 }
 
-// stampUpdate makes rec (the new user fields) the replacement of old: id and
+// StampUpdate makes rec (the new user fields) the replacement of old: id and
 // created_* are kept, updated_* is set. It takes rec over.
-func stampUpdate(old, rec Record, by Stamp) Record {
+func StampUpdate(old, rec Record, by Stamp) Record {
 	rec["id"] = old["id"]
-	setVersion(rec, version(old)+1)
+	setVersion(rec, Version(old)+1)
 	rec["created_at"] = old["created_at"]
 	if v, ok := old["created_by"]; ok {
 		rec["created_by"] = v
@@ -102,18 +102,18 @@ func stampUpdate(old, rec Record, by Stamp) Record {
 	return rec
 }
 
-// stampDelete returns old with deleted_* set.
-func stampDelete(old Record, by Stamp) Record {
+// StampDelete returns old with deleted_* set.
+func StampDelete(old Record, by Stamp) Record {
 	rec := copyRecord(old)
-	setVersion(rec, version(old)+1)
+	setVersion(rec, Version(old)+1)
 	by.set(rec, "deleted")
 	return rec
 }
 
-// stampRestore returns old with deleted_* cleared and updated_* set.
-func stampRestore(old Record, by Stamp) Record {
+// StampRestore returns old with deleted_* cleared and updated_* set.
+func StampRestore(old Record, by Stamp) Record {
 	rec := copyRecord(old)
-	setVersion(rec, version(old)+1)
+	setVersion(rec, Version(old)+1)
 	delete(rec, "deleted_at")
 	delete(rec, "deleted_by")
 	by.set(rec, "updated")
@@ -128,9 +128,9 @@ func copyRecord(r Record) Record {
 	return c
 }
 
-// version is the version of rec: 1 when created, one more after every write.
+// Version is the version of rec: 1 when created, one more after every write.
 // It is the record's ETag.
-func version(rec Record) int64 {
+func Version(rec Record) int64 {
 	v, _ := rec["version"].(json.Number) // a record without one is version 0
 	n, _ := v.Int64()
 	return n
@@ -140,7 +140,7 @@ func setVersion(rec Record, v int64) { rec["version"] = json.Number(strconv.Form
 
 // NewRecord returns rec as a new record: id, version, created_* and updated_*
 // set. It exists for the tests of a Store, which have to hand it complete records.
-func NewRecord(rec Record, by Stamp) Record { return stampCreate(rec, by) }
+func NewRecord(rec Record, by Stamp) Record { return StampCreate(rec, by) }
 
 // newID returns a random UUID (version 4).
 func newID() string {

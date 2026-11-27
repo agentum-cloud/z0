@@ -14,7 +14,7 @@ type obj = map[string]any
 // is deterministic: encoding/json sorts map keys. Its operations are those of
 // the operations table.
 func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
-	if err := validateAll(rs); err != nil {
+	if err := ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	cfg, err := newOptions(opts)
@@ -58,7 +58,7 @@ func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
 					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
 					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
 					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
-					"code":   obj{"type": "string", "enum": append(slices.Clone(fieldCodes), problemCodes...), "description": "the fault of a field, or the problem code of the operation"},
+					"code":   obj{"type": "string", "enum": append(slices.Clone(FieldCodes), problemCodes...), "description": "the fault of a field, or the problem code of the operation"},
 					"detail": obj{"type": "string"},
 				},
 			}},
@@ -177,16 +177,16 @@ func specSuccess(r Resource, op Operation, ref obj) obj {
 // schema is the JSON schema of r; id is added by z0 and read-only.
 func schema(r Resource) obj {
 	props := obj{}
-	for _, sf := range systemFields {
+	for _, sf := range SystemFields {
 		c := obj{"readOnly": true}
-		for k, v := range sf.schema {
+		for k, v := range sf.Schema {
 			c[k] = v
 		}
-		props[sf.name] = c
+		props[sf.Name] = c
 	}
 	var required []string
 	for _, f := range r.Fields {
-		props[f.Name] = f.jsonSchema(false)
+		props[f.Name] = JSONSchema(f, false)
 		if f.Required {
 			required = append(required, f.Name)
 		}
@@ -209,8 +209,8 @@ func problemResp(desc string) obj {
 func patchSchema(r Resource) obj {
 	props := obj{}
 	for _, f := range r.Fields {
-		c := obj(f.jsonSchema(true))
-		c["type"] = []string{types[f.Type].schema["type"].(string), "null"}
+		c := obj(JSONSchema(f, true))
+		c["type"] = []string{Types[f.Type].Schema["type"].(string), "null"}
 		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
 			vals := make([]any, 0, len(e)+1)
 			for _, v := range e {
@@ -228,7 +228,7 @@ func patchSchema(r Resource) obj {
 // and one per filter, all read from the same lists the handler uses.
 func listParams(r Resource) []obj {
 	var sorts []string
-	for _, k := range sortKeys(r) {
+	for _, k := range SortKeys(r) {
 		sorts = append(sorts, k.Name, "-"+k.Name)
 	}
 	ps := []obj{
@@ -238,12 +238,12 @@ func listParams(r Resource) []obj {
 			"schema": obj{"type": "string", "enum": sorts, "default": "created_at"}},
 		{"name": "include_deleted", "in": "query", "description": "also list the deleted records", "schema": obj{"type": "boolean", "default": false}},
 	}
-	for _, p := range filterParams(r) {
+	for _, p := range FilterParams(r) {
 		s := obj{}
-		for k, v := range types[p.Type].schema {
+		for k, v := range Types[p.Type].Schema {
 			s[k] = v
 		}
-		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + opWords[p.Op] + " the value", "schema": s})
+		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + OpWords[p.Op] + " the value", "schema": s})
 	}
 	return ps
 }

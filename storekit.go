@@ -13,11 +13,11 @@ type Column struct{ Name, Def string }
 // fields of r. SQL, Values and FromValues agree with it.
 func (r Resource) Columns() []Column {
 	var cs []Column
-	for _, sf := range systemFields {
-		cs = append(cs, Column{sf.name, sf.sql})
+	for _, sf := range SystemFields {
+		cs = append(cs, Column{sf.Name, sf.sql})
 	}
 	for _, f := range r.Fields {
-		def := types[f.Type].sqlType
+		def := Types[f.Type].SqlType
 		if f.Required {
 			def += " NOT NULL"
 		}
@@ -37,11 +37,11 @@ func (r Resource) Values(rec Record) []any {
 			out = append(out, nil)
 		}
 	}
-	for _, sf := range systemFields {
-		put(sf.name, sf.codec)
+	for _, sf := range SystemFields {
+		put(sf.Name, sf.codec)
 	}
 	for _, f := range r.Fields {
-		put(f.Name, types[f.Type].codec)
+		put(f.Name, Types[f.Type].codec)
 	}
 	return out
 }
@@ -56,11 +56,11 @@ func (r Resource) FromValues(vals []any) Record {
 		}
 		i++
 	}
-	for _, sf := range systemFields {
-		take(sf.name, sf.codec)
+	for _, sf := range SystemFields {
+		take(sf.Name, sf.codec)
 	}
 	for _, f := range r.Fields {
-		take(f.Name, types[f.Type].codec)
+		take(f.Name, Types[f.Type].codec)
 	}
 	return rec
 }
@@ -69,19 +69,19 @@ func (r Resource) FromValues(vals []any) Record {
 // created_at or updated_at) to the value of its column. ok is
 // false when field is no such field or v is not a valid value of its type.
 func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
-	t := types[Time]
+	t := Types[Time]
 	if field != "created_at" && field != "updated_at" {
 		found := false
 		for _, f := range r.Fields {
 			if f.Name == field {
-				t, found = types[f.Type], true
+				t, found = Types[f.Type], true
 			}
 		}
 		if !found {
 			return nil, false
 		}
 	}
-	if !t.check(v) {
+	if !t.Check(v) {
 		return nil, false
 	}
 	return t.codec.enc(v), true

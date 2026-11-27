@@ -39,7 +39,7 @@ func bodyType(b Body) string {
 func fieldDocs(r Resource) []map[string]any {
 	out := make([]map[string]any, 0, len(r.Fields))
 	for _, f := range r.Fields {
-		s := f.jsonSchema(false)
+		s := JSONSchema(f, false)
 		d := map[string]any{"name": f.Name, "type": f.Type.String()}
 		if f.Required {
 			d["required"] = true
@@ -76,7 +76,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec Record, withFields boo
 			c["type"] = t
 		}
 		if op.Version {
-			c["headers"] = map[string]any{"If-Match": etagOf(version(rec), true)}
+			c["headers"] = map[string]any{"If-Match": etagOf(Version(rec), true)}
 		}
 		controls[op.Name] = c
 	}
@@ -99,7 +99,7 @@ func controlName(op Operation) string {
 // the list, read from the same lists the handler and OpenAPI read.
 func searchDocs(r Resource) []map[string]any {
 	var out []map[string]any
-	for _, p := range filterParams(r) {
+	for _, p := range FilterParams(r) {
 		d := map[string]any{"name": p.Name, "type": p.Type.String()}
 		for _, f := range r.Fields {
 			if f.Name == p.Field && p.Op == "eq" && f.Enum != nil {
@@ -109,7 +109,7 @@ func searchDocs(r Resource) []map[string]any {
 		out = append(out, d)
 	}
 	var sorts []string
-	for _, k := range sortKeys(r) {
+	for _, k := range SortKeys(r) {
 		sorts = append(sorts, k.Name, "-"+k.Name)
 	}
 	return append(out,

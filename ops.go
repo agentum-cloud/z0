@@ -17,14 +17,14 @@ func getLive(tx Tx, resource, id string) (Record, bool, error) {
 
 // checkVersion is the If-Match test: ifMatch 0 means no condition.
 func checkVersion(old Record, ifMatch int64) error {
-	if ifMatch != 0 && version(old) != ifMatch {
-		return errPreconditionFailed
+	if ifMatch != 0 && Version(old) != ifMatch {
+		return ErrPreconditionFailed
 	}
 	return nil
 }
 
 func opCreate(tx Tx, resource string, rec Record, by Stamp) (Record, error) {
-	rec = stampCreate(rec, by)
+	rec = StampCreate(rec, by)
 	if err := tx.Insert(resource, rec); err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func opReplace(tx Tx, resource, id string, rec Record, by Stamp, ifMatch int64) 
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
-	rec = stampUpdate(old, rec, by)
+	rec = StampUpdate(old, rec, by)
 	if err := tx.Update(resource, rec); err != nil {
 		return nil, false, err
 	}
@@ -59,7 +59,7 @@ func opPatch(tx Tx, resource, id string, patch Record, check func(Record) error,
 		return nil, false, err
 	}
 	merged := Record(mergePatch(old, patch, true)) // a copy: a stored record is never changed in place
-	stripSystem(merged)                            // the stamp sets them again
+	StripSystem(merged)                            // the stamp sets them again
 	if err := check(merged); err != nil {
 		return nil, false, err
 	}
@@ -68,7 +68,7 @@ func opPatch(tx Tx, resource, id string, patch Record, check func(Record) error,
 			delete(merged, k)
 		}
 	}
-	rec := stampUpdate(old, merged, by)
+	rec := StampUpdate(old, merged, by)
 	if err := tx.Update(resource, rec); err != nil {
 		return nil, false, err
 	}
@@ -84,7 +84,7 @@ func opDelete(tx Tx, resource, id string, by Stamp, ifMatch int64) (Record, bool
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
-	rec := stampDelete(old, by)
+	rec := StampDelete(old, by)
 	return rec, true, tx.Update(resource, rec)
 }
 
@@ -101,7 +101,7 @@ func opRestore(tx Tx, resource, id string, by Stamp, ifMatch int64) (Record, boo
 	if isLive(old) {
 		return old, true, nil
 	}
-	rec := stampRestore(old, by)
+	rec := StampRestore(old, by)
 	if err := tx.Update(resource, rec); err != nil {
 		return nil, false, err
 	}

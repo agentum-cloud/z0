@@ -108,7 +108,7 @@ func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
 // and no code is used twice.
 func TestTheCodesAreOneList(t *testing.T) {
 	seen := map[string]bool{}
-	for _, c := range append(slices.Clone(problemCodes), fieldCodes...) {
+	for _, c := range append(slices.Clone(problemCodes), FieldCodes...) {
 		if seen[c] || c == "" || strings.ToLower(c) != c || strings.ContainsAny(c, " -") {
 			t.Errorf("code %q is empty, repeated or not snake_case", c)
 		}

@@ -13,7 +13,7 @@ import (
 // an ALTER, which a migration tool or the author writes. No CHECK for the
 // semantic types, whose one home is Go.
 func SQL(rs []Resource) (string, error) {
-	if err := validateAll(rs); err != nil {
+	if err := ValidateAll(rs); err != nil {
 		return "", err
 	}
 	var b strings.Builder

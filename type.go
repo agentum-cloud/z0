@@ -24,34 +24,34 @@ const (
 	Phone
 	URL
 	Domain
-	typeCount // the number of types, not a type
+	TypeCount // the number of types, not a type
 )
 
 // The longest value of Email, URL and Domain, in bytes; the schema says the same as
 // the check (for text that is not ASCII it says more, since it counts characters).
 const (
-	maxEmail  = 254
-	maxURL    = 2048
-	maxDomain = 253
+	MaxEmail  = 254
+	MaxURL    = 2048
+	MaxDomain = 253
 )
 
-// maxSafeInt is the largest whole number that every JSON reader keeps exactly
+// MaxSafeInt is the largest whole number that every JSON reader keeps exactly
 // (RFC 7493 §2.2; a JavaScript number is a double). An Int stays within it, so a
 // client reads back what was written, though the column is a bigint.
-const maxSafeInt = 1<<53 - 1
+const MaxSafeInt = 1<<53 - 1
 
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
 type typeInfo struct {
-	schema  map[string]any
-	check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
-	sqlType string           // the PostgreSQL type of the column that holds a value of this type
-	form    string           // what a value is, in words, for an error: "an email address, such as a@example.com"
+	Schema  map[string]any
+	Check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
+	SqlType string           // the PostgreSQL type of the column that holds a value of this type
+	Form    string           // what a value is, in words, for an error: "an email address, such as a@example.com"
 	codec   codec            // converts a value to and from that column
 	// normalize, when set, gives the one canonical form of a string value. The
 	// handler applies it to every body and filter value, so two spellings of
 	// one value cannot be two records, or get past a Unique field.
-	normalize func(string) string
+	Normalize func(string) string
 }
 
 // codec converts a Record value to its column value and back. enc gets a non-nil
@@ -101,8 +101,8 @@ var (
 	}
 )
 
-// canonicalID is s in lower case when it is a UUID, "" when it is not.
-func canonicalID(s string) string {
+// CanonicalID is s in lower case when it is a UUID, "" when it is not.
+func CanonicalID(s string) string {
 	id := strings.ToLower(s)
 	if _, ok := parseUUID(id); !ok {
 		return ""
@@ -120,56 +120,56 @@ func parseUUID(s string) (b [16]byte, ok bool) {
 	return b, err == nil && n == 16
 }
 
-// types is the one list of valid types. Validate, the handler, OpenAPI, SQL and
+// Types is the one list of valid types. Validate, the handler, OpenAPI, SQL and
 // the Stores all read it, so a new Type is added here and in the const block above.
-var types = map[Type]typeInfo{
+var Types = map[Type]typeInfo{
 	String: {
-		form:    "text",
-		schema:  map[string]any{"type": "string"},
-		check:   str(func(string) bool { return true }),
-		sqlType: "text", codec: plain,
+		Form:    "text",
+		Schema:  map[string]any{"type": "string"},
+		Check:   str(func(string) bool { return true }),
+		SqlType: "text", codec: plain,
 	},
 	Int: {
-		form:    "a whole number between -9007199254740991 and 9007199254740991",
-		schema:  map[string]any{"type": "integer", "format": "int64", "minimum": -maxSafeInt, "maximum": maxSafeInt},
-		check:   validInt,
-		sqlType: "bigint", codec: intCodec,
+		Form:    "a whole number between -9007199254740991 and 9007199254740991",
+		Schema:  map[string]any{"type": "integer", "format": "int64", "minimum": -MaxSafeInt, "maximum": MaxSafeInt},
+		Check:   validInt,
+		SqlType: "bigint", codec: intCodec,
 	},
 	Bool: {
-		form:    "true or false",
-		schema:  map[string]any{"type": "boolean"},
-		check:   func(v any) bool { _, ok := v.(bool); return ok },
-		sqlType: "boolean", codec: plain,
+		Form:    "true or false",
+		Schema:  map[string]any{"type": "boolean"},
+		Check:   func(v any) bool { _, ok := v.(bool); return ok },
+		SqlType: "boolean", codec: plain,
 	},
 	Time: {
-		form:    "an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z",
-		schema:  map[string]any{"type": "string", "format": "date-time"},
-		check:   str(validTime),
-		sqlType: "timestamptz", codec: timeCodec, normalize: normalizeTime,
+		Form:    "an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z",
+		Schema:  map[string]any{"type": "string", "format": "date-time"},
+		Check:   str(validTime),
+		SqlType: "timestamptz", codec: timeCodec, Normalize: normalizeTime,
 	},
 	Email: {
-		form:    "an email address, such as a@example.com",
-		schema:  map[string]any{"type": "string", "format": "email", "maxLength": maxEmail, "description": "kept in lower case"},
-		check:   str(validEmail),
-		sqlType: "text", codec: plain, normalize: strings.ToLower,
+		Form:    "an email address, such as a@example.com",
+		Schema:  map[string]any{"type": "string", "format": "email", "maxLength": MaxEmail, "description": "kept in lower case"},
+		Check:   str(validEmail),
+		SqlType: "text", codec: plain, Normalize: strings.ToLower,
 	},
 	Phone: {
-		form:    "a phone number in E.164 form, such as +84901234567",
-		schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
-		check:   str(e164.MatchString),
-		sqlType: "text", codec: plain,
+		Form:    "a phone number in E.164 form, such as +84901234567",
+		Schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
+		Check:   str(e164.MatchString),
+		SqlType: "text", codec: plain,
 	},
 	URL: {
-		form:    "an absolute http or https URL, such as https://example.com",
-		schema:  map[string]any{"type": "string", "format": "uri", "maxLength": maxURL},
-		check:   str(validURL),
-		sqlType: "text", codec: plain,
+		Form:    "an absolute http or https URL, such as https://example.com",
+		Schema:  map[string]any{"type": "string", "format": "uri", "maxLength": MaxURL},
+		Check:   str(validURL),
+		SqlType: "text", codec: plain,
 	},
 	Domain: {
-		form:    "a host name of at least two labels, such as example.com",
-		schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": maxDomain},
-		check:   str(validDomain),
-		sqlType: "text", codec: plain,
+		Form:    "a host name of at least two labels, such as example.com",
+		Schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": MaxDomain},
+		Check:   str(validDomain),
+		SqlType: "text", codec: plain,
 	},
 }
 
@@ -188,7 +188,7 @@ func validInt(v any) bool {
 		return false
 	}
 	i, err := n.Int64()
-	return err == nil && i >= -maxSafeInt && i <= maxSafeInt
+	return err == nil && i >= -MaxSafeInt && i <= MaxSafeInt
 }
 
 // validEmail accepts a bare address (RFC 5322, 254 bytes at most), not "Name <a@b.c>".
@@ -196,7 +196,7 @@ func validInt(v any) bool {
 // tighten when sign-ups need it.
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
-	return err == nil && a.Address == s && len(s) <= maxEmail
+	return err == nil && a.Address == s && len(s) <= MaxEmail
 }
 
 // e164 is the international phone format: "+" and up to 15 digits, no spaces.
@@ -209,7 +209,7 @@ var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 // tighten before z0 ever fetches a stored URL itself.
 func validURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= maxURL
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= MaxURL
 }
 
 var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -219,7 +219,7 @@ var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // ponytail: the TLD is not checked against the public list, and Unicode names
 // must arrive as punycode; add x/net/idna when users type Unicode.
 func validDomain(s string) bool {
-	if len(s) > maxDomain {
+	if len(s) > MaxDomain {
 		return false
 	}
 	labels := strings.Split(s, ".")

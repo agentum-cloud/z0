@@ -66,12 +66,12 @@ func TestAWrongTypeSaysWhatIsExpected(t *testing.T) {
 	} {
 		w := call(h, "POST", "/orders", body, nil)
 		p := parse(t, w.Body.String())
-		if w.Code != 400 || len(p.Errors) != 1 || p.Errors[0].Code != codeWrongType || !strings.Contains(p.Errors[0].Detail, say) {
+		if w.Code != 400 || len(p.Errors) != 1 || p.Errors[0].Code != CodeWrongType || !strings.Contains(p.Errors[0].Detail, say) {
 			t.Errorf("%s: %d %s, want wrong_type saying %q", body, w.Code, w.Body, say)
 		}
 	}
-	for ty := Type(0); ty < typeCount; ty++ {
-		if types[ty].form == "" {
+	for ty := Type(0); ty < TypeCount; ty++ {
+		if Types[ty].Form == "" {
 			t.Errorf("the type %v has no form to name in an error", ty)
 		}
 	}
@@ -91,7 +91,7 @@ func TestACursorIsOnlyWhatWasIssued(t *testing.T) {
 	}
 	enc := base64.RawURLEncoding.EncodeToString
 	issued, _ := base64.RawURLEncoding.DecodeString(plain.Next)
-	good := encodeToken(cursorToken{"created_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"})
+	good := EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"})
 	if w := call(h, "GET", "/tickets?limit=1&cursor="+good, "", nil); w.Code != 200 {
 		t.Fatalf("a cursor made by hand in the form that is issued: %d %s", w.Code, w.Body)
 	}
@@ -103,14 +103,14 @@ func TestACursorIsOnlyWhatWasIssued(t *testing.T) {
 		"an unknown member":         enc([]byte(`{"extra":1,"k":"created_at","v":"2026-11-27T08:00:00Z","i":"00000000-0000-4000-8000-00000000000a"}`)),
 		"padded base64":             good + "=",
 		"bits that base64 drops":    good[:len(good)-1] + string(rune(good[len(good)-1]^1)),
-		"an id in capitals":         encodeToken(cursorToken{"created_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000A"}),
-		"an id that is no id":       encodeToken(cursorToken{"created_at", false, "2026-11-27T08:00:00Z", "not-an-id"}),
-		"a time not in UTC":         encodeToken(cursorToken{"created_at", false, "2026-11-27T15:00:00+07:00", "00000000-0000-4000-8000-00000000000a"}),
-		"a time with nanoseconds":   encodeToken(cursorToken{"created_at", false, "2026-11-27T08:00:00.123456789Z", "00000000-0000-4000-8000-00000000000a"}),
-		"a value of the wrong type": encodeToken(cursorToken{"created_at", false, 5, "00000000-0000-4000-8000-00000000000a"}),
-		"a null value":              encodeToken(cursorToken{"created_at", false, nil, "00000000-0000-4000-8000-00000000000a"}),
-		"the key of another sort":   encodeToken(cursorToken{"updated_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"}),
-		"another direction":         encodeToken(cursorToken{"created_at", true, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"}),
+		"an id in capitals":         EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000A"}),
+		"an id that is no id":       EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00Z", "not-an-id"}),
+		"a time not in UTC":         EncodeToken(CursorToken{"created_at", false, "2026-11-27T15:00:00+07:00", "00000000-0000-4000-8000-00000000000a"}),
+		"a time with nanoseconds":   EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00.123456789Z", "00000000-0000-4000-8000-00000000000a"}),
+		"a value of the wrong type": EncodeToken(CursorToken{"created_at", false, 5, "00000000-0000-4000-8000-00000000000a"}),
+		"a null value":              EncodeToken(CursorToken{"created_at", false, nil, "00000000-0000-4000-8000-00000000000a"}),
+		"the key of another sort":   EncodeToken(CursorToken{"updated_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"}),
+		"another direction":         EncodeToken(CursorToken{"created_at", true, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"}),
 	} {
 		w := call(h, "GET", "/tickets?limit=1&cursor="+c, "", nil)
 		if w.Code != 400 || codeOf(t, w) != codeInvalidQuery {

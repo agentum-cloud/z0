@@ -405,20 +405,20 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		URL:    "https://example.com",
 		Domain: "example.com",
 	}
-	if len(types) != int(typeCount) {
-		t.Errorf("%d entries in types for %d constants", len(types), typeCount)
+	if len(Types) != int(TypeCount) {
+		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)
 	}
-	for ty := Type(0); ty < typeCount; ty++ {
-		info, ok := types[ty]
+	for ty := Type(0); ty < TypeCount; ty++ {
+		info, ok := Types[ty]
 		v, hasSample := samples[ty]
 		switch {
 		case !ok:
 			t.Errorf("type %d has no entry in types", ty)
-		case info.schema == nil || info.check == nil || info.sqlType == "":
+		case info.Schema == nil || info.Check == nil || info.SqlType == "":
 			t.Errorf("type %d has an incomplete entry", ty)
 		case !hasSample:
 			t.Errorf("type %d has no sample here", ty)
-		case !info.check(v):
+		case !info.Check(v):
 			t.Errorf("type %d rejects its own sample", ty)
 		}
 	}
@@ -672,10 +672,10 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 
 // TestTheLimitsOfTheTextTypes: the schema and the check give the same longest value.
 func TestTheLimitsOfTheTextTypes(t *testing.T) {
-	for ty, limit := range map[Type]int{Email: maxEmail, URL: maxURL, Domain: maxDomain} {
-		info := types[ty]
-		if info.schema["maxLength"] != limit {
-			t.Errorf("%v: the schema says %v, the limit is %d", ty, info.schema["maxLength"], limit)
+	for ty, limit := range map[Type]int{Email: MaxEmail, URL: MaxURL, Domain: MaxDomain} {
+		info := Types[ty]
+		if info.Schema["maxLength"] != limit {
+			t.Errorf("%v: the schema says %v, the limit is %d", ty, info.Schema["maxLength"], limit)
 		}
 		long := map[Type]func(n int) string{
 			Email: func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" },
@@ -688,10 +688,10 @@ func TestTheLimitsOfTheTextTypes(t *testing.T) {
 				return strings.Repeat("a.", (n-len(tail))/2) + tail
 			},
 		}[ty]
-		if v := long(limit); len(v) != limit || !info.check(v) {
+		if v := long(limit); len(v) != limit || !info.Check(v) {
 			t.Errorf("%v: a value of %d bytes should be valid", ty, limit)
 		}
-		if v := long(limit + 1); len(v) != limit+1 || info.check(v) {
+		if v := long(limit + 1); len(v) != limit+1 || info.Check(v) {
 			t.Errorf("%v: a value of %d bytes should be refused", ty, limit+1)
 		}
 	}
@@ -723,7 +723,7 @@ func TestAnIntKeepsToWhatJSONReadersKeep(t *testing.T) {
 			t.Errorf("%s the range should be refused", name)
 		}
 	}
-	if types[Int].schema["maximum"] != int64(maxSafeInt) && types[Int].schema["maximum"] != maxSafeInt {
-		t.Errorf("the spec says %v", types[Int].schema["maximum"])
+	if Types[Int].Schema["maximum"] != int64(MaxSafeInt) && Types[Int].Schema["maximum"] != MaxSafeInt {
+		t.Errorf("the spec says %v", Types[Int].Schema["maximum"])
 	}
 }

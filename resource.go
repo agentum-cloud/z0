@@ -30,8 +30,8 @@ func (r Resource) Validate() error {
 		return fmt.Errorf("resource %q: plural %q must match %s", r.Name, r.Plural, ident)
 	}
 	seen := map[string]bool{}
-	for _, sf := range systemFields { // added by z0
-		seen[sf.name] = true
+	for _, sf := range SystemFields { // added by z0
+		seen[sf.Name] = true
 	}
 	for _, f := range r.Fields {
 		if !ident.MatchString(f.Name) {
@@ -41,7 +41,7 @@ func (r Resource) Validate() error {
 			return fmt.Errorf("resource %q: field %q is duplicated or reserved", r.Name, f.Name)
 		}
 		seen[f.Name] = true
-		if _, ok := types[f.Type]; !ok {
+		if _, ok := Types[f.Type]; !ok {
 			return fmt.Errorf("resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type)
 		}
 		if err := f.validateRules(); err != nil {
@@ -62,7 +62,7 @@ func (r Resource) Validate() error {
 	for _, name := range reservedParams {
 		params[name] = true
 	}
-	for _, p := range filterParams(r) {
+	for _, p := range FilterParams(r) {
 		if params[p.Name] {
 			return fmt.Errorf("resource %q: filter parameter %q is used twice or is reserved (rename a field)", r.Name, p.Name)
 		}
@@ -71,8 +71,8 @@ func (r Resource) Validate() error {
 	return nil
 }
 
-// validateAll checks every resource and that names and plurals are unique.
-func validateAll(rs []Resource) error {
+// ValidateAll checks every resource and that names and plurals are unique.
+func ValidateAll(rs []Resource) error {
 	names, plurals := map[string]bool{}, map[string]bool{}
 	for _, r := range rs {
 		if err := r.Validate(); err != nil {

@@ -122,7 +122,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	var ce *ConflictError
 	switch {
 	case err == nil:
-	case errors.Is(err, errPreconditionFailed):
+	case errors.Is(err, ErrPreconditionFailed):
 		return http.StatusPreconditionFailed, codePreconditionFailed, "the record changed since the If-Match version; fetch it again", true
 	case errors.Is(err, errKeyReused):
 		return http.StatusUnprocessableEntity, codeKeyReused, "this Idempotency-Key was used with a different request", true

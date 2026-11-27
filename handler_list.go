@@ -61,13 +61,13 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 			if !ok {
 				return q, fmt.Errorf("unknown query parameter %q", name)
 			}
-			val, ok := paramValue(p.Type, v)
+			val, ok := ParamValue(p.Type, v)
 			if !ok {
 				hint := ""
 				if p.Type == Time && strings.Contains(v, " ") {
 					hint = " (a + in a URL means a space; write a time zone offset as %2B)"
 				}
-				return q, fmt.Errorf("query parameter %q: %q must be %s%s", name, v, types[p.Type].form, hint)
+				return q, fmt.Errorf("query parameter %q: %q must be %s%s", name, v, Types[p.Type].Form, hint)
 			}
 			if enum := h.enumOf(p); enum != nil && !slices.Contains(enum, v) { // a value no record can have is a mistake, not an empty list
 				return q, fmt.Errorf("query parameter %q: %q is not one of: %s", name, v, strings.Join(enum, ", "))
@@ -76,7 +76,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 		}
 	}
 	if cursor != "" {
-		pos, err := decodeCursor(cursor, q.SortField, q.SortType, q.Desc)
+		pos, err := DecodeCursor(cursor, q.SortField, q.SortType, q.Desc)
 		if err != nil {
 			return q, err
 		}
@@ -86,7 +86,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 }
 
 // enumOf is the Enum of the field a filter parameter is on; only a text field has one, and it has no ranges.
-func (h resourceHandler) enumOf(p param) []string {
+func (h resourceHandler) enumOf(p Param) []string {
 	for _, f := range h.r.Fields {
 		if f.Name == p.Field {
 			return f.Enum

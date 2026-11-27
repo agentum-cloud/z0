@@ -111,7 +111,7 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 		types51 = append(types51, strings.Trim(r[0], "`"))
 	}
 	var codeTypes []string
-	for ty := Type(0); ty < typeCount; ty++ {
+	for ty := Type(0); ty < TypeCount; ty++ {
 		codeTypes = append(codeTypes, ty.String())
 	}
 	if !reflect.DeepEqual(sorted(types51), sorted(codeTypes)) {
@@ -201,7 +201,7 @@ func TestTheTextListsTheCodesAndTheSystemFields(t *testing.T) {
 	text := spec(t)
 	errs := section(t, text, "## 7. Errors")
 	known := map[string]bool{}
-	for _, c := range append(slices.Clone(fieldCodes), problemCodes...) {
+	for _, c := range append(slices.Clone(FieldCodes), problemCodes...) {
 		known[c] = true
 		if !strings.Contains(errs, "`"+c+"`") {
 			t.Errorf("the code %s is not in the text", c)
@@ -214,8 +214,8 @@ func TestTheTextListsTheCodesAndTheSystemFields(t *testing.T) {
 	}
 	para := strings.SplitN(strings.TrimSpace(section(t, text, "## 4. System fields")), "\n\n", 2)[0]
 	var names []string
-	for _, sf := range systemFields {
-		names = append(names, sf.name)
+	for _, sf := range SystemFields {
+		names = append(names, sf.Name)
 	}
 	var inText []string
 	for _, tok := range ticks(para) {

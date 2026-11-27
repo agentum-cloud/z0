@@ -38,18 +38,18 @@ type Query struct {
 // The cursor of a page is a token that holds where the page ended and which
 // sort it belongs to. ponytail: it does not bind the filters, a cursor used with
 // other filters just continues from that position.
-type cursorToken struct {
+type CursorToken struct {
 	K string `json:"k"`
 	D bool   `json:"d,omitempty"`
 	V any    `json:"v"`
 	I string `json:"i"`
 }
 
-func encodeCursor(key string, desc bool, last Record) string {
-	return encodeToken(cursorToken{key, desc, last[key], last["id"].(string)})
+func EncodeCursor(key string, desc bool, last Record) string {
+	return EncodeToken(CursorToken{key, desc, last[key], last["id"].(string)})
 }
 
-func encodeToken(c cursorToken) string {
+func EncodeToken(c CursorToken) string {
 	b, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
@@ -57,26 +57,26 @@ func encodeToken(c cursorToken) string {
 // canonicalValue says v is in the form a Record holds it: a time in UTC with microseconds, an email in lower case.
 func canonicalValue(t Type, v any) bool {
 	s, ok := v.(string)
-	n := types[t].normalize
+	n := Types[t].Normalize
 	return !ok || n == nil || n(s) == s
 }
 
-// decodeCursor reads a cursor. It accepts only what encodeCursor makes: the same bytes
+// DecodeCursor reads a cursor. It accepts only what EncodeCursor makes: the same bytes
 // come back from encoding what was read, the id is in lower case and a value that has a canonical
 // form is in it. A cursor is a position in the data, not a secret, so the check is of its shape;
 // one whose id was changed to another id is still a position.
-func decodeCursor(s, key string, t Type, desc bool) (*Position, error) {
+func DecodeCursor(s, key string, t Type, desc bool) (*Position, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
-	var c cursorToken
+	var c CursorToken
 	if err == nil {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.UseNumber()
 		err = dec.Decode(&c)
 	}
-	if err != nil || canonicalID(c.I) != c.I || c.V == nil || !types[t].check(c.V) || !canonicalValue(t, c.V) {
+	if err != nil || CanonicalID(c.I) != c.I || c.V == nil || !Types[t].Check(c.V) || !canonicalValue(t, c.V) {
 		return nil, errors.New("cursor is not valid")
 	}
-	if encodeToken(c) != s { // data after the object, a member that is not one, base64 that is not canonical: none is what was issued
+	if EncodeToken(c) != s { // data after the object, a member that is not one, base64 that is not canonical: none is what was issued
 		return nil, errors.New("cursor is not valid")
 	}
 	if c.K != key || c.D != desc {

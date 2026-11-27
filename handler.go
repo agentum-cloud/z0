@@ -36,23 +36,23 @@ const (
 // record for good (personal-data erasure needs one); each is added when a
 // module needs it.
 func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
-	if err := validateAll(rs); err != nil {
+	if err := ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	o, err := newOptions(opts)
 	if err != nil {
 		return nil, err
 	}
-	if d, ok := store.(declarer); ok {
+	if d, ok := store.(Declarer); ok {
 		d.Declare(rs) // so it enforces Unique whichever way it was built
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), searchDocs: searchDocs(r), params: map[string]param{}, sorts: map[string]sortKey{}}
-		for _, p := range filterParams(r) {
+		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), searchDocs: searchDocs(r), params: map[string]Param{}, sorts: map[string]SortKey{}}
+		for _, p := range FilterParams(r) {
 			h.params[p.Name] = p
 		}
-		for _, k := range sortKeys(r) {
+		for _, k := range SortKeys(r) {
 			h.sorts[k.Name] = k
 			h.sortNames = append(h.sortNames, k.Name)
 		}
@@ -120,7 +120,7 @@ func (p *statusProbe) WriteHeader(code int)        { p.code = code }
 
 // id is the id of the request path in its canonical form, or "" when the path
 // holds no UUID, which no record has. Both Stores see the same text.
-func (h resourceHandler) id(req *http.Request) string { return canonicalID(req.PathValue("id")) }
+func (h resourceHandler) id(req *http.Request) string { return CanonicalID(req.PathValue("id")) }
 
 type resourceHandler struct {
 	fieldDocs  []map[string]any // the _fields of the resource, made once
@@ -128,8 +128,8 @@ type resourceHandler struct {
 	base       string           // the base path option: what the proxy in front removed
 	r          Resource
 	store      Store
-	params     map[string]param   // filter parameters by name
-	sorts      map[string]sortKey // sort keys by name
+	params     map[string]Param   // filter parameters by name
+	sorts      map[string]SortKey // sort keys by name
 	sortNames  []string
 }
 
@@ -158,7 +158,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	if len(recs) > limit {
 		recs = recs[:limit]
 		page["items"] = recs
-		next = encodeCursor(q.SortField, q.Desc, recs[limit-1])
+		next = EncodeCursor(q.SortField, q.Desc, recs[limit-1])
 		page["next"] = next
 	}
 	self, first, nextHref := h.pageLinks(req, next)
@@ -196,7 +196,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := stampOf(req)
+	by := StampOf(req)
 	h.write(w, req, http.StatusCreated, rec, func(tx Tx) (Record, bool, error) {
 		rec, err := opCreate(tx, h.r.Name, rec, by)
 		return rec, true, err
@@ -212,7 +212,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := stampOf(req)
+	by := StampOf(req)
 	h.write(w, req, http.StatusOK, rec, func(tx Tx) (Record, bool, error) {
 		return opReplace(tx, h.r.Name, h.id(req), rec, by, cond)
 	})
@@ -232,7 +232,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := stampOf(req)
+	by := StampOf(req)
 	h.write(w, req, http.StatusOK, patch, func(tx Tx) (Record, bool, error) {
 		return opPatch(tx, h.r.Name, h.id(req), patch, h.check, by, cond)
 	})
@@ -243,7 +243,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := stampOf(req)
+	by := StampOf(req)
 	h.write(w, req, http.StatusOK, nil, func(tx Tx) (Record, bool, error) {
 		return opRestore(tx, h.r.Name, h.id(req), by, cond)
 	})
@@ -254,7 +254,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := stampOf(req)
+	by := StampOf(req)
 	h.write(w, req, http.StatusNoContent, nil, func(tx Tx) (Record, bool, error) {
 		return opDelete(tx, h.r.Name, h.id(req), by, cond)
 	})
@@ -273,7 +273,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	if !ok {
 		return
 	}
-	by := stampOf(req).By
+	by := StampOf(req).By
 	fp := fingerprint(req, payload)
 	var res response
 	var found, replayed bool
@@ -308,7 +308,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		if key != "" {
 			etag := ""
 			if rec["version"] != nil {
-				etag = etagOf(version(rec), false)
+				etag = etagOf(Version(rec), false)
 			}
 			return tx.SaveKey(KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: etag,
 				Location: res.location, Body: plainBody(rec), At: time.Now()}, since)
@@ -347,7 +347,7 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Recor
 	if !ok {
 		return nil, false
 	}
-	stripSystem(rec) // read-only, set by the store
+	StripSystem(rec) // read-only, set by the store
 	h.normalize(rec)
 	return rec, true
 }
@@ -380,7 +380,7 @@ func readObject(w http.ResponseWriter, req *http.Request) (Record, bool) {
 // normalize puts the values of rec in their canonical form (see typeInfo).
 func (h resourceHandler) normalize(rec Record) {
 	for _, f := range h.r.Fields {
-		if n := types[f.Type].normalize; n != nil {
+		if n := Types[f.Type].Normalize; n != nil {
 			if s, ok := rec[f.Name].(string); ok {
 				rec[f.Name] = n(s)
 			}
@@ -392,7 +392,7 @@ func (h resourceHandler) normalize(rec Record) {
 func (h resourceHandler) defaults(rec Record) {
 	for _, f := range h.r.Fields {
 		if f.Default != nil && rec[f.Name] == nil {
-			rec[f.Name] = f.defaultValue()
+			rec[f.Name] = DefaultValue(f)
 		}
 	}
 }
@@ -426,12 +426,12 @@ func (h resourceHandler) check(rec Record) error {
 		switch {
 		case !present || v == nil:
 			if f.Required {
-				add(f.Name, codeRequired, "field %q is required", f.Name)
+				add(f.Name, CodeRequired, "field %q is required", f.Name)
 			}
-		case !types[f.Type].check(v):
-			add(f.Name, codeWrongType, "field %q must be %s", f.Name, types[f.Type].form)
+		case !Types[f.Type].Check(v):
+			add(f.Name, CodeWrongType, "field %q must be %s", f.Name, Types[f.Type].Form)
 		default:
-			if code, why := f.violation(v); code != "" {
+			if code, why := Violation(f, v); code != "" {
 				add(f.Name, code, "field %q must %s", f.Name, why)
 			}
 		}
@@ -444,7 +444,7 @@ func (h resourceHandler) check(rec Record) error {
 	}
 	slices.Sort(unknown)
 	for _, k := range unknown {
-		errs = append(errs, fieldError{"/" + k, codeUnknownField, fmt.Sprintf("unknown field %q", k)})
+		errs = append(errs, fieldError{"/" + k, CodeUnknownField, fmt.Sprintf("unknown field %q", k)})
 	}
 	if errs == nil {
 		return nil

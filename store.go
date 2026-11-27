@@ -36,8 +36,8 @@ var (
 	ErrReadOnly = errors.New("z0: write in a read-only transaction")
 )
 
-// errPreconditionFailed means an If-Match did not name the version of the record.
-var errPreconditionFailed = errors.New("z0: precondition failed")
+// ErrPreconditionFailed means an If-Match did not name the version of the record.
+var ErrPreconditionFailed = errors.New("z0: precondition failed")
 
 // A Store keeps records and runs transactions over them. It is storage and
 // nothing else: the rules of the API (versions, If-Match, soft delete, system
@@ -88,6 +88,6 @@ type KeyRecord struct {
 	At          time.Time // when it was kept
 }
 
-// declarer is a Store that wants to know the resources before it is used, so that it keeps what they
+// Declarer is a Store that wants to know the resources before it is used, so that it keeps what they
 // declare (a Unique field) whichever way it was made. Handler tells it.
-type declarer interface{ Declare(rs []Resource) }
+type Declarer interface{ Declare(rs []Resource) }

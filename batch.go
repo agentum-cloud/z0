@@ -67,7 +67,7 @@ func (h resourceHandler) batch(w http.ResponseWriter, req *http.Request) {
 			map[string]any{"errors": bad})
 		return
 	}
-	by := stampOf(req)
+	by := StampOf(req)
 	h.write(w, req, http.StatusOK, raw, func(tx Tx) (Record, bool, error) { return h.runBatch(tx, ops, by) })
 }
 
@@ -127,7 +127,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldErro
 	}
 	if name != "create" {
 		id, _ := m["id"].(string)
-		if op.id = canonicalID(id); op.id == "" {
+		if op.id = CanonicalID(id); op.id == "" {
 			return op, "id must be a UUID", nil
 		}
 	}
@@ -152,7 +152,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldErro
 			return op, "body must be an object", nil
 		}
 		op.body = Record(rec)
-		stripSystem(op.body)
+		StripSystem(op.body)
 		h.normalize(op.body)
 		if name != "patch" { // a patch is checked after it is merged
 			h.defaults(op.body)
