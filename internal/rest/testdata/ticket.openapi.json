@@ -277,8 +277,8 @@
     }
   },
   "info": {
-    "title": "z0 API",
-    "version": "0.0.0"
+    "title": "shop",
+    "version": "v1.2.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -444,6 +444,10 @@
             "in": "query",
             "name": "status",
             "schema": {
+              "enum": [
+                "open",
+                "closed"
+              ],
               "type": "string"
             }
           }

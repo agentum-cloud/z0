@@ -4,7 +4,6 @@
 package rest
 
 import (
-	"encoding/json"
 	"maps"
 	"net/http"
 	"net/url"
@@ -18,6 +17,11 @@ import (
 // off (WithBasePath says it). It is a path, never a host.
 func (h resourceHandler) root(req *http.Request) string { return rootOf(h.base, req) }
 
+// collection is the URL of the resource's collection.
+func (h resourceHandler) collection(req *http.Request) string {
+	return h.root(req) + "/" + h.r.Plural
+}
+
 func rootOf(base string, req *http.Request) string {
 	uri, _, _ := strings.Cut(req.RequestURI, "?")
 	prefix := ""
@@ -30,11 +34,11 @@ func rootOf(base string, req *http.Request) string {
 func link(href string) map[string]any { return map[string]any{"href": href} }
 
 // bodyType is the media type of the body an operation takes, "" for none.
-func bodyType(b Body) string {
+func bodyType(b bodyKind) string {
 	switch b {
-	case BodyRecord:
+	case bodyRecord:
 		return "application/json"
-	case BodyPatch:
+	case bodyPatch:
 		return "application/merge-patch+json"
 	}
 	return ""
@@ -67,12 +71,12 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	doc := make(map[string]any, len(rec)+3)
 	maps.Copy(doc, rec)
 	id, _ := rec["id"].(string)
-	collection := h.root(req) + "/" + h.r.Plural
+	collection := h.collection(req)
 	live := model.IsLive(rec)
 	links := map[string]any{"self": link(collection + "/" + id), "collection": link(collection)}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
-		if op.On != OnRecord || !op.Writes || op.Needs == StateLive && !live || op.Needs == StateDeleted && live {
+		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
@@ -92,7 +96,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 }
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.
-func controlName(op Operation) string {
+func controlName(op operation) string {
 	if op.Name == "list" {
 		return "search"
 	}
@@ -105,27 +109,31 @@ func searchDocs(r model.Resource) []map[string]any {
 	var out []map[string]any
 	for _, p := range model.FilterParams(r) {
 		d := map[string]any{"name": p.Name, "type": p.Type.String()}
-		for _, f := range r.Fields {
-			if f.Name == p.Field && p.Op == "eq" && f.Enum != nil {
-				d["options"] = f.Enum
-			}
+		if p.Enum != nil {
+			d["options"] = p.Enum
 		}
 		out = append(out, d)
 	}
-	var sorts []string
-	for _, k := range model.SortKeys(r) {
-		sorts = append(sorts, k.Name, "-"+k.Name)
+	for _, p := range model.ListParams {
+		if p.Link {
+			continue
+		}
+		d := map[string]any{"name": p.Name, "type": p.Type.String(), "default": p.Default}
+		if p.Max != 0 {
+			d["minimum"], d["maximum"] = p.Min, p.Max
+		}
+		if p.Name == "sort" {
+			d["options"] = model.SortOptions(r)
+		}
+		out = append(out, d)
 	}
-	return append(out,
-		map[string]any{"name": "sort", "type": "string", "options": sorts, "default": "created_at"},
-		map[string]any{"name": "limit", "type": "int", "minimum": 1, "maximum": maxLimit, "default": defaultLimit},
-		map[string]any{"name": "include_deleted", "type": "bool", "default": false})
+	return out
 }
 
 // pageLinks are the hrefs of a page of the list: its own, the first, and the next ("" on the last
 // page). The query of the request is kept, except for the cursor, which is the page's own.
 func (h resourceHandler) pageLinks(req *http.Request, next string) (self, first, nextHref string) {
-	collection := h.root(req) + "/" + h.r.Plural
+	collection := h.collection(req)
 	vals, _ := url.ParseQuery(req.URL.RawQuery) // it parsed, or the list would have refused it
 	href := func(cursor string) string {
 		v := vals.Clone()
@@ -157,7 +165,7 @@ func linkHeader(first, next string) string {
 // collectionDoc is the document of a page of records: the links of the page, the fields
 // once, each record as a document without them, and the controls of the collection.
 func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, self, first, next string) map[string]any {
-	collection := h.root(req) + "/" + h.r.Plural
+	collection := h.collection(req)
 	links := map[string]any{"self": link(self), "first": link(first)}
 	if next != "" {
 		links["next"] = link(next)
@@ -168,7 +176,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, s
 	}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
-		if op.On != OnCollection || op.Body == BodyBatch { // the batch is plain JSON only
+		if op.On != onCollection || op.Body == bodyBatch { // the batch is plain JSON only
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
@@ -214,8 +222,5 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 
 // replyDoc answers with a z0 Hypermedia document.
 func replyDoc(w http.ResponseWriter, code int, d map[string]any) {
-	w.Header().Set("Content-Type", mediaHyper)
-	w.Header().Set("Cache-Control", "private, no-cache")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(d)
+	writeBody(w, code, mediaHyper, encode(d))
 }

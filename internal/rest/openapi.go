@@ -5,8 +5,11 @@ package rest
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
+	"path"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +40,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			if !ok {
 				item = obj{}
 				paths[path] = item
-				if op.On == OnRecord { // every operation on a record names it in the path
+				if op.On == onRecord { // every operation on a record names it in the path
 					item["parameters"] = []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 				}
 			}
@@ -76,8 +79,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"required":   []string{"_links"}}
 	doc := obj{
 		"openapi":    "3.1.0",
-		"servers":    []obj{{"url": cfg.basePath + "/"}},         // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
-		"info":       obj{"title": "z0 API", "version": "0.0.0"}, // ponytail: fixed info, take it as a parameter when a caller needs another
+		"servers":    []obj{{"url": cfg.basePath + "/"}}, // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
+		"info":       info(),
 		"paths":      paths,
 		"components": obj{"schemas": schemas},
 	}
@@ -86,11 +89,11 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 
 // specOperation is the OpenAPI operation of op, made from the table row alone
 // and the Unique fields of r.
-func specOperation(r model.Resource, op Operation) obj {
+func specOperation(r model.Resource, op operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
 
 	var params []obj
-	if op.Result == ResultPage {
+	if op.Result == resultPage {
 		params = listParams(r)
 	}
 	if op.Version {
@@ -98,8 +101,8 @@ func specOperation(r model.Resource, op Operation) obj {
 			"schema": obj{"type": "string"}})
 	}
 	if op.Idempotent {
-		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
-			"schema": obj{"type": "string", "minLength": 1, "maxLength": 255}})
+		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "description": fmt.Sprintf("a key of the client's choosing (1 to %d printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice", maxKey),
+			"schema": obj{"type": "string", "minLength": 1, "maxLength": maxKey}})
 	}
 	if len(params) > 0 {
 		o["parameters"] = params
@@ -107,19 +110,19 @@ func specOperation(r model.Resource, op Operation) obj {
 
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
-	case BodyRecord:
+	case bodyRecord:
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
-	case BodyPatch: // a merge patch may be sent as plain JSON too
+	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
-	case BodyBatch:
+	case bodyBatch:
 		o["requestBody"] = batchRequestBody(r)
 	}
 
 	responses := obj{op.itoa(op.Success): specSuccess(r, op, ref)}
 	unique := len(r.UniqueIndexes()) > 0
 	for _, oc := range op.Outcomes {
-		if oc.When == Always || oc.When == IfUnique && unique || oc.When == IfNotUnique && !unique {
+		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifNotUnique && !unique {
 			responses[op.itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
@@ -127,7 +130,7 @@ func specOperation(r model.Resource, op Operation) obj {
 		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",
 			"content": obj{mediaHyper: hyperContent}}
 	}
-	if op.Body != BodyNone {
+	if op.Body != bodyNone {
 		responses["413"] = problemResp("the body is larger than 1 MiB")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
@@ -143,28 +146,28 @@ func specOperation(r model.Resource, op Operation) obj {
 	return o
 }
 
-func (Operation) itoa(code int) string { return strconv.Itoa(code) }
+func (operation) itoa(code int) string { return strconv.Itoa(code) }
 
 // hyperContent is a z0 Hypermedia answer: one generic schema, since the document says
 // itself what a record has (docs/hypermedia.md).
 var hyperContent = obj{"schema": obj{"$ref": "#/components/schemas/z0_document"}}
 
 // specSuccess is the answer of an operation that worked.
-func specSuccess(r model.Resource, op Operation, ref obj) obj {
+func specSuccess(r model.Resource, op operation, ref obj) obj {
 	resp := obj{"description": op.SuccessMsg}
 	headers := obj{}
-	if op.Idempotent && op.Result != ResultNone {
+	if op.Idempotent && op.Result != resultNone {
 		headers["Idempotent-Replayed"] = obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
 	}
 	switch op.Result {
-	case ResultRecord:
+	case resultRecord:
 		headers["ETag"] = obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}
 		if op.Success == http.StatusCreated {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
 		}
 		resp["headers"] = headers
 		resp["content"] = obj{"application/json": obj{"schema": ref}, mediaHyper: hyperContent}
-	case ResultPage:
+	case resultPage:
 		resp["headers"] = obj{"Link": obj{"description": `the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next"`, "schema": obj{"type": "string"}}}
 		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
 			"type": "object",
@@ -174,9 +177,9 @@ func specSuccess(r model.Resource, op Operation, ref obj) obj {
 			},
 			"required": []string{"items"},
 		}}}
-	case ResultBatch:
+	case resultBatch:
 		resp["headers"] = headers
-		resp["content"] = obj{"application/json": obj{"schema": batchResult(ref)}}
+		resp["content"] = obj{"application/json": obj{"schema": batchResult(r, ref)}}
 	}
 	return resp
 }
@@ -232,20 +235,32 @@ func patchSchema(r model.Resource) obj {
 // listParams are the query parameters of the list of r: paging, sort, deleted
 // and one per filter, all read from the same lists the handler uses.
 func listParams(r model.Resource) []obj {
-	var sorts []string
-	for _, k := range model.SortKeys(r) {
-		sorts = append(sorts, k.Name, "-"+k.Name)
-	}
-	ps := []obj{
-		{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}},
-		{"name": "cursor", "in": "query", "description": "the next value of the previous page; it belongs to the sort that made it", "schema": obj{"type": "string"}},
-		{"name": "sort", "in": "query", "description": "a - in front sorts downwards; the record id breaks ties",
-			"schema": obj{"type": "string", "enum": sorts, "default": "created_at"}},
-		{"name": "include_deleted", "in": "query", "description": "also list the deleted records", "schema": obj{"type": "boolean", "default": false}},
+	var ps []obj
+	for _, p := range model.ListParams {
+		s := obj{}
+		maps.Copy(s, model.Types[p.Type].Schema)
+		delete(s, "format") // a list parameter is a plain integer, not an int64
+		if p.Default != nil {
+			s["default"] = p.Default
+		}
+		if p.Max != 0 {
+			s["minimum"], s["maximum"] = p.Min, p.Max
+		}
+		if p.Name == "sort" {
+			s["enum"] = model.SortOptions(r)
+		}
+		q := obj{"name": p.Name, "in": "query", "schema": s}
+		if p.Desc != "" {
+			q["description"] = p.Desc
+		}
+		ps = append(ps, q)
 	}
 	for _, p := range model.FilterParams(r) {
 		s := obj{}
 		maps.Copy(s, model.Types[p.Type].Schema)
+		if p.Enum != nil {
+			s["enum"] = p.Enum
+		}
 		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + opWords[p.Op] + " the value", "schema": s})
 	}
 	return ps
@@ -254,3 +269,22 @@ func listParams(r model.Resource) []obj {
 // opWords says each comparison of a filter parameter in the words of its description.
 var opWords = map[string]string{"eq": "equal to", "gt": "greater than", "gte": "greater than or equal to",
 	"lt": "less than", "lte": "less than or equal to"}
+
+// readBuildInfo is where the program's own name and version come from; the tests that compare a
+// whole OpenAPI document set it to a fixed value.
+var readBuildInfo = debug.ReadBuildInfo
+
+// info is the info object of the document: the title is the last element of the main module's
+// path of the program that serves it, the version the module's, or 0.0.0 when it is (devel) or unknown.
+func info() obj {
+	title, version := "API", "0.0.0"
+	if bi, ok := readBuildInfo(); ok {
+		if t := path.Base(bi.Main.Path); bi.Main.Path != "" {
+			title = t
+		}
+		if v := bi.Main.Version; v != "" && v != "(devel)" {
+			version = v
+		}
+	}
+	return obj{"title": title, "version": version}
+}

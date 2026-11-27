@@ -56,7 +56,7 @@ The handler's root. `item` lists the resources of the service, each with its `na
 
 The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
 and `service-doc` the explorer, which the service leaves out when it is told to. A browser that asks the entry for
-`text/html` (and not for this type, and not for `application/json` above it) is sent to `service-doc` with 303.
+`text/html` (and not for this type, and not when `application/json` or `application/*` is weighted above it) is sent to `service-doc` with 303.
 
 ### 3.2 Record
 
@@ -156,7 +156,7 @@ there is none), `headers` (§2.3), and `fields` for a control whose values go in
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self` (or from the page it
 came from), and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
-(`precondition_required`) and writes nothing; a client sends every header it was given (§2.3). A batch operation
+(`precondition_required`) and writes nothing (answering 428 for `*` is a deliberate narrowing of RFC 9110 13.1.1); a client sends every header it was given (§2.3). A batch operation
 that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers`, being the client's
 to choose, and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
 

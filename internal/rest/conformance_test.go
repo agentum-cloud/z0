@@ -129,12 +129,12 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	text := spec(t)
 	want := map[string][3]any{} // name: method, on, needs
 	for _, r := range tableRows(section(t, text, "## 6. Controls")[:strings.Index(section(t, text, "## 6. Controls"), "### 6.1")]) {
-		on, needs := OnCollection, StateAny
+		on, needs := onCollection, stateAny
 		switch r[2] {
 		case "live record":
-			on, needs = OnRecord, StateLive
+			on, needs = onRecord, stateLive
 		case "deleted record":
-			on, needs = OnRecord, StateDeleted
+			on, needs = onRecord, stateDeleted
 		case "collection":
 		default:
 			t.Fatalf("the text puts %s on %q", r[0], r[2])
@@ -143,7 +143,7 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	}
 	got := map[string][3]any{}
 	for _, op := range operations(ticket) {
-		if op.Writes && op.Body != BodyBatch || op.Name == "list" {
+		if op.Writes && op.Body != bodyBatch || op.Name == "list" {
 			got[controlName(op)] = [3]any{op.Method, op.On, op.Needs}
 		}
 	}

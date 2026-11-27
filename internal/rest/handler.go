@@ -31,9 +31,7 @@ func stampOf(req *http.Request) model.Stamp {
 }
 
 const (
-	maxBody      = 1 << 20
-	defaultLimit = 50
-	maxLimit     = 200
+	maxBody = 1 << 20
 )
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
@@ -184,7 +182,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
-		problem(w, http.StatusNotFound, codeNotFound, "not found")
+		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
 		h.send(w, req, response{code: http.StatusOK, rec: rec}, false)
 	}
@@ -223,11 +221,11 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 // and the write are one transaction, so a patch made at the same time as
 // another is made again on the result of it, not on a stale copy.
 func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
-	patch, ok := h.decode(w, req)
+	cond, ok := ifMatch(w, req)
 	if !ok {
 		return
 	}
-	cond, ok := ifMatch(w, req)
+	patch, ok := h.decode(w, req)
 	if !ok {
 		return
 	}
@@ -319,10 +317,20 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	case err != nil:
 		h.fail(w, req, err)
 	case !found:
-		problem(w, http.StatusNotFound, codeNotFound, "not found")
+		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
 		h.send(w, req, res, replayed)
 	}
+}
+
+// oneHeader answers 400 when the request repeats the header name: two Content-Type or two If-Match
+// lines may be read differently by a proxy and by z0, so neither is guessed at.
+func oneHeader(w http.ResponseWriter, req *http.Request, name string) bool {
+	if len(req.Header.Values(name)) > 1 {
+		problem(w, http.StatusBadRequest, codeInvalidHeader, name+" must not be repeated")
+		return false
+	}
+	return true
 }
 
 // jsonBody says whether the request says its body is JSON. PATCH may also say
@@ -348,6 +356,9 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (model
 
 // readObject reads the request body as one JSON object; it answers 400 or 415 itself on failure.
 func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
+	if !oneHeader(w, req, "Content-Type") {
+		return nil, false
+	}
 	if !jsonBody(req) {
 		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
 		return nil, false
@@ -410,6 +421,9 @@ func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (model.R
 // 400 when the header cannot be used.
 // ponytail: one entity-tag only; a list of them is refused.
 func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
+	if !oneHeader(w, req, "If-Match") {
+		return 0, false
+	}
 	h := strings.TrimSpace(req.Header.Get("If-Match"))
 	switch {
 	case h == "" || h == "*":
@@ -431,11 +445,24 @@ func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 	return n, true
 }
 
-func reply(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "private, no-cache") // revalidate with the ETag; no shared cache keeps a record
+func reply(w http.ResponseWriter, code int, v any) { writeBody(w, code, "application/json", encode(v)) }
+
+// encode is v as JSON and a newline; a Record holds only JSON values, so it cannot fail.
+func encode(v any) []byte {
+	b, _ := json.Marshal(v)
+	return append(b, '\n')
+}
+
+// writeBody is the one place an answer with a body gets its Content-Type and Cache-Control, and is
+// written: a record is revalidated with its ETag, and no shared cache keeps a record or an error.
+// A write that fails is a client that left. Headers such as ETag are set before the call.
+func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
+	if body != nil {
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v) // a Record holds only JSON values; a write that fails is a client that left
+	_, _ = w.Write(body)
 }
 
 // fail answers 500 and logs the error; the client learns nothing of it. The log
