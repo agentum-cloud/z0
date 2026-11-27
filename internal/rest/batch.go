@@ -209,8 +209,13 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, *engine.Inv
 			return op, "body must be an object", nil
 		}
 		op.body = model.Record(rec)
-		// a patch is checked after it is merged
-		if inv, ok := errors.AsType[*engine.Invalid](engine.Prepare(h.r, op.body, row.Body == bodyPatch)); ok {
+		var err error
+		if name == "create" {
+			err = engine.PrepareCreate(h.r, op.body)
+		} else {
+			err = engine.Prepare(h.r, op.body, row.Body == bodyPatch) // a patch is checked after it is merged
+		}
+		if inv, ok := errors.AsType[*engine.Invalid](err); ok {
 			return op, "", inv
 		}
 	}
