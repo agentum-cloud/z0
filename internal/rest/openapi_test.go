@@ -7,12 +7,42 @@ import (
 	"bytes"
 	"flag"
 	"os"
+	"runtime/debug"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata golden files")
+
+// fixedBuildInfo makes the goldens independent of the test binary's own module.
+func fixedBuildInfo() (*debug.BuildInfo, bool) {
+	return &debug.BuildInfo{Main: debug.Module{Path: "example.com/shop", Version: "v1.2.3"}}, true
+}
+
+func TestMain(m *testing.M) {
+	readBuildInfo = fixedBuildInfo
+	os.Exit(m.Run())
+}
+
+func TestInfoComesFromTheBuild(t *testing.T) {
+	defer func() { readBuildInfo = fixedBuildInfo }()
+	for _, c := range []struct {
+		bi          *debug.BuildInfo
+		ok          bool
+		title, vers string
+	}{
+		{&debug.BuildInfo{Main: debug.Module{Path: "example.com/shop", Version: "v1.2.3"}}, true, "shop", "v1.2.3"},
+		{&debug.BuildInfo{Main: debug.Module{Path: "example.com/shop", Version: "(devel)"}}, true, "shop", "0.0.0"},
+		{&debug.BuildInfo{}, true, "API", "0.0.0"},
+		{nil, false, "API", "0.0.0"},
+	} {
+		readBuildInfo = func() (*debug.BuildInfo, bool) { return c.bi, c.ok }
+		if got := info(); got["title"] != c.title || got["version"] != c.vers {
+			t.Errorf("%+v: info %v", c.bi, got)
+		}
+	}
+}
 
 var order = model.Resource{
 	Name:   "order",

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"path"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,8 +79,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"required":   []string{"_links"}}
 	doc := obj{
 		"openapi":    "3.1.0",
-		"servers":    []obj{{"url": cfg.basePath + "/"}},         // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
-		"info":       obj{"title": "z0 API", "version": "0.0.0"}, // ponytail: fixed info, take it as a parameter when a caller needs another
+		"servers":    []obj{{"url": cfg.basePath + "/"}}, // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
+		"info":       info(),
 		"paths":      paths,
 		"components": obj{"schemas": schemas},
 	}
@@ -267,3 +269,22 @@ func listParams(r model.Resource) []obj {
 // opWords says each comparison of a filter parameter in the words of its description.
 var opWords = map[string]string{"eq": "equal to", "gt": "greater than", "gte": "greater than or equal to",
 	"lt": "less than", "lte": "less than or equal to"}
+
+// readBuildInfo is where the program's own name and version come from; the tests that compare a
+// whole OpenAPI document set it to a fixed value.
+var readBuildInfo = debug.ReadBuildInfo
+
+// info is the info object of the document: the title is the last element of the main module's
+// path of the program that serves it, the version the module's, or 0.0.0 when it is (devel) or unknown.
+func info() obj {
+	title, version := "API", "0.0.0"
+	if bi, ok := readBuildInfo(); ok {
+		if t := path.Base(bi.Main.Path); bi.Main.Path != "" {
+			title = t
+		}
+		if v := bi.Main.Version; v != "" && v != "(devel)" {
+			version = v
+		}
+	}
+	return obj{"title": title, "version": version}
+}
