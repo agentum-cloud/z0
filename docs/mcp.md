@@ -12,8 +12,9 @@ the media type over HTTP, like any other. There is no separate program: a z0 tha
 itself (§9), so an agent's host connects to that address and installs nothing. The tests that need a z0 application are
 `e2e_test.go` and its neighbours in `internal/mcp`.
 
-On stdio (`<app> mcp`, started by the agent's host) the server reaches the service at an entry URL, called `Z0_URL`
-below (`http://localhost:8080/`, `https://shop.example/api/`). A call to the service takes at most 20 seconds, and
+`<app> mcp` (started by the agent's host) serves on stdio against its own handler (§9); a z0 that runs elsewhere is
+reached at its `/mcp`. The server reaches a service at an entry URL (`http://z0.local/` in the process, §9; §3 gives the
+rule). A call to the service takes at most 20 seconds, and
 stops when the host cancels. The process writes to stderr only (method, path without its query, status, time): never a
 body, a query string, an input or a header value, and nothing but protocol goes to stdout.
 
@@ -60,18 +61,18 @@ tells what to do for a 412: open the record again and retry with the new `etag`;
 
 ## 3. The address rule
 
-At start `Z0_URL` must be http or https with a host and no userinfo, query or fragment; the scheme and host are lower
+At start the entry URL must be http or https with a host and no userinfo, query or fragment; the scheme and host are lower
 case and a default port is dropped. An `href` is accepted only if it begins with one `/`; has no character outside
 printable ASCII and no `\`; has no `.` or `..` segment and no `%2e`, `%2f`, `%5c` or `%00` in any case; and, resolved
-against `Z0_URL`, has its scheme, host and port, and a path equal to or under the path of `Z0_URL` at a segment boundary.
+against the entry URL, has its scheme, host and port, and a path equal to or under the path of the entry URL at a segment boundary.
 The request is made from the resolved URL, never from the agent's string. (Tested against 28 hostile addresses.)
 
 ## 4. Size and safety
 
 A record is about 400 tokens and a page of 25 about 7,000 as the service sends it (chars/3.2, measured). A line of stdio
 is at most 1 MiB and a response body is read to 4 MiB. Result values come from users: they are only inside the JSON of a
-result, never in the program's own words. A token, when there is one, comes from `Z0_TOKEN`, goes only on a request that
-passed §3, and is in no result, error or log. `run` is marked destructive so that a host asks before each call.
+result, never in the program's own words. There is no token yet; when one is added it goes only on a request that
+passed §3 and is in no result, error or log. `run` is marked destructive so that a host asks before each call.
 
 ## 5. Left out, on purpose
 
@@ -82,7 +83,7 @@ request, and when someone asks); MCP resources and prompts.
 
 ## 6. Tests
 
-In `internal/mcp` (`e2e_test.go`), over the SDK's in-memory transport and a z0 handler in the same process: the scenario of
+In `internal/mcp` (`e2e_test.go`), over the SDK's in-memory transport and an application started as a process: the scenario of
 `walker_test.go` replayed through `open` and `run` alone (entry, create three, patch, a stale 412, read again, an
 invalid value, delete, read the deleted record, restore, update, search with a limit and `next`, a patch from an item); each
 refusal of §2; the 28 addresses of §3; a redirect that is not followed; the headers that are not sent; the four forms of
@@ -108,6 +109,6 @@ changes to the tool texts: the design is then wrong, and the alternatives are th
 handler, and `<app> mcp` runs the same server on stdio against the same service, with the store rules and the check at
 start of `serve`, and logs on stderr only. `internal/mcp` reaches the service through an `http.Client` whose transport
 calls the handler directly, at the fixed address `http://z0.local` plus the base path: no socket, and the address rule,
-the forbidden headers, the absence of redirects, the size cap and the log rule are the same code as for `Z0_URL`.
+the forbidden headers, the absence of redirects, the size cap and the log rule are the same code as for any entry URL.
 `z0.WithoutMCP()` turns `/mcp` and the command off. `/mcp` is not a resource: the API's documents do not list it.
 There is no authentication yet, so `/mcp` has the exposure of the API, and the same guard on `Host` and `Origin` (`docs/schema.md`, section 3). The in-process client calls the handler directly and is not subject to it.

@@ -21,7 +21,7 @@ import (
 var pkgLayer = map[string]int{
 	"internal/generate": 0, "internal/model": 0, "internal/engine": 1,
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
-	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 3,
+	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 0,
 	"internal/storetest": 4, ".": 5,
 }
 
