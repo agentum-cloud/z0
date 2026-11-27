@@ -20,8 +20,10 @@ const (
 )
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
-// ponytail: no auth, no PATCH, no ETag or If-Match, no filter or sort on list;
-// each is added when a module needs it.
+// DELETE hides a record and POST .../restore brings it back.
+// ponytail: no auth, no ETag or If-Match, no filter or sort on list, and no way
+// to erase a record for good (personal-data erasure needs one); each is added
+// when a module needs it.
 func Handler(rs []Resource, store Store) (http.Handler, error) {
 	if err := validateAll(rs); err != nil {
 		return nil, err
@@ -34,6 +36,8 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 		mux.HandleFunc("POST "+base, h.create)
 		mux.HandleFunc("GET "+base+"/{id}", h.get)
 		mux.HandleFunc("PUT "+base+"/{id}", h.update)
+		mux.HandleFunc("PATCH "+base+"/{id}", h.patch)
+		mux.HandleFunc("POST "+base+"/{id}/restore", h.restore)
 		mux.HandleFunc("DELETE "+base+"/{id}", h.delete)
 	}
 	return mux, nil
@@ -116,6 +120,66 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
+// patch applies a JSON Merge Patch (RFC 7396): a present field is set, null
+// removes it, an absent one is kept. The merged record must pass check, so a
+// required field cannot be removed.
+// ponytail: read then update is not atomic, two patches at once can lose one;
+// the PostgreSQL Store must do it in one transaction, or add If-Match.
+func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
+	patch, ok := h.decode(w, req)
+	if !ok {
+		return
+	}
+	id := req.PathValue("id")
+	cur, found, err := h.store.Get(h.r.Name, id)
+	switch {
+	case err != nil:
+		fail(w, err)
+		return
+	case !found:
+		problem(w, http.StatusNotFound, "not found")
+		return
+	}
+	merged := make(Record, len(cur)+len(patch)) // a copy: stored records are never changed in place
+	for k, v := range cur {
+		merged[k] = v
+	}
+	delete(merged, "id")
+	for k, v := range patch {
+		merged[k] = v
+	}
+	if err := h.check(merged); err != nil {
+		problem(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	for k, v := range merged {
+		if v == nil {
+			delete(merged, k)
+		}
+	}
+	rec, found, err := h.store.Update(h.r.Name, id, merged)
+	switch {
+	case err != nil:
+		fail(w, err)
+	case !found:
+		problem(w, http.StatusNotFound, "not found")
+	default:
+		reply(w, http.StatusOK, rec)
+	}
+}
+
+func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
+	rec, found, err := h.store.Restore(h.r.Name, req.PathValue("id"))
+	switch {
+	case err != nil:
+		fail(w, err)
+	case !found:
+		problem(w, http.StatusNotFound, "not found")
+	default:
+		reply(w, http.StatusOK, rec)
+	}
+}
+
 func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	found, err := h.store.Delete(h.r.Name, req.PathValue("id"))
 	switch {
@@ -128,8 +192,8 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// body reads and checks the request body; it answers 400 itself on failure.
-func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record, bool) {
+// decode reads the request body as a JSON object; it answers 400 itself on failure.
+func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Record, bool) {
 	// ponytail: a body over maxBody answers 400, not 413, and only the first
 	// problem is reported; add 413 and an errors array when a client needs them.
 	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
@@ -140,6 +204,15 @@ func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record,
 		return nil, false
 	}
 	delete(rec, "id") // read-only, set by the store
+	return rec, true
+}
+
+// body is decode plus check, for a body that must be a whole record.
+func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record, bool) {
+	rec, ok := h.decode(w, req)
+	if !ok {
+		return nil, false
+	}
 	if err := h.check(rec); err != nil {
 		problem(w, http.StatusBadRequest, err.Error())
 		return nil, false

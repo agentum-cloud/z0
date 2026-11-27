@@ -244,8 +244,8 @@ func TestHandlerMatchesSpec(t *testing.T) {
 			}
 		}
 	}
-	if ops != 5 {
-		t.Errorf("spec has %d operations, want 5", ops)
+	if ops != 7 {
+		t.Errorf("spec has %d operations, want 7", ops)
 	}
 }
 
@@ -324,6 +324,89 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 			t.Errorf("type %d has no sample here", ty)
 		} else if !typeOK(ty, v) {
 			t.Errorf("type %d rejects its own sample", ty)
+		}
+	}
+}
+
+func TestPatch(t *testing.T) {
+	h := newServer(t)
+	w := do(h, "POST", "/orders", `{"number":"A","total":10,"paid":true}`)
+	var c Record
+	json.Unmarshal(w.Body.Bytes(), &c)
+	path := "/orders/" + c["id"].(string)
+	get := func() string { return do(h, "GET", path, "").Body.String() }
+
+	if w := do(h, "PATCH", path, `{"total":20}`); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"total":20`) || !strings.Contains(w.Body.String(), `"number":"A"`) ||
+		!strings.Contains(w.Body.String(), `"paid":true`) {
+		t.Fatalf("set one field, keep the rest: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"total":20`) {
+		t.Fatalf("empty patch: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"id":"zzz","paid":null}`); w.Code != 200 ||
+		strings.Contains(w.Body.String(), "paid") || strings.Contains(w.Body.String(), "zzz") {
+		t.Fatalf("null removes, id ignored: %d %s", w.Code, w.Body)
+	}
+	before := get()
+	for name, body := range map[string]string{
+		"remove required": `{"number":null}`,
+		"unknown field":   `{"extra":1}`,
+		"unknown null":    `{"extra":null}`,
+		"wrong type":      `{"total":"x"}`,
+		"not an object":   `[1]`,
+	} {
+		if w := do(h, "PATCH", path, body); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", name, w.Code)
+		}
+	}
+	if get() != before {
+		t.Errorf("a rejected patch changed the record: %s", get())
+	}
+	if w := do(h, "PATCH", "/orders/nope", `{"total":1}`); w.Code != 404 {
+		t.Errorf("patch missing: %d", w.Code)
+	}
+}
+
+func TestSoftDeleteAndRestore(t *testing.T) {
+	h := newServer(t)
+	for _, n := range []string{"n1", "n2", "n3"} {
+		do(h, "POST", "/orders", `{"number":"`+n+`"}`)
+	}
+	if w := do(h, "DELETE", "/orders/2", ""); w.Code != 204 {
+		t.Fatalf("delete: %d", w.Code)
+	}
+	if w := do(h, "GET", "/orders", ""); strings.Contains(w.Body.String(), "n2") {
+		t.Fatalf("deleted record in list: %s", w.Body)
+	}
+	for _, m := range []string{"GET", "DELETE"} {
+		if w := do(h, m, "/orders/2", ""); w.Code != 404 {
+			t.Errorf("%s deleted: %d", m, w.Code)
+		}
+	}
+	for _, m := range []string{"PUT", "PATCH"} {
+		if w := do(h, m, "/orders/2", `{"number":"x"}`); w.Code != 404 {
+			t.Errorf("%s deleted: %d", m, w.Code)
+		}
+	}
+	// pagination skips the deleted record
+	if w := do(h, "GET", "/orders?limit=1&cursor=1", ""); !strings.Contains(w.Body.String(), `"n3"`) {
+		t.Errorf("page after 1 should skip the deleted 2: %s", w.Body)
+	}
+
+	if w := do(h, "POST", "/orders/2/restore", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"n2"`) {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/orders/2", ""); w.Code != 200 {
+		t.Errorf("get after restore: %d", w.Code)
+	}
+	w := do(h, "GET", "/orders", "")
+	if b := w.Body.String(); !(strings.Index(b, "n1") < strings.Index(b, "n2") && strings.Index(b, "n2") < strings.Index(b, "n3")) {
+		t.Errorf("restored record lost its place: %s", b)
+	}
+	for _, id := range []string{"2", "99"} { // live, and never existed
+		if w := do(h, "POST", "/orders/"+id+"/restore", ""); w.Code != 404 {
+			t.Errorf("restore %s: want 404, got %d", id, w.Code)
 		}
 	}
 }

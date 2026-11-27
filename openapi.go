@@ -20,6 +20,17 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		}
 		id := []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 
+		schemas[r.Name+"_patch"] = patchSchema(r)
+		patchBody := obj{"required": true, "content": obj{"application/merge-patch+json": obj{
+			"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}}}
+		paths["/"+r.Plural+"/{id}/restore"] = obj{
+			"parameters": id,
+			"post": obj{
+				"operationId": "restore_" + r.Name,
+				"summary":     "bring a deleted record back",
+				"responses":   merge(one("200", "restored"), obj{"404": problemResp("not found")}),
+			},
+		}
 		paths["/"+r.Plural] = obj{
 			"get": obj{
 				"operationId": "list_" + r.Plural,
@@ -54,7 +65,15 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 				"responses": merge(one("200", "updated"),
 					obj{"400": problemResp("invalid"), "404": problemResp("not found")}),
 			},
+			"patch": obj{
+				"operationId": "patch_" + r.Name,
+				"summary":     "JSON Merge Patch: a field is set, null removes it, absent is kept",
+				"requestBody": patchBody,
+				"responses": merge(one("200", "patched"),
+					obj{"400": problemResp("invalid"), "404": problemResp("not found")}),
+			},
 			"delete": obj{
+				"summary":     "hide the record; restore brings it back",
 				"operationId": "delete_" + r.Name,
 				"responses":   obj{"204": obj{"description": "deleted"}, "404": problemResp("not found")},
 			},
@@ -88,7 +107,7 @@ func schema(r Resource) obj {
 			required = append(required, f.Name)
 		}
 	}
-	s := obj{"type": "object", "properties": props}
+	s := obj{"type": "object", "properties": props, "additionalProperties": false}
 	if required != nil {
 		s["required"] = required
 	}
@@ -106,4 +125,19 @@ func merge(a, b obj) obj {
 func problemResp(desc string) obj {
 	return obj{"description": desc, "content": obj{"application/problem+json": obj{
 		"schema": obj{"$ref": "#/components/schemas/problem"}}}}
+}
+
+// patchSchema is the merge-patch body of r: every field optional, and null
+// allowed because null removes a field.
+func patchSchema(r Resource) obj {
+	props := obj{}
+	for _, f := range r.Fields {
+		c := obj{}
+		for k, v := range typeSchemas[f.Type] {
+			c[k] = v
+		}
+		c["type"] = []string{typeSchemas[f.Type]["type"].(string), "null"}
+		props[f.Name] = c
+	}
+	return obj{"type": "object", "properties": props, "additionalProperties": false}
 }
