@@ -3,6 +3,7 @@ package z0
 import (
 	"context"
 
+	"github.com/agentum-cloud/z0/internal/explorer"
 	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -11,7 +12,7 @@ import (
 // draws the links, fields and controls of what it opens and runs a control, so a person can
 // see the documents. No resource can have that path, since a plural starts with a letter.
 // The page is off unless asked for, since it is one more thing to serve.
-func WithExplorer() Option { return withPage("GET /_explorer", explorerPage) }
+func WithExplorer() Option { return withPage("GET /_explorer", explorer.Page) }
 
 // What a user names and the model layer declares: the library's public names stay in this package until the public face is
 // closed. The declarations and their methods are in internal/model.
