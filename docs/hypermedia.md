@@ -1,175 +1,198 @@
 # z0 Hypermedia
 
-**Status: draft 0.** Media type `application/vnd.z0+json`, not yet registered. Nothing in this file is built; every
-section is a proposal for review, and the open questions are at the end.
+**Status: draft 1.** Media type `application/vnd.z0+json`, not registered. This file says what z0 will answer; where
+the code does not yet, §10 lists the difference.
 
-z0 Hypermedia is the representation in which a z0 API drives its own clients. A client that knows the entry URL and
-this document can find every resource, read a record, see which actions that record allows now and what each takes,
-and do them. It does not build URLs, and it does not know the rules of a resource out of band.
+A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
+find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
+no URL and needs no other description of the service. The plain JSON API and its OpenAPI document stay as they are.
 
-It follows the hypermedia constraint of REST (Fielding, 2000 and 2008) and borrows from HAL (links), Siren and HAL-FORMS
-(actions with fields). It is not any of them and a client of them cannot be assumed to read it; where it differs, §10
-says why.
+The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
-## 1. Principles
+## 1. Negotiation
 
-1. **One entry URL.** Everything else is reached from it by a link.
-2. **The server names the transitions.** A client follows a link or runs a control; it never composes a path.
-3. **The representation says what it is.** The media type, a `profile` and a link to the schema tell a client how to
-   read it, so no path or resource name has to be known beforehand.
-4. **State decides what is offered.** A control that is absent is not allowed now, for the state of the record or for the
-   rights of the caller. The document does not say why.
-5. **Plain JSON stays.** The same address answers `application/json` as before; this representation is chosen by `Accept`.
+A client asks with `Accept: application/vnd.z0+json` and is answered with that `Content-Type`; without it the answer
+is the plain JSON. Every answer of a negotiated address carries `Vary: Accept` and `Cache-Control: private, no-cache`.
+Request bodies are `application/json`, or `application/merge-patch+json` for a patch, as a control says. Errors are
+`application/problem+json` (RFC 9457), in either case.
 
-## 2. Media type and negotiation
+Each representation has its own entity-tag: `"3"` for the plain JSON of version 3, `"3.z0"` for this type. `If-Match`
+accepts either, since both name the version.
 
-`application/vnd.z0+json`. The suffix `+json` says the body is JSON (RFC 6839). A client asks with
-`Accept: application/vnd.z0+json` on a `GET`, and on a write to be answered in it; the server answers with the same
-`Content-Type`. Without that `Accept` the answers are those of the plain API. Request bodies are `application/json`
-(`application/merge-patch+json` for a patch), as a control says. Errors are `application/problem+json` (RFC 9457).
+## 2. What a client does
 
-The parameter `profile` MAY carry the URI of the schema of a resource:
-`application/vnd.z0+json; profile="/schemas/order"`.
+1. A client MUST ignore a member it does not know.
+2. A client MUST NOT build a URL. It follows `_links` and runs `_controls`. An `href` is a URI reference (RFC 3986)
+   beginning with `/`; the client resolves it against the URL it fetched.
+3. To run a control, the client sends `method` to `href`, with `Content-Type` set to `type` when there is one, and
+   **every** header in `headers`, whether or not it knows the name. It MAY add `Idempotency-Key` to any control that
+   writes. It sends nothing else the document did not give, and MUST NOT send credentials to a different origin.
+4. A control the client does not know by name is run the same way, from its own members.
+5. A field whose `type` the client does not know is shown and sent as the JSON value it has.
+6. A control that is absent is not offered now: for the state of the record, or for the rights of the caller. The
+   document does not say which. A client SHOULD NOT try it, and the server MUST refuse it anyway.
 
 ## 3. Documents
 
-Every document is a JSON object. A member whose name starts with `_` is reserved to z0 Hypermedia; no field of a
-resource can start with one, so a field never collides with it.
+Every document is a JSON object. A member starting with `_` is reserved to this type, and no field of a resource can
+start with one. A document has `_links`, and MAY have `_fields`, `_controls` and `_items`. Every `href` is relative to
+where the service is mounted, so nothing needs the name of a host (§10).
 
-### 3.1 Entry (`GET /`)
+### 3.1 Entry
+
+The handler's root. `item` lists the resources of the service, each with its `name`:
 
 ```json
 { "_links": { "self": { "href": "/" },
-              "collection": [ { "name": "order", "href": "/orders", "title": "Orders" },
-                              { "name": "product", "href": "/products", "title": "Products" } ] } }
+              "item": [ { "name": "ticket", "href": "/tickets" },
+                        { "name": "order",  "href": "/orders" } ] } }
 ```
 
-### 3.2 Resource (a record)
+`item` is the relation of RFC 6573, "a member of what this document represents"; here, a resource of the service.
+`name` is the resource's name as declared. The entry URL is the one the client was given; `/` is an example.
+
+### 3.2 Record
+
+The members of the record as the plain API gives them, the system fields included (§4), then:
 
 ```json
-{ "id": "9f1c…", "number": "A-1", "total": 5, "price": { "amount": 1050, "currency": "EUR" },
-  "_version": "\"3\"",
-  "_links": { "self": { "href": "/orders/9f1c…" },
-              "collection": { "href": "/orders" },
-              "describedby": { "href": "/schemas/order" } },
+{ "id": "a1fe09b4-12a5-4524-9a1d-07f50be10220", "version": 1,
+  "created_at": "2026-11-27T07:29:32.871803Z", "updated_at": "2026-11-27T07:29:32.871803Z",
+  "title": "Printer jam", "status": "open", "priority": 3, "reporter": "ana@example.com", "done": false,
+  "_links": { "self": { "href": "/tickets/a1fe09b4-12a5-4524-9a1d-07f50be10220" },
+              "collection": { "href": "/tickets" } },
+  "_fields": [ { "name": "title", "type": "string", "required": true, "minLength": 3, "maxLength": 20 },
+               { "name": "status", "type": "string", "options": ["open", "closed"], "default": "open" },
+               { "name": "priority", "type": "int", "minimum": 1, "maximum": 5, "default": 3 },
+               { "name": "reporter", "type": "email", "maxLength": 30 },
+               { "name": "done", "type": "bool", "default": false } ],
   "_controls": {
-    "update": { "title": "Replace", "method": "PUT", "href": "/orders/9f1c…", "type": "application/json",
-                "headers": { "If-Match": "\"3\"" }, "fields": [ … ] },
-    "patch":  { "title": "Change", "method": "PATCH", "href": "/orders/9f1c…", "type": "application/merge-patch+json",
-                "headers": { "If-Match": "\"3\"" }, "fields": [ … ] },
-    "delete": { "title": "Delete", "method": "DELETE", "href": "/orders/9f1c…", "headers": { "If-Match": "\"3\"" } } } }
+    "update": { "method": "PUT", "href": "/tickets/a1fe…", "type": "application/json", "headers": { "If-Match": "\"1\"" } },
+    "patch":  { "method": "PATCH", "href": "/tickets/a1fe…", "type": "application/merge-patch+json", "headers": { "If-Match": "\"1\"" } },
+    "delete": { "method": "DELETE", "href": "/tickets/a1fe…", "headers": { "If-Match": "\"1\"" } } } }
 ```
-The fields of the record are members as in the plain JSON, with the system fields. `_version` is the ETag of the answer,
-so a client that has only the body still knows it. A deleted record has no `get`; its document holds the control
-`restore` and no others.
 
-### 3.3 Collection (`GET /orders`)
+`collection` is the list the record is in. A field with no value has no member. `_fields` is the same for every record
+of the resource (§5) and is there whatever controls are offered.
+
+A **deleted** record has `deleted_at`, no `self` (its address answers 404), and only the control `restore`. It is seen
+in a list with `include_deleted=true`, and as the answer of `delete` (§6).
+
+### 3.3 Collection
 
 ```json
-{ "_links": { "self": { "href": "/orders?price_gte=5&sort=-created_at" },
-              "first": { "href": "…" }, "next": { "href": "…" }, "prev": { "href": "…" } },
-  "_items": [ { …a resource document… }, … ],
-  "_controls": { "create": { … }, "search": { "method": "GET", "href": "/orders", "fields": [ … ] },
-                 "batch":  { … } } }
+{ "_links": { "self": { "href": "/tickets?status=open&limit=2" },
+              "first": { "href": "/tickets?status=open&limit=2" },
+              "next": { "href": "/tickets?status=open&limit=2&cursor=eyJrIjoi…" } },
+  "_fields": [ … ], "_items": [ { …a record… }, … ],
+  "_controls": { "create": { "method": "POST", "href": "/tickets", "type": "application/json" },
+                 "search": { "method": "GET", "href": "/tickets", "fields": [ … ] } } }
 ```
-`next`, `prev` and `first` keep the filters and the sort of the request. `_items` holds resource documents, each with
-its own `_links.self`. `search` is a `GET` control: its fields are the declared filters and the client builds the query
-string from them.
 
-### 3.4 Batch result
+`first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque. Every `_items` entry
+is a record (§3.2) without `_fields`, since the document has them once. An entry's `self` is authoritative: the entry
+is a copy made when the page was read.
 
-`{ "results": [ { "op": "create", "status": 201, "record": { …a resource document… } }, … ] }` as the plain API
-answers, with each record in its resource form.
+## 4. System fields
 
-## 4. Links
+Every record has `id` (a UUID), `version` (an integer from 1, one more at every write), `created_at`, `updated_at`,
+`deleted_at` (times), and `created_by`, `updated_by`, `deleted_by` (strings, present when the caller was named). They are
+read-only: a body that holds them has them ignored. `_fields` does not list them.
 
-`_links` maps a relation type to a link object or an array of them. A relation type is a registered one (RFC 8288: `self`,
-`collection`, `item`, `first`, `next`, `prev`, `describedby`, `search`) or a URI. A relation keeps the same shape (one
-link or an array) for as long as it exists. A link object has `href` (a URI, or a URI Template when `templated` is true),
-and MAY have `templated`, `type` (the media type to expect), `title`, `name`, `profile` and `deprecation` (a URL that
-says when and why it goes).
+## 5. Fields
 
-## 5. Controls
-
-`_controls` maps the name of an operation (the `Name` of the operations table: `update`, `patch`, `delete`, `restore`,
-`create`, `search`, `batch`) to a control. A control tells a client how to perform one transition:
-
-| Member | Meaning |
-|---|---|
-| `title` | what to show a person |
-| `method` | the HTTP method |
-| `href` | where to send it |
-| `type` | the media type of the body to send; absent when there is no body |
-| `headers` | headers to send with the values the server knows (`If-Match` with the version of the record) |
-| `accepts` | names of headers the client MAY add (`Idempotency-Key`) |
-| `fields` | what the body or the query holds, §6 |
-
-A control is offered when the operation can be done: the operations table says which state of a record each needs (`update`,
-`patch`, `delete` a live one, `restore` a deleted one), and a caller without the right to it does not see it.
-To perform one a client sends the method to the `href` with the headers, `accepts` ones if it wants them, and a body of
-the shape `fields` describes (a flat object of values, nested where a field has `fields`); for a `GET` control the values
-are the query string. The answer is a document of this type, or a problem.
-
-## 6. Fields
-
-A field is an object:
+`_fields` lists the fields of a resource, in the order they were declared. A field has:
 
 | Member | Meaning |
 |---|---|
 | `name` | the member of the body |
-| `type` | the z0 type: `string`, `int`, `bool`, `time`, `email`, `phone`, `url`, `domain`, `money`, `currency` |
-| `input` | a hint for a widget, the HTML input types (`text`, `number`, `checkbox`, `email`, `tel`, `url`, `select`, `datetime-local`, …); absent means `text` |
-| `title` | the label |
-| `required` | true when the body must hold it (false in every field of a `patch` control) |
-| `readOnly` | true when it is shown and not sent |
-| `value` | the current value, **typed** (a number is a number), for a control on a record |
-| `pattern` | a regular expression, as the HTML `pattern` attribute |
-| `minLength`, `maxLength`, `min`, `max` | limits, where the declaration has them |
-| `options` | the allowed values: an array of `value` or of `{ "value", "title" }`, or `{ "href" }` for a list to fetch |
-| `fields` | the parts of a value that has parts; `money` has `amount` (`int`, in the minor units of the currency) and `currency` |
-| `description` | longer help |
+| `type` | one of §5.1 |
+| `required` | present and true when a create or a replace must hold it; absent means false |
+| `default` | the value a create or a replace gives when the body has none, or `null` |
+| `options` | the only values it may have |
+| `minLength`, `maxLength` | bounds of a text, counted in characters |
+| `minimum`, `maximum` | bounds of an `int` |
 
-System fields are not offered. `type` is the semantic type, so a client can render and check it, and `input` is only how
-to draw it.
+### 5.1 Types
 
-## 7. Writing safely
-
-`If-Match` comes in `headers` of a control with the version at the time of the document, so a write made on a stale
-record is refused with 412 and the client reads again. `Idempotency-Key` is named in `accepts`: a client that wants a
-write to be made once however often it is sent adds a key of its own.
-
-## 8. Errors
-
-A refused request is an `application/problem+json` (RFC 9457). A problem MAY carry `errors`, a list of
-`{ "field" | "index", "status", "detail" }` naming each field or each operation of a batch at fault; a field is named as a
-client would send it (`price.currency`).
-
-## 9. Versioning and extension
-
-New members, new relation types and new field members MAY be added; a client MUST ignore what it does not know. Nothing
-is removed or changed in meaning within `application/vnd.z0+json`; a breaking change is a new media type
-(`application/vnd.z0.v2+json`).
-
-## 10. What it takes from, and where it differs
-
-| Source | Taken | Differs |
+| `type` | JSON form | Rule |
 |---|---|---|
-| Fielding (REST) | the rules: one entry, server-named transitions, self-descriptive messages | |
-| HAL | `_links`, relation types, URI Templates in links, a self link | no `_embedded`: a collection holds `_items` that are whole documents |
-| Siren | actions with fields and a method | named `controls`; a control has `headers` and `accepts` |
-| HAL-FORMS | templates with method, target, content type, properties; field attributes | a control is not `default`-keyed, many are offered; a value is typed and may have parts; `headers`; state and rights decide what is offered |
-| RFC 8288 | relation types | |
-| RFC 9457 | problems | `errors` |
+| `string` | string | any text |
+| `int` | number | a whole number from −9007199254740991 to 9007199254740991 (RFC 7493) |
+| `bool` | `true` or `false` | |
+| `time` | string | RFC 3339 with an offset; answered in UTC with microseconds, e.g. `2026-11-27T08:04:05.123456Z` |
+| `email` | string | one address, at most 254 bytes; answered in lower case |
+| `phone` | string | E.164: `+` and 2 to 15 digits, the first not 0 |
+| `url` | string | an absolute `http` or `https` URL with a host, at most 2048 bytes |
+| `domain` | string | a host name of at least two labels, at most 253 bytes, the last not all digits |
 
-## 11. Open questions
+In a query string a value is its JSON form as text: a number in decimal, `true` or `false`, a time as above.
 
-1. **Names.** `_controls`, `_items`, `fields`, `title` are proposals; HAL-FORMS says `_templates`, `properties`, `prompt`.
-2. **The entry for several resources.** An array of `collection` links with a `name`, or one relation type per resource
-   (a URI such as `https://…/rels/order`)? The second is what RFC 8288 asks for an extension; it needs a domain z0 owns.
-3. **`_version`.** Kept in the body and in `headers`, so a client with only one of them works. Is that one too many?
-4. **Time.** A `time` field is `input: text` with a `pattern` that asks for the zone until there is a zone of the tenant;
-   then `datetime-local` with a `zone` member.
-5. **Options by link.** `{ "href" }` returns what, in which shape?
-6. **The schema link.** `describedby` points to a JSON Schema per resource and per operation, which z0 does not serve yet.
-7. **Rights.** A control is absent for a caller without the right. A client cannot tell that from a state; is a reason
-   wanted for people (a `disabled` control with a `reason`)?
+## 6. Controls
+
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the media type of the body, absent when
+there is none), `headers` (§2.3), and `fields` for a control whose values go in a query string. The names:
+
+| Name | On | Does | Body | Answer |
+|---|---|---|---|---|
+| `create` | collection | makes a record | the fields; `required` ones needed | 201, the record, `Location` |
+| `update` | live record | replaces it: what is left out gets its `default` or is removed | the fields | 200, the record |
+| `patch` | live record | changes the fields named; `null` removes one (not a `required` one) | any of the fields | 200, the record |
+| `delete` | live record | hides it, so it can be restored | none | 200, the deleted record |
+| `restore` | deleted record | brings it back | none | 200, the record |
+| `search` | collection | lists records | none; the values are the query string | 200, a collection |
+
+`headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
+that changed is refused with 412 and the client reads again. `Idempotency-Key` is not in `headers`, being the client's
+to choose: a request sent again with the same key within a day gets the first answer and writes nothing twice.
+
+### 6.1 Search
+
+`search` has `fields`, one for each query parameter: a filter (`status`, `created_at_gte`…) with the type and `options`
+of its field, `sort` (its `options` are the sort keys and the same with `-` in front), `limit` (`minimum` 1, `maximum`
+200, `default` 50) and `include_deleted`. The client builds the query string from the values it holds, each as
+`name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
+twice. The `cursor` is not a field, and is only inside `next`.
+
+## 7. Errors
+
+A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detail` and, when it can, `errors`:
+
+```json
+{ "status": 400, "title": "Bad Request", "code": "invalid_record", "detail": "2 fields are invalid; see errors",
+  "errors": [ { "field": "/title", "code": "too_short", "detail": "field \"title\" must have at least 3 characters" },
+              { "field": "/priority", "code": "too_large", "detail": "field \"priority\" must be at most 5" } ] }
+```
+
+`code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
+RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
+field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small` and
+`too_large`; a taken Unique value is `unique_conflict`. The codes of a request are listed in the OpenAPI schema
+`problem`. A client branches on `code`.
+
+## 8. Security
+
+Only the headers a document gives are sent, and the document comes from the server the client asked. A client MUST NOT
+follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
+server checks every request. A record's `href` holds its id, which is not a secret.
+
+## 9. Versioning
+
+Members and control names MAY be added to this type. Nothing is removed and no meaning changes within
+`application/vnd.z0+json`; a breaking change is a new media type. A new member MUST NOT be needed to run a control
+correctly.
+
+## 10. Where the code is not yet
+
+This draft is ahead of the code in these places; each is a story.
+- Nothing answers `application/vnd.z0+json` yet, nor `GET /`.
+- `int` accepts the whole 64-bit range, not RFC 7493's.
+- `If-Match` reads `"3"` and not `"3.z0"`.
+- `Idempotency-Key` is read on every write, and the operations table marks only three as taking it.
+- `href`s need the mount path: it is read from the request, and an option `WithBasePath` covers a proxy that removes it.
+
+## 11. Taken from
+
+Fielding's rules for a hypermedia API (2008); `_links` and relations from HAL and RFC 8288; controls with a method,
+a target and fields from Siren and HAL-FORMS, here with `headers`, typed values and a state-driven set; problems from
+RFC 9457. It is none of them, and a client of those is not assumed to read this.
