@@ -1,13 +1,15 @@
-package z0
+package rest
 
 import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -28,7 +30,7 @@ var product = model.Resource{
 
 func productServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{product}, NewMemoryStore(product))
+	h, err := Handler([]model.Resource{product}, memstore.New(product))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,13 +323,13 @@ func TestUniqueRules(t *testing.T) {
 	if err := with(model.Field{Name: "a", Type: model.Email, Unique: true}).Validate(); err != nil {
 		t.Errorf("Unique on Email: %v", err)
 	}
-	ddl, err := SQL([]model.Resource{product})
-	if err != nil {
-		t.Fatal(err)
+	// the DDL of the index is checked where SQL is (sql_test.go); here, the index the DDL comes from
+	var names []string
+	for _, u := range product.UniqueIndexes() {
+		names = append(names, u.Name+":"+u.Field)
 	}
-	want := `CREATE UNIQUE INDEX "products_sku_key" ON "products" ("sku") WHERE "deleted_at" IS NULL;`
-	if !strings.Contains(ddl, want) {
-		t.Errorf("missing %s in:\n%s", want, ddl)
+	if want := []string{"products_sku_key:sku", "products_login_key:login"}; !slices.Equal(names, want) {
+		t.Errorf("unique indexes %v, want %v", names, want)
 	}
 }
 
@@ -524,7 +526,7 @@ func TestIndexNamesAndClashes(t *testing.T) {
 	// a table may not take the name of another resource's index
 	one := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "a", Type: model.String, Unique: true}}}
 	two := model.Resource{Name: "u", Plural: "ts_a_key"}
-	if _, err := SQL([]model.Resource{one, two}); err == nil {
+	if err := model.ValidateAll([]model.Resource{one, two}); err == nil {
 		t.Error("a plural equal to an index name should be refused")
 	}
 	// names ending like a filter operator we may add are kept free

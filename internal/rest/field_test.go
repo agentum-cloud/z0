@@ -1,4 +1,4 @@
-package z0
+package rest
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -25,7 +26,7 @@ var ticket = model.Resource{
 
 func ticketServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{ticket}, NewMemoryStore(ticket))
+	h, err := Handler([]model.Resource{ticket}, memstore.New(ticket))
 	if err != nil {
 		t.Fatal(err)
 	}

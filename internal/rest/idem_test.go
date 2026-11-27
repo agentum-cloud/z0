@@ -1,4 +1,4 @@
-package z0
+package rest
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -177,7 +178,7 @@ func TestIdempotencyKeyShape(t *testing.T) {
 }
 
 func TestKeysAreForgottenAfterAPurge(t *testing.T) {
-	store := NewMemoryStore(order)
+	store := memstore.New(order)
 	h, _ := Handler([]model.Resource{order}, store)
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
 	if n, err := PurgeKeys(context.Background(), store, time.Now().Add(-time.Hour)); err != nil || n != 0 {
@@ -247,16 +248,6 @@ func TestSpecDocumentsTheKey(t *testing.T) {
 	}
 }
 
-func TestZ0PrefixIsReservedAndTheKeyTableIsInTheDDL(t *testing.T) {
-	if _, err := SQL([]model.Resource{{Name: "x", Plural: "z0_things"}}); err == nil {
-		t.Error("a plural that starts with z0_ should be refused")
-	}
-	ddl, err := SQL([]model.Resource{order})
-	if err != nil || !strings.Contains(ddl, `CREATE TABLE "z0_idempotency"`) {
-		t.Errorf("the DDL has no table for the keys: %v", err)
-	}
-}
-
 // TestTheKeyIsForPostAndPatch: idemKey reads Idempotency-Key on a POST or a PATCH and ignores it
 // on a PUT or a DELETE, which are idempotent already; the table says the same, and the spec follows it.
 func TestTheKeyIsForPostAndPatch(t *testing.T) {
@@ -288,7 +279,7 @@ func TestTheKeyIsForPostAndPatch(t *testing.T) {
 // prefix away before the handler saw it, where WithBasePath says it.
 func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 	serve := func(opts ...Option) http.Handler {
-		h, err := Handler([]model.Resource{order}, NewMemoryStore(order), opts...)
+		h, err := Handler([]model.Resource{order}, memstore.New(order), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -317,7 +308,7 @@ func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 		t.Errorf("the two stack: %q", got)
 	}
 	for _, bad := range []string{"api", "http://x/api", "/a b", "/api?x=1", "//api", "/api#f"} {
-		if _, err := Handler([]model.Resource{order}, NewMemoryStore(order), WithBasePath(bad)); err == nil {
+		if _, err := Handler([]model.Resource{order}, memstore.New(order), WithBasePath(bad)); err == nil {
 			t.Errorf("%q should be refused", bad)
 		}
 	}

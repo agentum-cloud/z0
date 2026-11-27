@@ -2,6 +2,7 @@ package z0
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -36,5 +37,26 @@ func TestSQLRejects(t *testing.T) {
 		if _, err := SQL(rs); err == nil {
 			t.Errorf("%s: want error, got nil", name)
 		}
+	}
+}
+
+func TestZ0PrefixIsReservedAndTheKeyTableIsInTheDDL(t *testing.T) {
+	if _, err := SQL([]model.Resource{{Name: "x", Plural: "z0_things"}}); err == nil {
+		t.Error("a plural that starts with z0_ should be refused")
+	}
+	ddl, err := SQL([]model.Resource{order})
+	if err != nil || !strings.Contains(ddl, `CREATE TABLE "z0_idempotency"`) {
+		t.Errorf("the DDL has no table for the keys: %v", err)
+	}
+}
+
+func TestTheUniqueIndexIsInTheDDL(t *testing.T) {
+	ddl, err := SQL([]model.Resource{{Name: "product", Plural: "products", Fields: []model.Field{{Name: "sku", Type: model.String, Unique: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `CREATE UNIQUE INDEX "products_sku_key" ON "products" ("sku") WHERE "deleted_at" IS NULL;`
+	if !strings.Contains(ddl, want) {
+		t.Errorf("missing %s in:\n%s", want, ddl)
 	}
 }

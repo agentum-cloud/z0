@@ -2,17 +2,20 @@ package z0
 
 import (
 	"context"
+	"net/http"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/explorer"
 	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
 )
 
 // WithExplorer makes the handler serve a page at /_explorer that reads z0 Hypermedia: it
 // draws the links, fields and controls of what it opens and runs a control, so a person can
 // see the documents. No resource can have that path, since a plural starts with a letter.
 // The page is off unless asked for, since it is one more thing to serve.
-func WithExplorer() Option { return withPage("GET /_explorer", explorer.Page) }
+func WithExplorer() Option { return rest.WithPage("GET /_explorer", explorer.Page) }
 
 // What a user names and the model layer declares: the library's public names stay in this package until the public face is
 // closed. The declarations and their methods are in internal/model.
@@ -115,3 +118,115 @@ func WithActor(ctx context.Context, a model.Actor) context.Context { return mode
 // learns which fields are Unique from rs, and from the resources a Handler is
 // built with.
 func NewMemoryStore(rs ...model.Resource) model.Store { return memstore.New(rs...) }
+
+const Always = rest.Always
+
+// Body is what an operation reads from the request body.
+type Body = rest.Body
+
+// a list of operations
+const BodyBatch = rest.BodyBatch
+
+const BodyNone = rest.BodyNone
+
+// a JSON Merge Patch of them
+const BodyPatch = rest.BodyPatch
+
+// the fields of a record
+const BodyRecord = rest.BodyRecord
+
+// Cond says when an Outcome applies to a resource.
+type Cond = rest.Cond
+
+// Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
+//
+// Every record answer carries ETag, the record's version; PUT, PATCH, DELETE
+// and restore honour If-Match (RFC 9110) and answer 412 when the version is not current.
+// DELETE hides a record and POST .../restore brings it back. A list takes
+// filters, a sort and a cursor (see Query); include_deleted shows deleted
+// records too. Every error is an RFC 9457 problem, the router's own included.
+//
+// ponytail: include_deleted is open to every caller until there is
+// authorization; text fields cannot be sorted, and there is no in, contains or null filter; no auth, no
+// If-None-Match (304), no way to require If-Match (428), and no way to erase a
+// record for good (personal-data erasure needs one); each is added when a
+// module needs it.
+func Handler(rs []model.Resource, store model.Store, opts ...rest.Option) (http.Handler, error) {
+	return rest.Handler(rs, store, opts...)
+}
+
+// it has none
+const IfNotUnique = rest.IfNotUnique
+
+// the resource has a Unique field
+const IfUnique = rest.IfUnique
+
+// On says what an operation is done to.
+type On = rest.On
+
+// the collection of a resource: /orders
+const OnCollection = rest.OnCollection
+
+// one record of it: /orders/{id}
+const OnRecord = rest.OnRecord
+
+// OpenAPI returns the OpenAPI 3.1 document of rs as indented JSON. The output
+// is deterministic: encoding/json sorts map keys. Its operations are those of
+// the operations table.
+func OpenAPI(rs []model.Resource, opts ...rest.Option) ([]byte, error) {
+	return rest.OpenAPI(rs, opts...)
+}
+
+// Operation is one thing that can be done to a resource.
+type Operation = rest.Operation
+
+// Option changes what Handler and OpenAPI make.
+type Option = rest.Option
+
+// Outcome is a status an operation can answer with besides its success, and what
+// it means. A 415 (the body is not JSON), a 412 (the version is stale) and a 422
+// (the Idempotency-Key was used with another request) follow from the Body, the
+// Version and the Idempotent of the operation and are not listed.
+type Outcome = rest.Outcome
+
+// PurgeKeys forgets the Idempotency-Keys kept before the given time and says
+// how many it forgot. A key older than a day is never replayed whether or not it
+// is still there; this only frees the space. Call it from a schedule of your own,
+// for example PurgeKeys(ctx, store, time.Now().Add(-24*time.Hour)).
+func PurgeKeys(ctx context.Context, s model.Store, before time.Time) (int, error) {
+	return rest.PurgeKeys(ctx, s, before)
+}
+
+// Result is what an operation answers with.
+type Result = rest.Result
+
+// the results of a batch
+const ResultBatch = rest.ResultBatch
+
+// an answer with no body
+const ResultNone = rest.ResultNone
+
+// a page of a list
+const ResultPage = rest.ResultPage
+
+// one record
+const ResultRecord = rest.ResultRecord
+
+// State is the state of a record an operation needs.
+type State = rest.State
+
+// no record is needed, or any one will do
+const StateAny = rest.StateAny
+
+// a record that is deleted (a live one is answered as it is)
+const StateDeleted = rest.StateDeleted
+
+// a record that is not deleted
+const StateLive = rest.StateLive
+
+// WithBasePath says the service is reached under path, such as "/api", when
+// something in front of the handler removes it before the request arrives: a
+// reverse proxy that strips a prefix. Under http.StripPrefix nothing is needed,
+// since the handler reads the prefix from the request. A program that has the path
+// in its environment passes it here; the library reads no environment itself.
+func WithBasePath(path string) rest.Option { return rest.WithBasePath(path) }

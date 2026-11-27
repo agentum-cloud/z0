@@ -1,4 +1,4 @@
-package z0
+package rest
 
 import (
 	"fmt"
@@ -22,9 +22,9 @@ type options struct {
 // in its environment passes it here; the library reads no environment itself.
 func WithBasePath(path string) Option { return func(o *options) { o.basePath = path } }
 
-// withPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources.
+// WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources.
 // It is how what is not a resource, such as the explorer, is added without the handler knowing it.
-func withPage(pattern string, h http.HandlerFunc) Option {
+func WithPage(pattern string, h http.HandlerFunc) Option {
 	return func(o *options) {
 		if o.pages == nil {
 			o.pages = map[string]http.HandlerFunc{}

@@ -1,4 +1,4 @@
-package z0
+package rest
 
 import (
 	"encoding/json"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -94,7 +95,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 }
 
 func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
-	h, err := Handler([]model.Resource{order}, failing{NewMemoryStore(order)})
+	h, err := Handler([]model.Resource{order}, failing{memstore.New(order)})
 	if err != nil {
 		t.Fatal(err)
 	}

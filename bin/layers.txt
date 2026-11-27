@@ -4,15 +4,5 @@
 # (what a user names, which no layer below may know).
 # A file that is listed twice, or not at all, is an error.
 sql.go migrate
-handler.go rest
-handler_list.go rest
-batch.go rest
-idem.go rest
-negotiate.go rest
-hyper.go rest
-openapi.go rest
-operations.go rest
-problem.go rest
-options.go rest
 facade.go facade
 doc.go facade

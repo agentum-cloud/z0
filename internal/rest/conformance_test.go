@@ -1,4 +1,4 @@
-package z0
+package rest
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ import (
 
 func spec(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("docs/hypermedia.md")
+	b, err := os.ReadFile("../../docs/hypermedia.md")
 	if err != nil {
 		t.Fatal(err)
 	}

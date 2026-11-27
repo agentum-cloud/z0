@@ -1,4 +1,4 @@
-package z0
+package rest
 
 import (
 	"encoding/base64"

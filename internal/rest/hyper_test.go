@@ -1,4 +1,4 @@
-package z0
+package rest
 
 import (
 	"encoding/json"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -239,7 +240,7 @@ func mergeHdr(a, b map[string]string) map[string]string {
 
 func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 	mk := func(opts ...Option) http.Handler {
-		h, err := Handler([]model.Resource{ticket}, NewMemoryStore(ticket), opts...)
+		h, err := Handler([]model.Resource{ticket}, memstore.New(ticket), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -313,7 +314,7 @@ func TestABatchStaysPlain(t *testing.T) {
 
 func twoResources(t *testing.T, opts ...Option) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{ticket, order}, NewMemoryStore(ticket, order), opts...)
+	h, err := Handler([]model.Resource{ticket, order}, memstore.New(ticket, order), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
