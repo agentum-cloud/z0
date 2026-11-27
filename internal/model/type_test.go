@@ -67,3 +67,21 @@ func TestTheLimitsOfTheTextTypes(t *testing.T) {
 		}
 	}
 }
+
+// TestAnIdIsTheCanonicalForm: the path /orders/{id} takes 8-4-4-4-12 hex digits and nothing the uuid package also reads.
+func TestAnIdIsTheCanonicalForm(t *testing.T) {
+	const id = "0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b"
+	for _, s := range []string{id, strings.ToUpper(id)} {
+		if CanonicalID(s) != id {
+			t.Errorf("CanonicalID(%q) = %q", s, CanonicalID(s))
+		}
+	}
+	for _, s := range []string{"{" + id + "}", "urn:uuid:" + id, strings.ReplaceAll(id, "-", ""), id + " ", ""} {
+		if CanonicalID(s) != "" {
+			t.Errorf("CanonicalID(%q) accepted it", s)
+		}
+	}
+	if got := newID(); CanonicalID(got) != got || got[14] != '4' {
+		t.Errorf("newID() = %q, want a canonical version 4 id", got)
+	}
+}
