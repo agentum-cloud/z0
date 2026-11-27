@@ -26,7 +26,7 @@ var layer = map[string]int{"model": 0, "engine": 1, "memstore": 2, "migrate": 2,
 // pkgLayer is the table of the Epic: the layer of each package of the module, by its directory ("." is the root package z0). A
 // package that is not here is not checked yet; one that is here may import only a package of a lower layer.
 var pkgLayer = map[string]int{
-	"internal/model": 0, "internal/engine": 1,
+	"internal/generate": 0, "internal/model": 0, "internal/engine": 1,
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
 	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 3,
 	"internal/storetest": 4, ".": 5,

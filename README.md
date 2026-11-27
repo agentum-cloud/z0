@@ -6,20 +6,22 @@ Phase 1 is under way: declare resources and fields as plain Go structs and get a
 description and the PostgreSQL DDL.
 
 ```go
-orders := []z0.Resource{{
-	Name: "order", Plural: "orders",
-	Fields: []z0.Field{
-		{Name: "number", Type: z0.String, Unique: true, Filter: true},
-		{Name: "total", Type: z0.Int, Optional: true, Filter: true},
-		{Name: "contact", Type: z0.Email, Optional: true},
-	},
-}}
-api, _ := z0.Handler(orders, z0.NewMemoryStore(orders...)) // or postgres.New(pool, orders)
-spec, _ := z0.OpenAPI(orders)
-ddl, _ := z0.SQL(orders)
+// schema/order.go
+type Order struct{ z0.Schema }
+
+func (Order) Fields() []z0.Field {
+	return []z0.Field{z0.String("number").Unique().Filter(), z0.Int("total").Min(0).Optional()}
+}
+
+// main.go: schema.All is z0_gen.go, written by go generate
+func main() { z0.Run(schema.All) }
 ```
 
-`go run ./examples/orders [-db postgres://user:pass@host:port/dbname]` runs a full example. `go test ./...` needs a
+A new resource is a new file in the schema package, then `go generate ./...` (the directive is
+`//go:generate go run github.com/agentum-cloud/z0/cmd/z0 generate .`). In CI, `go generate ./... && git diff --exit-code`
+fails when the list is out of date.
+
+`Z0_STORE=memory go run ./examples/orders` runs a full example. `go test ./...` needs a
 PostgreSQL 18 for the `postgres` tests (they are skipped without one; `Z0_TEST_PG` names it).
 
 The package documentation (`go doc github.com/agentum-cloud/z0`) lists what a resource can declare. The specification is

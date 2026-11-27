@@ -12,9 +12,16 @@
 //		}
 //	}
 //
-// The program lists its schema types and runs them:
+// A new resource is a new file in the schema package, then go generate ./...: the tool of this module writes z0_gen.go, the
+// explicit list of every type that embeds [Schema], from the directive
 //
-//	func main() { z0.Run([]any{Order{}}) }
+//	//go:generate go run github.com/agentum-cloud/z0/cmd/z0 generate .
+//
+// and the program runs the list (there is no registry):
+//
+//	func main() { z0.Run(schema.All) }
+//
+// CI keeps the list current with go generate ./... && git diff --exit-code.
 //
 // The resource is named after the type (Order is order, its plural is orders); a schema that has a Plural() string method names
 // its own plural. Z0_STORE=memory keeps the records in memory.

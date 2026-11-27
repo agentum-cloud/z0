@@ -1,4 +1,4 @@
-// Command orders serves one resource, order, with its OpenAPI spec at /openapi.json.
+// Command orders serves two resources, order and product, with its OpenAPI spec at /openapi.json.
 //
 // On a memory store (data lost at exit): Z0_STORE=memory go run ./examples/orders
 //
