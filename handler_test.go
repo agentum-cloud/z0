@@ -1,8 +1,12 @@
 package z0
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -24,7 +28,11 @@ func newServer(t *testing.T) http.Handler {
 
 func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	h.ServeHTTP(w, req)
 	return w
 }
 
@@ -211,6 +219,9 @@ func TestMoney(t *testing.T) {
 func send(h http.Handler, method, path, body, key, value string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if key != "" {
 		req.Header.Set(key, value)
 	}
@@ -582,5 +593,98 @@ func TestSystemFields(t *testing.T) {
 	rec = get(create(t, h, `{"number":"C"}`))
 	if _, ok := rec["created_by"]; ok || rec["created_at"] == nil {
 		t.Fatalf("without an actor: %v", rec)
+	}
+}
+
+// withType sends a body with the given Content-Type, or none when it is empty.
+func withType(h http.Handler, method, path, body, contentType string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestContentTypeAndBodyShape(t *testing.T) {
+	h := newServer(t)
+	const body = `{"number":"A"}`
+	for ct, want := range map[string]int{
+		"application/json":                  201,
+		"application/json; charset=utf-8":   201,
+		"APPLICATION/JSON":                  201,
+		"":                                  415,
+		"text/plain":                        415,
+		"application/x-www-form-urlencoded": 415, // what curl -d sends by default
+		"application/merge-patch+json":      415, // only PATCH takes it
+		"not a media type":                  415,
+	} {
+		if w := withType(h, "POST", "/orders", body, ct); w.Code != want {
+			t.Errorf("POST with Content-Type %q: want %d, got %d %s", ct, want, w.Code, w.Body)
+		}
+	}
+	id := create(t, h, body)
+	for ct, want := range map[string]int{"application/merge-patch+json": 200, "application/json": 200, "text/plain": 415, "": 415} {
+		if w := withType(h, "PATCH", "/orders/"+id, `{"total":1}`, ct); w.Code != want {
+			t.Errorf("PATCH with Content-Type %q: want %d, got %d", ct, want, w.Code)
+		}
+	}
+	if w := withType(h, "PUT", "/orders/"+id, body, "application/merge-patch+json"); w.Code != 415 {
+		t.Errorf("PUT with a merge patch type: %d", w.Code)
+	}
+	// requests without a body need no Content-Type
+	if w := withType(h, "DELETE", "/orders/"+id, "", ""); w.Code != 204 {
+		t.Errorf("DELETE: %d", w.Code)
+	}
+	if w := withType(h, "POST", "/orders/"+id+"/restore", "", ""); w.Code != 200 {
+		t.Errorf("restore: %d", w.Code)
+	}
+
+	for name, b := range map[string]string{
+		"two objects": `{"number":"A"}{"number":"B"}`,
+		"text after":  `{"number":"A"} xyz`,
+		"array after": `{"number":"A"} []`,
+		"null":        `null`,
+		"empty body":  ``,
+		"a string":    `"x"`,
+	} {
+		if w := withType(h, "POST", "/orders", b, "application/json"); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := withType(h, "POST", "/orders", "{\"number\":\"A\"}\n  \n", "application/json"); w.Code != 201 {
+		t.Errorf("trailing whitespace: %d %s", w.Code, w.Body)
+	}
+}
+
+// failing is a Store whose reads fail.
+type failing struct{ Store }
+
+func (failing) Get(context.Context, string, string) (Record, bool, error) {
+	return nil, false, errors.New("disk on fire")
+}
+
+func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+
+	h, err := Handler([]Resource{order}, failing{NewMemoryStore([]Resource{order})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, "GET", "/orders/00000000-0000-4000-8000-000000000000?contact=secret%40example.com", "")
+	if w.Code != 500 || strings.Contains(w.Body.String(), "disk on fire") {
+		t.Fatalf("the client sees: %d %s", w.Code, w.Body)
+	}
+	for _, want := range []string{"disk on fire", "resource=order", "method=GET", "path=/orders/00000000-0000-4000-8000-000000000000"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the log lacks %q: %s", want, logs.String())
+		}
+	}
+	if strings.Contains(logs.String(), "secret") {
+		t.Errorf("the query string reached the log: %s", logs.String())
 	}
 }

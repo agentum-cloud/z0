@@ -519,6 +519,16 @@
               }
             },
             "description": "invalid"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
           }
         }
       }
@@ -620,6 +630,11 @@
         ],
         "requestBody": {
           "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/order_patch"
+              }
+            },
             "application/merge-patch+json": {
               "schema": {
                 "$ref": "#/components/schemas/order_patch"
@@ -676,6 +691,16 @@
               }
             },
             "description": "the record changed since the If-Match version"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
           }
         },
         "summary": "JSON Merge Patch: a field is set, null removes it, absent is kept"
@@ -750,6 +775,16 @@
               }
             },
             "description": "the record changed since the If-Match version"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
           }
         }
       }

@@ -84,6 +84,14 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			},
 		}
 	}
+	for _, r := range rs { // the bodies are JSON, and a merge patch may be sent as plain JSON too
+		item := paths["/"+r.Plural+"/{id}"].(obj)
+		content := item["patch"].(obj)["requestBody"].(obj)["content"].(obj)
+		content["application/json"] = content["application/merge-patch+json"]
+		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["put"].(obj), item["patch"].(obj)} {
+			op["responses"].(obj)["415"] = problemResp("the Content-Type is not JSON")
+		}
+	}
 	for _, r := range rs {
 		if len(r.UniqueIndexes()) == 0 {
 			continue

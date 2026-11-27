@@ -1,9 +1,13 @@
 package z0
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -71,7 +75,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	q.Limit = limit + 1 // one extra says whether a next page exists
 	recs, err := h.store.List(req.Context(), h.r.Name, q)
 	if err != nil {
-		fail(w, err)
+		h.fail(w, req, err)
 		return
 	}
 	if recs == nil {
@@ -90,7 +94,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	rec, ok, err := h.store.Get(req.Context(), h.r.Name, req.PathValue("id"))
 	switch {
 	case err != nil:
-		fail(w, err)
+		h.fail(w, req, err)
 	case !ok:
 		problem(w, http.StatusNotFound, "not found")
 	default:
@@ -108,7 +112,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, err)
+		h.fail(w, req, err)
 		return
 	}
 	replyRecord(w, http.StatusCreated, rec)
@@ -129,7 +133,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 		changed(w)
 	case conflict(w, err):
 	case err != nil:
-		fail(w, err)
+		h.fail(w, req, err)
 	case !found:
 		problem(w, http.StatusNotFound, "not found")
 	default:
@@ -159,7 +163,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 		cur, found, err := h.store.Get(req.Context(), h.r.Name, id)
 		switch {
 		case err != nil:
-			fail(w, err)
+			h.fail(w, req, err)
 			return
 		case !found:
 			problem(w, http.StatusNotFound, "not found")
@@ -196,7 +200,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 			continue // someone else wrote first: read again and redo the merge
 		case conflict(w, err):
 		case err != nil:
-			fail(w, err)
+			h.fail(w, req, err)
 		case !found:
 			problem(w, http.StatusNotFound, "not found")
 		default:
@@ -212,7 +216,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case conflict(w, err):
 	case err != nil:
-		fail(w, err)
+		h.fail(w, req, err)
 	case !found:
 		problem(w, http.StatusNotFound, "not found")
 	default:
@@ -230,7 +234,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, ErrPreconditionFailed):
 		changed(w)
 	case err != nil:
-		fail(w, err)
+		h.fail(w, req, err)
 	case !found:
 		problem(w, http.StatusNotFound, "not found")
 	default:
@@ -238,15 +242,30 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
+// jsonBody says whether the request says its body is JSON. PATCH may also say
+// it is a merge patch, which is what the spec documents for it.
+func jsonBody(req *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
+	return err == nil && (mt == "application/json" || req.Method == http.MethodPatch && mt == "application/merge-patch+json")
+}
+
 // decode reads the request body as a JSON object; it answers 400 itself on failure.
 func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Record, bool) {
 	// ponytail: a body over maxBody answers 400, not 413, and only the first
 	// problem is reported; add 413 and an errors array when a client needs them.
+	if !jsonBody(req) {
+		problem(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
+		return nil, false
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
 	dec.UseNumber()
 	var rec Record
-	if err := dec.Decode(&rec); err != nil {
+	if err := dec.Decode(&rec); err != nil || rec == nil { // null decodes to a nil map
 		problem(w, http.StatusBadRequest, "body must be a JSON object")
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		problem(w, http.StatusBadRequest, "body must be one JSON object and nothing after it")
 		return nil, false
 	}
 	stripSystem(rec) // read-only, set by the store
@@ -364,7 +383,14 @@ func problem(w http.ResponseWriter, code int, detail string) {
 	})
 }
 
-// fail hides store errors from the client; ponytail: log them when z0 has a logger.
-func fail(w http.ResponseWriter, err error) {
+// fail answers 500 and logs the error; the client learns nothing of it. The log
+// line has the resource, method and path, never the body or the query string,
+// which may hold personal data.
+// ponytail: the logger is slog.Default; add a Handler option when a caller needs another.
+func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err error) {
+	if !errors.Is(err, context.Canceled) { // the client went away, nothing to look into
+		slog.ErrorContext(req.Context(), "z0: store error",
+			"resource", h.r.Name, "method", req.Method, "path", req.URL.Path, "error", err)
+	}
 	problem(w, http.StatusInternalServerError, "internal error")
 }
