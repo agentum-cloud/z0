@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // TestTheExplorerCannotBeMadeToRunWhatTheServerSends: the page puts every value on the
@@ -58,6 +60,20 @@ func TestTheExplorerCannotBeMadeToRunWhatTheServerSends(t *testing.T) {
 	for _, bad := range []string{"<link", "<img", "<iframe", "<script src", "src=", "http://", "https://", "@import", "url("} {
 		if strings.Contains(page, bad) {
 			t.Errorf("the page loads or names %q", bad)
+		}
+	}
+}
+
+// TestEveryTypeHasAnInputKind: the page draws a field by the name of its type, so a type
+// added to model.Types without a row in the page's KINDS would be drawn by a guess.
+func TestEveryTypeHasAnInputKind(t *testing.T) {
+	m := regexp.MustCompile(`(?s)const KINDS = \{(.*?)\}`).FindSubmatch(pageHTML)
+	if m == nil {
+		t.Fatal("the page has no KINDS table")
+	}
+	for _, info := range model.Types {
+		if !regexp.MustCompile(`\b` + info.Name + `:`).Match(m[1]) {
+			t.Errorf("the type %q has no input kind in the page", info.Name)
 		}
 	}
 }

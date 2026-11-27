@@ -171,6 +171,9 @@ function documentView(doc, parentFields) {
   return box;
 }
 
+// The input kind of each type of z0 (a test holds the table to model.Types); a bool is drawn as a select.
+const KINDS = { string: "text", int: "number", bool: "select", time: "text", email: "email", phone: "tel", url: "url", domain: "text" };
+
 function inputFor(f, initial) {
   const value = initial !== undefined ? initial : f.default;
   let input;
@@ -181,7 +184,7 @@ function inputFor(f, initial) {
     input = el("select", {}, ["", "true", "false"].map((o) => el("option", { value: o }, o)));
     if (value !== undefined) input.value = String(value);
   } else {
-    const kind = { int: "number", email: "email", phone: "tel", url: "url" }[f.type] || "text";
+    const kind = KINDS[f.type] || "text";
     input = el("input", { type: kind });
     if (kind === "number") input.step = "1";
     if (f.minLength) input.minLength = f.minLength;
