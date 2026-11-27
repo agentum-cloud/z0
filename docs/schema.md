@@ -82,7 +82,7 @@ A field is required unless `Optional()` is called, as in ent.
 | `Filter()` | a list can be filtered by `?name=value` (an Int or Time also by `_gt`, `_gte`, `_lt`, `_lte`); adds an index |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int or Time |
 | `Default(v)` | the value a create or a replace gives the field when the body has none |
-| `MinLen(n)`, `MaxLen(n)` | bound a text field, in characters |
+| `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points |
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
@@ -94,6 +94,22 @@ from ent's English rules (`orders`, `people`). A schema that needs another plura
 `func (Order) Plural() string { return "orders_list" }`. Resource, plural and field names match `^[a-z][a-z0-9_]{0,39}$`. The
 query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a filtered field cannot end in `_in`, `_ne`,
 `_null`, `_prefix` or `_contains`.
+
+### Text
+
+Every text field (String, Email, Phone, URL, Domain, Enum) follows these rules.
+
+- Length: `MinLen` and `MaxLen` count code points, not bytes: `例子` is 2.
+- Normalization: a value is converted to Unicode NFC before it is checked and stored, so `café` typed with one code point or
+  with `e` and an accent is one value (a `Unique` field answers 409 for the second). Filter values, `Default` and `Values` too.
+- Forbidden characters: control characters (U+0000-U+001F and U+007F-U+009F; a String may hold tab, line feed and carriage
+  return) and bidirectional overrides and isolates (U+202A-U+202E, U+2066-U+2069) answer 400 `forbidden_character`, and the
+  `detail` names the code point. Joiners, variation selectors and U+200E, U+200F are allowed.
+- Domain names: a Domain may be typed in Unicode (IDNA lookup profile). It is stored and shown as lower case A-labels:
+  `例子.广告` and `XN--FSQU00A.xn--4rr70v` are the same value, `xn--fsqu00a.xn--4rr70v`. An Email is checked the same way but
+  stored as typed.
+- Database: it must be UTF8; `serve` refuses another encoding at start, like a missing column.
+- Order: text has equality filters only, so no collation is involved.
 
 ## 3. Run
 
