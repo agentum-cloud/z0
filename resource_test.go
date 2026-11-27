@@ -1,0 +1,42 @@
+package z0
+
+import "testing"
+
+func TestResourceValidate(t *testing.T) {
+	ok := Resource{
+		Name:   "order",
+		Plural: "orders",
+		Fields: []Field{{Name: "number", Type: String, Required: true}},
+	}
+
+	cases := []struct {
+		name    string
+		mutate  func(*Resource)
+		wantErr bool
+	}{
+		{"valid", func(r *Resource) {}, false},
+		{"empty name", func(r *Resource) { r.Name = "" }, true},
+		{"empty plural", func(r *Resource) { r.Plural = "" }, true},
+		{"empty field name", func(r *Resource) { r.Fields[0].Name = "" }, true},
+		{"duplicate field", func(r *Resource) {
+			r.Fields = append(r.Fields, Field{Name: "number", Type: Int})
+		}, true},
+		{"reserved id", func(r *Resource) { r.Fields[0].Name = "id" }, true},
+		{"bad name chars", func(r *Resource) { r.Name = "my order" }, true},
+		{"trailing junk", func(r *Resource) { r.Name = "order!" }, true},
+		{"bad plural chars", func(r *Resource) { r.Plural = "orders/../x" }, true},
+		{"bad field name chars", func(r *Resource) { r.Fields[0].Name = "Total!" }, true},
+		{"unknown type", func(r *Resource) { r.Fields[0].Type = Type(99) }, true},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := ok
+			r.Fields = append([]Field(nil), ok.Fields...) // copy so mutate does not dirty ok
+			c.mutate(&r)
+			if err := r.Validate(); (err != nil) != c.wantErr {
+				t.Fatalf("Validate() = %v, wantErr %v", err, c.wantErr)
+			}
+		})
+	}
+}
