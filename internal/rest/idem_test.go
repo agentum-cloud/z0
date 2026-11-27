@@ -318,3 +318,23 @@ func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 		t.Errorf("the spec says where the service is: %v %.200s", err, raw)
 	}
 }
+
+// TestAReplayAtAStaleVersionAnswersTheFirstTime: the same keyed write sent again after it changed the record carries an
+// If-Match that is stale now, and still gets the first answer, not 412.
+func TestAReplayAtAStaleVersionAnswersTheFirstTime(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"A"}`)
+	patch := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("PATCH", "/orders/"+id, strings.NewReader(`{"total":7}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", `"1.z0"`)
+		req.Header.Set("Idempotency-Key", "p1")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	first, again := patch(), patch()
+	if first.Code != 200 || again.Code != 200 || again.Body.String() != first.Body.String() || again.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("first %d, replay %d %q\n%s\n%s", first.Code, again.Code, again.Header().Get("Idempotent-Replayed"), first.Body, again.Body)
+	}
+}
