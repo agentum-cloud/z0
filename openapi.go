@@ -38,13 +38,14 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		"properties": obj{
 			"status": obj{"type": "integer"},
 			"title":  obj{"type": "string"},
+			"code":   obj{"type": "string", "enum": problemCodes, "description": "which failure; stable, for a client to branch on"},
 			"detail": obj{"type": "string"},
 			"errors": obj{"type": "array", "description": "the operations of a batch at fault", "items": obj{
 				"type": "object", "required": []string{"index", "status", "detail"},
-				"properties": obj{"index": obj{"type": "integer"}, "status": obj{"type": "integer"}, "detail": obj{"type": "string"}},
+				"properties": obj{"index": obj{"type": "integer"}, "status": obj{"type": "integer"}, "code": obj{"type": "string"}, "detail": obj{"type": "string"}},
 			}},
 		},
-		"required": []string{"status", "title"},
+		"required": []string{"status", "title", "code"},
 	}
 	doc := obj{
 		"openapi":    "3.1.0",

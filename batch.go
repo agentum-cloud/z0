@@ -54,11 +54,11 @@ func (h resourceHandler) batch(w http.ResponseWriter, req *http.Request) {
 	}
 	ops, bad, err := h.parseBatch(raw)
 	if err != nil {
-		problem(w, http.StatusBadRequest, err.Error())
+		problem(w, http.StatusBadRequest, codeInvalidBatch, err.Error())
 		return
 	}
 	if len(bad) > 0 {
-		problemWith(w, http.StatusBadRequest, fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(bad), len(ops)),
+		problemWith(w, http.StatusBadRequest, codeInvalidBatch, fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(bad), len(ops)),
 			map[string]any{"errors": bad})
 		return
 	}
@@ -80,7 +80,7 @@ func (h resourceHandler) parseBatch(raw Record) (ops []batchOp, bad []map[string
 		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", maxBatch)
 	}
 	fault := func(i int, format string, args ...any) {
-		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "detail": fmt.Sprintf(format, args...)})
+		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": codeInvalidOperation, "detail": fmt.Sprintf(format, args...)})
 	}
 	for i, item := range list {
 		m, ok := item.(map[string]any)

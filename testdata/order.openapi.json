@@ -857,6 +857,27 @@
       },
       "problem": {
         "properties": {
+          "code": {
+            "description": "which failure; stable, for a client to branch on",
+            "enum": [
+              "no_such_path",
+              "method_not_allowed",
+              "invalid_query",
+              "invalid_header",
+              "unsupported_media",
+              "invalid_body",
+              "invalid_record",
+              "invalid_batch",
+              "invalid_operation",
+              "not_found",
+              "precondition_failed",
+              "unique_conflict",
+              "contention",
+              "key_reused",
+              "internal_error"
+            ],
+            "type": "string"
+          },
           "detail": {
             "type": "string"
           },
@@ -864,6 +885,9 @@
             "description": "the operations of a batch at fault",
             "items": {
               "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -892,7 +916,8 @@
         },
         "required": [
           "status",
-          "title"
+          "title",
+          "code"
         ],
         "type": "object"
       }

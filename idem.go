@@ -57,7 +57,7 @@ func idemKey(w http.ResponseWriter, req *http.Request) (string, bool) {
 		k = k[1 : len(k)-1]
 	}
 	if !validKey.MatchString(k) {
-		problem(w, http.StatusBadRequest, "Idempotency-Key must be 1 to 255 printable ASCII characters without spaces")
+		problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key must be 1 to 255 printable ASCII characters without spaces")
 		return "", false
 	}
 	return k, true
