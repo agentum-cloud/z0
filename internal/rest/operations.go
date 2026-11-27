@@ -17,84 +17,84 @@ import (
 // on which operations there are, which method and path each has, what state of a
 // record it needs, which headers it takes and what it can answer.
 
-// On says what an operation is done to.
-type On int
+// target says what an operation is done to.
+type target int
 
 const (
-	OnCollection On = iota // the collection of a resource: /orders
-	OnRecord               // one record of it: /orders/{id}
+	onCollection target = iota // the collection of a resource: /orders
+	onRecord                   // one record of it: /orders/{id}
 )
 
-// State is the state of a record an operation needs.
-type State int
+// recState is the state of a record an operation needs.
+type recState int
 
 const (
-	StateAny     State = iota // no record is needed, or any one will do
-	StateLive                 // a record that is not deleted
-	StateDeleted              // a record that is deleted (a live one is answered as it is)
+	stateAny     recState = iota // no record is needed, or any one will do
+	stateLive                    // a record that is not deleted
+	stateDeleted                 // a record that is deleted (a live one is answered as it is)
 )
 
-// Body is what an operation reads from the request body.
-type Body int
+// bodyKind is what an operation reads from the request body.
+type bodyKind int
 
 const (
-	BodyNone   Body = iota
-	BodyRecord      // the fields of a record
-	BodyPatch       // a JSON Merge Patch of them
-	BodyBatch       // a list of operations
+	bodyNone   bodyKind = iota
+	bodyRecord          // the fields of a record
+	bodyPatch           // a JSON Merge Patch of them
+	bodyBatch           // a list of operations
 )
 
-// Result is what an operation answers with.
-type Result int
+// resultKind is what an operation answers with.
+type resultKind int
 
 const (
-	ResultNone   Result = iota // an answer with no body
-	ResultRecord               // one record
-	ResultPage                 // a page of a list
-	ResultBatch                // the results of a batch
+	resultNone   resultKind = iota // an answer with no body
+	resultRecord                   // one record
+	resultPage                     // a page of a list
+	resultBatch                    // the results of a batch
 )
 
-// Cond says when an Outcome applies to a resource.
-type Cond int
+// cond says when an Outcome applies to a resource.
+type cond int
 
 const (
-	Always      Cond = iota
-	IfUnique         // the resource has a Unique field
-	IfNotUnique      // it has none
+	always      cond = iota
+	ifUnique         // the resource has a Unique field
+	ifNotUnique      // it has none
 )
 
-// Outcome is a status an operation can answer with besides its success, and what
+// outcome is a status an operation can answer with besides its success, and what
 // it means. A 415 (the body is not JSON), a 412 (the version is stale) and a 422
 // (the Idempotency-Key was used with another request) follow from the Body, the
 // Version and the Idempotent of the operation and are not listed.
-type Outcome struct {
+type outcome struct {
 	Status int
 	Text   string
-	When   Cond
+	When   cond
 }
 
-// Operation is one thing that can be done to a resource.
-type Operation struct {
+// operation is one thing that can be done to a resource.
+type operation struct {
 	Name       string // "update"; with the resource, the key "order.update"
 	ID         string // the operationId of OpenAPI
 	Method     string
 	Path       string // after "/{plural}": "", "/{id}", "/{id}/restore", "/batch"
 	Summary    string
-	On         On
-	Needs      State
+	On         target
+	Needs      recState
 	Writes     bool
-	Body       Body
-	Result     Result
+	Body       bodyKind
+	Result     resultKind
 	Success    int
 	SuccessMsg string
 	Version    bool // takes If-Match
 	Idempotent bool // takes Idempotency-Key
 	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
-	Outcomes   []Outcome
+	Outcomes   []outcome
 }
 
 // Key is the name of the operation among all resources: "order.update".
-func (op Operation) Key(r model.Resource) string { return r.Name + "." + op.Name }
+func (op operation) Key(r model.Resource) string { return r.Name + "." + op.Name }
 
 const (
 	textNotFound  = "not found"
@@ -105,64 +105,64 @@ const (
 )
 
 // operations lists the operations of r, in a fixed order.
-func operations(r model.Resource) []Operation {
+func operations(r model.Resource) []operation {
 	words := func(id string) string { // "list_orders" reads "List orders"
 		w := strings.ReplaceAll(id, "_", " ")
 		return strings.ToUpper(w[:1]) + w[1:]
 	}
-	op := func(name, id, method, path string, o Operation) Operation {
+	op := func(name, id, method, path string, o operation) operation {
 		o.Name, o.ID, o.Method, o.Path = name, id, method, path
 		if o.Summary == "" {
 			o.Summary = words(id)
 		}
 		if o.Path == "" || o.Path == "/batch" {
-			o.On = OnCollection
+			o.On = onCollection
 		} else {
-			o.On = OnRecord
+			o.On = onRecord
 		}
 		return o
 	}
-	notFound := Outcome{404, textNotFound, Always}
-	return []Operation{
-		op("list", "list_"+r.Plural, http.MethodGet, "", Operation{
-			Result: ResultPage, Success: 200, SuccessMsg: "a page of " + r.Plural,
-			Outcomes: []Outcome{{400, "invalid parameter", Always}},
+	notFound := outcome{404, textNotFound, always}
+	return []operation{
+		op("list", "list_"+r.Plural, http.MethodGet, "", operation{
+			Result: resultPage, Success: 200, SuccessMsg: "a page of " + r.Plural,
+			Outcomes: []outcome{{400, "invalid parameter", always}},
 		}),
-		op("create", "create_"+r.Name, http.MethodPost, "", Operation{
-			Writes: true, Body: BodyRecord, Result: ResultRecord, Success: 201, SuccessMsg: "created", Idempotent: true,
-			Outcomes: []Outcome{{400, textInvalid, Always}, {409, textClash, IfUnique}},
+		op("create", "create_"+r.Name, http.MethodPost, "", operation{
+			Writes: true, Body: bodyRecord, Result: resultRecord, Success: 201, SuccessMsg: "created", Idempotent: true,
+			Outcomes: []outcome{{400, textInvalid, always}, {409, textClash, ifUnique}},
 		}),
-		op("get", "get_"+r.Name, http.MethodGet, "/{id}", Operation{
-			Needs: StateLive, Result: ResultRecord, Success: 200, SuccessMsg: r.Name,
-			Outcomes: []Outcome{notFound},
+		op("get", "get_"+r.Name, http.MethodGet, "/{id}", operation{
+			Needs: stateLive, Result: resultRecord, Success: 200, SuccessMsg: r.Name,
+			Outcomes: []outcome{notFound},
 		}),
-		op("update", "update_"+r.Name, http.MethodPut, "/{id}", Operation{
-			Needs: StateLive, Writes: true, Body: BodyRecord, Result: ResultRecord, Success: 200, SuccessMsg: "updated", Version: true,
-			Outcomes: []Outcome{{400, textInvalid, Always}, notFound, {409, textClash, IfUnique}},
+		op("update", "update_"+r.Name, http.MethodPut, "/{id}", operation{
+			Needs: stateLive, Writes: true, Body: bodyRecord, Result: resultRecord, Success: 200, SuccessMsg: "updated", Version: true,
+			Outcomes: []outcome{{400, textInvalid, always}, notFound, {409, textClash, ifUnique}},
 		}),
-		op("patch", "patch_"+r.Name, http.MethodPatch, "/{id}", Operation{
+		op("patch", "patch_"+r.Name, http.MethodPatch, "/{id}", operation{
 			Summary: "JSON Merge Patch: a field is set, null removes it, absent is kept",
-			Needs:   StateLive, Writes: true, Body: BodyPatch, Result: ResultRecord, Success: 200, SuccessMsg: "patched", Version: true, Idempotent: true,
-			Outcomes: []Outcome{{400, textInvalid, Always}, notFound, {409, textClash, IfUnique}, {409, textBusy, IfNotUnique}},
+			Needs:   stateLive, Writes: true, Body: bodyPatch, Result: resultRecord, Success: 200, SuccessMsg: "patched", Version: true, Idempotent: true,
+			Outcomes: []outcome{{400, textInvalid, always}, notFound, {409, textClash, ifUnique}, {409, textBusy, ifNotUnique}},
 		}),
-		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", Operation{
+		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", operation{
 			Summary: "hide the record; restore brings it back",
-			Needs:   StateLive, Writes: true, Result: ResultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
-			Outcomes: []Outcome{{400, textBadHeader, Always}, notFound},
+			Needs:   stateLive, Writes: true, Result: resultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
+			Outcomes: []outcome{{400, textBadHeader, always}, notFound},
 		}),
-		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", Operation{
+		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", operation{
 			Summary: "bring a deleted record back",
-			Needs:   StateDeleted, Writes: true, Result: ResultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
-			Outcomes: []Outcome{notFound, {409, textClash, IfUnique}},
+			Needs:   stateDeleted, Writes: true, Result: resultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
+			Outcomes: []outcome{notFound, {409, textClash, ifUnique}},
 		}),
-		op("batch", "batch_"+r.Plural, http.MethodPost, "/batch", Operation{
+		op("batch", "batch_"+r.Plural, http.MethodPost, "/batch", operation{
 			Summary: fmt.Sprintf("Make up to %d changes to %s, all or none", maxBatch, strings.ReplaceAll(r.Plural, "_", " ")),
-			Writes:  true, Body: BodyBatch, Result: ResultBatch, Success: 200, SuccessMsg: "every operation was done", Idempotent: true,
-			Outcomes: []Outcome{
-				{400, "the request or an operation is not valid; errors lists the operations at fault, and nothing was done", Always},
-				{404, "an operation names a record that is not there; nothing was done", Always},
-				{409, "an operation clashes with a Unique field, or the records kept changing; nothing was done", Always},
-				{412, "an operation's if_match is not the version of its record; nothing was done", Always},
+			Writes:  true, Body: bodyBatch, Result: resultBatch, Success: 200, SuccessMsg: "every operation was done", Idempotent: true,
+			Outcomes: []outcome{
+				{400, "the request or an operation is not valid; errors lists the operations at fault, and nothing was done", always},
+				{404, "an operation names a record that is not there; nothing was done", always},
+				{409, "an operation clashes with a Unique field, or the records kept changing; nothing was done", always},
+				{412, "an operation's if_match is not the version of its record; nothing was done", always},
 			},
 		}),
 	}

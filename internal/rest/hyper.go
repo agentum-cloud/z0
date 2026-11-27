@@ -36,11 +36,11 @@ func rootOf(base string, req *http.Request) string {
 func link(href string) map[string]any { return map[string]any{"href": href} }
 
 // bodyType is the media type of the body an operation takes, "" for none.
-func bodyType(b Body) string {
+func bodyType(b bodyKind) string {
 	switch b {
-	case BodyRecord:
+	case bodyRecord:
 		return "application/json"
-	case BodyPatch:
+	case bodyPatch:
 		return "application/merge-patch+json"
 	}
 	return ""
@@ -78,7 +78,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	links := map[string]any{"self": link(collection + "/" + id), "collection": link(collection)}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
-		if op.On != OnRecord || !op.Writes || op.Needs == StateLive && !live || op.Needs == StateDeleted && live {
+		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
@@ -98,7 +98,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 }
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.
-func controlName(op Operation) string {
+func controlName(op operation) string {
 	if op.Name == "list" {
 		return "search"
 	}
@@ -178,7 +178,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, s
 	}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
-		if op.On != OnCollection || op.Body == BodyBatch { // the batch is plain JSON only
+		if op.On != onCollection || op.Body == bodyBatch { // the batch is plain JSON only
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}

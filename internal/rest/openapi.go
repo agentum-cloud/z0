@@ -38,7 +38,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			if !ok {
 				item = obj{}
 				paths[path] = item
-				if op.On == OnRecord { // every operation on a record names it in the path
+				if op.On == onRecord { // every operation on a record names it in the path
 					item["parameters"] = []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 				}
 			}
@@ -87,11 +87,11 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 
 // specOperation is the OpenAPI operation of op, made from the table row alone
 // and the Unique fields of r.
-func specOperation(r model.Resource, op Operation) obj {
+func specOperation(r model.Resource, op operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
 
 	var params []obj
-	if op.Result == ResultPage {
+	if op.Result == resultPage {
 		params = listParams(r)
 	}
 	if op.Version {
@@ -108,19 +108,19 @@ func specOperation(r model.Resource, op Operation) obj {
 
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
-	case BodyRecord:
+	case bodyRecord:
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
-	case BodyPatch: // a merge patch may be sent as plain JSON too
+	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
-	case BodyBatch:
+	case bodyBatch:
 		o["requestBody"] = batchRequestBody(r)
 	}
 
 	responses := obj{op.itoa(op.Success): specSuccess(r, op, ref)}
 	unique := len(r.UniqueIndexes()) > 0
 	for _, oc := range op.Outcomes {
-		if oc.When == Always || oc.When == IfUnique && unique || oc.When == IfNotUnique && !unique {
+		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifNotUnique && !unique {
 			responses[op.itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
@@ -128,7 +128,7 @@ func specOperation(r model.Resource, op Operation) obj {
 		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",
 			"content": obj{mediaHyper: hyperContent}}
 	}
-	if op.Body != BodyNone {
+	if op.Body != bodyNone {
 		responses["413"] = problemResp("the body is larger than 1 MiB")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
@@ -144,28 +144,28 @@ func specOperation(r model.Resource, op Operation) obj {
 	return o
 }
 
-func (Operation) itoa(code int) string { return strconv.Itoa(code) }
+func (operation) itoa(code int) string { return strconv.Itoa(code) }
 
 // hyperContent is a z0 Hypermedia answer: one generic schema, since the document says
 // itself what a record has (docs/hypermedia.md).
 var hyperContent = obj{"schema": obj{"$ref": "#/components/schemas/z0_document"}}
 
 // specSuccess is the answer of an operation that worked.
-func specSuccess(r model.Resource, op Operation, ref obj) obj {
+func specSuccess(r model.Resource, op operation, ref obj) obj {
 	resp := obj{"description": op.SuccessMsg}
 	headers := obj{}
-	if op.Idempotent && op.Result != ResultNone {
+	if op.Idempotent && op.Result != resultNone {
 		headers["Idempotent-Replayed"] = obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
 	}
 	switch op.Result {
-	case ResultRecord:
+	case resultRecord:
 		headers["ETag"] = obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}
 		if op.Success == http.StatusCreated {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
 		}
 		resp["headers"] = headers
 		resp["content"] = obj{"application/json": obj{"schema": ref}, mediaHyper: hyperContent}
-	case ResultPage:
+	case resultPage:
 		resp["headers"] = obj{"Link": obj{"description": `the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next"`, "schema": obj{"type": "string"}}}
 		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
 			"type": "object",
@@ -175,7 +175,7 @@ func specSuccess(r model.Resource, op Operation, ref obj) obj {
 			},
 			"required": []string{"items"},
 		}}}
-	case ResultBatch:
+	case resultBatch:
 		resp["headers"] = headers
 		resp["content"] = obj{"application/json": obj{"schema": batchResult(r, ref)}}
 	}

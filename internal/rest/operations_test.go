@@ -33,16 +33,16 @@ func TestOperationsTableIsConsistent(t *testing.T) {
 			if op.Writes == (op.Method == http.MethodGet) {
 				t.Errorf("%s: writes is %v for %s", op.Key(r), op.Writes, op.Method)
 			}
-			if op.Version && (op.On != OnRecord || !op.Writes) {
+			if op.Version && (op.On != onRecord || !op.Writes) {
 				t.Errorf("%s takes If-Match but is not a write on a record", op.Key(r))
 			}
-			if (op.On == OnRecord) != strings.Contains(op.Path, "{id}") {
+			if (op.On == onRecord) != strings.Contains(op.Path, "{id}") {
 				t.Errorf("%s: On is %v for the path %q", op.Key(r), op.On, op.Path)
 			}
-			if (op.Needs != StateAny) && op.On != OnRecord {
+			if (op.Needs != stateAny) && op.On != onRecord {
 				t.Errorf("%s needs a state of a record but is on the collection", op.Key(r))
 			}
-			if (op.Result == ResultNone) != (op.Success == http.StatusNoContent) {
+			if (op.Result == resultNone) != (op.Success == http.StatusNoContent) {
 				t.Errorf("%s: result %v and success %d disagree", op.Key(r), op.Result, op.Success)
 			}
 		}
@@ -53,13 +53,13 @@ func TestOperationsTableIsConsistent(t *testing.T) {
 // controls of a hypermedia answer will be made from.
 func TestTheTableSaysWhatEachOperationNeeds(t *testing.T) {
 	want := map[string]struct {
-		needs      State
+		needs      recState
 		version    bool
 		idempotent bool
 	}{
-		"list": {StateAny, false, false}, "create": {StateAny, false, true}, "get": {StateLive, false, false},
-		"update": {StateLive, true, false}, "patch": {StateLive, true, true}, "delete": {StateLive, true, false},
-		"restore": {StateDeleted, true, true}, "batch": {StateAny, false, true},
+		"list": {stateAny, false, false}, "create": {stateAny, false, true}, "get": {stateLive, false, false},
+		"update": {stateLive, true, false}, "patch": {stateLive, true, true}, "delete": {stateLive, true, false},
+		"restore": {stateDeleted, true, true}, "batch": {stateAny, false, true},
 	}
 	for _, op := range operations(order) {
 		w, ok := want[op.Name]
@@ -160,12 +160,12 @@ func TestTheSpecIsTheTable(t *testing.T) {
 			if o.Responses[itoa(op.Success)] == nil || o.Responses["default"] == nil {
 				t.Errorf("%s has no answer for its success %d", op.Key(r), op.Success)
 			}
-			if (o.Responses["415"] != nil) != (op.Body != BodyNone) || (o.Responses["413"] != nil) != (op.Body != BodyNone) || (o.Responses["412"] != nil && !op.Version && op.Name != "batch") ||
+			if (o.Responses["415"] != nil) != (op.Body != bodyNone) || (o.Responses["413"] != nil) != (op.Body != bodyNone) || (o.Responses["412"] != nil && !op.Version && op.Name != "batch") ||
 				(o.Responses["422"] != nil) != op.Idempotent {
 				t.Errorf("%s: 415, 412 or 422 do not follow from its row", op.Key(r))
 			}
 			for _, oc := range op.Outcomes {
-				applies := oc.When == Always || oc.When == IfUnique && len(r.UniqueIndexes()) > 0 || oc.When == IfNotUnique && len(r.UniqueIndexes()) == 0
+				applies := oc.When == always || oc.When == ifUnique && len(r.UniqueIndexes()) > 0 || oc.When == ifNotUnique && len(r.UniqueIndexes()) == 0
 				if applies && o.Responses[itoa(oc.Status)] == nil {
 					t.Errorf("%s: the outcome %d is not in the spec", op.Key(r), oc.Status)
 				}
@@ -174,4 +174,4 @@ func TestTheSpecIsTheTable(t *testing.T) {
 	}
 }
 
-func itoa(n int) string { return Operation{}.itoa(n) }
+func itoa(n int) string { return operation{}.itoa(n) }

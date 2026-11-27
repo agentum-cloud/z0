@@ -62,16 +62,16 @@ func (e *itemError) Unwrap() error { return e.err }
 // batchRows are the operations a batch may hold: every write of the table but the batch itself. What a
 // batch operation needs (id, if_match, body) and answers with is read from its row; only what it does
 // is written in runBatch, and TestBatchCoversWrites fails for a row it has no case for.
-func batchRows(r model.Resource) []Operation {
-	return slices.DeleteFunc(operations(r), func(op Operation) bool { return !op.Writes || op.Body == BodyBatch })
+func batchRows(r model.Resource) []operation {
+	return slices.DeleteFunc(operations(r), func(op operation) bool { return !op.Writes || op.Body == bodyBatch })
 }
 
 // batchRow is the row of the operation called name.
-func batchRow(r model.Resource, name string) (Operation, bool) {
+func batchRow(r model.Resource, name string) (operation, bool) {
 	rows := batchRows(r)
-	i := slices.IndexFunc(rows, func(op Operation) bool { return op.Name == name })
+	i := slices.IndexFunc(rows, func(op operation) bool { return op.Name == name })
 	if i < 0 {
-		return Operation{}, false
+		return operation{}, false
 	}
 	return rows[i], true
 }
@@ -167,7 +167,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []engine.Fi
 		return batchOp{}, "op must be " + strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1], nil
 	}
 	op := batchOp{op: name, versioned: row.Version, status: row.Success}
-	onRecord := row.On == OnRecord
+	onRecord := row.On == onRecord
 	if _, has := m["id"]; has != onRecord {
 		if !onRecord {
 			return op, "a " + name + " has no id; the record gets one", nil
@@ -189,7 +189,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []engine.Fi
 		op.ifMatch = version
 	}
 	body, hasBody := m["body"]
-	if needsBody := row.Body != BodyNone; hasBody != needsBody {
+	if needsBody := row.Body != bodyNone; hasBody != needsBody {
 		if needsBody {
 			return op, name + " needs a body", nil
 		}
@@ -202,7 +202,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []engine.Fi
 		}
 		op.body = model.Record(rec)
 		// a patch is checked after it is merged
-		if inv, ok := errors.AsType[*engine.Invalid](engine.Prepare(h.r, op.body, row.Body == BodyPatch)); ok {
+		if inv, ok := errors.AsType[*engine.Invalid](engine.Prepare(h.r, op.body, row.Body == bodyPatch)); ok {
 			return op, "", inv.Errs
 		}
 	}
@@ -261,7 +261,7 @@ func batchRequestBody(r model.Resource) obj {
 	var ops []obj
 	for _, row := range batchRows(r) {
 		props, required := obj{}, []string{}
-		if row.On == OnRecord {
+		if row.On == onRecord {
 			props["id"] = id
 			required = append(required, "id")
 		}
@@ -270,12 +270,12 @@ func batchRequestBody(r model.Resource) obj {
 			required = append(required, "if_match")
 		}
 		switch row.Body {
-		case BodyRecord:
+		case bodyRecord:
 			props["body"] = ref
-		case BodyPatch:
+		case bodyPatch:
 			props["body"] = patchRef
 		}
-		if row.Body != BodyNone {
+		if row.Body != bodyNone {
 			required = append(required, "body")
 		}
 		ops = append(ops, variant(row.Name, props, required...))
