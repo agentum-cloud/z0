@@ -4,8 +4,11 @@
 package engine
 
 import (
+	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // TestMergePatchMergesObjects is the example of RFC 7396 §3: an object member is
@@ -20,5 +23,21 @@ func TestMergePatchMergesObjects(t *testing.T) {
 	}
 	if target["c"].(map[string]any)["f"] != "g" {
 		t.Error("the target was changed")
+	}
+}
+
+// goneTx reads a live record and then loses it on update.
+type goneTx struct{ model.Tx }
+
+func (goneTx) Get(string, string) (model.Record, bool, error) {
+	return model.Record{"id": "x", "version": int64(1)}, true, nil
+}
+func (goneTx) Update(string, model.Record) error { return model.ErrNotFound }
+
+// A record that was read in the transaction and is gone on update is a broken invariant, not a 404.
+func TestUpdateOfAReadRecordThatIsGoneIsNotNotFound(t *testing.T) {
+	_, _, err := OpDelete(goneTx{}, model.Resource{Name: "order", Plural: "orders"}, "x", model.Stamp{}, 0)
+	if err == nil || errors.Is(err, model.ErrNotFound) {
+		t.Errorf("OpDelete: %v, want an error that is not ErrNotFound", err)
 	}
 }

@@ -6,7 +6,11 @@
 // Store runs them unchanged, inside its own transaction.
 package engine
 
-import "maps"
+import (
+	"errors"
+	"fmt"
+	"maps"
+)
 
 import "github.com/agentum-cloud/z0/internal/model"
 
@@ -25,6 +29,17 @@ func checkVersion(old model.Record, ifMatch int64) error {
 		return model.ErrPreconditionFailed
 	}
 	return nil
+}
+
+// update is tx.Update after a read of the same record in the same transaction. Under SERIALIZABLE the record cannot have gone
+// between the two, so an ErrNotFound is a broken invariant: it is returned as a plain error (the cause is kept as text, not
+// wrapped), which the API answers with a logged 500, not a 404.
+func update(tx model.Tx, resource string, rec model.Record) error {
+	err := tx.Update(resource, rec)
+	if errors.Is(err, model.ErrNotFound) {
+		return fmt.Errorf("engine: the %s record read in this transaction is gone on update: %v", resource, err)
+	}
+	return err
 }
 
 // OpCreate stamps rec as new, checks the records it names, and inserts it.
@@ -53,7 +68,7 @@ func OpReplace(tx model.Tx, r model.Resource, id string, rec model.Record, by mo
 	if err := checkTargets(tx, r, rec); err != nil {
 		return nil, false, err
 	}
-	if err := tx.Update(r.Name, rec); err != nil {
+	if err := update(tx, r.Name, rec); err != nil {
 		return nil, false, err
 	}
 	return rec, true, nil
@@ -83,7 +98,7 @@ func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by mo
 	if err := checkTargets(tx, r, rec); err != nil {
 		return nil, false, err
 	}
-	if err := tx.Update(r.Name, rec); err != nil {
+	if err := update(tx, r.Name, rec); err != nil {
 		return nil, false, err
 	}
 	return rec, true, nil
@@ -102,7 +117,7 @@ func OpDelete(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch 
 		return nil, false, err
 	}
 	rec := model.StampDelete(old, by)
-	return rec, true, tx.Update(r.Name, rec)
+	return rec, true, update(tx, r.Name, rec)
 }
 
 // OpRestore brings a deleted record back. A record that is not deleted is
@@ -122,7 +137,7 @@ func OpRestore(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch
 	if err := checkTargets(tx, r, rec); err != nil {
 		return nil, false, err
 	}
-	if err := tx.Update(r.Name, rec); err != nil {
+	if err := update(tx, r.Name, rec); err != nil {
 		return nil, false, err
 	}
 	return rec, true, nil
