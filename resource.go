@@ -11,8 +11,8 @@ type Resource struct {
 	Fields []Field
 }
 
-// ident is the one rule for every name that reaches a URL or a spec.
-var ident = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+// ident is the one rule for every name that reaches a URL, a spec or a SQL\n// identifier; 40 bytes leave room under PostgreSQL's 63 for the suffixes z0 adds.
+var ident = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
 // Validate returns the first problem found in r, or nil.
 func (r Resource) Validate() error {

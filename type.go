@@ -27,22 +27,28 @@ const (
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
 type typeInfo struct {
-	schema map[string]any
-	check  func(v any) bool // v is a decoded JSON value; numbers are json.Number
+	schema  map[string]any
+	check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
+	columns []column         // the PostgreSQL columns that hold a value of this type
 }
 
-// types is the one list of valid types. Validate, the handler and OpenAPI all
-// read it, so a new Type is added here and in the const block above.
+// column is one PostgreSQL column of a field; the name is the field name plus suffix.
+type column struct{ suffix, sqlType string }
+
+func col(sqlType string) []column { return []column{{"", sqlType}} }
+
+// types is the one list of valid types. Validate, the handler, OpenAPI and SQL
+// all read it, so a new Type is added here and in the const block above.
 var types = map[Type]typeInfo{
-	String: {map[string]any{"type": "string"}, str(func(string) bool { return true })},
-	Int:    {map[string]any{"type": "integer", "format": "int64"}, validInt},
-	Bool:   {map[string]any{"type": "boolean"}, func(v any) bool { _, ok := v.(bool); return ok }},
+	String: {map[string]any{"type": "string"}, str(func(string) bool { return true }), col("text")},
+	Int:    {map[string]any{"type": "integer", "format": "int64"}, validInt, col("bigint")},
+	Bool:   {map[string]any{"type": "boolean"}, func(v any) bool { _, ok := v.(bool); return ok }, col("boolean")},
 	Time: {map[string]any{"type": "string", "format": "date-time"},
-		str(func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil })},
-	Email:  {map[string]any{"type": "string", "format": "email"}, str(validEmail)},
-	Phone:  {map[string]any{"type": "string", "pattern": e164.String()}, str(e164.MatchString)}, // no standard format name for phone
-	URL:    {map[string]any{"type": "string", "format": "uri"}, str(validURL)},
-	Domain: {map[string]any{"type": "string", "format": "hostname"}, str(validDomain)},
+		str(func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil }), col("timestamptz")},
+	Email:  {map[string]any{"type": "string", "format": "email"}, str(validEmail), col("text")},
+	Phone:  {map[string]any{"type": "string", "pattern": e164.String()}, str(e164.MatchString), col("text")}, // no standard format name for phone
+	URL:    {map[string]any{"type": "string", "format": "uri"}, str(validURL), col("text")},
+	Domain: {map[string]any{"type": "string", "format": "hostname"}, str(validDomain), col("text")},
 	Money: {map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -51,7 +57,7 @@ var types = map[Type]typeInfo{
 		},
 		"required":             []string{"amount", "currency"},
 		"additionalProperties": false,
-	}, validMoney},
+	}, validMoney, []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}},
 }
 
 // str makes the check of a type whose value is a JSON string.

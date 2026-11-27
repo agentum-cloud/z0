@@ -11,14 +11,15 @@ import (
 var systemFields = []struct {
 	name   string
 	schema map[string]any
+	sql    string // the column definition after the name
 }{
-	{"id", map[string]any{"type": "string", "format": "uuid"}},
-	{"created_at", map[string]any{"type": "string", "format": "date-time"}},
-	{"updated_at", map[string]any{"type": "string", "format": "date-time"}},
-	{"created_by", map[string]any{"type": "string"}},
-	{"updated_by", map[string]any{"type": "string"}},
-	{"deleted_at", map[string]any{"type": "string", "format": "date-time"}},
-	{"deleted_by", map[string]any{"type": "string"}},
+	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid PRIMARY KEY"},
+	{"created_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL"},
+	{"updated_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL"},
+	{"created_by", map[string]any{"type": "string"}, "text"},
+	{"updated_by", map[string]any{"type": "string"}, "text"},
+	{"deleted_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz"},
+	{"deleted_by", map[string]any{"type": "string"}, "text"},
 }
 
 func isSystem(name string) bool {

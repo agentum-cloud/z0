@@ -1,6 +1,9 @@
 package z0
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestResourceValidate(t *testing.T) {
 	ok := Resource{
@@ -21,6 +24,8 @@ func TestResourceValidate(t *testing.T) {
 		{"duplicate field", func(r *Resource) {
 			r.Fields = append(r.Fields, Field{Name: "number", Type: Int})
 		}, true},
+		{"name too long", func(r *Resource) { r.Name = strings.Repeat("a", 41) }, true},
+		{"name at the limit", func(r *Resource) { r.Name = strings.Repeat("a", 40) }, false},
 		{"reserved id", func(r *Resource) { r.Fields[0].Name = "id" }, true},
 		{"reserved created_at", func(r *Resource) { r.Fields[0].Name = "created_at" }, true},
 		{"reserved deleted_by", func(r *Resource) { r.Fields[0].Name = "deleted_by" }, true},
