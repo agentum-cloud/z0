@@ -228,3 +228,55 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 		})
 	}
 }
+
+// TestAKilledBackendAtCommitIsOutcomeUnknown: the backend dies after the transaction's last statement and before COMMIT (a restart, a
+// fail-over); the client hears a FATAL from the server or from the pooler, not silence, and the write is still not run again.
+func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
+	rs := storetest.Resources()
+	direct := newDB(t, rs)
+	pooler := os.Getenv("Z0_TEST_PGBOUNCER")
+	if pooler == "" {
+		pooler = defaultPooler
+	}
+	for name, addr := range map[string]string{"direct": "", "pooler": pooler} {
+		t.Run(name, func(t *testing.T) {
+			pool := poolOf(t, direct, addr, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := pool.Ping(ctx); err != nil {
+				if addr != "" {
+					storetest.NoPooler(t, addr, err)
+				}
+				t.Fatal(err)
+			}
+			s, err := postgres.New(ctx, pool, rs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var runs int
+			err = s.RunForTest(ctx, func(tx pgx.Tx) error {
+				runs++
+				var pid int
+				if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+					return err
+				}
+				if _, err := direct.Exec(ctx, "SELECT pg_terminate_backend($1)", pid); err != nil {
+					return err
+				}
+				for { // the signal is asynchronous: wait until the backend is gone
+					var n int
+					if err := direct.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n); err != nil {
+						return err
+					}
+					if n == 0 {
+						return nil
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			})
+			if !errors.Is(err, model.ErrOutcomeUnknown) || runs != 1 {
+				t.Fatalf("a backend killed before COMMIT is ErrOutcomeUnknown and the transaction is not run again: %v after %d runs", err, runs)
+			}
+		})
+	}
+}

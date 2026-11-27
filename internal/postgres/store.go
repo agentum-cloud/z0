@@ -190,12 +190,14 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 			return nil
 		})
 		var pe *pgconn.PgError
-		if !errors.As(err, &pe) {
-			if err != nil && committing && !errors.Is(err, pgx.ErrTxCommitRollback) {
-				// No answer from the server to COMMIT (the connection dropped, or the request ended): the transaction may be written.
-				// An answer (a PgError, or a COMMIT the server turned into a rollback) is final. Never run again: that could write twice.
-				return fmt.Errorf("%w: %v", model.ErrOutcomeUnknown, err)
-			}
+		isPg := errors.As(err, &pe)
+		if err != nil && committing && !errors.Is(err, pgx.ErrTxCommitRollback) && (!isPg || lostConn(pe)) {
+			// No answer to COMMIT (the connection dropped, or the request ended), or the server or the pooler said the
+			// connection is gone (a FATAL, or class 08): the transaction may be written. Any other answer (a PgError,
+			// or a COMMIT the server turned into a rollback) is final. Never run again: that could write twice.
+			return fmt.Errorf("%w: %v", model.ErrOutcomeUnknown, err)
+		}
+		if !isPg {
 			return err
 		}
 		switch pe.Code {
@@ -218,6 +220,12 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		}
 		return err
 	}
+}
+
+// lostConn is an error that says the connection died, not that the statement failed:
+// a backend that was killed (57P01), a pooler's "server conn crashed?" (08P01).
+func lostConn(pe *pgconn.PgError) bool {
+	return pe.Severity == "FATAL" || strings.HasPrefix(pe.Code, "08")
 }
 
 // uuid parses an id; ok is false for text that is no UUID, which no record has.
