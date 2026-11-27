@@ -144,6 +144,36 @@ func TestPhoneAndURL(t *testing.T) {
 	}
 }
 
+func TestDomain(t *testing.T) {
+	h := newServer(t)
+	long := strings.Repeat("a", 63)
+	for domain, want := range map[string]int{
+		"example.com":                       201,
+		"mail.example.co.uk":                201,
+		"xn--bcher-kva.de":                  201, // punycode of bücher.de
+		"a-b.example.com":                   201,
+		long + ".com":                       201,
+		"localhost":                         400, // one label
+		"Example.com":                       400, // uppercase
+		"bücher.de":                         400, // not punycode
+		"example.com.":                      400, // trailing dot
+		".example.com":                      400,
+		"a..com":                            400,
+		"-a.com":                            400,
+		"a-.com":                            400,
+		"1.2.3.4":                           400, // an IP, not a name
+		"exa mple.com":                      400,
+		long + "a.com":                      400, // label of 64
+		strings.Repeat(long+".", 4) + "com": 400, // over 253 bytes
+		"":                                  400,
+	} {
+		body, _ := json.Marshal(map[string]string{"number": "A", "domain": domain})
+		if w := do(h, "POST", "/orders", string(body)); w.Code != want {
+			t.Errorf("%q: want %d, got %d", domain, want, w.Code)
+		}
+	}
+}
+
 func TestHandlerRejectsBadResources(t *testing.T) {
 	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
 		t.Fatal("want error for duplicate resources")

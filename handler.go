@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -169,6 +170,9 @@ func typeOK(t Type, v any) bool {
 	case URL:
 		s, ok := v.(string)
 		return ok && validURL(s)
+	case Domain:
+		s, ok := v.(string)
+		return ok && validDomain(s)
 	}
 	return false
 }
@@ -186,6 +190,26 @@ var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 func validURL(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= 2048
+}
+
+var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// validDomain accepts a lowercase ASCII (punycode for IDN) domain name of at
+// least two labels, 253 bytes at most, whose last label is not all digits.
+func validDomain(s string) bool {
+	if len(s) > 253 {
+		return false
+	}
+	labels := strings.Split(s, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if !domainLabel.MatchString(l) {
+			return false
+		}
+	}
+	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

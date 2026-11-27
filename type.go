@@ -10,6 +10,7 @@ const (
 	Email
 	Phone
 	URL
+	Domain
 )
 
 // typeSchemas is the one list of valid types and their JSON schema; Validate
@@ -22,4 +23,5 @@ var typeSchemas = map[Type]map[string]any{
 	Email:  {"type": "string", "format": "email"},
 	Phone:  {"type": "string", "pattern": e164.String()}, // no standard format name for phone
 	URL:    {"type": "string", "format": "uri"},
+	Domain: {"type": "string", "format": "hostname"},
 }

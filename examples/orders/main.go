@@ -25,6 +25,7 @@ func main() {
 			{Name: "contact", Type: z0.Email},
 			{Name: "phone", Type: z0.Phone},
 			{Name: "website", Type: z0.URL},
+			{Name: "domain", Type: z0.Domain},
 		},
 	}}
 
