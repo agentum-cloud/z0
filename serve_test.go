@@ -17,15 +17,15 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// listening starts listen with h and returns the address and what listen returns.
-func listening(t *testing.T, ctx context.Context, h http.Handler) (string, <-chan int) {
+// listening starts listen with h and returns the address and what listen returns; a request has read to arrive.
+func listening(t *testing.T, ctx context.Context, h http.Handler, read time.Duration) (string, <-chan int) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	code := make(chan int, 1)
-	go func() { code <- listen(ctx, h, ln, io.Discard, io.Discard) }()
+	go func() { code <- listen(ctx, h, ln, read, io.Discard, io.Discard) }()
 	return ln.Addr().String(), code
 }
 
@@ -39,7 +39,7 @@ func TestShutdownWithStream(t *testing.T) {
 		_ = http.NewResponseController(w).Flush()
 		close(open)
 		<-r.Context().Done() // a stream, until the client or the server ends it
-	}))
+	}), readTimeout)
 	resp, err := http.Get("http://" + addr + "/mcp")
 	if err != nil {
 		t.Fatal(err)
@@ -58,17 +58,14 @@ func TestShutdownWithStream(t *testing.T) {
 	}
 }
 
-// A body that drips a byte every 4 s is cut by 31 s, and the request context of any other path ends the request's work at once.
+// A body that drips a byte every 0.3 s is cut by a read timeout of 2 s.
 func TestASlowBodyIsCut(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes 31 s")
-	}
 	t.Parallel()
 	read := make(chan error, 1)
 	addr, _ := listening(t, t.Context(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, err := io.ReadAll(r.Body)
 		read <- err
-	}))
+	}), 2*time.Second)
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -81,16 +78,23 @@ func TestASlowBodyIsCut(t *testing.T) {
 			if _, err := conn.Write([]byte("x")); err != nil {
 				return
 			}
-			time.Sleep(4 * time.Second)
+			time.Sleep(300 * time.Millisecond)
 		}
 	}()
 	select {
 	case err := <-read:
-		if err == nil || time.Since(start) > 31*time.Second {
-			t.Errorf("the body ended with %v after %v, want an error by 31 s", err, time.Since(start))
+		if err == nil || time.Since(start) > 3*time.Second {
+			t.Errorf("the body ended with %v after %v, want an error by 3 s", err, time.Since(start))
 		}
-	case <-time.After(40 * time.Second):
-		t.Fatal("a body dripped a byte per 4 s was not cut")
+	case <-time.After(10 * time.Second):
+		t.Fatal("a body dripped a byte per 0.3 s was not cut")
+	}
+}
+
+// The grace of a shutdown outlasts a request at its limit, or the exit is 1 for a request that was about to end.
+func TestShutdownGraceOutlastsARequest(t *testing.T) {
+	if shutdownGrace <= requestTimeout {
+		t.Errorf("shutdownGrace %v must be longer than requestTimeout %v", shutdownGrace, requestTimeout)
 	}
 }
 

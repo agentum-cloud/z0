@@ -76,6 +76,20 @@ func main() { z0.Run(schema.All) }
 Run it with `Z0_STORE=memory go run .` (records in memory), or on a PostgreSQL whose tables you made from
 `go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`).
 
+### Behind a pooler
+
+z0 keeps no session state (no setting, no advisory lock, no `LISTEN`, no `PREPARE` of its own), so a pooler in transaction mode
+is fine. Check five things:
+
+- PgBouncer 1.21 or later, with `max_prepared_statements` above 0: pgx names its prepared statements. For an older PgBouncer
+  put `default_query_exec_mode=cache_describe` in `DATABASE_URL`.
+- `max_client_conn` at least the pool size (`pool_max_conns` in the URL, by default the number of CPUs, at least 4) plus 8, for each
+  process that connects.
+- `Z0_DEV_DATABASE_URL`, the scratch database of `migrate`, connects to PostgreSQL directly, never through the pooler.
+- A request that ends cancels its statement and keeps the connection.
+- When the connection is lost while a write is being committed, the write may or may not have happened: z0 does not run it again
+  and answers 503 `outcome_unknown`. Read the record, or send the request again with the same `Idempotency-Key`.
+
 Two things to know. A resource added without running `go generate` is not served, and nothing says so at start: only
 `go tool z0 generate -check ./z0/schema` notices, so run it in CI (it writes nothing and exits 1 when `z0_gen.go` is stale).
 Renaming a type or a field is, to the migration, a drop and an add, which loses the data: add the new field as `Optional()`

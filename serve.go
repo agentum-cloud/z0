@@ -50,7 +50,7 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	pctx, stopPurge := context.WithCancel(ctx)
 	purged := make(chan struct{})
 	go func() { defer close(purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
-	code := listen(ctx, h, ln, stdout, stderr)
+	code := listen(ctx, h, ln, readTimeout, stdout, stderr)
 	stopPurge()
 	<-purged
 	return code
@@ -64,7 +64,7 @@ const (
 	requestTimeout = 30 * time.Second
 	writeTimeout   = 60 * time.Second
 	idleTimeout    = 120 * time.Second
-	shutdownGrace  = 25 * time.Second
+	shutdownGrace  = requestTimeout + 5*time.Second // longer than a request can last, so the exit is 0
 )
 
 // Idempotency-Keys older than keyAge are forgotten every purgeEvery.
@@ -74,12 +74,12 @@ const (
 )
 
 // listen serves h on ln until ctx ends, then stops taking requests, answers the ones in flight and returns 0, or 1 when it cannot.
-func listen(ctx context.Context, h http.Handler, ln net.Listener, stdout, stderr io.Writer) int {
+func listen(ctx context.Context, h http.Handler, ln net.Listener, readTimeout time.Duration, stdout, stderr io.Writer) int {
 	fail := func(a ...any) int {
 		_, _ = fmt.Fprintln(stderr, append([]any{"z0:"}, a...)...)
 		return 1
 	}
-	// A /mcp request can last as long as its client wants. When the server stops, the ones open are cancelled: Shutdown would wait for them.
+	// A /mcp request is a stream that may be open until its 30 s end. When the server stops, the ones open are cancelled at once: Shutdown would wait for them.
 	streams, endStreams := context.WithCancel(context.WithoutCancel(ctx))
 	defer endStreams()
 	srv := &http.Server{Handler: limits(h, streams), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout, IdleTimeout: idleTimeout}

@@ -138,7 +138,7 @@ The environment says where the records are kept:
 | `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on |
 
-Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set. The development database is never `DATABASE_URL`: `migrate`
+Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out

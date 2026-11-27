@@ -41,11 +41,9 @@ type Store struct {
 	tables map[string]*table // by resource name
 }
 
-// Config parses a connection URL for a pool that works behind a pooler in transaction mode: the session carries no state (no setting, no
-// advisory lock, no LISTEN, no PREPARE of SQL), and a request whose context ends cancels its statement and keeps the connection, where pgx
-// by default closes it. A time limit is the deadline of the request's context, never a setting of the session: a setting sent at startup is
-// dropped by a pooler without a word. pgx's statement cache is kept, which PgBouncer 1.21 and later serve with max_prepared_statements above
-// 0; behind an older one the URL says default_query_exec_mode=cache_describe.
+// Config parses a connection URL for a pool that works behind a pooler in transaction mode: the session carries no state, and a request
+// whose context ends cancels its statement and keeps the connection, where pgx by default closes it. The deploy rules are in the README,
+// "Behind a pooler".
 func Config(url string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
