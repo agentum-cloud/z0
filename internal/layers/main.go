@@ -39,10 +39,12 @@ var pkgLayer = map[string]int{
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
 // stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
-// with the DDL of internal/migrate, a package of the same layer.
+// with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails. The tests of
+// the engine run its rules on the memory store, which no layer below the engine could give them.
 var testMay = map[string][]string{
 	"":                  {"internal/storetest"},
-	"internal/postgres": {"internal/migrate"},
+	"internal/postgres": {"internal/migrate", "internal/rest"},
+	"internal/engine":   {"internal/memstore"},
 }
 
 func testMayImport(from, to string) bool {
