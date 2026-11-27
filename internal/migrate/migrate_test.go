@@ -130,7 +130,7 @@ func TestTheDDLMakesTheRealm(t *testing.T) {
 	if err != nil {
 		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
 	}
-	defer admin.Close()
+	defer func() { _ = admin.Close() }()
 	var b [6]byte
 	rand.Read(b[:])
 	name := fmt.Sprintf("z0_test_%x", b)
@@ -142,7 +142,7 @@ func TestTheDDLMakesTheRealm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	ddl, err := migrate.DDL(fixture)
 	if err != nil {
