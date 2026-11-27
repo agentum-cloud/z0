@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package engine_test
+package memstore_test
 
 import (
 	"context"
@@ -13,9 +13,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// TestGetAndList reads through a Store with no HTTP: a deleted record is found
+// TestEngineGetAndList reads through engine.Get and engine.List over a Store with no HTTP: a deleted record is found
 // only when asked for, and a list holds the live records in order.
-func TestGetAndList(t *testing.T) {
+func TestEngineGetAndList(t *testing.T) {
 	ctx := context.Background()
 	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	s := memstore.New(r)
