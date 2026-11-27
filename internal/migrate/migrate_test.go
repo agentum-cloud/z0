@@ -2,18 +2,11 @@ package migrate_test
 
 import (
 	"context"
-	"crypto/rand"
-	"database/sql"
-	"fmt"
-	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"ariga.io/atlas/sql/postgres"
 	"ariga.io/atlas/sql/schema"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -109,41 +102,8 @@ func TestDDLRejectsWhatValidateRejects(t *testing.T) {
 // inspect it back: no difference to the Realm means the tables are the ones the
 // stores need.
 func TestTheDDLMakesTheRealm(t *testing.T) {
-	dsn := os.Getenv("Z0_TEST_PG")
-	if dsn == "" {
-		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	open := func(db string) (*sql.DB, error) {
-		cfg, err := pgx.ParseConfig(dsn)
-		if err != nil {
-			return nil, err
-		}
-		if db != "" {
-			cfg.Database = db
-		}
-		d := stdlib.OpenDB(*cfg)
-		return d, d.PingContext(ctx)
-	}
-	admin, err := open("")
-	if err != nil {
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
-	}
-	defer func() { _ = admin.Close() }()
-	var b [6]byte
-	rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") }()
-	db, err := open(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-
+	db, _ := scratch(t)
+	ctx := context.Background()
 	ddl, err := migrate.DDL(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -151,23 +111,5 @@ func TestTheDDLMakesTheRealm(t *testing.T) {
 	if _, err := db.ExecContext(ctx, ddl); err != nil {
 		t.Fatalf("%v\n%s", err, ddl)
 	}
-	drv, err := postgres.Open(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := drv.InspectSchema(ctx, "public", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	realm, err := migrate.Realm(fixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	changes, err := drv.SchemaDiff(got, realm.Schemas[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(changes) != 0 {
-		t.Errorf("the database differs from the Realm: %v", changes)
-	}
+	sameAsRealm(t, db, fixture)
 }

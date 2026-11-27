@@ -1,0 +1,115 @@
+package migrate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+
+	"ariga.io/atlas/sql/migrate"
+	"ariga.io/atlas/sql/postgres"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Config says where the migration files are and which database replays them.
+// The development database is scratch: it must hold no table of its own, and
+// every replay leaves it as it found it. z0 applies nothing to any other one.
+type Config struct {
+	Dir    string // the migration directory (Atlas format: <timestamp>_<name>.sql and atlas.sum)
+	DevURL string // a PostgreSQL URL of the development database
+}
+
+var nameRE = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// Diff replays the directory on the development database, compares what it
+// made to the declarations rs, and when they differ writes the file that
+// closes the gap and updates atlas.sum. It returns the file's name, or "" when
+// the directory already reaches rs. The text is for a person to read and the
+// team's tool to apply.
+func Diff(ctx context.Context, cfg Config, rs []model.Resource, name string) (string, error) {
+	if !nameRE.MatchString(name) {
+		return "", fmt.Errorf("migration name %q: use lower-case letters, digits and _", name)
+	}
+	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
+		return "", err
+	}
+	plan, dir, err := plan(ctx, cfg, rs, name)
+	if err != nil || plan == nil {
+		return "", err
+	}
+	files, err := migrate.DefaultFormatter.Format(plan)
+	if err != nil {
+		return "", err
+	}
+	f := files[0]
+	if err := dir.WriteFile(f.Name(), f.Bytes()); err != nil {
+		return "", err
+	}
+	sum, err := dir.Checksum()
+	if err != nil {
+		return "", err
+	}
+	return f.Name(), migrate.WriteSumFile(dir, sum)
+}
+
+// Check fails when atlas.sum does not match the files (one was edited by hand),
+// when a file does not replay, or when the directory does not yet reach rs;
+// the error then lists what is missing.
+func Check(ctx context.Context, cfg Config, rs []model.Resource) error {
+	p, _, err := plan(ctx, cfg, rs, "check")
+	if err != nil || p == nil {
+		return err
+	}
+	var b strings.Builder
+	for _, c := range p.Changes {
+		b.WriteString("\n  " + c.Comment)
+	}
+	return fmt.Errorf("the migrations do not reach the declarations, run diff:%s", b.String())
+}
+
+// plan returns nil when the directory replayed on the development database is
+// the Realm of rs.
+func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*migrate.Plan, migrate.Dir, error) {
+	realm, err := Realm(rs)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir, err := migrate.NewLocalDir(cfg.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := migrate.Validate(dir); err != nil {
+		return nil, nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", cfg.Dir, err)
+	}
+	pc, err := pgx.ParseConfig(cfg.DevURL)
+	if err != nil {
+		return nil, nil, errors.New("the development database URL does not parse")
+	}
+	db := stdlib.OpenDB(*pc)
+	defer func() { _ = db.Close() }()
+	drv, err := postgres.Open(db)
+	if err != nil {
+		return nil, nil, err
+	}
+	// ponytail: the one schema "public", like Realm.
+	p, err := migrate.NewPlanner(drv, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
+	var (
+		clean *migrate.NotCleanError
+		bad   *migrate.StmtExecError
+	)
+	switch {
+	case errors.Is(err, migrate.ErrNoPlan):
+		return nil, dir, nil
+	case errors.As(err, &clean):
+		return nil, nil, fmt.Errorf("the development database holds tables of its own (%v): use an empty one, it is replayed and wiped", err)
+	case errors.As(err, &bad):
+		return nil, nil, fmt.Errorf("the migration file %s does not replay: %w", bad.File.Name(), bad.Err)
+	}
+	return p, dir, err
+}
