@@ -593,7 +593,15 @@
                 }
               }
             },
-            "description": "a page of orders"
+            "description": "a page of orders",
+            "headers": {
+              "Link": {
+                "description": "the first and the next page (RFC 8288): \u003chref\u003e; rel=\"first\", \u003chref\u003e; rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

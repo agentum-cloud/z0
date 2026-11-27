@@ -66,11 +66,12 @@ The members of the record as the plain API gives them, the system fields include
                { "name": "status", "type": "string", "options": ["open", "closed"], "default": "open" },
                { "name": "priority", "type": "int", "minimum": 1, "maximum": 5, "default": 3 },
                { "name": "reporter", "type": "email", "maxLength": 30 },
-               { "name": "done", "type": "bool", "default": false } ],
+               { "name": "done", "type": "bool", "default": false },
+               { "name": "points", "type": "int", "minimum": 0, "maximum": 9007199254740991 } ],
   "_controls": {
-    "update": { "method": "PUT", "href": "/tickets/a1fe…", "type": "application/json", "headers": { "If-Match": "\"1\"" } },
-    "patch":  { "method": "PATCH", "href": "/tickets/a1fe…", "type": "application/merge-patch+json", "headers": { "If-Match": "\"1\"" } },
-    "delete": { "method": "DELETE", "href": "/tickets/a1fe…", "headers": { "If-Match": "\"1\"" } } } }
+    "update": { "method": "PUT", "href": "/tickets/a1fe09b4-12a5-4524-9a1d-07f50be10220", "type": "application/json", "headers": { "If-Match": "\"1.z0\"" } },
+    "patch":  { "method": "PATCH", "href": "/tickets/a1fe09b4-12a5-4524-9a1d-07f50be10220", "type": "application/merge-patch+json", "headers": { "If-Match": "\"1.z0\"" } },
+    "delete": { "method": "DELETE", "href": "/tickets/a1fe09b4-12a5-4524-9a1d-07f50be10220", "headers": { "If-Match": "\"1.z0\"" } } } }
 ```
 
 `collection` is the list the record is in. A field with no value has no member. `_fields` is the same for every record
@@ -82,15 +83,17 @@ in a list with `include_deleted=true`, and as the answer of `delete` (§6).
 ### 3.3 Collection
 
 ```json
-{ "_links": { "self": { "href": "/tickets?status=open&limit=2" },
-              "first": { "href": "/tickets?status=open&limit=2" },
-              "next": { "href": "/tickets?status=open&limit=2&cursor=eyJrIjoi…" } },
+{ "_links": { "self": { "href": "/tickets?limit=2&status=open" },
+              "first": { "href": "/tickets?limit=2&status=open" },
+              "next": { "href": "/tickets?cursor=eyJrIjoi…&limit=2&status=open" } },
   "_fields": [ … ], "_items": [ { …a record… }, … ],
   "_controls": { "create": { "method": "POST", "href": "/tickets", "type": "application/json" },
                  "search": { "method": "GET", "href": "/tickets", "fields": [ … ] } } }
 ```
 
-`first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque. Every `_items` entry
+`first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque. The same `first` and
+`next` are in the `Link` header (RFC 8288), `<href>; rel="first"` and `<href>; rel="next"`, of the plain JSON answer too,
+for a client that reads no document; the query keeps its parameters in alphabetical order. Every `_items` entry
 is a record (§3.2) without `_fields`, since the document has them once. An entry's `self` is authoritative: the entry
 is a copy made when the page was read.
 

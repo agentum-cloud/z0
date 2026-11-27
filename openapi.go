@@ -158,6 +158,7 @@ func specSuccess(r Resource, op Operation, ref obj) obj {
 		resp["headers"] = headers
 		resp["content"] = obj{"application/json": obj{"schema": ref}, mediaHyper: hyperContent}
 	case ResultPage:
+		resp["headers"] = obj{"Link": obj{"description": `the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next"`, "schema": obj{"type": "string"}}}
 		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
 			"type": "object",
 			"properties": obj{

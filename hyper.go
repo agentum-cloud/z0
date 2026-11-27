@@ -122,10 +122,9 @@ func searchDocs(r Resource) []map[string]any {
 		map[string]any{"name": "include_deleted", "type": "bool", "default": false})
 }
 
-// collectionDoc is the document of a page of records: the links of the page, the fields
-// once, each record as a document without them, and the controls of the collection.
-// next is the cursor of the next page, "" on the last.
-func (h resourceHandler) collectionDoc(req *http.Request, recs []Record, next string) map[string]any {
+// pageLinks are the hrefs of a page of the list: its own, the first, and the next ("" on the last
+// page). The query of the request is kept, except for the cursor, which is the page's own.
+func (h resourceHandler) pageLinks(req *http.Request, next string) (self, first, nextHref string) {
 	collection := h.root(req) + "/" + h.r.Plural
 	vals, _ := url.ParseQuery(req.URL.RawQuery) // it parsed, or the list would have refused it
 	href := func(cursor string) string {
@@ -142,9 +141,29 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []Record, next st
 		}
 		return collection + "?" + v.Encode()
 	}
-	links := map[string]any{"self": link(href(vals.Get("cursor"))), "first": link(href(""))}
 	if next != "" {
-		links["next"] = link(href(next))
+		nextHref = href(next)
+	}
+	return href(vals.Get("cursor")), href(""), nextHref
+}
+
+// linkHeader is the Link header (RFC 8288) of a page: first and next, for a client that
+// reads no document.
+func linkHeader(first, next string) string {
+	s := "<" + first + `>; rel="first"`
+	if next != "" {
+		s += ", <" + next + `>; rel="next"`
+	}
+	return s
+}
+
+// collectionDoc is the document of a page of records: the links of the page, the fields
+// once, each record as a document without them, and the controls of the collection.
+func (h resourceHandler) collectionDoc(req *http.Request, recs []Record, self, first, next string) map[string]any {
+	collection := h.root(req) + "/" + h.r.Plural
+	links := map[string]any{"self": link(self), "first": link(first)}
+	if next != "" {
+		links["next"] = link(next)
 	}
 	items := make([]any, len(recs))
 	for i, rec := range recs {

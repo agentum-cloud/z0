@@ -461,3 +461,56 @@ func TestTheControlsOfACollection(t *testing.T) {
 		t.Errorf("limit: %v", d["_items"])
 	}
 }
+
+// linksOf reads a Link header (RFC 8288) into relation and target.
+func linksOf(t *testing.T, w *httptest.ResponseRecorder) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, part := range strings.Split(w.Header().Get("Link"), ", <") {
+		part = strings.TrimPrefix(part, "<")
+		target, rest, ok := strings.Cut(part, ">; rel=\"")
+		if !ok || !strings.HasSuffix(rest, `"`) {
+			t.Fatalf("a Link header that is not <target>; rel=\"x\": %q", w.Header().Get("Link"))
+		}
+		out[strings.TrimSuffix(rest, `"`)] = target
+	}
+	return out
+}
+
+// TestTheLinkHeaderOfAPage: a client that reads no document finds the first and the next
+// page in the Link header, and it says what the document says.
+func TestTheLinkHeaderOfAPage(t *testing.T) {
+	h := ticketServer(t)
+	for _, title := range []string{"one", "two", "three"} {
+		createTicket(t, h, `{"title":"`+title+`"}`)
+	}
+	for name, hdr := range map[string]map[string]string{"plain": nil, "hypermedia": asHyper} {
+		w := call(h, "GET", "/tickets?limit=2&status=open", "", hdr)
+		l := linksOf(t, w)
+		if l["first"] != "/tickets?limit=2&status=open" || !strings.HasPrefix(l["next"], "/tickets?cursor=") || len(l) != 2 {
+			t.Fatalf("%s: %v", name, w.Header().Values("Link"))
+		}
+		if name == "hypermedia" {
+			links := doc(t, w)["_links"].(map[string]any)
+			if links["next"].(map[string]any)["href"] != l["next"] || links["first"].(map[string]any)["href"] != l["first"] {
+				t.Errorf("the header and the document differ: %v / %v", l, links)
+			}
+		}
+		// the next page, plain or not, from the header alone
+		last := call(h, "GET", l["next"], "", hdr)
+		if last.Code != 200 {
+			t.Fatalf("%s: following next: %d", name, last.Code)
+		}
+		if ll := linksOf(t, last); ll["next"] != "" || ll["first"] != l["first"] {
+			t.Errorf("%s: the last page: %v", name, ll)
+		}
+	}
+	if w := call(h, "GET", "/tickets/"+createTicket(t, h, `{"title":"abc"}`), "", nil); w.Header().Get("Link") != "" {
+		t.Errorf("a record has no page links: %q", w.Header().Get("Link"))
+	}
+	// the prefix of the service is in them
+	p := http.StripPrefix("/api", h)
+	if l := linksOf(t, call(p, "GET", "/api/tickets?limit=1", "", nil)); l["first"] != "/api/tickets?limit=1" || !strings.HasPrefix(l["next"], "/api/tickets?cursor=") {
+		t.Errorf("under a prefix: %v", l)
+	}
+}

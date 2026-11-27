@@ -170,8 +170,10 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 		next = encodeCursor(q.SortField, q.Desc, recs[limit-1])
 		page["next"] = next
 	}
+	self, first, nextHref := h.pageLinks(req, next)
+	w.Header().Set("Link", linkHeader(first, nextHref))
 	if wantsHyper(req) {
-		replyDoc(w, http.StatusOK, h.collectionDoc(req, recs, next))
+		replyDoc(w, http.StatusOK, h.collectionDoc(req, recs, self, first, nextHref))
 		return
 	}
 	reply(w, http.StatusOK, page)
