@@ -43,6 +43,10 @@ type Field struct {
 	MinLength, MaxLength int
 	// Min and Max bound an Int field; nil is no bound. Go 1.26 writes one as new(int64(0)).
 	Min, Max *int64
+	// Target is the name of the resource a Ref field names (an edge: the field is the edge's name and _id); it is "" for any other type.
+	Target string
+	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
+	Inverse string
 }
 
 // The most characters a String may have when its field sets no MaxLen, and the most an indexed String (Filter,
@@ -127,6 +131,9 @@ func Violation(f Field, v any) (code, why string) {
 
 // validateRules returns the first fault in what the field declares beyond its type.
 func (f Field) validateRules() error {
+	if (f.Type == Ref) != (f.Target != "") || f.Inverse != "" && f.Type != Ref {
+		return fmt.Errorf("a Target is for a Ref field, and a Ref field needs one")
+	}
 	if (f.Enum != nil || f.MinLength != 0 || f.MaxLength != 0) && !f.textual() {
 		return fmt.Errorf("an Enum, MinLength or MaxLength is for text fields")
 	}
@@ -208,7 +215,9 @@ const (
 	CodeTooSmall     = "too_small"           // a number below Min
 	CodeTooLarge     = "too_large"           // a number above Max
 	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
+
+	CodeUnknownReference = "unknown_reference" // an edge that names a record that is not there, or is deleted
 )
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeUnknownReference}

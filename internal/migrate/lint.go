@@ -141,6 +141,8 @@ const (
 	UniqueMissing       Kind = "unique index is missing"
 	IndexMissing        Kind = "index is missing"
 	IndexExtra          Kind = "index is not declared"
+	ForeignKeyMissing   Kind = "foreign key is missing"
+	ForeignKeyExtra     Kind = "foreign key is not declared"
 	DifferenceOther     Kind = "differs"
 	Encoding            Kind = "database encoding is not UTF8"
 )
@@ -307,6 +309,10 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 			return []Difference{d(c.I.Name, UniqueMissing, "unique index %q of table %q is missing", c.I.Name, table)}
 		}
 		return []Difference{d(c.I.Name, IndexMissing, "index %q of table %q is missing", c.I.Name, table)}
+	case *schema.AddForeignKey:
+		return []Difference{d(c.F.Symbol, ForeignKeyMissing, "foreign key %q of table %q is missing: a reference to a record that is not there would be stored", c.F.Symbol, table)}
+	case *schema.DropForeignKey:
+		return []Difference{d(c.F.Symbol, ForeignKeyExtra, "foreign key %q of table %q is not declared", c.F.Symbol, table)}
 	case *schema.DropIndex:
 		return []Difference{d(c.I.Name, IndexExtra, "index %q of table %q is not declared", c.I.Name, table)}
 	case *schema.ModifyIndex:

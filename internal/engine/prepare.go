@@ -16,11 +16,12 @@ type FieldError struct{ Field, Code, Detail string }
 
 // Invalid is a request the data cannot take, such as a record that fails its
 // checks. Errs say every fault at once, up to MaxFaults; Msg is the sentence of the
-// only fault, or the number of them; Total is the number of faults found.
+// only fault, or the number of them; Total is the number of faults found. Code is the code of the problem, "" for the usual one.
 type Invalid struct {
 	Msg   string
 	Errs  []FieldError
 	Total int
+	Code  string
 }
 
 func (e *Invalid) Error() string { return e.Msg }
@@ -37,7 +38,7 @@ func newInvalid(errs []FieldError) *Invalid {
 	} else if n > 1 {
 		msg = fmt.Sprintf("%d fields are invalid; see errors", n)
 	}
-	return &Invalid{msg, errs, total}
+	return &Invalid{Msg: msg, Errs: errs, Total: total}
 }
 
 // Prepare turns a body into the record a write takes, in place: the system fields,

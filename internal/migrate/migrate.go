@@ -25,18 +25,24 @@ func Realm(rs []model.Resource) (*schema.Realm, error) {
 		return nil, err
 	}
 	s := schema.New("public")
-	for _, r := range rs {
-		t, err := table(r.Table())
+	byName := map[string]*schema.Table{}
+	for _, mt := range append(model.Tables(rs), model.KeysTable) {
+		t, err := table(mt)
 		if err != nil {
 			return nil, err
 		}
+		byName[mt.Name] = t
 		s.AddTables(t)
 	}
-	t, err := table(model.KeysTable)
-	if err != nil {
-		return nil, err
+	for _, mt := range model.Tables(rs) { // the keys point at tables that all exist now
+		for _, fk := range mt.ForeignKeys {
+			t := byName[mt.Name]
+			col, _ := t.Column(fk.Column)
+			ref := byName[fk.RefTable]
+			id, _ := ref.Column("id")
+			t.AddForeignKeys(schema.NewForeignKey(fk.Name).AddColumns(col).SetRefTable(ref).AddRefColumns(id).SetOnDelete(schema.NoAction).SetOnUpdate(schema.NoAction))
+		}
 	}
-	s.AddTables(t)
 	return schema.NewRealm(s), nil
 }
 

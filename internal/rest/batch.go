@@ -229,15 +229,15 @@ func (h resourceHandler) runBatch(tx model.Tx, ops []batchOp, by model.Stamp) (m
 		var err error
 		switch op.op {
 		case "create":
-			rec, err = engine.OpCreate(tx, h.r.Name, op.body, by)
+			rec, err = engine.OpCreate(tx, h.r, op.body, by)
 		case "update":
-			rec, found, err = engine.OpReplace(tx, h.r.Name, op.id, op.body, by, op.ifMatch)
+			rec, found, err = engine.OpReplace(tx, h.r, op.id, op.body, by, op.ifMatch)
 		case "patch":
 			rec, found, err = engine.OpPatch(tx, h.r, op.id, op.body, by, op.ifMatch)
 		case "delete":
-			_, found, err = engine.OpDelete(tx, h.r.Name, op.id, by, op.ifMatch)
+			_, found, err = engine.OpDelete(tx, h.r, op.id, by, op.ifMatch)
 		case "restore":
-			rec, found, err = engine.OpRestore(tx, h.r.Name, op.id, by, op.ifMatch)
+			rec, found, err = engine.OpRestore(tx, h.r, op.id, by, op.ifMatch)
 		default:
 			err = errNoBatchCase
 		}

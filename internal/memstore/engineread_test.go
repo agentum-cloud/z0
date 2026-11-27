@@ -24,13 +24,13 @@ func TestEngineGetAndList(t *testing.T) {
 	err := s.Do(ctx, func(tx model.Tx) error {
 		ids = nil
 		for i, n := range []string{"a", "b"} {
-			rec, err := engine.OpCreate(tx, r.Name, model.Record{"name": n}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)})
+			rec, err := engine.OpCreate(tx, r, model.Record{"name": n}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)})
 			if err != nil {
 				return err
 			}
 			ids = append(ids, rec["id"].(string))
 		}
-		_, _, err := engine.OpDelete(tx, r.Name, ids[1], model.Stamp{At: at}, 0)
+		_, _, err := engine.OpDelete(tx, r, ids[1], model.Stamp{At: at}, 0)
 		return err
 	})
 	if err != nil {
@@ -67,7 +67,7 @@ func TestCursorOfTimesWithAFraction(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	err := s.Do(ctx, func(tx model.Tx) error {
 		for i := range 3 {
-			if _, err := engine.OpCreate(tx, r.Name, model.Record{"name": "x"}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)}); err != nil {
+			if _, err := engine.OpCreate(tx, r, model.Record{"name": "x"}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)}); err != nil {
 				return err
 			}
 		}

@@ -14,6 +14,41 @@ type Resource struct {
 	Name   string // "order"
 	Plural string // "orders", used for URL
 	Fields []Field
+	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
+	Inbound []Inbound
+}
+
+// Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
+// Name is the name of the link back (the Inverse of the field, else the plural of From).
+type Inbound struct{ Name, From, Field string }
+
+// reserved are the names of links every record has.
+var reserved = []string{"self", "collection"}
+
+// Link returns rs with the Inbound of each resource filled from the Ref fields of all of them. It leaves rs alone, and may be
+// called again on its own result. A Ref field whose target is not in rs is skipped: ValidateAll names it.
+func Link(rs []Resource) []Resource {
+	out := make([]Resource, len(rs))
+	at := map[string]int{}
+	for i, r := range rs {
+		r.Inbound = nil
+		out[i], at[r.Name] = r, i
+	}
+	for _, r := range rs {
+		for _, f := range r.Fields {
+			if i, ok := at[f.Target]; ok && f.Type == Ref {
+				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, f.Name})
+			}
+		}
+	}
+	return out
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // ident is the one rule for every name that reaches a URL, a spec or a SQL
@@ -140,6 +175,7 @@ func ValidateAll(rs []Resource) error {
 		}
 		names[r.Name], plurals[r.Plural] = true, true
 	}
+	ps = append(ps, edgeProblems(rs)...)
 	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {
 		taken[r.Plural] = true
@@ -160,4 +196,54 @@ func ValidateAll(rs []Resource) error {
 		errs[i] = p
 	}
 	return errors.Join(errs...)
+}
+
+// edgeProblems finds what only the whole list shows about the Ref fields: a target that is no resource, and links that share a name
+// on one record (the links back of two edges, an edge of the target, or a name every record has).
+func edgeProblems(rs []Resource) (ps []*Problem) {
+	names := map[string]bool{}
+	for _, r := range rs {
+		names[r.Name] = true
+	}
+	used := map[string]map[string]string{} // by target: link name -> who has it
+	take := func(target, link, who string) string {
+		if used[target] == nil {
+			used[target] = map[string]string{}
+			for _, n := range reserved {
+				used[target][n] = "every record"
+			}
+		}
+		prev, taken := used[target][link]
+		if !taken {
+			used[target][link] = who
+		}
+		return prev
+	}
+	for _, r := range rs { // the edges of a record come first, so a link back that clashes with one is the one named
+		for _, f := range r.Fields {
+			if f.Type == Ref {
+				take(r.Name, strings.TrimSuffix(f.Name, "_id"), "the edge "+f.Name+" of the target")
+			}
+		}
+	}
+	for _, r := range rs {
+		for _, f := range r.Fields {
+			if f.Type != Ref {
+				continue
+			}
+			edge := strings.TrimSuffix(f.Name, "_id")
+			link := cmpOr(f.Inverse, r.Plural)
+			switch {
+			case !names[f.Target]:
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the target %q is not a declared resource", r.Name, edge, f.Target))
+			case !ident.MatchString(link):
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the link back %q must match %s", r.Name, edge, link, ident))
+			default:
+				if prev := take(f.Target, link, r.Name+" "+f.Name); prev != "" {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the link %q on %q is already taken by %s; give this edge another name with Ref", r.Name, edge, link, f.Target, prev))
+				}
+			}
+		}
+	}
+	return ps
 }

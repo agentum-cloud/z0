@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -32,6 +33,7 @@ const (
 	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
 	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
 	codeUniqueConflict     = "unique_conflict"       // a value that a Unique field already has
+	codeReferenced         = "referenced"            // a delete of a record that a live record names
 	codeContention         = "contention"            // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
 	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
@@ -43,7 +45,7 @@ const (
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed, codePreconditionNeeded,
-	codeUniqueConflict, codeContention, codeOutcomeUnknown, codeKeyReused, codeInvalidHost, codeInvalidOrigin, codeInternal}
+	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeInvalidHost, codeInvalidOrigin, codeInternal}
 
 // errorItems is the errors member of the problem for err: one item for each fault of a
 // record and for a Unique field that is taken, with the index of the operation
@@ -99,6 +101,7 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 func problemFor(err error) (status int, code, detail string, known bool) {
 	var inv *engine.Invalid
 	var ce *model.ConflictError
+	var ref *engine.Referenced
 	switch {
 	case err == nil:
 	case errors.Is(err, model.ErrPreconditionFailed):
@@ -113,8 +116,10 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrNotFound):
 		return http.StatusNotFound, codeNotFound, textNotFound, true
+	case errors.As(err, &ref):
+		return http.StatusConflict, codeReferenced, ref.Error(), true
 	case errors.As(err, &inv):
-		return http.StatusBadRequest, codeInvalidRecord, inv.Msg, true
+		return http.StatusBadRequest, cmp.Or(inv.Code, codeInvalidRecord), inv.Msg, true
 	}
 	return 0, "", "", false
 }

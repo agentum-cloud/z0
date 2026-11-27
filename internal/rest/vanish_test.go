@@ -37,7 +37,7 @@ func (s *vanishing) Do(ctx context.Context, fn func(model.Tx) error) error {
 		return err
 	}
 	if err := s.Store.Do(ctx, func(tx model.Tx) error {
-		_, _, err := engine.OpDelete(tx, order.Name, s.id, model.Stamp{}, 0)
+		_, _, err := engine.OpDelete(tx, order, s.id, model.Stamp{}, 0)
 		return err
 	}); err != nil {
 		return err

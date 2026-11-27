@@ -28,9 +28,12 @@ func checkVersion(old model.Record, ifMatch int64) error {
 	return nil
 }
 
-func OpCreate(tx model.Tx, resource string, rec model.Record, by model.Stamp) (model.Record, error) {
+func OpCreate(tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
 	rec = model.StampCreate(rec, by)
-	if err := tx.Insert(resource, rec); err != nil {
+	if err := checkTargets(tx, r, rec); err != nil {
+		return nil, err
+	}
+	if err := tx.Insert(r.Name, rec); err != nil {
 		return nil, err
 	}
 	return rec, nil
@@ -38,8 +41,8 @@ func OpCreate(tx model.Tx, resource string, rec model.Record, by model.Stamp) (m
 
 // OpReplace makes rec (the new user fields) the record id; ok is false when
 // there is no live record.
-func OpReplace(tx model.Tx, resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := GetLive(tx, resource, id)
+func OpReplace(tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, ok, err := GetLive(tx, r.Name, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -47,7 +50,10 @@ func OpReplace(tx model.Tx, resource, id string, rec model.Record, by model.Stam
 		return nil, false, err
 	}
 	rec = model.StampUpdate(old, rec, by)
-	if err := tx.Update(resource, rec); err != nil {
+	if err := checkTargets(tx, r, rec); err != nil {
+		return nil, false, err
+	}
+	if err := tx.Update(r.Name, rec); err != nil {
 		return nil, false, err
 	}
 	return rec, true, nil
@@ -74,6 +80,9 @@ func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by mo
 		}
 	}
 	rec := model.StampUpdate(old, merged, by)
+	if err := checkTargets(tx, r, rec); err != nil {
+		return nil, false, err
+	}
 	if err := tx.Update(r.Name, rec); err != nil {
 		return nil, false, err
 	}
@@ -81,22 +90,25 @@ func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by mo
 }
 
 // opDelete hides the live record id.
-func OpDelete(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := GetLive(tx, resource, id)
+func OpDelete(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, ok, err := GetLive(tx, r.Name, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
+	if err := checkNotNamed(tx, r, id); err != nil {
+		return nil, false, err
+	}
 	rec := model.StampDelete(old, by)
-	return rec, true, tx.Update(resource, rec)
+	return rec, true, tx.Update(r.Name, rec)
 }
 
 // opRestore brings a deleted record back. A record that is not deleted is
 // returned as it is: asking again for what is already so is not an error.
-func OpRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := tx.Get(resource, id)
+func OpRestore(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, ok, err := tx.Get(r.Name, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -107,7 +119,10 @@ func OpRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) 
 		return old, true, nil
 	}
 	rec := model.StampRestore(old, by)
-	if err := tx.Update(resource, rec); err != nil {
+	if err := checkTargets(tx, r, rec); err != nil {
+		return nil, false, err
+	}
+	if err := tx.Update(r.Name, rec); err != nil {
 		return nil, false, err
 	}
 	return rec, true, nil

@@ -18,7 +18,8 @@ import (
 )
 
 // Schema is embedded in the struct that declares one resource; the struct's name is the resource's name. It declares fields with a
-// method Fields() []Field, and may name its plural with Plural() string.
+// method Fields() []Field, may name its plural with Plural() string, and may declare references to other resources with
+// Edges() []Edge.
 //
 //	type Order struct{ z0.Schema }
 //
@@ -91,7 +92,7 @@ func resources(schemas []Interface) ([]model.Resource, error) {
 		errs = append(errs, e...)
 	}
 	slices.SortStableFunc(errs, func(a, b error) int { return cmp.Compare(rank(a), rank(b)) })
-	return rs, errors.Join(errs...)
+	return model.Link(rs), errors.Join(errs...)
 }
 
 // flat is the errors inside err, which resourceOf returns as an errors.Join.
@@ -149,6 +150,23 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			continue
 		}
 		r.Fields = append(r.Fields, mf)
+	}
+	if es, ok := v.(interface{ Edges() []Edge }); ok {
+		for i, e := range es.Edges() {
+			if e == nil {
+				errs = append(errs, w.at("", fmt.Sprintf("resource %q: edge %d is nil", r.Name, i)))
+				continue
+			}
+			mf, p, err := e.build()
+			if p.file != "" {
+				w.field[mf.Name] = p
+			}
+			if err != nil {
+				errs = append(errs, w.at(mf.Name, fmt.Sprintf("resource %q: edge %q: %v", r.Name, mf.Name, err)))
+				continue
+			}
+			r.Fields = append(r.Fields, mf)
+		}
 	}
 	return r, w, errors.Join(errs...)
 }

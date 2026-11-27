@@ -195,7 +195,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusCreated, rec, func(tx model.Tx) (model.Record, bool, error) {
-		rec, err := engine.OpCreate(tx, h.r.Name, rec, by)
+		rec, err := engine.OpCreate(tx, h.r, rec, by)
 		return rec, true, err
 	})
 }
@@ -211,7 +211,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusOK, rec, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpReplace(tx, h.r.Name, h.id(req), rec, by, cond)
+		return engine.OpReplace(tx, h.r, h.id(req), rec, by, cond)
 	})
 }
 
@@ -242,7 +242,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusOK, nil, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpRestore(tx, h.r.Name, h.id(req), by, cond)
+		return engine.OpRestore(tx, h.r, h.id(req), by, cond)
 	})
 }
 
@@ -253,7 +253,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusNoContent, nil, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpDelete(tx, h.r.Name, h.id(req), by, cond)
+		return engine.OpDelete(tx, h.r, h.id(req), by, cond)
 	})
 }
 

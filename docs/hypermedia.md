@@ -136,6 +136,7 @@ read-only: a body that holds them has them ignored. `_fields` does not list them
 | `phone` | string | E.164: `+` and 2 to 15 digits, the first not 0 |
 | `url` | string | an absolute `http` or `https` URL with a host, at most 2048 bytes |
 | `domain` | string | a host name of at least two labels, at most 253 bytes, the last not all digits |
+| `ref` | string | the id of a live record of another resource (an edge): a UUID, answered in lower case; a record that is not there or is deleted answers 400 `unknown_reference` |
 
 In a query string a value is its JSON form as text: a number in decimal, `true` or `false`, a time as above.
 
@@ -183,14 +184,14 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large` and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
+`too_large`, `unknown_reference` (a `ref` field that names no record that is there and not deleted; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
 bidirectional override or isolate; its `detail` names the code point, `contains U+202E (bidirectional control)`); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
 the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a
 query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
 `options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
-`not_found`, `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `contention` (409), `outcome_unknown` (503: the connection was lost while the write was committed, so it may or may not have
+`not_found`, `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted), `contention` (409), `outcome_unknown` (503: the connection was lost while the write was committed, so it may or may not have
 happened; read the record, or send the request again with the same `Idempotency-Key`), `key_reused` (422), `invalid_host` (403: on a loopback address, a Host that is not `localhost`,
 `127.0.0.1` or `[::1]`), `invalid_origin` (403: a write a browser sent from another origin) and `internal_error`. A client branches on `code`.
 

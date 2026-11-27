@@ -1,0 +1,70 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"fmt"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The law of references: a live record names only live targets (INV). Two checks keep it, both inside the write's
+// transaction. A write that makes a record live (create, replace, patch, restore) reads each target and refuses one that is not
+// live; a delete reads the live records that name the one deleted and refuses while there is one. Under SERIALIZABLE the two
+// reads and the writes cannot all happen: PostgreSQL aborts one of a create and a delete that cross, and the retry sees the other.
+// The foreign key of the table is a second line: its violation means these checks were missed.
+
+// Referenced is a delete that would leave a live record naming the deleted one.
+type Referenced struct{ Resource, Field string }
+
+func (e *Referenced) Error() string {
+	return fmt.Sprintf("a live record of %s still names this one in %s", e.Resource, e.Field)
+}
+
+// checkTargets (check A) refuses a record that names a target that is not live. The record itself counts as live, so a record that
+// names itself can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
+// the only writes that reach here make it live.
+func checkTargets(tx model.Tx, r model.Resource, rec model.Record) error {
+	var errs []FieldError
+	for _, f := range r.Fields {
+		id, _ := rec[f.Name].(string)
+		if f.Type != model.Ref || id == "" {
+			continue
+		}
+		if f.Target == r.Name && id == rec["id"] {
+			continue
+		}
+		if _, ok, err := GetLive(tx, f.Target, id); err != nil {
+			return err
+		} else if !ok {
+			errs = append(errs, FieldError{"/" + f.Name, model.CodeUnknownReference, fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
+		}
+	}
+	if errs == nil {
+		return nil
+	}
+	inv := newInvalid(errs)
+	inv.Code = model.CodeUnknownReference
+	return inv
+}
+
+// checkNotNamed (check B) refuses to delete record id of r while a live record names it. A record of r that names itself is not
+// counted: it goes with the one deleted.
+func checkNotNamed(tx model.Tx, r model.Resource, id string) error {
+	for _, in := range r.Inbound {
+		recs, err := tx.List(in.From, model.Query{
+			Filters:   []model.Filter{{Field: in.Field, Type: model.Ref, Op: "eq", Value: id}},
+			SortField: "created_at", SortType: model.Time, Limit: 2,
+		})
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs {
+			if in.From != r.Name || rec["id"] != id {
+				return &Referenced{in.From, in.Field}
+			}
+		}
+	}
+	return nil
+}

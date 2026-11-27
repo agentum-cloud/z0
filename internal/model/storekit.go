@@ -40,6 +40,30 @@ type Table struct {
 	Columns    []Column
 	PrimaryKey []string
 	Indexes    []Index
+	// ForeignKeys is set by Tables, which knows the table that a Ref field names.
+	ForeignKeys []ForeignKey
+}
+
+// ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
+// reference first and answers a client; a violation of the key means the law was broken.
+type ForeignKey struct{ Name, Column, RefTable string }
+
+// Tables is the Table of each resource of rs, with the foreign keys of its Ref fields.
+func Tables(rs []Resource) []Table {
+	plural := map[string]string{}
+	for _, r := range rs {
+		plural[r.Name] = r.Plural
+	}
+	out := make([]Table, len(rs))
+	for i, r := range rs {
+		out[i] = r.Table()
+		for _, f := range r.Fields {
+			if f.Type == Ref && plural[f.Target] != "" {
+				out[i].ForeignKeys = append(out[i].ForeignKeys, ForeignKey{indexName(r.Plural + "_" + f.Name + "_fkey"), f.Name, plural[f.Target]})
+			}
+		}
+	}
+	return out
 }
 
 // KeysTable is the table of the Idempotency-Keys. A Store reads and writes it

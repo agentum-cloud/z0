@@ -21,6 +21,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		Phone:  "+84901234567",
 		URL:    "https://example.com",
 		Domain: "example.com",
+		Ref:    "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
 	}
 	if len(Types) != int(TypeCount) {
 		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)
