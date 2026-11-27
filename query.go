@@ -178,6 +178,9 @@ func paramValue(t Type, s string) (any, bool) {
 			return nil, false
 		}
 	}
+	if s, ok := v.(string); ok && types[t].normalize != nil {
+		v = types[t].normalize(s)
+	}
 	return v, types[t].check(v)
 }
 

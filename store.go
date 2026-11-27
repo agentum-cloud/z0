@@ -30,7 +30,8 @@ func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
 var ErrPreconditionFailed = errors.New("z0: precondition failed")
 
 // Store keeps the records of every resource. A stored Record is never changed
-// in place; callers that edit one copy it first.
+// in place; callers that edit one copy it first. A Store keeps the values it is
+// given: the handler has already put them in their canonical form (typeInfo.normalize).
 //
 // The Store owns the system fields (see systemFields) and applies the Stamp*
 // functions for them. A false ok means no such live record (for Restore, no

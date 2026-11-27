@@ -250,7 +250,19 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Recor
 		return nil, false
 	}
 	stripSystem(rec) // read-only, set by the store
+	h.normalize(rec)
 	return rec, true
+}
+
+// normalize puts the values of rec in their canonical form (see typeInfo).
+func (h resourceHandler) normalize(rec Record) {
+	for _, f := range h.r.Fields {
+		if n := types[f.Type].normalize; n != nil {
+			if s, ok := rec[f.Name].(string); ok {
+				rec[f.Name] = n(s)
+			}
+		}
+	}
 }
 
 // body is decode plus check, for a body that must be a whole record.

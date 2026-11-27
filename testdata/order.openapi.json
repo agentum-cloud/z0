@@ -5,6 +5,7 @@
         "additionalProperties": false,
         "properties": {
           "contact": {
+            "description": "kept in lower case",
             "format": "email",
             "type": "string"
           },
@@ -100,6 +101,7 @@
         "additionalProperties": false,
         "properties": {
           "contact": {
+            "description": "kept in lower case",
             "format": "email",
             "type": [
               "string",
@@ -433,6 +435,7 @@
             "in": "query",
             "name": "contact",
             "schema": {
+              "description": "kept in lower case",
               "format": "email",
               "type": "string"
             }

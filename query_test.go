@@ -20,6 +20,7 @@ var product = Resource{
 		{Name: "active", Type: Bool, Filter: true},
 		{Name: "contact", Type: Email, Filter: true},
 		{Name: "sku", Type: String, Unique: true},
+		{Name: "login", Type: Email, Unique: true},
 	},
 }
 
@@ -353,5 +354,43 @@ func TestUniqueRules(t *testing.T) {
 	want := `CREATE UNIQUE INDEX "products_u6" ON "products" ("sku") WHERE "deleted_at" IS NULL;`
 	if !strings.Contains(ddl, want) {
 		t.Errorf("missing %s in:\n%s", want, ddl)
+	}
+}
+
+func TestEmailIsKeptInLowerCase(t *testing.T) {
+	h := productServer(t)
+	body := func(login, contact string) string {
+		return `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","login":"` + login + `","contact":"` + contact + `"}`
+	}
+	w := do(h, "POST", "/products", body("Ann@Example.COM", "Bob@Example.com"))
+	if w.Code != 201 || !strings.Contains(w.Body.String(), `"login":"ann@example.com"`) ||
+		!strings.Contains(w.Body.String(), `"contact":"bob@example.com"`) {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var rec Record
+	json.Unmarshal(w.Body.Bytes(), &rec)
+	path := "/products/" + rec["id"].(string)
+
+	// another spelling of the same address is the same address
+	for _, login := range []string{"ann@example.com", "ANN@EXAMPLE.COM", "aNn@Example.Com"} {
+		if w := do(h, "POST", "/products", body(login, "c@example.com")); w.Code != 409 {
+			t.Errorf("login %s: want 409, got %d %s", login, w.Code, w.Body)
+		}
+	}
+	// the same in PUT, PATCH and in a filter
+	other := do(h, "POST", "/products", body("zed@example.com", "d@example.com"))
+	var o Record
+	json.Unmarshal(other.Body.Bytes(), &o)
+	otherPath := "/products/" + o["id"].(string)
+	if w := do(h, "PATCH", otherPath, `{"login":"ANN@example.com"}`); w.Code != 409 {
+		t.Errorf("PATCH to another spelling of a taken login: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PATCH", path, `{"contact":"NEW@Example.com"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"contact":"new@example.com"`) {
+		t.Errorf("PATCH: %d %s", w.Code, w.Body)
+	}
+	for _, q := range []string{"contact=NEW%40Example.COM", "contact=new%40example.com"} {
+		if got := names(get(t, h, q)); got != "x" {
+			t.Errorf("?%s found %q, want the one record", q, got)
+		}
 	}
 }
