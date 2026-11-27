@@ -24,10 +24,17 @@ type Invalid struct {
 
 func (e *Invalid) Error() string { return e.Msg }
 
+// maxFaults caps Errs: a body of a million unknown members is answered with the first 20 and the
+// count, not a megabyte of problem document.
+const maxFaults = 20
+
 func newInvalid(errs []FieldError) *Invalid {
 	msg := errs[0].Detail
-	if len(errs) > 1 {
-		msg = fmt.Sprintf("%d fields are invalid; see errors", len(errs))
+	if n := len(errs); n > maxFaults {
+		msg = fmt.Sprintf("%d fields are invalid; the first %d are in errors", n, maxFaults)
+		errs = errs[:maxFaults]
+	} else if n > 1 {
+		msg = fmt.Sprintf("%d fields are invalid; see errors", n)
 	}
 	return &Invalid{msg, errs}
 }

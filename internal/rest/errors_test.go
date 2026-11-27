@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -133,5 +134,20 @@ func TestABodyOverTheLimitAnswers413(t *testing.T) {
 	}
 	if w := do(h, "POST", "/tickets", `{"title":"fine"}`); w.Code != 201 {
 		t.Errorf("a small body: %d %s", w.Code, w.Body)
+	}
+}
+
+// A body of thousands of unknown members is answered with the first 20 faults and their count.
+func TestErrorsAreCappedAt20(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"title":"fine"`)
+	for i := range 60000 {
+		fmt.Fprintf(&b, `,"k%05d":1`, i)
+	}
+	b.WriteString("}")
+	w := do(ticketServer(t), "POST", "/tickets", b.String())
+	p := parse(t, w.Body.String())
+	if w.Code != 400 || len(p.Errors) != 20 || !strings.HasPrefix(p.Detail, "60000 fields are invalid") || w.Body.Len() > 8<<10 {
+		t.Errorf("%d, %d errors, %q, %d bytes", w.Code, len(p.Errors), p.Detail, w.Body.Len())
 	}
 }

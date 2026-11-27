@@ -5,7 +5,9 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -71,5 +73,21 @@ func TestCheckOneFaultMessage(t *testing.T) {
 	err := Check(item, model.Record{"name": "a", "state": "open", "extra": true})
 	if err == nil || err.Error() != `unknown field "extra"` {
 		t.Errorf("got %v", err)
+	}
+}
+
+// TestFaultsAreCappedAt20: a body of many unknown members lists the first 20
+// and counts the rest, so the problem document stays small.
+func TestFaultsAreCappedAt20(t *testing.T) {
+	rec := model.Record{"name": "a"}
+	for i := range 50000 {
+		rec[fmt.Sprintf("x%05d", i)] = i
+	}
+	var inv *Invalid
+	if err := Prepare(item, rec, false); !errors.As(err, &inv) {
+		t.Fatalf("got %v, want *Invalid", err)
+	}
+	if len(inv.Errs) != 20 || !strings.HasPrefix(inv.Msg, "50000 fields are invalid") {
+		t.Errorf("%d errors, message %q", len(inv.Errs), inv.Msg)
 	}
 }

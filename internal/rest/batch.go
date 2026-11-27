@@ -71,7 +71,7 @@ func (h resourceHandler) batch(w http.ResponseWriter, req *http.Request) {
 			faulty[b["index"]] = true
 		}
 		problemWith(w, http.StatusBadRequest, codeInvalidBatch, fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(faulty), len(ops)),
-			map[string]any{"errors": bad})
+			map[string]any{"errors": bad[:min(len(bad), 20)]}) // the first 20, like a record's
 		return
 	}
 	by := stampOf(req)
