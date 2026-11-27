@@ -6,10 +6,10 @@ and knows no resource: what an agent can do is what the service's documents offe
 
 ## 1. Where it is
 
-`cmd/z0-mcp`, a program of this repository with a module of its own whose only requirement is the official Go SDK,
-`github.com/modelcontextprotocol/go-sdk` (v1.8.0). It does not import z0 and has no `replace`, so `go install` of it
-works when the repository is public; it is a client of the media type over HTTP, like any other. The tests that need a z0
-handler are in `cmd/z0-mcp/e2e`, a module of their own that is never installed.
+`cmd/z0-mcp`, a program of this repository, and `internal/mcp`, its server. The server imports the official Go SDK,
+`github.com/modelcontextprotocol/go-sdk` (v1.8.0), and the standard library only, no package of z0: it is a client of
+the media type over HTTP, like any other. The same module also serves it in the process (§9). The tests that need a z0
+handler are in `cmd/z0-mcp/e2e`.
 
 It runs on stdio, started by the agent's host. `Z0_URL` is the entry URL of the service (`http://localhost:8080/`,
 `https://shop.example/api/`). A call to the service takes at most 20 seconds, and stops when the host cancels. The
@@ -81,8 +81,7 @@ In `cmd/z0-mcp/e2e`, over the SDK's in-memory transport and a z0 handler in the 
 `walker_test.go` replayed through `open` and `run` alone (entry, create three, patch, a stale 412, read again, an
 invalid value, delete, read the deleted record, restore, update, search with a limit and `next`, a patch from an item); each
 refusal of §2; the 28 addresses of §3; a redirect that is not followed; the headers that are not sent; the four forms of
-`version`; the size answer. A break of each rule must fail a test. `bin/check` runs vet, lint, deadcode and the tests in
-this module too.
+`version`; the size answer. A break of each rule must fail a test. `bin/check` runs them with the rest.
 
 ## 7. Known gaps of the service the program meets
 
@@ -97,3 +96,13 @@ delete and restore, and a stale write made between `open` and `run`. Measured: s
 from the service, tool calls against the minimum for the task, tokens, and calls refused for an address the agent made
 up. **Stop** if fewer than 8 of 10 succeed, or if the median takes more than twice the minimum calls after one round of
 changes to the tool texts: the design is then wrong, and the alternatives are the ones of the review.
+
+## 9. In the process
+
+`z0.Run` serves `/mcp` (`<base>/mcp` under a base path) on the same server as the API, with the SDK's streamable HTTP
+handler, and `<app> mcp` runs the same server on stdio against the same service, with the store rules and the check at
+start of `serve`, and logs on stderr only. `internal/mcp` reaches the service through an `http.Client` whose transport
+calls the handler directly, at the fixed address `http://z0.local` plus the base path: no socket, and the address rule,
+the forbidden headers, the absence of redirects, the size cap and the log rule are the same code as for `Z0_URL`.
+`z0.WithoutMCP()` turns `/mcp` and the command off. `/mcp` is not a resource: the API's documents do not list it.
+There is no authentication yet, so `/mcp` has the exposure of the API.
