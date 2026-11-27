@@ -7,3 +7,5 @@ doc.go facade
 schema.go facade
 field.go facade
 run.go facade
+serve.go facade
+commands.go facade
