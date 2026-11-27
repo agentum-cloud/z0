@@ -33,6 +33,7 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store
 		"Batch":           apiBatch,
 		"SameAnswers":     apiSameAnswers,
 		"Hypermedia":      apiHypermedia,
+		"Text":            apiText,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rs := Resources()

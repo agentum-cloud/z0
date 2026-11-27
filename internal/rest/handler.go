@@ -455,6 +455,8 @@ func (h resourceHandler) check(rec model.Record) error {
 			if !f.Optional {
 				add(f.Name, model.CodeRequired, "field %q is required", f.Name)
 			}
+		case model.Forbidden(f.Type, v) != "":
+			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
 		case !model.Types[f.Type].Check(v):
 			add(f.Name, model.CodeWrongType, "field %q must be %s", f.Name, model.Types[f.Type].Form)
 		default:

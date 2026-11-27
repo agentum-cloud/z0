@@ -276,3 +276,32 @@ func TestRunServesAndStopsCleanly(t *testing.T) {
 		t.Errorf("a clean shutdown: %d %s", c, errb.String())
 	}
 }
+
+type kindSchema struct{ Schema }
+
+func (kindSchema) Fields() []Field {
+	nfd := "cafe" + string(rune(0x301))
+	return []Field{Enum("kind").Values(nfd, "plain").Default(nfd).Optional()}
+}
+
+// A Default and the Values of an Enum written as e and an accent are held and shown as one letter.
+func TestEnumAndDefaultAreNFC(t *testing.T) {
+	rs, err := resources([]any{kindSchema{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(rs, memstore.New(rs...), newConfig(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nfc := "caf" + string(rune(0xe9))
+	for _, body := range []string{`{}`, `{"kind":"` + nfc + `"}`, `{"kind":"cafe` + string(rune(0x301)) + `"}`} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/kind_schemas", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(w, req)
+		if w.Code != 201 || !strings.Contains(w.Body.String(), `"kind":"`+nfc+`"`) {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+}

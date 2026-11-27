@@ -145,15 +145,17 @@ const (
 	IndexMissing    Kind = "index is missing"
 	IndexExtra      Kind = "index is not declared"
 	DifferenceOther Kind = "differs"
+	Encoding        Kind = "database encoding is not UTF8"
 )
 
 // Blocking says the difference makes the application unsafe to start: the
 // tables or columns it reads and writes are not there, are of another type,
-// refuse a null it may write, or lack the unique index that answers 409. The
-// rest only warns.
+// refuse a null it may write, lack the unique index that answers 409, or sit in
+// a database that is not UTF8 (a Chinese value fails at write time). The rest
+// only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, UniqueMissing:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, UniqueMissing, Encoding:
 		return true
 	}
 	return false
@@ -195,6 +197,13 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]Difference, 
 		return nil, err
 	}
 	var out []Difference
+	var enc string
+	if err := db.QueryRowContext(ctx, "SHOW server_encoding").Scan(&enc); err != nil {
+		return nil, err
+	}
+	if enc != "UTF8" {
+		out = append(out, Difference{Kind: Encoding, Text: fmt.Sprintf("the database encoding is %s, z0 needs UTF8", enc)})
+	}
 	for _, c := range changes {
 		switch c := c.(type) {
 		case *schema.AddTable:

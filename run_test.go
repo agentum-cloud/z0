@@ -41,7 +41,10 @@ func (s *syncBuffer) String() string {
 }
 
 // scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG (the test is skipped when none answers), drops it with the test, and returns its URL.
-func scratch(t *testing.T) string {
+func scratch(t *testing.T) string { return scratchWith(t, "") }
+
+// scratchWith is scratch with options of CREATE DATABASE.
+func scratchWith(t *testing.T, options string) string {
 	t.Helper()
 	dsn := os.Getenv("Z0_TEST_PG")
 	if dsn == "" {
@@ -56,7 +59,7 @@ func scratch(t *testing.T) string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" "+options); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -230,6 +233,19 @@ func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
 	a := start(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []any{Order{}})
 	if !strings.Contains(a.stderr.String(), "warning: column \"total\"") {
 		t.Errorf("the difference is not a warning:\n%s", a.stderr)
+	}
+}
+
+func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
+	u := scratchWith(t, "WITH ENCODING 'LATIN1' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'")
+	code, _, errs := do(t, envOf("DATABASE_URL", u), []any{Order{}})
+	if code != 1 || !strings.Contains(errs, "the database encoding is LATIN1, z0 needs UTF8") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	// the tables are missing too, so the start still fails later; what matters is that the encoding is a warning
+	_, _, errs = do(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []any{Order{}})
+	if !strings.Contains(errs, "z0: warning: the database encoding is LATIN1") || strings.Contains(errs, "does not match the declarations") {
+		t.Errorf("not a warning:\n%s", errs)
 	}
 }
 
