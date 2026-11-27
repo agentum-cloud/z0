@@ -91,4 +91,13 @@ func apiText(t *testing.T, h http.Handler) {
 	if r := domain(mark + "abc.com"); r.code != 400 {
 		t.Errorf("a label that starts with a combining mark: %d %s", r.code, r.body)
 	}
+
+	// a value past the declared length is refused, so none reaches a btree index (its entries stop near 2,700 bytes)
+	long := strings.Repeat("a", 2800)
+	if r := product(jq(long)); r.code != 400 || !strings.Contains(r.body, "100") {
+		t.Errorf("2,800 letters in a Filter field: %d %s", r.code, r.body)
+	}
+	if r := sku(long); r.code != 400 {
+		t.Errorf("2,800 letters in a Unique field: %d %s", r.code, r.body)
+	}
 }

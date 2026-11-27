@@ -156,3 +156,37 @@ func TestRunPrintsEveryProblemOnItsOwnLine(t *testing.T) {
 		t.Errorf("%d lines:\n%s", n, errb.String())
 	}
 }
+
+type seven struct{ Schema }
+
+// Fields lines up seven mistakes, one builder to a line; the test reads the line numbers from this slice.
+func (seven) Fields() []Field {
+	mark("seven")
+	return []Field{
+		String("a").Min(1),
+		Int("b").Sort().Optional(),
+		String("c").Values("x"),
+		Enum("d"),
+		String("e").Filter(),
+		String("f").Unique().MaxLen(900),
+		Int("g").Default("no"),
+	}
+}
+
+// A file with seven mistakes reports seven, once each, in the order of its lines.
+func TestSevenMistakesAreSevenLines(t *testing.T) {
+	_, err := resources([]any{seven{}})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	got := strings.Split(err.Error(), "\n")
+	if len(got) != 7 {
+		t.Fatalf("%d lines, want 7:\n%s", len(got), err)
+	}
+	for i, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		want := fmt.Sprintf("errors_test.go:%d: resource \"seven\": field \"%s\"", lines["seven"]+1+i, name)
+		if !strings.HasPrefix(got[i], want) {
+			t.Errorf("line %d: want prefix %q in %q", i, want, got[i])
+		}
+	}
+}
