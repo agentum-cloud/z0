@@ -241,6 +241,21 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]Difference, 
 	return out, nil
 }
 
+// fillsItself reports a column whose value the database supplies: serial (Atlas shows the sequence
+// as the type, with no default), identity, or generated.
+func fillsItself(c *schema.Column) bool {
+	if _, ok := c.Type.Type.(*postgres.SerialType); ok {
+		return true
+	}
+	for _, a := range c.Attrs {
+		switch a.(type) {
+		case *postgres.Identity, *schema.GeneratedExpr:
+			return true
+		}
+	}
+	return false
+}
+
 // driftOf names one change of a table: from is the database, to the declaration.
 func driftOf(table string, c schema.Change) []Difference {
 	d := func(name string, k Kind, f string, a ...any) Difference {
@@ -250,7 +265,7 @@ func driftOf(table string, c schema.Change) []Difference {
 	case *schema.AddColumn:
 		return []Difference{d(c.C.Name, ColumnMissing, "column %q of table %q is missing", c.C.Name, table)}
 	case *schema.DropColumn:
-		if !c.C.Type.Null && c.C.Default == nil { // z0 never writes it, so every create fails
+		if !c.C.Type.Null && c.C.Default == nil && !fillsItself(c.C) { // z0 never writes it, so every create fails
 			return []Difference{d(c.C.Name, ColumnExtraRequired, "column %q of table %q is not declared and is NOT NULL without a default: every create fails (drop the column, or declare the field)", c.C.Name, table)}
 		}
 		return []Difference{d(c.C.Name, ColumnExtra, "column %q of table %q is not declared", c.C.Name, table)}

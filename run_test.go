@@ -260,6 +260,24 @@ func TestDriftBlocks(t *testing.T) {
 	}
 }
 
+// A NOT NULL column that fills itself is not a reason to stop: every create works.
+func TestAColumnThatFillsItselfWarnsOnly(t *testing.T) {
+	for _, c := range []struct{ name, sql string }{
+		{"identity", `ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY`},
+		{"serial", `ADD COLUMN ser bigserial`},
+		{"generated", `ADD COLUMN gen text GENERATED ALWAYS AS (id::text) STORED NOT NULL`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := applied(t)
+			exec(t, u, `ALTER TABLE orders `+c.sql)
+			a := start(t, envOf("DATABASE_URL", u), []any{Order{}})
+			if errs := a.stderr.String(); !strings.Contains(errs, "warning: ") || !strings.Contains(errs, "is not declared") || strings.Contains(errs, "NOT NULL without a default") {
+				t.Errorf("not a warning only:\n%s", errs)
+			}
+		})
+	}
+}
+
 type Sku struct{ Schema }
 
 func (Sku) Fields() []Field { return []Field{String("code").MaxLen(50).Unique()} }
