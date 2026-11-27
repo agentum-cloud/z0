@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -33,7 +34,10 @@ const keyTTL = 24 * time.Hour
 
 var errKeyReused = errors.New("z0: the Idempotency-Key was used with a different request")
 
-var validKey = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
+// maxKey is the longest Idempotency-Key; the text of the 400 and the OpenAPI document read it.
+const maxKey = 255
+
+var validKey = regexp.MustCompile(fmt.Sprintf(`^[\x21-\x7e]{1,%d}$`, maxKey))
 
 // idemKey reads the Idempotency-Key of a POST or a PATCH ("" for none; other
 // methods are idempotent already and ignore it). It answers 400 itself when the
@@ -51,7 +55,7 @@ func idemKey(w http.ResponseWriter, req *http.Request) (string, bool) {
 		k = k[1 : len(k)-1]
 	}
 	if !validKey.MatchString(k) {
-		problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key must be 1 to 255 printable ASCII characters without spaces")
+		problem(w, http.StatusBadRequest, codeInvalidHeader, fmt.Sprintf("Idempotency-Key must be 1 to %d printable ASCII characters without spaces", maxKey))
 		return "", false
 	}
 	return k, true
@@ -81,7 +85,7 @@ type response struct {
 func (h resourceHandler) respond(req *http.Request, code int, rec model.Record) response {
 	res := response{code: code, rec: rec}
 	if code == http.StatusCreated {
-		res.location = h.root(req) + "/" + h.r.Plural + "/" + rec["id"].(string)
+		res.location = h.collection(req) + "/" + rec["id"].(string)
 	}
 	return res
 }

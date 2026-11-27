@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/memstore"
@@ -132,5 +133,26 @@ func TestEveryAnswerWithABodyIsWrittenOnce(t *testing.T) {
 	}
 	if status, _, detail, ok := problemFor(model.ErrNotFound); !ok || status != http.StatusNotFound || detail != textNotFound {
 		t.Errorf("model.ErrNotFound answers %d %q", status, detail)
+	}
+}
+
+// The length of an Idempotency-Key is maxKey in the check, in the text of the 400 and in the OpenAPI
+// document; and the Location of a created record starts with the collection URL.
+func TestKeyLengthAndCollectionHaveOneHome(t *testing.T) {
+	h := ticketServer(t)
+	w := keyed(h, "POST", "/tickets", `{"title":"abc"}`, strings.Repeat("k", maxKey+1))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "1 to "+strconv.Itoa(maxKey)+" printable") {
+		t.Errorf("a key of %d characters: %d %s", maxKey+1, w.Code, w.Body)
+	}
+	raw, err := OpenAPI([]model.Resource{ticket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"maxLength": `+strconv.Itoa(maxKey)) || !strings.Contains(string(raw), "(1 to "+strconv.Itoa(maxKey)+" printable") {
+		t.Error("the OpenAPI document does not say maxKey")
+	}
+	created := do(h, "POST", "/tickets", `{"title":"abc"}`)
+	if loc := created.Header().Get("Location"); !strings.HasPrefix(loc, "/tickets/") {
+		t.Errorf("Location %q", loc)
 	}
 }

@@ -5,6 +5,7 @@ package rest
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -98,8 +99,8 @@ func specOperation(r model.Resource, op Operation) obj {
 			"schema": obj{"type": "string"}})
 	}
 	if op.Idempotent {
-		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
-			"schema": obj{"type": "string", "minLength": 1, "maxLength": 255}})
+		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "description": fmt.Sprintf("a key of the client's choosing (1 to %d printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice", maxKey),
+			"schema": obj{"type": "string", "minLength": 1, "maxLength": maxKey}})
 	}
 	if len(params) > 0 {
 		o["parameters"] = params

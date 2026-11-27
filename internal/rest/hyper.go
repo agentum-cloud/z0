@@ -19,6 +19,11 @@ import (
 // off (WithBasePath says it). It is a path, never a host.
 func (h resourceHandler) root(req *http.Request) string { return rootOf(h.base, req) }
 
+// collection is the URL of the resource's collection.
+func (h resourceHandler) collection(req *http.Request) string {
+	return h.root(req) + "/" + h.r.Plural
+}
+
 func rootOf(base string, req *http.Request) string {
 	uri, _, _ := strings.Cut(req.RequestURI, "?")
 	prefix := ""
@@ -68,7 +73,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	doc := make(map[string]any, len(rec)+3)
 	maps.Copy(doc, rec)
 	id, _ := rec["id"].(string)
-	collection := h.root(req) + "/" + h.r.Plural
+	collection := h.collection(req)
 	live := engine.IsLive(rec)
 	links := map[string]any{"self": link(collection + "/" + id), "collection": link(collection)}
 	controls := map[string]any{}
@@ -130,7 +135,7 @@ func searchDocs(r model.Resource) []map[string]any {
 // pageLinks are the hrefs of a page of the list: its own, the first, and the next ("" on the last
 // page). The query of the request is kept, except for the cursor, which is the page's own.
 func (h resourceHandler) pageLinks(req *http.Request, next string) (self, first, nextHref string) {
-	collection := h.root(req) + "/" + h.r.Plural
+	collection := h.collection(req)
 	vals, _ := url.ParseQuery(req.URL.RawQuery) // it parsed, or the list would have refused it
 	href := func(cursor string) string {
 		v := vals.Clone()
@@ -162,7 +167,7 @@ func linkHeader(first, next string) string {
 // collectionDoc is the document of a page of records: the links of the page, the fields
 // once, each record as a document without them, and the controls of the collection.
 func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, self, first, next string) map[string]any {
-	collection := h.root(req) + "/" + h.r.Plural
+	collection := h.collection(req)
 	links := map[string]any{"self": link(self), "first": link(first)}
 	if next != "" {
 		links["next"] = link(next)
