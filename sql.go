@@ -31,23 +31,8 @@ func quote(name string) string { return `"` + name + `"` } // names match ident,
 
 func writeTable(b *strings.Builder, r Resource) error {
 	var defs []string
-	seen := map[string]bool{}
 	for _, c := range r.Columns() {
-		if seen[c.Name] {
-			return fmt.Errorf("resource %q: column %q is produced twice (a field name collides with another field's column)", r.Name, c.Name)
-		}
-		seen[c.Name] = true
 		defs = append(defs, "  "+quote(c.Name)+" "+c.Def)
-	}
-	for _, f := range r.Fields {
-		cols := types[f.Type].columns
-		if len(cols) > 1 && !f.Required { // all of a multi-column value, or none of it
-			var nulls []string
-			for _, c := range cols {
-				nulls = append(nulls, "("+quote(f.Name+c.suffix)+" IS NULL)")
-			}
-			defs = append(defs, "  CHECK ("+strings.Join(nulls, " = ")+")")
-		}
 	}
 	table := quote(r.Plural)
 	fmt.Fprintf(b, "\nCREATE TABLE %s (\n%s\n);\n", table, strings.Join(defs, ",\n"))

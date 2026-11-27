@@ -47,18 +47,12 @@ func (r Resource) Validate() error {
 		if f.Sort && !(ordered(f.Type) && f.Required) {
 			return fmt.Errorf("resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name)
 		}
-		if f.Unique && len(types[f.Type].columns) != 1 {
-			return fmt.Errorf("resource %q: field %q cannot be Unique: its type spans several columns", r.Name, f.Name)
-		}
 		if f.Filter {
 			for _, suffix := range futureOps {
 				if strings.HasSuffix(f.Name, suffix) {
 					return fmt.Errorf("resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators z0 may add", r.Name, f.Name, suffix)
 				}
 			}
-		}
-		if f.Filter && len(types[f.Type].columns) != 1 {
-			return fmt.Errorf("resource %q: field %q cannot be filtered: its type spans several columns", r.Name, f.Name)
 		}
 	}
 	params := map[string]bool{}

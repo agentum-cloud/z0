@@ -32,60 +32,54 @@ const (
 type typeInfo struct {
 	schema  map[string]any
 	check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
-	columns []column         // the PostgreSQL columns that hold a value of this type
-	codec   codec            // converts a value to and from those columns
+	sqlType string           // the PostgreSQL type of the column that holds a value of this type
+	codec   codec            // converts a value to and from that column
 	// normalize, when set, gives the one canonical form of a string value. The
 	// handler applies it to every body and filter value, so two spellings of
 	// one value cannot be two records, or get past a Unique field.
 	normalize func(string) string
 }
 
-// column is one PostgreSQL column of a field; the name is the field name plus suffix.
-type column struct{ suffix, sqlType string }
-
-func col(sqlType string) []column { return []column{{"", sqlType}} }
-
-// codec converts a Record value to column values and back. enc gets a non-nil
-// value and returns one value per column; dec gets the column values and
-// returns nil when the value is NULL.
+// codec converts a Record value to its column value and back. enc gets a non-nil
+// value; dec gets the column value and returns nil when it is NULL.
 type codec struct {
-	enc func(v any) []any
-	dec func(vals []any) any
+	enc func(v any) any
+	dec func(v any) any
 }
 
 var (
-	plain = codec{ // one column that holds the value as it is
-		enc: func(v any) []any { return []any{v} },
-		dec: func(vals []any) any { return vals[0] },
+	plain = codec{ // the column holds the value as it is
+		enc: func(v any) any { return v },
+		dec: func(v any) any { return v },
 	}
 	intCodec = codec{
-		enc: func(v any) []any { n, _ := v.(json.Number).Int64(); return []any{n} },
-		dec: func(vals []any) any {
-			if n, ok := vals[0].(int64); ok {
+		enc: func(v any) any { n, _ := v.(json.Number).Int64(); return n },
+		dec: func(v any) any {
+			if n, ok := v.(int64); ok {
 				return json.Number(strconv.FormatInt(n, 10))
 			}
 			return nil
 		},
 	}
 	timeCodec = codec{ // the Record holds RFC 3339 text, the column a time
-		enc: func(v any) []any { t, _ := time.Parse(time.RFC3339, v.(string)); return []any{t} },
-		dec: func(vals []any) any {
-			if t, ok := vals[0].(time.Time); ok {
+		enc: func(v any) any { t, _ := time.Parse(time.RFC3339, v.(string)); return t },
+		dec: func(v any) any {
+			if t, ok := v.(time.Time); ok {
 				return t.UTC().Format(time.RFC3339Nano)
 			}
 			return nil
 		},
 	}
 	uuidCodec = codec{ // the Record holds the text form, the column 16 bytes
-		enc: func(v any) []any {
+		enc: func(v any) any {
 			b, ok := parseUUID(v.(string))
 			if !ok {
-				return []any{nil}
+				return nil
 			}
-			return []any{b}
+			return b
 		},
-		dec: func(vals []any) any {
-			if b, ok := vals[0].([16]byte); ok {
+		dec: func(v any) any {
+			if b, ok := v.([16]byte); ok {
 				return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 			}
 			return nil
@@ -109,42 +103,42 @@ var types = map[Type]typeInfo{
 	String: {
 		schema:  map[string]any{"type": "string"},
 		check:   str(func(string) bool { return true }),
-		columns: col("text"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 	Int: {
 		schema:  map[string]any{"type": "integer", "format": "int64"},
 		check:   validInt,
-		columns: col("bigint"), codec: intCodec,
+		sqlType: "bigint", codec: intCodec,
 	},
 	Bool: {
 		schema:  map[string]any{"type": "boolean"},
 		check:   func(v any) bool { _, ok := v.(bool); return ok },
-		columns: col("boolean"), codec: plain,
+		sqlType: "boolean", codec: plain,
 	},
 	Time: {
 		schema:  map[string]any{"type": "string", "format": "date-time"},
 		check:   str(validTime),
-		columns: col("timestamptz"), codec: timeCodec, normalize: normalizeTime,
+		sqlType: "timestamptz", codec: timeCodec, normalize: normalizeTime,
 	},
 	Email: {
 		schema:  map[string]any{"type": "string", "format": "email", "description": "kept in lower case"},
 		check:   str(validEmail),
-		columns: col("text"), codec: plain, normalize: strings.ToLower,
+		sqlType: "text", codec: plain, normalize: strings.ToLower,
 	},
 	Phone: {
 		schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
 		check:   str(e164.MatchString),
-		columns: col("text"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 	URL: {
 		schema:  map[string]any{"type": "string", "format": "uri"},
 		check:   str(validURL),
-		columns: col("text"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 	Domain: {
 		schema:  map[string]any{"type": "string", "format": "hostname"},
 		check:   str(validDomain),
-		columns: col("text"), codec: plain,
+		sqlType: "text", codec: plain,
 	},
 }
 

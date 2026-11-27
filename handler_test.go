@@ -404,7 +404,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		switch {
 		case !ok:
 			t.Errorf("type %d has no entry in types", ty)
-		case info.schema == nil || info.check == nil || len(info.columns) == 0:
+		case info.schema == nil || info.check == nil || info.sqlType == "":
 			t.Errorf("type %d has an incomplete entry", ty)
 		case !hasSample:
 			t.Errorf("type %d has no sample here", ty)
