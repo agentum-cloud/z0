@@ -22,3 +22,12 @@ func NoPostgres(t testing.TB, dsn string, err error) {
 	}
 	t.Skipf("no PostgreSQL at %s: %v", where, err)
 }
+
+// NoPooler is NoPostgres for the PgBouncer at addr (the tests that run behind a pooler in transaction mode).
+func NoPooler(t testing.TB, addr string, err error) {
+	t.Helper()
+	if os.Getenv("Z0_REQUIRE_PG") != "" {
+		t.Fatalf("no PgBouncer at %s and Z0_REQUIRE_PG is set: %v\nstart it with `docker compose up -d` (compose.yaml) or set Z0_TEST_PGBOUNCER", addr, err)
+	}
+	t.Skipf("no PgBouncer at %s: %v", addr, err)
+}

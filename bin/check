@@ -7,6 +7,8 @@
 # The tests that need it fail when none answers (Z0_REQUIRE_PG); a plain go test skips them.
 set -eu
 export Z0_REQUIRE_PG=1
+# PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
+export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
 cd "$(dirname "$0")/.."
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
 free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')

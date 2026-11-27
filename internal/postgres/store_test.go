@@ -25,14 +25,18 @@ import (
 // defaultDSN is a PostgreSQL 18 on the local machine (user and password z0, port 5464); Z0_TEST_PG overrides it.
 const defaultDSN = "postgres://z0:z0@127.0.0.1:5464/postgres"
 
+func testDSN() string {
+	if dsn := os.Getenv("Z0_TEST_PG"); dsn != "" {
+		return dsn
+	}
+	return defaultDSN
+}
+
 // newDB makes a database of its own for one test and drops it afterwards.
 // The tests are skipped when no PostgreSQL answers.
 func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("Z0_TEST_PG")
-	if dsn == "" {
-		dsn = defaultDSN
-	}
+	dsn := testDSN()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	admin, err := pgxpool.New(ctx, dsn)

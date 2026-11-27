@@ -88,5 +88,9 @@ first, copy the data, then remove the old one.
 | `mcp` | serves MCP on stdin and stdout |
 | `migrate diff NAME`, `migrate lint`, `migrate check` | write, analyze and check the migrations |
 
+To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer in
+transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or
+`Z0_TEST_PGBOUNCER` to use others; `bin/check` fails when either is down, a plain `go test` skips the tests that need them.
+
 Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md),
 [THIRD_PARTY.md](THIRD_PARTY.md).
