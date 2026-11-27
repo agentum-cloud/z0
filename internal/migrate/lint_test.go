@@ -158,10 +158,16 @@ func TestDriftOfADatabaseMadeFromTheDDLIsEmpty(t *testing.T) {
 
 func TestDriftNamesWhatDiffers(t *testing.T) {
 	db, u := ddlDB(t)
+	var uniq string
+	if err := db.QueryRow(`SELECT indexname FROM pg_indexes WHERE tablename = 'products' AND indexdef LIKE 'CREATE UNIQUE%' AND indexname NOT LIKE '%pkey'`).Scan(&uniq); err != nil {
+		t.Fatal(err)
+	}
 	for _, s := range []string{
+		`DROP INDEX ` + uniq,
 		`ALTER TABLE orders DROP COLUMN phone`,
 		`ALTER TABLE orders ALTER COLUMN total TYPE text`,
 		`ALTER TABLE orders ALTER COLUMN paid SET NOT NULL`,
+		`ALTER TABLE orders ALTER COLUMN number DROP NOT NULL`,
 		`ALTER TABLE orders ADD COLUMN extra int`,
 		`DROP INDEX orders_number_created_at_id_idx`,
 		`DROP TABLE products`,
@@ -175,15 +181,27 @@ func TestDriftNamesWhatDiffers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := strings.Join(got, "\n")
+	var texts []string
+	kinds := map[migrate.Kind]string{}
+	for _, d := range got {
+		texts = append(texts, d.Text)
+		kinds[d.Kind] += d.Table + "." + d.Name + " "
+	}
+	all := strings.Join(texts, "\n")
+	for k, want := range map[migrate.Kind]string{migrate.ColumnMissing: "orders.phone", migrate.ColumnType: "orders.total", migrate.ColumnNotNull: "orders.paid", migrate.ColumnNullable: "orders.number", migrate.UniqueMissing: "products.",
+		migrate.ColumnExtra: "orders.extra", migrate.IndexMissing: "orders.orders_number_created_at_id_idx", migrate.TableMissing: "products."} {
+		if !strings.Contains(kinds[k], want) {
+			t.Errorf("kind %q: %q, want %q", k, kinds[k], want)
+		}
+	}
 	for _, want := range []string{`column "phone" of table "orders" is missing`, `column "total" of table "orders" differs: the type is text, declared`,
-		`column "paid" of table "orders" differs: nullable is false`, `column "extra" of table "orders" is not declared`,
+		`column "paid" of table "orders" differs: nullable is false`, `unique index`, `column "extra" of table "orders" is not declared`,
 		`index "orders_number_created_at_id_idx" of table "orders" is missing`, `table "products" is missing`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no %q in\n%s", want, all)
 		}
 	}
-	if strings.Contains(all, "app_owned") || len(got) != 6 {
+	if strings.Contains(all, "app_owned") || len(got) != 8 {
 		t.Errorf("%d findings:\n%s", len(got), all)
 	}
 }

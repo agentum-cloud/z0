@@ -2,18 +2,16 @@ package z0
 
 import (
 	"context"
-	"errors"
+	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/explorer"
-	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 )
@@ -32,9 +30,13 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // WithoutExplorer leaves out the page at /_explorer, which draws the links, fields and controls of what it opens.
 func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 
-// Run serves the API of schemas and exits the program: 0 after a clean shutdown (SIGINT or SIGTERM), 1 when it cannot start,
-// 2 for a command it does not know. schemas is the explicit list of the schema types, such as schema.All. The environment says
-// where the records are kept: Z0_STORE=memory keeps them in memory, and PORT says the port (localhost:8080 when it is not set).
+// Run is the program of the application: it runs the command of os.Args (serve when there is none, ddl, migrate diff|lint|check) over
+// schemas, the explicit list of the schema types such as schema.All, and exits with 0 when it went well, 1 when it could not
+// (also when migrate lint or check found something), 2 for a command or flag it does not know. serve answers until SIGINT or
+// SIGTERM. The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the output of
+// ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused); PORT says the port
+// (localhost:8080 when it is not set); Z0_SCHEMA_CHECK=warn lets serve start on a database that differs from the declarations;
+// Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
 func Run(schemas []any, opts ...Option) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr, schemas, opts...)
@@ -42,55 +44,58 @@ func Run(schemas []any, opts ...Option) {
 	os.Exit(code)
 }
 
+const usage = `usage: <app> [serve]                 serve the API (the default)
+       <app> ddl                     print the DDL of the tables
+       <app> migrate diff NAME       write the migration that reaches the declarations
+       <app> migrate lint            analyze the migrations
+       <app> migrate check           fail when the migrations do not reach the declarations
+migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.
+`
+
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []any, opts ...Option) int {
-	if len(args) > 1 || len(args) == 1 && args[0] != "serve" {
-		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\nusage: serve (the default)\n", args[0])
-		return 2
+	cmd, rest := "serve", args
+	if len(args) > 0 {
+		cmd, rest = args[0], args[1:]
+	}
+	switch cmd {
+	case "serve", "ddl":
+		f := flagSet(cmd, stderr)
+		if f.Parse(rest) != nil || f.NArg() != 0 {
+			return usageError(stderr)
+		}
+	case "migrate":
+		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas)
+	default:
+		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
+		return usageError(stderr)
 	}
 	rs, err := resources(schemas)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if getenv("Z0_STORE") != "memory" {
-		_, _ = fmt.Fprintln(stderr, "z0: no store: set Z0_STORE=memory to keep the records in memory")
-		return 1
+	if cmd == "ddl" {
+		ddl, err := migrate.DDL(rs)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "z0:", err)
+			return 1
+		}
+		_, _ = io.WriteString(stdout, ddl)
+		return 0
 	}
-	h, err := newHandler(rs, memstore.New(rs...), newConfig(opts))
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "z0:", err)
-		return 1
-	}
-	addr := "localhost:8080"
-	if p := getenv("PORT"); p != "" {
-		addr = ":" + p
-	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "z0:", err)
-		return 1
-	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ln) }()
-	_, _ = fmt.Fprintf(stdout, "z0: serving on http://%s\n", ln.Addr())
-	select {
-	case err = <-done:
-		_, _ = fmt.Fprintln(stderr, "z0:", err)
-		return 1
-	case <-ctx.Done():
-	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
-		_, _ = fmt.Fprintln(stderr, "z0: shutdown:", err)
-		return 1
-	}
-	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
-		_, _ = fmt.Fprintln(stderr, "z0:", err)
-		return 1
-	}
-	return 0
+	return serve(ctx, rs, getenv, stdout, stderr, newConfig(opts))
+}
+
+func flagSet(name string, stderr io.Writer) *flag.FlagSet {
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
+	f.SetOutput(stderr)
+	f.Usage = func() {}
+	return f
+}
+
+func usageError(stderr io.Writer) int {
+	_, _ = io.WriteString(stderr, usage)
+	return 2
 }
 
 func newConfig(opts []Option) config {

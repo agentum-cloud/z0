@@ -1,0 +1,346 @@
+package z0
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG (the test is skipped when none answers), drops it with the test, and returns its URL.
+func scratch(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("Z0_TEST_PG")
+	if dsn == "" {
+		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	name := fmt.Sprintf("z0_test_%x", b)
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
+		_ = admin.Close(context.Background())
+	})
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	return u.String()
+}
+
+func exec(t *testing.T, dbURL string, stmts ...string) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(ctx) }()
+	for _, s := range stmts {
+		if _, err := c.Exec(ctx, s); err != nil {
+			t.Fatalf("%.60s: %v", s, err)
+		}
+	}
+}
+
+func envOf(kv ...string) func(string) string {
+	m := map[string]string{}
+	for i := 0; i < len(kv); i += 2 {
+		m[kv[i]] = kv[i+1]
+	}
+	return func(k string) string { return m[k] }
+}
+
+// do runs a command that ends by itself.
+func do(t *testing.T, getenv func(string) string, schemas []any, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var o, e syncBuffer
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	code = run(ctx, args, getenv, &o, &e, schemas)
+	return code, o.String(), e.String()
+}
+
+// app is a running serve.
+type app struct {
+	base   string
+	stderr *syncBuffer
+	cancel context.CancelFunc
+	done   chan int
+}
+
+func start(t *testing.T, getenv func(string) string, schemas []any) *app {
+	t.Helper()
+	var o, e syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &app{stderr: &e, cancel: cancel, done: make(chan int, 1)}
+	g := func(k string) string {
+		if k == "PORT" {
+			return "0"
+		}
+		return getenv(k)
+	}
+	go func() { a.done <- run(ctx, nil, g, &o, &e, schemas) }()
+	t.Cleanup(func() { cancel() })
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if s := o.String(); strings.Contains(s, "serving on") {
+			a.base = "http://127.0.0.1:" + s[strings.LastIndex(s, ":")+1:]
+			a.base = strings.TrimSpace(a.base)
+			return a
+		}
+		select {
+		case code := <-a.done:
+			t.Fatalf("serve ended with %d: %s", code, e.String())
+		default:
+		}
+	}
+	t.Fatalf("serve did not start: %s", e.String())
+	return nil
+}
+
+func (a *app) stop(t *testing.T) int {
+	t.Helper()
+	a.cancel()
+	select {
+	case code := <-a.done:
+		return code
+	case <-time.After(30 * time.Second):
+		t.Fatal("serve did not end")
+		return -1
+	}
+}
+
+func (a *app) post(t *testing.T, path, body string) int {
+	t.Helper()
+	r, err := http.Post(a.base+path, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Body.Close()
+	return r.StatusCode
+}
+
+// applied is a scratch database with the tables of the DDL that ddl printed.
+func applied(t *testing.T) string {
+	t.Helper()
+	u := scratch(t)
+	code, ddl, _ := do(t, envOf(), []any{Order{}}, "ddl")
+	if code != 0 {
+		t.Fatalf("ddl: %d", code)
+	}
+	exec(t, u, ddl)
+	return u
+}
+
+func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {
+	code, out, errs := do(t, envOf("DATABASE_URL", scratch(t)), []any{Order{}})
+	if code != 1 || out != "" {
+		t.Fatalf("%d %q", code, out)
+	}
+	for _, want := range []string{`table "orders" is missing`, "ddl", "migrate diff"} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("no %q in\n%s", want, errs)
+		}
+	}
+}
+
+func TestServeOnTheTablesOfTheDDL(t *testing.T) {
+	a := start(t, envOf("DATABASE_URL", applied(t)), []any{Order{}})
+	if c := a.post(t, "/orders", `{"number":"A1"}`); c != 201 {
+		t.Errorf("POST: %d", c)
+	}
+	r, err := http.Get(a.base + "/orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r.Body)
+	_ = r.Body.Close()
+	if r.StatusCode != 200 || !strings.Contains(string(b), `"A1"`) {
+		t.Errorf("GET: %d %s", r.StatusCode, b)
+	}
+	if c := a.stop(t); c != 0 {
+		t.Errorf("exit %d: %s", c, a.stderr)
+	}
+}
+
+func TestAnExtraColumnWarnsAndServes(t *testing.T) {
+	u := applied(t)
+	exec(t, u, `ALTER TABLE orders ADD COLUMN extra int`, `DROP INDEX orders_paid_created_at_id_idx`)
+	a := start(t, envOf("DATABASE_URL", u), []any{Order{}})
+	for _, want := range []string{"warning", `column "extra"`, `index "orders_paid_created_at_id_idx"`} {
+		if !strings.Contains(a.stderr.String(), want) {
+			t.Errorf("no %q in\n%s", want, a.stderr)
+		}
+	}
+	if c := a.post(t, "/orders", `{"number":"A1"}`); c != 201 {
+		t.Errorf("POST: %d", c)
+	}
+}
+
+func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
+	u := applied(t)
+	exec(t, u, `ALTER TABLE orders ALTER COLUMN total TYPE text`)
+	code, _, errs := do(t, envOf("DATABASE_URL", u), []any{Order{}})
+	if code != 1 || !strings.Contains(errs, `column "total" of table "orders" differs: the type is text`) || !strings.Contains(errs, "migrate diff") {
+		t.Fatalf("%d %s", code, errs)
+	}
+	a := start(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []any{Order{}})
+	if !strings.Contains(a.stderr.String(), "warning: column \"total\"") {
+		t.Errorf("the difference is not a warning:\n%s", a.stderr)
+	}
+}
+
+func TestADatabaseAndAMemoryStoreAreRefused(t *testing.T) {
+	code, _, errs := do(t, envOf("DATABASE_URL", scratch(t), "Z0_STORE", "memory"), []any{Order{}})
+	if code != 1 || !strings.Contains(errs, "choose one") {
+		t.Errorf("%d %s", code, errs)
+	}
+	if code, _, errs := do(t, envOf(), []any{Order{}}); code != 1 || !strings.Contains(errs, "no store") {
+		t.Errorf("no store: %d %s", code, errs)
+	}
+}
+
+func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
+	code, out, errs := do(t, envOf(), []any{Order{}}, "ddl")
+	want, err := os.ReadFile("testdata/order.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 || out != string(want) || errs != "" {
+		t.Errorf("%d, stderr %q, stdout equal to the golden: %t", code, errs, out == string(want))
+	}
+}
+
+func TestUsage(t *testing.T) {
+	for _, args := range [][]string{{"nope"}, {"serve", "extra"}, {"serve", "-bogus"}, {"ddl", "x"}, {"migrate"}, {"migrate", "up"}, {"migrate", "diff"}, {"migrate", "check", "x"}, {"migrate", "lint", "-bogus"}} {
+		code, out, errs := do(t, envOf(), []any{Order{}}, args...)
+		if code != 2 || out != "" || !strings.Contains(errs, "usage:") {
+			t.Errorf("%v: %d %q %q", args, code, out, errs)
+		}
+	}
+}
+
+type Product struct{ Schema }
+
+func (Product) Fields() []Field { return []Field{String("sku").Unique()} }
+
+// The names sort the files that one second would give the same version.
+func TestMigrateDiffThenCheckThenLint(t *testing.T) {
+	dev := scratch(t)
+	dir := filepath.Join(t.TempDir(), "migrations")
+	g := envOf("Z0_DEV_DATABASE_URL", dev)
+	both := []any{Order{}, Product{}}
+	if code, _, errs := do(t, g, both, "migrate", "check", "-dir", dir); code != 1 {
+		t.Errorf("check before any migration: %d %s", code, errs)
+	}
+	code, out, errs := do(t, g, both, "migrate", "diff", "-dir", dir, "a_create")
+	if code != 0 || !strings.Contains(out, "a_create.sql") {
+		t.Fatalf("diff: %d %q %s", code, out, errs)
+	}
+	if _, err := os.Stat(strings.TrimSpace(out)); err != nil {
+		t.Errorf("the file it names: %v", err)
+	}
+	if code, _, errs := do(t, g, both, "migrate", "check", "-dir", dir); code != 0 {
+		t.Errorf("check after diff: %d %s", code, errs)
+	}
+	if code, out, _ := do(t, g, both, "migrate", "diff", "-dir", dir, "again"); code != 0 || strings.TrimSpace(out) != "no changes" {
+		t.Errorf("diff again: %d %q", code, out)
+	}
+	if code, out, _ := do(t, g, both, "migrate", "lint", "-dir", dir); code != 0 || out != "" {
+		t.Errorf("lint of the first file: %d %q", code, out)
+	}
+	// the declarations lose a resource: check fails, and the migration that drops its table is destructive
+	one := []any{Order{}}
+	if code, _, _ := do(t, g, one, "migrate", "check", "-dir", dir); code != 1 {
+		t.Errorf("check after a change of the declarations: %d", code)
+	}
+	if code, _, errs := do(t, g, one, "migrate", "diff", "-dir", dir, "b_drop"); code != 0 {
+		t.Fatalf("diff drop: %d %s", code, errs)
+	}
+	code, out, errs = do(t, g, one, "migrate", "lint", "-dir", dir)
+	if code != 1 || !strings.Contains(out, "b_drop.sql:") || !strings.Contains(out, "DS102") {
+		t.Errorf("lint of a destructive file: %d %q %s", code, out, errs)
+	}
+}
+
+func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
+	code, _, errs := do(t, envOf("DATABASE_URL", "postgres://x"), []any{Order{}}, "migrate", "check", "-dir", t.TempDir())
+	if code != 1 || !strings.Contains(errs, "Z0_DEV_DATABASE_URL") {
+		t.Errorf("%d %s", code, errs)
+	}
+}
+
+// A request that is half read when the signal comes is answered before the program ends.
+func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
+	a := start(t, envOf("Z0_STORE", "memory"), []any{Order{}})
+	conn, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	body := `{"number":"A1"}`
+	_, _ = fmt.Fprintf(conn, "POST /orders HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body[:5])
+	time.Sleep(200 * time.Millisecond)
+	a.cancel()
+	select {
+	case code := <-a.done:
+		t.Fatalf("the program ended with %d with a request in flight", code)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_, _ = io.WriteString(conn, body[5:])
+	r, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.StatusCode != 201 {
+		t.Errorf("the request in flight: %d", r.StatusCode)
+	}
+	select {
+	case code := <-a.done:
+		if code != 0 {
+			t.Errorf("exit %d", code)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the program did not end")
+	}
+}

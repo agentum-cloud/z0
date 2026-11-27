@@ -129,12 +129,48 @@ func inspect(ctx context.Context, drv migrate.Driver) (*schema.Realm, error) {
 	return drv.InspectRealm(ctx, &schema.InspectRealmOption{Schemas: []string{"public"}})
 }
 
+// Kind says what differs between a table of the database and its declaration.
+type Kind string
+
+const (
+	TableMissing    Kind = "table is missing"
+	ColumnMissing   Kind = "column is missing"
+	ColumnExtra     Kind = "column is not declared"
+	ColumnType      Kind = "column has another type"
+	ColumnNotNull   Kind = "column is NOT NULL, declared to allow null"
+	ColumnNullable  Kind = "column allows null, declared required"
+	UniqueMissing   Kind = "unique index is missing"
+	IndexMissing    Kind = "index is missing"
+	IndexExtra      Kind = "index is not declared"
+	DifferenceOther Kind = "differs"
+)
+
+// Blocking says the difference makes the application unsafe to start: the
+// tables or columns it reads and writes are not there, are of another type,
+// refuse a null it may write, or lack the unique index that answers 409. The
+// rest only warns.
+func (k Kind) Blocking() bool {
+	switch k {
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, UniqueMissing:
+		return true
+	}
+	return false
+}
+
+// Difference is one finding of Drift. Name is the column or the index, empty
+// for a table; Text says it in words.
+type Difference struct {
+	Table, Name string
+	Kind        Kind
+	Text        string
+}
+
 // Drift compares the tables of rs, and the table of the Idempotency-Keys, in
-// the schema "public" of db with their declarations and says in words what
-// differs. It only reads. A table the application owns and z0 does not declare
-// is never looked at; a column or an index a table of z0 has beyond its
-// declaration is reported.
-func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]string, error) {
+// the schema "public" of db with their declarations and says what differs. It
+// only reads and does not close db. A table the application owns and z0 does
+// not declare is never looked at; a column or an index a table of z0 has beyond
+// its declaration is reported.
+func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]Difference, error) {
 	realm, err := Realm(rs)
 	if err != nil {
 		return nil, err
@@ -156,45 +192,62 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	var out []Difference
 	for _, c := range changes {
 		switch c := c.(type) {
 		case *schema.AddTable:
-			out = append(out, fmt.Sprintf("table %q is missing", c.T.Name))
+			out = append(out, Difference{Table: c.T.Name, Kind: TableMissing, Text: fmt.Sprintf("table %q is missing", c.T.Name)})
 		case *schema.ModifyTable:
 			for _, m := range c.Changes {
-				out = append(out, driftOf(c.T.Name, m))
+				out = append(out, driftOf(c.T.Name, m)...)
 			}
 		default:
-			out = append(out, fmt.Sprintf("the schema differs: %T", c))
+			out = append(out, Difference{Kind: DifferenceOther, Text: fmt.Sprintf("the schema differs: %T", c)})
 		}
 	}
 	return out, nil
 }
 
-func driftOf(table string, c schema.Change) string {
+// driftOf names one change of a table: from is the database, to the declaration.
+func driftOf(table string, c schema.Change) []Difference {
+	d := func(name string, k Kind, f string, a ...any) Difference {
+		return Difference{Table: table, Name: name, Kind: k, Text: fmt.Sprintf(f, a...)}
+	}
 	switch c := c.(type) {
 	case *schema.AddColumn:
-		return fmt.Sprintf("column %q of table %q is missing", c.C.Name, table)
+		return []Difference{d(c.C.Name, ColumnMissing, "column %q of table %q is missing", c.C.Name, table)}
 	case *schema.DropColumn:
-		return fmt.Sprintf("column %q of table %q is not declared", c.C.Name, table)
+		return []Difference{d(c.C.Name, ColumnExtra, "column %q of table %q is not declared", c.C.Name, table)}
 	case *schema.ModifyColumn:
-		s := fmt.Sprintf("column %q of table %q differs", c.From.Name, table)
+		var out []Difference
 		if c.Change.Is(schema.ChangeType) {
-			s += fmt.Sprintf(": the type is %s, declared %s", typeOf(c.From), typeOf(c.To))
+			out = append(out, d(c.From.Name, ColumnType, "column %q of table %q differs: the type is %s, declared %s", c.From.Name, table, typeOf(c.From), typeOf(c.To)))
 		}
 		if c.Change.Is(schema.ChangeNull) {
-			s += fmt.Sprintf(": nullable is %t, declared %t", c.From.Type.Null, c.To.Type.Null)
+			k := ColumnNullable // the database allows null, the declaration requires a value
+			if c.To.Type.Null {
+				k = ColumnNotNull
+			}
+			out = append(out, d(c.From.Name, k, "column %q of table %q differs: nullable is %t, declared %t", c.From.Name, table, c.From.Type.Null, c.To.Type.Null))
 		}
-		return s
+		if len(out) == 0 {
+			out = append(out, d(c.From.Name, DifferenceOther, "column %q of table %q differs", c.From.Name, table))
+		}
+		return out
 	case *schema.AddIndex:
-		return fmt.Sprintf("index %q of table %q is missing", c.I.Name, table)
+		if c.I.Unique {
+			return []Difference{d(c.I.Name, UniqueMissing, "unique index %q of table %q is missing", c.I.Name, table)}
+		}
+		return []Difference{d(c.I.Name, IndexMissing, "index %q of table %q is missing", c.I.Name, table)}
 	case *schema.DropIndex:
-		return fmt.Sprintf("index %q of table %q is not declared", c.I.Name, table)
+		return []Difference{d(c.I.Name, IndexExtra, "index %q of table %q is not declared", c.I.Name, table)}
 	case *schema.ModifyIndex:
-		return fmt.Sprintf("index %q of table %q differs", c.From.Name, table)
+		if c.To.Unique && !c.From.Unique {
+			return []Difference{d(c.From.Name, UniqueMissing, "index %q of table %q is not unique, declared unique", c.From.Name, table)}
+		}
+		return []Difference{d(c.From.Name, DifferenceOther, "index %q of table %q differs", c.From.Name, table)}
 	}
-	return fmt.Sprintf("table %q differs: %T", table, c)
+	return []Difference{d("", DifferenceOther, "table %q differs: %T", table, c)}
 }
 
 func typeOf(c *schema.Column) string {
