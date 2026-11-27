@@ -15,17 +15,18 @@ import (
 var SystemFields = []struct {
 	Name   string
 	Schema map[string]any
-	sql    string // the column definition after the name
+	typ    string // the PostgreSQL type of the column
+	null   bool   // the column may be NULL
 	codec  codec
 }{
-	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid PRIMARY KEY", uuidCodec},
-	{"version", map[string]any{"type": "integer", "format": "int64"}, "bigint NOT NULL", intCodec},
-	{"created_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL", timeCodec},
-	{"updated_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL", timeCodec},
-	{"created_by", map[string]any{"type": "string"}, "text", plain},
-	{"updated_by", map[string]any{"type": "string"}, "text", plain},
-	{"deleted_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", timeCodec},
-	{"deleted_by", map[string]any{"type": "string"}, "text", plain},
+	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid", false, uuidCodec},
+	{"version", map[string]any{"type": "integer", "format": "int64"}, "bigint", false, intCodec},
+	{"created_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", false, timeCodec},
+	{"updated_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", false, timeCodec},
+	{"created_by", map[string]any{"type": "string"}, "text", true, plain},
+	{"updated_by", map[string]any{"type": "string"}, "text", true, plain},
+	{"deleted_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", true, timeCodec},
+	{"deleted_by", map[string]any{"type": "string"}, "text", true, plain},
 }
 
 // StripSystem removes the system fields a client sent; they are read-only.

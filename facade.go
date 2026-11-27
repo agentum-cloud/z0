@@ -7,6 +7,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/explorer"
 	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 )
@@ -16,6 +17,12 @@ import (
 // see the documents. No resource can have that path, since a plural starts with a letter.
 // The page is off unless asked for, since it is one more thing to serve.
 func WithExplorer() Option { return rest.WithPage("GET /_explorer", explorer.Page) }
+
+// SQL returns the PostgreSQL DDL for rs: one table per resource, named by its
+// plural, with the system fields first, and the table of the Idempotency-Keys.
+// The text is for a person to read and run with a migration tool; z0 never
+// executes it.
+func SQL(rs []model.Resource) (string, error) { return migrate.DDL(rs) }
 
 // What a user names and the model layer declares: the library's public names stay in this package until the public face is
 // closed. The declarations and their methods are in internal/model.

@@ -91,11 +91,11 @@ func ValidateAll(rs []Resource) error {
 		taken[r.Plural] = true
 	}
 	for _, r := range rs {
-		for _, u := range r.UniqueIndexes() {
-			if taken[u.Name] {
-				return fmt.Errorf("resource %q: the unique index %q of field %q has the name of a table or another index", r.Name, u.Name, u.Field)
+		for _, ix := range r.Table().Indexes {
+			if taken[ix.Name] {
+				return fmt.Errorf("resource %q: the index %q has the name of a table or another index (rename a field)", r.Name, ix.Name)
 			}
-			taken[u.Name] = true
+			taken[ix.Name] = true
 		}
 	}
 	return nil

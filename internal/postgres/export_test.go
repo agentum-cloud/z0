@@ -10,3 +10,6 @@ import (
 func (s *Store) RunForTest(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return s.run(ctx, fn)
 }
+
+// InsertForTest is the INSERT statement of a resource's table.
+func (s *Store) InsertForTest(resource string) string { return s.tables[resource].insert }

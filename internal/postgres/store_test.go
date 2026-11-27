@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
@@ -60,7 +60,7 @@ func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 
-	ddl, err := z0.SQL(rs)
+	ddl, err := migrate.DDL(rs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,5 +143,30 @@ func TestRetryRules(t *testing.T) {
 		if c.code == "40001" && c.wantErr && !errors.Is(err, model.ErrContention) {
 			t.Errorf("the end of a serialization failure should be ErrContention, got %v", err)
 		}
+	}
+}
+
+// The columns the Store writes are the columns of the Realm that migrate.DDL
+// plans: both come from model.Resource.Columns, and this shows it.
+func TestTheStoreWritesTheColumnsOfTheRealm(t *testing.T) {
+	rs := []model.Resource{{Name: "order", Plural: "orders", Fields: []model.Field{
+		{Name: "number", Type: model.String, Required: true, Unique: true},
+		{Name: "total", Type: model.Int, Filter: true},
+	}}}
+	s, err := postgres.New(newDB(t, rs), rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realm, err := migrate.Realm(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl, _ := realm.Schemas[0].Table("orders")
+	var cols []string
+	for _, c := range tbl.Columns {
+		cols = append(cols, `"`+c.Name+`"`)
+	}
+	if got, want := s.InsertForTest("order"), `INSERT INTO "orders" (`+strings.Join(cols, ", ")+`) VALUES (`; !strings.HasPrefix(got, want) {
+		t.Errorf("the INSERT of the Store is\n%s\nthe Realm has\n%s", got, want)
 	}
 }

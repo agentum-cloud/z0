@@ -55,7 +55,7 @@ func TestTheUniqueIndexIsInTheDDL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `CREATE UNIQUE INDEX "products_sku_key" ON "products" ("sku") WHERE "deleted_at" IS NULL;`
+	want := `CREATE UNIQUE INDEX "products_sku_key" ON "products" ("sku") WHERE (deleted_at IS NULL);`
 	if !strings.Contains(ddl, want) {
 		t.Errorf("missing %s in:\n%s", want, ddl)
 	}

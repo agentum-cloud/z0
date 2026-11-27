@@ -3,27 +3,86 @@ package model
 import (
 	"fmt"
 	"hash/fnv"
+	"strings"
 )
 
-// Column is one PostgreSQL column of a resource's table; Def is what follows
-// the name in CREATE TABLE.
-type Column struct{ Name, Def string }
+// Column is one column of a table, as data: its name, the PostgreSQL type
+// (one of text, bigint, boolean, timestamptz, uuid, bytea, integer) and whether
+// it may be NULL. The tables carry no default, so there is no field for one.
+type Column struct {
+	Name, Type string
+	Null       bool
+}
+
+// Index is an index of a table. Live says it holds only the rows that are not
+// deleted (WHERE deleted_at IS NULL); the lists of the API skip deleted rows.
+type Index struct {
+	Name    string
+	Columns []string
+	Unique  bool
+	Live    bool
+}
+
+// Table is the one description of a table z0 needs: Realm in internal/migrate
+// builds the DDL from it and a Store writes the same columns.
+type Table struct {
+	Name       string
+	Columns    []Column
+	PrimaryKey []string
+	Indexes    []Index
+}
+
+// KeysTable is the table of the Idempotency-Keys. A Store reads and writes it
+// with these column names.
+var KeysTable = Table{
+	Name: "z0_idempotency",
+	Columns: []Column{
+		{"actor", "text", false}, {"key", "text", false}, {"fingerprint", "bytea", false}, {"status", "integer", false},
+		{"etag", "text", false}, {"location", "text", false}, {"body", "bytea", false}, {"created_at", "timestamptz", false},
+	},
+	PrimaryKey: []string{"actor", "key"},
+	Indexes:    []Index{{Name: "z0_idempotency_created_at_idx", Columns: []string{"created_at"}}},
+}
 
 // Columns lists the columns of r's table in order: system fields, then the
 // fields of r. SQL, Values and FromValues agree with it.
 func (r Resource) Columns() []Column {
 	var cs []Column
 	for _, sf := range SystemFields {
-		cs = append(cs, Column{sf.Name, sf.sql})
+		cs = append(cs, Column{sf.Name, sf.typ, sf.null})
 	}
 	for _, f := range r.Fields {
-		def := Types[f.Type].SqlType
-		if f.Required {
-			def += " NOT NULL"
-		}
-		cs = append(cs, Column{f.Name, def})
+		cs = append(cs, Column{f.Name, Types[f.Type].SqlType, !f.Required})
 	}
 	return cs
+}
+
+// Table is the table of r, named by its plural. The indexes serve the lists the
+// API allows: the default order, the built-in updated_at sort, and what each
+// field declares; they skip deleted rows. The name of an index is the table and
+// its columns and "_idx", or for a unique index the table, the field and "_key"
+// (as PostgreSQL would name them), cut and hashed to 63 bytes.
+//
+// ponytail: a list with include_deleted does not use these indexes.
+func (r Resource) Table() Table {
+	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
+	for _, u := range r.UniqueIndexes() {
+		t.Indexes = append(t.Indexes, Index{Name: u.Name, Columns: []string{u.Field}, Unique: true, Live: true})
+	}
+	index := func(cols ...string) {
+		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + strings.Join(cols, "_") + "_idx"), Columns: cols, Live: true})
+	}
+	index("created_at", "id")
+	index("updated_at", "id")
+	for _, f := range r.Fields {
+		if f.Sort {
+			index(f.Name, "id") // ORDER BY name, id and the keyset after it
+		}
+		if f.Filter {
+			index(f.Name, "created_at", "id") // name = x, in the default order
+		}
+	}
+	return t
 }
 
 // Values converts rec to one value per column of Columns, nil for NULL.

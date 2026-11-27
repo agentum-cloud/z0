@@ -36,11 +36,10 @@ var pkgLayer = map[string]int{
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
 // stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
-// with z0.SQL of the root, which story 2.3 replaces by internal/migrate: that line goes then.
+// with the DDL of internal/migrate, a package of the same layer.
 var testMay = map[string][]string{
-	"": {"internal/storetest"},
-	// ponytail: z0.SQL is in the root until story 2.3; then the line goes
-	"internal/postgres": {"."},
+	"":                  {"internal/storetest"},
+	"internal/postgres": {"internal/migrate"},
 }
 
 func testMayImport(from, to string) bool {

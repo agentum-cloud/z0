@@ -1,5 +1,5 @@
 // Package postgres is the PostgreSQL Store of z0. Its tables are the ones
-// z0.SQL writes. Every write transaction runs at SERIALIZABLE and is run again
+// migrate.DDL writes. Every write transaction runs at SERIALIZABLE and is run again
 // when PostgreSQL asks for it.
 package postgres
 
@@ -37,7 +37,7 @@ type Store struct {
 	tables map[string]*table // by resource name
 }
 
-// New returns a Store over pool for rs, whose tables must already exist (see z0.SQL).
+// New returns a Store over pool for rs, whose tables must already exist (see migrate.DDL).
 func New(pool *pgxpool.Pool, rs []model.Resource) (*Store, error) {
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
@@ -74,8 +74,30 @@ func New(pool *pgxpool.Pool, rs []model.Resource) (*Store, error) {
 	return s, nil
 }
 
-// keysTable is the table z0.SQL writes for the Idempotency-Keys.
-const keysTable = "z0_idempotency"
+// keysTable is the table of the Idempotency-Keys; its columns are those of
+// model.KeysTable, in order: actor, key, then what a KeyRecord holds.
+var (
+	keysTable  = model.KeysTable.Name
+	keysSelect = quoteAll(model.KeysTable.Columns[2:])
+	keysInsert = quoteAll(model.KeysTable.Columns)
+	keysMarks  = marks(len(model.KeysTable.Columns))
+)
+
+func quoteAll(cs []model.Column) string {
+	var q []string
+	for _, c := range cs {
+		q = append(q, `"`+c.Name+`"`)
+	}
+	return strings.Join(q, ", ")
+}
+
+func marks(n int) string {
+	var m []string
+	for i := 1; i <= n; i++ {
+		m = append(m, fmt.Sprintf("$%d", i))
+	}
+	return strings.Join(m, ", ")
+}
 
 func (s *Store) needTable(ctx context.Context, name, what string) error {
 	var exists bool
@@ -83,7 +105,7 @@ func (s *Store) needTable(ctx context.Context, name, what string) error {
 		return fmt.Errorf("postgres: looking for the table of %s: %w", what, err)
 	}
 	if !exists {
-		return fmt.Errorf("postgres: the table %q of %s does not exist; run the DDL of z0.SQL first", name, what)
+		return fmt.Errorf("postgres: the table %q of %s does not exist; run migrate.DDL first", name, what)
 	}
 	return nil
 }
@@ -293,7 +315,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 
 func (tx *pgTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {
 	k := model.KeyRecord{Actor: actor, Key: key}
-	err := tx.q.QueryRow(tx.ctx, `SELECT "fingerprint", "status", "etag", "location", "body", "created_at" FROM "`+keysTable+
+	err := tx.q.QueryRow(tx.ctx, `SELECT `+keysSelect+` FROM "`+keysTable+
 		`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" >= $3`, actor, key, since).
 		Scan(&k.Fingerprint, &k.Status, &k.ETag, &k.Location, &k.Body, &k.At)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -313,8 +335,7 @@ func (tx *pgTx) SaveKey(k model.KeyRecord, since time.Time) error {
 		k.Actor, k.Key, since); err != nil {
 		return err
 	}
-	_, err := tx.q.Exec(tx.ctx, `INSERT INTO "`+keysTable+`" ("actor", "key", "fingerprint", "status", "etag", "location", "body", "created_at")
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, k.Actor, k.Key, k.Fingerprint, k.Status, k.ETag, k.Location, k.Body, k.At)
+	_, err := tx.q.Exec(tx.ctx, `INSERT INTO "`+keysTable+`" (`+keysInsert+`) VALUES (`+keysMarks+`)`, k.Actor, k.Key, k.Fingerprint, k.Status, k.ETag, k.Location, k.Body, k.At)
 	return err
 }
 
