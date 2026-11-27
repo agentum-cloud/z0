@@ -68,7 +68,7 @@ func TestEveryWriteNormalizesAndRefuses(t *testing.T) {
 	if w := do(h, "PATCH", path, `{"text":`+quote(nfdKind)+`}`); w.Code != 200 || !strings.Contains(w.Body.String(), quote(nfc)) {
 		t.Errorf("PATCH in NFD: %d %s", w.Code, w.Body)
 	}
-	if w := do(h, "PATCH", path, `{"text":`+quote("a‮b")+`}`); w.Code != 400 || codeOf(t, w) != "invalid_record" || !strings.Contains(w.Body.String(), `"forbidden_character"`) {
+	if w := do(h, "PATCH", path, `{"text":`+quote("a\u202eb")+`}`); w.Code != 400 || codeOf(t, w) != "invalid_record" || !strings.Contains(w.Body.String(), `"forbidden_character"`) {
 		t.Errorf("PATCH with an override: %d %s", w.Code, w.Body)
 	}
 	if w := do(h, "PUT", path, `{"text":`+quote(nfdKind)+`}`); w.Code != 200 || !strings.Contains(w.Body.String(), quote(nfc)) {

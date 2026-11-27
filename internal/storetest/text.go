@@ -63,8 +63,8 @@ func apiText(t *testing.T, h http.Handler) {
 	// a control character or a bidirectional override is refused with its code point
 	for body, point := range map[string]string{
 		`{"name":` + jq("a\x00b") + when + `}`:           "U+0000",
-		`{"name":` + jq("ab‮cd") + when + `}`:            "U+202E",
-		`{"name":` + jq("ab⁧cd") + when + `}`:            "U+2067",
+		`{"name":` + jq("ab\u202ecd") + when + `}`:       "U+202E",
+		`{"name":` + jq("ab\u2067cd") + when + `}`:       "U+2067",
 		`{"name":"x"` + when + `,"contact":"a\tb@c.de"}`: "U+0009",
 	} {
 		r := call(h, "POST", "/products", body)
