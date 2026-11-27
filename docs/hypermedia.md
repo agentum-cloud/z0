@@ -118,7 +118,7 @@ Every record has `id` (a UUID), `version` (an integer from 1, one more at every 
 read-only: a body that holds them has them ignored. `_fields` does not list them.
 
 The `id` of a record never changes: one sent with an update is ignored like the others. One exception: a create may
-carry its own `id`, a UUID version 4 in lower case, which the collection's `_fields` lists last, optional. Any other
+carry its own `id`, a UUID version 4 in lower case (`_fields` does not list it, the create body of the OpenAPI document does). Any other
 value is refused with `invalid_id` (400, field `/id`), and an id that is taken, a deleted record's included, with
 `unique_conflict` (409, field `/id`).
 
@@ -165,6 +165,7 @@ there is none), `headers` (§2.3), and `fields` for a control whose values go in
 | `delete` | DELETE | live record | hides it, so it can be restored | none | 200, the deleted record |
 | `restore` | POST | deleted record | brings it back | none | 200, the record |
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
+| `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self` (or from the page it

@@ -40,7 +40,7 @@ session, so a GET of it answers 405.
 |---|---|
 | `href` | the document that shows the control: for an item of a list, the item's `href`, not the control's own address |
 | `control` | its name: `create`, `update`, `patch`, `delete`, `restore`, `search`, or a name a later version adds |
-| `input` | the fields of the control's body, taken from the `_fields` of the document just read; for `search`, the values of its fields, `limit` among them; none for `delete` and `restore`. For a `patch`, only the fields to change, and `null` clears one (RFC 7396); for an `update`, every field kept. Never `id`, `version` or `*_at` |
+| `input` | the fields of the control's body, taken from the `_fields` of the document just read; for `search`, the values of its fields, `limit` among them; none for `delete` and `restore`. For a `patch`, only the fields to change, and `null` clears one (RFC 7396); for an `update`, every field kept. Never `id` (except in a create, which MAY carry one, a UUID v4, so a batch can name a record before using it), `version` or `*_at` |
 | `version` | the `etag` of the last `open` or `run` of the record, with or without its quotes (`3.z0`, `"3.z0"`), or its `version` number; required by a control that has `If-Match` |
 
 It opens `href` again, finds the control, and sends it as hypermedia.md §2 says, with these rules:

@@ -739,4 +739,14 @@ func apiClientID(t *testing.T, h http.Handler) {
 	if got[201] != 1 || got[409] != 7 {
 		t.Errorf("8 creates of one id: %v, want one 201 and seven 409", got)
 	}
+
+	// the same id twice in one batch: 409 at the second, nothing created
+	const id4 = "2c7f0e5a-8b1d-4e6f-a3c9-5d4b7e1f0a82"
+	op := `{"resource":"orders","op":"create","body":{"number":"F","id":"` + id4 + `"}}`
+	if w := call(h, "POST", "/batch", `{"operations":[`+op+`,`+op+`]}`); w.code != 409 || !strings.Contains(w.body, `"index":1`) {
+		t.Errorf("the same id twice in a batch: %d %s", w.code, w.body)
+	}
+	if g := call(h, "GET", "/orders/"+id4, ""); g.code != 404 {
+		t.Errorf("a record of a batch that failed: %d", g.code)
+	}
 }

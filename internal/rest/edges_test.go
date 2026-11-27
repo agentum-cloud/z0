@@ -162,9 +162,12 @@ func TestABatchWritesAcrossResources(t *testing.T) {
 		t.Errorf("the purchase of the new customer: %d %s", g.Code, g.Body)
 	}
 
-	// a taken id, a v7 id and a resource that is not there: nothing is done
+	// a taken id is a 409 at the operation that took it
+	if w := batch(cust(c2), cust(c1)); w.Code != 409 || !strings.Contains(w.Body.String(), `"index":1`) {
+		t.Errorf("a taken id: %d %s", w.Code, w.Body)
+	}
+	// a v7 id and a resource that is not there: nothing is done
 	for name, ops := range map[string][]string{
-		"a taken id":  {cust(c2), cust(c1)},
 		"a v7 id":     {cust("018f3b9e-7c1a-7a2b-8c3d-4e5f6a7b8c9d")},
 		"no resource": {`{"resource":"ghosts","op":"create","body":{}}`},
 		"none named":  {`{"op":"create","body":{"name":"x"}}`},

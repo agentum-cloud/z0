@@ -131,6 +131,8 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	for _, r := range tableRows(section(t, text, "## 6. Controls")[:strings.Index(section(t, text, "## 6. Controls"), "### 6.1")]) {
 		on, needs := onCollection, stateAny
 		switch r[2] {
+		case "the entry": // not an operation of a resource
+			continue
 		case "live record":
 			on, needs = onRecord, stateLive
 		case "deleted record":

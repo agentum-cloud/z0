@@ -330,7 +330,7 @@ func batchResult(rs []model.Resource) obj {
 			"properties": obj{
 				"op":     obj{"type": "string", "enum": names},
 				"status": obj{"type": "integer", "description": "the status the same operation alone would answer with"},
-				"record": obj{"oneOf": records},
+				"record": obj{"anyOf": records},
 			},
 		}}},
 	}

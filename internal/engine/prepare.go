@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -81,7 +82,7 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 		return err
 	}
 	faults := []FieldError{{"/id", model.CodeInvalidID, `field "id" must be a UUID version 4 in lower case`}}
-	if inv, isInv := err.(*Invalid); isInv {
+	if inv, isInv := errors.AsType[*Invalid](err); isInv {
 		faults = append(faults, inv.Errs...)
 	} else if err != nil {
 		return err

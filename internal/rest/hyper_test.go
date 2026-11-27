@@ -384,13 +384,8 @@ func TestACollectionInHypermedia(t *testing.T) {
 			t.Errorf("item %d: %v", i, m)
 		}
 	}
-	// the collection also lists the optional id a create may carry, last
-	cf := d["_fields"].([]any)
-	if last, _ := cf[len(cf)-1].(map[string]any); last["name"] != "id" {
-		t.Errorf("the last field of a collection is %v, want id", last)
-	}
-	if !reflect.DeepEqual(cf[:len(cf)-1], doc(t, call(h, "GET", "/tickets/"+ids[0], "", asHyper))["_fields"]) {
-		t.Error("_fields of a collection (without id) and of a record differ")
+	if !reflect.DeepEqual(d["_fields"], doc(t, call(h, "GET", "/tickets/"+ids[0], "", asHyper))["_fields"]) {
+		t.Error("_fields of a collection and of a record differ")
 	}
 	// the next page: its self has the cursor, and it is the last
 	d2 := doc(t, call(h, "GET", href("next", links), "", asHyper))

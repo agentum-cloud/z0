@@ -614,7 +614,7 @@
                             "type": "string"
                           },
                           "record": {
-                            "oneOf": [
+                            "anyOf": [
                               {
                                 "$ref": "#/components/schemas/order"
                               }
