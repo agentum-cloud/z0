@@ -56,3 +56,18 @@ func TestFieldRulesAreHeldToTheType(t *testing.T) {
 		t.Errorf("a range of one value, with its Default: %v", err)
 	}
 }
+
+// The message of a MinLength above the effective maximum says which maximum it is.
+func TestMinLengthAboveTheMaximumSaysWhichOne(t *testing.T) {
+	for _, tc := range []struct {
+		f    Field
+		want string
+	}{
+		{Field{Name: "a", Type: String, MinLength: 30, MaxLength: 20}, "the MinLength (30) is more than the MaxLength (20)"},
+		{Field{Name: "a", Type: String, MinLength: 5000}, "the MinLength (5000) is more than 4000, the longest a String without a MaxLength takes"},
+	} {
+		if err := tc.f.validateRules(); err == nil || err.Error() != tc.want {
+			t.Errorf("%+v: %v, want %q", tc.f, err, tc.want)
+		}
+	}
+}

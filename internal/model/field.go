@@ -136,8 +136,10 @@ func (f Field) validateRules() error {
 	switch {
 	case f.MinLength < 0 || f.MaxLength < 0:
 		return fmt.Errorf("a MinLength or MaxLength cannot be negative")
-	case textLimit(f) > 0 && f.MinLength > textLimit(f):
-		return fmt.Errorf("the MinLength is more than the MaxLength (%d for a String without MaxLen)", MaxString)
+	case f.MaxLength > 0 && f.MinLength > f.MaxLength:
+		return fmt.Errorf("the MinLength (%d) is more than the MaxLength (%d)", f.MinLength, f.MaxLength)
+	case f.MaxLength == 0 && textLimit(f) > 0 && f.MinLength > textLimit(f):
+		return fmt.Errorf("the MinLength (%d) is more than %d, the longest a String without a MaxLength takes", f.MinLength, MaxString)
 	case f.Min != nil && (*f.Min < -MaxSafeInt || *f.Min > MaxSafeInt) || f.Max != nil && (*f.Max < -MaxSafeInt || *f.Max > MaxSafeInt):
 		return fmt.Errorf("the Min and Max must be between -%d and %d", MaxSafeInt, MaxSafeInt)
 	case f.Min != nil && f.Max != nil && *f.Min > *f.Max:
