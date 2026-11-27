@@ -152,11 +152,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
-	var recs []model.Record
-	err = h.store.View(req.Context(), func(tx model.Tx) (err error) {
-		recs, err = tx.List(h.r.Name, q)
-		return
-	})
+	recs, err := engine.List(req.Context(), h.store, h.r, q)
 	if err != nil {
 		h.fail(w, req, err)
 		return
@@ -182,16 +178,8 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
-	var rec model.Record
-	var ok bool
-	err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
-		if wantsHyper(req) { // a deleted record is a document too, which offers restore
-			rec, ok, err = tx.Get(h.r.Name, h.id(req))
-		} else {
-			rec, ok, err = engine.GetLive(tx, h.r.Name, h.id(req))
-		}
-		return
-	})
+	// a deleted record is a document too, which offers restore
+	rec, ok, err := engine.Get(req.Context(), h.store, h.r, h.id(req), wantsHyper(req))
 	switch {
 	case err != nil:
 		h.fail(w, req, err)

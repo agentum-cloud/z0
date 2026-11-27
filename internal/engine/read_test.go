@@ -1,0 +1,59 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// TestGetAndList reads through a Store with no HTTP: a deleted record is found
+// only when asked for, and a list holds the live records in order.
+func TestGetAndList(t *testing.T) {
+	ctx := context.Background()
+	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
+	s := memstore.New(r)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var ids []string
+	err := s.Do(ctx, func(tx model.Tx) error {
+		ids = nil
+		for i, n := range []string{"a", "b"} {
+			rec, err := engine.OpCreate(tx, r.Name, model.Record{"name": n}, model.Stamp{At: at.Add(time.Duration(i) * time.Second)})
+			if err != nil {
+				return err
+			}
+			ids = append(ids, rec["id"].(string))
+		}
+		_, _, err := engine.OpDelete(tx, r.Name, ids[1], model.Stamp{At: at}, 0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, ok, err := engine.Get(ctx, s, r, ids[0], false); err != nil || !ok || rec["name"] != "a" {
+		t.Errorf("live record: %v %v %v", rec, ok, err)
+	}
+	if _, ok, _ := engine.Get(ctx, s, r, ids[1], false); ok {
+		t.Error("a deleted record was found as live")
+	}
+	if rec, ok, _ := engine.Get(ctx, s, r, ids[1], true); !ok || rec["deleted_at"] == nil {
+		t.Errorf("deleted record not found when asked for: %v %v", rec, ok)
+	}
+	if _, ok, _ := engine.Get(ctx, s, r, "00000000-0000-4000-8000-000000000000", true); ok {
+		t.Error("an unknown id was found")
+	}
+	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 10}
+	if recs, err := engine.List(ctx, s, r, q); err != nil || len(recs) != 1 || recs[0]["name"] != "a" {
+		t.Errorf("list: %v %v", recs, err)
+	}
+	q.IncludeDeleted = true
+	if recs, _ := engine.List(ctx, s, r, q); len(recs) != 2 {
+		t.Errorf("list with deleted: %d records", len(recs))
+	}
+}
