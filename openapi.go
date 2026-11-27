@@ -29,26 +29,35 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			"post": obj{
 				"operationId": "create_" + r.Name,
 				"requestBody": body,
-				"responses":   merge(one("201", "created"), obj{"400": obj{"description": "invalid"}}),
+				"responses":   merge(one("201", "created"), obj{"400": problemResp("invalid")}),
 			},
 		}
 		paths["/"+r.Plural+"/{id}"] = obj{
 			"parameters": id,
 			"get": obj{
 				"operationId": "get_" + r.Name,
-				"responses":   merge(one("200", r.Name), obj{"404": obj{"description": "not found"}}),
+				"responses":   merge(one("200", r.Name), obj{"404": problemResp("not found")}),
 			},
 			"put": obj{
 				"operationId": "update_" + r.Name,
 				"requestBody": body,
 				"responses": merge(one("200", "updated"),
-					obj{"400": obj{"description": "invalid"}, "404": obj{"description": "not found"}}),
+					obj{"400": problemResp("invalid"), "404": problemResp("not found")}),
 			},
 			"delete": obj{
 				"operationId": "delete_" + r.Name,
-				"responses":   obj{"204": obj{"description": "deleted"}, "404": obj{"description": "not found"}},
+				"responses":   obj{"204": obj{"description": "deleted"}, "404": problemResp("not found")},
 			},
 		}
+	}
+	schemas["problem"] = obj{ // RFC 9457 problem details
+		"type": "object",
+		"properties": obj{
+			"status": obj{"type": "integer"},
+			"title":  obj{"type": "string"},
+			"detail": obj{"type": "string"},
+		},
+		"required": []string{"status", "title"},
 	}
 	doc := obj{
 		"openapi":    "3.1.0",
@@ -81,4 +90,10 @@ func merge(a, b obj) obj {
 		a[k] = v
 	}
 	return a
+}
+
+// problemResp is an error response in the RFC 9457 shape the handler sends.
+func problemResp(desc string) obj {
+	return obj{"description": desc, "content": obj{"application/problem+json": obj{
+		"schema": obj{"$ref": "#/components/schemas/problem"}}}}
 }

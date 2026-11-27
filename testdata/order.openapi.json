@@ -26,6 +26,24 @@
           "number"
         ],
         "type": "object"
+      },
+      "problem": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "title"
+        ],
+        "type": "object"
       }
     }
   },
@@ -78,6 +96,13 @@
             "description": "created"
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
             "description": "invalid"
           }
         }
@@ -91,6 +116,13 @@
             "description": "deleted"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
             "description": "not found"
           }
         }
@@ -109,6 +141,13 @@
             "description": "order"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
             "description": "not found"
           }
         }
@@ -147,9 +186,23 @@
             "description": "updated"
           },
           "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
             "description": "invalid"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
             "description": "not found"
           }
         }

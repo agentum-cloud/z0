@@ -85,6 +85,18 @@ func TestBadBodies(t *testing.T) {
 	}
 }
 
+func TestProblemShape(t *testing.T) {
+	w := do(newServer(t), "GET", "/orders/nope", "")
+	var p struct {
+		Status int
+		Title  string
+		Detail string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Status != 404 || p.Title != "Not Found" || p.Detail == "" {
+		t.Fatalf("got %s (%v)", w.Body, err)
+	}
+}
+
 func TestHandlerRejectsBadResources(t *testing.T) {
 	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
 		t.Fatal("want error for duplicate resources")
@@ -119,6 +131,9 @@ func TestHandlerMatchesSpec(t *testing.T) {
 			w := do(h, strings.ToUpper(method), strings.ReplaceAll(path, "{id}", "42"), `{}`)
 			if _, ok := op.Responses[strconv.Itoa(w.Code)]; !ok {
 				t.Errorf("%s %s: status %d is not documented in the spec", method, path, w.Code)
+			}
+			if w.Code >= 400 && w.Header().Get("Content-Type") != "application/problem+json" {
+				t.Errorf("%s %s: error answer is %q, want application/problem+json", method, path, w.Header().Get("Content-Type"))
 			}
 		}
 	}

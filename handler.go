@@ -167,8 +167,13 @@ func reply(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func problem(w http.ResponseWriter, code int, msg string) {
-	reply(w, code, map[string]string{"error": msg})
+// problem answers with an RFC 9457 problem details document.
+func problem(w http.ResponseWriter, code int, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{
+		"status": code, "title": http.StatusText(code), "detail": detail,
+	})
 }
 
 // fail hides store errors from the client; ponytail: log them when z0 has a logger.
