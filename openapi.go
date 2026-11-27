@@ -155,7 +155,7 @@ func schema(r Resource) obj {
 	}
 	var required []string
 	for _, f := range r.Fields {
-		props[f.Name] = types[f.Type].schema
+		props[f.Name] = f.jsonSchema(false)
 		if f.Required {
 			required = append(required, f.Name)
 		}
@@ -178,11 +178,15 @@ func problemResp(desc string) obj {
 func patchSchema(r Resource) obj {
 	props := obj{}
 	for _, f := range r.Fields {
-		c := obj{}
-		for k, v := range types[f.Type].schema {
-			c[k] = v
-		}
+		c := obj(f.jsonSchema(true))
 		c["type"] = []string{types[f.Type].schema["type"].(string), "null"}
+		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
+			vals := make([]any, 0, len(e)+1)
+			for _, v := range e {
+				vals = append(vals, v)
+			}
+			c["enum"] = append(vals, nil)
+		}
 		delete(c, "required") // a patch may name part of an object
 		props[f.Name] = c
 	}

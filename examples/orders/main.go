@@ -24,7 +24,8 @@ func main() {
 		Plural: "orders",
 		Fields: []z0.Field{
 			{Name: "number", Type: z0.String, Required: true, Filter: true, Unique: true},
-			{Name: "total", Type: z0.Int, Filter: true},
+			{Name: "status", Type: z0.String, Filter: true, Enum: []string{"new", "paid", "shipped"}, Default: "new"},
+			{Name: "total", Type: z0.Int, Filter: true, Min: new(int64(0))},
 			{Name: "paid", Type: z0.Bool, Filter: true},
 			{Name: "placed_at", Type: z0.Time, Filter: true},
 			{Name: "contact", Type: z0.Email},

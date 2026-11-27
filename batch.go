@@ -146,6 +146,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string) {
 		stripSystem(op.body)
 		h.normalize(op.body)
 		if name != "patch" { // a patch is checked after it is merged
+			h.defaults(op.body)
 			if err := h.check(op.body); err != nil {
 				return op, err.Error()
 			}

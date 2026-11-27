@@ -362,12 +362,22 @@ func (h resourceHandler) normalize(rec Record) {
 	}
 }
 
-// body is decode plus check, for a body that must be a whole record.
+// defaults gives every field that has a Default and no value (or null) its Default.
+func (h resourceHandler) defaults(rec Record) {
+	for _, f := range h.r.Fields {
+		if f.Default != nil && rec[f.Name] == nil {
+			rec[f.Name] = f.defaultValue()
+		}
+	}
+}
+
+// body is decode plus defaults and check, for a body that must be a whole record.
 func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record, bool) {
 	rec, ok := h.decode(w, req)
 	if !ok {
 		return nil, false
 	}
+	h.defaults(rec)
 	if err := h.check(rec); err != nil {
 		problem(w, http.StatusBadRequest, codeInvalidRecord, err.Error())
 		return nil, false
@@ -389,6 +399,9 @@ func (h resourceHandler) check(rec Record) error {
 		}
 		if !types[f.Type].check(v) {
 			return fmt.Errorf("field %q has the wrong type", f.Name)
+		}
+		if why := f.violation(v); why != "" {
+			return fmt.Errorf("field %q must %s", f.Name, why)
 		}
 	}
 	for k := range rec {
