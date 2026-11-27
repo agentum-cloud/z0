@@ -253,3 +253,29 @@ func TestZ0PrefixIsReservedAndTheKeyTableIsInTheDDL(t *testing.T) {
 		t.Errorf("the DDL has no table for the keys: %v", err)
 	}
 }
+
+// TestTheKeyIsForPostAndPatch: idemKey reads Idempotency-Key on a POST or a PATCH and ignores it
+// on a PUT or a DELETE, which are idempotent already; the table says the same, and the spec follows it.
+func TestTheKeyIsForPostAndPatch(t *testing.T) {
+	for _, op := range operations(order) {
+		want := op.Writes && (op.Method == http.MethodPost || op.Method == http.MethodPatch)
+		if op.Idempotent != want {
+			t.Errorf("%s %s: the table says it takes the key: %v, the code: %v", op.Method, op.Path, op.Idempotent, want)
+		}
+	}
+	h := newServer(t)
+	id := create(t, h, `{"number":"K1"}`)
+	for _, c := range []struct{ method, path, body, key string }{
+		{"PATCH", "/orders/" + id, `{"total":5}`, "patch-1"},
+		{"POST", "/orders/" + id + "/restore", "", "restore-1"},
+	} {
+		if c.method == "POST" {
+			do(h, "DELETE", "/orders/"+id, "") // restore needs a deleted record
+		}
+		first := keyed(h, c.method, c.path, c.body, c.key)
+		again := keyed(h, c.method, c.path, c.body, c.key)
+		if first.Code != again.Code || again.Header().Get("Idempotent-Replayed") != "true" {
+			t.Errorf("%s with a key sent twice: %d then %d, replayed %q", c.method, first.Code, again.Code, again.Header().Get("Idempotent-Replayed"))
+		}
+	}
+}

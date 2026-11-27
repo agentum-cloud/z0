@@ -35,6 +35,11 @@ const (
 	maxDomain = 253
 )
 
+// maxSafeInt is the largest whole number that every JSON reader keeps exactly
+// (RFC 7493 §2.2; a JavaScript number is a double). An Int stays within it, so a
+// client reads back what was written, though the column is a bigint.
+const maxSafeInt = 1<<53 - 1
+
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
 type typeInfo struct {
@@ -114,7 +119,7 @@ var types = map[Type]typeInfo{
 		sqlType: "text", codec: plain,
 	},
 	Int: {
-		schema:  map[string]any{"type": "integer", "format": "int64"},
+		schema:  map[string]any{"type": "integer", "format": "int64", "minimum": -maxSafeInt, "maximum": maxSafeInt},
 		check:   validInt,
 		sqlType: "bigint", codec: intCodec,
 	},
@@ -164,8 +169,8 @@ func validInt(v any) bool {
 	if !ok {
 		return false
 	}
-	_, err := n.Int64()
-	return err == nil
+	i, err := n.Int64()
+	return err == nil && i >= -maxSafeInt && i <= maxSafeInt
 }
 
 // validEmail accepts a bare address (RFC 5322, 254 bytes at most), not "Name <a@b.c>".

@@ -99,6 +99,8 @@ func (f Field) validateRules() error {
 		return fmt.Errorf("a MinLength or MaxLength cannot be negative")
 	case f.MaxLength > 0 && f.MinLength > f.MaxLength:
 		return fmt.Errorf("the MinLength is more than the MaxLength")
+	case f.Min != nil && (*f.Min < -maxSafeInt || *f.Min > maxSafeInt) || f.Max != nil && (*f.Max < -maxSafeInt || *f.Max > maxSafeInt):
+		return fmt.Errorf("the Min and Max must be between -%d and %d", maxSafeInt, maxSafeInt)
 	case f.Min != nil && f.Max != nil && *f.Min > *f.Max:
 		return fmt.Errorf("the Min is more than the Max")
 	case f.Enum != nil && len(f.Enum) == 0:

@@ -54,6 +54,8 @@
           },
           "total": {
             "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": "integer"
           },
           "updated_at": {
@@ -129,6 +131,8 @@
           },
           "total": {
             "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": [
               "integer",
               "null"
@@ -384,6 +388,8 @@
             "name": "total",
             "schema": {
               "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
               "type": "integer"
             }
           },
@@ -393,6 +399,8 @@
             "name": "total_gt",
             "schema": {
               "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
               "type": "integer"
             }
           },
@@ -402,6 +410,8 @@
             "name": "total_gte",
             "schema": {
               "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
               "type": "integer"
             }
           },
@@ -411,6 +421,8 @@
             "name": "total_lt",
             "schema": {
               "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
               "type": "integer"
             }
           },
@@ -420,6 +432,8 @@
             "name": "total_lte",
             "schema": {
               "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
               "type": "integer"
             }
           },
