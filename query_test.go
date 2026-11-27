@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -245,8 +246,6 @@ func TestValidateListRules(t *testing.T) {
 		"filtered and sorted":   {with(Field{Name: "a", Type: Int, Required: true, Filter: true, Sort: true}), false},
 		"sort not required":     {with(Field{Name: "a", Type: Int, Sort: true}), true},
 		"sort text":             {with(Field{Name: "a", Type: String, Required: true, Sort: true}), true},
-		"sort money":            {with(Field{Name: "a", Type: Money, Required: true, Sort: true}), true},
-		"filter money":          {with(Field{Name: "a", Type: Money, Filter: true}), true},
 		"reserved name":         {with(Field{Name: "limit", Type: Int, Filter: true}), true},
 		"reserved cursor":       {with(Field{Name: "cursor", Type: String, Filter: true}), true},
 		"a field called sort":   {with(Field{Name: "sort", Type: String}), false}, // not filterable, so no parameter
@@ -341,9 +340,6 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 
 func TestUniqueRules(t *testing.T) {
 	with := func(f Field) Resource { return Resource{Name: "t", Plural: "ts", Fields: []Field{f}} }
-	if err := with(Field{Name: "a", Type: Money, Unique: true}).Validate(); err == nil {
-		t.Error("Unique on Money should be refused")
-	}
 	if err := with(Field{Name: "a", Type: Email, Unique: true}).Validate(); err != nil {
 		t.Errorf("Unique on Email: %v", err)
 	}
@@ -447,26 +443,18 @@ func TestTimeIsCanonicalAndInRange(t *testing.T) {
 	}
 }
 
+// TestMergePatchMergesObjects is the example of RFC 7396 §3: an object member is
+// merged, any other value replaces, and null removes below the top.
 func TestMergePatchMergesObjects(t *testing.T) {
-	h := newServer(t)
-	id := create(t, h, `{"number":"A","price":{"amount":1050,"currency":"USD"}}`)
-	path := "/orders/" + id
-	if w := do(h, "PATCH", path, `{"price":{"currency":"EUR"}}`); w.Code != 200 ||
-		!strings.Contains(w.Body.String(), `"amount":1050`) || !strings.Contains(w.Body.String(), `"currency":"EUR"`) {
-		t.Fatalf("patching one member of Money: %d %s", w.Code, w.Body)
+	target := map[string]any{"a": "b", "c": map[string]any{"d": "e", "f": "g"}}
+	patch := map[string]any{"a": "z", "c": map[string]any{"f": nil}}
+	got := mergePatch(target, patch, true)
+	want := map[string]any{"a": "z", "c": map[string]any{"d": "e"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("merged to %v, want %v", got, want)
 	}
-	if w := do(h, "PATCH", path, `{"price":{"amount":7}}`); w.Code != 200 ||
-		!strings.Contains(w.Body.String(), `"amount":7`) || !strings.Contains(w.Body.String(), `"currency":"EUR"`) {
-		t.Fatalf("patching the other member: %d %s", w.Code, w.Body)
-	}
-	if w := do(h, "PATCH", path, `{"price":{"currency":null}}`); w.Code != 400 { // a Money without a currency is not a Money
-		t.Errorf("removing a member the type needs: %d %s", w.Code, w.Body)
-	}
-	if w := do(h, "PATCH", path, `{"price":null}`); w.Code != 200 || strings.Contains(w.Body.String(), `"price"`) {
-		t.Errorf("removing the whole value: %d %s", w.Code, w.Body)
-	}
-	if w := do(h, "PATCH", path, `{"price":{"amount":1,"currency":"USD"}}`); w.Code != 200 { // a whole value where there was none
-		t.Errorf("setting it again: %d %s", w.Code, w.Body)
+	if target["c"].(map[string]any)["f"] != "g" {
+		t.Error("the target was changed")
 	}
 }
 

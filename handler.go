@@ -30,8 +30,7 @@ const (
 // records too. Every error is an RFC 9457 problem, the router's own included.
 //
 // ponytail: include_deleted is open to every caller until there is
-// authorization; text and Money fields cannot be sorted, Money cannot be
-// filtered, and there is no in, contains or null filter; no auth, no
+// authorization; text fields cannot be sorted, and there is no in, contains or null filter; no auth, no
 // If-None-Match (304), no way to require If-Match (428), and no way to erase a
 // record for good (personal-data erasure needs one); each is added when a
 // module needs it.

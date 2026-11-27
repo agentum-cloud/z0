@@ -246,8 +246,7 @@ func apiConcurrentPatch(t *testing.T, h http.Handler) {
 	r := mustCreate(t, h, "orders", `{"number":"A"}`)
 	path := "/orders/" + r.rec["id"].(string)
 	patches := []string{`{"total":7}`, `{"paid":true}`, `{"contact":"a@example.com"}`, `{"phone":"+84901234567"}`,
-		`{"website":"https://example.com"}`, `{"domain":"example.com"}`, `{"placed_at":"2026-01-01T00:00:00Z"}`,
-		`{"price":{"amount":5,"currency":"USD"}}`}
+		`{"website":"https://example.com"}`, `{"domain":"example.com"}`, `{"placed_at":"2026-01-01T00:00:00Z"}`}
 	var wg sync.WaitGroup
 	for _, p := range patches {
 		wg.Add(1)
@@ -260,21 +259,13 @@ func apiConcurrentPatch(t *testing.T, h http.Handler) {
 	}
 	wg.Wait()
 	g := call(h, "GET", path, "")
-	for _, k := range []string{"total", "paid", "contact", "phone", "website", "domain", "placed_at", "price"} {
+	for _, k := range []string{"total", "paid", "contact", "phone", "website", "domain", "placed_at"} {
 		if g.rec[k] == nil {
 			t.Errorf("a patch was lost: %s is missing in %s", k, g.body)
 		}
 	}
-	if g.hdr.Get("ETag") != `"9"` {
-		t.Errorf("ETag %q, want one version per patch (\"9\")", g.hdr.Get("ETag"))
-	}
-
-	// a patch inside an object merges it
-	if c := call(h, "PATCH", path, `{"price":{"currency":"EUR"}}`); c.code != 200 {
-		t.Fatalf("patch of one member: %d %s", c.code, c.body)
-	}
-	if g := call(h, "GET", path, ""); !strings.Contains(g.body, `"amount":5`) || !strings.Contains(g.body, `"EUR"`) {
-		t.Errorf("the other member was lost: %s", g.body)
+	if g.hdr.Get("ETag") != `"8"` {
+		t.Errorf("ETag %q, want one version per patch (\"8\")", g.hdr.Get("ETag"))
 	}
 }
 

@@ -31,7 +31,6 @@ func main() {
 			{Name: "phone", Type: z0.Phone},
 			{Name: "website", Type: z0.URL},
 			{Name: "domain", Type: z0.Domain},
-			{Name: "price", Type: z0.Money},
 		},
 	}}
 

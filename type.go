@@ -24,8 +24,6 @@ const (
 	Phone
 	URL
 	Domain
-	Money
-	Currency
 	typeCount // the number of types, not a type
 )
 
@@ -76,21 +74,6 @@ var (
 				return t.UTC().Format(time.RFC3339Nano)
 			}
 			return nil
-		},
-	}
-	moneyCodec = codec{
-		enc: func(v any) []any {
-			m := v.(map[string]any)
-			n, _ := m["amount"].(json.Number).Int64()
-			return []any{n, m["currency"]}
-		},
-		dec: func(vals []any) any {
-			n, ok1 := vals[0].(int64)
-			c, ok2 := vals[1].(string)
-			if !ok1 || !ok2 {
-				return nil
-			}
-			return map[string]any{"amount": json.Number(strconv.FormatInt(n, 10)), "currency": c}
 		},
 	}
 	uuidCodec = codec{ // the Record holds the text form, the column 16 bytes
@@ -163,24 +146,6 @@ var types = map[Type]typeInfo{
 		check:   str(validDomain),
 		columns: col("text"), codec: plain,
 	},
-	Money: {
-		schema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"amount":   map[string]any{"type": "integer", "format": "int64", "description": "minor units, e.g. cents"},
-				"currency": currencySchema(),
-			},
-			"required":             []string{"amount", "currency"},
-			"additionalProperties": false,
-		},
-		check:   validMoney,
-		columns: []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}, codec: moneyCodec,
-	},
-	Currency: {
-		schema:  currencySchema(),
-		check:   str(validCurrency),
-		columns: col("char(3)"), codec: plain,
-	},
 }
 
 // str makes the check of a type whose value is a JSON string.
@@ -244,25 +209,6 @@ func validDomain(s string) bool {
 	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
 }
 
-// validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else;
-// the currency is a Currency.
-// Amounts may be negative (refunds, credits).
-func validMoney(v any) bool {
-	m, ok := v.(map[string]any)
-	if !ok || len(m) != 2 {
-		return false
-	}
-	n, ok := m["amount"].(json.Number)
-	if !ok {
-		return false
-	}
-	if _, err := n.Int64(); err != nil {
-		return false
-	}
-	c, ok := m["currency"].(string)
-	return ok && validCurrency(c)
-}
-
 // validTime accepts RFC 3339 times whose UTC year is 1 to 9999, which is what
 // can be written back as RFC 3339 after PostgreSQL has converted it to UTC.
 func validTime(s string) bool {
@@ -284,7 +230,7 @@ func normalizeTime(s string) string {
 
 // String is the name the API uses for a type, so an error says "email", not 6.
 func (t Type) String() string {
-	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain", "money", "currency"}
+	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain"}
 	if t >= 0 && int(t) < len(names) {
 		return names[t]
 	}

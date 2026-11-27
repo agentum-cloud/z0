@@ -10,7 +10,7 @@ import (
 type Column struct{ Name, Def string }
 
 // Columns lists the columns of r's table in order: system fields, then the
-// fields of r (a Money field takes two). SQL, Values and FromValues agree with it.
+// fields of r (a type may take several). SQL, Values and FromValues agree with it.
 func (r Resource) Columns() []Column {
 	var cs []Column
 	for _, sf := range systemFields {

@@ -29,11 +29,7 @@ CREATE TABLE "orders" (
   "contact" text,
   "phone" text,
   "website" text,
-  "domain" text,
-  "price_amount" bigint,
-  "price_currency" char(3),
-  "invoice_currency" char(3),
-  CHECK (("price_amount" IS NULL) = ("price_currency" IS NULL))
+  "domain" text
 );
 CREATE INDEX ON "orders" ("created_at", "id") WHERE "deleted_at" IS NULL;
 CREATE INDEX ON "orders" ("updated_at", "id") WHERE "deleted_at" IS NULL;
@@ -42,4 +38,3 @@ CREATE INDEX ON "orders" ("total", "created_at", "id") WHERE "deleted_at" IS NUL
 CREATE INDEX ON "orders" ("paid", "created_at", "id") WHERE "deleted_at" IS NULL;
 CREATE INDEX ON "orders" ("placed_at", "created_at", "id") WHERE "deleted_at" IS NULL;
 CREATE INDEX ON "orders" ("contact", "created_at", "id") WHERE "deleted_at" IS NULL;
-CREATE INDEX ON "orders" ("invoice_currency", "created_at", "id") WHERE "deleted_at" IS NULL;

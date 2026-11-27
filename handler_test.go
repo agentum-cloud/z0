@@ -186,35 +186,6 @@ func TestDomain(t *testing.T) {
 	}
 }
 
-func TestMoney(t *testing.T) {
-	h := newServer(t)
-	for price, want := range map[string]int{
-		`{"amount":1050,"currency":"USD"}`:                201,
-		`{"amount":0,"currency":"VND"}`:                   201,
-		`{"amount":-500,"currency":"EUR"}`:                201, // refund
-		`{"amount":10.5,"currency":"USD"}`:                400, // minor units are whole
-		`{"amount":"1050","currency":"USD"}`:              400,
-		`{"amount":1050}`:                                 400,
-		`{"currency":"USD"}`:                              400,
-		`{"amount":1050,"currency":"usd"}`:                400,
-		`{"amount":1050,"currency":"US"}`:                 400,
-		`{"amount":1050,"currency":"USD","x":1}`:          400,
-		`{"amount":9223372036854775808,"currency":"USD"}`: 400, // over int64
-		`"10 USD"`: 400,
-		`1050`:     400,
-	} {
-		body := `{"number":"A","price":` + price + `}`
-		if w := do(h, "POST", "/orders", body); w.Code != want {
-			t.Errorf("%s: want %d, got %d", price, want, w.Code)
-		}
-	}
-	// the stored value comes back as sent
-	w := do(h, "POST", "/orders", `{"number":"A","price":{"amount":1050,"currency":"USD"}}`)
-	if !strings.Contains(w.Body.String(), `"price":{"amount":1050,"currency":"USD"}`) {
-		t.Errorf("price not echoed: %s", w.Body)
-	}
-}
-
 // send is do with one more header.
 func send(h http.Handler, method, path, body, key, value string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
@@ -415,16 +386,14 @@ func TestPagination(t *testing.T) {
 // types, and an entry whose check rejects a valid value.
 func TestEveryTypeAcceptsASample(t *testing.T) {
 	samples := map[Type]any{
-		String:   "a",
-		Int:      json.Number("1"),
-		Bool:     true,
-		Time:     "2026-11-27T08:00:00Z",
-		Email:    "a@example.com",
-		Phone:    "+84901234567",
-		URL:      "https://example.com",
-		Domain:   "example.com",
-		Money:    map[string]any{"amount": json.Number("1"), "currency": "USD"},
-		Currency: "USD",
+		String: "a",
+		Int:    json.Number("1"),
+		Bool:   true,
+		Time:   "2026-11-27T08:00:00Z",
+		Email:  "a@example.com",
+		Phone:  "+84901234567",
+		URL:    "https://example.com",
+		Domain: "example.com",
 	}
 	if len(types) != int(typeCount) {
 		t.Errorf("%d entries in types for %d constants", len(types), typeCount)

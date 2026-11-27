@@ -12,6 +12,6 @@ type Field struct {
 	// column is never NULL.
 	Sort bool
 	// Unique means no two live records have the same value here; a write that
-	// would make one answers 409. A NULL is never equal to another. Not for Money.
+	// would make one answers 409. A NULL is never equal to another.
 	Unique bool
 }
