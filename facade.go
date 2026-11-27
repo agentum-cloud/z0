@@ -3,6 +3,7 @@ package z0
 import (
 	"context"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -108,3 +109,8 @@ type UniqueIndex = model.UniqueIndex
 // WithActor returns a context that names who is acting. Authentication
 // middleware calls it.
 func WithActor(ctx context.Context, a model.Actor) context.Context { return model.WithActor(ctx, a) }
+
+// NewMemoryStore returns a Store that lives in memory, for tests and demos. It
+// learns which fields are Unique from rs, and from the resources a Handler is
+// built with.
+func NewMemoryStore(rs ...model.Resource) model.Store { return memstore.New(rs...) }

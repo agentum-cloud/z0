@@ -1,4 +1,4 @@
-package z0
+package memstore
 
 import (
 	"cmp"
@@ -25,11 +25,11 @@ type memStore struct {
 	keys   map[[2]string]model.KeyRecord
 }
 
-// NewMemoryStore returns a Store that lives in memory, for tests and demos. It
+// New returns a Store that lives in memory, for tests and demos. It
 // learns which fields are Unique from rs, and from the resources a Handler is
 // built with.
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
-func NewMemoryStore(rs ...model.Resource) model.Store {
+func New(rs ...model.Resource) model.Store {
 	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]model.Field{}, keys: map[[2]string]model.KeyRecord{}}
 	s.Declare(rs)
 	return s

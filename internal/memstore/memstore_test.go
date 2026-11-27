@@ -1,13 +1,14 @@
-package z0_test
+package memstore_test
 
 import (
 	"testing"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/storetest"
 )
 
-func newMemory(t *testing.T, rs []z0.Resource) z0.Store { return z0.NewMemoryStore(rs...) }
+func newMemory(t *testing.T, rs []model.Resource) model.Store { return memstore.New(rs...) }
 
 func TestMemoryStore(t *testing.T)    { storetest.Run(t, newMemory) }
 func TestMemoryStoreAPI(t *testing.T) { storetest.RunAPI(t, newMemory) }

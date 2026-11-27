@@ -204,13 +204,18 @@ func checkImports(pkgs []listedPkg) []string {
 			continue
 		}
 		seen := map[string]bool{}
-		for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
+		for i, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
 			for _, imp := range list {
 				if !strings.HasPrefix(imp, p.Module.Path) || seen[imp] {
 					continue
 				}
 				seen[imp] = true
 				to := rel(imp)
+				// The one exception: a test of a store runs the shared suite of storetest, which is above every store. Only a
+				// test file may do it; the package itself may not.
+				if i > 0 && (to == "internal/storetest" || to == "storetest") {
+					continue
+				}
 				if lt, ok := pkgLayer[to]; ok && lt >= lf && to != from {
 					bad = append(bad, fmt.Sprintf("package %s (layer %d) imports %s (layer %d)", from, lf, to, lt))
 				}
