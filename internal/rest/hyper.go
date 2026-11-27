@@ -203,7 +203,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, s
 	}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
-		if op.On != onCollection || op.Body == bodyBatch { // the batch is plain JSON only
+		if op.On != onCollection {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
@@ -244,7 +244,8 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 			items[i] = map[string]any{"name": r.Name, "href": root + "/" + r.Plural}
 		}
 		links["item"] = items
-		replyDoc(w, http.StatusOK, map[string]any{"_links": links})
+		controls := map[string]any{"batch": map[string]any{"method": http.MethodPost, "href": root + "/batch", "type": "application/json"}}
+		replyDoc(w, http.StatusOK, map[string]any{"_links": links, "_controls": controls})
 	}
 }
 

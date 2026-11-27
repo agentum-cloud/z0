@@ -25,7 +25,7 @@ func TestAStrictBodyIsRefusedWhereverItIsRead(t *testing.T) {
 			{"record", "POST", "/orders", c.body},
 			{"PUT", "PUT", "/orders/" + id, c.body},
 			{"PATCH", "PATCH", "/orders/" + id, c.body},
-			{"batch", "POST", "/orders/batch", `{"operations":[{"op":"create","body":` + c.body + `}]}`},
+			{"batch", "POST", "/batch", `{"operations":[{"resource":"orders","op":"create","body":` + c.body + `}]}`},
 		} {
 			w := do(h, req.method, req.path, req.body)
 			if d := parse(t, w.Body.String()).Detail; w.Code != 400 || codeOf(t, w) != codeInvalidBody || !strings.Contains(d, c.rule) || !strings.HasSuffix(d, c.at) {

@@ -474,7 +474,7 @@ func apiIdempotency(t *testing.T, h http.Handler) {
 // is, whatever its operations were, and batches made at the same time lose nothing.
 func apiBatch(t *testing.T, h http.Handler) {
 	batch := func(ops string, hdr ...string) reply {
-		return call(h, "POST", "/orders/batch", `{"operations":[`+ops+`]}`, hdr...)
+		return call(h, "POST", "/batch", `{"operations":[`+strings.ReplaceAll(ops, `{"op":`, `{"resource":"orders","op":`)+`]}`, hdr...)
 	}
 	numbers := func() string {
 		var p struct {
@@ -508,9 +508,9 @@ func apiBatch(t *testing.T, h http.Handler) {
 
 	// a clash between two operations of one batch
 	p := func(sku string) string {
-		return `{"op":"create","body":{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"` + sku + `"}}`
+		return `{"resource":"products","op":"create","body":{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"` + sku + `"}}`
 	}
-	if r := call(h, "POST", "/products/batch", `{"operations":[`+p("S")+`,`+p("S")+`]}`); r.code != 409 {
+	if r := call(h, "POST", "/batch", `{"operations":[`+p("S")+`,`+p("S")+`]}`); r.code != 409 {
 		t.Errorf("two creates of one sku: %d %s", r.code, r.body)
 	}
 	if r := call(h, "GET", "/products", ""); strings.Contains(r.body, `"sku":"S"`) {

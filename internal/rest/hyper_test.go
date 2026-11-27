@@ -308,7 +308,7 @@ func TestTheControlsAreTheTable(t *testing.T) {
 
 func TestABatchStaysPlain(t *testing.T) {
 	h := ticketServer(t)
-	w := call(h, "POST", "/tickets/batch", `{"operations":[{"op":"create","body":{"title":"abc"}}]}`, asHyper)
+	w := call(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":{"title":"abc"}}]}`, asHyper)
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || len(w.Header().Values("ETag")) != 0 || !strings.Contains(w.Body.String(), `"results"`) {
 		t.Errorf("%d %q %s", w.Code, w.Header().Get("Content-Type"), w.Body)
 	}
@@ -334,7 +334,8 @@ func TestTheEntry(t *testing.T) {
 		d := doc(t, w)
 		want := map[string]any{"self": map[string]any{"href": "/"}, "item": []any{
 			map[string]any{"name": "ticket", "href": "/tickets"}, map[string]any{"name": "order", "href": "/orders"}}}
-		if w.Code != 200 || !reflect.DeepEqual(d["_links"], want) || len(d) != 1 || !slices.Contains(w.Header().Values("Vary"), "Accept") {
+		batch := map[string]any{"batch": map[string]any{"method": "POST", "href": "/batch", "type": "application/json"}}
+		if w.Code != 200 || !reflect.DeepEqual(d["_links"], want) || !reflect.DeepEqual(d["_controls"], batch) || len(d) != 2 || !slices.Contains(w.Header().Values("Vary"), "Accept") {
 			t.Errorf("Accept %q: %d %s", accept, w.Code, w.Body)
 		}
 	}

@@ -100,11 +100,10 @@ func TestEnumFilterHasOneHome(t *testing.T) {
 // A write operation of the table that the batch has no case for would be refused by name
 // at parse time, or worse, run as nothing: runBatch must have a case for each row batchRows gives.
 func TestBatchCoversWrites(t *testing.T) {
-	h := resourceHandler{r: ticket}
 	for _, row := range batchRows(ticket) {
-		op := batchOp{op: row.Name, id: "6f9619ff-8b86-4011-b42d-00c04fc964ff", ifMatch: 1, body: model.Record{"title": "abc"}, status: row.Success}
+		op := batchOp{r: ticket, op: row.Name, id: "6f9619ff-8b86-4011-b42d-00c04fc964ff", ifMatch: 1, body: model.Record{"title": "abc"}, status: row.Success}
 		err := memstore.New(ticket).Do(context.Background(), func(tx model.Tx) error {
-			_, _, err := h.runBatch(tx, []batchOp{op}, model.Stamp{})
+			_, _, err := runBatch(tx, []batchOp{op}, model.Stamp{})
 			return err
 		})
 		if errors.Is(err, errNoBatchCase) {

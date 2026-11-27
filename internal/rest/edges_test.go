@@ -88,7 +88,7 @@ func TestTheReferenceRulesAnswerAsTheyShould(t *testing.T) {
 	if w.Code != 400 || !strings.Contains(w.Body.String(), `"code":"unknown_reference"`) {
 		t.Errorf("ghost target: %d %s", w.Code, w.Body)
 	}
-	w = call(h, "POST", "/purchases/batch", `{"operations":[{"op":"create","body":{"customer_id":"`+ghost+`"}}]}`, nil)
+	w = call(h, "POST", "/batch", `{"operations":[{"resource":"purchases","op":"create","body":{"customer_id":"`+ghost+`"}}]}`, nil)
 	if w.Code != 400 || !strings.Contains(w.Body.String(), `"code":"unknown_reference"`) || !strings.Contains(w.Body.String(), `"index":0`) {
 		t.Errorf("a batch with a ghost target: %d %s", w.Code, w.Body)
 	}

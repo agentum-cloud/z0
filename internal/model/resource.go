@@ -172,6 +172,10 @@ func ValidateAll(rs []Resource) error {
 			ps = append(ps, bad(r.Name, "", "resource %q: a plural may not start with z0_, which z0 keeps for its own tables", r.Name))
 			ok[i] = false
 		}
+		if r.Plural == "batch" {
+			ps = append(ps, bad(r.Name, "", "resource %q: the plural \"batch\" is the path of the batch of operations", r.Name))
+			ok[i] = false
+		}
 		if names[r.Name] || plurals[r.Plural] {
 			ps = append(ps, bad(r.Name, "", "resource %q: name or plural %q already used", r.Name, r.Plural))
 			ok[i] = false

@@ -84,11 +84,11 @@ func TestAUniqueConflictNamesItsField(t *testing.T) {
 
 func TestABatchNamesTheOperationAndTheField(t *testing.T) {
 	h := ticketServer(t)
-	w := withType(h, "POST", "/tickets/batch", `{"operations":[
-		{"op":"create","body":{"title":"fine"}},
-		{"op":"create","body":{"title":"x","priority":0}},
-		{"op":"create","body":{"title":"also fine"}},
-		{"op":"create","id":"no"}]}`, "application/json")
+	w := withType(h, "POST", "/batch", `{"operations":[
+		{"resource":"tickets","op":"create","body":{"title":"fine"}},
+		{"resource":"tickets","op":"create","body":{"title":"x","priority":0}},
+		{"resource":"tickets","op":"create","body":{"title":"also fine"}},
+		{"resource":"tickets","op":"create","id":"no"}]}`, "application/json")
 	p := parse(t, w.Body.String())
 	if w.Code != 400 || p.Code != codeInvalidBatch || !strings.Contains(p.Detail, "2 of the 4 operations are not valid") {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -116,7 +116,7 @@ func TestABatchNamesTheOperationAndTheField(t *testing.T) {
 	// a fault found only in the store: the operation, the field and the code
 	h = productServer(t)
 	do(h, "POST", "/products", `{"name":"b","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B1"}`)
-	w = withType(h, "POST", "/products/batch", `{"operations":[{"op":"create","body":{"name":"c","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B1"}}]}`, "application/json")
+	w = withType(h, "POST", "/batch", `{"operations":[{"resource":"products","op":"create","body":{"name":"c","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B1"}}]}`, "application/json")
 	p = parse(t, w.Body.String())
 	if w.Code != 409 || len(p.Errors) != 1 || p.Errors[0].Index == nil || *p.Errors[0].Index != 0 || p.Errors[0].Field != "/sku" || p.Errors[0].Code != codeUniqueConflict {
 		t.Errorf("%d %s", w.Code, w.Body)
@@ -129,7 +129,7 @@ func TestABodyOverTheLimitAnswers413(t *testing.T) {
 	if w := do(h, "POST", "/tickets", big); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
 		t.Errorf("create: %d %.200s", w.Code, w.Body)
 	}
-	if w := withType(h, "POST", "/tickets/batch", `{"operations":[{"op":"create","body":`+big+`}]}`, "application/json"); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+	if w := withType(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":`+big+`}]}`, "application/json"); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
 		t.Errorf("batch: %d %.200s", w.Code, w.Body)
 	}
 	if w := do(h, "POST", "/tickets", `{"title":"fine"}`); w.Code != 201 {

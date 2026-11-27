@@ -407,6 +407,323 @@
         "summary": "the entry of the service: a link to every resource"
       }
     },
+    "/batch": {
+      "post": {
+        "operationId": "batch",
+        "parameters": [
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "operations": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
+                              "$ref": "#/components/schemas/ticket_create"
+                            },
+                            "op": {
+                              "const": "create"
+                            },
+                            "resource": {
+                              "const": "tickets"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
+                              "$ref": "#/components/schemas/ticket"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "update"
+                            },
+                            "resource": {
+                              "const": "tickets"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
+                              "$ref": "#/components/schemas/ticket_patch"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "patch"
+                            },
+                            "resource": {
+                              "const": "tickets"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "delete"
+                            },
+                            "resource": {
+                              "const": "tickets"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "restore"
+                            },
+                            "resource": {
+                              "const": "tickets"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "operations"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "results": {
+                      "items": {
+                        "properties": {
+                          "op": {
+                            "enum": [
+                              "create",
+                              "delete",
+                              "patch",
+                              "restore",
+                              "update"
+                            ],
+                            "type": "string"
+                          },
+                          "record": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/ticket"
+                              }
+                            ]
+                          },
+                          "status": {
+                            "description": "the status the same operation alone would answer with",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "op",
+                          "status"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "every operation was done",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the request or an operation is not valid; errors lists the operations at fault, and nothing was done"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "an operation names a record that is not there; nothing was done"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "an operation clashes with a Unique field or a taken id, or the records kept changing; nothing was done"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "an operation's if_match is not the version of its record; nothing was done"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 1 MiB"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Make up to 100 changes to any resources, all or none"
+      }
+    },
     "/tickets": {
       "get": {
         "operationId": "list_tickets",
@@ -722,299 +1039,6 @@
           }
         },
         "summary": "Create ticket"
-      }
-    },
-    "/tickets/batch": {
-      "post": {
-        "operationId": "batch_tickets",
-        "parameters": [
-          {
-            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "operations": {
-                    "items": {
-                      "oneOf": [
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "body": {
-                              "$ref": "#/components/schemas/ticket"
-                            },
-                            "op": {
-                              "const": "create"
-                            }
-                          },
-                          "required": [
-                            "op",
-                            "body"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "body": {
-                              "$ref": "#/components/schemas/ticket"
-                            },
-                            "id": {
-                              "format": "uuid",
-                              "type": "string"
-                            },
-                            "if_match": {
-                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "op": {
-                              "const": "update"
-                            }
-                          },
-                          "required": [
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "body": {
-                              "$ref": "#/components/schemas/ticket_patch"
-                            },
-                            "id": {
-                              "format": "uuid",
-                              "type": "string"
-                            },
-                            "if_match": {
-                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "op": {
-                              "const": "patch"
-                            }
-                          },
-                          "required": [
-                            "op",
-                            "id",
-                            "if_match",
-                            "body"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "id": {
-                              "format": "uuid",
-                              "type": "string"
-                            },
-                            "if_match": {
-                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "op": {
-                              "const": "delete"
-                            }
-                          },
-                          "required": [
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "id": {
-                              "format": "uuid",
-                              "type": "string"
-                            },
-                            "if_match": {
-                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "op": {
-                              "const": "restore"
-                            }
-                          },
-                          "required": [
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    "maxItems": 100,
-                    "minItems": 1,
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "operations"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "results": {
-                      "items": {
-                        "properties": {
-                          "op": {
-                            "enum": [
-                              "create",
-                              "delete",
-                              "patch",
-                              "restore",
-                              "update"
-                            ],
-                            "type": "string"
-                          },
-                          "record": {
-                            "$ref": "#/components/schemas/ticket"
-                          },
-                          "status": {
-                            "description": "the status the same operation alone would answer with",
-                            "type": "integer"
-                          }
-                        },
-                        "required": [
-                          "op",
-                          "status"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "results"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "every operation was done",
-            "headers": {
-              "Idempotent-Replayed": {
-                "description": "true when this is the answer kept under the Idempotency-Key",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the request or an operation is not valid; errors lists the operations at fault, and nothing was done"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "an operation names a record that is not there; nothing was done"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "an operation clashes with a Unique field, or the records kept changing; nothing was done"
-          },
-          "412": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "an operation's if_match is not the version of its record; nothing was done"
-          },
-          "413": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the body is larger than 1 MiB"
-          },
-          "415": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the Content-Type is not JSON"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "the Idempotency-Key was used with a different request"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem"
-                }
-              }
-            },
-            "description": "any other error"
-          }
-        },
-        "summary": "Make up to 100 changes to tickets, all or none"
       }
     },
     "/tickets/{id}": {

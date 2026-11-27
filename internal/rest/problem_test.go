@@ -66,7 +66,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 		{"an Idempotency-Key that cannot be used", send(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "Idempotency-Key", "two words"), 400, codeInvalidHeader},
 		{"a stale version", send(h, "PUT", "/products/"+id, `{"name":"y","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "If-Match", `"99"`), 412, codePreconditionFailed},
 		{"a Unique value in use", do(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"S1"}`), 409, codeUniqueConflict},
-		{"a batch that is not a batch", withType(h, "POST", "/products/batch", `{}`, "application/json"), 400, codeInvalidBatch},
+		{"a batch that is not a batch", withType(h, "POST", "/batch", `{}`, "application/json"), 400, codeInvalidBatch},
 	}
 	for _, c := range cases {
 		if c.w.Code != c.status {
@@ -83,7 +83,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 	if w := keyed(h, "POST", "/products", `{"name":"other","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "k1"); w.Code != 422 || codeOf(t, w) != codeKeyReused {
 		t.Errorf("a key used again: %d %s", w.Code, w.Body)
 	}
-	w := send(h, "POST", "/products/batch", `{"operations":[{"op":"create","id":"x","body":{}}]}`, "", "")
+	w := send(h, "POST", "/batch", `{"operations":[{"resource":"products","op":"create","id":"x","body":{}}]}`, "", "")
 	var p struct {
 		Code   string
 		Errors []struct {
@@ -96,7 +96,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 		t.Errorf("an operation of a batch at fault: %d %s", w.Code, w.Body)
 	}
 	// an operation that fails in the store names its failure too
-	w = withType(h, "POST", "/products/batch", `{"operations":[{"op":"delete","id":"`+someID+`"}]}`, "application/json")
+	w = withType(h, "POST", "/batch", `{"operations":[{"resource":"products","op":"delete","id":"`+someID+`"}]}`, "application/json")
 	unmarshal(t, w.Body.Bytes(), &p)
 	if w.Code != 404 || p.Code != codeNotFound || len(p.Errors) != 1 || p.Errors[0].Code != codeNotFound {
 		t.Errorf("a batch operation that finds nothing: %d %s", w.Code, w.Body)

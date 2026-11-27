@@ -50,6 +50,10 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			item[strings.ToLower(op.Method)] = specOperation(r, op)
 		}
 	}
+	batch := specOperation(model.Resource{}, batchOperation())
+	batch["requestBody"] = batchRequestBody(rs)
+	batch["responses"].(obj)["200"].(obj)["content"] = obj{"application/json": obj{"schema": batchResult(rs)}}
+	paths["/batch"] = obj{"post": batch}
 	paths["/"] = obj{"get": obj{"operationId": "entry", "summary": "the entry of the service: a link to every resource",
 		"description": "Answers only in " + mediaHyper + "; a client that knows this URL finds the rest from it (docs/hypermedia.md).",
 		"responses": obj{
@@ -132,8 +136,6 @@ func specOperation(r model.Resource, op operation) obj {
 	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
-	case bodyBatch:
-		o["requestBody"] = batchRequestBody(r)
 	}
 
 	responses := obj{op.itoa(op.Success): specSuccess(r, op, ref)}
@@ -198,8 +200,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 			"required": []string{"items"},
 		}}}
 	case resultBatch:
-		resp["headers"] = headers
-		resp["content"] = obj{"application/json": obj{"schema": batchResult(r, ref)}}
+		resp["headers"] = headers // the body names every resource: OpenAPI adds it
 	}
 	return resp
 }

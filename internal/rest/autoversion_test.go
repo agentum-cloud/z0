@@ -22,7 +22,7 @@ func versioned(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if _, own := req.Header["If-Match"]; !own {
 			switch p := req.URL.Path; {
-			case req.Method == "POST" && strings.HasSuffix(p, "/batch"):
+			case req.Method == "POST" && p == "/batch":
 				req = withBatchVersions(h, req)
 			case req.Method == "PUT" || req.Method == "PATCH" || req.Method == "DELETE":
 				req.Header.Set("If-Match", currentETag(h, p))
@@ -74,7 +74,6 @@ func withBatchVersions(h http.Handler, req *http.Request) *http.Request {
 	var b map[string]any
 	if list, ok := func() ([]any, bool) { _ = dec.Decode(&b); l, ok := b["operations"].([]any); return l, ok }(); ok {
 		next, changed := map[string]int64{}, false
-		dir := strings.TrimSuffix(req.URL.Path, "/batch")
 		for _, item := range list {
 			op, _ := item.(map[string]any)
 			id, _ := op["id"].(string)
@@ -82,7 +81,8 @@ func withBatchVersions(h http.Handler, req *http.Request) *http.Request {
 				continue
 			}
 			if _, has := next[id]; !has {
-				next[id] = currentVersion(h, dir+"/"+id)
+				res, _ := op["resource"].(string)
+				next[id] = currentVersion(h, "/"+res+"/"+id)
 			}
 			if n, has := op["if_match"].(json.Number); has {
 				v, _ := n.Int64()

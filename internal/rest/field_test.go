@@ -104,11 +104,11 @@ func TestDefaultsOnReplaceAndPatch(t *testing.T) {
 		t.Errorf("a replace gives the Default: %d %s", w.Code, w.Body)
 	}
 	// a batch does the same as the single writes
-	w := withType(h, "POST", "/tickets/batch", `{"operations":[{"op":"create","body":{"title":"bat"}},{"op":"create","body":{"title":"ab"}}]}`, "application/json")
+	w := withType(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":{"title":"bat"}},{"resource":"tickets","op":"create","body":{"title":"ab"}}]}`, "application/json")
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "have at least 3 characters") {
 		t.Errorf("a batch checks the limits: %d %s", w.Code, w.Body)
 	}
-	w = withType(h, "POST", "/tickets/batch", `{"operations":[{"op":"create","body":{"title":"bat"}}]}`, "application/json")
+	w = withType(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":{"title":"bat"}}]}`, "application/json")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"open"`) {
 		t.Errorf("a batch gives the Default: %d %s", w.Code, w.Body)
 	}

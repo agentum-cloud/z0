@@ -79,7 +79,7 @@ type operation struct {
 	Name       string // "update"; with the resource, the key "order.update"
 	ID         string // the operationId of OpenAPI
 	Method     string
-	Path       string // after "/{plural}": "", "/{id}", "/{id}/restore", "/batch"
+	Path       string // after "/{plural}": "", "/{id}", "/{id}/restore"
 	Summary    string
 	On         target
 	Needs      recState
@@ -118,7 +118,7 @@ func operations(r model.Resource) []operation {
 		if o.Summary == "" {
 			o.Summary = words(id)
 		}
-		if o.Path == "" || o.Path == "/batch" {
+		if o.Path == "" {
 			o.On = onCollection
 		} else {
 			o.On = onRecord
@@ -158,15 +158,20 @@ func operations(r model.Resource) []operation {
 			Needs:   stateDeleted, Writes: true, Result: resultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
 			Outcomes: []outcome{notFound, {409, textClash, ifUnique}},
 		}),
-		op("batch", "batch_"+r.Plural, http.MethodPost, "/batch", operation{
-			Summary: fmt.Sprintf("Make up to %d changes to %s, all or none", maxBatch, strings.ReplaceAll(r.Plural, "_", " ")),
-			Writes:  true, Body: bodyBatch, Result: resultBatch, Success: 200, SuccessMsg: "every operation was done", Idempotent: true,
-			Outcomes: []outcome{
-				{400, "the request or an operation is not valid; errors lists the operations at fault, and nothing was done", always},
-				{404, "an operation names a record that is not there; nothing was done", always},
-				{409, "an operation clashes with a Unique field, or the records kept changing; nothing was done", always},
-				{412, "an operation's if_match is not the version of its record; nothing was done", always},
-			},
-		}),
+	}
+}
+
+// batchOperation is the one write that belongs to no resource: POST /batch, with every resource's operations in its body.
+func batchOperation() operation {
+	return operation{
+		Name: "batch", ID: "batch", Method: http.MethodPost, Path: "/batch", On: onCollection,
+		Summary: fmt.Sprintf("Make up to %d changes to any resources, all or none", maxBatch),
+		Writes:  true, Body: bodyBatch, Result: resultBatch, Success: 200, SuccessMsg: "every operation was done", Idempotent: true,
+		Outcomes: []outcome{
+			{400, "the request or an operation is not valid; errors lists the operations at fault, and nothing was done", always},
+			{404, "an operation names a record that is not there; nothing was done", always},
+			{409, "an operation clashes with a Unique field or a taken id, or the records kept changing; nothing was done", always},
+			{412, "an operation's if_match is not the version of its record; nothing was done", always},
+		},
 	}
 }

@@ -48,11 +48,15 @@ The handler's root. `item` lists the resources of the service, each with its `na
               "service-desc": { "href": "/openapi.json" },
               "service-doc": { "href": "/_explorer" },
               "item": [ { "name": "ticket", "href": "/tickets" },
-                        { "name": "order",  "href": "/orders" } ] } }
+                        { "name": "order",  "href": "/orders" } ] },
+  "_controls": { "batch": { "method": "POST", "href": "/batch", "type": "application/json" } } }
 ```
 
 `item` is the relation of RFC 6573, "a member of what this document represents"; here, a resource of the service.
 `name` is the resource's name as declared. The entry URL is the one the client was given; `/` is an example.
+
+`batch` is the one control of the entry: it makes up to 100 changes to any of the resources in one transaction, all of them
+or none (§6.2).
 
 The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
 and `service-doc` the explorer, which the service leaves out when it is told to. A browser that asks the entry for
@@ -178,6 +182,17 @@ filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int` or a `time`,
 the document lists exactly those. The client builds the query string from the values it holds, each as
 `name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
 twice. The `cursor` is not a field, and is only inside `next`.
+
+### 6.2 Batch
+
+The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON in and out. An operation has
+`resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete` or `restore`),
+`body` (all but `delete` and `restore`) and, for all but `create`, the `id` of the record and `if_match`, its version. Each
+operation does what the control of the same name does, in order, so one may name a record an earlier one made (a customer
+and the order that names it, in that order; the other way round is `unknown_reference`). The answer is
+`{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
+Either all the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
+`errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too.
 
 ## 7. Errors
 

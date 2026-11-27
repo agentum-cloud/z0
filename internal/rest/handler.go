@@ -61,6 +61,11 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		plurals[r.Name] = r.Plural
 	}
 	mux := http.NewServeMux()
+	byPlural := map[string]model.Resource{}
+	for _, r := range rs {
+		byPlural[r.Plural] = r
+	}
+	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural}.batch)
 	for _, r := range rs {
 		h := resourceHandler{r: r, store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}}
 		for _, p := range model.FilterParams(r) {
@@ -71,7 +76,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			h.sortNames = append(h.sortNames, k.Name)
 		}
 		handle := map[string]http.HandlerFunc{"list": h.list, "create": h.create, "get": h.get, "update": h.update,
-			"patch": h.patch, "delete": h.delete, "restore": h.restore, "batch": h.batch}
+			"patch": h.patch, "delete": h.delete, "restore": h.restore}
 		literal := map[string][]string{}   // a path that is no {id}, beside the {id} routes, and its methods
 		for _, op := range operations(r) { // the routes are the rows of the table
 			mux.HandleFunc(op.Method+" /"+r.Plural+op.Path, handle[op.Name])

@@ -30,7 +30,8 @@ type batchReply struct {
 
 // batch posts operations to the batch path of resource and decodes the answer.
 func batch(h http.Handler, resource, operations string, hdr ...string) (int, batchReply, string) {
-	var w = send(h, "POST", "/"+resource+"/batch", `{"operations":[`+operations+`]}`, "Idempotency-Key", func() string {
+	operations = strings.ReplaceAll(operations, `{"op":`, `{"resource":"`+resource+`","op":`)
+	var w = send(h, "POST", "/batch", `{"operations":[`+operations+`]}`, "Idempotency-Key", func() string {
 		if len(hdr) > 0 {
 			return hdr[0]
 		}
@@ -183,11 +184,11 @@ func TestBatchRequestShape(t *testing.T) {
 		"trailing data":     `{"operations":[{"op":"create","body":{"number":"N"}}]} {}`,
 		"an id that is not": `{"operations":[{"op":"delete","id":"1"}]}`,
 	} {
-		if w := withType(h, "POST", "/orders/batch", c, "application/json"); w.Code != 400 {
+		if w := withType(h, "POST", "/batch", c, "application/json"); w.Code != 400 {
 			t.Errorf("%s: want 400, got %d %s", name, w.Code, w.Body)
 		}
 	}
-	if w := withType(h, "POST", "/orders/batch", `{"operations":[]}`, "text/plain"); w.Code != 415 {
+	if w := withType(h, "POST", "/batch", `{"operations":[]}`, "text/plain"); w.Code != 415 {
 		t.Errorf("a batch that is not JSON: %d", w.Code)
 	}
 	exactly := strings.TrimSuffix(strings.Repeat(`{"op":"create","body":{"number":"N"}},`, maxBatch), ",")
@@ -275,8 +276,8 @@ func TestSpecDocumentsTheBatch(t *testing.T) {
 		Paths map[string]map[string]json.RawMessage
 	}
 	unmarshal(t, raw, &spec)
-	op := string(spec.Paths["/orders/batch"]["post"])
-	for _, want := range []string{`"batch_orders"`, `"oneOf"`, `"maxItems": 100`, `"Idempotency-Key"`, `"errors"`, `"415"`, `"422"`, `"412"`, `"order_patch"`} {
+	op := string(spec.Paths["/batch"]["post"])
+	for _, want := range []string{`"batch"`, `"orders"`, `"order_create"`, `"oneOf"`, `"maxItems": 100`, `"Idempotency-Key"`, `"errors"`, `"415"`, `"422"`, `"412"`, `"order_patch"`} {
 		if !strings.Contains(op, want) && !strings.Contains(string(raw), want) {
 			t.Errorf("the batch path lacks %s", want)
 		}
@@ -291,7 +292,7 @@ func TestSpecDocumentsTheBatch(t *testing.T) {
 // TestOnlyARecordHasAnETag: the answer of a batch is no record, so it has no version to tag.
 func TestOnlyARecordHasAnETag(t *testing.T) {
 	h := newServer(t)
-	w := withType(h, "POST", "/orders/batch", `{"operations":[{"op":"create","body":{"number":"E1"}}]}`, "application/json")
+	w := withType(h, "POST", "/batch", `{"operations":[{"resource":"orders","op":"create","body":{"number":"E1"}}]}`, "application/json")
 	if w.Code != 200 || len(w.Header().Values("ETag")) != 0 {
 		t.Errorf("batch: %d, ETag %q", w.Code, w.Header().Get("ETag"))
 	}
@@ -305,8 +306,8 @@ func TestOnlyARecordHasAnETag(t *testing.T) {
 func TestBatchOperationsNeedIfMatch(t *testing.T) {
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
-	ops := fmt.Sprintf(`{"operations":[{"op":"create","body":{"number":"B"}},{"op":"update","id":%[1]q,"body":{"number":"A2"}},{"op":"patch","id":%[1]q,"body":{"total":1}},{"op":"delete","id":%[1]q},{"op":"restore","id":%[1]q}]}`, id)
-	w := send(h, "POST", "/orders/batch", ops, "If-Match", "") // sent as it is, not completed by the test
+	ops := fmt.Sprintf(`{"operations":[{"resource":"orders","op":"create","body":{"number":"B"}},{"resource":"orders","op":"update","id":%[1]q,"body":{"number":"A2"}},{"resource":"orders","op":"patch","id":%[1]q,"body":{"total":1}},{"resource":"orders","op":"delete","id":%[1]q},{"resource":"orders","op":"restore","id":%[1]q}]}`, id)
+	w := send(h, "POST", "/batch", ops, "If-Match", "") // sent as it is, not completed by the test
 	var r struct {
 		Errors []struct {
 			Index, Status int

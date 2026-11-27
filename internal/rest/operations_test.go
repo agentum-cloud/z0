@@ -18,8 +18,8 @@ func TestOperationsTableIsConsistent(t *testing.T) {
 	for _, r := range []model.Resource{order, product, {Name: "thing", Plural: "things"}} {
 		names, ids, routes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		ops := operations(r)
-		if len(ops) != 8 {
-			t.Errorf("%s has %d operations, want 8", r.Name, len(ops))
+		if len(ops) != 7 {
+			t.Errorf("%s has %d operations, want 7", r.Name, len(ops))
 		}
 		for _, op := range ops {
 			route := op.Method + " " + op.Path
@@ -59,7 +59,7 @@ func TestTheTableSaysWhatEachOperationNeeds(t *testing.T) {
 	}{
 		"list": {stateAny, false, false}, "create": {stateAny, false, true}, "get": {stateLive, false, false},
 		"update": {stateLive, true, false}, "patch": {stateLive, true, true}, "delete": {stateLive, true, false},
-		"restore": {stateDeleted, true, true}, "batch": {stateAny, false, true},
+		"restore": {stateDeleted, true, true},
 	}
 	for _, op := range operations(order) {
 		w, ok := want[op.Name]
@@ -121,7 +121,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 		unmarshal(t, raw, &spec)
 		inSpec := 0
 		for path, item := range spec.Paths {
-			if path == "/" { // the entry of the service, not an operation of a resource
+			if path == "/" || path == "/batch" { // the entry and the batch of the service, not operations of a resource
 				continue
 			}
 			for method := range item {
@@ -160,7 +160,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 			if o.Responses[itoa(op.Success)] == nil || o.Responses["default"] == nil {
 				t.Errorf("%s has no answer for its success %d", op.Key(r), op.Success)
 			}
-			if (o.Responses["415"] != nil) != (op.Body != bodyNone) || (o.Responses["413"] != nil) != (op.Body != bodyNone) || (o.Responses["412"] != nil && !op.Version && op.Name != "batch") ||
+			if (o.Responses["415"] != nil) != (op.Body != bodyNone) || (o.Responses["413"] != nil) != (op.Body != bodyNone) || (o.Responses["412"] != nil && !op.Version) ||
 				(o.Responses["422"] != nil) != op.Idempotent {
 				t.Errorf("%s: 415, 412 or 422 do not follow from its row", op.Key(r))
 			}
