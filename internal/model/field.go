@@ -10,14 +10,16 @@ import (
 )
 
 type Field struct {
-	Name     string
-	Type     Type
-	Required bool
+	Name string
+	Type Type
+	// Optional lets a write leave the field out or null; the column then allows NULL.
+	// A field is required unless it says so.
+	Optional bool
 	// Filter lets a list be filtered by this field (?name=value, and for Int and
 	// Time also ?name_gt, _gte, _lt, _lte) and gives it an index.
 	Filter bool
 	// Sort lets a list be sorted by this field (?sort=name or ?sort=-name) and
-	// gives it an index. Only a Required Int or Time field can be sorted, so the
+	// gives it an index. Only a required (not Optional) Int or Time field can be sorted, so the
 	// column is never NULL.
 	Sort bool
 	// Unique means no two live records have the same value here; a write that

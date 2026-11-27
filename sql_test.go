@@ -51,7 +51,7 @@ func TestZ0PrefixIsReservedAndTheKeyTableIsInTheDDL(t *testing.T) {
 }
 
 func TestTheUniqueIndexIsInTheDDL(t *testing.T) {
-	ddl, err := SQL([]model.Resource{{Name: "product", Plural: "products", Fields: []model.Field{{Name: "sku", Type: model.String, Unique: true}}}})
+	ddl, err := SQL([]model.Resource{{Name: "product", Plural: "products", Fields: []model.Field{{Name: "sku", Type: model.String, Optional: true, Unique: true}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

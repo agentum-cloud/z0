@@ -45,7 +45,7 @@ func fieldDocs(r model.Resource) []map[string]any {
 	for _, f := range r.Fields {
 		s := model.JSONSchema(f, false)
 		d := map[string]any{"name": f.Name, "type": f.Type.String()}
-		if f.Required {
+		if !f.Optional {
 			d["required"] = true
 		}
 		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",

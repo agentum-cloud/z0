@@ -9,7 +9,7 @@ func TestResourceValidate(t *testing.T) {
 	ok := Resource{
 		Name:   "order",
 		Plural: "orders",
-		Fields: []Field{{Name: "number", Type: String, Required: true}},
+		Fields: []Field{{Name: "number", Type: String}},
 	}
 
 	cases := []struct {
@@ -22,7 +22,7 @@ func TestResourceValidate(t *testing.T) {
 		{"empty plural", func(r *Resource) { r.Plural = "" }, true},
 		{"empty field name", func(r *Resource) { r.Fields[0].Name = "" }, true},
 		{"duplicate field", func(r *Resource) {
-			r.Fields = append(r.Fields, Field{Name: "number", Type: Int})
+			r.Fields = append(r.Fields, Field{Name: "number", Type: Int, Optional: true})
 		}, true},
 		{"name too long", func(r *Resource) { r.Name = strings.Repeat("a", 41) }, true},
 		{"name at the limit", func(r *Resource) { r.Name = strings.Repeat("a", 40) }, false},

@@ -22,14 +22,14 @@ var order = model.Resource{
 	Name:   "order",
 	Plural: "orders",
 	Fields: []model.Field{
-		{Name: "number", Type: model.String, Required: true},
-		{Name: "total", Type: model.Int},
-		{Name: "paid", Type: model.Bool},
-		{Name: "placed_at", Type: model.Time},
-		{Name: "contact", Type: model.Email},
-		{Name: "phone", Type: model.Phone},
-		{Name: "website", Type: model.URL},
-		{Name: "domain", Type: model.Domain},
+		{Name: "number", Type: model.String},
+		{Name: "total", Type: model.Int, Optional: true},
+		{Name: "paid", Type: model.Bool, Optional: true},
+		{Name: "placed_at", Type: model.Time, Optional: true},
+		{Name: "contact", Type: model.Email, Optional: true},
+		{Name: "phone", Type: model.Phone, Optional: true},
+		{Name: "website", Type: model.URL, Optional: true},
+		{Name: "domain", Type: model.Domain, Optional: true},
 	},
 }
 
@@ -38,12 +38,12 @@ var product = model.Resource{
 	Name:   "product",
 	Plural: "products",
 	Fields: []model.Field{
-		{Name: "name", Type: model.String, Required: true, Filter: true},
-		{Name: "price", Type: model.Int, Required: true, Filter: true, Sort: true},
-		{Name: "listed_at", Type: model.Time, Required: true, Filter: true, Sort: true},
-		{Name: "active", Type: model.Bool, Filter: true},
-		{Name: "contact", Type: model.Email, Filter: true},
-		{Name: "sku", Type: model.String, Unique: true},
+		{Name: "name", Type: model.String, Filter: true},
+		{Name: "price", Type: model.Int, Filter: true, Sort: true},
+		{Name: "listed_at", Type: model.Time, Filter: true, Sort: true},
+		{Name: "active", Type: model.Bool, Optional: true, Filter: true},
+		{Name: "contact", Type: model.Email, Optional: true, Filter: true},
+		{Name: "sku", Type: model.String, Optional: true, Unique: true},
 	},
 }
 

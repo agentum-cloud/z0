@@ -52,7 +52,7 @@ func (r Resource) Columns() []Column {
 		cs = append(cs, Column{sf.Name, sf.typ, sf.null})
 	}
 	for _, f := range r.Fields {
-		cs = append(cs, Column{f.Name, Types[f.Type].SqlType, !f.Required})
+		cs = append(cs, Column{f.Name, Types[f.Type].SqlType, f.Optional})
 	}
 	return cs
 }

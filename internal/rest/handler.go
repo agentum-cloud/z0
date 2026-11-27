@@ -429,7 +429,7 @@ func (h resourceHandler) check(rec model.Record) error {
 		v, present := rec[f.Name]
 		switch {
 		case !present || v == nil:
-			if f.Required {
+			if !f.Optional {
 				add(f.Name, model.CodeRequired, "field %q is required", f.Name)
 			}
 		case !model.Types[f.Type].Check(v):

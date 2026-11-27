@@ -15,14 +15,14 @@ var order = model.Resource{
 	Name:   "order",
 	Plural: "orders",
 	Fields: []model.Field{
-		{Name: "number", Type: model.String, Required: true, Filter: true},
-		{Name: "total", Type: model.Int, Filter: true},
-		{Name: "paid", Type: model.Bool, Filter: true},
-		{Name: "placed_at", Type: model.Time, Filter: true},
-		{Name: "contact", Type: model.Email, Filter: true},
-		{Name: "phone", Type: model.Phone},
-		{Name: "website", Type: model.URL},
-		{Name: "domain", Type: model.Domain},
+		{Name: "number", Type: model.String, Filter: true},
+		{Name: "total", Type: model.Int, Optional: true, Filter: true},
+		{Name: "paid", Type: model.Bool, Optional: true, Filter: true},
+		{Name: "placed_at", Type: model.Time, Optional: true, Filter: true},
+		{Name: "contact", Type: model.Email, Optional: true, Filter: true},
+		{Name: "phone", Type: model.Phone, Optional: true},
+		{Name: "website", Type: model.URL, Optional: true},
+		{Name: "domain", Type: model.Domain, Optional: true},
 	},
 }
 

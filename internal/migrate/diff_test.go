@@ -96,7 +96,7 @@ func changed() []model.Resource {
 	o := rs[0]
 	o.Fields = slices.Clone(o.Fields)
 	o.Fields[0].Filter = false
-	o.Fields = append(o.Fields, model.Field{Name: "note", Type: model.String, Required: true})
+	o.Fields = append(o.Fields, model.Field{Name: "note", Type: model.String})
 	rs[0] = o
 	return rs
 }

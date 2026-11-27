@@ -15,12 +15,12 @@ var ticket = model.Resource{
 	Name:   "ticket",
 	Plural: "tickets",
 	Fields: []model.Field{
-		{Name: "title", Type: model.String, Required: true, MinLength: 3, MaxLength: 20},
-		{Name: "status", Type: model.String, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
-		{Name: "priority", Type: model.Int, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
-		{Name: "reporter", Type: model.Email, MaxLength: 30},
-		{Name: "done", Type: model.Bool, Default: false},
-		{Name: "points", Type: model.Int, Min: new(int64(0))}, // a bound of zero is a bound
+		{Name: "title", Type: model.String, MinLength: 3, MaxLength: 20},
+		{Name: "status", Type: model.String, Optional: true, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
+		{Name: "priority", Type: model.Int, Optional: true, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
+		{Name: "reporter", Type: model.Email, Optional: true, MaxLength: 30},
+		{Name: "done", Type: model.Bool, Optional: true, Default: false},
+		{Name: "points", Type: model.Int, Optional: true, Min: new(int64(0))}, // a bound of zero is a bound
 	},
 }
 

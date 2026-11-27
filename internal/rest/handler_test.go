@@ -661,7 +661,7 @@ func TestAnIntKeepsToWhatJSONReadersKeep(t *testing.T) {
 	if w := do(h, "GET", "/orders?total_gte=9007199254740991", ""); w.Code != 200 {
 		t.Errorf("a filter at the range: %d", w.Code)
 	}
-	for name, f := range map[string]model.Field{"Min below": {Type: model.Int, Min: new(int64(-1 << 53))}, "Max above": {Type: model.Int, Max: new(int64(1 << 53))}} {
+	for name, f := range map[string]model.Field{"Min below": {Type: model.Int, Optional: true, Min: new(int64(-1 << 53))}, "Max above": {Type: model.Int, Optional: true, Max: new(int64(1 << 53))}} {
 		f.Name = "a"
 		if err := (model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{f}}).Validate(); err == nil {
 			t.Errorf("%s the range should be refused", name)

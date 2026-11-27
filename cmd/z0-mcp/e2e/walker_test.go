@@ -21,11 +21,11 @@ var ticket = z0.Resource{
 	Name:   "ticket",
 	Plural: "tickets",
 	Fields: []z0.Field{
-		{Name: "title", Type: z0.String, Required: true, MinLength: 3, MaxLength: 20},
-		{Name: "status", Type: z0.String, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
-		{Name: "priority", Type: z0.Int, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
-		{Name: "reporter", Type: z0.Email, MaxLength: 30},
-		{Name: "done", Type: z0.Bool, Default: false},
+		{Name: "title", Type: z0.String, MinLength: 3, MaxLength: 20},
+		{Name: "status", Type: z0.String, Optional: true, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
+		{Name: "priority", Type: z0.Int, Optional: true, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
+		{Name: "reporter", Type: z0.Email, Optional: true, MaxLength: 30},
+		{Name: "done", Type: z0.Bool, Optional: true, Default: false},
 	},
 }
 

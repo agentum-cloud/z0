@@ -189,7 +189,7 @@ func schema(r model.Resource) obj {
 	var required []string
 	for _, f := range r.Fields {
 		props[f.Name] = model.JSONSchema(f, false)
-		if f.Required {
+		if !f.Optional {
 			required = append(required, f.Name)
 		}
 	}

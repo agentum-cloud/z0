@@ -6,9 +6,9 @@
 //	orders := []z0.Resource{{
 //		Name: "order", Plural: "orders",
 //		Fields: []z0.Field{
-//			{Name: "number", Type: z0.String, Required: true, Unique: true, Filter: true},
-//			{Name: "total", Type: z0.Int, Filter: true},
-//			{Name: "contact", Type: z0.Email},
+//			{Name: "number", Type: z0.String, Unique: true, Filter: true},
+//			{Name: "total", Type: z0.Int, Optional: true, Filter: true},
+//			{Name: "contact", Type: z0.Email, Optional: true},
 //		},
 //	}}
 //

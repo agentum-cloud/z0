@@ -9,9 +9,9 @@ description and the PostgreSQL DDL.
 orders := []z0.Resource{{
 	Name: "order", Plural: "orders",
 	Fields: []z0.Field{
-		{Name: "number", Type: z0.String, Required: true, Unique: true, Filter: true},
-		{Name: "total", Type: z0.Int, Filter: true},
-		{Name: "contact", Type: z0.Email},
+		{Name: "number", Type: z0.String, Unique: true, Filter: true},
+		{Name: "total", Type: z0.Int, Optional: true, Filter: true},
+		{Name: "contact", Type: z0.Email, Optional: true},
 	},
 }}
 api, _ := z0.Handler(orders, z0.NewMemoryStore(orders...)) // or postgres.New(pool, orders)

@@ -18,13 +18,13 @@ var product = model.Resource{
 	Name:   "product",
 	Plural: "products",
 	Fields: []model.Field{
-		{Name: "name", Type: model.String, Required: true, Filter: true},
-		{Name: "price", Type: model.Int, Required: true, Filter: true, Sort: true},
-		{Name: "listed_at", Type: model.Time, Required: true, Filter: true, Sort: true},
-		{Name: "active", Type: model.Bool, Filter: true},
-		{Name: "contact", Type: model.Email, Filter: true},
-		{Name: "sku", Type: model.String, Unique: true},
-		{Name: "login", Type: model.Email, Unique: true},
+		{Name: "name", Type: model.String, Filter: true},
+		{Name: "price", Type: model.Int, Filter: true, Sort: true},
+		{Name: "listed_at", Type: model.Time, Filter: true, Sort: true},
+		{Name: "active", Type: model.Bool, Optional: true, Filter: true},
+		{Name: "contact", Type: model.Email, Optional: true, Filter: true},
+		{Name: "sku", Type: model.String, Optional: true, Unique: true},
+		{Name: "login", Type: model.Email, Optional: true, Unique: true},
 	},
 }
 
@@ -320,7 +320,7 @@ func TestUniqueRules(t *testing.T) {
 	with := func(f model.Field) model.Resource {
 		return model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{f}}
 	}
-	if err := with(model.Field{Name: "a", Type: model.Email, Unique: true}).Validate(); err != nil {
+	if err := with(model.Field{Name: "a", Type: model.Email, Optional: true, Unique: true}).Validate(); err != nil {
 		t.Errorf("Unique on Email: %v", err)
 	}
 	// the DDL of the index is checked where SQL is (sql_test.go); here, the index the DDL comes from
@@ -512,30 +512,30 @@ func TestSpecDocumentsEveryAnswer(t *testing.T) {
 
 func TestIndexNamesAndClashes(t *testing.T) {
 	long := strings.Repeat("a", 40)
-	r := model.Resource{Name: "x", Plural: long, Fields: []model.Field{{Name: long, Type: model.String, Unique: true}, {Name: long[:39] + "b", Type: model.String, Unique: true}}}
+	r := model.Resource{Name: "x", Plural: long, Fields: []model.Field{{Name: long, Type: model.String, Optional: true, Unique: true}, {Name: long[:39] + "b", Type: model.String, Optional: true, Unique: true}}}
 	idx := r.UniqueIndexes()
 	if len(idx) != 2 || len(idx[0].Name) > 63 || len(idx[1].Name) > 63 || idx[0].Name == idx[1].Name {
 		t.Errorf("long names: %+v", idx)
 	}
 	// a name does not depend on where the field sits
-	a := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "a", Type: model.String, Unique: true}, {Name: "b", Type: model.String}}}
-	b := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "b", Type: model.String}, {Name: "a", Type: model.String, Unique: true}}}
+	a := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "a", Type: model.String, Optional: true, Unique: true}, {Name: "b", Type: model.String, Optional: true}}}
+	b := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "b", Type: model.String, Optional: true}, {Name: "a", Type: model.String, Optional: true, Unique: true}}}
 	if a.UniqueIndexes()[0].Name != b.UniqueIndexes()[0].Name {
 		t.Error("the index name moved with the field")
 	}
 	// a table may not take the name of another resource's index
-	one := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "a", Type: model.String, Unique: true}}}
+	one := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "a", Type: model.String, Optional: true, Unique: true}}}
 	two := model.Resource{Name: "u", Plural: "ts_a_key"}
 	if err := model.ValidateAll([]model.Resource{one, two}); err == nil {
 		t.Error("a plural equal to an index name should be refused")
 	}
 	// names ending like a filter operator we may add are kept free
 	for _, name := range []string{"opt_in", "x_ne", "is_null", "x_prefix", "x_contains"} {
-		bad := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: name, Type: model.String, Filter: true}}}
+		bad := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: name, Type: model.String, Optional: true, Filter: true}}}
 		if bad.Validate() == nil {
 			t.Errorf("a filtered field called %s should be refused", name)
 		}
-		fine := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: name, Type: model.String}}}
+		fine := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: name, Type: model.String, Optional: true}}}
 		if err := fine.Validate(); err != nil {
 			t.Errorf("%s without Filter: %v", name, err)
 		}

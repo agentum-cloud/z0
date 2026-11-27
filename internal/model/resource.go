@@ -47,7 +47,7 @@ func (r Resource) Validate() error {
 		if err := f.validateRules(); err != nil {
 			return fmt.Errorf("resource %q: field %q: %v", r.Name, f.Name, err)
 		}
-		if f.Sort && (!ordered(f.Type) || !f.Required) {
+		if f.Sort && (!ordered(f.Type) || f.Optional) {
 			return fmt.Errorf("resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name)
 		}
 		if f.Filter {
