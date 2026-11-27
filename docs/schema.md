@@ -40,8 +40,10 @@ func (Order) Fields() []z0.Field {
 
 package schema
 
+import "github.com/agentum-cloud/z0"
+
 // All lists every schema type of the package; run go generate after adding or removing one.
-var All = []any{Order{}, Product{}}
+var All = []z0.Interface{Order{}, Product{}}
 ```
 
 The program hands the list to `z0.Run`:
@@ -116,6 +118,8 @@ Every text field (String, Email, Phone, URL, Domain, Enum) follows these rules.
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.
 
+To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns an `*App`: an `http.Handler` (the API, `/openapi.json`, the explorer and `/mcp`, behind the guard below) that you mount on your own server. `Close` stops what `New` started. `WithPool(pool)` hands it your `*pgxpool.Pool` (`Close` leaves it open) and `InMemory()` keeps the records in memory; with neither, the environment decides, and both are refused. `z0.WithActor(ctx, id)` puts the actor on a request context, in a middleware of yours: it fills `created_by` and `updated_by` and owns the `Idempotency-Key`s.
+
 | Command | Does |
 |---|---|
 | `serve` (the default) | serves the API until SIGINT or SIGTERM |
@@ -134,9 +138,12 @@ The environment says where the records are kept:
 |---|---|
 | `DATABASE_URL` | a PostgreSQL whose tables your team made from `ddl` or the migrations |
 | `Z0_STORE=memory` | keeps the records in memory, lost at exit |
-| `PORT` | the port (`localhost:8080` when not set) |
+| `PORT` | binds `localhost:PORT` (`localhost:8080` when neither this nor `Z0_LISTEN` is set) |
+| `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `serve` exits 2 |
 | `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on |
+
+There is no authentication yet. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record`. On a loopback bind the `Host` of a request must be `localhost`, `127.0.0.1` or `[::1]` (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`). A reverse proxy on the same machine must send `Host: localhost`, or z0 must bind a non-loopback address.
 
 Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.

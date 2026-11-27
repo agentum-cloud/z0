@@ -55,8 +55,10 @@ package schema
 
 package schema
 
+import "github.com/agentum-cloud/z0"
+
 // All lists every schema type of the package; run go generate after adding or removing one.
-var All = []any{Order{}, Product{}}
+var All = []z0.Interface{Order{}, Product{}}
 ```
 
 `main.go` hands the list to `z0.Run`:
@@ -74,7 +76,7 @@ func main() { z0.Run(schema.All) }
 ```
 
 Run it with `Z0_STORE=memory go run .` (records in memory), or on a PostgreSQL whose tables you made from
-`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`).
+`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning when it is not loopback (there is no authentication yet). To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; see `docs/schema.md`, section 3.
 
 ### Behind a pooler
 

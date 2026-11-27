@@ -280,3 +280,20 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 		})
 	}
 }
+
+// TestAContextDoneBeforeCommitIsNotOutcomeUnknown: COMMIT was never sent, so the write is not done and the caller is told the
+// request ended, not that the outcome is unknown.
+func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
+	rs := storetest.Resources()
+	pool := poolOf(t, newDB(t, rs), "", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, err := postgres.New(ctx, pool, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.RunForTest(ctx, func(pgx.Tx) error { cancel(); return nil })
+	if errors.Is(err, model.ErrOutcomeUnknown) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a context done before COMMIT: %v", err)
+	}
+}

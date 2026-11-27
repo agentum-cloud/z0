@@ -441,7 +441,7 @@ func TestACutValueIsNotWrittenBack(t *testing.T) {
 	n := len(st.requests())
 	for _, c := range []string{"patch", "replace"} {
 		text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": c, "version": "1.z0", "input": map[string]any{"number": r.Document.Number + " fixed"}})
-		if !isErr || !strings.Contains(text, "the field number was cut in what you read") {
+		if !isErr || !strings.Contains(text, "the field number was cut in what you read") || !strings.Contains(text, "leave the field out and use patch") {
 			t.Errorf("%s: %v %s", c, isErr, text)
 		}
 	}
@@ -454,6 +454,10 @@ func TestACutValueIsNotWrittenBack(t *testing.T) {
 	}
 	if r := st.last(); r.Method != "PATCH" || len(r.Body) < 5000 {
 		t.Errorf("%s %d", r.Method, len(r.Body))
+	}
+	// the whole value with more at the end (a pure append) is not a cut copy either
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": "patch", "version": "1.z0", "input": map[string]any{"number": strings.Repeat("n", 5000) + " and more"}}); isErr {
+		t.Errorf("a pure append was refused: %s", text)
 	}
 }
 

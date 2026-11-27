@@ -3,7 +3,14 @@
 
 package z0_test
 
-import "github.com/agentum-cloud/z0"
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+
+	"github.com/agentum-cloud/z0"
+)
 
 // Invoice is a resource: a type that embeds z0.Schema and lists its fields.
 type Invoice struct{ z0.Schema }
@@ -22,4 +29,27 @@ func ExampleSchema() {
 	// The generated list of the schema package, passed to Run, which reads the command line and exits.
 	// It is not called here: Run serves until it is stopped.
 	_ = func() { z0.Run([]z0.Interface{Invoice{}}, z0.WithoutExplorer()) }
+}
+
+// New returns an http.Handler: mount it on your own server, behind your own authentication, which names the actor.
+func ExampleNew() {
+	app, err := z0.New([]z0.Interface{Invoice{}}, z0.InMemory())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer app.Close()
+
+	mux := http.NewServeMux()
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Your authentication goes here; the actor fills created_by.
+		app.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), "ann")))
+	}))
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/invoices", strings.NewReader(`{"number":"INV-1","total":120}`))
+	r.Header.Set("Content-Type", "application/json")
+	mux.ServeHTTP(w, r)
+	fmt.Println(w.Code, strings.Contains(w.Body.String(), `"created_by":"ann"`))
+	// Output: 201 true
 }
