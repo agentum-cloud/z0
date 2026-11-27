@@ -9,33 +9,35 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 type memTable struct {
 	order []string // every id ever inserted, deleted ones included, so a restore keeps its place
-	rows  map[string]Record
+	rows  map[string]model.Record
 }
 
 type memStore struct {
 	mu     sync.Mutex
 	tables map[string]*memTable
-	unique map[string][]Field // the Unique fields of each resource
-	keys   map[[2]string]KeyRecord
+	unique map[string][]model.Field // the Unique fields of each resource
+	keys   map[[2]string]model.KeyRecord
 }
 
 // NewMemoryStore returns a Store that lives in memory, for tests and demos. It
 // learns which fields are Unique from rs, and from the resources a Handler is
 // built with.
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
-func NewMemoryStore(rs ...Resource) Store {
-	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]Field{}, keys: map[[2]string]KeyRecord{}}
+func NewMemoryStore(rs ...model.Resource) model.Store {
+	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]model.Field{}, keys: map[[2]string]model.KeyRecord{}}
 	s.Declare(rs)
 	return s
 }
 
 // Declare records the Unique fields of rs; Handler calls it, so a Store built
 // without resources still enforces what the handler's resources say.
-func (s *memStore) Declare(rs []Resource) {
+func (s *memStore) Declare(rs []model.Resource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range rs {
@@ -52,7 +54,7 @@ func (s *memStore) Declare(rs []Resource) {
 func (s *memStore) table(name string) *memTable {
 	t := s.tables[name]
 	if t == nil {
-		t = &memTable{rows: map[string]Record{}}
+		t = &memTable{rows: map[string]model.Record{}}
 		s.tables[name] = t
 	}
 	return t
@@ -64,7 +66,7 @@ type memTx struct {
 	undos []func() // take back the changes of the transaction, last first
 }
 
-func (s *memStore) Do(_ context.Context, fn func(tx Tx) error) (err error) {
+func (s *memStore) Do(_ context.Context, fn func(tx model.Tx) error) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx := &memTx{s: s, write: true}
@@ -80,7 +82,7 @@ func (s *memStore) Do(_ context.Context, fn func(tx Tx) error) (err error) {
 	return err
 }
 
-func (s *memStore) View(_ context.Context, fn func(tx Tx) error) error {
+func (s *memStore) View(_ context.Context, fn func(tx model.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return fn(&memTx{s: s})
@@ -95,7 +97,7 @@ func (tx *memTx) rollback() {
 
 // clash returns the ConflictError of rec against the other live records of t, or
 // nil. A deleted record clashes with nothing.
-func (tx *memTx) clash(resource string, t *memTable, rec Record) error {
+func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
 	if rec["deleted_at"] != nil {
 		return nil
 	}
@@ -107,21 +109,21 @@ func (tx *memTx) clash(resource string, t *memTable, rec Record) error {
 		}
 		for other, row := range t.rows {
 			if other != id && row["deleted_at"] == nil && row[f.Name] != nil && compareValue(f.Type, row[f.Name], v) == 0 {
-				return &ConflictError{Field: f.Name}
+				return &model.ConflictError{Field: f.Name}
 			}
 		}
 	}
 	return nil
 }
 
-func (tx *memTx) Get(resource, id string) (Record, bool, error) {
+func (tx *memTx) Get(resource, id string) (model.Record, bool, error) {
 	rec, ok := tx.s.table(resource).rows[id]
 	return rec, ok, nil
 }
 
-func (tx *memTx) Insert(resource string, rec Record) error {
+func (tx *memTx) Insert(resource string, rec model.Record) error {
 	if !tx.write {
-		return ErrReadOnly
+		return model.ErrReadOnly
 	}
 	t := tx.s.table(resource)
 	id := rec["id"].(string)
@@ -140,15 +142,15 @@ func (tx *memTx) Insert(resource string, rec Record) error {
 	return nil
 }
 
-func (tx *memTx) Update(resource string, rec Record) error {
+func (tx *memTx) Update(resource string, rec model.Record) error {
 	if !tx.write {
-		return ErrReadOnly
+		return model.ErrReadOnly
 	}
 	t := tx.s.table(resource)
 	id := rec["id"].(string)
 	prev, ok := t.rows[id]
 	if !ok {
-		return ErrNotFound
+		return model.ErrNotFound
 	}
 	if err := tx.clash(resource, t, rec); err != nil {
 		return err
@@ -158,9 +160,9 @@ func (tx *memTx) Update(resource string, rec Record) error {
 	return nil
 }
 
-func (tx *memTx) List(resource string, q Query) ([]Record, error) {
+func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 	t := tx.s.table(resource)
-	var rows []Record
+	var rows []model.Record
 next:
 	for _, id := range t.order {
 		rec := t.rows[id]
@@ -175,7 +177,7 @@ next:
 		rows = append(rows, rec)
 	}
 	// the order is (sort value, id), both up or both down
-	order := func(rec Record, pos Position) int {
+	order := func(rec model.Record, pos model.Position) int {
 		c := compareValue(q.SortType, rec[q.SortField], pos.Value)
 		if c == 0 {
 			c = strings.Compare(rec["id"].(string), pos.ID)
@@ -186,7 +188,7 @@ next:
 		return c
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		return order(rows[i], Position{rows[j][q.SortField], rows[j]["id"].(string)}) < 0
+		return order(rows[i], model.Position{Value: rows[j][q.SortField], ID: rows[j]["id"].(string)}) < 0
 	})
 	if q.After != nil {
 		i := sort.Search(len(rows), func(i int) bool { return order(rows[i], *q.After) > 0 })
@@ -196,22 +198,22 @@ next:
 		rows = rows[:q.Limit]
 	}
 	if rows == nil {
-		rows = []Record{}
+		rows = []model.Record{}
 	}
 	return rows, nil
 }
 
-func (tx *memTx) LoadKey(actor, key string, since time.Time) (KeyRecord, bool, error) {
+func (tx *memTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {
 	k, ok := tx.s.keys[[2]string{actor, key}]
 	if !ok || k.At.Before(since) {
-		return KeyRecord{}, false, nil
+		return model.KeyRecord{}, false, nil
 	}
 	return k, true, nil
 }
 
-func (tx *memTx) SaveKey(k KeyRecord, since time.Time) error {
+func (tx *memTx) SaveKey(k model.KeyRecord, since time.Time) error {
 	if !tx.write {
-		return ErrReadOnly
+		return model.ErrReadOnly
 	}
 	id := [2]string{k.Actor, k.Key}
 	prev, had := tx.s.keys[id]
@@ -231,7 +233,7 @@ func (tx *memTx) SaveKey(k KeyRecord, since time.Time) error {
 
 func (tx *memTx) PurgeKeys(before time.Time) (int, error) {
 	if !tx.write {
-		return 0, ErrReadOnly
+		return 0, model.ErrReadOnly
 	}
 	n := 0
 	for id, k := range tx.s.keys {
@@ -246,17 +248,17 @@ func (tx *memTx) PurgeKeys(before time.Time) (int, error) {
 }
 
 // compareValue orders two values of type t in their Record form.
-func compareValue(t Type, a, b any) int {
+func compareValue(t model.Type, a, b any) int {
 	switch t {
-	case Int:
+	case model.Int:
 		x, _ := a.(json.Number).Int64()
 		y, _ := b.(json.Number).Int64()
 		return cmp.Compare(x, y)
-	case Time:
+	case model.Time:
 		x, _ := time.Parse(time.RFC3339, a.(string))
 		y, _ := time.Parse(time.RFC3339, b.(string))
 		return x.Compare(y)
-	case Bool:
+	case model.Bool:
 		x, y := a.(bool), b.(bool)
 		switch {
 		case x == y:
@@ -270,7 +272,7 @@ func compareValue(t Type, a, b any) int {
 }
 
 // matches says whether rec satisfies f; a field that is NULL satisfies nothing.
-func matches(rec Record, f Filter) bool {
+func matches(rec model.Record, f model.Filter) bool {
 	v := rec[f.Field]
 	if v == nil {
 		return false

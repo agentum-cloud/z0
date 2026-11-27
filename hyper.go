@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // root is where the service is, for the hrefs of a document: the path that
@@ -36,10 +38,10 @@ func bodyType(b Body) string {
 
 // fieldDocs is the _fields of a resource, in the order they were declared. What
 // each says is read from the schema of the field, so OpenAPI and this have one source.
-func fieldDocs(r Resource) []map[string]any {
+func fieldDocs(r model.Resource) []map[string]any {
 	out := make([]map[string]any, 0, len(r.Fields))
 	for _, f := range r.Fields {
-		s := JSONSchema(f, false)
+		s := model.JSONSchema(f, false)
 		d := map[string]any{"name": f.Name, "type": f.Type.String()}
 		if f.Required {
 			d["required"] = true
@@ -57,7 +59,7 @@ func fieldDocs(r Resource) []map[string]any {
 
 // recordDoc is the document of a record: its members, its links, its fields and the
 // controls its state offers: a deleted record offers only the controls that need one.
-func (h resourceHandler) recordDoc(req *http.Request, rec Record, withFields bool) map[string]any {
+func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFields bool) map[string]any {
 	doc := make(map[string]any, len(rec)+3)
 	for k, v := range rec {
 		doc[k] = v
@@ -76,7 +78,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec Record, withFields boo
 			c["type"] = t
 		}
 		if op.Version {
-			c["headers"] = map[string]any{"If-Match": etagOf(Version(rec), true)}
+			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
 		}
 		controls[op.Name] = c
 	}
@@ -97,9 +99,9 @@ func controlName(op Operation) string {
 
 // searchDocs is the fields of the search control of r: one for each query parameter of
 // the list, read from the same lists the handler and OpenAPI read.
-func searchDocs(r Resource) []map[string]any {
+func searchDocs(r model.Resource) []map[string]any {
 	var out []map[string]any
-	for _, p := range FilterParams(r) {
+	for _, p := range model.FilterParams(r) {
 		d := map[string]any{"name": p.Name, "type": p.Type.String()}
 		for _, f := range r.Fields {
 			if f.Name == p.Field && p.Op == "eq" && f.Enum != nil {
@@ -109,7 +111,7 @@ func searchDocs(r Resource) []map[string]any {
 		out = append(out, d)
 	}
 	var sorts []string
-	for _, k := range SortKeys(r) {
+	for _, k := range model.SortKeys(r) {
 		sorts = append(sorts, k.Name, "-"+k.Name)
 	}
 	return append(out,
@@ -155,7 +157,7 @@ func linkHeader(first, next string) string {
 
 // collectionDoc is the document of a page of records: the links of the page, the fields
 // once, each record as a document without them, and the controls of the collection.
-func (h resourceHandler) collectionDoc(req *http.Request, recs []Record, self, first, next string) map[string]any {
+func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, self, first, next string) map[string]any {
 	collection := h.root(req) + "/" + h.r.Plural
 	links := map[string]any{"self": link(self), "first": link(first)}
 	if next != "" {
@@ -183,7 +185,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []Record, self, f
 }
 
 // entry answers the root of the service: a link to every resource, and nothing else.
-func entry(rs []Resource, base string) http.HandlerFunc {
+func entry(rs []model.Resource, base string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if !acceptsHyper(req) {
 			problem(w, http.StatusNotAcceptable, codeNotAcceptable, "the entry of the service is only in "+mediaHyper)

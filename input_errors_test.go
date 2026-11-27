@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // TestAFilterValueNoRecordCanHaveIsAnError: a value the field cannot hold is a mistake that says so, not an
@@ -66,12 +68,12 @@ func TestAWrongTypeSaysWhatIsExpected(t *testing.T) {
 	} {
 		w := call(h, "POST", "/orders", body, nil)
 		p := parse(t, w.Body.String())
-		if w.Code != 400 || len(p.Errors) != 1 || p.Errors[0].Code != CodeWrongType || !strings.Contains(p.Errors[0].Detail, say) {
+		if w.Code != 400 || len(p.Errors) != 1 || p.Errors[0].Code != model.CodeWrongType || !strings.Contains(p.Errors[0].Detail, say) {
 			t.Errorf("%s: %d %s, want wrong_type saying %q", body, w.Code, w.Body, say)
 		}
 	}
-	for ty := Type(0); ty < TypeCount; ty++ {
-		if Types[ty].Form == "" {
+	for ty := model.Type(0); ty < model.TypeCount; ty++ {
+		if model.Types[ty].Form == "" {
 			t.Errorf("the type %v has no form to name in an error", ty)
 		}
 	}
@@ -91,7 +93,7 @@ func TestACursorIsOnlyWhatWasIssued(t *testing.T) {
 	}
 	enc := base64.RawURLEncoding.EncodeToString
 	issued, _ := base64.RawURLEncoding.DecodeString(plain.Next)
-	good := EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"})
+	good := model.EncodeToken(model.CursorToken{K: "created_at", D: false, V: "2026-11-27T08:00:00Z", I: "00000000-0000-4000-8000-00000000000a"})
 	if w := call(h, "GET", "/tickets?limit=1&cursor="+good, "", nil); w.Code != 200 {
 		t.Fatalf("a cursor made by hand in the form that is issued: %d %s", w.Code, w.Body)
 	}
@@ -103,14 +105,14 @@ func TestACursorIsOnlyWhatWasIssued(t *testing.T) {
 		"an unknown member":         enc([]byte(`{"extra":1,"k":"created_at","v":"2026-11-27T08:00:00Z","i":"00000000-0000-4000-8000-00000000000a"}`)),
 		"padded base64":             good + "=",
 		"bits that base64 drops":    good[:len(good)-1] + string(rune(good[len(good)-1]^1)),
-		"an id in capitals":         EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000A"}),
-		"an id that is no id":       EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00Z", "not-an-id"}),
-		"a time not in UTC":         EncodeToken(CursorToken{"created_at", false, "2026-11-27T15:00:00+07:00", "00000000-0000-4000-8000-00000000000a"}),
-		"a time with nanoseconds":   EncodeToken(CursorToken{"created_at", false, "2026-11-27T08:00:00.123456789Z", "00000000-0000-4000-8000-00000000000a"}),
-		"a value of the wrong type": EncodeToken(CursorToken{"created_at", false, 5, "00000000-0000-4000-8000-00000000000a"}),
-		"a null value":              EncodeToken(CursorToken{"created_at", false, nil, "00000000-0000-4000-8000-00000000000a"}),
-		"the key of another sort":   EncodeToken(CursorToken{"updated_at", false, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"}),
-		"another direction":         EncodeToken(CursorToken{"created_at", true, "2026-11-27T08:00:00Z", "00000000-0000-4000-8000-00000000000a"}),
+		"an id in capitals":         model.EncodeToken(model.CursorToken{K: "created_at", D: false, V: "2026-11-27T08:00:00Z", I: "00000000-0000-4000-8000-00000000000A"}),
+		"an id that is no id":       model.EncodeToken(model.CursorToken{K: "created_at", D: false, V: "2026-11-27T08:00:00Z", I: "not-an-id"}),
+		"a time not in UTC":         model.EncodeToken(model.CursorToken{K: "created_at", D: false, V: "2026-11-27T15:00:00+07:00", I: "00000000-0000-4000-8000-00000000000a"}),
+		"a time with nanoseconds":   model.EncodeToken(model.CursorToken{K: "created_at", D: false, V: "2026-11-27T08:00:00.123456789Z", I: "00000000-0000-4000-8000-00000000000a"}),
+		"a value of the wrong type": model.EncodeToken(model.CursorToken{K: "created_at", V: 5, I: "00000000-0000-4000-8000-00000000000a"}),
+		"a null value":              model.EncodeToken(model.CursorToken{K: "created_at", V: nil, I: "00000000-0000-4000-8000-00000000000a"}),
+		"the key of another sort":   model.EncodeToken(model.CursorToken{K: "updated_at", D: false, V: "2026-11-27T08:00:00Z", I: "00000000-0000-4000-8000-00000000000a"}),
+		"another direction":         model.EncodeToken(model.CursorToken{K: "created_at", D: true, V: "2026-11-27T08:00:00Z", I: "00000000-0000-4000-8000-00000000000a"}),
 	} {
 		w := call(h, "GET", "/tickets?limit=1&cursor="+c, "", nil)
 		if w.Code != 400 || codeOf(t, w) != codeInvalidQuery {

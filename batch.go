@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sort"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Batch: POST /{plural}/batch makes up to maxBatch changes in one transaction,
@@ -34,7 +36,7 @@ type batchOp struct {
 	op      string
 	id      string
 	ifMatch int64
-	body    Record
+	body    model.Record
 }
 
 // itemError is the error of the operation at index of a batch.
@@ -67,14 +69,14 @@ func (h resourceHandler) batch(w http.ResponseWriter, req *http.Request) {
 			map[string]any{"errors": bad})
 		return
 	}
-	by := StampOf(req)
-	h.write(w, req, http.StatusOK, raw, func(tx Tx) (Record, bool, error) { return h.runBatch(tx, ops, by) })
+	by := model.StampOf(req)
+	h.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return h.runBatch(tx, ops, by) })
 }
 
 // parseBatch checks the whole request before anything is written, so that every
 // operation that is wrong is named at once. err is a fault of the request as a
 // whole; bad lists the operations at fault.
-func (h resourceHandler) parseBatch(raw Record) (ops []batchOp, bad []map[string]any, err error) {
+func (h resourceHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[string]any, err error) {
 	for k := range raw {
 		if k != "operations" {
 			return nil, nil, fmt.Errorf("unknown member %q; a batch has only operations", k)
@@ -127,7 +129,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldErro
 	}
 	if name != "create" {
 		id, _ := m["id"].(string)
-		if op.id = CanonicalID(id); op.id == "" {
+		if op.id = model.CanonicalID(id); op.id == "" {
 			return op, "id must be a UUID", nil
 		}
 	}
@@ -151,8 +153,8 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldErro
 		if !ok {
 			return op, "body must be an object", nil
 		}
-		op.body = Record(rec)
-		StripSystem(op.body)
+		op.body = model.Record(rec)
+		model.StripSystem(op.body)
 		h.normalize(op.body)
 		if name != "patch" { // a patch is checked after it is merged
 			h.defaults(op.body)
@@ -167,12 +169,12 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldErro
 
 // runBatch does the operations in order inside tx. It may run more than once,
 // like any function given to Do.
-func (h resourceHandler) runBatch(tx Tx, ops []batchOp, by Stamp) (Record, bool, error) {
+func (h resourceHandler) runBatch(tx model.Tx, ops []batchOp, by model.Stamp) (model.Record, bool, error) {
 	results := make([]any, 0, len(ops))
 	for i, op := range ops {
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
-		var rec Record
+		var rec model.Record
 		found, status := true, http.StatusOK
 		var err error
 		switch op.op {
@@ -201,11 +203,11 @@ func (h resourceHandler) runBatch(tx Tx, ops []batchOp, by Stamp) (Record, bool,
 		}
 		results = append(results, result)
 	}
-	return Record{"results": results}, true, nil
+	return model.Record{"results": results}, true, nil
 }
 
 // batchRequestBody is the request body of the batch of r for OpenAPI.
-func batchRequestBody(r Resource) obj {
+func batchRequestBody(r model.Resource) obj {
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	patchRef := obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
 	id := obj{"type": "string", "format": "uuid"}

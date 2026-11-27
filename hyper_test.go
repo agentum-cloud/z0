@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // call sends one request with the given headers.
@@ -93,7 +95,7 @@ func TestEveryAnswerVariesOnAccept(t *testing.T) {
 func createTicket(t *testing.T, h http.Handler, body string) string {
 	t.Helper()
 	w := call(h, "POST", "/tickets", body, nil)
-	var rec Record
+	var rec model.Record
 	unmarshal(t, w.Body.Bytes(), &rec)
 	if w.Code != 201 {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -237,7 +239,7 @@ func mergeHdr(a, b map[string]string) map[string]string {
 
 func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 	mk := func(opts ...Option) http.Handler {
-		h, err := Handler([]Resource{ticket}, NewMemoryStore(ticket), opts...)
+		h, err := Handler([]model.Resource{ticket}, NewMemoryStore(ticket), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -254,7 +256,7 @@ func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 		"both":              {http.StripPrefix("/api", mk(WithBasePath("/shop"))), "/api", "/shop/api"},
 	} {
 		w := call(c.h, "POST", c.prefix+"/tickets", `{"title":"abc"}`, asHyper)
-		var rec Record
+		var rec model.Record
 		unmarshal(t, w.Body.Bytes(), &rec)
 		id = rec["id"].(string)
 		d := doc(t, call(c.h, "GET", c.prefix+"/tickets/"+id, "", asHyper))
@@ -311,7 +313,7 @@ func TestABatchStaysPlain(t *testing.T) {
 
 func twoResources(t *testing.T, opts ...Option) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{ticket, order}, NewMemoryStore(ticket, order), opts...)
+	h, err := Handler([]model.Resource{ticket, order}, NewMemoryStore(ticket, order), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +424,7 @@ func TestTheControlsOfACollection(t *testing.T) {
 		t.Errorf("%v", c)
 	}
 	// each field of search is a parameter of the list in OpenAPI, and each parameter but cursor is a field
-	raw, err := OpenAPI([]Resource{ticket})
+	raw, err := OpenAPI([]model.Resource{ticket})
 	if err != nil {
 		t.Fatal(err)
 	}

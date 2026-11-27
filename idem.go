@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Idempotency-Key (the IETF httpapi draft, as Stripe uses it): a client that
@@ -68,11 +70,11 @@ func fingerprint(req *http.Request, payload any) []byte {
 type response struct {
 	code     int
 	location string
-	rec      Record
+	rec      model.Record
 }
 
 // respond builds the answer for rec.
-func (h resourceHandler) respond(req *http.Request, code int, rec Record) response {
+func (h resourceHandler) respond(req *http.Request, code int, rec model.Record) response {
 	res := response{code: code, rec: rec}
 	if code == http.StatusCreated {
 		res.location = h.root(req) + "/" + h.r.Plural + "/" + rec["id"].(string)
@@ -81,7 +83,7 @@ func (h resourceHandler) respond(req *http.Request, code int, rec Record) respon
 }
 
 // plainBody is the JSON of rec as the plain API answers it.
-func plainBody(rec Record) []byte {
+func plainBody(rec model.Record) []byte {
 	var buf bytes.Buffer
 	_ = json.NewEncoder(&buf).Encode(rec) // a Record holds only JSON values
 	return buf.Bytes()
@@ -99,14 +101,14 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	case hyper:
 		var buf bytes.Buffer
 		_ = json.NewEncoder(&buf).Encode(h.recordDoc(req, res.rec, true))
-		body, ctype, etag = buf.Bytes(), mediaHyper, etagOf(Version(res.rec), true)
+		body, ctype, etag = buf.Bytes(), mediaHyper, etagOf(model.Version(res.rec), true)
 		if code == http.StatusNoContent {
 			code = http.StatusOK
 		}
 	case code != http.StatusNoContent:
 		body = plainBody(res.rec)
 		if isRecord {
-			etag = etagOf(Version(res.rec), false)
+			etag = etagOf(model.Version(res.rec), false)
 		}
 	}
 	if body != nil {
@@ -130,9 +132,9 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 // how many it forgot. A key older than a day is never replayed whether or not it
 // is still there; this only frees the space. Call it from a schedule of your own,
 // for example PurgeKeys(ctx, store, time.Now().Add(-24*time.Hour)).
-func PurgeKeys(ctx context.Context, s Store, before time.Time) (int, error) {
+func PurgeKeys(ctx context.Context, s model.Store, before time.Time) (int, error) {
 	var n int
-	err := s.Do(ctx, func(tx Tx) (err error) {
+	err := s.Do(ctx, func(tx model.Tx) (err error) {
 		n, err = tx.PurgeKeys(before)
 		return
 	})

@@ -7,10 +7,12 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 func TestTheExplorerIsServedWhenAskedFor(t *testing.T) {
-	with, err := Handler([]Resource{ticket}, NewMemoryStore(ticket), WithExplorer())
+	with, err := Handler([]model.Resource{ticket}, NewMemoryStore(ticket), WithExplorer())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +36,7 @@ func TestTheExplorerIsServedWhenAskedFor(t *testing.T) {
 // TestTheExplorerCannotBeMadeToRunWhatTheServerSends: the page puts every value on the
 // page as text, runs only its own script, and reaches only its own origin.
 func TestTheExplorerCannotBeMadeToRunWhatTheServerSends(t *testing.T) {
-	h, _ := Handler([]Resource{ticket}, NewMemoryStore(ticket), WithExplorer())
+	h, _ := Handler([]model.Resource{ticket}, NewMemoryStore(ticket), WithExplorer())
 	w := call(h, "GET", "/_explorer", "", nil)
 	csp := w.Header().Get("Content-Security-Policy")
 	page := w.Body.String()

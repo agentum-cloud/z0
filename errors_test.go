@@ -3,6 +3,8 @@ package z0
 import (
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 type problemDoc struct {
@@ -36,8 +38,8 @@ func TestARecordNamesEveryFaultAtOnce(t *testing.T) {
 			t.Errorf("an item of a single record has a detail and no index or status: %+v", e)
 		}
 	}
-	want := []fault{{"/title", CodeTooShort}, {"/status", CodeNotInEnum}, {"/priority", CodeTooLarge}, {"/done", CodeWrongType},
-		{"/aaa", CodeUnknownField}, {"/zzz", CodeUnknownField}} // the declared fields in order, then the unknown ones sorted
+	want := []fault{{"/title", model.CodeTooShort}, {"/status", model.CodeNotInEnum}, {"/priority", model.CodeTooLarge}, {"/done", model.CodeWrongType},
+		{"/aaa", model.CodeUnknownField}, {"/zzz", model.CodeUnknownField}} // the declared fields in order, then the unknown ones sorted
 	if w.Code != 400 || p.Code != codeInvalidRecord || len(got) != len(want) || p.Detail != "6 fields are invalid; see errors" {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
@@ -48,19 +50,19 @@ func TestARecordNamesEveryFaultAtOnce(t *testing.T) {
 	}
 	// a missing field, and a null that takes the place of a value
 	p = parse(t, do(h, "POST", "/tickets", `{}`).Body.String())
-	if len(p.Errors) != 1 || p.Errors[0].Field != "/title" || p.Errors[0].Code != CodeRequired || p.Detail != p.Errors[0].Detail {
+	if len(p.Errors) != 1 || p.Errors[0].Field != "/title" || p.Errors[0].Code != model.CodeRequired || p.Detail != p.Errors[0].Detail {
 		t.Errorf("one fault: its detail is the detail of the problem: %+v", p)
 	}
 }
 
 func TestAPatchNamesItsFaultsToo(t *testing.T) {
 	h := ticketServer(t)
-	var rec Record
+	var rec model.Record
 	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc"}`).Body.Bytes(), &rec)
 	w := do(h, "PATCH", "/tickets/"+rec["id"].(string), `{"title":null,"priority":0}`)
 	p := parse(t, w.Body.String())
-	if w.Code != 400 || len(p.Errors) != 2 || p.Errors[0].Field != "/title" || p.Errors[0].Code != CodeRequired ||
-		p.Errors[1].Field != "/priority" || p.Errors[1].Code != CodeTooSmall {
+	if w.Code != 400 || len(p.Errors) != 2 || p.Errors[0].Field != "/title" || p.Errors[0].Code != model.CodeRequired ||
+		p.Errors[1].Field != "/priority" || p.Errors[1].Code != model.CodeTooSmall {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
@@ -98,7 +100,7 @@ func TestABatchNamesTheOperationAndTheField(t *testing.T) {
 		}
 		got = append(got, item{*e.Index, e.Field, e.Code})
 	}
-	want := []item{{1, "/title", CodeTooShort}, {1, "/priority", CodeTooSmall}, {3, "", codeInvalidOperation}}
+	want := []item{{1, "/title", model.CodeTooShort}, {1, "/priority", model.CodeTooSmall}, {3, "", codeInvalidOperation}}
 	if len(got) != len(want) {
 		t.Fatalf("%v", got)
 	}

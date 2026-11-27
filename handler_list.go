@@ -9,12 +9,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // parseQuery reads the query string of a list request. Any parameter it does
 // not know is an error, so a misspelt filter cannot quietly return everything.
-func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
-	q := Query{Limit: defaultLimit, SortField: "created_at", SortType: Time}
+func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
+	q := model.Query{Limit: defaultLimit, SortField: "created_at", SortType: model.Time}
 	// not req.URL.Query(), which drops a pair it cannot read and so would turn a
 	// broken filter into no filter at all
 	vals, err := url.ParseQuery(req.URL.RawQuery)
@@ -61,22 +63,22 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 			if !ok {
 				return q, fmt.Errorf("unknown query parameter %q", name)
 			}
-			val, ok := ParamValue(p.Type, v)
+			val, ok := model.ParamValue(p.Type, v)
 			if !ok {
 				hint := ""
-				if p.Type == Time && strings.Contains(v, " ") {
+				if p.Type == model.Time && strings.Contains(v, " ") {
 					hint = " (a + in a URL means a space; write a time zone offset as %2B)"
 				}
-				return q, fmt.Errorf("query parameter %q: %q must be %s%s", name, v, Types[p.Type].Form, hint)
+				return q, fmt.Errorf("query parameter %q: %q must be %s%s", name, v, model.Types[p.Type].Form, hint)
 			}
 			if enum := h.enumOf(p); enum != nil && !slices.Contains(enum, v) { // a value no record can have is a mistake, not an empty list
 				return q, fmt.Errorf("query parameter %q: %q is not one of: %s", name, v, strings.Join(enum, ", "))
 			}
-			q.Filters = append(q.Filters, Filter{p.Field, p.Type, p.Op, val})
+			q.Filters = append(q.Filters, model.Filter{Field: p.Field, Type: p.Type, Op: p.Op, Value: val})
 		}
 	}
 	if cursor != "" {
-		pos, err := DecodeCursor(cursor, q.SortField, q.SortType, q.Desc)
+		pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc)
 		if err != nil {
 			return q, err
 		}
@@ -86,7 +88,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 }
 
 // enumOf is the Enum of the field a filter parameter is on; only a text field has one, and it has no ranges.
-func (h resourceHandler) enumOf(p Param) []string {
+func (h resourceHandler) enumOf(p model.Param) []string {
 	for _, f := range h.r.Fields {
 		if f.Name == p.Field {
 			return f.Enum

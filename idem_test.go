@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 func keyed(h http.Handler, method, path, body, key string) *httptest.ResponseRecorder {
@@ -176,7 +178,7 @@ func TestIdempotencyKeyShape(t *testing.T) {
 
 func TestKeysAreForgottenAfterAPurge(t *testing.T) {
 	store := NewMemoryStore(order)
-	h, _ := Handler([]Resource{order}, store)
+	h, _ := Handler([]model.Resource{order}, store)
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
 	if n, err := PurgeKeys(context.Background(), store, time.Now().Add(-time.Hour)); err != nil || n != 0 {
 		t.Fatalf("a purge of what is not old: %d %v", n, err)
@@ -221,7 +223,7 @@ func TestOneKeyAtTheSameTimeWritesOnce(t *testing.T) {
 }
 
 func TestSpecDocumentsTheKey(t *testing.T) {
-	raw, _ := OpenAPI([]Resource{order})
+	raw, _ := OpenAPI([]model.Resource{order})
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
 	}
@@ -246,10 +248,10 @@ func TestSpecDocumentsTheKey(t *testing.T) {
 }
 
 func TestZ0PrefixIsReservedAndTheKeyTableIsInTheDDL(t *testing.T) {
-	if _, err := SQL([]Resource{{Name: "x", Plural: "z0_things"}}); err == nil {
+	if _, err := SQL([]model.Resource{{Name: "x", Plural: "z0_things"}}); err == nil {
 		t.Error("a plural that starts with z0_ should be refused")
 	}
-	ddl, err := SQL([]Resource{order})
+	ddl, err := SQL([]model.Resource{order})
 	if err != nil || !strings.Contains(ddl, `CREATE TABLE "z0_idempotency"`) {
 		t.Errorf("the DDL has no table for the keys: %v", err)
 	}
@@ -286,7 +288,7 @@ func TestTheKeyIsForPostAndPatch(t *testing.T) {
 // prefix away before the handler saw it, where WithBasePath says it.
 func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 	serve := func(opts ...Option) http.Handler {
-		h, err := Handler([]Resource{order}, NewMemoryStore(order), opts...)
+		h, err := Handler([]model.Resource{order}, NewMemoryStore(order), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,11 +317,11 @@ func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 		t.Errorf("the two stack: %q", got)
 	}
 	for _, bad := range []string{"api", "http://x/api", "/a b", "/api?x=1", "//api", "/api#f"} {
-		if _, err := Handler([]Resource{order}, NewMemoryStore(order), WithBasePath(bad)); err == nil {
+		if _, err := Handler([]model.Resource{order}, NewMemoryStore(order), WithBasePath(bad)); err == nil {
 			t.Errorf("%q should be refused", bad)
 		}
 	}
-	raw, err := OpenAPI([]Resource{order}, WithBasePath("/api"))
+	raw, err := OpenAPI([]model.Resource{order}, WithBasePath("/api"))
 	if err != nil || !strings.Contains(string(raw), `"url": "/api/"`) {
 		t.Errorf("the spec says where the service is: %v %.200s", err, raw)
 	}

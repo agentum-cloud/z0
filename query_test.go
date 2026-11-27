@@ -8,26 +8,28 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // product has Required sort fields, which order does not.
-var product = Resource{
+var product = model.Resource{
 	Name:   "product",
 	Plural: "products",
-	Fields: []Field{
-		{Name: "name", Type: String, Required: true, Filter: true},
-		{Name: "price", Type: Int, Required: true, Filter: true, Sort: true},
-		{Name: "listed_at", Type: Time, Required: true, Filter: true, Sort: true},
-		{Name: "active", Type: Bool, Filter: true},
-		{Name: "contact", Type: Email, Filter: true},
-		{Name: "sku", Type: String, Unique: true},
-		{Name: "login", Type: Email, Unique: true},
+	Fields: []model.Field{
+		{Name: "name", Type: model.String, Required: true, Filter: true},
+		{Name: "price", Type: model.Int, Required: true, Filter: true, Sort: true},
+		{Name: "listed_at", Type: model.Time, Required: true, Filter: true, Sort: true},
+		{Name: "active", Type: model.Bool, Filter: true},
+		{Name: "contact", Type: model.Email, Filter: true},
+		{Name: "sku", Type: model.String, Unique: true},
+		{Name: "login", Type: model.Email, Unique: true},
 	},
 }
 
 func productServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{product}, NewMemoryStore(product))
+	h, err := Handler([]model.Resource{product}, NewMemoryStore(product))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +48,7 @@ func productServer(t *testing.T) http.Handler {
 }
 
 type page struct {
-	Items []Record
+	Items []model.Record
 	Next  string
 }
 
@@ -166,7 +168,7 @@ func TestListRejectsBadQueries(t *testing.T) {
 // TestSpecParamsAreAccepted sends every query parameter the spec documents and
 // requires the handler to take it, so the spec cannot promise a filter that does not exist.
 func TestSpecParamsAreAccepted(t *testing.T) {
-	raw, err := OpenAPI([]Resource{product})
+	raw, err := OpenAPI([]model.Resource{product})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,23 +237,23 @@ func TestSpecParamsAreAccepted(t *testing.T) {
 }
 
 func TestValidateListRules(t *testing.T) {
-	with := func(f ...Field) Resource { return Resource{Name: "t", Plural: "ts", Fields: f} }
+	with := func(f ...model.Field) model.Resource { return model.Resource{Name: "t", Plural: "ts", Fields: f} }
 	for name, c := range map[string]struct {
-		r       Resource
+		r       model.Resource
 		wantErr bool
 	}{
-		"sorted required int":   {with(Field{Name: "a", Type: Int, Required: true, Sort: true}), false},
-		"sorted required time":  {with(Field{Name: "a", Type: Time, Required: true, Sort: true}), false},
-		"filtered text":         {with(Field{Name: "a", Type: String, Filter: true}), false},
-		"filtered and sorted":   {with(Field{Name: "a", Type: Int, Required: true, Filter: true, Sort: true}), false},
-		"sort not required":     {with(Field{Name: "a", Type: Int, Sort: true}), true},
-		"sort text":             {with(Field{Name: "a", Type: String, Required: true, Sort: true}), true},
-		"reserved name":         {with(Field{Name: "limit", Type: Int, Filter: true}), true},
-		"reserved cursor":       {with(Field{Name: "cursor", Type: String, Filter: true}), true},
-		"a field called sort":   {with(Field{Name: "sort", Type: String}), false}, // not filterable, so no parameter
-		"suffix collision":      {with(Field{Name: "a", Type: Int, Filter: true}, Field{Name: "a_gte", Type: Int, Filter: true}), true},
-		"built-in collision":    {with(Field{Name: "created_at_gte", Type: Time, Filter: true}), true},
-		"suffix without filter": {with(Field{Name: "a", Type: Int, Filter: true}, Field{Name: "a_gte", Type: Int}), false},
+		"sorted required int":   {with(model.Field{Name: "a", Type: model.Int, Required: true, Sort: true}), false},
+		"sorted required time":  {with(model.Field{Name: "a", Type: model.Time, Required: true, Sort: true}), false},
+		"filtered text":         {with(model.Field{Name: "a", Type: model.String, Filter: true}), false},
+		"filtered and sorted":   {with(model.Field{Name: "a", Type: model.Int, Required: true, Filter: true, Sort: true}), false},
+		"sort not required":     {with(model.Field{Name: "a", Type: model.Int, Sort: true}), true},
+		"sort text":             {with(model.Field{Name: "a", Type: model.String, Required: true, Sort: true}), true},
+		"reserved name":         {with(model.Field{Name: "limit", Type: model.Int, Filter: true}), true},
+		"reserved cursor":       {with(model.Field{Name: "cursor", Type: model.String, Filter: true}), true},
+		"a field called sort":   {with(model.Field{Name: "sort", Type: model.String}), false}, // not filterable, so no parameter
+		"suffix collision":      {with(model.Field{Name: "a", Type: model.Int, Filter: true}, model.Field{Name: "a_gte", Type: model.Int, Filter: true}), true},
+		"built-in collision":    {with(model.Field{Name: "created_at_gte", Type: model.Time, Filter: true}), true},
+		"suffix without filter": {with(model.Field{Name: "a", Type: model.Int, Filter: true}, model.Field{Name: "a_gte", Type: model.Int}), false},
 	} {
 		if err := c.r.Validate(); (err != nil) != c.wantErr {
 			t.Errorf("%s: Validate() = %v, wantErr %v", name, err, c.wantErr)
@@ -265,7 +267,7 @@ func TestUniqueOverHTTP(t *testing.T) {
 		return do(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"`+sku+`"}`)
 	}
 	idOf := func(w *httptest.ResponseRecorder) string {
-		var r Record
+		var r model.Record
 		unmarshal(t, w.Body.Bytes(), &r)
 		return r["id"].(string)
 	}
@@ -304,8 +306,8 @@ func TestUniqueOverHTTP(t *testing.T) {
 }
 
 func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
-	has409 := func(r Resource) map[string]bool {
-		raw, _ := OpenAPI([]Resource{r})
+	has409 := func(r model.Resource) map[string]bool {
+		raw, _ := OpenAPI([]model.Resource{r})
 		var spec struct {
 			Paths map[string]map[string]json.RawMessage
 		}
@@ -339,11 +341,13 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 }
 
 func TestUniqueRules(t *testing.T) {
-	with := func(f Field) Resource { return Resource{Name: "t", Plural: "ts", Fields: []Field{f}} }
-	if err := with(Field{Name: "a", Type: Email, Unique: true}).Validate(); err != nil {
+	with := func(f model.Field) model.Resource {
+		return model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{f}}
+	}
+	if err := with(model.Field{Name: "a", Type: model.Email, Unique: true}).Validate(); err != nil {
 		t.Errorf("Unique on Email: %v", err)
 	}
-	ddl, err := SQL([]Resource{product})
+	ddl, err := SQL([]model.Resource{product})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +367,7 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 		!strings.Contains(w.Body.String(), `"contact":"bob@example.com"`) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	var rec Record
+	var rec model.Record
 	unmarshal(t, w.Body.Bytes(), &rec)
 	path := "/products/" + rec["id"].(string)
 
@@ -375,7 +379,7 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 	}
 	// the same in PUT, PATCH and in a filter
 	other := do(h, "POST", "/products", body("zed@example.com", "d@example.com"))
-	var o Record
+	var o model.Record
 	unmarshal(t, other.Body.Bytes(), &o)
 	otherPath := "/products/" + o["id"].(string)
 	if w := do(h, "PATCH", otherPath, `{"login":"ANN@example.com"}`); w.Code != 409 {
@@ -496,7 +500,7 @@ func TestIdsAreCanonical(t *testing.T) {
 func TestLocationAndCacheControl(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A"}`)
-	var rec Record
+	var rec model.Record
 	unmarshal(t, w.Body.Bytes(), &rec)
 	if w.Header().Get("Location") != "/orders/"+rec["id"].(string) || w.Header().Get("Cache-Control") != "private, no-cache" {
 		t.Errorf("Location %q, Cache-Control %q", w.Header().Get("Location"), w.Header().Get("Cache-Control"))
@@ -514,7 +518,7 @@ func TestLocationAndCacheControl(t *testing.T) {
 }
 
 func TestSpecDocumentsEveryAnswer(t *testing.T) {
-	raw, _ := OpenAPI([]Resource{order})
+	raw, _ := OpenAPI([]model.Resource{order})
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
 	}
@@ -547,30 +551,30 @@ func TestSpecDocumentsEveryAnswer(t *testing.T) {
 
 func TestIndexNamesAndClashes(t *testing.T) {
 	long := strings.Repeat("a", 40)
-	r := Resource{Name: "x", Plural: long, Fields: []Field{{Name: long, Type: String, Unique: true}, {Name: long[:39] + "b", Type: String, Unique: true}}}
+	r := model.Resource{Name: "x", Plural: long, Fields: []model.Field{{Name: long, Type: model.String, Unique: true}, {Name: long[:39] + "b", Type: model.String, Unique: true}}}
 	idx := r.UniqueIndexes()
 	if len(idx) != 2 || len(idx[0].Name) > 63 || len(idx[1].Name) > 63 || idx[0].Name == idx[1].Name {
 		t.Errorf("long names: %+v", idx)
 	}
 	// a name does not depend on where the field sits
-	a := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: "a", Type: String, Unique: true}, {Name: "b", Type: String}}}
-	b := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: "b", Type: String}, {Name: "a", Type: String, Unique: true}}}
+	a := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "a", Type: model.String, Unique: true}, {Name: "b", Type: model.String}}}
+	b := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "b", Type: model.String}, {Name: "a", Type: model.String, Unique: true}}}
 	if a.UniqueIndexes()[0].Name != b.UniqueIndexes()[0].Name {
 		t.Error("the index name moved with the field")
 	}
 	// a table may not take the name of another resource's index
-	one := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: "a", Type: String, Unique: true}}}
-	two := Resource{Name: "u", Plural: "ts_a_key"}
-	if _, err := SQL([]Resource{one, two}); err == nil {
+	one := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: "a", Type: model.String, Unique: true}}}
+	two := model.Resource{Name: "u", Plural: "ts_a_key"}
+	if _, err := SQL([]model.Resource{one, two}); err == nil {
 		t.Error("a plural equal to an index name should be refused")
 	}
 	// names ending like a filter operator we may add are kept free
 	for _, name := range []string{"opt_in", "x_ne", "is_null", "x_prefix", "x_contains"} {
-		bad := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: name, Type: String, Filter: true}}}
+		bad := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: name, Type: model.String, Filter: true}}}
 		if bad.Validate() == nil {
 			t.Errorf("a filtered field called %s should be refused", name)
 		}
-		fine := Resource{Name: "t", Plural: "ts", Fields: []Field{{Name: name, Type: String}}}
+		fine := model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{{Name: name, Type: model.String}}}
 		if err := fine.Validate(); err != nil {
 			t.Errorf("%s without Filter: %v", name, err)
 		}

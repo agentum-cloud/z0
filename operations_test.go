@@ -5,12 +5,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 const someID = "00000000-0000-4000-8000-000000000000"
 
 func TestOperationsTableIsConsistent(t *testing.T) {
-	for _, r := range []Resource{order, product, {Name: "thing", Plural: "things"}} {
+	for _, r := range []model.Resource{order, product, {Name: "thing", Plural: "things"}} {
 		names, ids, routes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		ops := operations(r)
 		if len(ops) != 8 {
@@ -105,8 +107,8 @@ func TestTheHandlerServesTheTable(t *testing.T) {
 // TestTheSpecIsTheTable: the document has exactly the operations of the table, with
 // the headers and answers the row says.
 func TestTheSpecIsTheTable(t *testing.T) {
-	for _, r := range []Resource{order, product} {
-		raw, err := OpenAPI([]Resource{r})
+	for _, r := range []model.Resource{order, product} {
+		raw, err := OpenAPI([]model.Resource{r})
 		if err != nil {
 			t.Fatal(err)
 		}

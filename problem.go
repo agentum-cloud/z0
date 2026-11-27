@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Every error z0 answers with is an RFC 9457 problem. Its status says the class
@@ -78,7 +80,7 @@ func errorItems(err error, status int, code, detail string) []map[string]any {
 		return it
 	}
 	var inv *invalid
-	var ce *ConflictError
+	var ce *model.ConflictError
 	switch {
 	case errors.As(err, &inv) && len(inv.errs) > 0:
 		var items []map[string]any
@@ -119,16 +121,16 @@ var errMissing = errors.New("z0: no such record")
 // error that is the server's own.
 func problemFor(err error) (status int, code, detail string, known bool) {
 	var inv *invalid
-	var ce *ConflictError
+	var ce *model.ConflictError
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrPreconditionFailed):
+	case errors.Is(err, model.ErrPreconditionFailed):
 		return http.StatusPreconditionFailed, codePreconditionFailed, "the record changed since the If-Match version; fetch it again", true
 	case errors.Is(err, errKeyReused):
 		return http.StatusUnprocessableEntity, codeKeyReused, "this Idempotency-Key was used with a different request", true
 	case errors.As(err, &ce):
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.Field), true
-	case errors.Is(err, ErrContention):
+	case errors.Is(err, model.ErrContention):
 		return http.StatusConflict, codeContention, "the record kept changing; try again", true
 	case errors.Is(err, errMissing):
 		return http.StatusNotFound, codeNotFound, "not found", true

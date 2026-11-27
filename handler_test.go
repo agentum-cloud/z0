@@ -15,11 +15,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 func newServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{order}, NewMemoryStore(order))
+	h, err := Handler([]model.Resource{order}, NewMemoryStore(order))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +45,7 @@ func TestCRUD(t *testing.T) {
 	if w.Code != 201 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	var created Record
+	var created model.Record
 	unmarshal(t, w.Body.Bytes(), &created)
 	id, _ := created["id"].(string)
 	if id == "" {
@@ -213,7 +215,7 @@ func send(h http.Handler, method, path, body, key, value string) *httptest.Respo
 func TestETagAndIfMatch(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":1}`)
-	var c Record
+	var c model.Record
 	unmarshal(t, w.Body.Bytes(), &c)
 	path := "/orders/" + c["id"].(string)
 	if w.Header().Get("ETag") != `"1"` {
@@ -289,7 +291,7 @@ func TestConcurrentPatches(t *testing.T) {
 }
 
 func TestHandlerRejectsBadResources(t *testing.T) {
-	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
+	if _, err := Handler([]model.Resource{order, order}, NewMemoryStore()); err == nil {
 		t.Fatal("want error for duplicate resources")
 	}
 }
@@ -297,7 +299,7 @@ func TestHandlerRejectsBadResources(t *testing.T) {
 // TestHandlerMatchesSpec sends a request for every operation in the spec and
 // requires the answer to be a status the spec documents for that operation.
 func TestHandlerMatchesSpec(t *testing.T) {
-	raw, err := OpenAPI([]Resource{order})
+	raw, err := OpenAPI([]model.Resource{order})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +352,7 @@ func TestPagination(t *testing.T) {
 		}
 		w := do(h, "GET", path, "")
 		var page struct {
-			Items []Record
+			Items []model.Record
 			Next  string
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 {
@@ -372,7 +374,7 @@ func TestPagination(t *testing.T) {
 	// a cursor whose record was deleted still continues after it
 	w := do(h, "GET", "/orders?limit=1", "")
 	var first struct {
-		Items []Record
+		Items []model.Record
 		Next  string
 	}
 	unmarshal(t, w.Body.Bytes(), &first)
@@ -395,21 +397,21 @@ func TestPagination(t *testing.T) {
 // TestEveryTypeAcceptsASample catches a Type constant that has no entry in
 // types, and an entry whose check rejects a valid value.
 func TestEveryTypeAcceptsASample(t *testing.T) {
-	samples := map[Type]any{
-		String: "a",
-		Int:    json.Number("1"),
-		Bool:   true,
-		Time:   "2026-11-27T08:00:00Z",
-		Email:  "a@example.com",
-		Phone:  "+84901234567",
-		URL:    "https://example.com",
-		Domain: "example.com",
+	samples := map[model.Type]any{
+		model.String: "a",
+		model.Int:    json.Number("1"),
+		model.Bool:   true,
+		model.Time:   "2026-11-27T08:00:00Z",
+		model.Email:  "a@example.com",
+		model.Phone:  "+84901234567",
+		model.URL:    "https://example.com",
+		model.Domain: "example.com",
 	}
-	if len(Types) != int(TypeCount) {
-		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)
+	if len(model.Types) != int(model.TypeCount) {
+		t.Errorf("%d entries in types for %d constants", len(model.Types), model.TypeCount)
 	}
-	for ty := Type(0); ty < TypeCount; ty++ {
-		info, ok := Types[ty]
+	for ty := model.Type(0); ty < model.TypeCount; ty++ {
+		info, ok := model.Types[ty]
 		v, hasSample := samples[ty]
 		switch {
 		case !ok:
@@ -427,7 +429,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 func TestPatch(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":10,"paid":true}`)
-	var c Record
+	var c model.Record
 	unmarshal(t, w.Body.Bytes(), &c)
 	path := "/orders/" + c["id"].(string)
 	get := func() string { return do(h, "GET", path, "").Body.String() }
@@ -468,7 +470,7 @@ func TestPatch(t *testing.T) {
 func create(t *testing.T, h http.Handler, body string) string {
 	t.Helper()
 	w := do(h, "POST", "/orders", body)
-	var rec Record
+	var rec model.Record
 	if err := json.Unmarshal(w.Body.Bytes(), &rec); err != nil || w.Code != 201 {
 		t.Fatalf("create %s: %d %s", body, w.Code, w.Body)
 	}
@@ -528,15 +530,15 @@ var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 
 func asActor(h http.Handler, id string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(w, r.WithContext(WithActor(r.Context(), Actor{ID: id})))
+		h.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: id})))
 	})
 }
 
 func TestSystemFields(t *testing.T) {
 	h := newServer(t)
 	ann, bob := asActor(h, "ann"), asActor(h, "bob")
-	get := func(id string) Record {
-		var rec Record
+	get := func(id string) model.Record {
+		var rec model.Record
 		unmarshal(t, do(h, "GET", "/orders/"+id, "").Body.Bytes(), &rec)
 		return rec
 	}
@@ -642,9 +644,9 @@ func TestContentTypeAndBodyShape(t *testing.T) {
 }
 
 // failing is a Store whose reads fail.
-type failing struct{ Store }
+type failing struct{ model.Store }
 
-func (failing) View(context.Context, func(Tx) error) error { return errors.New("disk on fire") }
+func (failing) View(context.Context, func(model.Tx) error) error { return errors.New("disk on fire") }
 
 func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	var logs bytes.Buffer
@@ -652,7 +654,7 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	defer slog.SetDefault(old)
 
-	h, err := Handler([]Resource{order}, failing{NewMemoryStore(order)})
+	h, err := Handler([]model.Resource{order}, failing{NewMemoryStore(order)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,15 +674,15 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 
 // TestTheLimitsOfTheTextTypes: the schema and the check give the same longest value.
 func TestTheLimitsOfTheTextTypes(t *testing.T) {
-	for ty, limit := range map[Type]int{Email: MaxEmail, URL: MaxURL, Domain: MaxDomain} {
-		info := Types[ty]
+	for ty, limit := range map[model.Type]int{model.Email: model.MaxEmail, model.URL: model.MaxURL, model.Domain: model.MaxDomain} {
+		info := model.Types[ty]
 		if info.Schema["maxLength"] != limit {
 			t.Errorf("%v: the schema says %v, the limit is %d", ty, info.Schema["maxLength"], limit)
 		}
-		long := map[Type]func(n int) string{
-			Email: func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" },
-			URL:   func(n int) string { return "https://example.com/" + strings.Repeat("a", n-len("https://example.com/")) },
-			Domain: func(n int) string {
+		long := map[model.Type]func(n int) string{
+			model.Email: func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" },
+			model.URL:   func(n int) string { return "https://example.com/" + strings.Repeat("a", n-len("https://example.com/")) },
+			model.Domain: func(n int) string {
 				tail := "com"
 				if (n-len(tail))%2 == 1 {
 					tail = "xcom"
@@ -717,13 +719,13 @@ func TestAnIntKeepsToWhatJSONReadersKeep(t *testing.T) {
 	if w := do(h, "GET", "/orders?total_gte=9007199254740991", ""); w.Code != 200 {
 		t.Errorf("a filter at the range: %d", w.Code)
 	}
-	for name, f := range map[string]Field{"Min below": {Type: Int, Min: new(int64(-1 << 53))}, "Max above": {Type: Int, Max: new(int64(1 << 53))}} {
+	for name, f := range map[string]model.Field{"Min below": {Type: model.Int, Min: new(int64(-1 << 53))}, "Max above": {Type: model.Int, Max: new(int64(1 << 53))}} {
 		f.Name = "a"
-		if err := (Resource{Name: "t", Plural: "ts", Fields: []Field{f}}).Validate(); err == nil {
+		if err := (model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{f}}).Validate(); err == nil {
 			t.Errorf("%s the range should be refused", name)
 		}
 	}
-	if Types[Int].Schema["maximum"] != int64(MaxSafeInt) && Types[Int].Schema["maximum"] != MaxSafeInt {
-		t.Errorf("the spec says %v", Types[Int].Schema["maximum"])
+	if model.Types[model.Int].Schema["maximum"] != int64(model.MaxSafeInt) && model.Types[model.Int].Schema["maximum"] != model.MaxSafeInt {
+		t.Errorf("the spec says %v", model.Types[model.Int].Schema["maximum"])
 	}
 }

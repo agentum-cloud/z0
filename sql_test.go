@@ -3,10 +3,12 @@ package z0
 import (
 	"os"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 func TestSQLGolden(t *testing.T) {
-	got, err := SQL([]Resource{order})
+	got, err := SQL([]model.Resource{order})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +28,7 @@ func TestSQLGolden(t *testing.T) {
 }
 
 func TestSQLRejects(t *testing.T) {
-	cases := map[string][]Resource{
+	cases := map[string][]model.Resource{
 		"invalid resource": {{Name: "Bad"}},
 		"duplicate plural": {order, {Name: "invoice", Plural: "orders"}},
 	}

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 func codeOf(t *testing.T, w *httptest.ResponseRecorder) string {
@@ -92,7 +94,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 }
 
 func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
-	h, err := Handler([]Resource{order}, failing{NewMemoryStore(order)})
+	h, err := Handler([]model.Resource{order}, failing{NewMemoryStore(order)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,13 +110,13 @@ func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
 // and no code is used twice.
 func TestTheCodesAreOneList(t *testing.T) {
 	seen := map[string]bool{}
-	for _, c := range append(slices.Clone(problemCodes), FieldCodes...) {
+	for _, c := range append(slices.Clone(problemCodes), model.FieldCodes...) {
 		if seen[c] || c == "" || strings.ToLower(c) != c || strings.ContainsAny(c, " -") {
 			t.Errorf("code %q is empty, repeated or not snake_case", c)
 		}
 		seen[c] = true
 	}
-	raw, _ := OpenAPI([]Resource{order})
+	raw, _ := OpenAPI([]model.Resource{order})
 	var spec struct {
 		Components struct {
 			Schemas struct {

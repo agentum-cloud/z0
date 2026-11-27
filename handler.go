@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 const (
@@ -35,24 +37,24 @@ const (
 // If-None-Match (304), no way to require If-Match (428), and no way to erase a
 // record for good (personal-data erasure needs one); each is added when a
 // module needs it.
-func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
-	if err := ValidateAll(rs); err != nil {
+func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handler, error) {
+	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	o, err := newOptions(opts)
 	if err != nil {
 		return nil, err
 	}
-	if d, ok := store.(Declarer); ok {
+	if d, ok := store.(model.Declarer); ok {
 		d.Declare(rs) // so it enforces Unique whichever way it was built
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), searchDocs: searchDocs(r), params: map[string]Param{}, sorts: map[string]SortKey{}}
-		for _, p := range FilterParams(r) {
+		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}}
+		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
-		for _, k := range SortKeys(r) {
+		for _, k := range model.SortKeys(r) {
 			h.sorts[k.Name] = k
 			h.sortNames = append(h.sortNames, k.Name)
 		}
@@ -120,16 +122,16 @@ func (p *statusProbe) WriteHeader(code int)        { p.code = code }
 
 // id is the id of the request path in its canonical form, or "" when the path
 // holds no UUID, which no record has. Both Stores see the same text.
-func (h resourceHandler) id(req *http.Request) string { return CanonicalID(req.PathValue("id")) }
+func (h resourceHandler) id(req *http.Request) string { return model.CanonicalID(req.PathValue("id")) }
 
 type resourceHandler struct {
 	fieldDocs  []map[string]any // the _fields of the resource, made once
 	searchDocs []map[string]any // the fields of its search control
 	base       string           // the base path option: what the proxy in front removed
-	r          Resource
-	store      Store
-	params     map[string]Param   // filter parameters by name
-	sorts      map[string]SortKey // sort keys by name
+	r          model.Resource
+	store      model.Store
+	params     map[string]model.Param   // filter parameters by name
+	sorts      map[string]model.SortKey // sort keys by name
 	sortNames  []string
 }
 
@@ -141,8 +143,8 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
-	var recs []Record
-	err = h.store.View(req.Context(), func(tx Tx) (err error) {
+	var recs []model.Record
+	err = h.store.View(req.Context(), func(tx model.Tx) (err error) {
 		recs, err = tx.List(h.r.Name, q)
 		return
 	})
@@ -151,14 +153,14 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if recs == nil {
-		recs = []Record{}
+		recs = []model.Record{}
 	}
 	page := map[string]any{"items": recs}
 	next := ""
 	if len(recs) > limit {
 		recs = recs[:limit]
 		page["items"] = recs
-		next = EncodeCursor(q.SortField, q.Desc, recs[limit-1])
+		next = model.EncodeCursor(q.SortField, q.Desc, recs[limit-1])
 		page["next"] = next
 	}
 	self, first, nextHref := h.pageLinks(req, next)
@@ -171,9 +173,9 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
-	var rec Record
+	var rec model.Record
 	var ok bool
-	err := h.store.View(req.Context(), func(tx Tx) (err error) {
+	err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
 		if wantsHyper(req) { // a deleted record is a document too, which offers restore
 			rec, ok, err = tx.Get(h.r.Name, h.id(req))
 		} else {
@@ -196,8 +198,8 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := StampOf(req)
-	h.write(w, req, http.StatusCreated, rec, func(tx Tx) (Record, bool, error) {
+	by := model.StampOf(req)
+	h.write(w, req, http.StatusCreated, rec, func(tx model.Tx) (model.Record, bool, error) {
 		rec, err := opCreate(tx, h.r.Name, rec, by)
 		return rec, true, err
 	})
@@ -212,8 +214,8 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := StampOf(req)
-	h.write(w, req, http.StatusOK, rec, func(tx Tx) (Record, bool, error) {
+	by := model.StampOf(req)
+	h.write(w, req, http.StatusOK, rec, func(tx model.Tx) (model.Record, bool, error) {
 		return opReplace(tx, h.r.Name, h.id(req), rec, by, cond)
 	})
 }
@@ -232,8 +234,8 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := StampOf(req)
-	h.write(w, req, http.StatusOK, patch, func(tx Tx) (Record, bool, error) {
+	by := model.StampOf(req)
+	h.write(w, req, http.StatusOK, patch, func(tx model.Tx) (model.Record, bool, error) {
 		return opPatch(tx, h.r.Name, h.id(req), patch, h.check, by, cond)
 	})
 }
@@ -243,8 +245,8 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := StampOf(req)
-	h.write(w, req, http.StatusOK, nil, func(tx Tx) (Record, bool, error) {
+	by := model.StampOf(req)
+	h.write(w, req, http.StatusOK, nil, func(tx model.Tx) (model.Record, bool, error) {
 		return opRestore(tx, h.r.Name, h.id(req), by, cond)
 	})
 }
@@ -254,8 +256,8 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := StampOf(req)
-	h.write(w, req, http.StatusNoContent, nil, func(tx Tx) (Record, bool, error) {
+	by := model.StampOf(req)
+	h.write(w, req, http.StatusNoContent, nil, func(tx model.Tx) (model.Record, bool, error) {
 		return opDelete(tx, h.r.Name, h.id(req), by, cond)
 	})
 }
@@ -268,16 +270,16 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 // With an Idempotency-Key, the key and the answer are read and kept in the same
 // transaction as the change (see idem.go): a request whose key has an answer gets
 // that answer and changes nothing.
-func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code int, payload any, do func(tx Tx) (Record, bool, error)) {
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code int, payload any, do func(tx model.Tx) (model.Record, bool, error)) {
 	key, ok := idemKey(w, req)
 	if !ok {
 		return
 	}
-	by := StampOf(req).By
+	by := model.StampOf(req).By
 	fp := fingerprint(req, payload)
 	var res response
 	var found, replayed bool
-	err := h.store.Do(req.Context(), func(tx Tx) error {
+	err := h.store.Do(req.Context(), func(tx model.Tx) error {
 		found, replayed = false, false
 		since := time.Now().Add(-keyTTL)
 		if key != "" {
@@ -289,7 +291,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 				if !bytes.Equal(k.Fingerprint, fp) {
 					return errKeyReused
 				}
-				var kept Record
+				var kept model.Record
 				dec := json.NewDecoder(bytes.NewReader(k.Body))
 				dec.UseNumber()
 				if err := dec.Decode(&kept); err != nil {
@@ -308,9 +310,9 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		if key != "" {
 			etag := ""
 			if rec["version"] != nil {
-				etag = etagOf(Version(rec), false)
+				etag = etagOf(model.Version(rec), false)
 			}
-			return tx.SaveKey(KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: etag,
+			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: etag,
 				Location: res.location, Body: plainBody(rec), At: time.Now()}, since)
 		}
 		return nil
@@ -342,25 +344,25 @@ func jsonBody(req *http.Request) bool {
 
 // decode reads the request body as a record: the object of readObject without
 // the system fields, which are read-only, and with its values in canonical form.
-func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Record, bool) {
+func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 	rec, ok := readObject(w, req)
 	if !ok {
 		return nil, false
 	}
-	StripSystem(rec) // read-only, set by the store
+	model.StripSystem(rec) // read-only, set by the store
 	h.normalize(rec)
 	return rec, true
 }
 
 // readObject reads the request body as one JSON object; it answers 400 or 415 itself on failure.
-func readObject(w http.ResponseWriter, req *http.Request) (Record, bool) {
+func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 	if !jsonBody(req) {
 		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
 		return nil, false
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
 	dec.UseNumber()
-	var rec Record
+	var rec model.Record
 	if err := dec.Decode(&rec); err != nil || rec == nil { // null decodes to a nil map
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
@@ -378,9 +380,9 @@ func readObject(w http.ResponseWriter, req *http.Request) (Record, bool) {
 }
 
 // normalize puts the values of rec in their canonical form (see typeInfo).
-func (h resourceHandler) normalize(rec Record) {
+func (h resourceHandler) normalize(rec model.Record) {
 	for _, f := range h.r.Fields {
-		if n := Types[f.Type].Normalize; n != nil {
+		if n := model.Types[f.Type].Normalize; n != nil {
 			if s, ok := rec[f.Name].(string); ok {
 				rec[f.Name] = n(s)
 			}
@@ -389,16 +391,16 @@ func (h resourceHandler) normalize(rec Record) {
 }
 
 // defaults gives every field that has a Default and no value (or null) its Default.
-func (h resourceHandler) defaults(rec Record) {
+func (h resourceHandler) defaults(rec model.Record) {
 	for _, f := range h.r.Fields {
 		if f.Default != nil && rec[f.Name] == nil {
-			rec[f.Name] = DefaultValue(f)
+			rec[f.Name] = model.DefaultValue(f)
 		}
 	}
 }
 
 // body is decode plus defaults and check, for a body that must be a whole record.
-func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record, bool) {
+func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 	rec, ok := h.decode(w, req)
 	if !ok {
 		return nil, false
@@ -414,7 +416,7 @@ func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record,
 // check holds rec to the declared fields: no unknown key, required present, types
 // match, the limits kept. Its error is an *invalid that lists every fault, the
 // declared fields in their order and then the unknown members in theirs.
-func (h resourceHandler) check(rec Record) error {
+func (h resourceHandler) check(rec model.Record) error {
 	var errs []fieldError
 	add := func(name, code, format string, args ...any) {
 		errs = append(errs, fieldError{"/" + name, code, fmt.Sprintf(format, args...)})
@@ -426,12 +428,12 @@ func (h resourceHandler) check(rec Record) error {
 		switch {
 		case !present || v == nil:
 			if f.Required {
-				add(f.Name, CodeRequired, "field %q is required", f.Name)
+				add(f.Name, model.CodeRequired, "field %q is required", f.Name)
 			}
-		case !Types[f.Type].Check(v):
-			add(f.Name, CodeWrongType, "field %q must be %s", f.Name, Types[f.Type].Form)
+		case !model.Types[f.Type].Check(v):
+			add(f.Name, model.CodeWrongType, "field %q must be %s", f.Name, model.Types[f.Type].Form)
 		default:
-			if code, why := Violation(f, v); code != "" {
+			if code, why := model.Violation(f, v); code != "" {
 				add(f.Name, code, "field %q must %s", f.Name, why)
 			}
 		}
@@ -444,7 +446,7 @@ func (h resourceHandler) check(rec Record) error {
 	}
 	slices.Sort(unknown)
 	for _, k := range unknown {
-		errs = append(errs, fieldError{"/" + k, CodeUnknownField, fmt.Sprintf("unknown field %q", k)})
+		errs = append(errs, fieldError{"/" + k, model.CodeUnknownField, fmt.Sprintf("unknown field %q", k)})
 	}
 	if errs == nil {
 		return nil

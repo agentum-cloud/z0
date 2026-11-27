@@ -3,6 +3,8 @@ package z0
 import (
 	"fmt"
 	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // SQL returns the PostgreSQL DDL for rs: one table per resource, named by its
@@ -12,8 +14,8 @@ import (
 // ponytail: only the first version of a table; changing a Resource later needs
 // an ALTER, which a migration tool or the author writes. No CHECK for the
 // semantic types, whose one home is Go.
-func SQL(rs []Resource) (string, error) {
-	if err := ValidateAll(rs); err != nil {
+func SQL(rs []model.Resource) (string, error) {
+	if err := model.ValidateAll(rs); err != nil {
 		return "", err
 	}
 	var b strings.Builder
@@ -29,7 +31,7 @@ func SQL(rs []Resource) (string, error) {
 
 func quote(name string) string { return `"` + name + `"` } // names match ident, so they hold no quote
 
-func writeTable(b *strings.Builder, r Resource) error {
+func writeTable(b *strings.Builder, r model.Resource) error {
 	var defs []string
 	for _, c := range r.Columns() {
 		defs = append(defs, "  "+quote(c.Name)+" "+c.Def)

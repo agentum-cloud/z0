@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 type obj = map[string]any
@@ -13,8 +15,8 @@ type obj = map[string]any
 // OpenAPI returns the OpenAPI 3.1 document of rs as indented JSON. The output
 // is deterministic: encoding/json sorts map keys. Its operations are those of
 // the operations table.
-func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
-	if err := ValidateAll(rs); err != nil {
+func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
+	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	cfg, err := newOptions(opts)
@@ -58,7 +60,7 @@ func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
 					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
 					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
 					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
-					"code":   obj{"type": "string", "enum": append(slices.Clone(FieldCodes), problemCodes...), "description": "the fault of a field, or the problem code of the operation"},
+					"code":   obj{"type": "string", "enum": append(slices.Clone(model.FieldCodes), problemCodes...), "description": "the fault of a field, or the problem code of the operation"},
 					"detail": obj{"type": "string"},
 				},
 			}},
@@ -80,7 +82,7 @@ func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
 
 // specOperation is the OpenAPI operation of op, made from the table row alone
 // and the Unique fields of r.
-func specOperation(r Resource, op Operation) obj {
+func specOperation(r model.Resource, op Operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
 
 	var params []obj
@@ -143,7 +145,7 @@ func (Operation) itoa(code int) string { return strconv.Itoa(code) }
 var hyperContent = obj{"schema": obj{"$ref": "#/components/schemas/z0_document"}}
 
 // specSuccess is the answer of an operation that worked.
-func specSuccess(r Resource, op Operation, ref obj) obj {
+func specSuccess(r model.Resource, op Operation, ref obj) obj {
 	resp := obj{"description": op.SuccessMsg}
 	headers := obj{}
 	if op.Idempotent && op.Result != ResultNone {
@@ -175,9 +177,9 @@ func specSuccess(r Resource, op Operation, ref obj) obj {
 }
 
 // schema is the JSON schema of r; id is added by z0 and read-only.
-func schema(r Resource) obj {
+func schema(r model.Resource) obj {
 	props := obj{}
-	for _, sf := range SystemFields {
+	for _, sf := range model.SystemFields {
 		c := obj{"readOnly": true}
 		for k, v := range sf.Schema {
 			c[k] = v
@@ -186,7 +188,7 @@ func schema(r Resource) obj {
 	}
 	var required []string
 	for _, f := range r.Fields {
-		props[f.Name] = JSONSchema(f, false)
+		props[f.Name] = model.JSONSchema(f, false)
 		if f.Required {
 			required = append(required, f.Name)
 		}
@@ -206,11 +208,11 @@ func problemResp(desc string) obj {
 
 // patchSchema is the merge-patch body of r: every field optional, and null
 // allowed because null removes a field.
-func patchSchema(r Resource) obj {
+func patchSchema(r model.Resource) obj {
 	props := obj{}
 	for _, f := range r.Fields {
-		c := obj(JSONSchema(f, true))
-		c["type"] = []string{Types[f.Type].Schema["type"].(string), "null"}
+		c := obj(model.JSONSchema(f, true))
+		c["type"] = []string{model.Types[f.Type].Schema["type"].(string), "null"}
 		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
 			vals := make([]any, 0, len(e)+1)
 			for _, v := range e {
@@ -226,9 +228,9 @@ func patchSchema(r Resource) obj {
 
 // listParams are the query parameters of the list of r: paging, sort, deleted
 // and one per filter, all read from the same lists the handler uses.
-func listParams(r Resource) []obj {
+func listParams(r model.Resource) []obj {
 	var sorts []string
-	for _, k := range SortKeys(r) {
+	for _, k := range model.SortKeys(r) {
 		sorts = append(sorts, k.Name, "-"+k.Name)
 	}
 	ps := []obj{
@@ -238,12 +240,12 @@ func listParams(r Resource) []obj {
 			"schema": obj{"type": "string", "enum": sorts, "default": "created_at"}},
 		{"name": "include_deleted", "in": "query", "description": "also list the deleted records", "schema": obj{"type": "boolean", "default": false}},
 	}
-	for _, p := range FilterParams(r) {
+	for _, p := range model.FilterParams(r) {
 		s := obj{}
-		for k, v := range Types[p.Type].Schema {
+		for k, v := range model.Types[p.Type].Schema {
 			s[k] = v
 		}
-		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + OpWords[p.Op] + " the value", "schema": s})
+		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.OpWords[p.Op] + " the value", "schema": s})
 	}
 	return ps
 }

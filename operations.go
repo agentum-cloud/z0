@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The operations of a resource, written once. The routes of the Handler, the
@@ -89,7 +91,7 @@ type Operation struct {
 }
 
 // Key is the name of the operation among all resources: "order.update".
-func (op Operation) Key(r Resource) string { return r.Name + "." + op.Name }
+func (op Operation) Key(r model.Resource) string { return r.Name + "." + op.Name }
 
 const (
 	textNotFound  = "not found"
@@ -100,7 +102,7 @@ const (
 )
 
 // operations lists the operations of r, in a fixed order.
-func operations(r Resource) []Operation {
+func operations(r model.Resource) []Operation {
 	words := func(id string) string { // "list_orders" reads "List orders"
 		w := strings.ReplaceAll(id, "_", " ")
 		return strings.ToUpper(w[:1]) + w[1:]

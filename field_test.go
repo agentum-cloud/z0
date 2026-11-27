@@ -6,24 +6,26 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
-var ticket = Resource{
+var ticket = model.Resource{
 	Name:   "ticket",
 	Plural: "tickets",
-	Fields: []Field{
-		{Name: "title", Type: String, Required: true, MinLength: 3, MaxLength: 20},
-		{Name: "status", Type: String, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
-		{Name: "priority", Type: Int, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
-		{Name: "reporter", Type: Email, MaxLength: 30},
-		{Name: "done", Type: Bool, Default: false},
-		{Name: "points", Type: Int, Min: new(int64(0))}, // a bound of zero is a bound
+	Fields: []model.Field{
+		{Name: "title", Type: model.String, Required: true, MinLength: 3, MaxLength: 20},
+		{Name: "status", Type: model.String, Enum: []string{"open", "closed"}, Default: "open", Filter: true},
+		{Name: "priority", Type: model.Int, Min: new(int64(1)), Max: new(int64(5)), Default: 3},
+		{Name: "reporter", Type: model.Email, MaxLength: 30},
+		{Name: "done", Type: model.Bool, Default: false},
+		{Name: "points", Type: model.Int, Min: new(int64(0))}, // a bound of zero is a bound
 	},
 }
 
 func ticketServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{ticket}, NewMemoryStore(ticket))
+	h, err := Handler([]model.Resource{ticket}, NewMemoryStore(ticket))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,32 +36,35 @@ func TestFieldRulesAreHeldToTheType(t *testing.T) {
 	if err := ticket.Validate(); err != nil {
 		t.Fatalf("the ticket is valid: %v", err)
 	}
-	with := func(f Field) Resource { f.Name = "a"; return Resource{Name: "t", Plural: "ts", Fields: []Field{f}} }
-	cases := map[string]Field{
-		"Enum on an Int":                   {Type: Int, Enum: []string{"1"}},
-		"Enum that is empty":               {Type: String, Enum: []string{}},
-		"Enum with a value twice":          {Type: String, Enum: []string{"a", "a"}},
-		"Enum value that is no email":      {Type: Email, Enum: []string{"nobody"}},
-		"Enum value longer than MaxLength": {Type: String, Enum: []string{"abcd"}, MaxLength: 3},
-		"MinLength on a Bool":              {Type: Bool, MinLength: 1},
-		"MaxLength below zero":             {Type: String, MaxLength: -1},
-		"MinLength above MaxLength":        {Type: String, MinLength: 5, MaxLength: 4},
-		"Min on a String":                  {Type: String, Min: new(int64(1))},
-		"Min above Max":                    {Type: Int, Min: new(int64(5)), Max: new(int64(4))},
-		"Default of the wrong type":        {Type: Int, Default: "3"},
-		"Default that is a float":          {Type: Int, Default: 1.5},
-		"Default outside Enum":             {Type: String, Enum: []string{"a"}, Default: "b"},
-		"Default below Min":                {Type: Int, Min: new(int64(1)), Default: 0},
-		"Default too short":                {Type: String, MinLength: 3, Default: "ab"},
-		"Default on a Unique field":        {Type: String, Unique: true, Default: "x"},
-		"Default that is no email":         {Type: Email, Default: "nobody"},
+	with := func(f model.Field) model.Resource {
+		f.Name = "a"
+		return model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{f}}
+	}
+	cases := map[string]model.Field{
+		"Enum on an Int":                   {Type: model.Int, Enum: []string{"1"}},
+		"Enum that is empty":               {Type: model.String, Enum: []string{}},
+		"Enum with a value twice":          {Type: model.String, Enum: []string{"a", "a"}},
+		"Enum value that is no email":      {Type: model.Email, Enum: []string{"nobody"}},
+		"Enum value longer than MaxLength": {Type: model.String, Enum: []string{"abcd"}, MaxLength: 3},
+		"MinLength on a Bool":              {Type: model.Bool, MinLength: 1},
+		"MaxLength below zero":             {Type: model.String, MaxLength: -1},
+		"MinLength above MaxLength":        {Type: model.String, MinLength: 5, MaxLength: 4},
+		"Min on a String":                  {Type: model.String, Min: new(int64(1))},
+		"Min above Max":                    {Type: model.Int, Min: new(int64(5)), Max: new(int64(4))},
+		"Default of the wrong type":        {Type: model.Int, Default: "3"},
+		"Default that is a float":          {Type: model.Int, Default: 1.5},
+		"Default outside Enum":             {Type: model.String, Enum: []string{"a"}, Default: "b"},
+		"Default below Min":                {Type: model.Int, Min: new(int64(1)), Default: 0},
+		"Default too short":                {Type: model.String, MinLength: 3, Default: "ab"},
+		"Default on a Unique field":        {Type: model.String, Unique: true, Default: "x"},
+		"Default that is no email":         {Type: model.Email, Default: "nobody"},
 	}
 	for name, f := range cases {
 		if err := with(f).Validate(); err == nil {
 			t.Errorf("%s should be refused", name)
 		}
 	}
-	if err := with(Field{Type: Int, Min: new(int64(0)), Max: new(int64(0)), Default: 0}).Validate(); err != nil {
+	if err := with(model.Field{Type: model.Int, Min: new(int64(0)), Max: new(int64(0)), Default: 0}).Validate(); err != nil {
 		t.Errorf("a range of one value, with its Default: %v", err)
 	}
 }
@@ -111,7 +116,7 @@ func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
 
 func TestDefaultsOnReplaceAndPatch(t *testing.T) {
 	h := ticketServer(t)
-	var rec Record
+	var rec model.Record
 	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc","status":"closed","priority":5}`).Body.Bytes(), &rec)
 	path := "/tickets/" + rec["id"].(string)
 	// a patch keeps what it does not name, and checks the record it makes
@@ -143,7 +148,7 @@ func TestDefaultsOnReplaceAndPatch(t *testing.T) {
 }
 
 func TestTheSpecSaysWhatTheFieldDeclares(t *testing.T) {
-	raw, err := OpenAPI([]Resource{ticket})
+	raw, err := OpenAPI([]model.Resource{ticket})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,13 +7,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 type batchReply struct {
 	Results []struct {
 		Op     string
 		Status int
-		Record Record
+		Record model.Record
 	}
 	Errors []struct {
 		Index  int
@@ -267,7 +269,7 @@ func TestBatchAtTheSameTimeLosesNothing(t *testing.T) {
 }
 
 func TestSpecDocumentsTheBatch(t *testing.T) {
-	raw, _ := OpenAPI([]Resource{order})
+	raw, _ := OpenAPI([]model.Resource{order})
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
 	}
