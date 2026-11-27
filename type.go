@@ -101,6 +101,15 @@ var (
 	}
 )
 
+// canonicalID is s in lower case when it is a UUID, "" when it is not.
+func canonicalID(s string) string {
+	id := strings.ToLower(s)
+	if _, ok := parseUUID(id); !ok {
+		return ""
+	}
+	return id
+}
+
 // parseUUID reads the 8-4-4-4-12 hex form.
 func parseUUID(s string) (b [16]byte, ok bool) {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {

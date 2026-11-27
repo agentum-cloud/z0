@@ -157,3 +157,18 @@ func (f Field) jsonSchema(patch bool) map[string]any {
 	}
 	return c
 }
+
+// The codes of one field's fault, in the errors of a problem.
+const (
+	codeRequired     = "required"      // a field that must be there is not
+	codeWrongType    = "wrong_type"    // a value that is not of the type of its field
+	codeUnknownField = "unknown_field" // a member the resource does not declare
+	codeTooShort     = "too_short"     // fewer characters than MinLength
+	codeTooLong      = "too_long"      // more characters than MaxLength
+	codeNotInEnum    = "not_in_enum"   // a value that is not one of Enum
+	codeTooSmall     = "too_small"     // a number below Min
+	codeTooLarge     = "too_large"     // a number above Max
+)
+
+// fieldCodes lists them, for the OpenAPI document.
+var fieldCodes = []string{codeRequired, codeWrongType, codeUnknownField, codeTooShort, codeTooLong, codeNotInEnum, codeTooSmall, codeTooLarge}

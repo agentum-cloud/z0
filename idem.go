@@ -25,17 +25,6 @@ import (
 // make it an option when someone needs another, and call PurgeKeys on a schedule.
 const keyTTL = 24 * time.Hour
 
-// KeyRecord is the answer kept under an Idempotency-Key.
-type KeyRecord struct {
-	Actor, Key  string    // the key belongs to whoever sent it ("" until there is authentication)
-	Fingerprint []byte    // of the request that made the answer; a different request under the key is refused
-	Status      int       // the answer
-	ETag        string    //
-	Location    string    //
-	Body        []byte    //
-	At          time.Time // when it was kept
-}
-
 var errKeyReused = errors.New("z0: the Idempotency-Key was used with a different request")
 
 var validKey = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)

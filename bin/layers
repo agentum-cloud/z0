@@ -1,0 +1,6 @@
+#!/bin/sh
+# bin/layers: the layers of the library hold (docs/epics/02 of the hub): a file may use only what is in a package of a lower layer.
+# bin/layers.txt says which package each file of the root package goes to; internal/layers checks every use in the code against it.
+set -eu
+cd "$(dirname "$0")/.."
+exec go run ./internal/layers bin/layers.txt

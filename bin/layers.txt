@@ -1,0 +1,28 @@
+# The package each file of the root package goes to, and nothing else is checked here: a use that crosses to another package
+# must go to a lower layer (internal/layers). Layers: model 0, engine 1, memstore 2, migrate 2, rest 3, explorer 3, facade 4
+# (what a user names, which no layer below may know).
+# A file that is listed twice, or not at all, is an error.
+type.go model
+field.go model
+resource.go model
+system.go model
+storekit.go model
+list.go model
+store.go model
+query.go model
+ops.go engine
+memstore.go memstore
+sql.go migrate
+handler.go rest
+handler_list.go rest
+batch.go rest
+idem.go rest
+negotiate.go rest
+hyper.go rest
+openapi.go rest
+operations.go rest
+problem.go rest
+options.go rest
+explorer.go explorer
+facade.go facade
+doc.go model

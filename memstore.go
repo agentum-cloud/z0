@@ -29,13 +29,13 @@ type memStore struct {
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
 func NewMemoryStore(rs ...Resource) Store {
 	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]Field{}, keys: map[[2]string]KeyRecord{}}
-	s.declare(rs)
+	s.Declare(rs)
 	return s
 }
 
-// declare records the Unique fields of rs; Handler calls it, so a Store built
+// Declare records the Unique fields of rs; Handler calls it, so a Store built
 // without resources still enforces what the handler's resources say.
-func (s *memStore) declare(rs []Resource) {
+func (s *memStore) Declare(rs []Resource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range rs {

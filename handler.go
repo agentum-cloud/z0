@@ -43,8 +43,8 @@ func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m, ok := store.(*memStore); ok {
-		m.declare(rs) // so it enforces Unique whichever way it was built
+	if d, ok := store.(declarer); ok {
+		d.Declare(rs) // so it enforces Unique whichever way it was built
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
@@ -78,8 +78,8 @@ func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 		}
 	}
 	mux.HandleFunc("GET /{$}", entry(rs, o.basePath))
-	if o.explorer {
-		mux.HandleFunc("GET /_explorer", explorerPage)
+	for pattern, page := range o.pages {
+		mux.HandleFunc(pattern, page)
 	}
 	return problemRouter(mux), nil
 }
@@ -121,15 +121,6 @@ func (p *statusProbe) WriteHeader(code int)        { p.code = code }
 // id is the id of the request path in its canonical form, or "" when the path
 // holds no UUID, which no record has. Both Stores see the same text.
 func (h resourceHandler) id(req *http.Request) string { return canonicalID(req.PathValue("id")) }
-
-// canonicalID is s in lower case when it is a UUID, "" when it is not.
-func canonicalID(s string) string {
-	id := strings.ToLower(s)
-	if _, ok := parseUUID(id); !ok {
-		return ""
-	}
-	return id
-}
 
 type resourceHandler struct {
 	fieldDocs  []map[string]any // the _fields of the resource, made once

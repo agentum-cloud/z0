@@ -3,10 +3,14 @@
 # Z0_TEST_PG overrides the PostgreSQL the postgres/ tests use; they are skipped when none answers.
 set -eu
 cd "$(dirname "$0")/.."
+# the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
+free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
+[ "$free" -ge 20 ] || { echo "bin/check: only $free GiB are free where the Go cache is ($(go env GOCACHE)); run go clean -cache"; exit 1; }
 echo "gofmt";         test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 echo "go vet";        go vet ./...
 echo "golangci-lint"; golangci-lint run ./...
 echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
+echo "layers";        bin/layers
 echo "go test";       go test -race -count=1 ./...
 echo "cmd/z0-mcp";    (cd cmd/z0-mcp && go vet ./... && golangci-lint run ./... && out=$(deadcode ./...) && test -z "$out" && go test -race -count=1 ./...) # a module of its own, which ./... does not reach
 echo "cmd/z0-mcp/e2e"; (cd cmd/z0-mcp/e2e && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...) # the program against a real z0 handler: a module of its own, never installed

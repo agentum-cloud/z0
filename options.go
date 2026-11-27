@@ -2,6 +2,7 @@ package z0
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
 )
@@ -11,7 +12,7 @@ type Option func(*options)
 
 type options struct {
 	basePath string
-	explorer bool
+	pages    map[string]http.HandlerFunc // pages served at a fixed path, by pattern: "GET /_explorer"
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when
@@ -21,11 +22,16 @@ type options struct {
 // in its environment passes it here; the library reads no environment itself.
 func WithBasePath(path string) Option { return func(o *options) { o.basePath = path } }
 
-// WithExplorer makes the handler serve a page at /_explorer that reads z0 Hypermedia: it
-// draws the links, fields and controls of what it opens and runs a control, so a person can
-// see the documents. No resource can have that path, since a plural starts with a letter.
-// The page is off unless asked for, since it is one more thing to serve.
-func WithExplorer() Option { return func(o *options) { o.explorer = true } }
+// withPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources.
+// It is how what is not a resource, such as the explorer, is added without the handler knowing it.
+func withPage(pattern string, h http.HandlerFunc) Option {
+	return func(o *options) {
+		if o.pages == nil {
+			o.pages = map[string]http.HandlerFunc{}
+		}
+		o.pages[pattern] = h
+	}
+}
 
 var basePathForm = regexp.MustCompile(`^(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)+$`)
 

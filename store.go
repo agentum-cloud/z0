@@ -76,3 +76,18 @@ type Tx interface {
 	// PurgeKeys forgets the keys kept before the given time and says how many.
 	PurgeKeys(before time.Time) (int, error)
 }
+
+// KeyRecord is the answer kept under an Idempotency-Key.
+type KeyRecord struct {
+	Actor, Key  string    // the key belongs to whoever sent it ("" until there is authentication)
+	Fingerprint []byte    // of the request that made the answer; a different request under the key is refused
+	Status      int       // the answer
+	ETag        string    //
+	Location    string    //
+	Body        []byte    //
+	At          time.Time // when it was kept
+}
+
+// declarer is a Store that wants to know the resources before it is used, so that it keeps what they
+// declare (a Unique field) whichever way it was made. Handler tells it.
+type declarer interface{ Declare(rs []Resource) }
