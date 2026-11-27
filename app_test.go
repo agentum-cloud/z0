@@ -340,3 +340,10 @@ func TestCloseLeavesAGivenPoolOpen(t *testing.T) {
 		t.Errorf("the pool was closed: %v", err)
 	}
 }
+
+// Interface is sealed by Schema: a type that embeds it is one, and a pointer to it too (the seal has no state).
+func TestInterfaceIsSealedByTheEmbeddedSchema(t *testing.T) {
+	var _ Interface = Order{}
+	var _ Interface = &Order{}
+	Order{}.schema()
+}
