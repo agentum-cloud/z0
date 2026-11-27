@@ -100,7 +100,7 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 		members = append(members, ticks(r[0])...) // a row may name two: `minLength`, `maxLength`
 	}
 	emitted := map[string]bool{}
-	for _, f := range fieldDocs(ticket) {
+	for _, f := range fieldDocs(ticket, nil) {
 		for k := range f {
 			emitted[k] = true
 		}

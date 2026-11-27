@@ -141,7 +141,7 @@ func TestTheCodesAreOneList(t *testing.T) {
 	}
 	unmarshal(t, raw, &spec)
 	p := spec.Components.Schemas.Problem
-	if strings.Join(p.Properties.Code.Enum, ",") != strings.Join(problemCodes, ",") {
+	if strings.Join(p.Properties.Code.Enum, ",") != strings.Join(problemCodesOf(false), ",") {
 		t.Errorf("the spec lists %v", p.Properties.Code.Enum)
 	}
 	if strings.Join(p.Required, ",") != "status,title,code" {

@@ -80,7 +80,10 @@ The members of the record as the plain API gives them, the system fields include
     "delete": { "method": "DELETE", "href": "/tickets/a1fe09b4-12a5-4524-9a1d-07f50be10220", "headers": { "If-Match": "\"1.z0\"" } } } }
 ```
 
-`collection` is the list the record is in. A field with no value has no member. `_fields` is the same for every record
+`collection` is the list the record is in. A record that has an **edge** (a field of type `ref`, §5.1) has a link named
+for the edge, `customer` for the field `customer_id`, to the record it names (`/customers/<id>`), and only when the field
+has a value. The record at the other end has one link back, named for the plural of the resource that holds the key
+(`orders`), to the list of those records: `/orders?customer_id=<id>`. A field with no value has no member. `_fields` is the same for every record
 of the resource (§5) and is there whatever controls are offered.
 
 A **deleted** record has `deleted_at` and only the control `restore`; it has its `self` like any record, and in this type
@@ -120,7 +123,7 @@ read-only: a body that holds them has them ignored. `_fields` does not list them
 | `type` | one of §5.1 |
 | `required` | present and true when a create or a replace must hold it; absent means false |
 | `default` | the value a create or a replace gives when the body has none, or `null` |
-| `options` | the only values it may have |
+| `options` | the only values it may have; for a `ref`, an object `{"href": "/customers", "value": "id"}`: the list the choices are in, and the member of its items that is the value |
 | `minLength`, `maxLength` | bounds of a text, counted in characters |
 | `minimum`, `maximum` | bounds of an `int` |
 

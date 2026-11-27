@@ -19,8 +19,8 @@ type Resource struct {
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
-// Name is the name of the link back (the Inverse of the field, else the plural of From).
-type Inbound struct{ Name, From, Field string }
+// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural.
+type Inbound struct{ Name, From, Plural, Field string }
 
 // reserved are the names of links every record has.
 var reserved = []string{"self", "collection"}
@@ -37,12 +37,15 @@ func Link(rs []Resource) []Resource {
 	for _, r := range rs {
 		for _, f := range r.Fields {
 			if i, ok := at[f.Target]; ok && f.Type == Ref {
-				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, f.Name})
+				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name})
 			}
 		}
 	}
 	return out
 }
+
+// EdgeName is the name of the edge a Ref field is: the field without its _id, and the name of the link to the target.
+func EdgeName(f Field) string { return strings.TrimSuffix(f.Name, "_id") }
 
 func cmpOr(a, b string) string {
 	if a != "" {
@@ -222,7 +225,7 @@ func edgeProblems(rs []Resource) (ps []*Problem) {
 	for _, r := range rs { // the edges of a record come first, so a link back that clashes with one is the one named
 		for _, f := range r.Fields {
 			if f.Type == Ref {
-				take(r.Name, strings.TrimSuffix(f.Name, "_id"), "the edge "+f.Name+" of the target")
+				take(r.Name, EdgeName(f), "the edge "+f.Name+" of the target")
 			}
 		}
 	}
@@ -231,7 +234,7 @@ func edgeProblems(rs []Resource) (ps []*Problem) {
 			if f.Type != Ref {
 				continue
 			}
-			edge := strings.TrimSuffix(f.Name, "_id")
+			edge := EdgeName(f)
 			link := cmpOr(f.Inverse, r.Plural)
 			switch {
 			case !names[f.Target]:

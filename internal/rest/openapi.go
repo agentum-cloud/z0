@@ -30,6 +30,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	rs = model.Link(rs)
+	edges := slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Inbound) > 0 })
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
 		schemas[r.Name] = schema(r)
@@ -59,7 +61,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"properties": obj{
 			"status": obj{"type": "integer"},
 			"title":  obj{"type": "string"},
-			"code":   obj{"type": "string", "enum": problemCodes, "description": "which failure; stable, for a client to branch on"},
+			"code":   obj{"type": "string", "enum": problemCodesOf(edges), "description": "which failure; stable, for a client to branch on"},
 			"detail": obj{"type": "string"},
 			"errors": obj{"type": "array", "description": "every fault: of a field of the record, a Unique field that is taken, or an operation of a batch", "items": obj{
 				"type": "object", "required": []string{"code", "detail"},
@@ -67,7 +69,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
 					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
 					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
-					"code":   obj{"type": "string", "enum": append(slices.Clone(model.FieldCodes), problemCodes...), "description": "the fault of a field, or the problem code of the operation"},
+					"code":   obj{"type": "string", "enum": append(fieldCodesOf(edges), problemCodesOf(edges)...), "description": "the fault of a field, or the problem code of the operation"},
 					"detail": obj{"type": "string"},
 				},
 			}},
@@ -85,6 +87,16 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"components": obj{"schemas": schemas},
 	}
 	return json.MarshalIndent(doc, "", "  ")
+}
+
+// problemCodesOf and fieldCodesOf are the codes of the document: those of references only for a service that has an edge, so
+// that the document of one without is what it was.
+func problemCodesOf(edges bool) []string {
+	return slices.DeleteFunc(slices.Clone(problemCodes), func(c string) bool { return !edges && c == codeReferenced })
+}
+
+func fieldCodesOf(edges bool) []string {
+	return slices.DeleteFunc(slices.Clone(model.FieldCodes), func(c string) bool { return !edges && c == model.CodeUnknownReference })
 }
 
 // specOperation is the OpenAPI operation of op, made from the table row alone
@@ -122,7 +134,7 @@ func specOperation(r model.Resource, op operation) obj {
 	responses := obj{op.itoa(op.Success): specSuccess(r, op, ref)}
 	unique := len(r.UniqueIndexes()) > 0
 	for _, oc := range op.Outcomes {
-		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifNotUnique && !unique {
+		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifReferenced && len(r.Inbound) > 0 || oc.When == ifNotUnique && !unique {
 			responses[op.itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
@@ -167,6 +179,9 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		}
 		resp["headers"] = headers
 		resp["content"] = obj{"application/json": obj{"schema": ref}, mediaHyper: hyperContent}
+		if links := specLinks(r); links != nil {
+			resp["links"] = links
+		}
 	case resultPage:
 		resp["headers"] = obj{"Link": obj{"description": `the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next"`, "schema": obj{"type": "string"}}}
 		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
@@ -182,6 +197,24 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		resp["content"] = obj{"application/json": obj{"schema": batchResult(r, ref)}}
 	}
 	return resp
+}
+
+// specLinks are the links of an answer with one record (OpenAPI 4.8.20): the get of the target of each edge, and the list of the
+// records that name this one, found by the value the record has; nil for a resource with neither.
+func specLinks(r model.Resource) obj {
+	links := obj{}
+	for _, f := range r.Fields {
+		if f.Type == model.Ref {
+			links[model.EdgeName(f)] = obj{"operationId": "get_" + f.Target, "parameters": obj{"id": "$response.body#/" + f.Name}}
+		}
+	}
+	for _, in := range r.Inbound {
+		links[in.Name] = obj{"operationId": "list_" + in.Plural, "parameters": obj{in.Field: "$response.body#/id"}}
+	}
+	if len(links) == 0 {
+		return nil
+	}
+	return links
 }
 
 // schema is the JSON schema of r; id is added by z0 and read-only.

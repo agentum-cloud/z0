@@ -58,9 +58,10 @@ const (
 type cond int
 
 const (
-	always      cond = iota
-	ifUnique         // the resource has a Unique field
-	ifNotUnique      // it has none
+	always       cond = iota
+	ifUnique          // the resource has a Unique field
+	ifNotUnique       // it has none
+	ifReferenced      // another resource has an edge to it
 )
 
 // outcome is a status an operation can answer with besides its success, and what
@@ -97,11 +98,12 @@ type operation struct {
 func (op operation) Key(r model.Resource) string { return r.Name + "." + op.Name }
 
 const (
-	textNotFound  = "not found"
-	textInvalid   = "invalid"
-	textClash     = "a Unique field already has this value"
-	textBusy      = "the record kept changing; try again"
-	textBadHeader = "the If-Match header cannot be used"
+	textNotFound   = "not found"
+	textInvalid    = "invalid"
+	textClash      = "a Unique field already has this value"
+	textBusy       = "the record kept changing; try again"
+	textReferenced = "a live record still names it"
+	textBadHeader  = "the If-Match header cannot be used"
 )
 
 // operations lists the operations of r, in a fixed order.
@@ -148,7 +150,7 @@ func operations(r model.Resource) []operation {
 		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", operation{
 			Summary: "hide the record; restore brings it back",
 			Needs:   stateLive, Writes: true, Result: resultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
-			Outcomes: []outcome{{400, textBadHeader, always}, notFound},
+			Outcomes: []outcome{{400, textBadHeader, always}, notFound, {409, textReferenced, ifReferenced}},
 		}),
 		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", operation{
 			Summary: "bring a deleted record back",

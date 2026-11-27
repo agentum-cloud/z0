@@ -18,7 +18,7 @@ func edgeFixture() []Resource {
 func TestLinkFillsTheOtherEnd(t *testing.T) {
 	rs := edgeFixture()
 	got := Link(rs)
-	if want := (Inbound{"orders", "order", "customer_id"}); len(got[0].Inbound) != 1 || got[0].Inbound[0] != want {
+	if want := (Inbound{"orders", "order", "orders", "customer_id"}); len(got[0].Inbound) != 1 || got[0].Inbound[0] != want {
 		t.Errorf("the inbound edges of customer: %v", got[0].Inbound)
 	}
 	if rs[0].Inbound != nil || len(Link(got)[0].Inbound) != 1 {

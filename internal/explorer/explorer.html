@@ -151,7 +151,7 @@ function documentView(doc, parentFields) {
   if (doc._fields) {
     box.append(el("h2", {}, "Fields"), el("table", {}, el("tr", {}, ["name", "type", "required", "default", "options", "limits"].map((h) => el("th", {}, h))),
       doc._fields.map((f) => el("tr", {}, el("td", {}, f.name), el("td", {}, f.type), el("td", {}, f.required ? "yes" : ""),
-        el("td", {}, f.default === undefined ? "" : valueText(f.default)), el("td", {}, (f.options || []).join(", ")),
+        el("td", {}, f.default === undefined ? "" : valueText(f.default)), el("td", {}, Array.isArray(f.options) ? f.options.join(", ") : f.options ? f.options.href : ""),
         el("td", {}, ["minLength", "maxLength", "minimum", "maximum"].filter((k) => f[k] !== undefined).map((k) => k + " " + f[k]).join(", "))))));
   }
   const controls = Object.entries(doc._controls || {});
@@ -177,7 +177,20 @@ const KINDS = { string: "text", int: "number", bool: "select", time: "text", ema
 function inputFor(f, initial) {
   const value = initial !== undefined ? initial : f.default;
   let input;
-  if (f.options) {
+  if (f.type === "ref" && f.options && f.options.href) { // an edge: a select of the first page of the target, by its title or name
+    input = el("select", {}, el("option", { value: "" }, ""));
+    if (value) input.append(el("option", { value: String(value) }, String(value)));
+    send("GET", f.options.href).then((r) => {
+      for (const item of (r.doc && r.doc._items) || []) {
+        const id = item[f.options.value || "id"];
+        if (id === value) continue;
+        const title = ["title", "name", "number"].map((k) => item[k]).find((v) => v !== undefined);
+        input.append(el("option", { value: String(id) }, (title !== undefined ? title + "  " : "") + id));
+      }
+      if (value) input.value = String(value);
+      input.dataset.initial = input.value;
+    }, () => {});
+  } else if (Array.isArray(f.options)) {
     input = el("select", {}, el("option", { value: "" }, ""), f.options.map((o) => el("option", { value: String(o) }, String(o))));
     if (value !== undefined) input.value = String(value);
   } else if (f.type === "bool") {

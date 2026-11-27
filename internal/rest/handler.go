@@ -55,9 +55,14 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	if err != nil {
 		return nil, err
 	}
+	rs = model.Link(rs)
+	plurals := map[string]string{} // by name: the target of an edge is named by its resource's name
+	for _, r := range rs {
+		plurals[r.Name] = r.Plural
+	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}}
+		h := resourceHandler{r: r, store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -132,9 +137,10 @@ func (p *statusProbe) WriteHeader(code int)        { p.code = code }
 func (h resourceHandler) id(req *http.Request) string { return model.CanonicalID(req.PathValue("id")) }
 
 type resourceHandler struct {
-	fieldDocs  []map[string]any // the _fields of the resource, made once
-	searchDocs []map[string]any // the fields of its search control
-	base       string           // the base path option: what the proxy in front removed
+	fieldDocs  []map[string]any  // the _fields of the resource, made once
+	searchDocs []map[string]any  // the fields of its search control
+	base       string            // the base path option: what the proxy in front removed
+	plurals    map[string]string // the plural of every resource, by name, for the links of edges
 	r          model.Resource
 	store      model.Store
 	params     map[string]model.Param   // filter parameters by name

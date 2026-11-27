@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -46,7 +47,8 @@ func bodyType(b bodyKind) string {
 
 // fieldDocs is the _fields of a resource, in the order they were declared. What
 // each says is read from the schema of the field, so OpenAPI and this have one source.
-func fieldDocs(r model.Resource) []map[string]any {
+// An edge's field says where its choices are: options {href, value}, the href from the root of the service.
+func fieldDocs(r model.Resource, plurals map[string]string) []map[string]any {
 	out := make([]map[string]any, 0, len(r.Fields))
 	for _, f := range r.Fields {
 		s := model.JSONSchema(f, false)
@@ -60,7 +62,24 @@ func fieldDocs(r model.Resource) []map[string]any {
 				d[to] = v
 			}
 		}
+		if f.Type == model.Ref {
+			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}
+		}
 		out = append(out, d)
+	}
+	return out
+}
+
+// fields is the _fields of the resource for the request: the same list, except that the href of an edge's options has the root in it.
+func (h resourceHandler) fields(req *http.Request) []map[string]any {
+	out := slices.Clone(h.fieldDocs)
+	for i, d := range out {
+		if o, ok := d["options"].(map[string]any); ok {
+			d, o = maps.Clone(d), maps.Clone(o)
+			o["href"] = h.root(req) + o["href"].(string)
+			d["options"] = o
+			out[i] = d
+		}
 	}
 	return out
 }
@@ -74,6 +93,14 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	collection := h.collection(req)
 	live := model.IsLive(rec)
 	links := map[string]any{"self": link(collection + "/" + id), "collection": link(collection)}
+	for _, f := range h.r.Fields { // an edge links to its target, a target to the records that name it
+		if t, _ := rec[f.Name].(string); f.Type == model.Ref && t != "" {
+			links[model.EdgeName(f)] = link(h.root(req) + "/" + h.plurals[f.Target] + "/" + t)
+		}
+	}
+	for _, in := range h.r.Inbound {
+		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
+	}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
 		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live {
@@ -90,7 +117,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	doc["_links"], doc["_controls"] = links, controls
 	if withFields {
-		doc["_fields"] = h.fieldDocs
+		doc["_fields"] = h.fields(req)
 	}
 	return doc
 }
@@ -188,7 +215,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, s
 		}
 		controls[controlName(op)] = c
 	}
-	return map[string]any{"_links": links, "_fields": h.fieldDocs, "_items": items, "_controls": controls}
+	return map[string]any{"_links": links, "_fields": h.fields(req), "_items": items, "_controls": controls}
 }
 
 // entry answers the root of the service: a link to every resource and to every page (the explorer, the OpenAPI document).
