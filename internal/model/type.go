@@ -85,7 +85,7 @@ var (
 		enc: func(v any) any { t, _ := time.Parse(time.RFC3339, v.(string)); return t },
 		dec: func(v any) any {
 			if t, ok := v.(time.Time); ok {
-				return t.UTC().Format(time.RFC3339Nano)
+				return TimeText(t)
 			}
 			return nil
 		},
@@ -308,15 +308,21 @@ func validTime(s string) bool {
 	return err == nil && y >= 1 && y <= 9999
 }
 
-// normalizeTime is the canonical form of a time: UTC, microseconds (what
-// timestamptz keeps), no trailing zeros. A value that is not a time is left
+// TimeText is the one text form of a time: UTC, microseconds (what timestamptz
+// keeps), no trailing zeros. A cursor holds it and is compared with it, so a
+// time written any other way would break the second page of a list.
+func TimeText(t time.Time) string {
+	return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+}
+
+// normalizeTime is the canonical form of a time text. A value that is not a time is left
 // alone for the check to refuse.
 func normalizeTime(s string) string {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
 		return s
 	}
-	return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+	return TimeText(t)
 }
 
 // String is the name the API uses for a type, so an error says "email", not 6.

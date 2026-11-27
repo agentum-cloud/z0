@@ -57,3 +57,38 @@ func TestEngineGetAndList(t *testing.T) {
 		t.Errorf("list with deleted: %d records", len(recs))
 	}
 }
+
+// TestCursorOfWholeSecondTimes: the time a Store holds is the text TimeText makes, so the cursor made from the last
+// record of page 1 is one DecodeCursor accepts for page 2, whatever fraction the time has.
+func TestCursorOfWholeSecondTimes(t *testing.T) {
+	ctx := context.Background()
+	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
+	s := memstore.New(r)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	err := s.Do(ctx, func(tx model.Tx) error {
+		for i := range 3 {
+			if _, err := engine.OpCreate(tx, r.Name, model.Record{"name": "x"}, model.Stamp{At: at.Add(time.Duration(i) * time.Second)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page1, err := engine.List(ctx, s, r, model.Query{SortField: "created_at", SortType: model.Time, Limit: 2})
+	if err != nil || len(page1) != 2 {
+		t.Fatalf("page 1: %v %v", page1, err)
+	}
+	if got := page1[1]["created_at"]; got != model.TimeText(at.Add(time.Second)) {
+		t.Errorf("created_at is %v, not the TimeText of the time", got)
+	}
+	pos, err := model.DecodeCursor(model.EncodeCursor("created_at", false, page1[1]), "created_at", model.Time, false)
+	if err != nil {
+		t.Fatalf("the cursor of page 1 is refused: %v", err)
+	}
+	page2, err := engine.List(ctx, s, r, model.Query{SortField: "created_at", SortType: model.Time, Limit: 2, After: pos})
+	if err != nil || len(page2) != 1 {
+		t.Errorf("page 2: %v %v", page2, err)
+	}
+}

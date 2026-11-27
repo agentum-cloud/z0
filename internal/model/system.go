@@ -68,7 +68,7 @@ func ActorFrom(ctx context.Context) Actor {
 
 // set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.
 func (s Stamp) set(rec Record, prefix string) {
-	rec[prefix+"_at"] = s.At.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano) // what timestamptz keeps
+	rec[prefix+"_at"] = TimeText(s.At)
 	if s.By != "" {
 		rec[prefix+"_by"] = s.By
 	} else {
