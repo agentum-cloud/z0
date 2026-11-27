@@ -58,6 +58,9 @@ func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
 		},
 		"required": []string{"status", "title", "code"},
 	}
+	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
+		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
+		"required":   []string{"_links"}}
 	doc := obj{
 		"openapi":    "3.1.0",
 		"servers":    []obj{{"url": cfg.basePath + "/"}},         // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
@@ -107,6 +110,10 @@ func specOperation(r Resource, op Operation) obj {
 			responses[op.itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
+	if op.Returns {
+		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",
+			"content": obj{mediaHyper: hyperContent}}
+	}
 	if op.Body != BodyNone {
 		responses["413"] = problemResp("the body is larger than 1 MiB")
 		responses["415"] = problemResp("the Content-Type is not JSON")
@@ -124,6 +131,10 @@ func specOperation(r Resource, op Operation) obj {
 
 func (Operation) itoa(code int) string { return strconv.Itoa(code) }
 
+// hyperContent is a z0 Hypermedia answer: one generic schema, since the document says
+// itself what a record has (docs/hypermedia.md).
+var hyperContent = obj{"schema": obj{"$ref": "#/components/schemas/z0_document"}}
+
 // specSuccess is the answer of an operation that worked.
 func specSuccess(r Resource, op Operation, ref obj) obj {
 	resp := obj{"description": op.SuccessMsg}
@@ -138,7 +149,7 @@ func specSuccess(r Resource, op Operation, ref obj) obj {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
 		}
 		resp["headers"] = headers
-		resp["content"] = obj{"application/json": obj{"schema": ref}}
+		resp["content"] = obj{"application/json": obj{"schema": ref}, mediaHyper: hyperContent}
 	case ResultPage:
 		resp["content"] = obj{"application/json": obj{"schema": obj{
 			"type": "object",

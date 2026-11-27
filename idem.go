@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -74,39 +73,58 @@ func fingerprint(req *http.Request, payload any) []byte {
 	return h.Sum(nil)
 }
 
-// response is an answer to a write, kept as the bytes that are sent.
+// response is an answer to a write: the status, the Location of a new record and the
+// record (or the result of a batch) that is answered, from which either
+// representation is made. A delete has the record it hid, though plain JSON sends none.
 type response struct {
 	code     int
-	etag     string
 	location string
-	body     []byte
+	rec      Record
 }
 
-// respond builds the answer for rec; a 204 has no body.
-func respond(req *http.Request, code int, rec Record, base string) response {
-	res := response{code: code}
-	if code == http.StatusNoContent {
-		return res
-	}
-	var buf bytes.Buffer
-	_ = json.NewEncoder(&buf).Encode(rec) // a Record holds only JSON values
-	res.body = buf.Bytes()
-	if _, ok := rec["version"]; ok { // a batch answer is no record and has no version
-		res.etag = `"` + strconv.FormatInt(version(rec), 10) + `"`
-	}
+// respond builds the answer for rec.
+func (h resourceHandler) respond(req *http.Request, code int, rec Record) response {
+	res := response{code: code, rec: rec}
 	if code == http.StatusCreated {
-		path, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
-		res.location = base + strings.TrimSuffix(path, "/") + "/" + rec["id"].(string)
+		res.location = h.root(req) + "/" + h.r.Plural + "/" + rec["id"].(string)
 	}
 	return res
 }
 
-func (res response) write(w http.ResponseWriter, replayed bool) {
-	if res.code != http.StatusNoContent {
-		w.Header().Set("Content-Type", "application/json")
+// plainBody is the JSON of rec as the plain API answers it.
+func plainBody(rec Record) []byte {
+	var buf bytes.Buffer
+	_ = json.NewEncoder(&buf).Encode(rec) // a Record holds only JSON values
+	return buf.Bytes()
+}
+
+// send answers with res in the representation the request asks for. z0 Hypermedia
+// applies to a record; a delete then answers 200 with the record it hid, where
+// plain JSON answers 204. The answer of a batch is plain JSON either way.
+func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res response, replayed bool) {
+	isRecord := res.rec["version"] != nil
+	hyper := isRecord && wantsHyper(req)
+	code, ctype, etag := res.code, "application/json", ""
+	var body []byte
+	switch {
+	case hyper:
+		var buf bytes.Buffer
+		_ = json.NewEncoder(&buf).Encode(h.recordDoc(req, res.rec))
+		body, ctype, etag = buf.Bytes(), mediaHyper, etagOf(version(res.rec), true)
+		if code == http.StatusNoContent {
+			code = http.StatusOK
+		}
+	case code != http.StatusNoContent:
+		body = plainBody(res.rec)
+		if isRecord {
+			etag = etagOf(version(res.rec), false)
+		}
+	}
+	if body != nil {
+		w.Header().Set("Content-Type", ctype)
 		w.Header().Set("Cache-Control", "private, no-cache") // revalidate with the ETag; no shared cache keeps a record
-		if res.etag != "" {
-			w.Header().Set("ETag", res.etag)
+		if etag != "" {
+			w.Header().Set("ETag", etag)
 		}
 	}
 	if res.location != "" {
@@ -115,8 +133,8 @@ func (res response) write(w http.ResponseWriter, replayed bool) {
 	if replayed {
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
-	w.WriteHeader(res.code)
-	_, _ = w.Write(res.body)
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
 }
 
 // PurgeKeys forgets the Idempotency-Keys kept before the given time and says

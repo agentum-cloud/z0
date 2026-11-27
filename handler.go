@@ -48,7 +48,7 @@ func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, base: o.basePath, params: map[string]param{}, sorts: map[string]sortKey{}}
+		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), params: map[string]param{}, sorts: map[string]sortKey{}}
 		for _, p := range filterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -84,6 +84,7 @@ func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 // no resource has, 405 for a method it does not take) RFC 9457 problems too.
 func problemRouter(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Add("Vary", "Accept") // the answer depends on it (z0 Hypermedia or plain JSON)
 		h, pattern := mux.Handler(req)
 		if pattern != "" {
 			mux.ServeHTTP(w, req) // not h: only the mux sets the path values ({id})
@@ -127,7 +128,8 @@ func canonicalID(s string) string {
 }
 
 type resourceHandler struct {
-	base      string // the base path option: what the proxy in front removed
+	fieldDocs []map[string]any // the _fields of the resource, made once
+	base      string           // the base path option: what the proxy in front removed
 	r         Resource
 	store     Store
 	params    map[string]param   // filter parameters by name
@@ -177,7 +179,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	case !ok:
 		problem(w, http.StatusNotFound, codeNotFound, "not found")
 	default:
-		replyRecord(w, http.StatusOK, rec)
+		h.send(w, req, response{code: http.StatusOK, rec: rec}, false)
 	}
 }
 
@@ -246,8 +248,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusNoContent, nil, func(tx Tx) (Record, bool, error) {
-		found, err := opDelete(tx, h.r.Name, h.id(req), by, cond)
-		return nil, found, err
+		return opDelete(tx, h.r.Name, h.id(req), by, cond)
 	})
 }
 
@@ -280,7 +281,13 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 				if !bytes.Equal(k.Fingerprint, fp) {
 					return errKeyReused
 				}
-				res, found, replayed = response{k.Status, k.ETag, k.Location, k.Body}, true, true
+				var kept Record
+				dec := json.NewDecoder(bytes.NewReader(k.Body))
+				dec.UseNumber()
+				if err := dec.Decode(&kept); err != nil {
+					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
+				}
+				res, found, replayed = response{code: k.Status, location: k.Location, rec: kept}, true, true
 				return nil
 			}
 		}
@@ -289,10 +296,14 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 			return err
 		}
 		found = true
-		res = respond(req, code, rec, h.base)
+		res = h.respond(req, code, rec)
 		if key != "" {
-			return tx.SaveKey(KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: res.etag,
-				Location: res.location, Body: res.body, At: time.Now()}, since)
+			etag := ""
+			if rec["version"] != nil {
+				etag = etagOf(version(rec), false)
+			}
+			return tx.SaveKey(KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: etag,
+				Location: res.location, Body: plainBody(rec), At: time.Now()}, since)
 		}
 		return nil
 	})
@@ -310,7 +321,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	case !found:
 		problem(w, http.StatusNotFound, codeNotFound, "not found")
 	default:
-		res.write(w, replayed)
+		h.send(w, req, res, replayed)
 	}
 }
 
@@ -451,17 +462,11 @@ func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 		problem(w, http.StatusBadRequest, codeInvalidHeader, "If-Match must be a quoted entity-tag or *")
 		return 0, false
 	}
-	n, err := strconv.ParseInt(h[1:len(h)-1], 10, 64)
+	n, err := strconv.ParseInt(strings.TrimSuffix(h[1:len(h)-1], ".z0"), 10, 64) // either representation's tag names the version
 	if err != nil || n < 1 {
 		return -1, true
 	}
 	return n, true
-}
-
-// replyRecord answers with a record and its ETag.
-func replyRecord(w http.ResponseWriter, code int, rec Record) {
-	w.Header().Set("ETag", `"`+strconv.FormatInt(version(rec), 10)+`"`)
-	reply(w, code, rec)
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

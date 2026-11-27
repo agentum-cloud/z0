@@ -76,15 +76,16 @@ func opPatch(tx Tx, resource, id string, patch Record, check func(Record) error,
 }
 
 // opDelete hides the live record id.
-func opDelete(tx Tx, resource, id string, by Stamp, ifMatch int64) (bool, error) {
+func opDelete(tx Tx, resource, id string, by Stamp, ifMatch int64) (Record, bool, error) {
 	old, ok, err := getLive(tx, resource, id)
 	if err != nil || !ok {
-		return false, err
+		return nil, false, err
 	}
 	if err := checkVersion(old, ifMatch); err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return true, tx.Update(resource, stampDelete(old, by))
+	rec := stampDelete(old, by)
+	return rec, true, tx.Update(resource, rec)
 }
 
 // opRestore brings a deleted record back. A record that is not deleted is

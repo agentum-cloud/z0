@@ -342,6 +342,12 @@ func apiIdempotency(t *testing.T, h http.Handler) {
 		first.hdr.Get("Idempotent-Replayed") != "" || again.hdr.Get("Location") != first.hdr.Get("Location") {
 		t.Fatalf("a replay: %d %q / %d %q", first.code, first.body, again.code, again.body)
 	}
+	// the answer kept is made in the representation the replay asks for
+	if hy := call(h, "POST", "/orders", `{"number":"A","total":5}`, "Idempotency-Key", "k1", "Accept", "application/vnd.z0+json"); hy.code != 201 ||
+		hy.hdr.Get("Content-Type") != "application/vnd.z0+json" || hy.hdr.Get("Idempotent-Replayed") != "true" || hy.rec["_links"] == nil ||
+		hy.rec["total"] != first.rec["total"] || hy.hdr.Get("ETag") != `"1.z0"` {
+		t.Errorf("a replay as a document: %d %q %s", hy.code, hy.hdr.Get("Content-Type"), hy.body)
+	}
 	if other := call(h, "POST", "/orders", `{"number":"B"}`, "Idempotency-Key", "k1"); other.code != 422 {
 		t.Errorf("the key with another request: %d %s", other.code, other.body)
 	}

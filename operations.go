@@ -84,6 +84,7 @@ type Operation struct {
 	SuccessMsg string
 	Version    bool // takes If-Match
 	Idempotent bool // takes Idempotency-Key
+	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
 	Outcomes   []Outcome
 }
 
@@ -141,7 +142,7 @@ func operations(r Resource) []Operation {
 		}),
 		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", Operation{
 			Summary: "hide the record; restore brings it back",
-			Needs:   StateLive, Writes: true, Result: ResultNone, Success: 204, SuccessMsg: "deleted", Version: true,
+			Needs:   StateLive, Writes: true, Result: ResultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
 			Outcomes: []Outcome{{400, textBadHeader, Always}, notFound},
 		}),
 		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", Operation{

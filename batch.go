@@ -184,7 +184,7 @@ func (h resourceHandler) runBatch(tx Tx, ops []batchOp, by Stamp) (Record, bool,
 		case "patch":
 			rec, found, err = opPatch(tx, h.r.Name, op.id, op.body, h.check, by, op.ifMatch)
 		case "delete":
-			found, err = opDelete(tx, h.r.Name, op.id, by, op.ifMatch)
+			_, found, err = opDelete(tx, h.r.Name, op.id, by, op.ifMatch)
 			status = http.StatusNoContent
 		case "restore":
 			rec, found, err = opRestore(tx, h.r.Name, op.id, by, op.ifMatch)

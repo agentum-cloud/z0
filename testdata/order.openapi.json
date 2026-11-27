@@ -247,6 +247,27 @@
           "code"
         ],
         "type": "object"
+      },
+      "z0_document": {
+        "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
+        "properties": {
+          "_controls": {
+            "type": "object"
+          },
+          "_fields": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "_links": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "_links"
+        ],
+        "type": "object"
       }
     }
   },
@@ -581,6 +602,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/order"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
                 }
               }
             },
@@ -963,6 +989,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now"
+          },
           "204": {
             "description": "deleted"
           },
@@ -1017,6 +1053,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/order"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
                 }
               }
             },
@@ -1106,6 +1147,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/order"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
                 }
               }
             },
@@ -1237,6 +1283,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/order"
                 }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
               }
             },
             "description": "updated",
@@ -1352,6 +1403,11 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/order"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
                 }
               }
             },
