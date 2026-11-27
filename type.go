@@ -27,6 +27,14 @@ const (
 	typeCount // the number of types, not a type
 )
 
+// The longest value of Email, URL and Domain, in bytes; the schema says the same as
+// the check (for text that is not ASCII it says more, since it counts characters).
+const (
+	maxEmail  = 254
+	maxURL    = 2048
+	maxDomain = 253
+)
+
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
 type typeInfo struct {
@@ -121,7 +129,7 @@ var types = map[Type]typeInfo{
 		sqlType: "timestamptz", codec: timeCodec, normalize: normalizeTime,
 	},
 	Email: {
-		schema:  map[string]any{"type": "string", "format": "email", "description": "kept in lower case"},
+		schema:  map[string]any{"type": "string", "format": "email", "maxLength": maxEmail, "description": "kept in lower case"},
 		check:   str(validEmail),
 		sqlType: "text", codec: plain, normalize: strings.ToLower,
 	},
@@ -131,12 +139,12 @@ var types = map[Type]typeInfo{
 		sqlType: "text", codec: plain,
 	},
 	URL: {
-		schema:  map[string]any{"type": "string", "format": "uri"},
+		schema:  map[string]any{"type": "string", "format": "uri", "maxLength": maxURL},
 		check:   str(validURL),
 		sqlType: "text", codec: plain,
 	},
 	Domain: {
-		schema:  map[string]any{"type": "string", "format": "hostname"},
+		schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": maxDomain},
 		check:   str(validDomain),
 		sqlType: "text", codec: plain,
 	},
@@ -165,7 +173,7 @@ func validInt(v any) bool {
 // tighten when sign-ups need it.
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
-	return err == nil && a.Address == s && len(s) <= 254
+	return err == nil && a.Address == s && len(s) <= maxEmail
 }
 
 // e164 is the international phone format: "+" and up to 15 digits, no spaces.
@@ -178,7 +186,7 @@ var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 // tighten before z0 ever fetches a stored URL itself.
 func validURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= 2048
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= maxURL
 }
 
 var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -188,7 +196,7 @@ var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // ponytail: the TLD is not checked against the public list, and Unicode names
 // must arrive as punycode; add x/net/idna when users type Unicode.
 func validDomain(s string) bool {
-	if len(s) > 253 {
+	if len(s) > maxDomain {
 		return false
 	}
 	labels := strings.Split(s, ".")

@@ -588,7 +588,7 @@ func lostUpdates(t *testing.T, s z0.Store) {
 			err := s.Do(ctx, func(tx z0.Tx) error {
 				cur, ok, err := tx.Get("order", id)
 				if err != nil || !ok {
-					return fmt.Errorf("Get: %v %v", ok, err)
+					return fmt.Errorf("get: %v %v", ok, err)
 				}
 				next := copyRec(cur)
 				v, _ := cur["version"].(json.Number).Int64()

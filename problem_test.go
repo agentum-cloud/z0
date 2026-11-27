@@ -78,13 +78,13 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 			Code  string
 		}
 	}
-	json.Unmarshal(w.Body.Bytes(), &p)
+	unmarshal(t, w.Body.Bytes(), &p)
 	if w.Code != 400 || p.Code != codeInvalidBatch || len(p.Errors) != 1 || p.Errors[0].Code != codeInvalidOperation {
 		t.Errorf("an operation of a batch at fault: %d %s", w.Code, w.Body)
 	}
 	// an operation that fails in the store names its failure too
 	w = withType(h, "POST", "/products/batch", `{"operations":[{"op":"delete","id":"`+someID+`"}]}`, "application/json")
-	json.Unmarshal(w.Body.Bytes(), &p)
+	unmarshal(t, w.Body.Bytes(), &p)
 	if w.Code != 404 || p.Code != codeNotFound || len(p.Errors) != 1 || p.Errors[0].Code != codeNotFound {
 		t.Errorf("a batch operation that finds nothing: %d %s", w.Code, w.Body)
 	}
@@ -124,7 +124,7 @@ func TestTheCodesAreOneList(t *testing.T) {
 			}
 		}
 	}
-	json.Unmarshal(raw, &spec)
+	unmarshal(t, raw, &spec)
 	p := spec.Components.Schemas.Problem
 	if strings.Join(p.Properties.Code.Enum, ",") != strings.Join(problemCodes, ",") {
 		t.Errorf("the spec lists %v", p.Properties.Code.Enum)

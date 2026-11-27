@@ -44,7 +44,7 @@ func TestCRUD(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	var created Record
-	json.Unmarshal(w.Body.Bytes(), &created)
+	unmarshal(t, w.Body.Bytes(), &created)
 	id, _ := created["id"].(string)
 	if id == "" {
 		t.Fatalf("create returned no id: %s", w.Body)
@@ -186,6 +186,14 @@ func TestDomain(t *testing.T) {
 	}
 }
 
+// unmarshal reads a JSON answer and fails the test when it is not JSON.
+func unmarshal(t *testing.T, data []byte, v any) {
+	t.Helper()
+	if err := json.Unmarshal(data, v); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, data)
+	}
+}
+
 // send is do with one more header.
 func send(h http.Handler, method, path, body, key, value string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
@@ -204,7 +212,7 @@ func TestETagAndIfMatch(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":1}`)
 	var c Record
-	json.Unmarshal(w.Body.Bytes(), &c)
+	unmarshal(t, w.Body.Bytes(), &c)
 	path := "/orders/" + c["id"].(string)
 	if w.Header().Get("ETag") != `"1"` {
 		t.Fatalf("create ETag %q", w.Header().Get("ETag"))
@@ -307,7 +315,7 @@ func TestHandlerMatchesSpec(t *testing.T) {
 			var op struct {
 				Responses map[string]json.RawMessage `json:"responses"`
 			}
-			json.Unmarshal(rawOp, &op)
+			unmarshal(t, rawOp, &op)
 			ops++
 			w := do(h, strings.ToUpper(method), strings.ReplaceAll(path, "{id}", "42"), `{}`)
 			if _, ok := op.Responses[strconv.Itoa(w.Code)]; !ok {
@@ -365,7 +373,7 @@ func TestPagination(t *testing.T) {
 		Items []Record
 		Next  string
 	}
-	json.Unmarshal(w.Body.Bytes(), &first)
+	unmarshal(t, w.Body.Bytes(), &first)
 	do(h, "DELETE", "/orders/"+first.Items[0]["id"].(string), "")
 	w = do(h, "GET", "/orders?limit=1&cursor="+first.Next, "")
 	if !strings.Contains(w.Body.String(), `"n2"`) {
@@ -418,7 +426,7 @@ func TestPatch(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":10,"paid":true}`)
 	var c Record
-	json.Unmarshal(w.Body.Bytes(), &c)
+	unmarshal(t, w.Body.Bytes(), &c)
 	path := "/orders/" + c["id"].(string)
 	get := func() string { return do(h, "GET", path, "").Body.String() }
 
@@ -488,7 +496,7 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 	}
 	// pagination skips the deleted record
 	var first struct{ Next string }
-	json.Unmarshal(do(h, "GET", "/orders?limit=1", "").Body.Bytes(), &first)
+	unmarshal(t, do(h, "GET", "/orders?limit=1", "").Body.Bytes(), &first)
 	if w := do(h, "GET", "/orders?limit=1&cursor="+first.Next, ""); !strings.Contains(w.Body.String(), `"n3"`) {
 		t.Errorf("page after n1 should skip the deleted n2: %s", w.Body)
 	}
@@ -501,7 +509,7 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 		t.Errorf("get after restore: %d", w.Code)
 	}
 	w := do(h, "GET", "/orders", "")
-	if b := w.Body.String(); !(strings.Index(b, "n1") < strings.Index(b, "n2") && strings.Index(b, "n2") < strings.Index(b, "n3")) {
+	if b := w.Body.String(); strings.Index(b, "n1") >= strings.Index(b, "n2") || strings.Index(b, "n2") >= strings.Index(b, "n3") {
 		t.Errorf("restored record lost its place: %s", b)
 	}
 	// restoring what is not deleted is not an error, and changes nothing
@@ -527,7 +535,7 @@ func TestSystemFields(t *testing.T) {
 	ann, bob := asActor(h, "ann"), asActor(h, "bob")
 	get := func(id string) Record {
 		var rec Record
-		json.Unmarshal(do(h, "GET", "/orders/"+id, "").Body.Bytes(), &rec)
+		unmarshal(t, do(h, "GET", "/orders/"+id, "").Body.Bytes(), &rec)
 		return rec
 	}
 
@@ -657,5 +665,32 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "secret") {
 		t.Errorf("the query string reached the log: %s", logs.String())
+	}
+}
+
+// TestTheLimitsOfTheTextTypes: the schema and the check give the same longest value.
+func TestTheLimitsOfTheTextTypes(t *testing.T) {
+	for ty, limit := range map[Type]int{Email: maxEmail, URL: maxURL, Domain: maxDomain} {
+		info := types[ty]
+		if info.schema["maxLength"] != limit {
+			t.Errorf("%v: the schema says %v, the limit is %d", ty, info.schema["maxLength"], limit)
+		}
+		long := map[Type]func(n int) string{
+			Email: func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" },
+			URL:   func(n int) string { return "https://example.com/" + strings.Repeat("a", n-len("https://example.com/")) },
+			Domain: func(n int) string {
+				tail := "com"
+				if (n-len(tail))%2 == 1 {
+					tail = "xcom"
+				}
+				return strings.Repeat("a.", (n-len(tail))/2) + tail
+			},
+		}[ty]
+		if v := long(limit); len(v) != limit || !info.check(v) {
+			t.Errorf("%v: a value of %d bytes should be valid", ty, limit)
+		}
+		if v := long(limit + 1); len(v) != limit+1 || info.check(v) {
+			t.Errorf("%v: a value of %d bytes should be refused", ty, limit+1)
+		}
 	}
 }

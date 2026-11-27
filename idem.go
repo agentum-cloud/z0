@@ -89,9 +89,11 @@ func respond(req *http.Request, code int, rec Record) response {
 		return res
 	}
 	var buf bytes.Buffer
-	json.NewEncoder(&buf).Encode(rec)
+	_ = json.NewEncoder(&buf).Encode(rec) // a Record holds only JSON values
 	res.body = buf.Bytes()
-	res.etag = `"` + strconv.FormatInt(version(rec), 10) + `"`
+	if _, ok := rec["version"]; ok { // a batch answer is no record and has no version
+		res.etag = `"` + strconv.FormatInt(version(rec), 10) + `"`
+	}
 	if code == http.StatusCreated {
 		base, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
 		res.location = strings.TrimSuffix(base, "/") + "/" + rec["id"].(string)
@@ -103,7 +105,9 @@ func (res response) write(w http.ResponseWriter, replayed bool) {
 	if res.code != http.StatusNoContent {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "private, no-cache") // revalidate with the ETag; no shared cache keeps a record
-		w.Header().Set("ETag", res.etag)
+		if res.etag != "" {
+			w.Header().Set("ETag", res.etag)
+		}
 	}
 	if res.location != "" {
 		w.Header().Set("Location", res.location)
@@ -112,7 +116,7 @@ func (res response) write(w http.ResponseWriter, replayed bool) {
 		w.Header().Set("Idempotent-Replayed", "true")
 	}
 	w.WriteHeader(res.code)
-	w.Write(res.body)
+	_, _ = w.Write(res.body)
 }
 
 // PurgeKeys forgets the Idempotency-Keys kept before the given time and says

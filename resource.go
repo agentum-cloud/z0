@@ -44,7 +44,7 @@ func (r Resource) Validate() error {
 		if _, ok := types[f.Type]; !ok {
 			return fmt.Errorf("resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type)
 		}
-		if f.Sort && !(ordered(f.Type) && f.Required) {
+		if f.Sort && (!ordered(f.Type) || !f.Required) {
 			return fmt.Errorf("resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name)
 		}
 		if f.Filter {

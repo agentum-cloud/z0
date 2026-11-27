@@ -34,7 +34,7 @@ func main() {
 		},
 	}}
 
-	var store z0.Store = z0.NewMemoryStore(orders...)
+	store := z0.NewMemoryStore(orders...)
 	if *db != "" {
 		store = openPostgres(*db, orders)
 	}
@@ -51,7 +51,7 @@ func main() {
 	mux.Handle("/", api)
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(spec)
+		_, _ = w.Write(spec)
 	})
 
 	log.Printf("listening on http://%s", *addr)

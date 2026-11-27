@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +24,8 @@ const (
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
 //
-// Every record answer carries ETag, the record's version; PUT, PATCH and DELETE
-// honour If-Match (RFC 9110) and answer 412 when the version is not current.
+// Every record answer carries ETag, the record's version; PUT, PATCH, DELETE
+// and restore honour If-Match (RFC 9110) and answer 412 when the version is not current.
 // DELETE hides a record and POST .../restore brings it back. A list takes
 // filters, a sort and a cursor (see Query); include_deleted shows deleted
 // records too. Every error is an RFC 9457 problem, the router's own included.
@@ -53,8 +54,23 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 		}
 		handle := map[string]http.HandlerFunc{"list": h.list, "create": h.create, "get": h.get, "update": h.update,
 			"patch": h.patch, "delete": h.delete, "restore": h.restore, "batch": h.batch}
+		literal := map[string][]string{}   // a path that is no {id}, beside the {id} routes, and its methods
 		for _, op := range operations(r) { // the routes are the rows of the table
 			mux.HandleFunc(op.Method+" /"+r.Plural+op.Path, handle[op.Name])
+			if op.Path != "" && !strings.Contains(op.Path, "{") {
+				literal[op.Path] = append(literal[op.Path], op.Method)
+			}
+		}
+		for path, methods := range literal { // the methods of a record that it does not take are refused, not read as the id of a record
+			allow := strings.Join(methods, ", ")
+			for _, op := range operations(r) {
+				if op.Path == "/{id}" && !slices.Contains(methods, op.Method) {
+					mux.HandleFunc(op.Method+" /"+r.Plural+path, func(w http.ResponseWriter, req *http.Request) {
+						w.Header().Set("Allow", allow)
+						problem(w, http.StatusMethodNotAllowed, codeMethodNotAllowed, "this path does not take "+req.Method)
+					})
+				}
+			}
 		}
 	}
 	return problemRouter(mux), nil
@@ -301,7 +317,6 @@ func jsonBody(req *http.Request) bool {
 	return err == nil && (mt == "application/json" || req.Method == http.MethodPatch && mt == "application/merge-patch+json")
 }
 
-// decode reads the request body as a JSON object; it answers 400 itself on failure.
 // decode reads the request body as a record: the object of readObject without
 // the system fields, which are read-only, and with its values in canonical form.
 func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Record, bool) {
@@ -419,7 +434,7 @@ func reply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-cache") // revalidate with the ETag; no shared cache keeps a record
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v) // a Record holds only JSON values; a write that fails is a client that left
 }
 
 // fail answers 500 and logs the error; the client learns nothing of it. The log

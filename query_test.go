@@ -266,7 +266,7 @@ func TestUniqueOverHTTP(t *testing.T) {
 	}
 	idOf := func(w *httptest.ResponseRecorder) string {
 		var r Record
-		json.Unmarshal(w.Body.Bytes(), &r)
+		unmarshal(t, w.Body.Bytes(), &r)
 		return r["id"].(string)
 	}
 	a := post("A")
@@ -309,7 +309,7 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 		var spec struct {
 			Paths map[string]map[string]json.RawMessage
 		}
-		json.Unmarshal(raw, &spec)
+		unmarshal(t, raw, &spec)
 		out := map[string]bool{}
 		for path, item := range spec.Paths {
 			for method, op := range item {
@@ -364,7 +364,7 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	var rec Record
-	json.Unmarshal(w.Body.Bytes(), &rec)
+	unmarshal(t, w.Body.Bytes(), &rec)
 	path := "/products/" + rec["id"].(string)
 
 	// another spelling of the same address is the same address
@@ -376,7 +376,7 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 	// the same in PUT, PATCH and in a filter
 	other := do(h, "POST", "/products", body("zed@example.com", "d@example.com"))
 	var o Record
-	json.Unmarshal(other.Body.Bytes(), &o)
+	unmarshal(t, other.Body.Bytes(), &o)
 	otherPath := "/products/" + o["id"].(string)
 	if w := do(h, "PATCH", otherPath, `{"login":"ANN@example.com"}`); w.Code != 409 {
 		t.Errorf("PATCH to another spelling of a taken login: %d %s", w.Code, w.Body)
@@ -497,14 +497,14 @@ func TestLocationAndCacheControl(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A"}`)
 	var rec Record
-	json.Unmarshal(w.Body.Bytes(), &rec)
+	unmarshal(t, w.Body.Bytes(), &rec)
 	if w.Header().Get("Location") != "/orders/"+rec["id"].(string) || w.Header().Get("Cache-Control") != "private, no-cache" {
 		t.Errorf("Location %q, Cache-Control %q", w.Header().Get("Location"), w.Header().Get("Cache-Control"))
 	}
 	// mounted under a prefix, the Location keeps the prefix the client used
 	api := http.StripPrefix("/api", h)
 	w = do(api, "POST", "/api/orders", `{"number":"B"}`)
-	json.Unmarshal(w.Body.Bytes(), &rec)
+	unmarshal(t, w.Body.Bytes(), &rec)
 	if w.Header().Get("Location") != "/api/orders/"+rec["id"].(string) {
 		t.Errorf("Location under a prefix: %q", w.Header().Get("Location"))
 	}
@@ -518,14 +518,14 @@ func TestSpecDocumentsEveryAnswer(t *testing.T) {
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
 	}
-	json.Unmarshal(raw, &spec)
+	unmarshal(t, raw, &spec)
 	for path, item := range spec.Paths {
 		for method, op := range item {
 			if method == "parameters" {
 				continue
 			}
 			var o struct{ Responses map[string]json.RawMessage }
-			json.Unmarshal(op, &o)
+			unmarshal(t, op, &o)
 			if o.Responses["default"] == nil {
 				t.Errorf("%s %s has no default response", method, path)
 			}
@@ -535,7 +535,7 @@ func TestSpecDocumentsEveryAnswer(t *testing.T) {
 		method, rest, _ := strings.Cut(want, " ")
 		path, code, _ := strings.Cut(rest, ":")
 		var o struct{ Responses map[string]json.RawMessage }
-		json.Unmarshal(spec.Paths[path][method], &o)
+		unmarshal(t, spec.Paths[path][method], &o)
 		if o.Responses[code] == nil {
 			t.Errorf("%s %s should document %s", method, path, code)
 		}

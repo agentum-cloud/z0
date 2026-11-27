@@ -7,6 +7,7 @@
           "contact": {
             "description": "kept in lower case",
             "format": "email",
+            "maxLength": 254,
             "type": "string"
           },
           "created_at": {
@@ -29,6 +30,7 @@
           },
           "domain": {
             "format": "hostname",
+            "maxLength": 253,
             "type": "string"
           },
           "id": {
@@ -70,6 +72,7 @@
           },
           "website": {
             "format": "uri",
+            "maxLength": 2048,
             "type": "string"
           }
         },
@@ -84,6 +87,7 @@
           "contact": {
             "description": "kept in lower case",
             "format": "email",
+            "maxLength": 254,
             "type": [
               "string",
               "null"
@@ -91,6 +95,7 @@
           },
           "domain": {
             "format": "hostname",
+            "maxLength": 253,
             "type": [
               "string",
               "null"
@@ -131,6 +136,7 @@
           },
           "website": {
             "format": "uri",
+            "maxLength": 2048,
             "type": [
               "string",
               "null"
@@ -444,6 +450,7 @@
             "schema": {
               "description": "kept in lower case",
               "format": "email",
+              "maxLength": 254,
               "type": "string"
             }
           }

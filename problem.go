@@ -48,7 +48,7 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 	for k, v := range extra {
 		p[k] = v
 	}
-	json.NewEncoder(w).Encode(p)
+	_ = json.NewEncoder(w).Encode(p)
 }
 
 // errMissing says an operation named a record that is not there.

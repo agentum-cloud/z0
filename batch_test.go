@@ -32,14 +32,14 @@ func batch(h http.Handler, resource, operations string, hdr ...string) (int, bat
 		return ""
 	}())
 	var r batchReply
-	json.Unmarshal(w.Body.Bytes(), &r)
+	_ = json.Unmarshal(w.Body.Bytes(), &r) // the caller reads the code and the body too
 	return w.Code, r, w.Body.String()
 }
 
 func ordersWith(t *testing.T, h http.Handler) []string {
 	t.Helper()
 	var p page
-	json.Unmarshal(do(h, "GET", "/orders?limit=200", "").Body.Bytes(), &p)
+	unmarshal(t, do(h, "GET", "/orders?limit=200", "").Body.Bytes(), &p)
 	var out []string
 	for _, r := range p.Items {
 		out = append(out, r["number"].(string))
@@ -271,7 +271,7 @@ func TestSpecDocumentsTheBatch(t *testing.T) {
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
 	}
-	json.Unmarshal(raw, &spec)
+	unmarshal(t, raw, &spec)
 	op := string(spec.Paths["/orders/batch"]["post"])
 	for _, want := range []string{`"batch_orders"`, `"oneOf"`, `"maxItems": 100`, `"Idempotency-Key"`, `"errors"`, `"415"`, `"422"`, `"412"`, `"order_patch"`} {
 		if !strings.Contains(op, want) && !strings.Contains(string(raw), want) {
@@ -282,5 +282,17 @@ func TestSpecDocumentsTheBatch(t *testing.T) {
 		if !strings.Contains(op, `"const": "`+kind+`"`) {
 			t.Errorf("no variant for %s", kind)
 		}
+	}
+}
+
+// TestOnlyARecordHasAnETag: the answer of a batch is no record, so it has no version to tag.
+func TestOnlyARecordHasAnETag(t *testing.T) {
+	h := newServer(t)
+	w := withType(h, "POST", "/orders/batch", `{"operations":[{"op":"create","body":{"number":"E1"}}]}`, "application/json")
+	if w.Code != 200 || len(w.Header().Values("ETag")) != 0 {
+		t.Errorf("batch: %d, ETag %q", w.Code, w.Header().Get("ETag"))
+	}
+	if w := do(h, "POST", "/orders", `{"number":"E2"}`); w.Header().Get("ETag") != `"1"` {
+		t.Errorf("create: ETag %q", w.Header().Get("ETag"))
 	}
 }

@@ -56,7 +56,7 @@ func call(h http.Handler, method, path, body string, hdr ...string) reply {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	r := reply{code: w.Code, hdr: w.Header(), body: w.Body.String()}
-	json.Unmarshal(w.Body.Bytes(), &r.rec)
+	_ = json.Unmarshal(w.Body.Bytes(), &r.rec) // a 204 has no body
 	return r
 }
 
@@ -331,7 +331,9 @@ func apiContendedPatch(t *testing.T, h http.Handler) {
 func apiIdempotency(t *testing.T, h http.Handler) {
 	n := func() int {
 		var p struct{ Items []z0.Record }
-		json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p)
+		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
+			t.Fatal(err)
+		}
 		return len(p.Items)
 	}
 	first := call(h, "POST", "/orders", `{"number":"A","total":5}`, "Idempotency-Key", "k1")
@@ -395,7 +397,9 @@ func apiBatch(t *testing.T, h http.Handler) {
 	}
 	numbers := func() string {
 		var p struct{ Items []z0.Record }
-		json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p)
+		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
+			t.Fatal(err)
+		}
 		var out []string
 		for _, r := range p.Items {
 			out = append(out, r["number"].(string))
