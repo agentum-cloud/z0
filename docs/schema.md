@@ -85,7 +85,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
-z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag), `created_at`, `updated_at`, `deleted_at` and
+z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, which a write sends back in `If-Match`), `created_at`, `updated_at`, `deleted_at` and
 `created_by`, `updated_by`, `deleted_by`. A client cannot write them and a schema cannot declare a field of the same name.
 
 Names: a resource is named after its type in snake case (`Order` is `order`, `APIKey` is `api_key`), and its plural comes

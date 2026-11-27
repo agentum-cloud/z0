@@ -21,12 +21,12 @@ import (
 //
 //	{"operations": [{"op": "create", "body": {...}},
 //	                {"op": "update", "id": "...", "if_match": 3, "body": {...}},
-//	                {"op": "patch",  "id": "...", "body": {...}},
-//	                {"op": "delete", "id": "..."},
-//	                {"op": "restore", "id": "..."}]}
+//	                {"op": "patch",  "id": "...", "if_match": 3, "body": {...}},
+//	                {"op": "delete", "id": "...", "if_match": 3},
+//	                {"op": "restore", "id": "...", "if_match": 3}]}
 //
 // Each operation does what the request of the same name does, in order, so a
-// later one sees the earlier ones; if_match is the version of the record. The
+// later one sees the earlier ones; if_match, needed by every operation but a create, is the version of the record. The
 // answer is {"results": [{"op", "status", "record"}]}, one per operation. If any
 // operation fails the whole batch is rolled back and the answer is one problem,
 // whose status is that of the failed operation and whose errors member says which.
@@ -104,6 +104,9 @@ func (h resourceHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[
 		op, problem, fields := h.parseOp(m)
 		if problem != "" {
 			fault(i, "%s", problem)
+		}
+		if _, has := m["if_match"]; !has && op.op != "" && op.op != "create" { // the write names the version it changes
+			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.op + " needs if_match, the version of the record"})
 		}
 		for _, fe := range fields { // a fault of a field of the body is an item of its own
 			bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": fe.code, "field": fe.field, "detail": fe.detail})
@@ -222,10 +225,10 @@ func batchRequestBody(r model.Resource) obj {
 	}
 	ops := []obj{
 		variant("create", obj{"body": ref}, "body"),
-		variant("update", obj{"id": id, "if_match": ifMatch, "body": ref}, "id", "body"),
-		variant("patch", obj{"id": id, "if_match": ifMatch, "body": patchRef}, "id", "body"),
-		variant("delete", obj{"id": id, "if_match": ifMatch}, "id"),
-		variant("restore", obj{"id": id, "if_match": ifMatch}, "id"),
+		variant("update", obj{"id": id, "if_match": ifMatch, "body": ref}, "id", "if_match", "body"),
+		variant("patch", obj{"id": id, "if_match": ifMatch, "body": patchRef}, "id", "if_match", "body"),
+		variant("delete", obj{"id": id, "if_match": ifMatch}, "id", "if_match"),
+		variant("restore", obj{"id": id, "if_match": ifMatch}, "id", "if_match"),
 	}
 	return obj{"required": true, "content": obj{"application/json": obj{"schema": obj{
 		"type": "object", "required": []string{"operations"}, "additionalProperties": false,

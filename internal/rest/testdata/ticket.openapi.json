@@ -19,6 +19,7 @@
               "invalid_operation",
               "not_found",
               "precondition_failed",
+              "precondition_required",
               "unique_conflict",
               "contention",
               "outcome_unknown",
@@ -59,6 +60,7 @@
                     "invalid_operation",
                     "not_found",
                     "precondition_failed",
+                    "precondition_required",
                     "unique_conflict",
                     "contention",
                     "outcome_unknown",
@@ -678,6 +680,7 @@
                           "required": [
                             "op",
                             "id",
+                            "if_match",
                             "body"
                           ],
                           "type": "object"
@@ -704,6 +707,7 @@
                           "required": [
                             "op",
                             "id",
+                            "if_match",
                             "body"
                           ],
                           "type": "object"
@@ -726,7 +730,8 @@
                           },
                           "required": [
                             "op",
-                            "id"
+                            "id",
+                            "if_match"
                           ],
                           "type": "object"
                         },
@@ -748,7 +753,8 @@
                           },
                           "required": [
                             "op",
-                            "id"
+                            "id",
+                            "if_match"
                           ],
                           "type": "object"
                         }
@@ -910,9 +916,10 @@
         "operationId": "delete_ticket",
         "parameters": [
           {
-            "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
             "in": "header",
             "name": "If-Match",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -961,6 +968,16 @@
               }
             },
             "description": "the record changed since the If-Match version"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
           },
           "default": {
             "content": {
@@ -1038,9 +1055,10 @@
         "operationId": "patch_ticket",
         "parameters": [
           {
-            "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
             "in": "header",
             "name": "If-Match",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -1171,6 +1189,16 @@
             },
             "description": "the Idempotency-Key was used with a different request"
           },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
           "default": {
             "content": {
               "application/problem+json": {
@@ -1188,9 +1216,10 @@
         "operationId": "update_ticket",
         "parameters": [
           {
-            "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
             "in": "header",
             "name": "If-Match",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -1280,6 +1309,16 @@
             },
             "description": "the Content-Type is not JSON"
           },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
           "default": {
             "content": {
               "application/problem+json": {
@@ -1309,9 +1348,10 @@
         "operationId": "restore_ticket",
         "parameters": [
           {
-            "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
             "in": "header",
             "name": "If-Match",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -1386,6 +1426,16 @@
               }
             },
             "description": "the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
           },
           "default": {
             "content": {

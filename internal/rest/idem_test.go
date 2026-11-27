@@ -284,7 +284,7 @@ func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return h
+		return versioned(h)
 	}
 	location := func(h http.Handler, path string) string {
 		w := httptest.NewRecorder()

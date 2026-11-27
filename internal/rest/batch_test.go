@@ -248,24 +248,24 @@ func TestBatchWithAnIdempotencyKey(t *testing.T) {
 	}
 }
 
-func TestBatchAtTheSameTimeLosesNothing(t *testing.T) {
+func TestBatchAtTheSameTimeAppliesOne(t *testing.T) {
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
-			code, _, body := batch(h, "orders", fmt.Sprintf(`{"op":"patch","id":%q,"body":{"total":%d}},{"op":"create","body":{"number":"N%d"}}`, id, i, i))
-			if code != 200 {
+			code, _, body := batch(h, "orders", fmt.Sprintf(`{"op":"patch","id":%q,"if_match":1,"body":{"total":%d}},{"op":"create","body":{"number":"N%d"}}`, id, i, i))
+			if code != 200 && code != 412 {
 				t.Errorf("%d %s", code, body)
 			}
 		})
 	}
 	wg.Wait()
-	if n := len(ordersWith(t, h)); n != 9 {
-		t.Errorf("%d records, want 9", n)
+	if n := len(ordersWith(t, h)); n != 2 { // one batch won; the others were refused whole, creates too
+		t.Errorf("%d records, want 2", n)
 	}
-	if g := do(h, "GET", "/orders/"+id, ""); g.Header().Get("ETag") != `"9"` {
-		t.Errorf("version %q, want one per batch", g.Header().Get("ETag"))
+	if g := do(h, "GET", "/orders/"+id, ""); g.Header().Get("ETag") != `"2"` {
+		t.Errorf("version %q, want one batch", g.Header().Get("ETag"))
 	}
 }
 
@@ -297,5 +297,32 @@ func TestOnlyARecordHasAnETag(t *testing.T) {
 	}
 	if w := do(h, "POST", "/orders", `{"number":"E2"}`); w.Header().Get("ETag") != `"1"` {
 		t.Errorf("create: ETag %q", w.Header().Get("ETag"))
+	}
+}
+
+// A batch operation that changes a record names its version, as a write alone
+// does; the answer says which operations did not, and nothing was done.
+func TestBatchOperationsNeedIfMatch(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"A"}`)
+	ops := fmt.Sprintf(`{"operations":[{"op":"create","body":{"number":"B"}},{"op":"update","id":%[1]q,"body":{"number":"A2"}},{"op":"patch","id":%[1]q,"body":{"total":1}},{"op":"delete","id":%[1]q},{"op":"restore","id":%[1]q}]}`, id)
+	w := send(h, "POST", "/orders/batch", ops, "If-Match", "") // sent as it is, not completed by the test
+	var r struct {
+		Errors []struct {
+			Index, Status int
+			Code          string
+		}
+	}
+	unmarshal(t, w.Body.Bytes(), &r)
+	if w.Code != 400 || len(r.Errors) != 4 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for i, e := range r.Errors {
+		if e.Index != i+1 || e.Status != 428 || e.Code != codePreconditionNeeded {
+			t.Errorf("item %d: %+v", i, e)
+		}
+	}
+	if got := strings.Join(ordersWith(t, h), " "); got != "A" {
+		t.Errorf("nothing was done, but the orders are %s", got)
 	}
 }

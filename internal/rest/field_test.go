@@ -33,7 +33,7 @@ func ticketServer(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return versioned(h)
 }
 
 func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
