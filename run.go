@@ -151,13 +151,13 @@ func newMCP(api http.Handler, c config) (*sdk.Server, error) {
 func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
 	if !c.noExplorer {
-		ropts = append(ropts, rest.WithPage("explorer", "GET /_explorer", explorer.Page))
+		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))
 	}
 	spec, err := rest.OpenAPI(rs, rest.WithBasePath(c.basePath))
 	if err != nil {
 		return nil, err
 	}
-	ropts = append(ropts, rest.WithPage("openapi", "GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
+	ropts = append(ropts, rest.WithPage("service-desc", "GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(spec)
 	}))

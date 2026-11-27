@@ -4,6 +4,7 @@
 package storetest
 
 import (
+	"net/url"
 	"os"
 	"testing"
 )
@@ -12,8 +13,12 @@ import (
 // set (bin/check sets it), so a gate cannot go green without the tests that need the database.
 func NoPostgres(t testing.TB, dsn string, err error) {
 	t.Helper()
-	if os.Getenv("Z0_REQUIRE_PG") != "" {
-		t.Fatalf("no PostgreSQL at %s and Z0_REQUIRE_PG is set: %v", dsn, err)
+	where := dsn
+	if u, perr := url.Parse(dsn); perr == nil {
+		where = u.Redacted() // the password stays out of a log
 	}
-	t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+	if os.Getenv("Z0_REQUIRE_PG") != "" {
+		t.Fatalf("no PostgreSQL at %s and Z0_REQUIRE_PG is set: %v\nstart PostgreSQL 18 at 127.0.0.1:5464 (user and password z0) or set Z0_TEST_PG", where, err)
+	}
+	t.Skipf("no PostgreSQL at %s: %v", where, err)
 }

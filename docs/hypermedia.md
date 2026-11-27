@@ -45,12 +45,18 @@ The handler's root. `item` lists the resources of the service, each with its `na
 
 ```json
 { "_links": { "self": { "href": "/" },
+              "service-desc": { "href": "/openapi.json" },
+              "service-doc": { "href": "/_explorer" },
               "item": [ { "name": "ticket", "href": "/tickets" },
                         { "name": "order",  "href": "/orders" } ] } }
 ```
 
 `item` is the relation of RFC 6573, "a member of what this document represents"; here, a resource of the service.
 `name` is the resource's name as declared. The entry URL is the one the client was given; `/` is an example.
+
+The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
+and `service-doc` the explorer, which the service leaves out when it is told to. A browser that asks the entry for
+`text/html` (and not for this type, and not for `application/json` above it) is sent to `service-doc` with 303.
 
 ### 3.2 Record
 

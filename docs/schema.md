@@ -165,8 +165,8 @@ package schema
 //go:generate go tool z0 generate .
 ```
 
-A new resource is a new file, then `go generate ./...`. Forgetting `go generate` is silent: `serve` starts without the new resource. In CI, `go tool z0 generate -check [dir]` writes
-nothing and exits 1 when the file is out of date.
+A new resource is a new file, then `go generate ./...`. Forgetting `go generate` is silent: `serve` starts without the new
+resource. In CI, `go tool z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date.
 
 ## 5. Migrations and the check at start
 

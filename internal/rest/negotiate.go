@@ -22,10 +22,11 @@ func wantsHyper(req *http.Request) bool {
 	return q[mediaHyper] > 0 && q[mediaHyper] >= max(q["application/json"], q["application/*"], q["*/*"])
 }
 
-// wantsHTML says whether the client is a browser: its Accept names text/html with a weight above 0 and not z0 Hypermedia.
+// wantsHTML says whether the client is a browser: its Accept names text/html with a weight above 0, not below
+// application/json or application/*, and not z0 Hypermedia.
 func wantsHTML(req *http.Request) bool {
 	q := weights(req)
-	return q["text/html"] > 0 && q[mediaHyper] == 0
+	return q["text/html"] > 0 && q[mediaHyper] == 0 && q["text/html"] >= max(q["application/json"], q["application/*"])
 }
 
 // weights is the weight of each media range of the Accept header, the highest when a range is named twice.

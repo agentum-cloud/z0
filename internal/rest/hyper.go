@@ -197,7 +197,7 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 			hrefs[p.rel] = root + path
 			links[p.rel] = link(hrefs[p.rel])
 		}
-		if href, ok := hrefs["explorer"]; ok && wantsHTML(req) {
+		if href, ok := hrefs["service-doc"]; ok && wantsHTML(req) {
 			http.Redirect(w, req, href, http.StatusSeeOther)
 			return
 		}

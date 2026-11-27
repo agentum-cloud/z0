@@ -402,8 +402,11 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 	if r, _ := get(a, browser); r.StatusCode != 303 || r.Header.Get("Location") != "/_explorer" {
 		t.Errorf("a browser: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
+	if r, _ := get(a, "application/json, text/html;q=0.1"); r.StatusCode != 406 {
+		t.Errorf("a client that prefers JSON to HTML: %d", r.StatusCode)
+	}
 	r, body := get(a, "application/vnd.z0+json")
-	if r.StatusCode != 200 || !strings.Contains(body, `"explorer":{"href":"/_explorer"}`) || !strings.Contains(body, `"openapi":{"href":"/openapi.json"}`) {
+	if r.StatusCode != 200 || !strings.Contains(body, `"service-doc":{"href":"/_explorer"}`) || !strings.Contains(body, `"service-desc":{"href":"/openapi.json"}`) {
 		t.Errorf("the entry: %d %s", r.StatusCode, body)
 	}
 	if r, _ := get(a, "text/html,application/vnd.z0+json"); r.StatusCode != 200 {

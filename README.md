@@ -10,7 +10,7 @@ go mod init example.com/shop
 go get github.com/agentum-cloud/z0
 go get -tool github.com/agentum-cloud/z0/cmd/z0
 ```
-The second line makes `go tool z0` the generator of the third file. Write the files below (`main.go` imports the
+The last line makes `go tool z0` the generator of the third file. Write the files below (`main.go` imports the
 schema package under the name of your own module), run `go generate ./...`, then `Z0_STORE=memory go run .`.
 
 A resource embeds `z0.Schema` (`z0/schema/order.go`):
@@ -73,8 +73,8 @@ import (
 func main() { z0.Run(schema.All) }
 ```
 
-Run it with `Z0_STORE=memory go run ./examples/orders` (records in memory), or on a PostgreSQL whose tables you made from
-`go run ./examples/orders ddl` with `DATABASE_URL=postgres://... go run ./examples/orders`.
+Run it with `Z0_STORE=memory go run .` (records in memory), or on a PostgreSQL whose tables you made from
+`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`).
 
 Two things to know. A resource added without running `go generate` is not served, and nothing says so at start: only
 `go tool z0 generate -check ./z0/schema` notices, so run it in CI (it writes nothing and exits 1 when `z0_gen.go` is stale).
