@@ -156,7 +156,7 @@ func operations(r model.Resource) []operation {
 		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", operation{
 			Summary: "bring a deleted record back",
 			Needs:   stateDeleted, Writes: true, Result: resultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
-			Outcomes: []outcome{notFound, {409, textClash, ifUnique}},
+			Outcomes: []outcome{{400, textBadHeader, always}, notFound, {409, textClash, ifUnique}},
 		}),
 	}
 }
