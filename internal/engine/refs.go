@@ -22,9 +22,10 @@ func (e *Referenced) Error() string {
 	return fmt.Sprintf("a live record of %s still names this one in %s", e.Resource, e.Field)
 }
 
-// checkTargets (check A) refuses a record that names a target that is not live. The record itself counts as live, so a record that
-// names itself can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
-// the only writes that reach here make it live.
+// checkTargets (check A) refuses a record that names a target that is not live. A record that names itself is skipped (it counts as live), so one that
+// does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
+// the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
+// catches a row a migration left without a live target (ponytail: a patch of one field reads every Ref of the record).
 func checkTargets(tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {

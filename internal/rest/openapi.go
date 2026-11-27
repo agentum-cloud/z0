@@ -66,7 +66,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"properties": obj{
 			"status": obj{"type": "integer"},
 			"title":  obj{"type": "string"},
-			"code":   obj{"type": "string", "enum": problemCodesOf(edges), "description": "which failure; stable, for a client to branch on"},
+			"code":   obj{"type": "string", "enum": codesOf(problemCodes, edges, codeReferenced), "description": "which failure; stable, for a client to branch on"},
 			"detail": obj{"type": "string"},
 			"errors": obj{"type": "array", "description": "every fault: of a field of the record, a Unique field that is taken, or an operation of a batch", "items": obj{
 				"type": "object", "required": []string{"code", "detail"},
@@ -74,7 +74,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
 					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
 					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
-					"code":   obj{"type": "string", "enum": append(fieldCodesOf(edges), problemCodesOf(edges)...), "description": "the fault of a field, or the problem code of the operation"},
+					"code":   obj{"type": "string", "enum": append(codesOf(model.FieldCodes, edges, model.CodeUnknownReference), codesOf(problemCodes, edges, codeReferenced)...), "description": "the fault of a field, or the problem code of the operation"},
 					"detail": obj{"type": "string"},
 				},
 			}},
@@ -94,14 +94,10 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	return json.MarshalIndent(doc, "", "  ")
 }
 
-// problemCodesOf and fieldCodesOf are the codes of the document: those of references only for a service that has an edge, so
-// that the document of one without is what it was.
-func problemCodesOf(edges bool) []string {
-	return slices.DeleteFunc(slices.Clone(problemCodes), func(c string) bool { return !edges && c == codeReferenced })
-}
-
-func fieldCodesOf(edges bool) []string {
-	return slices.DeleteFunc(slices.Clone(model.FieldCodes), func(c string) bool { return !edges && c == model.CodeUnknownReference })
+// codesOf is codes without the code of references (ref) unless the service has an edge, so that the document of one without is
+// what it was.
+func codesOf(codes []string, edges bool, ref string) []string {
+	return slices.DeleteFunc(slices.Clone(codes), func(c string) bool { return !edges && c == ref })
 }
 
 // specOperation is the OpenAPI operation of op, made from the table row alone
