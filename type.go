@@ -1,5 +1,14 @@
 package z0
 
+import (
+	"encoding/json"
+	"net/mail"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
 type Type int
 
 const (
@@ -12,20 +21,29 @@ const (
 	URL
 	Domain
 	Money
+	typeCount // the number of types, not a type
 )
 
-// typeSchemas is the one list of valid types and their JSON schema; Validate
-// and OpenAPI both read it, so a new Type is added in one place.
-var typeSchemas = map[Type]map[string]any{
-	String: {"type": "string"},
-	Int:    {"type": "integer", "format": "int64"},
-	Bool:   {"type": "boolean"},
-	Time:   {"type": "string", "format": "date-time"},
-	Email:  {"type": "string", "format": "email"},
-	Phone:  {"type": "string", "pattern": e164.String()}, // no standard format name for phone
-	URL:    {"type": "string", "format": "uri"},
-	Domain: {"type": "string", "format": "hostname"},
-	Money: {
+// typeInfo is all z0 knows about a Type, so a type cannot have a schema
+// without a check or the other way round.
+type typeInfo struct {
+	schema map[string]any
+	check  func(v any) bool // v is a decoded JSON value; numbers are json.Number
+}
+
+// types is the one list of valid types. Validate, the handler and OpenAPI all
+// read it, so a new Type is added here and in the const block above.
+var types = map[Type]typeInfo{
+	String: {map[string]any{"type": "string"}, str(func(string) bool { return true })},
+	Int:    {map[string]any{"type": "integer", "format": "int64"}, validInt},
+	Bool:   {map[string]any{"type": "boolean"}, func(v any) bool { _, ok := v.(bool); return ok }},
+	Time: {map[string]any{"type": "string", "format": "date-time"},
+		str(func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil })},
+	Email:  {map[string]any{"type": "string", "format": "email"}, str(validEmail)},
+	Phone:  {map[string]any{"type": "string", "pattern": e164.String()}, str(e164.MatchString)}, // no standard format name for phone
+	URL:    {map[string]any{"type": "string", "format": "uri"}, str(validURL)},
+	Domain: {map[string]any{"type": "string", "format": "hostname"}, str(validDomain)},
+	Money: {map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"amount":   map[string]any{"type": "integer", "format": "int64", "description": "minor units, e.g. cents"},
@@ -33,5 +51,88 @@ var typeSchemas = map[Type]map[string]any{
 		},
 		"required":             []string{"amount", "currency"},
 		"additionalProperties": false,
-	},
+	}, validMoney},
+}
+
+// str makes the check of a type whose value is a JSON string.
+func str(f func(string) bool) func(any) bool {
+	return func(v any) bool {
+		s, ok := v.(string)
+		return ok && f(s)
+	}
+}
+
+func validInt(v any) bool {
+	n, ok := v.(json.Number)
+	if !ok {
+		return false
+	}
+	_, err := n.Int64()
+	return err == nil
+}
+
+// validEmail accepts a bare address (RFC 5322, 254 bytes at most), not "Name <a@b.c>".
+// ponytail: a@b (no dot in the domain) passes and deliverability is not checked;
+// tighten when sign-ups need it.
+func validEmail(s string) bool {
+	a, err := mail.ParseAddress(s)
+	return err == nil && a.Address == s && len(s) <= 254
+}
+
+// e164 is the international phone format: "+" and up to 15 digits, no spaces.
+// ponytail: no per-country length check and no normalisation of national
+// numbers; add number-plan data when a wrong number costs money.
+var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
+
+// validURL accepts absolute http and https URLs with a host, 2048 bytes at most.
+// ponytail: the host is not held to validDomain and user:pass@ is allowed;
+// tighten before z0 ever fetches a stored URL itself.
+func validURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= 2048
+}
+
+var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// validDomain accepts a lowercase ASCII (punycode for IDN) domain name of at
+// least two labels, 253 bytes at most, whose last label is not all digits.
+// ponytail: the TLD is not checked against the public list, and Unicode names
+// must arrive as punycode; add x/net/idna when users type Unicode.
+func validDomain(s string) bool {
+	if len(s) > 253 {
+		return false
+	}
+	labels := strings.Split(s, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if !domainLabel.MatchString(l) {
+			return false
+		}
+	}
+	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
+}
+
+// currencyCode is the shape of an ISO 4217 code; ponytail: the code is not
+// checked against the real list, and the decimal places of each currency (USD 2,
+// VND 0, KWD 3) are unknown; one ISO 4217 table adds both when a wrong code costs money.
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else.
+// Amounts may be negative (refunds, credits).
+func validMoney(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok || len(m) != 2 {
+		return false
+	}
+	n, ok := m["amount"].(json.Number)
+	if !ok {
+		return false
+	}
+	if _, err := n.Int64(); err != nil {
+		return false
+	}
+	c, ok := m["currency"].(string)
+	return ok && currencyCode.MatchString(c)
 }

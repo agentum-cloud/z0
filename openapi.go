@@ -102,7 +102,7 @@ func schema(r Resource) obj {
 	props := obj{"id": obj{"type": "string", "readOnly": true}}
 	var required []string
 	for _, f := range r.Fields {
-		props[f.Name] = typeSchemas[f.Type]
+		props[f.Name] = types[f.Type].schema
 		if f.Required {
 			required = append(required, f.Name)
 		}
@@ -133,10 +133,10 @@ func patchSchema(r Resource) obj {
 	props := obj{}
 	for _, f := range r.Fields {
 		c := obj{}
-		for k, v := range typeSchemas[f.Type] {
+		for k, v := range types[f.Type].schema {
 			c[k] = v
 		}
-		c["type"] = []string{typeSchemas[f.Type]["type"].(string), "null"}
+		c["type"] = []string{types[f.Type].schema["type"].(string), "null"}
 		props[f.Name] = c
 	}
 	return obj{"type": "object", "properties": props, "additionalProperties": false}

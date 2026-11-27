@@ -58,11 +58,3 @@ func TestOpenAPIRejects(t *testing.T) {
 		}
 	}
 }
-
-func TestEveryTypeHasSchema(t *testing.T) {
-	for _, ty := range []Type{String, Int, Bool, Time, Email, Phone, URL, Domain, Money} {
-		if typeSchemas[ty] == nil {
-			t.Errorf("type %d has no schema", ty)
-		}
-	}
-}

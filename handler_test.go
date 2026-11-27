@@ -305,7 +305,8 @@ func TestPagination(t *testing.T) {
 	}
 }
 
-// TestEveryTypeAcceptsASample catches a type added to typeSchemas but not to typeOK.
+// TestEveryTypeAcceptsASample catches a Type constant that has no entry in
+// types, and an entry whose check rejects a valid value.
 func TestEveryTypeAcceptsASample(t *testing.T) {
 	samples := map[Type]any{
 		String: "a",
@@ -318,11 +319,20 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		Domain: "example.com",
 		Money:  map[string]any{"amount": json.Number("1"), "currency": "USD"},
 	}
-	for ty := range typeSchemas {
-		v, ok := samples[ty]
-		if !ok {
+	if len(types) != int(typeCount) {
+		t.Errorf("%d entries in types for %d constants", len(types), typeCount)
+	}
+	for ty := Type(0); ty < typeCount; ty++ {
+		info, ok := types[ty]
+		v, hasSample := samples[ty]
+		switch {
+		case !ok:
+			t.Errorf("type %d has no entry in types", ty)
+		case info.schema == nil || info.check == nil:
+			t.Errorf("type %d has an incomplete entry", ty)
+		case !hasSample:
 			t.Errorf("type %d has no sample here", ty)
-		} else if !typeOK(ty, v) {
+		case !info.check(v):
 			t.Errorf("type %d rejects its own sample", ty)
 		}
 	}

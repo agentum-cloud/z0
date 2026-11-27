@@ -31,7 +31,7 @@ func (r Resource) Validate() error {
 			return fmt.Errorf("resource %q: field %q is duplicated or reserved", r.Name, f.Name)
 		}
 		seen[f.Name] = true
-		if _, ok := typeSchemas[f.Type]; !ok {
+		if _, ok := types[f.Type]; !ok {
 			return fmt.Errorf("resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type)
 		}
 	}

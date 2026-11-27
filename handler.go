@@ -5,12 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/mail"
-	"net/url"
-	"regexp"
 	"strconv"
-	"strings"
-	"time"
 )
 
 const (
@@ -232,7 +227,7 @@ func (h resourceHandler) check(rec Record) error {
 			}
 			continue
 		}
-		if !typeOK(f.Type, v) {
+		if !types[f.Type].check(v) {
 			return fmt.Errorf("field %q has the wrong type", f.Name)
 		}
 	}
@@ -242,104 +237,6 @@ func (h resourceHandler) check(rec Record) error {
 		}
 	}
 	return nil
-}
-
-// stringChecks holds the check of each type whose value is a JSON string.
-var stringChecks = map[Type]func(string) bool{
-	String: func(string) bool { return true },
-	Time:   func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil },
-	Email:  validEmail,
-	Phone:  e164.MatchString,
-	URL:    validURL,
-	Domain: validDomain,
-}
-
-func typeOK(t Type, v any) bool {
-	if check, ok := stringChecks[t]; ok {
-		s, ok := v.(string)
-		return ok && check(s)
-	}
-	switch t {
-	case Int:
-		n, ok := v.(json.Number)
-		if !ok {
-			return false
-		}
-		_, err := n.Int64()
-		return err == nil
-	case Bool:
-		_, ok := v.(bool)
-		return ok
-	case Money:
-		return validMoney(v)
-	}
-	return false
-}
-
-// validEmail accepts a bare address (RFC 5322, 254 bytes at most), not "Name <a@b.c>".
-// ponytail: a@b (no dot in the domain) passes and deliverability is not checked;
-// tighten when sign-ups need it.
-func validEmail(s string) bool {
-	a, err := mail.ParseAddress(s)
-	return err == nil && a.Address == s && len(s) <= 254
-}
-
-// e164 is the international phone format: "+" and up to 15 digits, no spaces.
-// ponytail: no per-country length check and no normalisation of national
-// numbers; add number-plan data when a wrong number costs money.
-var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
-
-// validURL accepts absolute http and https URLs with a host, 2048 bytes at most.
-// ponytail: the host is not held to validDomain and user:pass@ is allowed;
-// tighten before z0 ever fetches a stored URL itself.
-func validURL(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= 2048
-}
-
-var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-
-// validDomain accepts a lowercase ASCII (punycode for IDN) domain name of at
-// least two labels, 253 bytes at most, whose last label is not all digits.
-// ponytail: the TLD is not checked against the public list, and Unicode names
-// must arrive as punycode; add x/net/idna when users type Unicode.
-func validDomain(s string) bool {
-	if len(s) > 253 {
-		return false
-	}
-	labels := strings.Split(s, ".")
-	if len(labels) < 2 {
-		return false
-	}
-	for _, l := range labels {
-		if !domainLabel.MatchString(l) {
-			return false
-		}
-	}
-	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
-}
-
-// currencyCode is the shape of an ISO 4217 code; ponytail: the code is not
-// checked against the real list, and the decimal places of each currency (USD 2,
-// VND 0, KWD 3) are unknown; one ISO 4217 table adds both when a wrong code costs money.
-var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
-
-// validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else.
-// Amounts may be negative (refunds, credits).
-func validMoney(v any) bool {
-	m, ok := v.(map[string]any)
-	if !ok || len(m) != 2 {
-		return false
-	}
-	n, ok := m["amount"].(json.Number)
-	if !ok {
-		return false
-	}
-	if _, err := n.Int64(); err != nil {
-		return false
-	}
-	c, ok := m["currency"].(string)
-	return ok && currencyCode.MatchString(c)
 }
 
 func reply(w http.ResponseWriter, code int, v any) {
