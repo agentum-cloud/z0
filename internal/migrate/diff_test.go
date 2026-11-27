@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG (the test
@@ -46,7 +47,7 @@ func scratch(t *testing.T) (*sql.DB, string) {
 	}
 	admin, err := open(dsn)
 	if err != nil {
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+		storetest.NoPostgres(t, dsn, err)
 	}
 	t.Cleanup(func() { _ = admin.Close() })
 	var b [6]byte

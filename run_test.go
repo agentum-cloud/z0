@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 type syncBuffer struct {
@@ -54,7 +56,7 @@ func scratchWith(t *testing.T, options string) string {
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+		storetest.NoPostgres(t, dsn, err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])
@@ -115,7 +117,7 @@ type app struct {
 	done   chan int
 }
 
-func start(t *testing.T, getenv func(string) string, schemas []any) *app {
+func start(t *testing.T, getenv func(string) string, schemas []any, opts ...Option) *app {
 	t.Helper()
 	var o, e syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
@@ -126,7 +128,7 @@ func start(t *testing.T, getenv func(string) string, schemas []any) *app {
 		}
 		return getenv(k)
 	}
-	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas) }()
+	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas, opts...) }()
 	t.Cleanup(func() { cancel() })
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if s := o.String(); strings.Contains(s, "serving on") {
@@ -329,7 +331,8 @@ func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
 	}
 }
 
-// A request that is half read when the signal comes is answered before the program ends.
+// A request that is half read when the signal comes is answered before the program ends. The handler says it is reading the
+// body by answering 100 Continue, and the end of the shutdown begun is seen when the listener refuses a connection.
 func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 	a := start(t, envOf("Z0_STORE", "memory"), []any{Order{}})
 	conn, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
@@ -338,16 +341,30 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	body := `{"number":"A1"}`
-	_, _ = fmt.Fprintf(conn, "POST /orders HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body[:5])
-	time.Sleep(200 * time.Millisecond)
+	_, _ = fmt.Fprintf(conn, "POST /orders HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n", len(body))
+	reader := bufio.NewReader(conn)
+	if c, err := http.ReadResponse(reader, nil); err != nil || c.StatusCode != 100 {
+		t.Fatalf("the handler did not ask for the body: %v %v", c, err)
+	}
+	_, _ = io.WriteString(conn, body[:5])
 	a.cancel()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
+		if err != nil {
+			break
+		}
+		_ = c.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("the listener did not close")
+		}
+	}
 	select {
 	case code := <-a.done:
 		t.Fatalf("the program ended with %d with a request in flight", code)
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
 	_, _ = io.WriteString(conn, body[5:])
-	r, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	r, err := http.ReadResponse(reader, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,5 +378,39 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the program did not end")
+	}
+}
+
+// The root links the explorer and the OpenAPI document; a browser (Accept: text/html) is sent to the explorer, a client that
+// names z0 Hypermedia is not, and without the explorer nothing is linked or redirected.
+func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testing.T) {
+	get := func(a *app, accept string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", a.base+"/", nil)
+		req.Header.Set("Accept", accept)
+		c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		r, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Body.Close() }()
+		b, _ := io.ReadAll(r.Body)
+		return r, string(b)
+	}
+	const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+	a := start(t, envOf("Z0_STORE", "memory"), []any{Order{}})
+	if r, _ := get(a, browser); r.StatusCode != 303 || r.Header.Get("Location") != "/_explorer" {
+		t.Errorf("a browser: %d %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	r, body := get(a, "application/vnd.z0+json")
+	if r.StatusCode != 200 || !strings.Contains(body, `"explorer":{"href":"/_explorer"}`) || !strings.Contains(body, `"openapi":{"href":"/openapi.json"}`) {
+		t.Errorf("the entry: %d %s", r.StatusCode, body)
+	}
+	if r, _ := get(a, "text/html,application/vnd.z0+json"); r.StatusCode != 200 {
+		t.Errorf("a client that names z0 Hypermedia: %d", r.StatusCode)
+	}
+	b := start(t, envOf("Z0_STORE", "memory"), []any{Order{}}, WithoutExplorer())
+	if r, body := get(b, browser); r.StatusCode != 200 || strings.Contains(body, "explorer") {
+		t.Errorf("without the explorer: %d %s", r.StatusCode, body)
 	}
 }

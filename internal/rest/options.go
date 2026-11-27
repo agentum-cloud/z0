@@ -15,7 +15,13 @@ type Option func(*options)
 
 type options struct {
 	basePath string
-	pages    map[string]http.HandlerFunc // pages served at a fixed path, by pattern: "GET /_explorer"
+	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
+}
+
+// extra is what is not a resource, served beside them and linked from the entry under rel.
+type extra struct {
+	rel string
+	h   http.HandlerFunc
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when
@@ -25,14 +31,15 @@ type options struct {
 // in its environment passes it here; the library reads no environment itself.
 func WithBasePath(path string) Option { return func(o *options) { o.basePath = path } }
 
-// WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources.
-// It is how what is not a resource, such as the explorer, is added without the handler knowing it.
-func WithPage(pattern string, h http.HandlerFunc) Option {
+// WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources, and link it from the
+// entry of the service under the relation rel ("explorer"). It is how what is not a resource, such as the explorer or the
+// OpenAPI document, is added without the handler knowing it.
+func WithPage(rel, pattern string, h http.HandlerFunc) Option {
 	return func(o *options) {
 		if o.pages == nil {
-			o.pages = map[string]http.HandlerFunc{}
+			o.pages = map[string]extra{}
 		}
-		o.pages[pattern] = h
+		o.pages[pattern] = extra{rel, h}
 	}
 }
 
