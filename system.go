@@ -2,7 +2,9 @@ package z0
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -126,3 +128,12 @@ func setVersion(rec Record, v int64) { rec["version"] = json.Number(strconv.Form
 // NewRecord returns rec as a new record: id, version, created_* and updated_*
 // set. It exists for the tests of a Store, which have to hand it complete records.
 func NewRecord(rec Record, by Stamp) Record { return stampCreate(rec, by) }
+
+// newID returns a random UUID (version 4).
+func newID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
