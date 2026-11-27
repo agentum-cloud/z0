@@ -2,13 +2,16 @@ package z0
 
 import (
 	"encoding/json"
+	"net/http"
+	"strconv"
 	"strings"
 )
 
 type obj = map[string]any
 
 // OpenAPI returns the OpenAPI 3.1 document of rs as indented JSON. The output
-// is deterministic: encoding/json sorts map keys.
+// is deterministic: encoding/json sorts map keys. Its operations are those of
+// the operations table.
 func OpenAPI(rs []Resource) ([]byte, error) {
 	if err := validateAll(rs); err != nil {
 		return nil, err
@@ -16,138 +19,19 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
 		schemas[r.Name] = schema(r)
-		ref := obj{"$ref": "#/components/schemas/" + r.Name}
-		body := obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
-		one := func(code, desc string) obj {
-			return obj{code: obj{"description": desc,
-				"headers": obj{"ETag": obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}},
-				"content": obj{"application/json": obj{"schema": ref}}}}
-		}
-		condition := []obj{{"name": "If-Match", "in": "header", "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
-			"schema": obj{"type": "string"}}}
-		stale := problemResp("the record changed since the If-Match version")
-		id := []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
-
 		schemas[r.Name+"_patch"] = patchSchema(r)
-		paths["/"+r.Plural+"/batch"] = batchSpec(r)
-		patchBody := obj{"required": true, "content": obj{"application/merge-patch+json": obj{
-			"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}}}
-		paths["/"+r.Plural+"/{id}/restore"] = obj{
-			"parameters": id,
-			"post": obj{
-				"operationId": "restore_" + r.Name,
-				"summary":     "bring a deleted record back",
-				"responses":   merge(one("200", "restored"), obj{"404": problemResp("not found")}),
-			},
-		}
-		paths["/"+r.Plural] = obj{
-			"get": obj{
-				"operationId": "list_" + r.Plural,
-				"parameters":  listParams(r),
-				"responses": merge(obj{"200": obj{"description": "a page of " + r.Plural, "content": obj{"application/json": obj{"schema": obj{
-					"type": "object",
-					"properties": obj{
-						"items": obj{"type": "array", "items": ref},
-						"next":  obj{"type": "string", "description": "cursor of the next page; absent on the last page"},
-					},
-					"required": []string{"items"},
-				}}}}}, obj{"400": problemResp("invalid parameter")}),
-			},
-			"post": obj{
-				"operationId": "create_" + r.Name,
-				"requestBody": body,
-				"responses":   merge(one("201", "created"), obj{"400": problemResp("invalid")}),
-			},
-		}
-		paths["/"+r.Plural+"/{id}"] = obj{
-			"parameters": id,
-			"get": obj{
-				"operationId": "get_" + r.Name,
-				"responses":   merge(one("200", r.Name), obj{"404": problemResp("not found")}),
-			},
-			"put": obj{
-				"operationId": "update_" + r.Name,
-				"parameters":  condition,
-				"requestBody": body,
-				"responses": merge(one("200", "updated"),
-					obj{"400": problemResp("invalid"), "404": problemResp("not found"), "412": stale}),
-			},
-			"patch": obj{
-				"operationId": "patch_" + r.Name,
-				"parameters":  condition,
-				"summary":     "JSON Merge Patch: a field is set, null removes it, absent is kept",
-				"requestBody": patchBody,
-				"responses": merge(one("200", "patched"),
-					obj{"400": problemResp("invalid"), "404": problemResp("not found"), "412": stale}),
-			},
-			"delete": obj{
-				"summary":     "hide the record; restore brings it back",
-				"operationId": "delete_" + r.Name,
-				"parameters":  condition,
-				"responses":   obj{"204": obj{"description": "deleted"}, "404": problemResp("not found"), "412": stale},
-			},
-		}
-	}
-	for _, r := range rs { // the bodies are JSON, and a merge patch may be sent as plain JSON too
-		item := paths["/"+r.Plural+"/{id}"].(obj)
-		content := item["patch"].(obj)["requestBody"].(obj)["content"].(obj)
-		content["application/json"] = content["application/merge-patch+json"]
-		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["put"].(obj), item["patch"].(obj), paths["/"+r.Plural+"/batch"].(obj)["post"].(obj)} {
-			op["responses"].(obj)["415"] = problemResp("the Content-Type is not JSON")
-		}
-	}
-	for _, r := range rs {
-		if len(r.UniqueIndexes()) == 0 {
-			continue
-		}
-		item := paths["/"+r.Plural+"/{id}"].(obj)
-		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["put"].(obj), item["patch"].(obj),
-			paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)} {
-			op["responses"].(obj)["409"] = problemResp("a Unique field already has this value")
-		}
-	}
-	for _, r := range rs { // the Idempotency-Key of the writes that are not idempotent already
-		item := paths["/"+r.Plural+"/{id}"].(obj)
-		keyParam := obj{"name": "Idempotency-Key", "in": "header", "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
-			"schema": obj{"type": "string", "minLength": 1, "maxLength": 255}}
-		replay := obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
-		for _, op := range []obj{paths["/"+r.Plural].(obj)["post"].(obj), item["patch"].(obj), paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj),
-			paths["/"+r.Plural+"/batch"].(obj)["post"].(obj)} {
-			params, _ := op["parameters"].([]obj)
-			op["parameters"] = append(params, keyParam)
-			op["responses"].(obj)["422"] = problemResp("the Idempotency-Key was used with a different request")
-			for code, resp := range op["responses"].(obj) {
-				if code[0] == '2' && code != "204" {
-					resp.(obj)["headers"].(obj)["Idempotent-Replayed"] = replay
+		for _, op := range operations(r) {
+			path := "/" + r.Plural + op.Path
+			item, ok := paths[path].(obj)
+			if !ok {
+				item = obj{}
+				paths[path] = item
+				if op.On == OnRecord { // every operation on a record names it in the path
+					item["parameters"] = []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 				}
 			}
+			item[strings.ToLower(op.Method)] = specOperation(r, op)
 		}
-	}
-	for _, r := range rs { // answers every operation can give, and the Location of a created record
-		item := paths["/"+r.Plural+"/{id}"].(obj)
-		post := paths["/"+r.Plural].(obj)["post"].(obj)
-		post["responses"].(obj)["201"].(obj)["headers"].(obj)["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
-		patch := item["patch"].(obj)["responses"].(obj)
-		if patch["409"] == nil {
-			patch["409"] = problemResp("the record kept changing; try again")
-		}
-		item["delete"].(obj)["responses"].(obj)["400"] = problemResp("the If-Match header cannot be used")
-		for method, op := range item {
-			if method != "parameters" {
-				op.(obj)["responses"].(obj)["default"] = problemResp("any other error")
-			}
-		}
-		for _, op := range []obj{paths["/"+r.Plural].(obj)["get"].(obj), post, item["get"].(obj), item["put"].(obj), item["patch"].(obj),
-			item["delete"].(obj), paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)} {
-			if op["summary"] == nil { // "list_orders" reads "List orders"
-				words := strings.ReplaceAll(op["operationId"].(string), "_", " ")
-				op["summary"] = strings.ToUpper(words[:1]) + words[1:]
-			}
-		}
-		paths["/"+r.Plural].(obj)["get"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
-		post["responses"].(obj)["default"] = problemResp("any other error")
-		paths["/"+r.Plural+"/{id}/restore"].(obj)["post"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
-		paths["/"+r.Plural+"/batch"].(obj)["post"].(obj)["responses"].(obj)["default"] = problemResp("any other error")
 	}
 	schemas["problem"] = obj{ // RFC 9457 problem details
 		"type": "object",
@@ -172,6 +56,92 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 	return json.MarshalIndent(doc, "", "  ")
 }
 
+// specOperation is the OpenAPI operation of op, made from the table row alone
+// and the Unique fields of r.
+func specOperation(r Resource, op Operation) obj {
+	o := obj{"operationId": op.ID, "summary": op.Summary}
+
+	var params []obj
+	if op.Result == ResultPage {
+		params = listParams(r)
+	}
+	if op.Version {
+		params = append(params, obj{"name": "If-Match", "in": "header", "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
+			"schema": obj{"type": "string"}})
+	}
+	if op.Idempotent {
+		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+			"schema": obj{"type": "string", "minLength": 1, "maxLength": 255}})
+	}
+	if len(params) > 0 {
+		o["parameters"] = params
+	}
+
+	ref := obj{"$ref": "#/components/schemas/" + r.Name}
+	switch op.Body {
+	case BodyRecord:
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
+	case BodyPatch: // a merge patch may be sent as plain JSON too
+		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
+		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
+	case BodyBatch:
+		o["requestBody"] = batchRequestBody(r)
+	}
+
+	responses := obj{op.itoa(op.Success): specSuccess(r, op, ref)}
+	unique := len(r.UniqueIndexes()) > 0
+	for _, oc := range op.Outcomes {
+		if oc.When == Always || oc.When == IfUnique && unique || oc.When == IfNotUnique && !unique {
+			responses[op.itoa(oc.Status)] = problemResp(oc.Text)
+		}
+	}
+	if op.Body != BodyNone {
+		responses["415"] = problemResp("the Content-Type is not JSON")
+	}
+	if op.Version {
+		responses["412"] = problemResp("the record changed since the If-Match version")
+	}
+	if op.Idempotent {
+		responses["422"] = problemResp("the Idempotency-Key was used with a different request")
+	}
+	responses["default"] = problemResp("any other error")
+	o["responses"] = responses
+	return o
+}
+
+func (Operation) itoa(code int) string { return strconv.Itoa(code) }
+
+// specSuccess is the answer of an operation that worked.
+func specSuccess(r Resource, op Operation, ref obj) obj {
+	resp := obj{"description": op.SuccessMsg}
+	headers := obj{}
+	if op.Idempotent && op.Result != ResultNone {
+		headers["Idempotent-Replayed"] = obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
+	}
+	switch op.Result {
+	case ResultRecord:
+		headers["ETag"] = obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}
+		if op.Success == http.StatusCreated {
+			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
+		}
+		resp["headers"] = headers
+		resp["content"] = obj{"application/json": obj{"schema": ref}}
+	case ResultPage:
+		resp["content"] = obj{"application/json": obj{"schema": obj{
+			"type": "object",
+			"properties": obj{
+				"items": obj{"type": "array", "items": ref},
+				"next":  obj{"type": "string", "description": "cursor of the next page; absent on the last page"},
+			},
+			"required": []string{"items"},
+		}}}
+	case ResultBatch:
+		resp["headers"] = headers
+		resp["content"] = obj{"application/json": obj{"schema": batchResult(ref)}}
+	}
+	return resp
+}
+
 // schema is the JSON schema of r; id is added by z0 and read-only.
 func schema(r Resource) obj {
 	props := obj{}
@@ -194,13 +164,6 @@ func schema(r Resource) obj {
 		s["required"] = required
 	}
 	return s
-}
-
-func merge(a, b obj) obj {
-	for k, v := range b {
-		a[k] = v
-	}
-	return a
 }
 
 // problemResp is an error response in the RFC 9457 shape the handler sends.

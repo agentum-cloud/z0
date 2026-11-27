@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -194,8 +193,8 @@ func (h resourceHandler) runBatch(tx Tx, ops []batchOp, by Stamp) (Record, bool,
 	return Record{"results": results}, true, nil
 }
 
-// batchSpec describes the batch path of r for OpenAPI.
-func batchSpec(r Resource) obj {
+// batchRequestBody is the request body of the batch of r for OpenAPI.
+func batchRequestBody(r Resource) obj {
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	patchRef := obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
 	id := obj{"type": "string", "format": "uuid"}
@@ -211,34 +210,28 @@ func batchSpec(r Resource) obj {
 		variant("delete", obj{"id": id, "if_match": ifMatch}, "id"),
 		variant("restore", obj{"id": id, "if_match": ifMatch}, "id"),
 	}
+	return obj{"required": true, "content": obj{"application/json": obj{"schema": obj{
+		"type": "object", "required": []string{"operations"}, "additionalProperties": false,
+		"properties": obj{"operations": obj{"type": "array", "minItems": 1, "maxItems": maxBatch, "items": obj{"oneOf": ops}}},
+	}}}}
+}
+
+// batchResult is the schema of what a batch answers with.
+func batchResult(ref obj) obj {
 	names := make([]string, 0, len(batchOps))
 	for n := range batchOps {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	return obj{"post": obj{
-		"operationId": "batch_" + r.Plural,
-		"summary":     fmt.Sprintf("Make up to %d changes to %s, all or none", maxBatch, strings.ReplaceAll(r.Plural, "_", " ")),
-		"requestBody": obj{"required": true, "content": obj{"application/json": obj{"schema": obj{
-			"type": "object", "required": []string{"operations"}, "additionalProperties": false,
-			"properties": obj{"operations": obj{"type": "array", "minItems": 1, "maxItems": maxBatch, "items": obj{"oneOf": ops}}},
-		}}}},
-		"responses": obj{
-			"200": obj{"description": "every operation was done", "headers": obj{}, "content": obj{"application/json": obj{"schema": obj{
-				"type": "object", "required": []string{"results"},
-				"properties": obj{"results": obj{"type": "array", "items": obj{
-					"type": "object", "required": []string{"op", "status"},
-					"properties": obj{
-						"op":     obj{"type": "string", "enum": names},
-						"status": obj{"type": "integer", "description": "the status the same operation alone would answer with"},
-						"record": ref,
-					},
-				}}},
-			}}}},
-			"400": problemResp("the request or an operation is not valid; errors lists the operations at fault, and nothing was done"),
-			"404": problemResp("an operation names a record that is not there; nothing was done"),
-			"409": problemResp("an operation clashes with a Unique field, or the records kept changing; nothing was done"),
-			"412": problemResp("an operation's if_match is not the version of its record; nothing was done"),
-		},
-	}}
+	return obj{
+		"type": "object", "required": []string{"results"},
+		"properties": obj{"results": obj{"type": "array", "items": obj{
+			"type": "object", "required": []string{"op", "status"},
+			"properties": obj{
+				"op":     obj{"type": "string", "enum": names},
+				"status": obj{"type": "integer", "description": "the status the same operation alone would answer with"},
+				"record": ref,
+			},
+		}}},
+	}
 }

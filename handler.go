@@ -52,15 +52,11 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 			h.sorts[k.Name] = k
 			h.sortNames = append(h.sortNames, k.Name)
 		}
-		base := "/" + r.Plural
-		mux.HandleFunc("GET "+base, h.list)
-		mux.HandleFunc("POST "+base, h.create)
-		mux.HandleFunc("POST "+base+"/batch", h.batch)
-		mux.HandleFunc("GET "+base+"/{id}", h.get)
-		mux.HandleFunc("PUT "+base+"/{id}", h.update)
-		mux.HandleFunc("PATCH "+base+"/{id}", h.patch)
-		mux.HandleFunc("POST "+base+"/{id}/restore", h.restore)
-		mux.HandleFunc("DELETE "+base+"/{id}", h.delete)
+		handle := map[string]http.HandlerFunc{"list": h.list, "create": h.create, "get": h.get, "update": h.update,
+			"patch": h.patch, "delete": h.delete, "restore": h.restore, "batch": h.batch}
+		for _, op := range operations(r) { // the routes are the rows of the table
+			mux.HandleFunc(op.Method+" /"+r.Plural+op.Path, handle[op.Name])
+		}
 	}
 	return problemRouter(mux), nil
 }
