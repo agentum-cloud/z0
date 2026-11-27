@@ -22,6 +22,7 @@ func main() {
 			{Name: "total", Type: z0.Int},
 			{Name: "paid", Type: z0.Bool},
 			{Name: "placed_at", Type: z0.Time},
+			{Name: "contact", Type: z0.Email},
 		},
 	}}
 

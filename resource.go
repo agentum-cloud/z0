@@ -12,6 +12,7 @@ const (
 	Int
 	Bool
 	Time
+	Email
 )
 
 // typeSchemas is the one list of valid types and their JSON schema; Validate
@@ -21,6 +22,7 @@ var typeSchemas = map[Type]map[string]any{
 	Int:    {"type": "integer", "format": "int64"},
 	Bool:   {"type": "boolean"},
 	Time:   {"type": "string", "format": "date-time"},
+	Email:  {"type": "string", "format": "email"},
 }
 
 type Field struct {

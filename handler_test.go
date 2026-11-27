@@ -97,6 +97,24 @@ func TestProblemShape(t *testing.T) {
 	}
 }
 
+func TestEmail(t *testing.T) {
+	h := newServer(t)
+	for email, want := range map[string]int{
+		"a@example.com":         201,
+		"a.b+tag@example.co.uk": 201,
+		"abc":                   400,
+		"a@":                    400,
+		"Ann <a@example.com>":   400,
+		"a@example.com, b@c.de": 400,
+		"":                      400,
+	} {
+		body, _ := json.Marshal(map[string]string{"number": "A", "contact": email})
+		if w := do(h, "POST", "/orders", string(body)); w.Code != want {
+			t.Errorf("%q: want %d, got %d", email, want, w.Code)
+		}
+	}
+}
+
 func TestHandlerRejectsBadResources(t *testing.T) {
 	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
 		t.Fatal("want error for duplicate resources")

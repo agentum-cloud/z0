@@ -3,6 +3,10 @@
     "schemas": {
       "order": {
         "properties": {
+          "contact": {
+            "format": "email",
+            "type": "string"
+          },
           "id": {
             "readOnly": true,
             "type": "string"

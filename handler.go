@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"time"
 )
 
@@ -157,8 +158,17 @@ func typeOK(t Type, v any) bool {
 		}
 		_, err := time.Parse(time.RFC3339, s)
 		return err == nil
+	case Email:
+		s, ok := v.(string)
+		return ok && validEmail(s)
 	}
 	return false
+}
+
+// validEmail accepts a bare address (RFC 5322, 254 bytes at most), not "Name <a@b.c>".
+func validEmail(s string) bool {
+	a, err := mail.ParseAddress(s)
+	return err == nil && a.Address == s && len(s) <= 254
 }
 
 func reply(w http.ResponseWriter, code int, v any) {
