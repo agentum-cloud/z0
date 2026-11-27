@@ -42,3 +42,22 @@ func TestLiveHasOneHome(t *testing.T) {
 		}
 	}
 }
+
+// A UUID is written as text by UUIDText only, and read by UUIDBytes: any case in, lower case out.
+func TestUUIDHasOneHome(t *testing.T) {
+	const up = "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
+	b, ok := UUIDBytes(up)
+	if !ok || UUIDText(b) != strings.ToLower(up) {
+		t.Errorf("UUIDText(UUIDBytes(%q)) = %q, %v", up, UUIDText(b), ok)
+	}
+	for p, src := range nonTestSources(t) {
+		if strings.HasPrefix(p, "../storetest/") {
+			continue
+		}
+		for _, lit := range []string{`%x-%x-%x-%x-%x`, "pgtype.UUID"} {
+			if strings.Contains(src, lit) {
+				t.Errorf("%s writes or reads a UUID itself (%s): use UUIDText and UUIDBytes", p, lit)
+			}
+		}
+	}
+}

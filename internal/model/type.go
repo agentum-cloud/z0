@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"uuid"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/text/unicode/norm"
@@ -92,7 +93,7 @@ var (
 	}
 	uuidCodec = codec{ // the Record holds the text form, the column 16 bytes
 		enc: func(v any) any {
-			b, ok := parseUUID(v.(string))
+			b, ok := UUIDBytes(v.(string))
 			if !ok {
 				return nil
 			}
@@ -100,7 +101,7 @@ var (
 		},
 		dec: func(v any) any {
 			if b, ok := v.([16]byte); ok {
-				return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+				return UUIDText(b)
 			}
 			return nil
 		},
@@ -110,14 +111,18 @@ var (
 // CanonicalID is s in lower case when it is a UUID, "" when it is not.
 func CanonicalID(s string) string {
 	id := strings.ToLower(s)
-	if _, ok := parseUUID(id); !ok {
+	if _, ok := UUIDBytes(id); !ok {
 		return ""
 	}
 	return id
 }
 
-// parseUUID reads the 8-4-4-4-12 hex form.
-func parseUUID(s string) (b [16]byte, ok bool) {
+// UUIDText is the text form of a UUID: 8-4-4-4-12 hex digits in lower case. A Record
+// holds an id in it and the Stores write it the same way.
+func UUIDText(b [16]byte) string { return uuid.UUID(b).String() }
+
+// UUIDBytes reads the 8-4-4-4-12 hex form, in either case.
+func UUIDBytes(s string) (b [16]byte, ok bool) {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
 		return b, false
 	}

@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -231,15 +230,6 @@ func lostConn(pe *pgconn.PgError) bool {
 	return pe.Severity == "FATAL" || pe.SeverityUnlocalized == "FATAL" || strings.HasPrefix(pe.Code, "08")
 }
 
-// uuid parses an id; ok is false for text that is no UUID, which no record has.
-func uuid(id string) (u [16]byte, ok bool) {
-	var p pgtype.UUID
-	if err := p.Scan(id); err != nil || !p.Valid {
-		return u, false
-	}
-	return p.Bytes, true
-}
-
 // rows reads every row of a query into records.
 func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]model.Record, error) {
 	rows, err := q.Query(ctx, sql, args...)
@@ -263,7 +253,7 @@ func (tx *pgTx) Get(resource, id string) (model.Record, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	u, ok := uuid(id)
+	u, ok := model.UUIDBytes(id)
 	if !ok {
 		return nil, false, nil
 	}
@@ -338,7 +328,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	if q.After != nil {
 		v, ok := t.r.ColumnValue(q.SortField, q.After.Value)
-		id, idok := uuid(q.After.ID)
+		id, idok := model.UUIDBytes(q.After.ID)
 		if !ok || !idok {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
