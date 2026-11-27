@@ -170,6 +170,11 @@ func apiSoftDelete(t *testing.T, h http.Handler) {
 			t.Errorf("%s of a deleted record: %d", m, c.code)
 		}
 	}
+	// in z0 Hypermedia the address of a deleted record answers it, with restore
+	if c := call(h, "GET", path, "", "Accept", "application/vnd.z0+json"); c.code != 200 || c.rec["deleted_at"] == nil ||
+		!strings.Contains(c.body, `"restore"`) || strings.Contains(c.body, `"patch"`) {
+		t.Errorf("a deleted record as a document: %d %s", c.code, c.body)
+	}
 	if l := call(h, "GET", "/orders", ""); strings.Contains(l.body, id) {
 		t.Errorf("a deleted record is listed: %s", l.body)
 	}

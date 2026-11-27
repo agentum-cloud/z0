@@ -204,8 +204,12 @@ func TestAClientThatKnowsOnlyTheEntry(t *testing.T) {
 
 	// delete answers the record, which offers restore and nothing the record cannot do now
 	rec, gone := w.run(reread, "delete", "")
-	if rec.Code != 200 || gone["deleted_at"] == nil || linkOf(gone, "self") != "" {
+	if rec.Code != 200 || gone["deleted_at"] == nil || linkOf(gone, "self") == "" {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	// the address of the deleted record answers it, with the same controls
+	if again := w.get(linkOf(gone, "self")); again["deleted_at"] == nil || again["_controls"].(map[string]any)["restore"] == nil {
+		t.Errorf("reading a deleted record: %v", again["_controls"])
 	}
 	if _, has := gone["_controls"].(map[string]any)["patch"]; has || gone["_controls"].(map[string]any)["restore"] == nil {
 		t.Errorf("a deleted record offers %v", gone["_controls"])

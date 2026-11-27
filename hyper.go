@@ -56,8 +56,7 @@ func fieldDocs(r Resource) []map[string]any {
 }
 
 // recordDoc is the document of a record: its members, its links, its fields and the
-// controls its state offers. A deleted record has no self, since its address
-// answers 404, and only the controls that need a deleted record.
+// controls its state offers: a deleted record offers only the controls that need one.
 func (h resourceHandler) recordDoc(req *http.Request, rec Record, withFields bool) map[string]any {
 	doc := make(map[string]any, len(rec)+3)
 	for k, v := range rec {
@@ -66,10 +65,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec Record, withFields boo
 	id, _ := rec["id"].(string)
 	collection := h.root(req) + "/" + h.r.Plural
 	live := isLive(rec)
-	links := map[string]any{"collection": link(collection)}
-	if live {
-		links["self"] = link(collection + "/" + id)
-	}
+	links := map[string]any{"self": link(collection + "/" + id), "collection": link(collection)}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
 		if op.On != OnRecord || !op.Writes || op.Needs == StateLive && !live || op.Needs == StateDeleted && live {
