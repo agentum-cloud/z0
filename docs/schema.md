@@ -146,7 +146,7 @@ What z0 does with it:
   (see [hypermedia](hypermedia.md)). `customer_id` is filterable, and indexed. The OpenAPI answers carry the links too.
 - In the database it is `customer_id uuid NOT NULL REFERENCES customers(id)` with an index. The key proves that the target exists, and
   the checks above that it is live; a database that lost the key is reported by the check at start, not stopped.
-- A declared field named `customer_id` next to the edge is refused, as is an edge to a type that is not in the package.
+- A declared field named `customer_id` next to the edge is refused, as is an edge whose target is not a resource of the list given to `z0.Run` (or `z0.New`).
 - Adding an edge to a resource that has rows: a required column cannot be added to them (`go run . migrate lint` says so,
   MF103). Declare the edge `Optional()` first, fill the column with the ids of live customers, then drop `Optional()`.
 
@@ -191,7 +191,7 @@ the explorer; `WithoutMCP()` leaves out `/mcp`. What is served:
 | Address | What |
 |---|---|
 | `/` and each plural, such as `/orders` | the API, in JSON and in z0 Hypermedia |
-| `/openapi.json` | the OpenAPI 3.1 document |
+| `/openapi.json` | the OpenAPI 3.1 document; its `info` has the last element of your module path as the title (a trailing `/v2` is skipped) and the module version as the version: `go run` gives `0.0.0`, `go build` a pseudo-version per commit (`v0.0.0-<time>-<commit>`), and a tree with uncommitted changes adds `+dirty` |
 | `/_explorer` | a page that draws what it opens |
 | `/mcp` | the MCP server, over HTTP |
 
