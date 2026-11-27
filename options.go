@@ -9,7 +9,10 @@ import (
 // Option changes what Handler and OpenAPI make.
 type Option func(*options)
 
-type options struct{ basePath string }
+type options struct {
+	basePath string
+	explorer bool
+}
 
 // WithBasePath says the service is reached under path, such as "/api", when
 // something in front of the handler removes it before the request arrives: a
@@ -17,6 +20,12 @@ type options struct{ basePath string }
 // since the handler reads the prefix from the request. A program that has the path
 // in its environment passes it here; the library reads no environment itself.
 func WithBasePath(path string) Option { return func(o *options) { o.basePath = path } }
+
+// WithExplorer makes the handler serve a page at /_explorer that reads z0 Hypermedia: it
+// draws the links, fields and controls of what it opens and runs a control, so a person can
+// see the documents. No resource can have that path, since a plural starts with a letter.
+// The page is off unless asked for, since it is one more thing to serve.
+func WithExplorer() Option { return func(o *options) { o.explorer = true } }
 
 var basePathForm = regexp.MustCompile(`^(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)+$`)
 

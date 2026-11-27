@@ -40,8 +40,8 @@ func main() {
 	if *db != "" {
 		store = openPostgres(*db, orders)
 	}
-	base := z0.WithBasePath(os.Getenv("Z0_BASE_PATH")) // "" at the root; "/api" behind a proxy that strips /api
-	api, err := z0.Handler(orders, store, base)
+	base := z0.WithBasePath(os.Getenv("Z0_BASE_PATH"))             // "" at the root; "/api" behind a proxy that strips /api
+	api, err := z0.Handler(orders, store, base, z0.WithExplorer()) // the explorer is at /_explorer
 	if err != nil {
 		log.Fatal(err)
 	}

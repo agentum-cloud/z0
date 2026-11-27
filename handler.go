@@ -78,6 +78,9 @@ func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 		}
 	}
 	mux.HandleFunc("GET /{$}", entry(rs, o.basePath))
+	if o.explorer {
+		mux.HandleFunc("GET /_explorer", explorerPage)
+	}
 	return problemRouter(mux), nil
 }
 
