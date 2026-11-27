@@ -1,7 +1,7 @@
 # z0 Hypermedia
 
 **Status: draft 1.** Media type `application/vnd.z0+json`, not registered. This file
-says what z0 will answer; where the code does not yet, §10 lists the difference.
+says what z0 answers.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
 find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
@@ -37,7 +37,7 @@ accepts either, since both name the version.
 
 Every document is a JSON object. A member starting with `_` is reserved to this type, and no field of a resource can
 start with one. A document has `_links`, and MAY have `_fields`, `_controls` and `_items`. Every `href` is relative to
-where the service is mounted, so nothing needs the name of a host (§10).
+where the service is mounted, so nothing needs the name of a host (`WithBasePath` adds the prefix when a proxy removes it).
 
 ### 3.1 Entry
 
@@ -202,14 +202,7 @@ Members and control names MAY be added to this type. Nothing is removed and no m
 `application/vnd.z0+json`; a breaking change is a new media type. A new member MUST NOT be needed to run a control
 correctly.
 
-## 10. Where the code is not yet
-
-This draft is ahead of the code in these places.
-- Nothing answers `application/vnd.z0+json` yet, nor `GET /`, and `If-Match` reads `"3"` and not `"3.z0"`.
-- `href`s will be built from the request, with the base path of the handler (`WithBasePath`, built) added when a proxy
-  removes it.
-
-## 11. Taken from
+## 10. Taken from
 
 Fielding's rules for a hypermedia API (2008); `_links` and relations from HAL and RFC 8288; controls with a method,
 a target and fields from Siren and HAL-FORMS, here with `headers`, typed values and a state-driven set; problems from
