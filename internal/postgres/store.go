@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -22,7 +22,7 @@ import (
 const maxAttempts = 10
 
 type table struct {
-	r      z0.Resource
+	r      model.Resource
 	cols   map[string]bool   // column names
 	unique map[string]string // unique index name to its field
 	name   string            // quoted
@@ -38,8 +38,8 @@ type Store struct {
 }
 
 // New returns a Store over pool for rs, whose tables must already exist (see z0.SQL).
-func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
-	if _, err := z0.SQL(rs); err != nil { // validates rs
+func New(pool *pgxpool.Pool, rs []model.Resource) (*Store, error) {
+	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	s := &Store{pool: pool, tables: map[string]*table{}}
@@ -102,7 +102,7 @@ func (t *table) fail(err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
 		if field, ok := t.unique[pe.ConstraintName]; ok {
-			return &z0.ConflictError{Field: field, Err: err}
+			return &model.ConflictError{Field: field, Err: err}
 		}
 	}
 	return err
@@ -115,7 +115,7 @@ type db interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// pgTx is the z0.Tx of one transaction, or of a read straight on the pool.
+// pgTx is the model.Tx of one transaction, or of a read straight on the pool.
 type pgTx struct {
 	ctx   context.Context
 	s     *Store
@@ -127,12 +127,12 @@ type pgTx struct {
 // cannot serialize it (40001, 40P01, up to maxAttempts runs) and once when a
 // unique index says no (23505, 23P01), so a writer that lost a race to the same
 // value is told so by the second run.
-func (s *Store) Do(ctx context.Context, fn func(tx z0.Tx) error) error {
+func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 	return s.run(ctx, func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx, write: true}) })
 }
 
 // View runs fn on the pool: each read is one statement at the default isolation.
-func (s *Store) View(ctx context.Context, fn func(tx z0.Tx) error) error {
+func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	return fn(&pgTx{ctx: ctx, s: s, q: s.pool})
 }
 
@@ -156,7 +156,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 					return ctx.Err()
 				}
 			}
-			return fmt.Errorf("%w: %v", z0.ErrContention, err)
+			return fmt.Errorf("%w: %v", model.ErrContention, err)
 		case "23505", "23P01":
 			if unique++; unique < 2 {
 				continue
@@ -176,13 +176,13 @@ func uuid(id string) (u [16]byte, ok bool) {
 }
 
 // rows reads every row of a query into records.
-func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]z0.Record, error) {
+func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]model.Record, error) {
 	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []z0.Record
+	var out []model.Record
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
@@ -193,7 +193,7 @@ func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]z0.R
 	return out, rows.Err()
 }
 
-func (tx *pgTx) Get(resource, id string) (z0.Record, bool, error) {
+func (tx *pgTx) Get(resource, id string) (model.Record, bool, error) {
 	t, err := tx.s.table(resource)
 	if err != nil {
 		return nil, false, err
@@ -209,9 +209,9 @@ func (tx *pgTx) Get(resource, id string) (z0.Record, bool, error) {
 	return recs[0], true, nil
 }
 
-func (tx *pgTx) Insert(resource string, rec z0.Record) error {
+func (tx *pgTx) Insert(resource string, rec model.Record) error {
 	if !tx.write {
-		return z0.ErrReadOnly
+		return model.ErrReadOnly
 	}
 	t, err := tx.s.table(resource)
 	if err != nil {
@@ -221,9 +221,9 @@ func (tx *pgTx) Insert(resource string, rec z0.Record) error {
 	return t.fail(err)
 }
 
-func (tx *pgTx) Update(resource string, rec z0.Record) error {
+func (tx *pgTx) Update(resource string, rec model.Record) error {
 	if !tx.write {
-		return z0.ErrReadOnly
+		return model.ErrReadOnly
 	}
 	t, err := tx.s.table(resource)
 	if err != nil {
@@ -234,7 +234,7 @@ func (tx *pgTx) Update(resource string, rec z0.Record) error {
 		return t.fail(err)
 	}
 	if tag.RowsAffected() == 0 {
-		return z0.ErrNotFound
+		return model.ErrNotFound
 	}
 	return nil
 }
@@ -242,7 +242,7 @@ func (tx *pgTx) Update(resource string, rec z0.Record) error {
 // ops maps the operators of a Filter to SQL; the names are a fixed set.
 var ops = map[string]string{"eq": "=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 
-func (tx *pgTx) List(resource string, q z0.Query) ([]z0.Record, error) {
+func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	t, err := tx.s.table(resource)
 	if err != nil {
 		return nil, err
@@ -286,18 +286,18 @@ func (tx *pgTx) List(resource string, q z0.Query) ([]z0.Record, error) {
 	sql += fmt.Sprintf(` ORDER BY "%s" %s, "id" %s LIMIT %s`, q.SortField, dir, dir, arg(q.Limit))
 	recs, err := t.rows(tx.ctx, tx.q, sql, args...)
 	if recs == nil {
-		recs = []z0.Record{}
+		recs = []model.Record{}
 	}
 	return recs, err
 }
 
-func (tx *pgTx) LoadKey(actor, key string, since time.Time) (z0.KeyRecord, bool, error) {
-	k := z0.KeyRecord{Actor: actor, Key: key}
+func (tx *pgTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {
+	k := model.KeyRecord{Actor: actor, Key: key}
 	err := tx.q.QueryRow(tx.ctx, `SELECT "fingerprint", "status", "etag", "location", "body", "created_at" FROM "`+keysTable+
 		`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" >= $3`, actor, key, since).
 		Scan(&k.Fingerprint, &k.Status, &k.ETag, &k.Location, &k.Body, &k.At)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return z0.KeyRecord{}, false, nil
+		return model.KeyRecord{}, false, nil
 	}
 	return k, err == nil, err
 }
@@ -305,9 +305,9 @@ func (tx *pgTx) LoadKey(actor, key string, since time.Time) (z0.KeyRecord, bool,
 // SaveKey drops the same key if it is older than since, then inserts: a fresher
 // one makes the insert fail on the primary key (23505), and Do runs the
 // transaction again, which then finds the key and replays it.
-func (tx *pgTx) SaveKey(k z0.KeyRecord, since time.Time) error {
+func (tx *pgTx) SaveKey(k model.KeyRecord, since time.Time) error {
 	if !tx.write {
-		return z0.ErrReadOnly
+		return model.ErrReadOnly
 	}
 	if _, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" < $3`,
 		k.Actor, k.Key, since); err != nil {
@@ -320,7 +320,7 @@ func (tx *pgTx) SaveKey(k z0.KeyRecord, since time.Time) error {
 
 func (tx *pgTx) PurgeKeys(before time.Time) (int, error) {
 	if !tx.write {
-		return 0, z0.ErrReadOnly
+		return 0, model.ErrReadOnly
 	}
 	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE "created_at" < $1`, before)
 	return int(tag.RowsAffected()), err

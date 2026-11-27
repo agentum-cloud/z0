@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/postgres"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,7 +24,7 @@ const defaultDSN = "postgres://z0:z0@127.0.0.1:5464/postgres"
 
 // newDB makes a database of its own for one test and drops it afterwards.
 // The tests are skipped when no PostgreSQL answers.
-func newDB(t *testing.T, rs []z0.Resource) *pgxpool.Pool {
+func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("Z0_TEST_PG")
 	if dsn == "" {
@@ -69,7 +70,7 @@ func newDB(t *testing.T, rs []z0.Resource) *pgxpool.Pool {
 	return pool
 }
 
-func newStore(t *testing.T, rs []z0.Resource) z0.Store {
+func newStore(t *testing.T, rs []model.Resource) model.Store {
 	s, err := postgres.New(newDB(t, rs), rs)
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +140,7 @@ func TestRetryRules(t *testing.T) {
 		if runs != c.wantRuns || (err != nil) != c.wantErr {
 			t.Errorf("%s succeeding on run %d: %d runs, err %v; want %d runs, error %v", c.code, c.succeedOn, runs, err, c.wantRuns, c.wantErr)
 		}
-		if c.code == "40001" && c.wantErr && !errors.Is(err, z0.ErrContention) {
+		if c.code == "40001" && c.wantErr && !errors.Is(err, model.ErrContention) {
 			t.Errorf("the end of a serialization failure should be ErrContention, got %v", err)
 		}
 	}

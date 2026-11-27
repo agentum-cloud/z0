@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -29,6 +30,19 @@ var pkgLayer = map[string]int{
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
 	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 3,
 	"internal/storetest": 4, ".": 5,
+}
+
+// testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
+// stores run the shared suite (storetest, above every store), from any package. The tests of internal/postgres make their tables
+// with z0.SQL of the root, which story 2.3 replaces by internal/migrate: that line goes then.
+var testMay = map[string][]string{
+	"": {"internal/storetest", "storetest"},
+	// ponytail: z0.SQL is in the root until story 2.3; then the line goes
+	"internal/postgres": {"."},
+}
+
+func testMayImport(from, to string) bool {
+	return slices.Contains(testMay[""], to) || slices.Contains(testMay[from], to)
 }
 
 func main() {
@@ -211,9 +225,8 @@ func checkImports(pkgs []listedPkg) []string {
 				}
 				seen[imp] = true
 				to := rel(imp)
-				// The one exception: a test of a store runs the shared suite of storetest, which is above every store. Only a
-				// test file may do it; the package itself may not.
-				if i > 0 && (to == "internal/storetest" || to == "storetest") {
+				// Only a test file may import what testMay allows; the package itself may not.
+				if i > 0 && testMayImport(from, to) {
 					continue
 				}
 				if lt, ok := pkgLayer[to]; ok && lt >= lf && to != from {

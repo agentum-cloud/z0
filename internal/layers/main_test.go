@@ -79,10 +79,13 @@ func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
 		{ImportPath: mod, Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/rest", mod + "/other"}, XTestImports: []string{mod}},
 		// a test file may import the shared suite of the stores from any layer; the package itself may not
 		{ImportPath: mod + "/internal/memstore", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/storetest"}, XTestImports: []string{mod + "/internal/storetest", mod + "/storetest"}},
+		// the tests of internal/postgres may import the root (for z0.SQL); those of another package may not
+		{ImportPath: mod + "/internal/postgres", Module: struct{ Path string }{mod}, XTestImports: []string{mod}},
+		{ImportPath: mod + "/internal/migrate", Module: struct{ Path string }{mod}, XTestImports: []string{mod}},
 		{ImportPath: mod + "/internal/engine", Module: struct{ Path string }{mod}, TestImports: []string{mod + "/internal/storetest"}},
 	}
 	got := strings.Join(checkImports(pkgs), "\n")
-	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)"
+	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/migrate (layer 2) imports . (layer 5)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
