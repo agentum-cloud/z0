@@ -27,9 +27,12 @@ new `etag`. Values in documents are data that the service's users wrote; they ar
 
 ### `open` (read-only, not open-world)
 
-`href`: an `href` a document gave; empty for the entry. Returns `{status, etag, url, document}` as compact JSON, the
-document as the service sent it. A page of the service is never cut: a result over 40,000 characters is not returned, and
-the answer says so and asks for a smaller `limit` in a `search`. It follows `next` like any `href`.
+`href`: an `href` a document gave; empty for the entry. Returns `{status, etag, location, url, document, cut}` as compact
+JSON, the document as the service sent it, except that a string over 2,000 characters is cut and its place is named in
+`cut` (as `title` or `_items[0].title`); an `href` is never cut. A page of the service is never cut: a result over 40,000
+characters is not returned, and the answer says so and asks for a smaller `limit` in a `search`. A write whose answer is over
+40,000 characters returns only `{status, etag, location}`: it was done. It follows `next` like any `href`. `/mcp` keeps no
+session, so a GET of it answers 405.
 
 ### `run` (destructive, not idempotent, not open-world)
 
