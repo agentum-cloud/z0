@@ -53,6 +53,59 @@
         ],
         "type": "object"
       },
+      "customer_create": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "customer_patch": {
         "additionalProperties": false,
         "properties": {
@@ -115,6 +168,7 @@
                     "too_small",
                     "too_large",
                     "forbidden_character",
+                    "invalid_id",
                     "unknown_reference",
                     "no_such_path",
                     "method_not_allowed",
@@ -207,6 +261,63 @@
           "id": {
             "format": "uuid",
             "readOnly": true,
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "customer_id"
+        ],
+        "type": "object"
+      },
+      "purchase_create": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
           "note": {
@@ -522,7 +633,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/customer"
+                "$ref": "#/components/schemas/customer_create"
               }
             }
           },
@@ -581,6 +692,16 @@
               }
             },
             "description": "invalid"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
           },
           "413": {
             "content": {
@@ -1709,7 +1830,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/purchase"
+                "$ref": "#/components/schemas/purchase_create"
               }
             }
           },
@@ -1768,6 +1889,16 @@
               }
             },
             "description": "invalid"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
           },
           "413": {
             "content": {

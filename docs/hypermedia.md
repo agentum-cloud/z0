@@ -113,6 +113,11 @@ Every record has `id` (a UUID), `version` (an integer from 1, one more at every 
 `deleted_at` (times), and `created_by`, `updated_by`, `deleted_by` (strings, present when the caller was named). They are
 read-only: a body that holds them has them ignored. `_fields` does not list them.
 
+The `id` of a record never changes: one sent with an update is ignored like the others. One exception: a create may
+carry its own `id`, a UUID version 4 in lower case, which the collection's `_fields` lists last, optional. Any other
+value is refused with `invalid_id` (400, field `/id`), and an id that is taken, a deleted record's included, with
+`unique_conflict` (409, field `/id`).
+
 ## 5. Fields
 
 `_fields` lists the fields of a resource, in the order they were declared. A field has:
@@ -187,7 +192,7 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `unknown_reference` (a `ref` field that names no record that is there and not deleted; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
+`too_large`, `invalid_id` (an `id` of a create that is not a UUID version 4 in lower case), `unknown_reference` (a `ref` field that names no record that is there and not deleted; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
 bidirectional override or isolate; its `detail` names the code point, `contains U+202E (bidirectional control)`); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
 the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a

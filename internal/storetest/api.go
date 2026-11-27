@@ -134,11 +134,11 @@ func mustCreate(t *testing.T, h http.Handler, resource, body string) reply {
 
 func apiSystemFields(t *testing.T, h http.Handler) {
 	ann, bob, dee := as(h, "ann"), as(h, "bob"), as(h, "dee")
-	created := mustCreate(t, ann, "orders", `{"number":"A","id":"x","created_by":"mallory","deleted_at":"2020-01-01T00:00:00Z"}`)
+	created := mustCreate(t, ann, "orders", `{"number":"A","created_by":"mallory","deleted_at":"2020-01-01T00:00:00Z"}`)
 	id := created.rec["id"].(string)
 	path := "/orders/" + id
 	got := call(h, "GET", path, "")
-	if got.rec["created_by"] != "ann" || got.rec["updated_by"] != "ann" || got.rec["deleted_at"] != nil || got.rec["id"] == "x" {
+	if got.rec["created_by"] != "ann" || got.rec["updated_by"] != "ann" || got.rec["deleted_at"] != nil {
 		t.Fatalf("after create: %v", got.rec)
 	}
 	if got.rec["created_at"] != got.rec["updated_at"] {
@@ -146,12 +146,12 @@ func apiSystemFields(t *testing.T, h http.Handler) {
 	}
 	createdAt := got.rec["created_at"]
 
-	for _, c := range [][2]string{{"PUT", `{"number":"B"}`}, {"PATCH", `{"total":5}`}} {
-		if r := call(bob, c[0], path, c[1]); r.code != 200 {
+	for _, c := range [][2]string{{"PUT", `{"number":"B","id":"x"}`}, {"PATCH", `{"total":5,"id":"x"}`}} {
+		if r := call(bob, c[0], path, c[1]); r.code != 200 || r.rec["id"] != id {
 			t.Fatalf("%s: %d %s", c[0], r.code, r.body)
 		}
 		got = call(h, "GET", path, "")
-		if got.rec["created_by"] != "ann" || got.rec["created_at"] != createdAt || got.rec["updated_by"] != "bob" {
+		if got.rec["id"] != id || got.rec["created_by"] != "ann" || got.rec["created_at"] != createdAt || got.rec["updated_by"] != "bob" {
 			t.Fatalf("after %s: %v", c[0], got.rec)
 		}
 	}

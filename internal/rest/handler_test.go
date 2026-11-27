@@ -530,7 +530,7 @@ func TestSystemFields(t *testing.T) {
 	}
 
 	// a client cannot write system fields, and the id is a UUID v4
-	id := create(t, ann, `{"number":"A","id":"x","created_by":"mallory","deleted_at":"2020-01-01T00:00:00Z"}`)
+	id := create(t, ann, `{"number":"A","created_by":"mallory","deleted_at":"2020-01-01T00:00:00Z"}`)
 	rec := get(id)
 	if !uuidV4.MatchString(id) || rec["created_by"] != "ann" || rec["updated_by"] != "ann" || rec["deleted_at"] != nil {
 		t.Fatalf("after create: %v", rec)
@@ -540,14 +540,14 @@ func TestSystemFields(t *testing.T) {
 		t.Fatalf("created_at %v, updated_at %v (%v)", rec["created_at"], rec["updated_at"], err)
 	}
 
-	// PUT and PATCH by someone else move updated_*, never created_*
-	for _, req := range [][2]string{{"PUT", `{"number":"B"}`}, {"PATCH", `{"total":5}`}} {
+	// PUT and PATCH by someone else move updated_*, never created_*; an id in the body is ignored
+	for _, req := range [][2]string{{"PUT", `{"number":"B","id":"x"}`}, {"PATCH", `{"total":5,"id":"x"}`}} {
 		if w := do(bob, req[0], "/orders/"+id, req[1]); w.Code != 200 {
 			t.Fatalf("%s: %d %s", req[0], w.Code, w.Body)
 		}
 		rec = get(id)
 		upd, _ := time.Parse(time.RFC3339Nano, rec["updated_at"].(string))
-		if rec["created_by"] != "ann" || rec["created_at"] != created.UTC().Format(time.RFC3339Nano) ||
+		if rec["id"] != id || rec["created_by"] != "ann" || rec["created_at"] != created.UTC().Format(time.RFC3339Nano) ||
 			rec["updated_by"] != "bob" || upd.Before(created) {
 			t.Fatalf("after %s: %v", req[0], rec)
 		}
