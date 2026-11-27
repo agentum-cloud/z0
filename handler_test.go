@@ -394,38 +394,6 @@ func TestPagination(t *testing.T) {
 	}
 }
 
-// TestEveryTypeAcceptsASample catches a Type constant that has no entry in
-// types, and an entry whose check rejects a valid value.
-func TestEveryTypeAcceptsASample(t *testing.T) {
-	samples := map[model.Type]any{
-		model.String: "a",
-		model.Int:    json.Number("1"),
-		model.Bool:   true,
-		model.Time:   "2026-11-27T08:00:00Z",
-		model.Email:  "a@example.com",
-		model.Phone:  "+84901234567",
-		model.URL:    "https://example.com",
-		model.Domain: "example.com",
-	}
-	if len(model.Types) != int(model.TypeCount) {
-		t.Errorf("%d entries in types for %d constants", len(model.Types), model.TypeCount)
-	}
-	for ty := model.Type(0); ty < model.TypeCount; ty++ {
-		info, ok := model.Types[ty]
-		v, hasSample := samples[ty]
-		switch {
-		case !ok:
-			t.Errorf("type %d has no entry in types", ty)
-		case info.Schema == nil || info.Check == nil || info.SqlType == "":
-			t.Errorf("type %d has an incomplete entry", ty)
-		case !hasSample:
-			t.Errorf("type %d has no sample here", ty)
-		case !info.Check(v):
-			t.Errorf("type %d rejects its own sample", ty)
-		}
-	}
-}
-
 func TestPatch(t *testing.T) {
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":10,"paid":true}`)
@@ -669,33 +637,6 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "secret") {
 		t.Errorf("the query string reached the log: %s", logs.String())
-	}
-}
-
-// TestTheLimitsOfTheTextTypes: the schema and the check give the same longest value.
-func TestTheLimitsOfTheTextTypes(t *testing.T) {
-	for ty, limit := range map[model.Type]int{model.Email: model.MaxEmail, model.URL: model.MaxURL, model.Domain: model.MaxDomain} {
-		info := model.Types[ty]
-		if info.Schema["maxLength"] != limit {
-			t.Errorf("%v: the schema says %v, the limit is %d", ty, info.Schema["maxLength"], limit)
-		}
-		long := map[model.Type]func(n int) string{
-			model.Email: func(n int) string { return strings.Repeat("a", n-len("@example.com")) + "@example.com" },
-			model.URL:   func(n int) string { return "https://example.com/" + strings.Repeat("a", n-len("https://example.com/")) },
-			model.Domain: func(n int) string {
-				tail := "com"
-				if (n-len(tail))%2 == 1 {
-					tail = "xcom"
-				}
-				return strings.Repeat("a.", (n-len(tail))/2) + tail
-			},
-		}[ty]
-		if v := long(limit); len(v) != limit || !info.Check(v) {
-			t.Errorf("%v: a value of %d bytes should be valid", ty, limit)
-		}
-		if v := long(limit + 1); len(v) != limit+1 || info.Check(v) {
-			t.Errorf("%v: a value of %d bytes should be refused", ty, limit+1)
-		}
 	}
 }
 

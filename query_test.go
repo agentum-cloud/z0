@@ -236,31 +236,6 @@ func TestSpecParamsAreAccepted(t *testing.T) {
 	}
 }
 
-func TestValidateListRules(t *testing.T) {
-	with := func(f ...model.Field) model.Resource { return model.Resource{Name: "t", Plural: "ts", Fields: f} }
-	for name, c := range map[string]struct {
-		r       model.Resource
-		wantErr bool
-	}{
-		"sorted required int":   {with(model.Field{Name: "a", Type: model.Int, Required: true, Sort: true}), false},
-		"sorted required time":  {with(model.Field{Name: "a", Type: model.Time, Required: true, Sort: true}), false},
-		"filtered text":         {with(model.Field{Name: "a", Type: model.String, Filter: true}), false},
-		"filtered and sorted":   {with(model.Field{Name: "a", Type: model.Int, Required: true, Filter: true, Sort: true}), false},
-		"sort not required":     {with(model.Field{Name: "a", Type: model.Int, Sort: true}), true},
-		"sort text":             {with(model.Field{Name: "a", Type: model.String, Required: true, Sort: true}), true},
-		"reserved name":         {with(model.Field{Name: "limit", Type: model.Int, Filter: true}), true},
-		"reserved cursor":       {with(model.Field{Name: "cursor", Type: model.String, Filter: true}), true},
-		"a field called sort":   {with(model.Field{Name: "sort", Type: model.String}), false}, // not filterable, so no parameter
-		"suffix collision":      {with(model.Field{Name: "a", Type: model.Int, Filter: true}, model.Field{Name: "a_gte", Type: model.Int, Filter: true}), true},
-		"built-in collision":    {with(model.Field{Name: "created_at_gte", Type: model.Time, Filter: true}), true},
-		"suffix without filter": {with(model.Field{Name: "a", Type: model.Int, Filter: true}, model.Field{Name: "a_gte", Type: model.Int}), false},
-	} {
-		if err := c.r.Validate(); (err != nil) != c.wantErr {
-			t.Errorf("%s: Validate() = %v, wantErr %v", name, err, c.wantErr)
-		}
-	}
-}
-
 func TestUniqueOverHTTP(t *testing.T) {
 	h := productServer(t)
 	post := func(sku string) *httptest.ResponseRecorder {

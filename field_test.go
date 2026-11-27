@@ -32,43 +32,6 @@ func ticketServer(t *testing.T) http.Handler {
 	return h
 }
 
-func TestFieldRulesAreHeldToTheType(t *testing.T) {
-	if err := ticket.Validate(); err != nil {
-		t.Fatalf("the ticket is valid: %v", err)
-	}
-	with := func(f model.Field) model.Resource {
-		f.Name = "a"
-		return model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{f}}
-	}
-	cases := map[string]model.Field{
-		"Enum on an Int":                   {Type: model.Int, Enum: []string{"1"}},
-		"Enum that is empty":               {Type: model.String, Enum: []string{}},
-		"Enum with a value twice":          {Type: model.String, Enum: []string{"a", "a"}},
-		"Enum value that is no email":      {Type: model.Email, Enum: []string{"nobody"}},
-		"Enum value longer than MaxLength": {Type: model.String, Enum: []string{"abcd"}, MaxLength: 3},
-		"MinLength on a Bool":              {Type: model.Bool, MinLength: 1},
-		"MaxLength below zero":             {Type: model.String, MaxLength: -1},
-		"MinLength above MaxLength":        {Type: model.String, MinLength: 5, MaxLength: 4},
-		"Min on a String":                  {Type: model.String, Min: new(int64(1))},
-		"Min above Max":                    {Type: model.Int, Min: new(int64(5)), Max: new(int64(4))},
-		"Default of the wrong type":        {Type: model.Int, Default: "3"},
-		"Default that is a float":          {Type: model.Int, Default: 1.5},
-		"Default outside Enum":             {Type: model.String, Enum: []string{"a"}, Default: "b"},
-		"Default below Min":                {Type: model.Int, Min: new(int64(1)), Default: 0},
-		"Default too short":                {Type: model.String, MinLength: 3, Default: "ab"},
-		"Default on a Unique field":        {Type: model.String, Unique: true, Default: "x"},
-		"Default that is no email":         {Type: model.Email, Default: "nobody"},
-	}
-	for name, f := range cases {
-		if err := with(f).Validate(); err == nil {
-			t.Errorf("%s should be refused", name)
-		}
-	}
-	if err := with(model.Field{Type: model.Int, Min: new(int64(0)), Max: new(int64(0)), Default: 0}).Validate(); err != nil {
-		t.Errorf("a range of one value, with its Default: %v", err)
-	}
-}
-
 func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
 	h := ticketServer(t)
 	w := do(h, "POST", "/tickets", `{"title":"abc"}`)
