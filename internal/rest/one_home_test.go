@@ -4,7 +4,9 @@
 package rest
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +14,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -89,5 +92,24 @@ func TestEnumFilterHasOneHome(t *testing.T) {
 	}
 	if w := do(ticketServer(t), "GET", "/tickets?status=nope", ""); w.Code != 400 {
 		t.Errorf("a value outside the Enum answers %d, want 400", w.Code)
+	}
+}
+
+// A write operation of the table that the batch has no case for would be refused by name
+// at parse time, or worse, run as nothing: runBatch must have a case for each row batchRows gives.
+func TestBatchCoversWrites(t *testing.T) {
+	h := resourceHandler{r: ticket}
+	for _, row := range batchRows(ticket) {
+		op := batchOp{op: row.Name, id: "6f9619ff-8b86-4011-b42d-00c04fc964ff", ifMatch: 1, body: model.Record{"title": "abc"}, status: row.Success}
+		err := memstore.New(ticket).Do(context.Background(), func(tx model.Tx) error {
+			_, _, err := h.runBatch(tx, []batchOp{op}, model.Stamp{})
+			return err
+		})
+		if errors.Is(err, errNoBatchCase) {
+			t.Errorf("the write operation %q of the table has no case in runBatch", row.Name)
+		}
+	}
+	if got := batchNames(ticket); !slices.Equal(got, []string{"create", "update", "patch", "delete", "restore"}) {
+		t.Errorf("the batch holds %v", got)
 	}
 }

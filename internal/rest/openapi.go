@@ -176,7 +176,7 @@ func specSuccess(r model.Resource, op Operation, ref obj) obj {
 		}}}
 	case ResultBatch:
 		resp["headers"] = headers
-		resp["content"] = obj{"application/json": obj{"schema": batchResult(ref)}}
+		resp["content"] = obj{"application/json": obj{"schema": batchResult(r, ref)}}
 	}
 	return resp
 }
