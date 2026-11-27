@@ -1,8 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package docs checks that the Go in the README and in docs/schema.md is the code of examples/orders.
-package docs
+package repo
 
 import (
 	"os"

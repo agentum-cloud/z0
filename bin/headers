@@ -2,8 +2,8 @@
 # Copyright 2026 Agentum Cloud, LLC
 # SPDX-License-Identifier: Apache-2.0
 
-# bin/headers: the copyright header of every source file. `bin/headers` writes it, `bin/headers -check` only tests it (bin/check runs that).
-# The text of the header is in internal/headers/main.go: change it there and run this script to rewrite every file.
+# bin/headers: writes the copyright header on every source file that lacks it. bin/check only tests it (go test ./internal/repo).
+# The text of the header is in internal/repo/headers_test.go: change it there and run this script to rewrite every file.
 set -eu
 cd "$(dirname "$0")/.."
-exec go run ./internal/headers "$@"
+exec go test -count=1 ./internal/repo -run '^TestHeaders$' -update

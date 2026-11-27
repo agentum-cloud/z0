@@ -1,0 +1,132 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package repo
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+	"fmt"
+	"io"
+	"os/exec"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// pkgLayer is the table of the layers: the layer of each package of the module, by its directory ("." is the root package z0, the
+// facade that a user names). A package that is not here is not checked; one that is here may import only a package of a lower layer.
+var pkgLayer = map[string]int{
+	"internal/generate": 0, "internal/model": 0, "internal/engine": 1,
+	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
+	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 3,
+	"internal/storetest": 4, ".": 5,
+}
+
+// testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
+// stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
+// with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails. The tests of
+// the engine run its rules on the memory store, which no layer below the engine could give them.
+var testMay = map[string][]string{
+	"":                  {"internal/storetest"},
+	"internal/postgres": {"internal/migrate", "internal/rest"},
+	"internal/engine":   {"internal/memstore"},
+}
+
+func testMayImport(from, to string) bool {
+	return slices.Contains(testMay[""], to) || slices.Contains(testMay[from], to)
+}
+
+// listedPkg is what of go list -json is read: the package, its module and everything it imports, tests included.
+type listedPkg struct {
+	ImportPath                         string
+	Module                             struct{ Path string }
+	Imports, TestImports, XTestImports []string
+}
+
+func listPackages(t *testing.T) []listedPkg {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-json", "./...")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	var pkgs []listedPkg
+	d := jsontext.NewDecoder(bytes.NewReader(out))
+	for {
+		var p listedPkg
+		if err := jsonv2.UnmarshalDecode(d, &p); err == io.EOF {
+			return pkgs
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		pkgs = append(pkgs, p)
+	}
+}
+
+// checkImports returns one line for each import, in a package or its tests, of a package of the same or a higher layer. Only
+// packages of pkgLayer are looked at, on both sides.
+func checkImports(pkgs []listedPkg) []string {
+	var bad []string
+	for _, p := range pkgs {
+		rel := func(path string) string {
+			if path == p.Module.Path {
+				return "."
+			}
+			return strings.TrimPrefix(path, p.Module.Path+"/")
+		}
+		from := rel(p.ImportPath)
+		lf, ok := pkgLayer[from]
+		if !ok {
+			continue
+		}
+		seen := map[string]bool{}
+		for i, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
+			for _, imp := range list {
+				if !strings.HasPrefix(imp, p.Module.Path) || seen[imp] {
+					continue
+				}
+				seen[imp] = true
+				to := rel(imp)
+				// Only a test file may import what testMay allows; the package itself may not.
+				if i > 0 && testMayImport(from, to) {
+					continue
+				}
+				if lt, ok := pkgLayer[to]; ok && lt >= lf && to != from {
+					bad = append(bad, fmt.Sprintf("package %s (layer %d) imports %s (layer %d)", from, lf, to, lt))
+				}
+			}
+		}
+	}
+	sort.Strings(bad)
+	return bad
+}
+
+// TestLayers: no package of the module imports a package of the same or a higher layer.
+func TestLayers(t *testing.T) {
+	if bad := checkImports(listPackages(t)); len(bad) > 0 {
+		t.Errorf("%d import(s) go to a package of the same or a higher layer:\n%s", len(bad), strings.Join(bad, "\n"))
+	}
+}
+
+func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
+	mod := "example.com/m"
+	pkgs := []listedPkg{
+		{ImportPath: mod + "/internal/model", Module: struct{ Path string }{mod}, Imports: []string{"fmt", mod + "/internal/rest"}},
+		{ImportPath: mod + "/internal/rest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/model"}, TestImports: []string{mod + "/internal/explorer"}},
+		{ImportPath: mod, Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/rest", mod + "/other"}, XTestImports: []string{mod}},
+		// a test file may import the shared suite of the stores from any layer; the package itself may not
+		{ImportPath: mod + "/internal/memstore", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/storetest"}, XTestImports: []string{mod + "/internal/storetest"}},
+		// the tests of internal/postgres may import internal/migrate (for its DDL) but not the root; the root it may not
+		{ImportPath: mod + "/internal/postgres", Module: struct{ Path string }{mod}, XTestImports: []string{mod + "/internal/migrate", mod}},
+		{ImportPath: mod + "/internal/engine", Module: struct{ Path string }{mod}, TestImports: []string{mod + "/internal/storetest"}},
+	}
+	got := strings.Join(checkImports(pkgs), "\n")
+	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
