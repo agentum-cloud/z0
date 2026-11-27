@@ -175,9 +175,12 @@ z0 never runs DDL. `ddl` prints it; `migrate diff NAME` writes `<timestamp>_NAME
 the format of [Atlas](https://atlasgo.io), used as a library: no Atlas program is needed. The diff replays the directory on
 the development database, compares the result with the declarations and writes what is missing. Your own tool applies the
 files. A file starting `-- atlas:txmode none` holds `CREATE INDEX CONCURRENTLY` and must run outside a transaction: `-- +goose NO
-TRANSACTION` in goose, `executeInTransaction=false` in Flyway, a file without a transaction in golang-migrate; Atlas reads
-the directive. The file's other statements then run without one too. A failed concurrent build leaves an
-INVALID index: drop it before a rerun. Run here on PostgreSQL: the error and the invalid index. Not run, taken from their documentation: the four tools.
+TRANSACTION` in goose, `executeInTransaction=false` in Flyway; Atlas reads the directive. golang-migrate sends a file as one
+string, which PostgreSQL runs as one transaction (a multi-statement `CREATE TABLE ...; CREATE INDEX CONCURRENTLY ...` string
+answers `cannot run inside a transaction block`): give each concurrent index a file of its own, or set `x-multi-statement=true`.
+The file's other statements then run without a transaction too. A failed concurrent build leaves an INVALID index: drop it
+before a rerun. Checked on PostgreSQL: the transaction error, the multi-statement string and the invalid index. The settings
+of the four tools are from each tool's documentation.
 `migrate check` also fails when `atlas.sum` does not match the files, and `migrate lint` runs Atlas's checks for
 destructive, data-dependent and incompatible changes.
 
