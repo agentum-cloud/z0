@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 func main() {
 	addr := flag.String("addr", "localhost:8080", "listen address")
 	db := flag.String("db", "", "PostgreSQL URL; empty keeps the records in memory")
+	ddl := flag.Bool("ddl", false, "print the CREATE TABLE statements and exit; z0 never runs them")
 	flag.Parse()
 
 	orders := []z0.Resource{{
@@ -35,6 +37,15 @@ func main() {
 			{Name: "domain", Type: z0.Domain},
 		},
 	}}
+
+	if *ddl {
+		sql, err := z0.SQL(orders)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Print(sql)
+		return
+	}
 
 	store := z0.NewMemoryStore(orders...)
 	if *db != "" {

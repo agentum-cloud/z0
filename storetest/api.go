@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
 		"Idempotency":     apiIdempotency,
 		"Batch":           apiBatch,
 		"SameAnswers":     apiSameAnswers,
+		"Hypermedia":      apiHypermedia,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rs := Resources()
@@ -470,5 +472,62 @@ func apiBatch(t *testing.T, h http.Handler) {
 	}
 	if n := len(strings.Fields(numbers())); n != 12 {
 		t.Errorf("%d records, want 12", n)
+	}
+}
+
+// apiHypermedia: z0 Hypermedia over the Store: the entry, a record with the tag of its representation, a write
+// made on that tag, a deleted record that is a document, its restore, and a page with its Link header.
+func apiHypermedia(t *testing.T, h http.Handler) {
+	hy := func(method, path, body string, hdr ...string) reply {
+		return call(h, method, path, body, append([]string{"Accept", "application/vnd.z0+json"}, hdr...)...)
+	}
+	names := func(r reply, member string) []string {
+		var out []string
+		m, _ := r.rec[member].(map[string]any)
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+	if e := hy("GET", "/", ""); e.code != 200 || !strings.Contains(e.body, `"name":"order"`) || !strings.Contains(e.body, `"name":"product"`) {
+		t.Fatalf("the entry: %d %s", e.code, e.body)
+	}
+	r := mustCreate(t, h, "orders", `{"number":"H1","total":5}`)
+	path := "/orders/" + r.rec["id"].(string)
+	d := hy("GET", path, "")
+	self, _ := d.rec["_links"].(map[string]any)["self"].(map[string]any)
+	if d.code != 200 || d.hdr.Get("ETag") != `"1.z0"` || d.hdr.Get("Content-Type") != "application/vnd.z0+json" || self["href"] != path ||
+		d.rec["_fields"] == nil || strings.Join(names(d, "_controls"), " ") != "delete patch update" {
+		t.Fatalf("a record as a document: %d %s", d.code, d.body)
+	}
+	if p := hy("PATCH", path, `{"total":6}`, "If-Match", `"1.z0"`); p.code != 200 || p.hdr.Get("ETag") != `"2.z0"` || p.rec["total"] != float64(6) {
+		t.Fatalf("a patch on the tag of the document: %d %s", p.code, p.body)
+	}
+	if s := hy("PATCH", path, `{"total":7}`, "If-Match", `"1.z0"`); s.code != 412 {
+		t.Errorf("a stale tag: %d %s", s.code, s.body)
+	}
+	if del := hy("DELETE", path, "", "If-Match", `"2.z0"`); del.code != 200 || strings.Join(names(del, "_controls"), " ") != "restore" || del.rec["deleted_at"] == nil {
+		t.Fatalf("delete as a document: %d %s", del.code, del.body)
+	}
+	if g := hy("GET", path, ""); g.code != 200 || g.rec["deleted_at"] == nil || g.hdr.Get("ETag") != `"3.z0"` || strings.Join(names(g, "_controls"), " ") != "restore" {
+		t.Errorf("a deleted record at its address: %d %s", g.code, g.body)
+	}
+	if p := call(h, "GET", path, ""); p.code != 404 {
+		t.Errorf("plain JSON of a deleted record: %d", p.code)
+	}
+	if b := hy("POST", path+"/restore", "", "If-Match", `"3.z0"`); b.code != 200 || b.rec["deleted_at"] != nil || len(names(b, "_controls")) != 3 {
+		t.Errorf("restore: %d %s", b.code, b.body)
+	}
+	mustCreate(t, h, "orders", `{"number":"H2","total":1}`)
+	mustCreate(t, h, "orders", `{"number":"H3","total":2}`)
+	page := hy("GET", "/orders?limit=2", "")
+	items, _ := page.rec["_items"].([]any)
+	next, _ := page.rec["_links"].(map[string]any)["next"].(map[string]any)
+	if page.code != 200 || len(items) != 2 || next == nil || !strings.Contains(page.hdr.Get("Link"), `rel="next"`) {
+		t.Fatalf("a page: %d %d items, next %v, Link %q", page.code, len(items), next, page.hdr.Get("Link"))
+	}
+	if after := call(h, "GET", next["href"].(string), ""); after.code != 200 || len(after.rec["items"].([]any)) != 1 { // the next of a document, read as plain JSON
+		t.Errorf("the page after: %d %s", after.code, after.body)
 	}
 }

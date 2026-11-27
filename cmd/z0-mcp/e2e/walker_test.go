@@ -171,8 +171,23 @@ func controls(d map[string]any) map[string]any {
 	return c
 }
 
+// stores are what the scenario runs on: every Store of z0, PostgreSQL included when one answers.
+var stores = []struct {
+	name string
+	make func(t *testing.T, rs []z0.Resource) z0.Store
+}{
+	{"memory", func(_ *testing.T, rs []z0.Resource) z0.Store { return z0.NewMemoryStore(rs...) }},
+	{"postgres", newPostgres},
+}
+
 func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
-	a := start(t, mustHandler(t), "")
+	for _, s := range stores {
+		t.Run(s.name, func(t *testing.T) { knowsOnlyTheEntry(t, s.make) })
+	}
+}
+
+func knowsOnlyTheEntry(t *testing.T, mk func(*testing.T, []z0.Resource) z0.Store) {
+	a := start(t, mustHandler(t, mk), "")
 
 	// the entry, and the resource by its name
 	var tickets string
@@ -266,9 +281,10 @@ func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
 	}
 }
 
-func mustHandler(t *testing.T) http.Handler {
+func mustHandler(t *testing.T, mk func(*testing.T, []z0.Resource) z0.Store) http.Handler {
 	t.Helper()
-	h, err := z0.Handler([]z0.Resource{ticket}, z0.NewMemoryStore(ticket))
+	rs := []z0.Resource{ticket}
+	h, err := z0.Handler(rs, mk(t, rs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +294,13 @@ func mustHandler(t *testing.T) http.Handler {
 // TestBehindAPrefix: the service is mounted under /api, as the library's handler is behind
 // http.StripPrefix, and the program's address rule keeps to it.
 func TestBehindAPrefix(t *testing.T) {
-	a := start(t, http.StripPrefix("/api", mustHandler(t)), "/api")
+	for _, s := range stores {
+		t.Run(s.name, func(t *testing.T) { behindAPrefix(t, s.make) })
+	}
+}
+
+func behindAPrefix(t *testing.T, mk func(*testing.T, []z0.Resource) z0.Store) {
+	a := start(t, http.StripPrefix("/api", mustHandler(t, mk)), "/api")
 	entry := a.open("")
 	item := entry.Document["_links"].(map[string]any)["item"].([]any)[0].(map[string]any)
 	if item["href"] != "/api/tickets" || hrefOf(entry.Document, "self") != "/api/" {
