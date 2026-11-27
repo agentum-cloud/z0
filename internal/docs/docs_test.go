@@ -60,3 +60,14 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 		}
 	}
 }
+
+// LICENSE is the unmodified standard text of Apache-2.0: its heading, and 201 lines.
+func TestLicenseIsApache(t *testing.T) {
+	text := read(t, "LICENSE")
+	if got := strings.Count(text, "\n"); got != 201 {
+		t.Errorf("LICENSE has %d lines, want 201", got)
+	}
+	if first, _, _ := strings.Cut(strings.TrimSpace(text), "\n"); strings.TrimSpace(first) != "Apache License" {
+		t.Errorf("LICENSE starts with %q, want the heading Apache License", first)
+	}
+}

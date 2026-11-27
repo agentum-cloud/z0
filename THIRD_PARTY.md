@@ -6,7 +6,7 @@ This file is written by `bin/licenses`; `bin/licenses -check` fails when it is o
 - `github.com/hashicorp/hcl/v2` is MPL-2.0, a copyleft license that applies to its own files. z0 uses it unmodified, through Atlas.
 - `github.com/modelcontextprotocol/go-sdk` is Apache-2.0 for new contributions, and some files are still under MIT while the
   project moves from one license to the other.
-- z0's own license is not chosen yet.
+- z0 itself is Apache-2.0 (see LICENSE and NOTICE).
 
 | Module | Version | License |
 |---|---|---|
