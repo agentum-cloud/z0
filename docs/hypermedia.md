@@ -12,7 +12,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 817
 ## 1. Negotiation
 
 A client asks with `Accept: application/vnd.z0+json` and is answered with that `Content-Type`; without it the answer
-is the plain JSON. Every answer of a negotiated address carries `Vary: Accept` and `Cache-Control: private, no-cache`.
+is the plain JSON. Every answer of a negotiated address carries `Vary: Accept`, and an answer that is a document carries
+`Cache-Control: private, no-cache` and, for a record, its entity-tag in the `ETag` header.
 Request bodies are `application/json`, or `application/merge-patch+json` for a patch, as a control says. Errors are
 `application/problem+json` (RFC 9457), in either case.
 
@@ -133,24 +134,28 @@ In a query string a value is its JSON form as text: a number in decimal, `true` 
 `_controls` maps a name to a control. A control has `method`, `href`, `type` (the media type of the body, absent when
 there is none), `headers` (§2.3), and `fields` for a control whose values go in a query string. The names:
 
-| Name | On | Does | Body | Answer |
-|---|---|---|---|---|
-| `create` | collection | makes a record | the fields; `required` ones needed | 201, the record, `Location` |
-| `update` | live record | replaces it: what is left out gets its `default` or is removed | the fields | 200, the record |
-| `patch` | live record | changes the fields named; `null` removes one (not a `required` one) | any of the fields | 200, the record |
-| `delete` | live record | hides it, so it can be restored | none | 200, the deleted record |
-| `restore` | deleted record | brings it back | none | 200, the record |
-| `search` | collection | lists records | none; the values are the query string | 200, a collection |
+| Name | Method | On | Does | Body | Answer |
+|---|---|---|---|---|---|
+| `create` | POST | collection | makes a record | the fields; `required` ones needed | 201, the record, `Location` |
+| `update` | PUT | live record | replaces it: what is left out gets its `default` or is removed | the fields | 200, the record |
+| `patch` | PATCH | live record | changes the fields named; `null` removes one (not a `required` one) | any of the fields | 200, the record |
+| `delete` | DELETE | live record | hides it, so it can be restored | none | 200, the deleted record |
+| `restore` | POST | deleted record | brings it back | none | 200, the record |
+| `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
-that changed is refused with 412 and the client reads again. `Idempotency-Key` is not in `headers`, being the client's
+that changed is refused with 412 and the client reads the record again, from its `self` (or from the page it
+came from), and runs the control of what it reads. A write sent without `If-Match` is made without the check; a client
+sends every header it was given (§2.3). `Idempotency-Key` is not in `headers`, being the client's
 to choose, and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
 
 ### 6.1 Search
 
 `search` has `fields`, one for each query parameter: a filter (`status`, `created_at_gte`…) with the type and `options`
 of its field, `sort` (its `options` are the sort keys and the same with `-` in front), `limit` (`minimum` 1, `maximum`
-200, `default` 50) and `include_deleted`. The client builds the query string from the values it holds, each as
+200, `default` 50) and `include_deleted` (`default` false). A filter is there for each field the resource declares
+filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int` or a `time`, and for `created_at` and `updated_at`;
+the document lists exactly those. The client builds the query string from the values it holds, each as
 `name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
 twice. The `cursor` is not a field, and is only inside `next`.
 
@@ -167,8 +172,12 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small` and
-`too_large`; a taken Unique value is `unique_conflict`. The codes of a request are listed in the OpenAPI schema
-`problem`. A client branches on `code`.
+`too_large`; a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`; a taken
+Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a
+query parameter that is unknown, repeated or has a bad value; no `errors`), `invalid_header`, `unsupported_media`,
+`body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
+`not_found`, `precondition_failed` (412), `unique_conflict` (409), `contention` (409), `key_reused` (422) and
+`internal_error`. A client branches on `code`.
 
 ## 8. Security
 
