@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -128,6 +129,9 @@ func (b *FieldBuilder) Values(v ...string) *FieldBuilder {
 	if !b.enum {
 		b.err = errors.New("Values is only for an Enum")
 	}
-	b.f.Enum = v
+	b.f.Enum = slices.Clone(v)
+	for i := range b.f.Enum {
+		b.f.Enum[i] = model.Types[model.String].Normalize(b.f.Enum[i]) // the form a value is stored in
+	}
 	return b
 }

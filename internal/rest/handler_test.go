@@ -174,8 +174,8 @@ func TestDomain(t *testing.T) {
 		"a-b.example.com":                   201,
 		long + ".com":                       201,
 		"localhost":                         400, // one label
-		"Example.com":                       400, // uppercase
-		"bücher.de":                         400, // not punycode
+		"Example.com":                       201, // kept in lower case
+		"bücher.de":                         201, // stored as punycode
 		"example.com.":                      400, // trailing dot
 		".example.com":                      400,
 		"a..com":                            400,

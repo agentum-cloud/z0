@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/net/idna"
+	"golang.org/x/text/unicode/norm"
 )
 
 type Type int
@@ -127,10 +130,11 @@ func parseUUID(s string) (b [16]byte, ok bool) {
 // the Stores all read it, so a new Type is added here and in the const block above.
 var Types = map[Type]typeInfo{
 	String: {
-		Form:    "text",
-		Schema:  map[string]any{"type": "string"},
-		Check:   str(func(string) bool { return true }),
-		SqlType: "text", codec: plain,
+		Form:      "text",
+		Schema:    map[string]any{"type": "string"},
+		Check:     str(String, func(string) bool { return true }),
+		Normalize: nfc,
+		SqlType:   "text", codec: plain,
 	},
 	Int: {
 		Form:    "a whole number between -9007199254740991 and 9007199254740991",
@@ -147,42 +151,84 @@ var Types = map[Type]typeInfo{
 	Time: {
 		Form:    "an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z",
 		Schema:  map[string]any{"type": "string", "format": "date-time"},
-		Check:   str(validTime),
+		Check:   str(Time, validTime),
 		SqlType: "timestamptz", codec: timeCodec, Normalize: normalizeTime,
 	},
 	Email: {
 		Form:    "an email address, such as a@example.com",
 		Schema:  map[string]any{"type": "string", "format": "email", "maxLength": MaxEmail, "description": "kept in lower case"},
-		Check:   str(validEmail),
-		SqlType: "text", codec: plain, Normalize: strings.ToLower,
+		Check:   str(Email, validEmail),
+		SqlType: "text", codec: plain, Normalize: func(s string) string { return nfc(strings.ToLower(s)) },
 	},
 	Phone: {
 		Form:    "a phone number in E.164 form, such as +84901234567",
 		Schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
-		Check:   str(e164.MatchString),
-		SqlType: "text", codec: plain,
+		Check:   str(Phone, e164.MatchString),
+		SqlType: "text", codec: plain, Normalize: nfc,
 	},
 	URL: {
 		Form:    "an absolute http or https URL, such as https://example.com",
 		Schema:  map[string]any{"type": "string", "format": "uri", "maxLength": MaxURL},
-		Check:   str(validURL),
-		SqlType: "text", codec: plain,
+		Check:   str(URL, validURL),
+		SqlType: "text", codec: plain, Normalize: nfc,
 	},
 	Domain: {
 		Form:    "a host name of at least two labels, such as example.com",
 		Schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": MaxDomain},
-		Check:   str(validDomain),
-		SqlType: "text", codec: plain,
+		Check:   str(Domain, validDomain),
+		SqlType: "text", codec: plain, Normalize: normalizeDomain,
 	},
 }
 
 // str makes the check of a type whose value is a JSON string.
-func str(f func(string) bool) func(any) bool {
+func str(t Type, f func(string) bool) func(any) bool {
 	return func(v any) bool {
 		s, ok := v.(string)
 		// PostgreSQL refuses a NUL and bytes that are not UTF-8, so every string type does
-		return ok && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && f(s)
+		return ok && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && forbidden(t, s) == "" && f(s)
 	}
+}
+
+// nfc is the canonical form of text: Unicode normalization form C, so that "é" typed
+// as one character or as e and an accent is one value.
+func nfc(s string) string {
+	if norm.NFC.IsNormalString(s) {
+		return s
+	}
+	return norm.NFC.String(s)
+}
+
+// forbidden names the first character of s that a value of type t may not have, as
+// "U+202E (bidirectional control)", or is "" when there is none. Text may not hold a
+// control character (a String may hold TAB, LF and CR) nor a bidirectional override or
+// isolate, which make a value display other than it is. ZWJ, ZWNJ, variation selectors
+// and the LRM and RLM marks stay: emoji, Persian and Arabic need them.
+func forbidden(t Type, s string) string {
+	switch t {
+	case String, Email, Phone, URL, Domain:
+	default:
+		return ""
+	}
+	for _, r := range s {
+		class := ""
+		switch {
+		case t == String && (r == '\t' || r == '\n' || r == '\r'):
+		case r < 0x20 || r >= 0x7f && r <= 0x9f:
+			class = "control character"
+		case r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069:
+			class = "bidirectional control"
+		}
+		if class != "" {
+			return fmt.Sprintf("U+%04X (%s)", r, class)
+		}
+	}
+	return ""
+}
+
+// Forbidden is forbidden for a decoded JSON value v of a field of type t.
+func Forbidden(t Type, v any) string {
+	s, _ := v.(string)
+	return forbidden(t, s)
 }
 
 func validInt(v any) bool {
@@ -199,7 +245,11 @@ func validInt(v any) bool {
 // tighten when sign-ups need it.
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
-	return err == nil && a.Address == s && len(s) <= MaxEmail
+	if err != nil || a.Address != s || len(s) > MaxEmail {
+		return false
+	}
+	_, err = idna.Lookup.ToASCII(s[strings.LastIndexByte(s, '@')+1:]) // the domain is held to the same rules as a Domain, but kept as typed
+	return err == nil
 }
 
 // e164 is the international phone format: "+" and up to 15 digits, no spaces.
@@ -217,12 +267,15 @@ func validURL(s string) bool {
 
 var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// validDomain accepts a lowercase ASCII (punycode for IDN) domain name of at
-// least two labels, 253 bytes at most, whose last label is not all digits.
-// ponytail: the TLD is not checked against the public list, and Unicode names
-// must arrive as punycode; add x/net/idna when users type Unicode.
+// validDomain accepts a domain name in its ASCII form (A-labels, lower case; what
+// normalizeDomain makes) of at least two labels, 253 bytes at most, whose last label is
+// not all digits.
+// ponytail: the TLD is not checked against the public list.
 func validDomain(s string) bool {
 	if len(s) > MaxDomain {
+		return false
+	}
+	if a, err := idna.Lookup.ToASCII(s); err != nil || a != s {
 		return false
 	}
 	labels := strings.Split(s, ".")
@@ -235,6 +288,16 @@ func validDomain(s string) bool {
 		}
 	}
 	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
+}
+
+// normalizeDomain is the ASCII form of a domain name: the Lookup profile of IDNA maps
+// it (case, normalization) and writes each Unicode label as an A-label. A name the
+// profile refuses is left for the check to refuse.
+func normalizeDomain(s string) string {
+	if a, err := idna.Lookup.ToASCII(s); err == nil {
+		return a
+	}
+	return nfc(s)
 }
 
 // validTime accepts RFC 3339 times whose UTC year is 1 to 9999, which is what

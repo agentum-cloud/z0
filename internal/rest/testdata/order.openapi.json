@@ -192,6 +192,7 @@
                     "not_in_enum",
                     "too_small",
                     "too_large",
+                    "forbidden_character",
                     "no_such_path",
                     "method_not_allowed",
                     "invalid_query",
