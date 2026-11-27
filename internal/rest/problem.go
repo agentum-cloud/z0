@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -43,29 +44,6 @@ var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQue
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed, codePreconditionNeeded,
 	codeUniqueConflict, codeContention, codeOutcomeUnknown, codeKeyReused, codeInternal}
 
-// fieldError is one fault of a record: field is a JSON Pointer (RFC 6901) to the
-// member at fault, code says which fault, detail is a sentence for a person.
-type fieldError struct{ field, code, detail string }
-
-// invalid is a request the data cannot take, such as a record that fails its
-// checks. The handler answers it with 400, and errs say every fault at once.
-type invalid struct {
-	msg  string
-	errs []fieldError
-}
-
-func (e *invalid) Error() string { return e.msg }
-
-// newInvalid makes the error of a record from its faults (at least one): the detail
-// is the sentence of the only fault, or the number of them.
-func newInvalid(errs []fieldError) *invalid {
-	msg := errs[0].detail
-	if len(errs) > 1 {
-		msg = fmt.Sprintf("%d fields are invalid; see errors", len(errs))
-	}
-	return &invalid{msg, errs}
-}
-
 // errorItems is the errors member of the problem for err: one item for each fault of a
 // record and for a Unique field that is taken, with the index of the operation
 // when it came from a batch; an item has a status only then.
@@ -84,13 +62,13 @@ func errorItems(err error, status int, code, detail string) []map[string]any {
 		}
 		return it
 	}
-	var inv *invalid
+	var inv *engine.Invalid
 	var ce *model.ConflictError
 	switch {
-	case errors.As(err, &inv) && len(inv.errs) > 0:
+	case errors.As(err, &inv) && len(inv.Errs) > 0:
 		var items []map[string]any
-		for _, fe := range inv.errs {
-			items = append(items, item(fe.field, fe.code, fe.detail))
+		for _, fe := range inv.Errs {
+			items = append(items, item(fe.Field, fe.Code, fe.Detail))
 		}
 		return items
 	case errors.As(err, &ce):
@@ -123,7 +101,7 @@ var errMissing = errors.New("z0: no such record")
 // problemFor is the answer an error of a write stands for; known is false for an
 // error that is the server's own.
 func problemFor(err error) (status int, code, detail string, known bool) {
-	var inv *invalid
+	var inv *engine.Invalid
 	var ce *model.ConflictError
 	switch {
 	case err == nil:
@@ -140,7 +118,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case errors.Is(err, errMissing):
 		return http.StatusNotFound, codeNotFound, "not found", true
 	case errors.As(err, &inv):
-		return http.StatusBadRequest, codeInvalidRecord, inv.msg, true
+		return http.StatusBadRequest, codeInvalidRecord, inv.Msg, true
 	}
 	return 0, "", "", false
 }

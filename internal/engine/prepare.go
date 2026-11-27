@@ -1,0 +1,100 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// FieldError is one fault of a record: Field is a JSON Pointer (RFC 6901) to the
+// member at fault, Code says which fault, Detail is a sentence for a person.
+type FieldError struct{ Field, Code, Detail string }
+
+// Invalid is a request the data cannot take, such as a record that fails its
+// checks. Errs say every fault at once; Msg is the sentence of the only fault, or
+// the number of them.
+type Invalid struct {
+	Msg  string
+	Errs []FieldError
+}
+
+func (e *Invalid) Error() string { return e.Msg }
+
+func newInvalid(errs []FieldError) *Invalid {
+	msg := errs[0].Detail
+	if len(errs) > 1 {
+		msg = fmt.Sprintf("%d fields are invalid; see errors", len(errs))
+	}
+	return &Invalid{msg, errs}
+}
+
+// Prepare turns a body into the record a write takes, in place: the system fields,
+// which the store sets, are dropped and the values put in their canonical form
+// (see model.Types). A whole record (patch false) then gets its defaults and is
+// held to its fields by Check; a patch is checked after it is merged.
+func Prepare(r model.Resource, rec model.Record, patch bool) error {
+	model.StripSystem(rec)
+	for _, f := range r.Fields {
+		if n := model.Types[f.Type].Normalize; n != nil {
+			if s, ok := rec[f.Name].(string); ok {
+				rec[f.Name] = n(s)
+			}
+		}
+	}
+	if patch {
+		return nil
+	}
+	for _, f := range r.Fields {
+		if f.Default != nil && rec[f.Name] == nil {
+			rec[f.Name] = model.DefaultValue(f)
+		}
+	}
+	return Check(r, rec)
+}
+
+// Check holds rec to the declared fields: no unknown key, required present, types
+// match, the limits kept. Its error is an *Invalid that lists every fault, the
+// declared fields in their order and then the unknown members in theirs.
+func Check(r model.Resource, rec model.Record) error {
+	var errs []FieldError
+	add := func(name, code, format string, args ...any) {
+		errs = append(errs, FieldError{"/" + name, code, fmt.Sprintf(format, args...)})
+	}
+	known := map[string]bool{}
+	for _, f := range r.Fields {
+		known[f.Name] = true
+		v, present := rec[f.Name]
+		switch {
+		case !present || v == nil:
+			if !f.Optional {
+				add(f.Name, model.CodeRequired, "field %q is required", f.Name)
+			}
+		case model.Forbidden(f.Type, v) != "":
+			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
+		case !model.Types[f.Type].Check(v):
+			add(f.Name, model.CodeWrongType, "field %q must be %s", f.Name, model.Types[f.Type].Form)
+		default:
+			if code, why := model.Violation(f, v); code != "" {
+				add(f.Name, code, "field %q must %s", f.Name, why)
+			}
+		}
+	}
+	var unknown []string
+	for k := range rec {
+		if !known[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	slices.Sort(unknown)
+	for _, k := range unknown {
+		errs = append(errs, FieldError{"/" + k, model.CodeUnknownField, fmt.Sprintf("unknown field %q", k)})
+	}
+	if errs == nil {
+		return nil
+	}
+	return newInvalid(errs)
+}

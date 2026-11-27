@@ -1,0 +1,75 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+var item = model.Resource{Name: "Item", Fields: []model.Field{
+	{Name: "name", Type: model.String},
+	{Name: "owner", Type: model.Email, Optional: true},
+	{Name: "state", Type: model.String, Default: "open", Enum: []string{"open", "shut"}},
+	{Name: "count", Type: model.Int, Optional: true},
+}}
+
+// TestPrepare drives the rules of a body with no HTTP: system fields dropped, values
+// normalized, defaults given, then every fault listed in field order, unknown members last.
+func TestPrepare(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rec   model.Record
+		patch bool
+		want  model.Record // the record after Prepare when it passes
+		codes []string     // field/code pairs of the faults, when it fails
+	}{
+		"whole record": {
+			rec:  model.Record{"id": "x", "version": 9, "name": "a", "owner": "Ann@Example.COM"},
+			want: model.Record{"name": "a", "owner": "ann@example.com", "state": "open"},
+		},
+		"patch is not checked or defaulted": {
+			rec: model.Record{"owner": "Ann@Example.COM", "bogus": 1}, patch: true,
+			want: model.Record{"owner": "ann@example.com", "bogus": 1},
+		},
+		"every fault at once": {
+			rec:   model.Record{"state": "gone", "count": "many", "zeta": 1, "alpha": 2},
+			codes: []string{"/name required", "/state not_in_enum", "/count wrong_type", "/alpha unknown_field", "/zeta unknown_field"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := Prepare(item, tc.rec, tc.patch)
+			if tc.codes == nil {
+				if err != nil || !reflect.DeepEqual(tc.rec, tc.want) {
+					t.Fatalf("got %v, %v; want %v", tc.rec, err, tc.want)
+				}
+				return
+			}
+			inv, ok := errors.AsType[*Invalid](err)
+			if !ok {
+				t.Fatalf("error %v is not *Invalid", err)
+			}
+			var got []string
+			for _, fe := range inv.Errs {
+				got = append(got, fe.Field+" "+fe.Code)
+			}
+			if !reflect.DeepEqual(got, tc.codes) {
+				t.Errorf("faults %q, want %q", got, tc.codes)
+			}
+			if inv.Msg != "5 fields are invalid; see errors" {
+				t.Errorf("msg %q", inv.Msg)
+			}
+		})
+	}
+}
+
+// TestCheckOneFaultMessage: a single fault is its own sentence.
+func TestCheckOneFaultMessage(t *testing.T) {
+	err := Check(item, model.Record{"name": "a", "state": "open", "extra": true})
+	if err == nil || err.Error() != `unknown field "extra"` {
+		t.Errorf("got %v", err)
+	}
+}

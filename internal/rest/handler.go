@@ -245,7 +245,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusOK, patch, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpPatch(tx, h.r.Name, h.id(req), patch, h.check, by, cond)
+		return engine.OpPatch(tx, h.r, h.id(req), patch, by, cond)
 	})
 }
 
@@ -348,15 +348,14 @@ func jsonBody(req *http.Request) bool {
 	return err == nil && (mt == "application/json" || req.Method == http.MethodPatch && mt == "application/merge-patch+json")
 }
 
-// decode reads the request body as a record: the object of readObject without
-// the system fields, which are read-only, and with its values in canonical form.
+// decode reads the request body as a record for a PATCH: the object of readObject,
+// prepared by engine.Prepare (the checks wait until it is merged).
 func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 	rec, ok := readObject(w, req)
 	if !ok {
 		return nil, false
 	}
-	model.StripSystem(rec) // read-only, set by the store
-	h.normalize(rec)
+	_ = engine.Prepare(h.r, rec, true) // a patch is never checked here
 	return rec, true
 }
 
@@ -405,81 +404,17 @@ func syntaxDetail(err error) string {
 // quoted matches a back-quoted snippet of the client's body in the text of a syntax error.
 var quoted = regexp.MustCompile("`[^`]*`")
 
-// normalize puts the values of rec in their canonical form (see typeInfo).
-func (h resourceHandler) normalize(rec model.Record) {
-	for _, f := range h.r.Fields {
-		if n := model.Types[f.Type].Normalize; n != nil {
-			if s, ok := rec[f.Name].(string); ok {
-				rec[f.Name] = n(s)
-			}
-		}
-	}
-}
-
-// defaults gives every field that has a Default and no value (or null) its Default.
-func (h resourceHandler) defaults(rec model.Record) {
-	for _, f := range h.r.Fields {
-		if f.Default != nil && rec[f.Name] == nil {
-			rec[f.Name] = model.DefaultValue(f)
-		}
-	}
-}
-
-// body is decode plus defaults and check, for a body that must be a whole record.
+// body reads a body that must be a whole record: engine.Prepare, defaults and check included.
 func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
-	rec, ok := h.decode(w, req)
+	rec, ok := readObject(w, req)
 	if !ok {
 		return nil, false
 	}
-	h.defaults(rec)
-	if err := h.check(rec); err != nil {
+	if err := engine.Prepare(h.r, rec, false); err != nil {
 		problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 		return nil, false
 	}
 	return rec, true
-}
-
-// check holds rec to the declared fields: no unknown key, required present, types
-// match, the limits kept. Its error is an *invalid that lists every fault, the
-// declared fields in their order and then the unknown members in theirs.
-func (h resourceHandler) check(rec model.Record) error {
-	var errs []fieldError
-	add := func(name, code, format string, args ...any) {
-		errs = append(errs, fieldError{"/" + name, code, fmt.Sprintf(format, args...)})
-	}
-	known := map[string]bool{}
-	for _, f := range h.r.Fields {
-		known[f.Name] = true
-		v, present := rec[f.Name]
-		switch {
-		case !present || v == nil:
-			if !f.Optional {
-				add(f.Name, model.CodeRequired, "field %q is required", f.Name)
-			}
-		case model.Forbidden(f.Type, v) != "":
-			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
-		case !model.Types[f.Type].Check(v):
-			add(f.Name, model.CodeWrongType, "field %q must be %s", f.Name, model.Types[f.Type].Form)
-		default:
-			if code, why := model.Violation(f, v); code != "" {
-				add(f.Name, code, "field %q must %s", f.Name, why)
-			}
-		}
-	}
-	var unknown []string
-	for k := range rec {
-		if !known[k] {
-			unknown = append(unknown, k)
-		}
-	}
-	slices.Sort(unknown)
-	for _, k := range unknown {
-		errs = append(errs, fieldError{"/" + k, model.CodeUnknownField, fmt.Sprintf("unknown field %q", k)})
-	}
-	if errs == nil {
-		return nil
-	}
-	return newInvalid(errs)
 }
 
 // ifMatch reads the If-Match header into a Store condition: a validator that can

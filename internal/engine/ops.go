@@ -55,10 +55,10 @@ func OpReplace(tx model.Tx, resource, id string, rec model.Record, by model.Stam
 	return rec, true, nil
 }
 
-// opPatch applies a merge patch to the live record id. check tests the merged
-// record the way a whole record is tested; its error is an *invalid.
-func OpPatch(tx model.Tx, resource, id string, patch model.Record, check func(model.Record) error, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := GetLive(tx, resource, id)
+// OpPatch applies a merge patch to the live record id. The merged record
+// is tested by Check, the way a whole record is; its error is an *Invalid.
+func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, ok, err := GetLive(tx, r.Name, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -67,7 +67,7 @@ func OpPatch(tx model.Tx, resource, id string, patch model.Record, check func(mo
 	}
 	merged := model.Record(MergePatch(old, patch, true)) // a copy: a stored record is never changed in place
 	model.StripSystem(merged)                            // the stamp sets them again
-	if err := check(merged); err != nil {
+	if err := Check(r, merged); err != nil {
 		return nil, false, err
 	}
 	for k, v := range merged {
@@ -76,7 +76,7 @@ func OpPatch(tx model.Tx, resource, id string, patch model.Record, check func(mo
 		}
 	}
 	rec := model.StampUpdate(old, merged, by)
-	if err := tx.Update(resource, rec); err != nil {
+	if err := tx.Update(r.Name, rec); err != nil {
 		return nil, false, err
 	}
 	return rec, true, nil

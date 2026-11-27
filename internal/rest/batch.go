@@ -109,7 +109,7 @@ func (h resourceHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[
 			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.op + " needs if_match, the version of the record"})
 		}
 		for _, fe := range fields { // a fault of a field of the body is an item of its own
-			bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": fe.code, "field": fe.field, "detail": fe.detail})
+			bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": fe.Code, "field": fe.Field, "detail": fe.Detail})
 		}
 		ops = append(ops, op)
 	}
@@ -118,7 +118,7 @@ func (h resourceHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[
 
 // parseOp checks one operation; the second result is what is wrong with it, or "",
 // and the third the faults of the fields of its body.
-func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldError) {
+func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []engine.FieldError) {
 	for k := range m {
 		if k != "op" && k != "id" && k != "if_match" && k != "body" {
 			return batchOp{}, fmt.Sprintf("unknown member %q", k), nil
@@ -162,13 +162,9 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []fieldErro
 			return op, "body must be an object", nil
 		}
 		op.body = model.Record(rec)
-		model.StripSystem(op.body)
-		h.normalize(op.body)
-		if name != "patch" { // a patch is checked after it is merged
-			h.defaults(op.body)
-			if inv, ok := errors.AsType[*invalid](h.check(op.body)); ok {
-				return op, "", inv.errs
-			}
+		// a patch is checked after it is merged
+		if inv, ok := errors.AsType[*engine.Invalid](engine.Prepare(h.r, op.body, name == "patch")); ok {
+			return op, "", inv.Errs
 		}
 	}
 	return op, "", nil
@@ -191,7 +187,7 @@ func (h resourceHandler) runBatch(tx model.Tx, ops []batchOp, by model.Stamp) (m
 		case "update":
 			rec, found, err = engine.OpReplace(tx, h.r.Name, op.id, op.body, by, op.ifMatch)
 		case "patch":
-			rec, found, err = engine.OpPatch(tx, h.r.Name, op.id, op.body, h.check, by, op.ifMatch)
+			rec, found, err = engine.OpPatch(tx, h.r, op.id, op.body, by, op.ifMatch)
 		case "delete":
 			_, found, err = engine.OpDelete(tx, h.r.Name, op.id, by, op.ifMatch)
 			status = http.StatusNoContent
