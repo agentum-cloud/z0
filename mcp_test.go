@@ -41,8 +41,16 @@ func tool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any)
 	return res.Content[0].(*mcp.TextContent).Text, res.IsError
 }
 
+// Note holds a text too long for an Order's number: a String that is not indexed may declare any MaxLen.
+type Note struct{ Schema }
+
+func (Note) Fields() []Field { return []Field{String("body").MaxLen(50000)} }
+
 // ordersHref reads the entry through open and returns the href of the orders.
-func ordersHref(t *testing.T, cs *mcp.ClientSession) string {
+func ordersHref(t *testing.T, cs *mcp.ClientSession) string { return hrefOf(t, cs, "/orders") }
+
+// hrefOf reads the entry through open and returns the href of the collection ending in suffix.
+func hrefOf(t *testing.T, cs *mcp.ClientSession, suffix string) string {
 	t.Helper()
 	text, isErr := tool(t, cs, "open", nil)
 	if isErr {
@@ -58,19 +66,19 @@ func ordersHref(t *testing.T, cs *mcp.ClientSession) string {
 	}
 	var orders struct{ Href string }
 	for _, raw := range got.Document.Links {
-		if json.Unmarshal(raw, &orders) == nil && strings.HasSuffix(orders.Href, "/orders") {
+		if json.Unmarshal(raw, &orders) == nil && strings.HasSuffix(orders.Href, suffix) {
 			return orders.Href
 		}
 		var many []struct{ Href string }
 		if json.Unmarshal(raw, &many) == nil {
 			for _, m := range many {
-				if strings.HasSuffix(m.Href, "/orders") {
+				if strings.HasSuffix(m.Href, suffix) {
 					return m.Href
 				}
 			}
 		}
 	}
-	t.Fatalf("no orders link in the entry: %s", text)
+	t.Fatalf("no %s link in the entry: %s", suffix, text)
 	return ""
 }
 
@@ -229,7 +237,10 @@ func TestMCPNumbersWritesAndSessions(t *testing.T) {
 	}
 
 	// a create whose answer is too long to return is still reported as done
-	text, isErr = tool(t, cs, "run", map[string]any{"href": orders, "control": "create", "input": map[string]any{"number": strings.Repeat("n", 39990)}})
+	nts := httptest.NewServer(handlerFor(t, []any{Note{}}))
+	t.Cleanup(nts.Close)
+	notes := mcpSession(t, nts.URL+"/mcp")
+	text, isErr = tool(t, notes, "run", map[string]any{"href": hrefOf(t, notes, "/notes"), "control": "create", "input": map[string]any{"body": strings.Repeat("n", 39990)}})
 	if isErr || !strings.HasPrefix(text, `{"status":201,"etag":`) || !strings.Contains(text, `"location":`) || strings.Contains(text, "document") {
 		t.Errorf("a long create: %v %.300s", isErr, text)
 	}
