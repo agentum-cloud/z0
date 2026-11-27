@@ -6,6 +6,7 @@ package rest
 import (
 	"bytes"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -127,5 +128,56 @@ func TestTheSpecOfAnEdge(t *testing.T) {
 	plain, _ := OpenAPI([]model.Resource{customer})
 	if strings.Contains(string(plain), "referenced") || strings.Contains(string(plain), "unknown_reference") {
 		t.Error("a service without an edge names the codes of one")
+	}
+}
+
+// A batch writes across resources: a customer with an id of its own and the purchase that names it, both
+// or neither. The purchase's reference is checked against what the batch has done so far.
+func TestABatchWritesAcrossResources(t *testing.T) {
+	h := edgeServer(t)
+	const c1, c2 = "5f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", "6a2d3b4c-5e6f-4071-9b8c-0d1e2f3a4b5c"
+	cust := func(id string) string {
+		return `{"resource":"customers","op":"create","body":{"name":"Ada","id":"` + id + `"}}`
+	}
+	purchase := `{"resource":"purchases","op":"create","body":{"customer_id":"` + c1 + `"}}`
+	batch := func(ops ...string) *httptest.ResponseRecorder {
+		return call(h, "POST", "/batch", `{"operations":[`+strings.Join(ops, ",")+`]}`, nil)
+	}
+
+	// the purchase first: it names a customer that is not there yet, so nothing is done
+	w := batch(purchase, cust(c1))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), `"code":"unknown_reference"`) || !strings.Contains(w.Body.String(), `"index":0`) {
+		t.Errorf("the purchase before its customer: %d %s", w.Code, w.Body)
+	}
+	if g := call(h, "GET", "/customers/"+c1, "", nil); g.Code != 404 {
+		t.Errorf("the customer of a failed batch: %d", g.Code)
+	}
+
+	// the customer first: both are made
+	w = batch(cust(c1), purchase)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"id":"`+c1+`"`) || strings.Count(w.Body.String(), `"status":201`) != 2 {
+		t.Fatalf("customer then purchase: %d %s", w.Code, w.Body)
+	}
+	if g := call(h, "GET", "/purchases?customer_id="+c1, "", nil); g.Code != 200 || !strings.Contains(g.Body.String(), c1) {
+		t.Errorf("the purchase of the new customer: %d %s", g.Code, g.Body)
+	}
+
+	// a taken id, a v7 id and a resource that is not there: nothing is done
+	for name, ops := range map[string][]string{
+		"a taken id":  {cust(c2), cust(c1)},
+		"a v7 id":     {cust("018f3b9e-7c1a-7a2b-8c3d-4e5f6a7b8c9d")},
+		"no resource": {`{"resource":"ghosts","op":"create","body":{}}`},
+		"none named":  {`{"op":"create","body":{"name":"x"}}`},
+	} {
+		if w := batch(ops...); w.Code < 400 || w.Code > 409 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if g := call(h, "GET", "/customers/"+c2, "", nil); g.Code != 404 {
+		t.Errorf("a customer of a batch that failed after it: %d", g.Code)
+	}
+	// the batch of a resource is gone
+	if w := call(h, "POST", "/purchases/batch", `{"operations":[]}`, nil); w.Code != 405 {
+		t.Errorf("POST /purchases/batch: %d", w.Code)
 	}
 }
