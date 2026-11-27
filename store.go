@@ -10,48 +10,79 @@ import (
 	"sync"
 )
 
-// Record is one stored row, user fields and system fields together.
+// Record is one stored row, user fields and system fields together. A Record
+// that has been stored is never changed in place; a caller that edits one copies it.
 type Record map[string]any
 
 // ErrConflict matches the error of a write that would give two live records the
 // same value in a Unique field; the error itself is a *ConflictError.
 var ErrConflict = errors.New("z0: unique field conflict")
 
-// ConflictError names the Unique field that already has the value.
-type ConflictError struct{ Field string }
+// ConflictError names the Unique field that already has the value. Err, when
+// set, is the error of the database it was made from.
+type ConflictError struct {
+	Field string
+	Err   error
+}
 
 func (e *ConflictError) Error() string {
 	return "z0: a record with this " + e.Field + " already exists"
 }
 func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
+func (e *ConflictError) Unwrap() error        { return e.Err }
 
-// ErrPreconditionFailed is returned by Update and Delete when ifMatch is set
-// and is not the version of the record.
-var ErrPreconditionFailed = errors.New("z0: precondition failed")
+var (
+	// ErrContention is returned by Do when PostgreSQL kept refusing to serialize the transaction.
+	ErrContention = errors.New("z0: too many concurrent writes; try again")
+	// ErrNotFound is returned by Update for a record that is not there.
+	ErrNotFound = errors.New("z0: no such record")
+	// ErrReadOnly is returned by a write in a View.
+	ErrReadOnly = errors.New("z0: write in a read-only transaction")
+)
 
-// Store keeps the records of every resource. A stored Record is never changed
-// in place; callers that edit one copy it first. A Store keeps the values it is
-// given: the handler has already put them in their canonical form (typeInfo.normalize).
-//
-// The Store owns the system fields (see systemFields) and applies the Stamp*
-// functions for them. A false ok means no such live record (for Restore, no
-// such deleted one).
+// errPreconditionFailed means an If-Match did not name the version of the record.
+var errPreconditionFailed = errors.New("z0: precondition failed")
+
+// A Store keeps records and runs transactions over them. It is storage and
+// nothing else: the rules of the API (versions, If-Match, soft delete, system
+// fields) are written once in ops.go and run inside a Tx, so a new Store only
+// has to store, find and list rows.
 type Store interface {
+	// Do runs fn in one transaction and commits when it returns nil. The Store may
+	// run fn again from the start when the database asks for it (the PostgreSQL
+	// Store does, on a serialization failure), so fn must have no effect outside
+	// its Tx, and an error from fn rolls everything back.
+	Do(ctx context.Context, fn func(tx Tx) error) error
+	// View runs fn for reading; a write through its Tx returns ErrReadOnly.
+	View(ctx context.Context, fn func(tx Tx) error) error
+}
+
+// Tx is what a transaction can do. A Record handed to Insert or Update is
+// complete: id, version, created_*, updated_* and deleted_* are already set.
+type Tx interface {
+	// Get returns the record with id, deleted or not; ok is false when there is none.
+	Get(resource, id string) (rec Record, ok bool, err error)
 	// List returns the page q asks for: the records that satisfy every filter,
-	// live ones only unless q.IncludeDeleted, in the order of q, after q.After.
-	List(ctx context.Context, resource string, q Query) ([]Record, error)
-	Get(ctx context.Context, resource, id string) (rec Record, ok bool, err error)
-	Create(ctx context.Context, resource string, rec Record, by Stamp) (Record, error)
-	// Update and Delete write only if ifMatch is 0 (no condition) or the
-	// version of the record; otherwise they return ErrPreconditionFailed.
-	Update(ctx context.Context, resource, id string, rec Record, by Stamp, ifMatch int64) (Record, bool, error)
-	// Delete hides the record from List, Get, Update and Delete; Restore brings it back.
-	Delete(ctx context.Context, resource, id string, by Stamp, ifMatch int64) (bool, error)
-	Restore(ctx context.Context, resource, id string, by Stamp) (rec Record, ok bool, err error)
+	// the live ones only unless q.IncludeDeleted, in the order of q, after q.After.
+	List(resource string, q Query) ([]Record, error)
+	// Insert stores a new record. A Unique clash with a live record is a *ConflictError.
+	Insert(resource string, rec Record) error
+	// Update replaces the record that has rec's id, with the same Unique rule. It
+	// returns ErrNotFound when there is no such record.
+	Update(resource string, rec Record) error
+}
+
+// newID returns a random UUID (version 4).
+func newID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 type memTable struct {
-	order []string // every id ever created, deleted ones included, so a restore keeps its place
+	order []string // every id ever inserted, deleted ones included, so a restore keeps its place
 	rows  map[string]Record
 }
 
@@ -62,24 +93,96 @@ type memStore struct {
 }
 
 // NewMemoryStore returns a Store that lives in memory, for tests and demos. It
-// needs rs to know which fields are Unique.
+// learns which fields are Unique from rs, and from the resources a Handler is
+// built with.
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
-func NewMemoryStore(rs []Resource) Store {
+func NewMemoryStore(rs ...Resource) Store {
 	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]Field{}}
+	s.declare(rs)
+	return s
+}
+
+// declare records the Unique fields of rs; Handler calls it, so a Store built
+// without resources still enforces what the handler's resources say.
+func (s *memStore) declare(rs []Resource) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, r := range rs {
+		s.unique[r.Name] = nil
 		for _, f := range r.Fields {
 			if f.Unique {
 				s.unique[r.Name] = append(s.unique[r.Name], f)
 			}
 		}
 	}
-	return s
 }
 
-// clash returns the ConflictError of rec (the record with id, or a new one when
-// id is "") against the live records of t, or nil. s.mu must be held.
-func (s *memStore) clash(resource string, t *memTable, id string, rec Record) error {
-	for _, f := range s.unique[resource] {
+// table must be called with s.mu held.
+func (s *memStore) table(name string) *memTable {
+	t := s.tables[name]
+	if t == nil {
+		t = &memTable{rows: map[string]Record{}}
+		s.tables[name] = t
+	}
+	return t
+}
+
+// undo is one change of a transaction, kept to take it back.
+type undo struct {
+	t    *memTable
+	id   string
+	prev Record // nil when the record was new
+}
+
+type memTx struct {
+	s     *memStore
+	write bool
+	log   []undo
+}
+
+func (s *memStore) Do(_ context.Context, fn func(tx Tx) error) (err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := &memTx{s: s, write: true}
+	defer func() {
+		if r := recover(); r != nil {
+			tx.rollback()
+			panic(r)
+		}
+	}()
+	if err = fn(tx); err != nil {
+		tx.rollback()
+	}
+	return err
+}
+
+func (s *memStore) View(_ context.Context, fn func(tx Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fn(&memTx{s: s})
+}
+
+func (tx *memTx) rollback() {
+	for i := len(tx.log) - 1; i >= 0; i-- {
+		u := tx.log[i]
+		if u.prev == nil {
+			delete(u.t.rows, u.id)
+			u.t.order = u.t.order[:len(u.t.order)-1] // the undone inserts come last first
+		} else {
+			u.t.rows[u.id] = u.prev
+		}
+	}
+	tx.log = nil
+}
+
+// clash returns the ConflictError of rec against the other live records of t, or
+// nil. A deleted record clashes with nothing.
+func (tx *memTx) clash(resource string, t *memTable, rec Record) error {
+	if rec["deleted_at"] != nil {
+		return nil
+	}
+	id := rec["id"]
+	for _, f := range tx.s.unique[resource] {
 		v := rec[f.Name]
 		if v == nil {
 			continue
@@ -93,35 +196,49 @@ func (s *memStore) clash(resource string, t *memTable, id string, rec Record) er
 	return nil
 }
 
-// newID returns a random UUID (version 4).
-func newID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+func (tx *memTx) Get(resource, id string) (Record, bool, error) {
+	rec, ok := tx.s.table(resource).rows[id]
+	return rec, ok, nil
 }
 
-// table must be called with s.mu held.
-func (s *memStore) table(name string) *memTable {
-	t := s.tables[name]
-	if t == nil {
-		t = &memTable{rows: map[string]Record{}}
-		s.tables[name] = t
+func (tx *memTx) Insert(resource string, rec Record) error {
+	if !tx.write {
+		return ErrReadOnly
 	}
-	return t
+	t := tx.s.table(resource)
+	id := rec["id"].(string)
+	if _, ok := t.rows[id]; ok {
+		return fmt.Errorf("z0: record %s already exists", id)
+	}
+	if err := tx.clash(resource, t, rec); err != nil {
+		return err
+	}
+	tx.log = append(tx.log, undo{t: t, id: id})
+	t.rows[id] = rec
+	t.order = append(t.order, id)
+	return nil
 }
 
-// live returns the record when it exists and is not deleted.
-func (t *memTable) live(id string) (Record, bool) {
-	rec, ok := t.rows[id]
-	return rec, ok && rec["deleted_at"] == nil
+func (tx *memTx) Update(resource string, rec Record) error {
+	if !tx.write {
+		return ErrReadOnly
+	}
+	t := tx.s.table(resource)
+	id := rec["id"].(string)
+	prev, ok := t.rows[id]
+	if !ok {
+		return ErrNotFound
+	}
+	if err := tx.clash(resource, t, rec); err != nil {
+		return err
+	}
+	tx.log = append(tx.log, undo{t: t, id: id, prev: prev})
+	t.rows[id] = rec
+	return nil
 }
 
-func (s *memStore) List(_ context.Context, resource string, q Query) ([]Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.table(resource)
+func (tx *memTx) List(resource string, q Query) ([]Record, error) {
+	t := tx.s.table(resource)
 	var rows []Record
 next:
 	for _, id := range t.order {
@@ -161,75 +278,4 @@ next:
 		rows = []Record{}
 	}
 	return rows, nil
-}
-
-func (s *memStore) Get(_ context.Context, resource, id string) (Record, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, ok := s.table(resource).live(id)
-	return rec, ok, nil
-}
-
-func (s *memStore) Create(_ context.Context, resource string, rec Record, by Stamp) (Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.table(resource)
-	if err := s.clash(resource, t, "", rec); err != nil {
-		return nil, err
-	}
-	rec = StampCreate(rec, by)
-	id := rec["id"].(string)
-	t.rows[id] = rec
-	t.order = append(t.order, id)
-	return rec, nil
-}
-
-func (s *memStore) Update(_ context.Context, resource, id string, rec Record, by Stamp, ifMatch int64) (Record, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.table(resource)
-	old, ok := t.live(id)
-	if !ok {
-		return nil, false, nil
-	}
-	if ifMatch != 0 && Version(old) != ifMatch {
-		return nil, false, ErrPreconditionFailed
-	}
-	if err := s.clash(resource, t, id, rec); err != nil {
-		return nil, false, err
-	}
-	rec = StampUpdate(old, rec, by)
-	t.rows[id] = rec
-	return rec, true, nil
-}
-
-func (s *memStore) Delete(_ context.Context, resource, id string, by Stamp, ifMatch int64) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.table(resource)
-	old, ok := t.live(id)
-	if !ok {
-		return false, nil
-	}
-	if ifMatch != 0 && Version(old) != ifMatch {
-		return false, ErrPreconditionFailed
-	}
-	t.rows[id] = StampDelete(old, by)
-	return true, nil
-}
-
-func (s *memStore) Restore(_ context.Context, resource, id string, by Stamp) (Record, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.table(resource)
-	old, ok := t.rows[id]
-	if !ok || old["deleted_at"] == nil {
-		return nil, false, nil
-	}
-	if err := s.clash(resource, t, id, old); err != nil {
-		return nil, false, err
-	}
-	rec := StampRestore(old, by)
-	t.rows[id] = rec
-	return rec, true, nil
 }

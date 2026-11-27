@@ -17,7 +17,6 @@ const (
 	maxBody      = 1 << 20
 	defaultLimit = 50
 	maxLimit     = 200
-	patchTries   = 10 // a PATCH without If-Match is retried when another write got in between
 )
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
@@ -37,6 +36,9 @@ const (
 func Handler(rs []Resource, store Store) (http.Handler, error) {
 	if err := validateAll(rs); err != nil {
 		return nil, err
+	}
+	if m, ok := store.(*memStore); ok {
+		m.declare(rs) // so it enforces Unique whichever way it was built
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
@@ -119,7 +121,11 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
-	recs, err := h.store.List(req.Context(), h.r.Name, q)
+	var recs []Record
+	err = h.store.View(req.Context(), func(tx Tx) (err error) {
+		recs, err = tx.List(h.r.Name, q)
+		return
+	})
 	if err != nil {
 		h.fail(w, req, err)
 		return
@@ -137,7 +143,12 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
-	rec, ok, err := h.store.Get(req.Context(), h.r.Name, h.id(req))
+	var rec Record
+	var ok bool
+	err := h.store.View(req.Context(), func(tx Tx) (err error) {
+		rec, ok, err = getLive(tx, h.r.Name, h.id(req))
+		return
+	})
 	switch {
 	case err != nil:
 		h.fail(w, req, err)
@@ -153,17 +164,11 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, err := h.store.Create(req.Context(), h.r.Name, rec, stampOf(req))
-	if conflict(w, err) {
-		return
-	}
-	if err != nil {
-		h.fail(w, req, err)
-		return
-	}
-	base, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
-	w.Header().Set("Location", strings.TrimSuffix(base, "/")+"/"+rec["id"].(string))
-	replyRecord(w, http.StatusCreated, rec)
+	by := stampOf(req)
+	h.write(w, req, http.StatusCreated, func(tx Tx) (Record, bool, error) {
+		rec, err := opCreate(tx, h.r.Name, rec, by)
+		return rec, true, err
+	})
 }
 
 func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
@@ -175,55 +180,17 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	rec, found, err := h.store.Update(req.Context(), h.r.Name, h.id(req), rec, stampOf(req), cond)
-	switch {
-	case errors.Is(err, ErrPreconditionFailed):
-		changed(w)
-	case conflict(w, err):
-	case err != nil:
-		h.fail(w, req, err)
-	case !found:
-		problem(w, http.StatusNotFound, "not found")
-	default:
-		replyRecord(w, http.StatusOK, rec)
-	}
-}
-
-// mergePatch applies the JSON Merge Patch of RFC 7396 to target and returns the
-// result, leaving target alone: an object member is merged into the member of
-// target, any other value replaces it, and null removes it. At the top level null
-// stays as a nil value, so the check can say a required field cannot be removed.
-func mergePatch(target, patch map[string]any, top bool) map[string]any {
-	out := make(map[string]any, len(target))
-	for k, v := range target {
-		out[k] = v
-	}
-	for k, v := range patch {
-		switch pv := v.(type) {
-		case nil:
-			if top {
-				out[k] = nil
-			} else {
-				delete(out, k)
-			}
-		case map[string]any:
-			base, _ := out[k].(map[string]any)
-			out[k] = mergePatch(base, pv, false)
-		default:
-			out[k] = v
-		}
-	}
-	return out
+	by := stampOf(req)
+	h.write(w, req, http.StatusOK, func(tx Tx) (Record, bool, error) {
+		return opReplace(tx, h.r.Name, h.id(req), rec, by, cond)
+	})
 }
 
 // patch applies a JSON Merge Patch (RFC 7396): a present field is set, null
-// removes it, an absent one is kept. The merged record must pass check, so a
-// required field cannot be removed.
-//
-// The version it read is the condition of its write, so a write that got in
-// between is noticed. Without If-Match the patch is then made again on the new
-// record, which is right because a patch names only the fields it changes; with
-// If-Match the client sees 412.
+// removes it, an absent one is kept, an object is merged. The merged record
+// must pass check, so a required field cannot be removed. The read, the merge
+// and the write are one transaction, so a patch made at the same time as
+// another is made again on the result of it, not on a stale copy.
 func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	patch, ok := h.decode(w, req)
 	if !ok {
@@ -233,64 +200,21 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	id := h.id(req)
-	for try := 0; try < patchTries; try++ {
-		cur, found, err := h.store.Get(req.Context(), h.r.Name, id)
-		switch {
-		case err != nil:
-			h.fail(w, req, err)
-			return
-		case !found:
-			problem(w, http.StatusNotFound, "not found")
-			return
-		}
-		merged := Record(mergePatch(cur, patch, true)) // a copy: stored records are never changed in place
-		stripSystem(merged)                            // the store sets them again
-		if err := h.check(merged); err != nil {
-			problem(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		for k, v := range merged {
-			if v == nil {
-				delete(merged, k)
-			}
-		}
-		want := cond
-		if want == 0 {
-			want = Version(cur)
-		}
-		rec, found, err := h.store.Update(req.Context(), h.r.Name, id, merged, stampOf(req), want)
-		switch {
-		case errors.Is(err, ErrPreconditionFailed):
-			if cond != 0 {
-				changed(w)
-				return
-			}
-			continue // someone else wrote first: read again and redo the merge
-		case conflict(w, err):
-		case err != nil:
-			h.fail(w, req, err)
-		case !found:
-			problem(w, http.StatusNotFound, "not found")
-		default:
-			replyRecord(w, http.StatusOK, rec)
-		}
-		return
-	}
-	problem(w, http.StatusConflict, "the record keeps changing; try again")
+	by := stampOf(req)
+	h.write(w, req, http.StatusOK, func(tx Tx) (Record, bool, error) {
+		return opPatch(tx, h.r.Name, h.id(req), patch, h.check, by, cond)
+	})
 }
 
 func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
-	rec, found, err := h.store.Restore(req.Context(), h.r.Name, h.id(req), stampOf(req))
-	switch {
-	case conflict(w, err):
-	case err != nil:
-		h.fail(w, req, err)
-	case !found:
-		problem(w, http.StatusNotFound, "not found")
-	default:
-		replyRecord(w, http.StatusOK, rec)
+	cond, ok := ifMatch(w, req)
+	if !ok {
+		return
 	}
+	by := stampOf(req)
+	h.write(w, req, http.StatusOK, func(tx Tx) (Record, bool, error) {
+		return opRestore(tx, h.r.Name, h.id(req), by, cond)
+	})
 }
 
 func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
@@ -298,16 +222,44 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	found, err := h.store.Delete(req.Context(), h.r.Name, h.id(req), stampOf(req), cond)
+	by := stampOf(req)
+	h.write(w, req, http.StatusNoContent, func(tx Tx) (Record, bool, error) {
+		found, err := opDelete(tx, h.r.Name, h.id(req), by, cond)
+		return nil, found, err
+	})
+}
+
+// write runs one change in a transaction and answers for it. do may run more
+// than once; it says which record the change made and whether there was one to
+// change. The answer for a 204 has no body.
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code int, do func(tx Tx) (Record, bool, error)) {
+	var rec Record
+	var found bool
+	err := h.store.Do(req.Context(), func(tx Tx) (err error) {
+		rec, found, err = do(tx)
+		return
+	})
+	var inv *invalid
 	switch {
-	case errors.Is(err, ErrPreconditionFailed):
+	case errors.Is(err, errPreconditionFailed):
 		changed(w)
+	case conflict(w, err):
+	case errors.Is(err, ErrContention):
+		problem(w, http.StatusConflict, "the record kept changing; try again")
+	case errors.As(err, &inv):
+		problem(w, http.StatusBadRequest, inv.msg)
 	case err != nil:
 		h.fail(w, req, err)
 	case !found:
 		problem(w, http.StatusNotFound, "not found")
+	case code == http.StatusNoContent:
+		w.WriteHeader(code)
 	default:
-		w.WriteHeader(http.StatusNoContent)
+		if code == http.StatusCreated {
+			base, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
+			w.Header().Set("Location", strings.TrimSuffix(base, "/")+"/"+rec["id"].(string))
+		}
+		replyRecord(w, code, rec)
 	}
 }
 
@@ -421,7 +373,7 @@ func changed(w http.ResponseWriter) {
 
 // replyRecord answers with a record and its ETag.
 func replyRecord(w http.ResponseWriter, code int, rec Record) {
-	w.Header().Set("ETag", `"`+strconv.FormatInt(Version(rec), 10)+`"`)
+	w.Header().Set("ETag", `"`+strconv.FormatInt(version(rec), 10)+`"`)
 	reply(w, code, rec)
 }
 

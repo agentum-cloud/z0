@@ -26,7 +26,7 @@ var product = Resource{
 
 func productServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{product}, NewMemoryStore([]Resource{product}))
+	h, err := Handler([]Resource{product}, NewMemoryStore(product))
 	if err != nil {
 		t.Fatal(err)
 	}

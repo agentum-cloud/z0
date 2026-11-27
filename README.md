@@ -14,7 +14,7 @@ orders := []z0.Resource{{
 		{Name: "contact", Type: z0.Email},
 	},
 }}
-api, _ := z0.Handler(orders, z0.NewMemoryStore(orders)) // or postgres.New(pool, orders)
+api, _ := z0.Handler(orders, z0.NewMemoryStore(orders...)) // or postgres.New(pool, orders)
 spec, _ := z0.OpenAPI(orders)
 ddl, _ := z0.SQL(orders)
 ```

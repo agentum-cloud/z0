@@ -122,24 +122,59 @@ func parseUUID(s string) (b [16]byte, ok bool) {
 // types is the one list of valid types. Validate, the handler, OpenAPI, SQL and
 // the Stores all read it, so a new Type is added here and in the const block above.
 var types = map[Type]typeInfo{
-	String: {map[string]any{"type": "string"}, str(func(string) bool { return true }), col("text"), plain, nil},
-	Int:    {map[string]any{"type": "integer", "format": "int64"}, validInt, col("bigint"), intCodec, nil},
-	Bool:   {map[string]any{"type": "boolean"}, func(v any) bool { _, ok := v.(bool); return ok }, col("boolean"), plain, nil},
-	Time: {map[string]any{"type": "string", "format": "date-time"},
-		str(validTime), col("timestamptz"), timeCodec, normalizeTime},
-	Email:  {map[string]any{"type": "string", "format": "email", "description": "kept in lower case"}, str(validEmail), col("text"), plain, strings.ToLower},
-	Phone:  {map[string]any{"type": "string", "pattern": e164.String()}, str(e164.MatchString), col("text"), plain, nil}, // no standard format name for phone
-	URL:    {map[string]any{"type": "string", "format": "uri"}, str(validURL), col("text"), plain, nil},
-	Domain: {map[string]any{"type": "string", "format": "hostname"}, str(validDomain), col("text"), plain, nil},
-	Money: {map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"amount":   map[string]any{"type": "integer", "format": "int64", "description": "minor units, e.g. cents"},
-			"currency": map[string]any{"type": "string", "pattern": currencyCode.String()},
+	String: {
+		schema:  map[string]any{"type": "string"},
+		check:   str(func(string) bool { return true }),
+		columns: col("text"), codec: plain,
+	},
+	Int: {
+		schema:  map[string]any{"type": "integer", "format": "int64"},
+		check:   validInt,
+		columns: col("bigint"), codec: intCodec,
+	},
+	Bool: {
+		schema:  map[string]any{"type": "boolean"},
+		check:   func(v any) bool { _, ok := v.(bool); return ok },
+		columns: col("boolean"), codec: plain,
+	},
+	Time: {
+		schema:  map[string]any{"type": "string", "format": "date-time"},
+		check:   str(validTime),
+		columns: col("timestamptz"), codec: timeCodec, normalize: normalizeTime,
+	},
+	Email: {
+		schema:  map[string]any{"type": "string", "format": "email", "description": "kept in lower case"},
+		check:   str(validEmail),
+		columns: col("text"), codec: plain, normalize: strings.ToLower,
+	},
+	Phone: {
+		schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
+		check:   str(e164.MatchString),
+		columns: col("text"), codec: plain,
+	},
+	URL: {
+		schema:  map[string]any{"type": "string", "format": "uri"},
+		check:   str(validURL),
+		columns: col("text"), codec: plain,
+	},
+	Domain: {
+		schema:  map[string]any{"type": "string", "format": "hostname"},
+		check:   str(validDomain),
+		columns: col("text"), codec: plain,
+	},
+	Money: {
+		schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"amount":   map[string]any{"type": "integer", "format": "int64", "description": "minor units, e.g. cents"},
+				"currency": map[string]any{"type": "string", "pattern": currencyCode.String()},
+			},
+			"required":             []string{"amount", "currency"},
+			"additionalProperties": false,
 		},
-		"required":             []string{"amount", "currency"},
-		"additionalProperties": false,
-	}, validMoney, []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}, moneyCodec, nil},
+		check:   validMoney,
+		columns: []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}, codec: moneyCodec,
+	},
 }
 
 // str makes the check of a type whose value is a JSON string.

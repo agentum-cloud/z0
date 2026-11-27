@@ -1,0 +1,334 @@
+package storetest
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// RunAPI runs the API tests: a z0.Handler over the Store that mk returns, driven
+// over HTTP. The rules under test are z0's own; what they prove here is that the
+// Store gives them the transactions they rely on.
+func RunAPI(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
+	for name, fn := range map[string]func(*testing.T, http.Handler){
+		"SystemFields":    apiSystemFields,
+		"IfMatch":         apiIfMatch,
+		"SoftDelete":      apiSoftDelete,
+		"Unique":          apiUnique,
+		"ConcurrentPatch": apiConcurrentPatch,
+		"ContendedPatch":  apiContendedPatch,
+		"SameAnswers":     apiSameAnswers,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rs := Resources()
+			h, err := z0.Handler(rs, mk(t, rs))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn(t, h)
+		})
+	}
+}
+
+type reply struct {
+	code int
+	hdr  http.Header
+	body string
+	rec  z0.Record
+}
+
+func call(h http.Handler, method, path, body string, hdr ...string) reply {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	r := reply{code: w.Code, hdr: w.Header(), body: w.Body.String()}
+	json.Unmarshal(w.Body.Bytes(), &r.rec)
+	return r
+}
+
+func as(h http.Handler, actor string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), actor)))
+	})
+}
+
+func mustCreate(t *testing.T, h http.Handler, resource, body string) reply {
+	t.Helper()
+	r := call(h, "POST", "/"+resource, body)
+	if r.code != 201 {
+		t.Fatalf("create %s: %d %s", body, r.code, r.body)
+	}
+	return r
+}
+
+func apiSystemFields(t *testing.T, h http.Handler) {
+	ann, bob, dee := as(h, "ann"), as(h, "bob"), as(h, "dee")
+	created := mustCreate(t, ann, "orders", `{"number":"A","id":"x","created_by":"mallory","deleted_at":"2020-01-01T00:00:00Z"}`)
+	id := created.rec["id"].(string)
+	path := "/orders/" + id
+	got := call(h, "GET", path, "")
+	if got.rec["created_by"] != "ann" || got.rec["updated_by"] != "ann" || got.rec["deleted_at"] != nil || got.rec["id"] == "x" {
+		t.Fatalf("after create: %v", got.rec)
+	}
+	if got.rec["created_at"] != got.rec["updated_at"] {
+		t.Errorf("created_at %v, updated_at %v", got.rec["created_at"], got.rec["updated_at"])
+	}
+	createdAt := got.rec["created_at"]
+
+	for _, c := range [][2]string{{"PUT", `{"number":"B"}`}, {"PATCH", `{"total":5}`}} {
+		if r := call(bob, c[0], path, c[1]); r.code != 200 {
+			t.Fatalf("%s: %d %s", c[0], r.code, r.body)
+		}
+		got = call(h, "GET", path, "")
+		if got.rec["created_by"] != "ann" || got.rec["created_at"] != createdAt || got.rec["updated_by"] != "bob" {
+			t.Fatalf("after %s: %v", c[0], got.rec)
+		}
+	}
+	if got.rec["version"] != json.Number("3").String() && got.rec["version"] != float64(3) {
+		t.Errorf("version after create, PUT and PATCH: %v, want 3", got.rec["version"])
+	}
+
+	call(ann, "DELETE", path, "")
+	back := call(dee, "POST", path+"/restore", "")
+	if back.code != 200 || back.rec["updated_by"] != "dee" || back.rec["created_by"] != "ann" || back.rec["deleted_at"] != nil || back.rec["deleted_by"] != nil {
+		t.Fatalf("restore: %d %v", back.code, back.rec)
+	}
+	if none := call(h, "POST", "/orders", `{"number":"C"}`); none.rec["created_by"] != nil {
+		t.Errorf("without an actor there is no created_by: %v", none.rec)
+	}
+}
+
+func apiIfMatch(t *testing.T, h http.Handler) {
+	r := mustCreate(t, h, "orders", `{"number":"A"}`)
+	path := "/orders/" + r.rec["id"].(string)
+	if r.hdr.Get("ETag") != `"1"` {
+		t.Fatalf("create ETag %q", r.hdr.Get("ETag"))
+	}
+	if u := call(h, "PUT", path, `{"number":"B"}`, "If-Match", `"1"`); u.code != 200 || u.hdr.Get("ETag") != `"2"` {
+		t.Fatalf("PUT with the current ETag: %d %q", u.code, u.hdr.Get("ETag"))
+	}
+	for _, m := range []string{"PUT", "PATCH", "DELETE"} {
+		if s := call(h, m, path, `{"number":"X"}`, "If-Match", `"1"`); s.code != 412 {
+			t.Errorf("%s with a stale ETag: %d %s", m, s.code, s.body)
+		}
+	}
+	if g := call(h, "GET", path, ""); g.rec["number"] != "B" || g.hdr.Get("ETag") != `"2"` {
+		t.Fatalf("a refused write changed the record: %v", g.rec)
+	}
+
+	// of writers that all hold version 2, exactly one gets through
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := map[int]int{}
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := call(h, "PUT", path, `{"number":"w`+string(rune('a'+i))+`"}`, "If-Match", `"2"`).code
+			mu.Lock()
+			codes[c]++
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if codes[200] != 1 || codes[412] != 7 {
+		t.Errorf("8 writers with version 2: %v, want one 200 and seven 412", codes)
+	}
+	if g := call(h, "GET", path, ""); g.hdr.Get("ETag") != `"3"` {
+		t.Errorf("the version after the race: %q, want \"3\"", g.hdr.Get("ETag"))
+	}
+}
+
+func apiSoftDelete(t *testing.T, h http.Handler) {
+	r := mustCreate(t, h, "orders", `{"number":"A"}`)
+	id := r.rec["id"].(string)
+	path := "/orders/" + id
+	if d := call(h, "DELETE", path, ""); d.code != 204 {
+		t.Fatalf("delete: %d", d.code)
+	}
+	for _, m := range []string{"GET", "DELETE"} {
+		if c := call(h, m, path, ""); c.code != 404 {
+			t.Errorf("%s of a deleted record: %d", m, c.code)
+		}
+	}
+	for _, m := range []string{"PUT", "PATCH"} {
+		if c := call(h, m, path, `{"number":"x"}`); c.code != 404 {
+			t.Errorf("%s of a deleted record: %d", m, c.code)
+		}
+	}
+	if l := call(h, "GET", "/orders", ""); strings.Contains(l.body, id) {
+		t.Errorf("a deleted record is listed: %s", l.body)
+	}
+	if l := call(h, "GET", "/orders?include_deleted=true", ""); !strings.Contains(l.body, id) {
+		t.Errorf("include_deleted does not list it: %s", l.body)
+	}
+	if c := call(h, "POST", path+"/restore", "", "If-Match", `"1"`); c.code != 412 { // the deleted record is version 2
+		t.Errorf("restore with a stale ETag: %d %s", c.code, c.body)
+	}
+	back := call(h, "POST", path+"/restore", "", "If-Match", `"2"`)
+	if back.code != 200 || back.hdr.Get("ETag") != `"3"` {
+		t.Fatalf("restore: %d %q", back.code, back.hdr.Get("ETag"))
+	}
+	again := call(h, "POST", path+"/restore", "") // restoring what is not deleted changes nothing
+	if again.code != 200 || again.body != back.body || again.hdr.Get("ETag") != `"3"` {
+		t.Errorf("restore of a live record: %d %q", again.code, again.hdr.Get("ETag"))
+	}
+	if c := call(h, "POST", "/orders/"+unknown+"/restore", ""); c.code != 404 {
+		t.Errorf("restore of a record that was never there: %d", c.code)
+	}
+}
+
+func apiUnique(t *testing.T, h http.Handler) {
+	post := func(sku string) reply {
+		body := `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z"`
+		if sku != "" {
+			body += `,"sku":"` + sku + `"`
+		}
+		return call(h, "POST", "/products", body+`}`)
+	}
+	a := post("A")
+	if a.code != 201 {
+		t.Fatalf("A: %d %s", a.code, a.body)
+	}
+	if d := post("A"); d.code != 409 || !strings.Contains(d.body, "sku") {
+		t.Fatalf("a second A: %d %s", d.code, d.body)
+	}
+	for i := 0; i < 2; i++ { // a Unique field may be empty any number of times
+		if n := post(""); n.code != 201 {
+			t.Errorf("no sku: %d %s", n.code, n.body)
+		}
+	}
+	idA := a.rec["id"].(string)
+	call(h, "DELETE", "/products/"+idA, "")
+	if post("A").code != 201 {
+		t.Fatal("A is not free after A was deleted")
+	}
+	if r := call(h, "POST", "/products/"+idA+"/restore", ""); r.code != 409 {
+		t.Errorf("restore while A is taken: %d %s", r.code, r.body)
+	}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := map[int]int{}
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := post("Z").code
+			mu.Lock()
+			codes[c]++
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if codes[201] != 1 || codes[409] != 7 {
+		t.Errorf("8 creates of one sku: %v, want one 201 and seven 409", codes)
+	}
+}
+
+// apiConcurrentPatch: patches of different fields made at the same time all
+// land, because each is read, merged and written in one transaction.
+func apiConcurrentPatch(t *testing.T, h http.Handler) {
+	r := mustCreate(t, h, "orders", `{"number":"A"}`)
+	path := "/orders/" + r.rec["id"].(string)
+	patches := []string{`{"total":7}`, `{"paid":true}`, `{"contact":"a@example.com"}`, `{"phone":"+84901234567"}`,
+		`{"website":"https://example.com"}`, `{"domain":"example.com"}`, `{"placed_at":"2026-01-01T00:00:00Z"}`,
+		`{"price":{"amount":5,"currency":"USD"}}`}
+	var wg sync.WaitGroup
+	for _, p := range patches {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if c := call(h, "PATCH", path, p); c.code != 200 {
+				t.Errorf("PATCH %s: %d %s", p, c.code, c.body)
+			}
+		}()
+	}
+	wg.Wait()
+	g := call(h, "GET", path, "")
+	for _, k := range []string{"total", "paid", "contact", "phone", "website", "domain", "placed_at", "price"} {
+		if g.rec[k] == nil {
+			t.Errorf("a patch was lost: %s is missing in %s", k, g.body)
+		}
+	}
+	if g.hdr.Get("ETag") != `"9"` {
+		t.Errorf("ETag %q, want one version per patch (\"9\")", g.hdr.Get("ETag"))
+	}
+
+	// a patch inside an object merges it
+	if c := call(h, "PATCH", path, `{"price":{"currency":"EUR"}}`); c.code != 200 {
+		t.Fatalf("patch of one member: %d %s", c.code, c.body)
+	}
+	if g := call(h, "GET", path, ""); !strings.Contains(g.body, `"amount":5`) || !strings.Contains(g.body, `"EUR"`) {
+		t.Errorf("the other member was lost: %s", g.body)
+	}
+}
+
+// apiSameAnswers: what a client gets back is the same on every Store.
+func apiSameAnswers(t *testing.T, h http.Handler) {
+	r := mustCreate(t, h, "orders", `{"number":"A","placed_at":"2026-11-27T15:04:05.123456789+07:00"}`)
+	if r.rec["placed_at"] != "2026-11-27T08:04:05.123456Z" {
+		t.Errorf("a time as answered to the POST: %v", r.rec["placed_at"])
+	}
+	id := r.rec["id"].(string)
+	if g := call(h, "GET", "/orders/"+id, ""); g.body != r.body {
+		t.Errorf("the answer to a GET differs from the answer to the POST:\n%s\n%s", g.body, r.body)
+	}
+	if g := call(h, "GET", "/orders/"+strings.ToUpper(id), ""); g.code != 200 {
+		t.Errorf("an upper-case id: %d", g.code)
+	}
+	for _, c := range []string{`{"number":"a\u0000b"}`, `{"number":"A","placed_at":"9999-12-31T23:00:00-05:00"}`} {
+		if p := call(h, "POST", "/orders", c); p.code != 400 {
+			t.Errorf("%s: want 400, got %d %s", c, p.code, p.body)
+		}
+	}
+	for _, q := range []string{"number=%00", "number=%ff", "number=a%zz"} {
+		if g := call(h, "GET", "/orders?"+q, ""); g.code != 400 {
+			t.Errorf("?%s: want 400, got %d", q, g.code)
+		}
+	}
+	if g := call(h, "GET", "/orders", ""); g.code != 200 || !strings.Contains(g.body, id) {
+		t.Errorf("list: %d", g.code)
+	}
+}
+
+// apiContendedPatch: many patches of one field at once all go through. On
+// PostgreSQL this leans on the pause between runs of a transaction that could not
+// be serialized; without it a share of them used up their runs and answered 409.
+func apiContendedPatch(t *testing.T, h http.Handler) {
+	r := mustCreate(t, h, "orders", `{"number":"A"}`)
+	path := "/orders/" + r.rec["id"].(string)
+	const n = 24
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := map[int]int{}
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := call(h, "PATCH", path, `{"total":`+strconv.Itoa(i)+`}`).code
+			mu.Lock()
+			codes[c]++
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if codes[200] != n {
+		t.Errorf("%d patches of one record at once: %v, want all 200", n, codes)
+	}
+	if g := call(h, "GET", path, ""); g.hdr.Get("ETag") != `"`+strconv.Itoa(n+1)+`"` {
+		t.Errorf("ETag %q, want one version per patch", g.hdr.Get("ETag"))
+	}
+}

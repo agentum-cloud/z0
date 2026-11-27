@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/agentum-cloud/z0/postgres"
 	"github.com/agentum-cloud/z0/storetest"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -67,19 +69,20 @@ func newDB(t *testing.T, rs []z0.Resource) *pgxpool.Pool {
 	return pool
 }
 
-func TestStore(t *testing.T) {
-	storetest.Run(t, func(t *testing.T, rs []z0.Resource) z0.Store {
-		s, err := postgres.New(newDB(t, rs), rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	})
+func newStore(t *testing.T, rs []z0.Resource) z0.Store {
+	s, err := postgres.New(newDB(t, rs), rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
+
+func TestStore(t *testing.T)    { storetest.Run(t, newStore) }
+func TestStoreAPI(t *testing.T) { storetest.RunAPI(t, newStore) }
 
 // TestWritesRunAtSerializable pins the project rule: every write transaction is SERIALIZABLE.
 func TestWritesRunAtSerializable(t *testing.T) {
-	s, err := postgres.New(newDB(t, storetest.Resources), storetest.Resources)
+	s, err := postgres.New(newDB(t, storetest.Resources()), storetest.Resources())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +97,50 @@ func TestWritesRunAtSerializable(t *testing.T) {
 
 func TestNewNeedsTheTables(t *testing.T) {
 	pool := newDB(t, nil) // a database without the tables
-	if _, err := postgres.New(pool, storetest.Resources); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := postgres.New(pool, storetest.Resources()); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("New on a database without tables: %v", err)
+	}
+}
+
+// TestRetryRules pins what Do does with the errors PostgreSQL gives: a failed
+// serialization is run again up to ten times and then reported as contention, a
+// unique violation is run again once.
+func TestRetryRules(t *testing.T) {
+	s, err := postgres.New(newDB(t, storetest.Resources()), storetest.Resources())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	failWith := func(code string, succeedOn int) (runs int, err error) {
+		err = s.RunForTest(ctx, func(tx pgx.Tx) error {
+			runs++
+			if runs == succeedOn {
+				return nil
+			}
+			return &pgconn.PgError{Code: code}
+		})
+		return
+	}
+	for _, c := range []struct {
+		code      string
+		succeedOn int
+		wantRuns  int
+		wantErr   bool
+	}{
+		{"40001", 3, 3, false}, // fails twice, then goes through
+		{"40P01", 2, 2, false}, // a deadlock is run again too
+		{"23505", 2, 2, false}, // a unique violation once
+		{"23P01", 2, 2, false},
+		{"40001", 0, 10, true}, // never serializes: ten runs, then contention
+		{"23505", 0, 2, true},  // a second violation is the answer
+		{"22021", 2, 1, true},  // any other error is final
+	} {
+		runs, err := failWith(c.code, c.succeedOn)
+		if runs != c.wantRuns || (err != nil) != c.wantErr {
+			t.Errorf("%s succeeding on run %d: %d runs, err %v; want %d runs, error %v", c.code, c.succeedOn, runs, err, c.wantRuns, c.wantErr)
+		}
+		if c.code == "40001" && c.wantErr && !errors.Is(err, z0.ErrContention) {
+			t.Errorf("the end of a serialization failure should be ErrContention, got %v", err)
+		}
 	}
 }

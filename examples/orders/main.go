@@ -35,7 +35,7 @@ func main() {
 		},
 	}}
 
-	var store z0.Store = z0.NewMemoryStore(orders)
+	var store z0.Store = z0.NewMemoryStore(orders...)
 	if *db != "" {
 		store = openPostgres(*db, orders)
 	}

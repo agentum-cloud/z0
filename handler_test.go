@@ -19,7 +19,7 @@ import (
 
 func newServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]Resource{order}, NewMemoryStore([]Resource{order}))
+	h, err := Handler([]Resource{order}, NewMemoryStore(order))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestConcurrentPatches(t *testing.T) {
 }
 
 func TestHandlerRejectsBadResources(t *testing.T) {
-	if _, err := Handler([]Resource{order, order}, NewMemoryStore(nil)); err == nil {
+	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
 		t.Fatal("want error for duplicate resources")
 	}
 }
@@ -534,10 +534,13 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 	if b := w.Body.String(); !(strings.Index(b, "n1") < strings.Index(b, "n2") && strings.Index(b, "n2") < strings.Index(b, "n3")) {
 		t.Errorf("restored record lost its place: %s", b)
 	}
-	for _, id := range []string{id3, "99"} { // live, and never existed
-		if w := do(h, "POST", "/orders/"+id+"/restore", ""); w.Code != 404 {
-			t.Errorf("restore %s: want 404, got %d", id, w.Code)
-		}
+	// restoring what is not deleted is not an error, and changes nothing
+	before := do(h, "GET", "/orders/"+id3, "").Body.String()
+	if w := do(h, "POST", "/orders/"+id3+"/restore", ""); w.Code != 200 || w.Body.String() != before {
+		t.Errorf("restore of a live record: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/orders/99/restore", ""); w.Code != 404 {
+		t.Errorf("restore of an id that was never one: %d", w.Code)
 	}
 }
 
@@ -661,9 +664,7 @@ func TestContentTypeAndBodyShape(t *testing.T) {
 // failing is a Store whose reads fail.
 type failing struct{ Store }
 
-func (failing) Get(context.Context, string, string) (Record, bool, error) {
-	return nil, false, errors.New("disk on fire")
-}
+func (failing) View(context.Context, func(Tx) error) error { return errors.New("disk on fire") }
 
 func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	var logs bytes.Buffer
@@ -671,7 +672,7 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	defer slog.SetDefault(old)
 
-	h, err := Handler([]Resource{order}, failing{NewMemoryStore([]Resource{order})})
+	h, err := Handler([]Resource{order}, failing{NewMemoryStore(order)})
 	if err != nil {
 		t.Fatal(err)
 	}

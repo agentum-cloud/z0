@@ -18,6 +18,12 @@
 // run and never executed by z0. [NewMemoryStore] keeps records in memory; the
 // postgres package keeps them in PostgreSQL.
 //
+// A [Store] is storage only: it runs transactions (Do for writes, View for
+// reads) whose [Tx] gets, lists, inserts and updates rows. The rules of the API
+// (versions, If-Match, soft delete, system fields) are written once in z0 and
+// run inside the Store's transaction, so a new Store does not repeat them. Its
+// tests are in the storetest package.
+//
 // Every record has the system fields id (a UUID v4), version (its ETag),
 // created_at, updated_at and deleted_at with the matching _by fields; a client
 // cannot write them and a resource cannot declare a field of the same name.

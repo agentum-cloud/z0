@@ -7,6 +7,7 @@ import (
 	"github.com/agentum-cloud/z0/storetest"
 )
 
-func TestMemoryStore(t *testing.T) {
-	storetest.Run(t, func(t *testing.T, rs []z0.Resource) z0.Store { return z0.NewMemoryStore(rs) })
-}
+func newMemory(t *testing.T, rs []z0.Resource) z0.Store { return z0.NewMemoryStore(rs...) }
+
+func TestMemoryStore(t *testing.T)    { storetest.Run(t, newMemory) }
+func TestMemoryStoreAPI(t *testing.T) { storetest.RunAPI(t, newMemory) }

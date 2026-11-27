@@ -1,12 +1,13 @@
 // Package postgres is the PostgreSQL Store of z0. Its tables are the ones
-// z0.SQL writes. Every write runs at SERIALIZABLE and is retried when
-// PostgreSQL asks for it.
+// z0.SQL writes. Every write transaction runs at SERIALIZABLE and is run again
+// when PostgreSQL asks for it.
 package postgres
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -17,8 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// maxAttempts bounds the retries of a write that PostgreSQL could not serialize.
-// ponytail: no back-off between attempts; add jitter if contention shows it is needed.
+// maxAttempts bounds the runs of a transaction that PostgreSQL could not serialize.
 const maxAttempts = 10
 
 type table struct {
@@ -37,7 +37,7 @@ type Store struct {
 	tables map[string]*table // by resource name
 }
 
-// New returns a Store over pool for rs, which must already have its tables (see z0.SQL).
+// New returns a Store over pool for rs, whose tables must already exist (see z0.SQL).
 func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 	if _, err := z0.SQL(rs); err != nil { // validates rs
 		return nil, err
@@ -75,17 +75,6 @@ func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 	return s, nil
 }
 
-// fail turns the violation of a unique index into the ConflictError of its field.
-func (t *table) fail(err error) error {
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "23505" {
-		if field, ok := t.unique[pe.ConstraintName]; ok {
-			return &z0.ConflictError{Field: field}
-		}
-	}
-	return err
-}
-
 func (s *Store) table(resource string) (*table, error) {
 	t := s.tables[resource]
 	if t == nil {
@@ -94,8 +83,73 @@ func (s *Store) table(resource string) (*table, error) {
 	return t, nil
 }
 
-type querier interface {
+// fail turns the violation of a unique index into the ConflictError of its
+// field. The error keeps the database's, so the retry rule in run still sees 23505.
+func (t *table) fail(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		if field, ok := t.unique[pe.ConstraintName]; ok {
+			return &z0.ConflictError{Field: field, Err: err}
+		}
+	}
+	return err
+}
+
+// db is what a pool and a transaction both do.
+type db interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// pgTx is the z0.Tx of one transaction, or of a read straight on the pool.
+type pgTx struct {
+	ctx   context.Context
+	s     *Store
+	q     db
+	write bool
+}
+
+// Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL
+// cannot serialize it (40001, 40P01, up to maxAttempts runs) and once when a
+// unique index says no (23505, 23P01), so a writer that lost a race to the same
+// value is told so by the second run.
+func (s *Store) Do(ctx context.Context, fn func(tx z0.Tx) error) error {
+	return s.run(ctx, func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx, write: true}) })
+}
+
+// View runs fn on the pool: each read is one statement at the default isolation.
+func (s *Store) View(ctx context.Context, fn func(tx z0.Tx) error) error {
+	return fn(&pgTx{ctx: ctx, s: s, q: s.pool})
+}
+
+func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	serial, unique := 0, 0
+	for {
+		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, fn)
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) {
+			return err
+		}
+		switch pe.Code {
+		case "40001", "40P01":
+			if serial++; serial < maxAttempts {
+				// a short random pause, longer each time, so the writers that clashed do not clash again at once
+				pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+				select {
+				case <-time.After(pause):
+					continue
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return fmt.Errorf("%w: %v", z0.ErrContention, err)
+		case "23505", "23P01":
+			if unique++; unique < 2 {
+				continue
+			}
+		}
+		return err
+	}
 }
 
 // uuid parses an id; ok is false for text that is no UUID, which no record has.
@@ -108,7 +162,7 @@ func uuid(id string) (u [16]byte, ok bool) {
 }
 
 // rows reads every row of a query into records.
-func (t *table) rows(ctx context.Context, q querier, sql string, args ...any) ([]z0.Record, error) {
+func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]z0.Record, error) {
 	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
@@ -125,33 +179,57 @@ func (t *table) rows(ctx context.Context, q querier, sql string, args ...any) ([
 	return out, rows.Err()
 }
 
-// find returns the record with id; live restricts it to the not deleted ones.
-func (t *table) find(ctx context.Context, q querier, id string, live bool) (z0.Record, bool, error) {
+func (tx *pgTx) Get(resource, id string) (z0.Record, bool, error) {
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, false, err
+	}
 	u, ok := uuid(id)
 	if !ok {
 		return nil, false, nil
 	}
-	sql := t.sel + ` WHERE "id" = $1`
-	if live {
-		sql += ` AND "deleted_at" IS NULL`
-	}
-	recs, err := t.rows(ctx, q, sql, u)
+	recs, err := t.rows(tx.ctx, tx.q, t.sel+` WHERE "id" = $1`, u)
 	if err != nil || len(recs) == 0 {
 		return nil, false, err
 	}
 	return recs[0], true, nil
 }
 
-func (t *table) write(ctx context.Context, tx pgx.Tx, rec z0.Record) error {
-	_, err := tx.Exec(ctx, t.update, t.r.Values(rec)...)
-	return err
+func (tx *pgTx) Insert(resource string, rec z0.Record) error {
+	if !tx.write {
+		return z0.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return err
+	}
+	_, err = tx.q.Exec(tx.ctx, t.insert, t.r.Values(rec)...)
+	return t.fail(err)
+}
+
+func (tx *pgTx) Update(resource string, rec z0.Record) error {
+	if !tx.write {
+		return z0.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.q.Exec(tx.ctx, t.update, t.r.Values(rec)...)
+	if err != nil {
+		return t.fail(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return z0.ErrNotFound
+	}
+	return nil
 }
 
 // ops maps the operators of a Filter to SQL; the names are a fixed set.
 var ops = map[string]string{"eq": "=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
 
-func (s *Store) List(ctx context.Context, resource string, q z0.Query) ([]z0.Record, error) {
-	t, err := s.table(resource)
+func (tx *pgTx) List(resource string, q z0.Query) ([]z0.Record, error) {
+	t, err := tx.s.table(resource)
 	if err != nil {
 		return nil, err
 	}
@@ -192,103 +270,9 @@ func (s *Store) List(ctx context.Context, resource string, q z0.Query) ([]z0.Rec
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	sql += fmt.Sprintf(` ORDER BY "%s" %s, "id" %s LIMIT %s`, q.SortField, dir, dir, arg(q.Limit))
-	recs, err := t.rows(ctx, s.pool, sql, args...)
+	recs, err := t.rows(tx.ctx, tx.q, sql, args...)
 	if recs == nil {
 		recs = []z0.Record{}
 	}
 	return recs, err
-}
-
-func (s *Store) Get(ctx context.Context, resource, id string) (z0.Record, bool, error) {
-	t, err := s.table(resource)
-	if err != nil {
-		return nil, false, err
-	}
-	return t.find(ctx, s.pool, id, true)
-}
-
-func (s *Store) Create(ctx context.Context, resource string, rec z0.Record, by z0.Stamp) (z0.Record, error) {
-	t, err := s.table(resource)
-	if err != nil {
-		return nil, err
-	}
-	var out z0.Record
-	err = s.run(ctx, func(tx pgx.Tx) error {
-		out = z0.StampCreate(rec, by)
-		_, err := tx.Exec(ctx, t.insert, t.r.Values(out)...)
-		return err
-	})
-	return out, t.fail(err)
-}
-
-func (s *Store) Update(ctx context.Context, resource, id string, rec z0.Record, by z0.Stamp, ifMatch int64) (z0.Record, bool, error) {
-	return s.change(ctx, resource, id, true, ifMatch, func(old z0.Record) z0.Record { return z0.StampUpdate(old, rec, by) })
-}
-
-func (s *Store) Delete(ctx context.Context, resource, id string, by z0.Stamp, ifMatch int64) (bool, error) {
-	_, ok, err := s.change(ctx, resource, id, true, ifMatch, func(old z0.Record) z0.Record { return z0.StampDelete(old, by) })
-	return ok, err
-}
-
-func (s *Store) Restore(ctx context.Context, resource, id string, by z0.Stamp) (z0.Record, bool, error) {
-	return s.change(ctx, resource, id, false, 0, func(old z0.Record) z0.Record { return z0.StampRestore(old, by) })
-}
-
-// change reads a record, derives its replacement and writes it, in one
-// SERIALIZABLE transaction. live true needs a live record, false a deleted one.
-// A set ifMatch must be the version read inside the transaction, so a writer
-// that got in between makes this one fail (40001, retried, then the check fails).
-func (s *Store) change(ctx context.Context, resource, id string, live bool, ifMatch int64, next func(old z0.Record) z0.Record) (z0.Record, bool, error) {
-	t, err := s.table(resource)
-	if err != nil {
-		return nil, false, err
-	}
-	var out z0.Record
-	var found bool
-	err = s.run(ctx, func(tx pgx.Tx) error {
-		out, found = nil, false
-		old, ok, err := t.find(ctx, tx, id, live)
-		if err != nil {
-			return err
-		}
-		if _, deleted := old["deleted_at"]; !live && ok && !deleted { // Restore of a live record
-			ok = false
-		}
-		if !ok {
-			return nil
-		}
-		if ifMatch != 0 && z0.Version(old) != ifMatch {
-			return z0.ErrPreconditionFailed
-		}
-		out, found = next(old), true
-		return t.write(ctx, tx, out)
-	})
-	if err != nil { // no record when the write failed
-		return nil, false, t.fail(err)
-	}
-	return out, found, nil
-}
-
-// run executes fn in a SERIALIZABLE transaction. It retries on 40001 and 40P01
-// (up to maxAttempts) and once on 23505 and 23P01.
-func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
-	serial, unique := 0, 0
-	for {
-		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, fn)
-		var pe *pgconn.PgError
-		if !errors.As(err, &pe) {
-			return err
-		}
-		switch pe.Code {
-		case "40001", "40P01":
-			if serial++; serial < maxAttempts {
-				continue
-			}
-		case "23505", "23P01":
-			if unique++; unique < 2 {
-				continue
-			}
-		}
-		return err
-	}
 }

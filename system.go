@@ -62,11 +62,11 @@ func (s Stamp) set(rec Record, prefix string) {
 	}
 }
 
-// The Stamp functions say what each change does to the system fields, once, for
-// every Store. Create takes rec over; the others return a new Record.
+// The stamp functions say what each change does to the system fields, once, for
+// every Store: create and update take rec over, the others return a new Record.
 
-// StampCreate sets id, created_* and updated_* on rec.
-func StampCreate(rec Record, by Stamp) Record {
+// stampCreate sets id, created_* and updated_* on rec.
+func stampCreate(rec Record, by Stamp) Record {
 	rec["id"] = newID()
 	setVersion(rec, 1)
 	by.set(rec, "created")
@@ -74,11 +74,11 @@ func StampCreate(rec Record, by Stamp) Record {
 	return rec
 }
 
-// StampUpdate makes rec (the new user fields) the replacement of old: id and
+// stampUpdate makes rec (the new user fields) the replacement of old: id and
 // created_* are kept, updated_* is set. It takes rec over.
-func StampUpdate(old, rec Record, by Stamp) Record {
+func stampUpdate(old, rec Record, by Stamp) Record {
 	rec["id"] = old["id"]
-	setVersion(rec, Version(old)+1)
+	setVersion(rec, version(old)+1)
 	rec["created_at"] = old["created_at"]
 	if v, ok := old["created_by"]; ok {
 		rec["created_by"] = v
@@ -87,18 +87,18 @@ func StampUpdate(old, rec Record, by Stamp) Record {
 	return rec
 }
 
-// StampDelete returns old with deleted_* set.
-func StampDelete(old Record, by Stamp) Record {
+// stampDelete returns old with deleted_* set.
+func stampDelete(old Record, by Stamp) Record {
 	rec := copyRecord(old)
-	setVersion(rec, Version(old)+1)
+	setVersion(rec, version(old)+1)
 	by.set(rec, "deleted")
 	return rec
 }
 
-// StampRestore returns old with deleted_* cleared and updated_* set.
-func StampRestore(old Record, by Stamp) Record {
+// stampRestore returns old with deleted_* cleared and updated_* set.
+func stampRestore(old Record, by Stamp) Record {
 	rec := copyRecord(old)
-	setVersion(rec, Version(old)+1)
+	setVersion(rec, version(old)+1)
 	delete(rec, "deleted_at")
 	delete(rec, "deleted_by")
 	by.set(rec, "updated")
@@ -113,11 +113,15 @@ func copyRecord(r Record) Record {
 	return c
 }
 
-// Version is the version of rec: 1 when created, one more after every write.
+// version is the version of rec: 1 when created, one more after every write.
 // It is the record's ETag.
-func Version(rec Record) int64 {
+func version(rec Record) int64 {
 	n, _ := rec["version"].(json.Number).Int64()
 	return n
 }
 
 func setVersion(rec Record, v int64) { rec["version"] = json.Number(strconv.FormatInt(v, 10)) }
+
+// NewRecord returns rec as a new record: id, version, created_* and updated_*
+// set. It exists for the tests of a Store, which have to hand it complete records.
+func NewRecord(rec Record, by Stamp) Record { return stampCreate(rec, by) }
