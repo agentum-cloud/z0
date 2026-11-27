@@ -50,6 +50,7 @@ const MaxSafeInt = 1<<53 - 1
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
 type typeInfo struct {
+	Name    string // what the API calls the type: an error says "email", not 6
 	Schema  map[string]any
 	Check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
 	SqlType string           // the PostgreSQL type of the column that holds a value of this type
@@ -135,6 +136,7 @@ func UUIDBytes(s string) (b [16]byte, ok bool) {
 // the Stores all read it, so a new Type is added here and in the const block above.
 var Types = map[Type]typeInfo{
 	String: {
+		Name:      "string",
 		Form:      "text",
 		Schema:    map[string]any{"type": "string"},
 		Check:     str(String, func(string) bool { return true }),
@@ -142,42 +144,49 @@ var Types = map[Type]typeInfo{
 		SqlType:   "text", codec: plain,
 	},
 	Int: {
+		Name:    "int",
 		Form:    "a whole number between -9007199254740991 and 9007199254740991",
 		Schema:  map[string]any{"type": "integer", "format": "int64", "minimum": -MaxSafeInt, "maximum": MaxSafeInt},
 		Check:   validInt,
 		SqlType: "bigint", codec: intCodec,
 	},
 	Bool: {
+		Name:    "bool",
 		Form:    "true or false",
 		Schema:  map[string]any{"type": "boolean"},
 		Check:   func(v any) bool { _, ok := v.(bool); return ok },
 		SqlType: "boolean", codec: plain,
 	},
 	Time: {
+		Name:    "time",
 		Form:    "an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z",
 		Schema:  map[string]any{"type": "string", "format": "date-time"},
 		Check:   str(Time, validTime),
 		SqlType: "timestamptz", codec: timeCodec, Normalize: normalizeTime,
 	},
 	Email: {
+		Name:    "email",
 		Form:    "an email address, such as a@example.com",
 		Schema:  map[string]any{"type": "string", "format": "email", "maxLength": MaxEmail, "description": "kept in lower case"},
 		Check:   str(Email, validEmail),
 		SqlType: "text", codec: plain, Normalize: func(s string) string { return nfc(strings.ToLower(s)) },
 	},
 	Phone: {
+		Name:    "phone",
 		Form:    "a phone number in E.164 form, such as +84901234567",
 		Schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
 		Check:   str(Phone, e164.MatchString),
 		SqlType: "text", codec: plain, Normalize: nfc,
 	},
 	URL: {
+		Name:    "url",
 		Form:    "an absolute http or https URL, such as https://example.com",
 		Schema:  map[string]any{"type": "string", "format": "uri", "maxLength": MaxURL},
 		Check:   str(URL, validURL),
 		SqlType: "text", codec: plain, Normalize: nfc,
 	},
 	Domain: {
+		Name:    "domain",
 		Form:    "a host name of at least two labels, such as example.com",
 		Schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": MaxDomain},
 		Check:   str(Domain, validDomain),
@@ -209,9 +218,7 @@ func nfc(s string) string {
 // isolate, which make a value display other than it is. ZWJ, ZWNJ, variation selectors
 // and the LRM and RLM marks stay: emoji, Persian and Arabic need them.
 func forbidden(t Type, s string) string {
-	switch t {
-	case String, Email, Phone, URL, Domain:
-	default:
+	if t == Time { // the only string type that is not text
 		return ""
 	}
 	for _, r := range s {
@@ -233,6 +240,9 @@ func forbidden(t Type, s string) string {
 // Forbidden is forbidden for a decoded JSON value v of a field of type t.
 func Forbidden(t Type, v any) string {
 	s, _ := v.(string)
+	if Types[t].Schema["type"] != "string" { // a number or a bool has no characters
+		return ""
+	}
 	return forbidden(t, s)
 }
 
@@ -332,9 +342,8 @@ func normalizeTime(s string) string {
 
 // String is the name the API uses for a type, so an error says "email", not 6.
 func (t Type) String() string {
-	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain"}
-	if t >= 0 && int(t) < len(names) {
-		return names[t]
+	if i, ok := Types[t]; ok {
+		return i.Name
 	}
 	return fmt.Sprintf("Type(%d)", int(t))
 }

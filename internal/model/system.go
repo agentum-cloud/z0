@@ -12,23 +12,32 @@ import (
 	"uuid"
 )
 
-// SystemFields are added to every resource by z0. The Store sets them, the
-// client cannot write them, and a resource cannot declare a field of the same name.
-var SystemFields = []struct {
+// systemField is a column z0 adds to every table. All but id take their schema,
+// column type and codec from the Type they hold, so Types is their only home.
+type systemField struct {
 	Name   string
 	Schema map[string]any
 	typ    string // the PostgreSQL type of the column
 	null   bool   // the column may be NULL
 	codec  codec
-}{
-	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid", false, uuidCodec},
-	{"version", map[string]any{"type": "integer", "format": "int64"}, "bigint", false, intCodec},
-	{"created_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", false, timeCodec},
-	{"updated_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", false, timeCodec},
-	{"created_by", map[string]any{"type": "string"}, "text", true, plain},
-	{"updated_by", map[string]any{"type": "string"}, "text", true, plain},
-	{"deleted_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz", true, timeCodec},
-	{"deleted_by", map[string]any{"type": "string"}, "text", true, plain},
+}
+
+func systemOf(name string, t Type, null bool) systemField {
+	i := Types[t]
+	return systemField{name, i.Schema, i.SqlType, null, i.codec}
+}
+
+// SystemFields are added to every resource by z0. The Store sets them, the
+// client cannot write them, and a resource cannot declare a field of the same name.
+var SystemFields = []systemField{
+	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid", false, uuidCodec}, // the one with no Type: a uuid column
+	systemOf("version", Int, false),
+	systemOf("created_at", Time, false),
+	systemOf("updated_at", Time, false),
+	systemOf("created_by", String, true),
+	systemOf("updated_by", String, true),
+	systemOf("deleted_at", Time, true),
+	systemOf("deleted_by", String, true),
 }
 
 // StripSystem removes the system fields a client sent; they are read-only.

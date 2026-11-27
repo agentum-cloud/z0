@@ -85,3 +85,23 @@ func TestAnIdIsTheCanonicalForm(t *testing.T) {
 		t.Errorf("newID() = %q, want a canonical version 4 id", got)
 	}
 }
+
+// TestATypeIsOneRow: the name, and the refusal of a bidirectional override, come from the row of Types, so a new
+// Type needs no other list: every type has its own name, and every text type (a string that is not a Time) refuses U+202E.
+func TestATypeIsOneRow(t *testing.T) {
+	names := map[string]Type{}
+	for ty := range TypeCount {
+		name := Types[ty].Name
+		if name == "" || ty.String() != name {
+			t.Errorf("type %d: name %q, String %q", ty, name, ty.String())
+		}
+		if other, dup := names[name]; dup {
+			t.Errorf("types %d and %d are both called %q", other, ty, name)
+		}
+		names[name] = ty
+		isText := Types[ty].Schema["type"] == "string" && ty != Time
+		if got := Forbidden(ty, "a‮b"); isText != (got != "") {
+			t.Errorf("%v: Forbidden says %q for U+202E, text is %v", ty, got, isText)
+		}
+	}
+}
