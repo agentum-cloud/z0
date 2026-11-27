@@ -12,20 +12,23 @@ import (
 	"github.com/agentum-cloud/z0/internal/generate"
 )
 
-const usage = "usage: z0 generate [-check] [dir]   write z0_gen.go, the list of the schema types of the package in dir (default .)\n"
+const usage = "usage: z0 generate [-check] [dir]   write z0_gen.go, the list of the schema types of the package in dir (default .)"
+
+// say prints one line; a failed write to a terminal has no better remedy.
+func say(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, a...) }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "generate" {
-		fmt.Fprint(stderr, usage)
+		say(stderr, usage)
 		return 2
 	}
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	check := fs.Bool("check", false, "write nothing; exit 1 when z0_gen.go is out of date")
 	if fs.Parse(args[1:]) != nil || fs.NArg() > 1 {
-		fmt.Fprint(stderr, usage)
+		say(stderr, usage)
 		return 2
 	}
 	dir := "."
@@ -35,28 +38,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *check {
 		stale, err := generate.Stale(dir)
 		if err != nil {
-			fmt.Fprintln(stderr, "z0:", err)
+			say(stderr, "z0:", err)
 			return 1
 		}
 		if stale {
-			fmt.Fprintln(stderr, "z0_gen.go is out of date: run go generate")
+			say(stderr, "z0_gen.go is out of date: run go generate")
 			return 1
 		}
-		fmt.Fprintln(stdout, "z0_gen.go: up to date")
+		say(stdout, "z0_gen.go: up to date")
 		return 0
 	}
 	_, n, err := generate.Plan(dir)
 	if err == nil {
 		var changed bool
 		if changed, err = generate.Generate(dir); err == nil && !changed {
-			fmt.Fprintln(stdout, "z0_gen.go: up to date")
+			say(stdout, "z0_gen.go: up to date")
 			return 0
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "z0:", err)
+		say(stderr, "z0:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "z0_gen.go: %d schemas\n", n)
+	say(stdout, "z0_gen.go:", n, "schemas")
 	return 0
 }
