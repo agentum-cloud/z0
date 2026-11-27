@@ -52,6 +52,7 @@ It opens `href` again, finds the control, and sends it as hypermedia.md §2 says
    `Idempotency-Key`. The control's `href` passes §3, and its method is GET, POST, PUT, PATCH or DELETE.
 4. A GET control sends a query string made from the values with `url.Values`; a field the document does not list is refused.
 5. It follows no redirect: a 3xx answer is an error and nothing is sent to its `Location`.
+6. A string of `input` that is a cut copy of the field just read (that is longer than 2,000 characters, begins with its first 2,000 and is not all of it) is refused: the field was cut in what the agent read. An edit inside those first 2,000 characters is not caught.
 
 The answer is the same envelope as `open`, or a problem with its `code`; a problem is an error result. One sentence
 tells what to do for a 412: open the record again and retry with the new `etag`; the `detail` says the rest.
