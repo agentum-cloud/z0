@@ -51,7 +51,7 @@ func Lint(ctx context.Context, cfg Config, n int) ([]Diagnostic, error) {
 	}
 	restore, err := drv.Snapshot(ctx)
 	if _, ok := errors.AsType[*migrate.NotCleanError](err); ok {
-		return nil, fmt.Errorf("the development database holds tables of its own (%v): use an empty one, it is replayed and wiped", err)
+		return nil, fmt.Errorf("the development database holds tables of its own (%w): use an empty one, it is replayed and wiped", err)
 	}
 	if err != nil {
 		return nil, err

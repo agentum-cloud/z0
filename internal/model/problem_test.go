@@ -3,7 +3,10 @@
 
 package model
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 // Every fault comes back, one resource's after another's, each saying where it is.
 func TestValidateAllReturnsEveryProblem(t *testing.T) {
@@ -24,5 +27,13 @@ func TestValidateAllReturnsEveryProblem(t *testing.T) {
 	}
 	if len(Problems(rs[0].Validate())) != 3 || Problems(nil) != nil {
 		t.Errorf("Validate: %v", rs[0].Validate())
+	}
+}
+
+// A fault wrapped with %w is still found.
+func TestProblemsFindsAWrappedProblem(t *testing.T) {
+	p := bad("a", "x", "boom")
+	if ps := Problems(fmt.Errorf("while checking: %w", p)); len(ps) != 1 || ps[0] != p {
+		t.Errorf("Problems of a wrapped problem: %v", ps)
 	}
 }

@@ -74,14 +74,12 @@ func (p *Problem) Error() string { return p.Msg }
 
 // Problems returns the faults inside err, which Validate and ValidateAll return as an errors.Join of them, in order.
 func Problems(err error) (ps []*Problem) {
-	switch e := err.(type) {
-	case nil:
-	case *Problem:
-		ps = append(ps, e)
-	case interface{ Unwrap() []error }:
-		for _, x := range e.Unwrap() {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, x := range j.Unwrap() {
 			ps = append(ps, Problems(x)...)
 		}
+	} else if p, ok := errors.AsType[*Problem](err); ok {
+		ps = append(ps, p)
 	}
 	return ps
 }

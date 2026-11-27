@@ -101,7 +101,7 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*m
 	case errors.Is(err, migrate.ErrNoPlan):
 		return nil, dir, nil
 	case errors.As(err, &clean):
-		return nil, nil, fmt.Errorf("the development database holds tables of its own (%v): use an empty one, it is replayed and wiped", err)
+		return nil, nil, fmt.Errorf("the development database holds tables of its own (%w): use an empty one, it is replayed and wiped", err)
 	case errors.As(err, &bad):
 		return nil, nil, fmt.Errorf("the migration file %s does not replay: %w", bad.File.Name(), bad.Err)
 	}

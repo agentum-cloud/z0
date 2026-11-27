@@ -108,7 +108,7 @@ func flat(err error) []error {
 
 // rank is the key that orders errors: the file, then the line; an error that has no place goes last.
 func rank(err error) string {
-	if e, ok := err.(*declError); ok && e.at.file != "" {
+	if e, ok := errors.AsType[*declError](err); ok && e.at.file != "" {
 		return fmt.Sprintf("0%s:%09d", e.at.file, e.at.line)
 	}
 	return "1"
