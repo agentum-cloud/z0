@@ -122,7 +122,8 @@ func newConfig(opts []Option) config {
 }
 
 // newHandler serves the API (see newAPI) and, unless WithoutMCP says not, the MCP server at /mcp. The MCP server reaches the API
-// itself, in this process, never through /mcp, and /mcp is no resource of the API.
+// itself, in this process, never through /mcp, and /mcp is no resource of the API. /mcp keeps no session (the two tools need no stream),
+// so a GET of it answers 405.
 func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	api, err := newAPI(rs, store, c)
 	if err != nil || c.noMCP {
@@ -133,7 +134,7 @@ func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler,
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil))
+	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true}))
 	mux.Handle("/", api)
 	return mux, nil
 }

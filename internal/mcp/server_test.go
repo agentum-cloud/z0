@@ -80,11 +80,19 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/svc/things" && r.Method == "GET" && r.URL.RawQuery == "":
 		doc(200, "", map[string]any{"_links": map[string]any{"self": map[string]any{"href": "/svc/things"}}, "_controls": map[string]any{
 			"create": map[string]any{"method": "POST", "href": "/svc/things", "type": "application/json"},
-			"search": map[string]any{"method": "GET", "href": "/svc/things", "fields": []any{map[string]any{"name": "status"}, map[string]any{"name": "limit"}}}}})
+			"search": map[string]any{"method": "GET", "href": "/svc/things", "fields": []any{map[string]any{"name": "status"}, map[string]any{"name": "limit"}, map[string]any{"name": "total_gte"}}},
+			"big":    map[string]any{"method": "POST", "href": "/svc/things/big", "type": "application/json"}}})
 	case r.URL.Path == "/svc/things" && r.Method == "GET":
 		doc(200, "", map[string]any{"_items": []any{}})
 	case r.URL.Path == "/svc/things/1" && r.Method == "GET":
 		doc(200, `"1.z0"`, record)
+	case r.URL.Path == "/svc/things/long" && r.Method == "GET":
+		doc(200, `"1.z0"`, map[string]any{"number": strings.Repeat("n", 5000), "_controls": map[string]any{
+			"patch":   map[string]any{"method": "PATCH", "href": "/svc/things/1", "type": "application/merge-patch+json", "headers": map[string]any{"If-Match": `"1.z0"`}},
+			"replace": map[string]any{"method": "PUT", "href": "/svc/things/1", "type": "application/json", "headers": map[string]any{"If-Match": `"1.z0"`}}}})
+	case r.URL.Path == "/svc/things/big" && r.Method == "POST": // a write that echoes more than a result may hold
+		w.Header().Set("Location", "/svc/things/big/1")
+		doc(201, `"1.z0"`, map[string]any{"title": strings.Repeat("x", 50000)})
 	case strings.HasPrefix(r.URL.Path, "/svc/things") && r.Method != "GET":
 		record["version"] = 2
 		doc(200, `"2.z0"`, record)
@@ -94,7 +102,10 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", hyper)
 		_, _ = w.Write(bytes.Repeat([]byte("x"), maxBody+10))
 	case r.URL.Path == "/svc/big":
-		doc(200, "", map[string]any{"_links": map[string]any{}, "blob": strings.Repeat("x", 50000)})
+		doc(200, "", map[string]any{"_links": map[string]any{}, "blob": slices.Repeat([]any{strings.Repeat("x", 1000)}, 50)})
+	case r.URL.Path == "/svc/long":
+		doc(200, "", map[string]any{"_links": map[string]any{"self": map[string]any{"href": "/svc/long"}, "next": map[string]any{"href": "/svc/long?after=" + strings.Repeat("c", 2500)}}, "title": strings.Repeat("é", 2001), "ok": strings.Repeat("é", 2000),
+			"_items": []any{map[string]any{"note": strings.Repeat("y", 3000)}}})
 	default:
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(404)
@@ -370,5 +381,86 @@ func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
 		if strings.Contains(out, leak) {
 			t.Errorf("the log has %q: %s", leak, out)
 		}
+	}
+}
+
+func TestNumbers(t *testing.T) {
+	cs, st := start(t)
+	for _, c := range []struct {
+		in   any
+		want string
+	}{{1000000, "1000000"}, {12345678901, "12345678901"}, {0.5, "0.5"}, {-3, "-3"}} {
+		if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"total_gte": c.in}}); isErr {
+			t.Fatal(text)
+		}
+		if q := st.last().Query; q != "total_gte="+c.want {
+			t.Errorf("search %v: query %q, want total_gte=%s", c.in, q, c.want)
+		}
+		if _, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "remove", "version": c.in}); isErr {
+			t.Fatal("remove")
+		}
+		if got := st.last().Header.Get("If-Match"); got != `"`+c.want+`"` {
+			t.Errorf("version %v: If-Match %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestAReadCutsALongStringAndNamesIt(t *testing.T) {
+	cs, _ := start(t)
+	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/long"})
+	var r struct {
+		Document struct {
+			Title string
+			OK    string                               `json:"ok"`
+			Items []struct{ Note string }              `json:"_items"`
+			Links struct{ Next struct{ Href string } } `json:"_links"`
+		}
+		Cut []string
+	}
+	if err := json.Unmarshal([]byte(text), &r); err != nil || isErr {
+		t.Fatalf("%v %v %.200s", err, isErr, text)
+	}
+	if n := len([]rune(r.Document.Title)); n != 2000 || len([]rune(r.Document.OK)) != 2000 || len(r.Document.Items[0].Note) != 2000 {
+		t.Errorf("lengths %d %d %d", n, len([]rune(r.Document.OK)), len(r.Document.Items[0].Note))
+	}
+	if !slices.Equal(r.Cut, []string{"_items[0].note", "title"}) {
+		t.Errorf("cut %v", r.Cut)
+	}
+	if h := r.Document.Links.Next.Href; h != "/svc/long?after="+strings.Repeat("c", 2500) { // a cut next link breaks paging
+		t.Errorf("the next href was changed: %d characters", len(h))
+	}
+}
+
+func TestACutValueIsNotWrittenBack(t *testing.T) {
+	cs, st := start(t)
+	text, _ := call(t, cs, "open", map[string]any{"href": "/svc/things/long"})
+	var r struct{ Document struct{ Number string } }
+	if err := json.Unmarshal([]byte(text), &r); err != nil || len([]rune(r.Document.Number)) != maxString {
+		t.Fatalf("%v %.100s", err, text)
+	}
+	n := len(st.requests())
+	for _, c := range []string{"patch", "replace"} {
+		text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": c, "version": "1.z0", "input": map[string]any{"number": r.Document.Number + " fixed"}})
+		if !isErr || !strings.Contains(text, "the field number was cut in what you read") {
+			t.Errorf("%s: %v %s", c, isErr, text)
+		}
+	}
+	if got := len(st.requests()); got != n+2 { // only the two reads, no write
+		t.Errorf("a write was sent: %d requests after %d", got, n)
+	}
+	// the whole value goes through
+	if _, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": "patch", "version": "1.z0", "input": map[string]any{"number": strings.Repeat("n", 5000)}}); isErr {
+		t.Error("a whole value was refused")
+	}
+	if r := st.last(); r.Method != "PATCH" || len(r.Body) < 5000 {
+		t.Errorf("%s %d", r.Method, len(r.Body))
+	}
+}
+
+func TestAWriteTooLongToReturnSaysItWasDone(t *testing.T) {
+	cs, _ := start(t)
+	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "big", "input": map[string]any{"title": "x"}})
+	if isErr || text != `{"status":201,"etag":"\"1.z0\"","location":"/svc/things/big/1"}` {
+		t.Errorf("%v %s", isErr, text)
 	}
 }
