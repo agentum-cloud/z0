@@ -7,17 +7,28 @@ package docs
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
-var examples = []string{
-	"examples/orders/z0/schema/order.go",
-	"examples/orders/z0/schema/z0_gen.go",
-	"examples/orders/main.go",
+// examples lists the Go files of examples/orders, read from the directory so that a new file cannot be left out.
+func examples(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	for _, dir := range []string{"examples/orders", "examples/orders/z0/schema"} {
+		entries, err := os.ReadDir("../../" + dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") {
+				files = append(files, dir+"/"+e.Name())
+			}
+		}
+	}
+	return files
 }
-
-const directive = "//go:generate go run github.com/agentum-cloud/z0/cmd/z0 generate ."
 
 var goBlock = regexp.MustCompile("(?s)```go\n(.*?)```")
 
@@ -30,15 +41,13 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-// Every example file is in the README and in schema.md byte for byte, and every Go block of both is an example file
-// (which go build compiles) or the generate directive.
+// Every example file (but the second type) is in the README and in schema.md byte for byte, and every Go block of both is an example file
+// (which go build compiles).
 func TestGoBlocksAreTheExamples(t *testing.T) {
+	names := examples(t)
 	var files []string
-	for _, e := range examples {
+	for _, e := range names {
 		files = append(files, read(t, e))
-	}
-	if g := read(t, "examples/orders/z0/schema/generate.go"); !strings.Contains(g, directive) {
-		t.Fatalf("generate.go no longer holds the directive of the documents")
 	}
 	for _, doc := range []string{"README.md", "docs/schema.md"} {
 		text := read(t, doc)
@@ -48,17 +57,13 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 			for _, b := range blocks {
 				found = found || b[1] == f
 			}
-			if !found {
-				t.Errorf("%s: no Go block is the bytes of %s", doc, examples[i])
+			if !found && !strings.HasSuffix(names[i], "/product.go") { // a second type, the same as order.go
+				t.Errorf("%s: no Go block is the bytes of %s", doc, names[i])
 			}
 		}
 		for _, b := range blocks {
-			ok := strings.TrimSpace(b[1]) == directive
-			for _, f := range files {
-				ok = ok || b[1] == f
-			}
-			if !ok {
-				t.Errorf("%s: a Go block is neither an example file nor the directive:\n%s", doc, b[1])
+			if !slices.Contains(files, b[1]) {
+				t.Errorf("%s: a Go block is not an example file:\n%s", doc, b[1])
 			}
 		}
 	}

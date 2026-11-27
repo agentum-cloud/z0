@@ -154,16 +154,19 @@ There is no authentication yet: `/mcp` has the same exposure as the API.
 
 ## 4. The generator
 
-`z0 generate [dir]` writes `z0_gen.go` in the package of `dir` (default `.`): every package-level struct type that embeds
+`go tool z0 generate [dir]` writes `z0_gen.go` in the package of `dir` (default `.`): every package-level struct type that embeds
 `z0.Schema`, sorted by name. It reads the source and checks no field; the declarations are checked when the program starts.
-Put the directive in any file of the package:
+Install it once with `go get -tool github.com/agentum-cloud/z0/cmd/z0`, and put the directive in any file of the package:
 
 ```go
-//go:generate go run github.com/agentum-cloud/z0/cmd/z0 generate .
+package schema
+
+// z0_gen.go lists every schema type of this package; add a type in a new file, then run go generate ./...
+//go:generate go tool z0 generate .
 ```
 
-A new resource is a new file, then `go generate ./...`. In CI, `z0 generate -check [dir]` writes nothing and exits 1 when the
-file is out of date.
+A new resource is a new file, then `go generate ./...`. Forgetting `go generate` is silent: `serve` starts without the new resource. In CI, `go tool z0 generate -check [dir]` writes
+nothing and exits 1 when the file is out of date.
 
 ## 5. Migrations and the check at start
 
