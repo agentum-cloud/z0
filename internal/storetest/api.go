@@ -6,6 +6,7 @@ package storetest
 import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -41,9 +42,45 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store
 			if err != nil {
 				t.Fatal(err)
 			}
-			fn(t, h)
+			fn(t, versioned(h))
 		})
 	}
+}
+
+// versioned wraps h so that a write that names no version names the current one:
+// the checks that are not about If-Match need not carry it. A request that sets
+// the header itself, even to "", is passed on as it is.
+func versioned(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		path := strings.TrimSuffix(req.URL.Path, "/restore")
+		if _, own := req.Header["If-Match"]; !own && (req.Method == "PUT" || req.Method == "PATCH" || req.Method == "DELETE" || path != req.URL.Path) {
+			version := int64(1) // a record that is not there still reaches its 404
+			g := call(h, "GET", path, "")
+			if g.code != 200 { // a deleted record is among the listed ones
+				g = call(h, "GET", path[:strings.LastIndex(path, "/")]+"?include_deleted=true&limit=200", "")
+				for _, it := range anyItems(g.rec) {
+					if it["id"] == path[strings.LastIndex(path, "/")+1:] {
+						g.rec = it
+					}
+				}
+			}
+			if v, ok := g.rec["version"].(float64); ok {
+				version = int64(v)
+			}
+			req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, version))
+		}
+		h.ServeHTTP(w, req)
+	})
+}
+
+func anyItems(page model.Record) (items []model.Record) {
+	list, _ := page["items"].([]any)
+	for _, it := range list {
+		if m, ok := it.(map[string]any); ok {
+			items = append(items, m)
+		}
+	}
+	return items
 }
 
 type reply struct {
@@ -128,6 +165,17 @@ func apiIfMatch(t *testing.T, h http.Handler) {
 	}
 	if u := call(h, "PUT", path, `{"number":"B"}`, "If-Match", `"1"`); u.code != 200 || u.hdr.Get("ETag") != `"2"` {
 		t.Fatalf("PUT with the current ETag: %d %q", u.code, u.hdr.Get("ETag"))
+	}
+	for _, tag := range []string{"", "*"} { // a write names the version it changes
+		for _, m := range []string{"PUT", "PATCH", "DELETE", "POST"} {
+			p := path
+			if m == "POST" {
+				p += "/restore"
+			}
+			if s := call(h, m, p, `{"number":"X"}`, "If-Match", tag); s.code != 428 || !strings.Contains(s.body, `"precondition_required"`) {
+				t.Errorf("%s with If-Match %q: %d %s", m, tag, s.code, s.body)
+			}
+		}
 	}
 	for _, m := range []string{"PUT", "PATCH", "DELETE"} {
 		if s := call(h, m, path, `{"number":"X"}`, "If-Match", `"1"`); s.code != 412 {
@@ -249,30 +297,32 @@ func apiUnique(t *testing.T, h http.Handler) {
 	}
 }
 
-// apiConcurrentPatch: patches of different fields made at the same time all
-// land, because each is read, merged and written in one transaction.
+// apiConcurrentPatch: 64 patches of one record at the same version, each setting
+// a field of its own: one is taken, the other 63 are refused with 412, and the
+// record is that of the one that won, whole.
 func apiConcurrentPatch(t *testing.T, h http.Handler) {
 	r := mustCreate(t, h, "orders", `{"number":"A"}`)
 	path := "/orders/" + r.rec["id"].(string)
-	patches := []string{`{"total":7}`, `{"paid":true}`, `{"contact":"a@example.com"}`, `{"phone":"+84901234567"}`,
-		`{"website":"https://example.com"}`, `{"domain":"example.com"}`, `{"placed_at":"2026-01-01T00:00:00Z"}`}
+	const n = 64
 	var wg sync.WaitGroup
-	for _, p := range patches {
+	var mu sync.Mutex
+	codes := map[int]int{}
+	for i := range n {
 		wg.Go(func() {
-			if c := call(h, "PATCH", path, p); c.code != 200 {
-				t.Errorf("PATCH %s: %d %s", p, c.code, c.body)
-			}
+			c := call(h, "PATCH", path, `{"total":`+strconv.Itoa(i)+`,"phone":"+8490123`+fmt.Sprintf("%04d", i)+`"}`, "If-Match", `"1"`).code
+			mu.Lock()
+			codes[c]++
+			mu.Unlock()
 		})
 	}
 	wg.Wait()
-	g := call(h, "GET", path, "")
-	for _, k := range []string{"total", "paid", "contact", "phone", "website", "domain", "placed_at"} {
-		if g.rec[k] == nil {
-			t.Errorf("a patch was lost: %s is missing in %s", k, g.body)
-		}
+	if codes[200] != 1 || codes[412] != n-1 {
+		t.Errorf("%d patches at version 1: %v, want one 200 and %d 412", n, codes, n-1)
 	}
-	if g.hdr.Get("ETag") != `"8"` {
-		t.Errorf("ETag %q, want one version per patch (\"8\")", g.hdr.Get("ETag"))
+	g := call(h, "GET", path, "")
+	total, _ := g.rec["total"].(float64)
+	if g.hdr.Get("ETag") != `"2"` || g.rec["phone"] != fmt.Sprintf("+8490123%04d", int(total)) {
+		t.Errorf("after the race: ETag %q, %s; want version 2 holding the fields of one patch", g.hdr.Get("ETag"), g.body)
 	}
 }
 
@@ -304,7 +354,8 @@ func apiSameAnswers(t *testing.T, h http.Handler) {
 	}
 }
 
-// apiContendedPatch: many patches of one field at once all go through. On
+// apiContendedPatch: many patches of one field at once, each made again on the
+// new version after a 412, all go through. On
 // PostgreSQL this leans on the pause between runs of a transaction that could not
 // be serialized; without it a share of them used up their runs and answered 409.
 func apiContendedPatch(t *testing.T, h http.Handler) {
@@ -316,7 +367,13 @@ func apiContendedPatch(t *testing.T, h http.Handler) {
 	codes := map[int]int{}
 	for i := range n {
 		wg.Go(func() {
-			c := call(h, "PATCH", path, `{"total":`+strconv.Itoa(i)+`}`).code
+			var c int
+			for range 1000 { // a client that read the record, and reads it again when it was refused with 412
+				c = call(h, "PATCH", path, `{"total":`+strconv.Itoa(i)+`}`, "If-Match", call(h, "GET", path, "").hdr.Get("ETag")).code
+				if c != 412 {
+					break
+				}
+			}
 			mu.Lock()
 			codes[c]++
 			mu.Unlock()
@@ -421,13 +478,13 @@ func apiBatch(t *testing.T, h http.Handler) {
 	}
 	id := mustCreate(t, h, "orders", `{"number":"A"}`).rec["id"].(string)
 
-	ok := batch(`{"op":"create","body":{"number":"B"}},{"op":"create","body":{"number":"C"}},{"op":"patch","id":"` + id + `","body":{"total":1}}`)
+	ok := batch(`{"op":"create","body":{"number":"B"}},{"op":"create","body":{"number":"C"}},{"op":"patch","id":"` + id + `","if_match":1,"body":{"total":1}}`)
 	if ok.code != 200 || numbers() != "A B C" {
 		t.Fatalf("a batch: %d %s -> %s", ok.code, ok.body, numbers())
 	}
 
 	// the last operation fails: the creates before it are rolled back
-	bad := batch(`{"op":"create","body":{"number":"D"}},{"op":"create","body":{"number":"E"}},{"op":"delete","id":"` + unknown + `"}`)
+	bad := batch(`{"op":"create","body":{"number":"D"}},{"op":"create","body":{"number":"E"}},{"op":"delete","id":"` + unknown + `","if_match":1}`)
 	if bad.code != 404 || !strings.Contains(bad.body, `"index":2`) || numbers() != "A B C" {
 		t.Errorf("a batch with a missing record: %d %s -> %s", bad.code, bad.body, numbers())
 	}
@@ -454,22 +511,30 @@ func apiBatch(t *testing.T, h http.Handler) {
 		t.Errorf("a batch with a key: %d %d -> %s", k1.code, k2.code, numbers())
 	}
 
-	// batches at the same time: every one lands, and none loses a write of another
+	// batches at the same time on version 2: one lands whole, the others are refused whole
 	var wg sync.WaitGroup
+	var mu sync.Mutex
+	codes := map[int]int{}
 	for i := range 8 {
 		wg.Go(func() {
-			r := batch(`{"op":"patch","id":"` + id + `","body":{"total":` + strconv.Itoa(i) + `}},{"op":"create","body":{"number":"N` + strconv.Itoa(i) + `"}}`)
-			if r.code != 200 {
-				t.Errorf("a batch among batches: %d %s", r.code, r.body)
-			}
+			r := batch(`{"op":"patch","id":"` + id + `","if_match":2,"body":{"total":` + strconv.Itoa(i) + `}},{"op":"create","body":{"number":"N` + strconv.Itoa(i) + `"}}`)
+			mu.Lock()
+			codes[r.code]++
+			mu.Unlock()
 		})
 	}
 	wg.Wait()
-	if g := call(h, "GET", "/orders/"+id, ""); g.hdr.Get("ETag") != `"10"` { // create, the batch of three, eight more
-		t.Errorf("ETag %q after 8 batches, want one version each (\"10\")", g.hdr.Get("ETag"))
+	if codes[200] != 1 || codes[412] != 7 {
+		t.Errorf("8 batches at version 2: %v, want one 200 and seven 412", codes)
 	}
-	if n := len(strings.Fields(numbers())); n != 12 {
-		t.Errorf("%d records, want 12", n)
+	if g := call(h, "GET", "/orders/"+id, ""); g.hdr.Get("ETag") != `"3"` { // create, the batch of three, the one that won
+		t.Errorf("ETag %q after 8 batches, want \"3\"", g.hdr.Get("ETag"))
+	}
+	if n := len(strings.Fields(numbers())); n != 5 {
+		t.Errorf("%d records, want 5 (the creates of the refused batches are not made)", n)
+	}
+	if r := batch(`{"op":"patch","id":"` + id + `","body":{"total":1}}`); r.code != 400 || !strings.Contains(r.body, `"precondition_required"`) {
+		t.Errorf("a batch operation without if_match: %d %s", r.code, r.body)
 	}
 }
 

@@ -299,3 +299,30 @@ func TestOnlyARecordHasAnETag(t *testing.T) {
 		t.Errorf("create: ETag %q", w.Header().Get("ETag"))
 	}
 }
+
+// A batch operation that changes a record names its version, as a write alone
+// does; the answer says which operations did not, and nothing was done.
+func TestBatchOperationsNeedIfMatch(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"A"}`)
+	ops := fmt.Sprintf(`{"operations":[{"op":"create","body":{"number":"B"}},{"op":"update","id":%[1]q,"body":{"number":"A2"}},{"op":"patch","id":%[1]q,"body":{"total":1}},{"op":"delete","id":%[1]q},{"op":"restore","id":%[1]q}]}`, id)
+	w := send(h, "POST", "/orders/batch", ops, "If-Match", "") // sent as it is, not completed by the test
+	var r struct {
+		Errors []struct {
+			Index, Status int
+			Code          string
+		}
+	}
+	unmarshal(t, w.Body.Bytes(), &r)
+	if w.Code != 400 || len(r.Errors) != 4 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for i, e := range r.Errors {
+		if e.Index != i+1 || e.Status != 428 || e.Code != codePreconditionNeeded {
+			t.Errorf("item %d: %+v", i, e)
+		}
+	}
+	if got := strings.Join(ordersWith(t, h), " "); got != "A" {
+		t.Errorf("nothing was done, but the orders are %s", got)
+	}
+}
