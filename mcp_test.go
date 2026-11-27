@@ -106,6 +106,18 @@ func scenario(t *testing.T, cs *mcp.ClientSession, wantPrefix string) {
 	}
 }
 
+// The entry offers the batch as a control, and run does it like any other.
+func TestMCPRunsTheBatchOfTheEntry(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
+	t.Cleanup(ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	ops := []any{map[string]any{"resource": "orders", "op": "create", "body": map[string]any{"number": "B1"}}}
+	text, isErr := tool(t, cs, "run", map[string]any{"href": "", "control": "batch", "input": map[string]any{"operations": ops}})
+	if isErr || !strings.Contains(text, `"status":200`) || !strings.Contains(text, `B1`) {
+		t.Fatalf("batch: %v %s", isErr, text)
+	}
+}
+
 func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)

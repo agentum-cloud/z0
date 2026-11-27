@@ -91,7 +91,11 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
 z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, which a write sends back in `If-Match`), `created_at`, `updated_at`, `deleted_at` and
-`created_by`, `updated_by`, `deleted_by`. A client cannot write them and a schema cannot declare a field of the same name.
+`created_by`, `updated_by`, `deleted_by`. A client cannot write them and a schema cannot declare a field of the same name. One exception: a create may carry its own `id`,
+a UUID v4 in lower case (anything else is 400 `invalid_id`; one already used, a deleted record's too, is 409); the `id` of a
+record never changes, and one sent with an update is ignored. `POST /batch` makes up to 100 changes to any resources in one
+transaction, each operation naming its `resource` (`orders`), so a customer with its own `id` and the order that names it
+are made both or neither.
 
 Names: a resource is named after its type in snake case (`Order` is `order`, `APIKey` is `api_key`), and its plural comes
 from ent's English rules (`orders`, `people`). A schema that needs another plural adds a method:

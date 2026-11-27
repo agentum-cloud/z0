@@ -51,7 +51,7 @@ type OpenIn struct {
 // RunIn is the input of run.
 type RunIn struct {
 	Href    string         `json:"href" jsonschema:"the href of the document that shows the control; for an item of a list, the item's own href, not the control's address"`
-	Control string         `json:"control" jsonschema:"the name of the control in that document: create, update, patch, delete, restore, search"`
+	Control string         `json:"control" jsonschema:"the name of the control in that document: create, update, patch, delete, restore, search; the entry (empty href) has batch, the changes of several resources in one transaction, whose input is {\"operations\": [{resource, op, id, if_match, body}]}"`
 	Input   map[string]any `json:"input,omitempty" jsonschema:"the fields of the body, taken from the _fields of the document; for search, the values of its fields (limit among them). For a patch only the fields to change, and null clears one; for an update every field kept. Never id, version or fields ending in _at"`
 	Version any            `json:"version,omitempty" jsonschema:"the etag of your last open or run of the record (3.z0 or \"3.z0\") or its version number; required by a control that carries If-Match"`
 }
