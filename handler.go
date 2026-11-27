@@ -173,6 +173,8 @@ func typeOK(t Type, v any) bool {
 	case Domain:
 		s, ok := v.(string)
 		return ok && validDomain(s)
+	case Money:
+		return validMoney(v)
 	}
 	return false
 }
@@ -210,6 +212,28 @@ func validDomain(s string) bool {
 		}
 	}
 	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
+}
+
+// currencyCode is the shape of an ISO 4217 code; ponytail: the code is not
+// checked against the real list, add the table when a wrong code costs money.
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else.
+// Amounts may be negative (refunds, credits).
+func validMoney(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok || len(m) != 2 {
+		return false
+	}
+	n, ok := m["amount"].(json.Number)
+	if !ok {
+		return false
+	}
+	if _, err := n.Int64(); err != nil {
+		return false
+	}
+	c, ok := m["currency"].(string)
+	return ok && currencyCode.MatchString(c)
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

@@ -21,6 +21,7 @@ var order = Resource{
 		{Name: "phone", Type: Phone},
 		{Name: "website", Type: URL},
 		{Name: "domain", Type: Domain},
+		{Name: "price", Type: Money},
 	},
 }
 
@@ -59,7 +60,7 @@ func TestOpenAPIRejects(t *testing.T) {
 }
 
 func TestEveryTypeHasSchema(t *testing.T) {
-	for _, ty := range []Type{String, Int, Bool, Time, Email, Phone, URL, Domain} {
+	for _, ty := range []Type{String, Int, Bool, Time, Email, Phone, URL, Domain, Money} {
 		if typeSchemas[ty] == nil {
 			t.Errorf("type %d has no schema", ty)
 		}

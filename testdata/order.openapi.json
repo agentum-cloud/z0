@@ -29,6 +29,25 @@
             "format": "date-time",
             "type": "string"
           },
+          "price": {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "description": "minor units, e.g. cents",
+                "format": "int64",
+                "type": "integer"
+              },
+              "currency": {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "type": "object"
+          },
           "total": {
             "format": "int64",
             "type": "integer"

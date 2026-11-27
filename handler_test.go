@@ -174,6 +174,35 @@ func TestDomain(t *testing.T) {
 	}
 }
 
+func TestMoney(t *testing.T) {
+	h := newServer(t)
+	for price, want := range map[string]int{
+		`{"amount":1050,"currency":"USD"}`:                201,
+		`{"amount":0,"currency":"VND"}`:                   201,
+		`{"amount":-500,"currency":"EUR"}`:                201, // refund
+		`{"amount":10.5,"currency":"USD"}`:                400, // minor units are whole
+		`{"amount":"1050","currency":"USD"}`:              400,
+		`{"amount":1050}`:                                 400,
+		`{"currency":"USD"}`:                              400,
+		`{"amount":1050,"currency":"usd"}`:                400,
+		`{"amount":1050,"currency":"US"}`:                 400,
+		`{"amount":1050,"currency":"USD","x":1}`:          400,
+		`{"amount":9223372036854775808,"currency":"USD"}`: 400, // over int64
+		`"10 USD"`: 400,
+		`1050`:     400,
+	} {
+		body := `{"number":"A","price":` + price + `}`
+		if w := do(h, "POST", "/orders", body); w.Code != want {
+			t.Errorf("%s: want %d, got %d", price, want, w.Code)
+		}
+	}
+	// the stored value comes back as sent
+	w := do(h, "POST", "/orders", `{"number":"A","price":{"amount":1050,"currency":"USD"}}`)
+	if !strings.Contains(w.Body.String(), `"price":{"amount":1050,"currency":"USD"}`) {
+		t.Errorf("price not echoed: %s", w.Body)
+	}
+}
+
 func TestHandlerRejectsBadResources(t *testing.T) {
 	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
 		t.Fatal("want error for duplicate resources")
