@@ -8,6 +8,8 @@ const (
 	Bool
 	Time
 	Email
+	Phone
+	URL
 )
 
 // typeSchemas is the one list of valid types and their JSON schema; Validate
@@ -18,4 +20,6 @@ var typeSchemas = map[Type]map[string]any{
 	Bool:   {"type": "boolean"},
 	Time:   {"type": "string", "format": "date-time"},
 	Email:  {"type": "string", "format": "email"},
+	Phone:  {"type": "string", "pattern": e164.String()}, // no standard format name for phone
+	URL:    {"type": "string", "format": "uri"},
 }

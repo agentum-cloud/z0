@@ -23,6 +23,8 @@ func main() {
 			{Name: "paid", Type: z0.Bool},
 			{Name: "placed_at", Type: z0.Time},
 			{Name: "contact", Type: z0.Email},
+			{Name: "phone", Type: z0.Phone},
+			{Name: "website", Type: z0.URL},
 		},
 	}}
 

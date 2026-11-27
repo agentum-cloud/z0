@@ -17,6 +17,10 @@
           "paid": {
             "type": "boolean"
           },
+          "phone": {
+            "pattern": "^\\+[1-9][0-9]{1,14}$",
+            "type": "string"
+          },
           "placed_at": {
             "format": "date-time",
             "type": "string"
@@ -24,6 +28,10 @@
           "total": {
             "format": "int64",
             "type": "integer"
+          },
+          "website": {
+            "format": "uri",
+            "type": "string"
           }
         },
         "required": [

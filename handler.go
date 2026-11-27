@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
+	"net/url"
+	"regexp"
 	"time"
 )
 
@@ -161,6 +163,12 @@ func typeOK(t Type, v any) bool {
 	case Email:
 		s, ok := v.(string)
 		return ok && validEmail(s)
+	case Phone:
+		s, ok := v.(string)
+		return ok && e164.MatchString(s)
+	case URL:
+		s, ok := v.(string)
+		return ok && validURL(s)
 	}
 	return false
 }
@@ -169,6 +177,15 @@ func typeOK(t Type, v any) bool {
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
 	return err == nil && a.Address == s && len(s) <= 254
+}
+
+// e164 is the international phone format: "+" and up to 15 digits, no spaces.
+var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
+
+// validURL accepts absolute http and https URLs with a host, 2048 bytes at most.
+func validURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= 2048
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

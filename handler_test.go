@@ -115,6 +115,35 @@ func TestEmail(t *testing.T) {
 	}
 }
 
+func TestPhoneAndURL(t *testing.T) {
+	h := newServer(t)
+	cases := []struct {
+		field, value string
+		want         int
+	}{
+		{"phone", "+84901234567", 201},
+		{"phone", "+14155550123", 201},
+		{"phone", "0901234567", 400},        // no country code
+		{"phone", "+84 90 123 4567", 400},   // spaces
+		{"phone", "+0123456", 400},          // country code cannot start with 0
+		{"phone", "+1234567890123456", 400}, // more than 15 digits
+		{"phone", "", 400},
+		{"website", "https://example.com/a?b=1", 201},
+		{"website", "http://localhost:8080", 201},
+		{"website", "example.com", 400},
+		{"website", "javascript:alert(1)", 400},
+		{"website", "ftp://example.com", 400},
+		{"website", "https://", 400},
+		{"website", "https://exa mple.com", 400},
+	}
+	for _, c := range cases {
+		body, _ := json.Marshal(map[string]string{"number": "A", c.field: c.value})
+		if w := do(h, "POST", "/orders", string(body)); w.Code != c.want {
+			t.Errorf("%s %q: want %d, got %d", c.field, c.value, c.want, w.Code)
+		}
+	}
+}
+
 func TestHandlerRejectsBadResources(t *testing.T) {
 	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
 		t.Fatal("want error for duplicate resources")
