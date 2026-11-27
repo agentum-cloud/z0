@@ -1,4 +1,4 @@
-package z0
+package engine
 
 import "github.com/agentum-cloud/z0/internal/model"
 
@@ -6,12 +6,12 @@ import "github.com/agentum-cloud/z0/internal/model"
 // delete, a restore and a patch do to a record and to its system fields. Every
 // Store runs them unchanged, inside its own transaction.
 
-func isLive(rec model.Record) bool { return rec["deleted_at"] == nil }
+func IsLive(rec model.Record) bool { return rec["deleted_at"] == nil }
 
 // getLive returns the record when it exists and is not deleted.
-func getLive(tx model.Tx, resource, id string) (model.Record, bool, error) {
+func GetLive(tx model.Tx, resource, id string) (model.Record, bool, error) {
 	rec, ok, err := tx.Get(resource, id)
-	if err != nil || !ok || !isLive(rec) {
+	if err != nil || !ok || !IsLive(rec) {
 		return nil, false, err
 	}
 	return rec, true, nil
@@ -25,7 +25,7 @@ func checkVersion(old model.Record, ifMatch int64) error {
 	return nil
 }
 
-func opCreate(tx model.Tx, resource string, rec model.Record, by model.Stamp) (model.Record, error) {
+func OpCreate(tx model.Tx, resource string, rec model.Record, by model.Stamp) (model.Record, error) {
 	rec = model.StampCreate(rec, by)
 	if err := tx.Insert(resource, rec); err != nil {
 		return nil, err
@@ -35,8 +35,8 @@ func opCreate(tx model.Tx, resource string, rec model.Record, by model.Stamp) (m
 
 // opReplace makes rec (the new user fields) the record id; ok is false when
 // there is no live record.
-func opReplace(tx model.Tx, resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := getLive(tx, resource, id)
+func OpReplace(tx model.Tx, resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, ok, err := GetLive(tx, resource, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -52,15 +52,15 @@ func opReplace(tx model.Tx, resource, id string, rec model.Record, by model.Stam
 
 // opPatch applies a merge patch to the live record id. check tests the merged
 // record the way a whole record is tested; its error is an *invalid.
-func opPatch(tx model.Tx, resource, id string, patch model.Record, check func(model.Record) error, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := getLive(tx, resource, id)
+func OpPatch(tx model.Tx, resource, id string, patch model.Record, check func(model.Record) error, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, ok, err := GetLive(tx, resource, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
-	merged := model.Record(mergePatch(old, patch, true)) // a copy: a stored record is never changed in place
+	merged := model.Record(MergePatch(old, patch, true)) // a copy: a stored record is never changed in place
 	model.StripSystem(merged)                            // the stamp sets them again
 	if err := check(merged); err != nil {
 		return nil, false, err
@@ -78,8 +78,8 @@ func opPatch(tx model.Tx, resource, id string, patch model.Record, check func(mo
 }
 
 // opDelete hides the live record id.
-func opDelete(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := getLive(tx, resource, id)
+func OpDelete(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, ok, err := GetLive(tx, resource, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -92,7 +92,7 @@ func opDelete(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) (
 
 // opRestore brings a deleted record back. A record that is not deleted is
 // returned as it is: asking again for what is already so is not an error.
-func opRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+func OpRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	old, ok, err := tx.Get(resource, id)
 	if err != nil || !ok {
 		return nil, false, err
@@ -100,7 +100,7 @@ func opRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) 
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
-	if isLive(old) {
+	if IsLive(old) {
 		return old, true, nil
 	}
 	rec := model.StampRestore(old, by)
@@ -114,7 +114,7 @@ func opRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) 
 // result, leaving target alone: an object member is merged into the member of
 // target, any other value replaces it, and null removes it. At the top level null
 // stays as a nil value, so the check can say a required field cannot be removed.
-func mergePatch(target, patch map[string]any, top bool) map[string]any {
+func MergePatch(target, patch map[string]any, top bool) map[string]any {
 	out := make(map[string]any, len(target))
 	for k, v := range target {
 		out[k] = v
@@ -129,7 +129,7 @@ func mergePatch(target, patch map[string]any, top bool) map[string]any {
 			}
 		case map[string]any:
 			base, _ := out[k].(map[string]any)
-			out[k] = mergePatch(base, pv, false)
+			out[k] = MergePatch(base, pv, false)
 		default:
 			out[k] = v
 		}

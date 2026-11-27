@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+
+	"github.com/agentum-cloud/z0/internal/engine"
 )
 
 // Batch: POST /{plural}/batch makes up to maxBatch changes in one transaction,
@@ -179,17 +181,17 @@ func (h resourceHandler) runBatch(tx model.Tx, ops []batchOp, by model.Stamp) (m
 		var err error
 		switch op.op {
 		case "create":
-			rec, err = opCreate(tx, h.r.Name, op.body, by)
+			rec, err = engine.OpCreate(tx, h.r.Name, op.body, by)
 			status = http.StatusCreated
 		case "update":
-			rec, found, err = opReplace(tx, h.r.Name, op.id, op.body, by, op.ifMatch)
+			rec, found, err = engine.OpReplace(tx, h.r.Name, op.id, op.body, by, op.ifMatch)
 		case "patch":
-			rec, found, err = opPatch(tx, h.r.Name, op.id, op.body, h.check, by, op.ifMatch)
+			rec, found, err = engine.OpPatch(tx, h.r.Name, op.id, op.body, h.check, by, op.ifMatch)
 		case "delete":
-			_, found, err = opDelete(tx, h.r.Name, op.id, by, op.ifMatch)
+			_, found, err = engine.OpDelete(tx, h.r.Name, op.id, by, op.ifMatch)
 			status = http.StatusNoContent
 		case "restore":
-			rec, found, err = opRestore(tx, h.r.Name, op.id, by, op.ifMatch)
+			rec, found, err = engine.OpRestore(tx, h.r.Name, op.id, by, op.ifMatch)
 		}
 		if err == nil && !found {
 			err = errMissing
