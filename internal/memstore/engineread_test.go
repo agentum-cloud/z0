@@ -80,7 +80,7 @@ func TestCursorOfTimesWithAFraction(t *testing.T) {
 	if err != nil || len(page1) != 2 {
 		t.Fatalf("page 1: %v %v", page1, err)
 	}
-	if got := page1[1]["created_at"]; got != model.TimeText(at.Add(1500 * time.Millisecond)) {
+	if got := page1[1]["created_at"]; got != model.TimeText(at.Add(1500*time.Millisecond)) {
 		t.Errorf("created_at is %v, not the TimeText of the time", got)
 	}
 	pos, err := model.DecodeCursor(model.EncodeCursor("created_at", false, page1[1]), "created_at", model.Time, false)
