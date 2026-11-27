@@ -76,7 +76,7 @@ func main() { z0.Run(schema.All) }
 ```
 
 Run it with `Z0_STORE=memory go run .` (records in memory), or on a PostgreSQL whose tables you made from
-`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning when it is not loopback (there is no authentication yet). To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; see `docs/schema.md`, section 3.
+`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning when it is not loopback (there is no authentication yet). A reverse proxy on the same machine that forwards its own `Host` (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; see `docs/schema.md`, section 3.
 
 ### Behind a pooler
 
@@ -89,6 +89,8 @@ is fine. Check five things:
   process that connects.
 - `Z0_DEV_DATABASE_URL`, the scratch database of `migrate`, connects to PostgreSQL directly, never through the pooler.
 - A request that ends cancels its statement and keeps the connection.
+  A pool you build yourself and give to `WithPool` lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request
+  closes its connection instead of keeping it (it works behind PgBouncer; the doc of `WithPool` says the same).
 - When the connection is lost while a write is being committed, the write may or may not have happened: z0 does not run it again
   and answers 503 `outcome_unknown`. Read the record, or send the request again with the same `Idempotency-Key`.
 

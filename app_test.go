@@ -202,6 +202,46 @@ func TestRebinding(t *testing.T) {
 	}
 }
 
+// The names of Z0_ALLOWED_HOSTS are accepted on a loopback connection, on every path; any other name is not. The list is read by New
+// (an embedder) and by Run.
+func TestAllowedHosts(t *testing.T) {
+	t.Setenv("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com ,*.example.com,*")
+	_, ts := memoryApp(t, []Interface{Order{}})
+	for _, p := range []string{"/", "/orders", "/openapi.json", "/_explorer"} {
+		for _, h := range []string{"api.example.com", "Api.Example.COM:8443", "shop.example.com"} {
+			if c, _ := send(t, "GET", ts.URL+p, "", h); c != 200 {
+				t.Errorf("GET %s, Host %s: %d", p, h, c)
+			}
+		}
+	}
+	if c, b := send(t, "POST", ts.URL+"/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`, "api.example.com", "Accept", "application/json, text/event-stream"); c != 200 {
+		t.Errorf("POST /mcp initialize, a listed Host: %d %s", c, b)
+	}
+	// A name is not a pattern; a trailing dot is another name; an unlisted name is refused with the way out.
+	for _, h := range []string{"evil.example.com", "x.example.com", "api.example.com.", "example.com", "other.example"} {
+		c, b := send(t, "GET", ts.URL+"/openapi.json", "", h)
+		if c != 403 || !strings.Contains(b, `"invalid_host"`) || !strings.Contains(b, "Z0_ALLOWED_HOSTS") {
+			t.Errorf("Host %s: %d %.200s", h, c, b)
+		}
+	}
+	// An empty list allows nothing.
+	if got := allowedHosts(" , "); len(got) != 0 {
+		t.Errorf("an empty list: %q", got)
+	}
+}
+
+// Run reads the same variable.
+func TestRunAcceptsTheAllowedHosts(t *testing.T) {
+	a := start(t, envOf("Z0_STORE", "memory", "Z0_ALLOWED_HOSTS", "api.example.com"), []Interface{Order{}})
+	if c, _ := send(t, "GET", a.base+"/openapi.json", "", "api.example.com"); c != 200 {
+		t.Errorf("a listed Host: %d", c)
+	}
+	if c, _ := send(t, "GET", a.base+"/openapi.json", "", "other.example.com"); c != 403 {
+		t.Errorf("an unlisted Host: %d", c)
+	}
+	a.stop(t)
+}
+
 // A connection on another address than a loopback one is a deployment: a proxy names the service as it likes.
 func TestRebindingDoesNotApplyToANonLoopbackBind(t *testing.T) {
 	a, err := New([]Interface{Order{}}, InMemory())

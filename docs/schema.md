@@ -140,10 +140,11 @@ The environment says where the records are kept:
 | `Z0_STORE=memory` | keeps the records in memory, lost at exit |
 | `PORT` | binds `localhost:PORT` (`localhost:8080` when neither this nor `Z0_LISTEN` is set) |
 | `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `serve` exits 2 |
+| `Z0_ALLOWED_HOSTS` | comma list of extra names accepted as `Host` on a loopback connection (a reverse proxy on this machine that forwards its own Host); each is matched exactly, in lower case, without the port, with no wildcard |
 | `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on |
 
-There is no authentication yet. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record`. On a loopback bind the `Host` of a request must be `localhost`, `127.0.0.1` or `[::1]` (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`). A reverse proxy on the same machine must send `Host: localhost`, or z0 must bind a non-loopback address.
+There is no authentication yet. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record`. On a loopback bind the `Host` of a request must be `localhost`, `127.0.0.1` or `[::1]` (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`). The guard looks at the address the connection arrived on, so binding `Z0_LISTEN=0.0.0.0:...` does not help a proxy that dials `127.0.0.1`. A reverse proxy on this machine that forwards its own `Host` (Caddy, Traefik, nginx with `proxy_set_header Host $host`, an authentication sidecar) needs that name in `Z0_ALLOWED_HOSTS`.
 
 Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.

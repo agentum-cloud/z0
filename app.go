@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -53,13 +54,24 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		return nil, err
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{h: rest.Guard(h), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
+	a := &App{h: rest.Guard(h, allowedHosts(getenv("Z0_ALLOWED_HOSTS"))), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
 	return a, nil
 }
 
-// ServeHTTP serves every path of the service. On a loopback address, a request whose Host is not localhost, 127.0.0.1 or [::1] is
-// refused with 403 invalid_host (a page of another site can make a browser reach this address under its own name), and so is a
+// allowedHosts splits the comma list of Z0_ALLOWED_HOSTS: trimmed, lower case, empty entries dropped. A name is not a pattern.
+func allowedHosts(list string) []string {
+	var hosts []string
+	for _, h := range strings.Split(list, ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts
+}
+
+// ServeHTTP serves every path of the service. On a loopback address, a request whose Host is not localhost, 127.0.0.1, [::1] or a
+// name of Z0_ALLOWED_HOSTS (a reverse proxy on this machine that forwards its own Host) is refused with 403 invalid_host (a page of another site can make a browser reach this address under its own name), and so is a
 // cross-origin write of a browser (403 invalid_origin).
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.h.ServeHTTP(w, r) }
 
@@ -80,7 +92,8 @@ func WithActor(ctx context.Context, id string) context.Context {
 }
 
 // WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. It cannot be used with
-// [InMemory] or Z0_STORE.
+// [InMemory] or Z0_STORE. A pool you build lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request closes
+// its connection instead of keeping it.
 func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = pool } }
 
 // InMemory makes the App keep its records in memory, lost at exit: for tests and trials. It cannot be used with [WithPool].
