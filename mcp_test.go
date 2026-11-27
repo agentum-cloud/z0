@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -209,5 +210,61 @@ func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 	}
 	if _, _, errs := do(t, envOf(), nil, "bogus"); !strings.Contains(errs, "mcp") {
 		t.Errorf("the usage does not list mcp: %s", errs)
+	}
+}
+
+func TestMCPNumbersWritesAndSessions(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []any{Order{}}))
+	t.Cleanup(ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	orders := ordersHref(t, cs)
+
+	// a number of a million reaches the API as 1000000, not 1e+06
+	if text, isErr := tool(t, cs, "run", map[string]any{"href": orders, "control": "create", "input": map[string]any{"number": "big", "total": 2000000}}); isErr {
+		t.Fatal(text)
+	}
+	text, isErr := tool(t, cs, "run", map[string]any{"href": orders, "control": "search", "input": map[string]any{"total_gte": 1000000}})
+	if isErr || !strings.Contains(text, `"number":"big"`) {
+		t.Errorf("search total_gte 1000000: %v %.300s", isErr, text)
+	}
+
+	// a create whose answer is too long to return is still reported as done
+	text, isErr = tool(t, cs, "run", map[string]any{"href": orders, "control": "create", "input": map[string]any{"number": strings.Repeat("n", 39990)}})
+	if isErr || !strings.HasPrefix(text, `{"status":201,"etag":`) || !strings.Contains(text, `"location":`) || strings.Contains(text, "document") {
+		t.Errorf("a long create: %v %.300s", isErr, text)
+	}
+
+	// no session is kept: 10,000 initialize requests hold no memory, and no session id is given
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range 10000 {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Mcp-Session-Id") != "" {
+			t.Fatalf("initialize: %d, session %q", res.StatusCode, res.Header.Get("Mcp-Session-Id"))
+		}
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	t.Logf("heap before %d, after %d", before.HeapAlloc, after.HeapAlloc)
+	if grew := int64(after.HeapAlloc) - int64(before.HeapAlloc); grew > 8<<20 {
+		t.Errorf("the heap grew by %d bytes over 10,000 initialize requests", grew)
+	}
+	res, err := http.Get(ts.URL + "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET /mcp: %d", res.StatusCode)
 	}
 }
