@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	pathpkg "path"
 	"strings"
 	"sync"
 	"testing"
@@ -251,5 +252,75 @@ func TestZ0PrefixIsReservedAndTheKeyTableIsInTheDDL(t *testing.T) {
 	ddl, err := SQL([]Resource{order})
 	if err != nil || !strings.Contains(ddl, `CREATE TABLE "z0_idempotency"`) {
 		t.Errorf("the DDL has no table for the keys: %v", err)
+	}
+}
+
+// TestTheKeyIsForPostAndPatch: idemKey reads Idempotency-Key on a POST or a PATCH and ignores it
+// on a PUT or a DELETE, which are idempotent already; the table says the same, and the spec follows it.
+func TestTheKeyIsForPostAndPatch(t *testing.T) {
+	for _, op := range operations(order) {
+		want := op.Writes && (op.Method == http.MethodPost || op.Method == http.MethodPatch)
+		if op.Idempotent != want {
+			t.Errorf("%s %s: the table says it takes the key: %v, the code: %v", op.Method, op.Path, op.Idempotent, want)
+		}
+	}
+	h := newServer(t)
+	id := create(t, h, `{"number":"K1"}`)
+	for _, c := range []struct{ method, path, body, key string }{
+		{"PATCH", "/orders/" + id, `{"total":5}`, "patch-1"},
+		{"POST", "/orders/" + id + "/restore", "", "restore-1"},
+	} {
+		if c.method == "POST" {
+			do(h, "DELETE", "/orders/"+id, "") // restore needs a deleted record
+		}
+		first := keyed(h, c.method, c.path, c.body, c.key)
+		again := keyed(h, c.method, c.path, c.body, c.key)
+		if first.Code != again.Code || again.Header().Get("Idempotent-Replayed") != "true" {
+			t.Errorf("%s with a key sent twice: %d then %d, replayed %q", c.method, first.Code, again.Code, again.Header().Get("Idempotent-Replayed"))
+		}
+	}
+}
+
+// TestHrefsFollowWhereTheServiceIs: the Location of a create is right at the root, under
+// http.StripPrefix (which the handler reads from the request), and behind a proxy that took the
+// prefix away before the handler saw it, where WithBasePath says it.
+func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
+	serve := func(opts ...Option) http.Handler {
+		h, err := Handler([]Resource{order}, NewMemoryStore(order), opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	location := func(h http.Handler, path string) string {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", path+"?x=1", strings.NewReader(`{"number":"L"}`))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(w, req)
+		return pathpkg.Dir(w.Header().Get("Location")) // the Location is the collection and the id of the new record
+	}
+	if got := location(serve(), "/orders"); got != "/orders" {
+		t.Errorf("at the root: %q", got)
+	}
+	if got := location(http.StripPrefix("/api", serve()), "/api/orders"); got != "/api/orders" {
+		t.Errorf("under StripPrefix: %q", got)
+	}
+	if got := location(serve(WithBasePath("/api")), "/orders"); got != "/api/orders" {
+		t.Errorf("behind a proxy that strips the prefix: %q", got)
+	}
+	if got := location(serve(WithBasePath("/api/")), "/orders"); got != "/api/orders" {
+		t.Errorf("a trailing slash in the option: %q", got)
+	}
+	if got := location(http.StripPrefix("/v1", serve(WithBasePath("/shop"))), "/v1/orders"); got != "/shop/v1/orders" {
+		t.Errorf("the two stack: %q", got)
+	}
+	for _, bad := range []string{"api", "http://x/api", "/a b", "/api?x=1", "//api", "/api#f"} {
+		if _, err := Handler([]Resource{order}, NewMemoryStore(order), WithBasePath(bad)); err == nil {
+			t.Errorf("%q should be refused", bad)
+		}
+	}
+	raw, err := OpenAPI([]Resource{order}, WithBasePath("/api"))
+	if err != nil || !strings.Contains(string(raw), `"url": "/api/"`) {
+		t.Errorf("the spec says where the service is: %v %.200s", err, raw)
 	}
 }

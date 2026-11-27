@@ -35,8 +35,12 @@ const (
 // If-None-Match (304), no way to require If-Match (428), and no way to erase a
 // record for good (personal-data erasure needs one); each is added when a
 // module needs it.
-func Handler(rs []Resource, store Store) (http.Handler, error) {
+func Handler(rs []Resource, store Store, opts ...Option) (http.Handler, error) {
 	if err := validateAll(rs); err != nil {
+		return nil, err
+	}
+	o, err := newOptions(opts)
+	if err != nil {
 		return nil, err
 	}
 	if m, ok := store.(*memStore); ok {
@@ -44,7 +48,7 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, params: map[string]param{}, sorts: map[string]sortKey{}}
+		h := resourceHandler{r: r, store: store, base: o.basePath, params: map[string]param{}, sorts: map[string]sortKey{}}
 		for _, p := range filterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -123,6 +127,7 @@ func canonicalID(s string) string {
 }
 
 type resourceHandler struct {
+	base      string // the base path option: what the proxy in front removed
 	r         Resource
 	store     Store
 	params    map[string]param   // filter parameters by name
@@ -284,7 +289,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 			return err
 		}
 		found = true
-		res = respond(req, code, rec)
+		res = respond(req, code, rec, h.base)
 		if key != "" {
 			return tx.SaveKey(KeyRecord{Actor: by, Key: key, Fingerprint: fp, Status: res.code, ETag: res.etag,
 				Location: res.location, Body: res.body, At: time.Now()}, since)

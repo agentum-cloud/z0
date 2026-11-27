@@ -696,3 +696,34 @@ func TestTheLimitsOfTheTextTypes(t *testing.T) {
 		}
 	}
 }
+
+// TestAnIntKeepsToWhatJSONReadersKeep: RFC 7493 numbers, ±(2^53−1), in a body, a filter, a bound and the spec.
+func TestAnIntKeepsToWhatJSONReadersKeep(t *testing.T) {
+	h := newServer(t)
+	for body, want := range map[string]int{
+		`{"number":"a","total":9007199254740991}`:    201,
+		`{"number":"b","total":-9007199254740991}`:   201,
+		`{"number":"c","total":9007199254740992}`:    400,
+		`{"number":"d","total":-9007199254740992}`:   400,
+		`{"number":"e","total":9223372036854775807}`: 400,
+	} {
+		if w := do(h, "POST", "/orders", body); w.Code != want {
+			t.Errorf("%s: %d, want %d: %s", body, w.Code, want, w.Body)
+		}
+	}
+	if w := do(h, "GET", "/orders?total_gte=9007199254740992", ""); w.Code != 400 {
+		t.Errorf("a filter beyond the range: %d", w.Code)
+	}
+	if w := do(h, "GET", "/orders?total_gte=9007199254740991", ""); w.Code != 200 {
+		t.Errorf("a filter at the range: %d", w.Code)
+	}
+	for name, f := range map[string]Field{"Min below": {Type: Int, Min: new(int64(-1 << 53))}, "Max above": {Type: Int, Max: new(int64(1 << 53))}} {
+		f.Name = "a"
+		if err := (Resource{Name: "t", Plural: "ts", Fields: []Field{f}}).Validate(); err == nil {
+			t.Errorf("%s the range should be refused", name)
+		}
+	}
+	if types[Int].schema["maximum"] != int64(maxSafeInt) && types[Int].schema["maximum"] != maxSafeInt {
+		t.Errorf("the spec says %v", types[Int].schema["maximum"])
+	}
+}
