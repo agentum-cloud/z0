@@ -8,6 +8,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"log"
@@ -148,7 +149,7 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 	r := reply{Status: res.StatusCode, ETag: res.Header.Get("ETag"), URL: u.RequestURI()}
 	if len(raw) > 0 {
 		var doc any
-		if err := json.Unmarshal(raw, &doc); err != nil {
+		if err := jsonv2.Unmarshal(raw, &doc); err != nil {
 			doc = string(raw)
 		}
 		r.Document = doc
@@ -191,7 +192,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 		return doc, nil, nil
 	}
 	var seen reply
-	if err := json.Unmarshal([]byte(doc.Content[0].(*mcp.TextContent).Text), &seen); err != nil {
+	if err := jsonv2.Unmarshal([]byte(doc.Content[0].(*mcp.TextContent).Text), &seen); err != nil {
 		return fail("the document cannot be read", nil), nil, nil
 	}
 	d, _ := seen.Document.(map[string]any)

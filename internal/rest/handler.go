@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -297,9 +298,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 					return errKeyReused
 				}
 				var kept model.Record
-				dec := json.NewDecoder(bytes.NewReader(k.Body))
-				dec.UseNumber()
-				if err := dec.Decode(&kept); err != nil {
+				if err := model.Unmarshal(k.Body, &kept); err != nil {
 					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
 				}
 				res, found, replayed = response{code: k.Status, location: k.Location, rec: kept}, true, true
@@ -365,23 +364,39 @@ func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
 		return nil, false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
-	dec.UseNumber()
+	dec := jsontext.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
 	var rec model.Record
-	if err := dec.Decode(&rec); err != nil || rec == nil { // null decodes to a nil map
+	if err := model.Decode(dec, &rec); err != nil || rec == nil { // null decodes to a nil map
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", maxBody))
 			return nil, false
 		}
-		problem(w, http.StatusBadRequest, codeInvalidBody, "body must be a JSON object")
+		problem(w, http.StatusBadRequest, codeInvalidBody, syntaxDetail(err))
 		return nil, false
 	}
-	if _, err := dec.Token(); err != io.EOF {
+	if _, err := dec.ReadToken(); err != io.EOF {
 		problem(w, http.StatusBadRequest, codeInvalidBody, "body must be one JSON object and nothing after it")
 		return nil, false
 	}
 	return rec, true
+}
+
+// syntaxDetail says which rule of JSON (RFC 8259, with the names and UTF-8 of RFC 7493) a body broke and where, by JSON
+// Pointer; a body that is valid JSON but not an object is told so.
+func syntaxDetail(err error) string {
+	var se *jsontext.SyntacticError
+	if !errors.As(err, &se) {
+		return "body must be a JSON object"
+	}
+	detail := "body is not valid JSON: " + se.Err.Error()
+	if se.Err == jsontext.ErrDuplicateName {
+		detail = fmt.Sprintf("body is not valid JSON: %s %q", se.Err, se.JSONPointer.LastToken())
+	}
+	if se.JSONPointer != "" {
+		detail += " within " + string(se.JSONPointer)
+	}
+	return detail
 }
 
 // normalize puts the values of rec in their canonical form (see typeInfo).

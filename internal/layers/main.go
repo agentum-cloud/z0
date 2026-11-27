@@ -9,13 +9,15 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,14 +195,16 @@ func listPackages() ([]listedPkg, error) {
 		return nil, fmt.Errorf("go list: %w", err)
 	}
 	var pkgs []listedPkg
-	for d := json.NewDecoder(bytes.NewReader(out)); d.More(); {
+	d := jsontext.NewDecoder(bytes.NewReader(out))
+	for {
 		var p listedPkg
-		if err := d.Decode(&p); err != nil {
+		if err := jsonv2.UnmarshalDecode(d, &p); err == io.EOF {
+			return pkgs, nil
+		} else if err != nil {
 			return nil, err
 		}
 		pkgs = append(pkgs, p)
 	}
-	return pkgs, nil
 }
 
 // checkImports returns one line for each import, in a package or its tests, of a package of the same or a higher layer. Only

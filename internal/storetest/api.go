@@ -5,6 +5,7 @@ package storetest
 
 import (
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -62,7 +63,7 @@ func call(h http.Handler, method, path, body string, hdr ...string) reply {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	r := reply{code: w.Code, hdr: w.Header(), body: w.Body.String()}
-	_ = json.Unmarshal(w.Body.Bytes(), &r.rec) // a 204 has no body
+	_ = jsonv2.Unmarshal(w.Body.Bytes(), &r.rec) // a 204 has no body
 	return r
 }
 
@@ -341,8 +342,10 @@ func apiContendedPatch(t *testing.T, h http.Handler) {
 // it is sent.
 func apiIdempotency(t *testing.T, h http.Handler) {
 	n := func() int {
-		var p struct{ Items []model.Record }
-		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
+		var p struct {
+			Items []model.Record `json:"items"`
+		}
+		if err := jsonv2.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
 			t.Fatal(err)
 		}
 		return len(p.Items)
@@ -413,8 +416,10 @@ func apiBatch(t *testing.T, h http.Handler) {
 		return call(h, "POST", "/orders/batch", `{"operations":[`+ops+`]}`, hdr...)
 	}
 	numbers := func() string {
-		var p struct{ Items []model.Record }
-		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
+		var p struct {
+			Items []model.Record `json:"items"`
+		}
+		if err := jsonv2.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
 			t.Fatal(err)
 		}
 		var out []string

@@ -4,7 +4,6 @@
 package model
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -72,9 +71,7 @@ func DecodeCursor(s, key string, t Type, desc bool) (*Position, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	var c CursorToken
 	if err == nil {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.UseNumber()
-		err = dec.Decode(&c)
+		err = Unmarshal(raw, &c)
 	}
 	if err != nil || CanonicalID(c.I) != c.I || c.V == nil || !Types[t].Check(c.V) || !canonicalValue(t, c.V) {
 		return nil, errors.New("cursor is not valid")

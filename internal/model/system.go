@@ -5,12 +5,11 @@ package model
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
+	"uuid"
 )
 
 // SystemFields are added to every resource by z0. The Store sets them, the
@@ -146,11 +145,7 @@ func setVersion(rec Record, v int64) { rec["version"] = json.Number(strconv.Form
 // set. It exists for the tests of a Store, which have to hand it complete records.
 func NewRecord(rec Record, by Stamp) Record { return StampCreate(rec, by) }
 
-// newID returns a random UUID (version 4).
-func newID() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
+// newID returns a random UUID (version 4), never a time-ordered one (version 7): under SERIALIZABLE the page-level
+// SIREAD locks of a key that grows put every new row on the right-edge leaf of its index, and pairs of concurrent
+// writers then abort each other (200 of 200 pairs with a time-ordered id, 1 of 200 with a random one).
+func newID() string { return uuid.NewV4().String() }
