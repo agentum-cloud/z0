@@ -155,8 +155,9 @@ there is none), `headers` (§2.3), and `fields` for a control whose values go in
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self` (or from the page it
-came from), and runs the control of what it reads. A write sent without `If-Match` is made without the check; a client
-sends every header it was given (§2.3). `Idempotency-Key` is not in `headers`, being the client's
+came from), and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
+(`precondition_required`) and writes nothing; a client sends every header it was given (§2.3). A batch operation
+that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers`, being the client's
 to choose, and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
 
 ### 6.1 Search
@@ -189,7 +190,7 @@ Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `m
 query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
 `options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
-`not_found`, `precondition_failed` (412), `unique_conflict` (409), `contention` (409), `key_reused` (422) and
+`not_found`, `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `contention` (409), `key_reused` (422) and
 `internal_error`. A client branches on `code`.
 
 A body is I-JSON (RFC 7493): valid UTF-8, no lone surrogate escape, no member name twice in one object. A body that breaks

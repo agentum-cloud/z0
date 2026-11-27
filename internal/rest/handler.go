@@ -34,14 +34,14 @@ const (
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
 //
 // Every record answer carries ETag, the record's version; PUT, PATCH, DELETE
-// and restore honour If-Match (RFC 9110) and answer 412 when the version is not current.
+// and restore need If-Match (RFC 9110): 428 when it is missing or *, 412 when the version is not current.
 // DELETE hides a record and POST .../restore brings it back. A list takes
 // filters, a sort and a cursor (see Query); include_deleted shows deleted
 // records too. Every error is an RFC 9457 problem, the router's own included.
 //
 // ponytail: include_deleted is open to every caller until there is
 // authorization; text fields cannot be sorted, and there is no in, contains or null filter; no auth, no
-// If-None-Match (304), no way to require If-Match (428), and no way to erase a
+// If-None-Match (304), and no way to erase a
 // record for good (personal-data erasure needs one); each is added when a
 // module needs it.
 func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handler, error) {
@@ -481,15 +481,17 @@ func (h resourceHandler) check(rec model.Record) error {
 	return newInvalid(errs)
 }
 
-// ifMatch reads the If-Match header into a Store condition: 0 is none (absent
-// or *), and a validator that can never match (a weak one, or one z0 did not
-// issue) is -1. It answers 400 itself when the header cannot be used.
+// ifMatch reads the If-Match header into a Store condition: a validator that can
+// never match (a weak one, or one z0 did not issue) is -1. It answers 428 itself
+// when there is none or it is * (a write must name the version it changes), and
+// 400 when the header cannot be used.
 // ponytail: one entity-tag only; a list of them is refused.
 func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 	h := strings.TrimSpace(req.Header.Get("If-Match"))
 	switch {
 	case h == "" || h == "*":
-		return 0, true
+		problem(w, http.StatusPreconditionRequired, codePreconditionNeeded, `a write needs If-Match with the ETag of the record (read it first; * is not accepted)`)
+		return 0, false
 	case strings.Contains(h, ","):
 		problem(w, http.StatusBadRequest, codeInvalidHeader, "If-Match takes one entity-tag or *")
 		return 0, false

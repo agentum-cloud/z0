@@ -94,7 +94,7 @@ func specOperation(r model.Resource, op Operation) obj {
 		params = listParams(r)
 	}
 	if op.Version {
-		params = append(params, obj{"name": "If-Match", "in": "header", "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
+		params = append(params, obj{"name": "If-Match", "in": "header", "required": true, "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
 			"schema": obj{"type": "string"}})
 	}
 	if op.Idempotent {
@@ -133,6 +133,7 @@ func specOperation(r model.Resource, op Operation) obj {
 	}
 	if op.Version {
 		responses["412"] = problemResp("the record changed since the If-Match version")
+		responses["428"] = problemResp("there is no If-Match, or it is *")
 	}
 	if op.Idempotent {
 		responses["422"] = problemResp("the Idempotency-Key was used with a different request")

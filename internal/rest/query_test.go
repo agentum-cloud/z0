@@ -37,6 +37,7 @@ func productServer(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h = versioned(h)
 	for _, p := range []string{
 		`{"name":"p1","price":10,"listed_at":"2026-11-05T08:00:00Z","active":true,"contact":"a@example.com"}`,
 		`{"name":"p2","price":20,"listed_at":"2026-11-04T08:00:00Z","active":false}`,

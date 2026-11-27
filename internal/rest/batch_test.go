@@ -248,24 +248,24 @@ func TestBatchWithAnIdempotencyKey(t *testing.T) {
 	}
 }
 
-func TestBatchAtTheSameTimeLosesNothing(t *testing.T) {
+func TestBatchAtTheSameTimeAppliesOne(t *testing.T) {
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
-			code, _, body := batch(h, "orders", fmt.Sprintf(`{"op":"patch","id":%q,"body":{"total":%d}},{"op":"create","body":{"number":"N%d"}}`, id, i, i))
-			if code != 200 {
+			code, _, body := batch(h, "orders", fmt.Sprintf(`{"op":"patch","id":%q,"if_match":1,"body":{"total":%d}},{"op":"create","body":{"number":"N%d"}}`, id, i, i))
+			if code != 200 && code != 412 {
 				t.Errorf("%d %s", code, body)
 			}
 		})
 	}
 	wg.Wait()
-	if n := len(ordersWith(t, h)); n != 9 {
-		t.Errorf("%d records, want 9", n)
+	if n := len(ordersWith(t, h)); n != 2 { // one batch won; the others were refused whole, creates too
+		t.Errorf("%d records, want 2", n)
 	}
-	if g := do(h, "GET", "/orders/"+id, ""); g.Header().Get("ETag") != `"9"` {
-		t.Errorf("version %q, want one per batch", g.Header().Get("ETag"))
+	if g := do(h, "GET", "/orders/"+id, ""); g.Header().Get("ETag") != `"2"` {
+		t.Errorf("version %q, want one batch", g.Header().Get("ETag"))
 	}
 }
 

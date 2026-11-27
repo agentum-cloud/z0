@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func newServer(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return versioned(h)
 }
 
 func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -243,9 +244,20 @@ func TestETagAndIfMatch(t *testing.T) {
 	if w := do(h, "GET", path, ""); !strings.Contains(w.Body.String(), `"B"`) || w.Header().Get("ETag") != `"2"` {
 		t.Fatalf("a refused write changed the record: %s", w.Body)
 	}
-	// * and no header mean no condition; a weak or foreign tag never matches
-	if w := send(h, "PATCH", path, `{"total":5}`, "If-Match", "*"); w.Code != 200 || w.Header().Get("ETag") != `"3"` {
-		t.Errorf("If-Match *: %d %q", w.Code, w.Header().Get("ETag"))
+	// * and no header are refused, and nothing is written; a weak or foreign tag never matches
+	for _, tag := range []string{"*", ""} {
+		for _, m := range []string{"PUT", "PATCH", "DELETE", "POST"} {
+			p := path
+			if m == "POST" {
+				p += "/restore"
+			}
+			if w := send(h, m, p, `{"number":"X"}`, "If-Match", tag); w.Code != 428 || codeOf(t, w) != codePreconditionNeeded {
+				t.Errorf("%s with If-Match %q: %d %s", m, tag, w.Code, w.Body)
+			}
+		}
+	}
+	if w := send(h, "PATCH", path, `{"total":5}`, "If-Match", `"2"`); w.Code != 200 || w.Header().Get("ETag") != `"3"` {
+		t.Errorf("the current ETag: %d %q", w.Code, w.Header().Get("ETag"))
 	}
 	for _, tag := range []string{`W/"3"`, `"abc"`, `"0"`, `"-1"`} {
 		if w := send(h, "PUT", path, `{"number":"X"}`, "If-Match", tag); w.Code != 412 {
@@ -260,35 +272,39 @@ func TestETagAndIfMatch(t *testing.T) {
 	if w := send(h, "DELETE", path, "", "If-Match", `"3"`); w.Code != 204 {
 		t.Errorf("delete with the current ETag: %d", w.Code)
 	}
-	if w := send(h, "POST", path+"/restore", "", "", ""); w.Code != 200 || w.Header().Get("ETag") != `"5"` {
+	if w := do(h, "POST", path+"/restore", ""); w.Code != 200 || w.Header().Get("ETag") != `"5"` {
 		t.Errorf("restore: %d %q", w.Code, w.Header().Get("ETag"))
 	}
 }
 
-// TestConcurrentPatches is the lost update: patches of different fields, made
-// at the same time without If-Match, must all survive.
+// TestConcurrentPatches is the lost update: patches of different fields, made at
+// the same time on the same version, are not all taken: one wins, the others are
+// refused with 412 and none is half done.
 func TestConcurrentPatches(t *testing.T) {
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	patches := []string{`{"total":7}`, `{"paid":true}`, `{"contact":"a@example.com"}`, `{"phone":"+84901234567"}`,
 		`{"website":"https://example.com"}`, `{"domain":"example.com"}`}
 	var wg sync.WaitGroup
+	var won, refused atomic.Int32
 	for _, p := range patches {
 		wg.Go(func() {
-			if w := do(h, "PATCH", "/orders/"+id, p); w.Code != 200 {
+			switch w := send(h, "PATCH", "/orders/"+id, p, "If-Match", `"1"`); w.Code {
+			case 200:
+				won.Add(1)
+			case 412:
+				refused.Add(1)
+			default:
 				t.Errorf("PATCH %s: %d %s", p, w.Code, w.Body)
 			}
 		})
 	}
 	wg.Wait()
-	w := do(h, "GET", "/orders/"+id, "")
-	for _, want := range []string{`"total":7`, `"paid":true`, `"contact"`, `"phone"`, `"website"`, `"domain"`} {
-		if !strings.Contains(w.Body.String(), want) {
-			t.Errorf("a patch was lost, %s missing in %s", want, w.Body)
-		}
+	if won.Load() != 1 || refused.Load() != int32(len(patches)-1) {
+		t.Errorf("%d won, %d refused, want 1 and %d", won.Load(), refused.Load(), len(patches)-1)
 	}
-	if w.Header().Get("ETag") != `"`+strconv.Itoa(1+len(patches))+`"` {
-		t.Errorf("ETag %q, want one write per patch", w.Header().Get("ETag"))
+	if w := do(h, "GET", "/orders/"+id, ""); w.Header().Get("ETag") != `"2"` {
+		t.Errorf("ETag %q, want one write", w.Header().Get("ETag"))
 	}
 }
 

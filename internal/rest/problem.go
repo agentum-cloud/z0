@@ -17,28 +17,29 @@ import (
 // of the failure, and its code says which failure, in words that do not change:
 // a client can branch on the code, where the detail is a sentence for a person.
 const (
-	codeNoSuchPath         = "no_such_path"        // a path no resource has
-	codeMethodNotAllowed   = "method_not_allowed"  // a method the path does not take
-	codeInvalidQuery       = "invalid_query"       // a query parameter that is unknown, repeated or has a bad value
-	codeInvalidHeader      = "invalid_header"      // an If-Match or an Idempotency-Key that cannot be used
-	codeUnsupportedMedia   = "unsupported_media"   // a body that is not JSON
-	codeBodyTooLarge       = "body_too_large"      // a body over the limit
-	codeNotAcceptable      = "not_acceptable"      // an Accept that names nothing the address can answer
-	codeInvalidBody        = "invalid_body"        // a body that is not one JSON object
-	codeInvalidRecord      = "invalid_record"      // a record whose fields do not pass their checks
-	codeInvalidBatch       = "invalid_batch"       // a batch that is not made as a batch is
-	codeInvalidOperation   = "invalid_operation"   // one operation of a batch that is not valid
-	codeNotFound           = "not_found"           // a record that is not there (or is deleted)
-	codePreconditionFailed = "precondition_failed" // an If-Match that is not the version of the record
-	codeUniqueConflict     = "unique_conflict"     // a value that a Unique field already has
-	codeContention         = "contention"          // writes that kept clashing; try again
-	codeKeyReused          = "key_reused"          // an Idempotency-Key used with a different request
-	codeInternal           = "internal_error"      // the server's own fault
+	codeNoSuchPath         = "no_such_path"          // a path no resource has
+	codeMethodNotAllowed   = "method_not_allowed"    // a method the path does not take
+	codeInvalidQuery       = "invalid_query"         // a query parameter that is unknown, repeated or has a bad value
+	codeInvalidHeader      = "invalid_header"        // an If-Match or an Idempotency-Key that cannot be used
+	codeUnsupportedMedia   = "unsupported_media"     // a body that is not JSON
+	codeBodyTooLarge       = "body_too_large"        // a body over the limit
+	codeNotAcceptable      = "not_acceptable"        // an Accept that names nothing the address can answer
+	codeInvalidBody        = "invalid_body"          // a body that is not one JSON object
+	codeInvalidRecord      = "invalid_record"        // a record whose fields do not pass their checks
+	codeInvalidBatch       = "invalid_batch"         // a batch that is not made as a batch is
+	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid
+	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
+	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
+	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
+	codeUniqueConflict     = "unique_conflict"       // a value that a Unique field already has
+	codeContention         = "contention"            // writes that kept clashing; try again
+	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
+	codeInternal           = "internal_error"        // the server's own fault
 )
 
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
-	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed,
+	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed, codePreconditionNeeded,
 	codeUniqueConflict, codeContention, codeKeyReused, codeInternal}
 
 // fieldError is one fault of a record: field is a JSON Pointer (RFC 6901) to the

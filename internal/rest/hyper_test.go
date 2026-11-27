@@ -246,7 +246,7 @@ func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return h
+		return versioned(h)
 	}
 	id := ""
 	for name, c := range map[string]struct {
@@ -320,7 +320,7 @@ func twoResources(t *testing.T, opts ...Option) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h
+	return versioned(h)
 }
 
 func TestTheEntry(t *testing.T) {
