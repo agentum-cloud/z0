@@ -34,6 +34,9 @@ func TestInfoComesFromTheBuild(t *testing.T) {
 	}{
 		{&debug.BuildInfo{Main: debug.Module{Path: "example.com/shop", Version: "v1.2.3"}}, true, "shop", "v1.2.3"},
 		{&debug.BuildInfo{Main: debug.Module{Path: "example.com/shop", Version: "(devel)"}}, true, "shop", "0.0.0"},
+		{&debug.BuildInfo{Main: debug.Module{Path: "example.com/shop/v2", Version: "v2.0.0"}}, true, "shop", "v2.0.0"},
+		{&debug.BuildInfo{Main: debug.Module{Path: "v2"}}, true, "v2", "0.0.0"},
+		{&debug.BuildInfo{Main: debug.Module{Path: "example.com/v2x"}}, true, "v2x", "0.0.0"},
 		{&debug.BuildInfo{}, true, "API", "0.0.0"},
 		{nil, false, "API", "0.0.0"},
 	} {

@@ -19,7 +19,7 @@ import (
 // parseQuery reads the query string of a list request. Any parameter it does
 // not know is an error, so a misspelt filter cannot quietly return everything.
 func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
-	q := model.Query{Limit: model.DefaultLimit, SortField: model.DefaultSort, SortType: model.Time}
+	q := model.Query{Limit: model.DefaultLimit, SortField: model.DefaultSort, SortType: h.sorts[model.DefaultSort].Type}
 	// not req.URL.Query(), which drops a pair it cannot read and so would turn a
 	// broken filter into no filter at all
 	vals, err := url.ParseQuery(req.URL.RawQuery)

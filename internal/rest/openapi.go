@@ -321,13 +321,22 @@ var opWords = map[string]string{"eq": "equal to", "gt": "greater than", "gte": "
 // whole OpenAPI document set it to a fixed value.
 var readBuildInfo = debug.ReadBuildInfo
 
+// isMajor says whether a path element is a major-version suffix such as v2.
+func isMajor(e string) bool {
+	n, err := strconv.Atoi(strings.TrimPrefix(e, "v"))
+	return err == nil && n >= 2 && strings.HasPrefix(e, "v") && !strings.ContainsAny(e[1:], "+-")
+}
+
 // info is the info object of the document: the title is the last element of the main module's
 // path of the program that serves it, the version the module's, or 0.0.0 when it is (devel) or unknown.
 func info() obj {
 	title, version := "API", "0.0.0"
 	if bi, ok := readBuildInfo(); ok {
-		if t := path.Base(bi.Main.Path); bi.Main.Path != "" {
-			title = t
+		if p := bi.Main.Path; p != "" {
+			title = path.Base(p)
+			if isMajor(title) && strings.Contains(p, "/") { // example.com/orders/v2 is "orders"
+				title = path.Base(path.Dir(p))
+			}
 		}
 		if v := bi.Main.Version; v != "" && v != "(devel)" {
 			version = v
