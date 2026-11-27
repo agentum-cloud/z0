@@ -549,7 +549,7 @@ var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 
 func asActor(h http.Handler, id string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
+		h.ServeHTTP(w, r.WithContext(WithActor(r.Context(), Actor{ID: id})))
 	})
 }
 

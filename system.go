@@ -43,15 +43,28 @@ type Stamp struct {
 
 type actorKey struct{}
 
-// WithActor returns a context that names who is acting, for created_by,
-// updated_by and deleted_by. Authentication middleware calls it.
-func WithActor(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, actorKey{}, id)
+// Actor is who is acting: the person or the program behind a request. It is a
+// value and not a string, so that more can be added to it (the rights, the
+// tenant) without changing what passes it on. ID is what created_by, updated_by
+// and deleted_by hold, and the owner of an Idempotency-Key.
+type Actor struct {
+	ID string
+}
+
+// WithActor returns a context that names who is acting. Authentication
+// middleware calls it.
+func WithActor(ctx context.Context, a Actor) context.Context {
+	return context.WithValue(ctx, actorKey{}, a)
+}
+
+// ActorFrom returns the actor named by ctx, and the zero Actor when none is.
+func ActorFrom(ctx context.Context) Actor {
+	a, _ := ctx.Value(actorKey{}).(Actor)
+	return a
 }
 
 func stampOf(req *http.Request) Stamp {
-	by, _ := req.Context().Value(actorKey{}).(string)
-	return Stamp{At: time.Now(), By: by}
+	return Stamp{At: time.Now(), By: ActorFrom(req.Context()).ID}
 }
 
 // set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.

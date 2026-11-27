@@ -62,7 +62,7 @@ func call(h http.Handler, method, path, body string, hdr ...string) reply {
 
 func as(h http.Handler, actor string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), actor)))
+		h.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), z0.Actor{ID: actor})))
 	})
 }
 
