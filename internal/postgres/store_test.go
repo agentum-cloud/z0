@@ -13,7 +13,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/storetest"
+	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"

@@ -30,13 +30,15 @@ var pkgLayer = map[string]int{
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
 	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 3,
 	"internal/storetest": 4, ".": 5,
+	// the public storetest forwards to internal/storetest for the users of the library until story 2.7; it is above the root, so nothing inside internal/ may import it
+	"storetest": 6,
 }
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
-// stores run the shared suite (storetest, above every store), from any package. The tests of internal/postgres make their tables
+// stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
 // with z0.SQL of the root, which story 2.3 replaces by internal/migrate: that line goes then.
 var testMay = map[string][]string{
-	"": {"internal/storetest", "storetest"},
+	"": {"internal/storetest"},
 	// ponytail: z0.SQL is in the root until story 2.3; then the line goes
 	"internal/postgres": {"."},
 }

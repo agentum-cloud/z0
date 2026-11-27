@@ -10,13 +10,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// RunAPI runs the API tests: a z0.Handler over the Store that mk returns, driven
+// RunAPI runs the API tests: a rest.Handler over the Store that mk returns, driven
 // over HTTP. The rules under test are z0's own; what they prove here is that the
 // Store gives them the transactions they rely on.
-func RunAPI(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
+func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	for name, fn := range map[string]func(*testing.T, http.Handler){
 		"SystemFields":    apiSystemFields,
 		"IfMatch":         apiIfMatch,
@@ -31,7 +32,7 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rs := Resources()
-			h, err := z0.Handler(rs, mk(t, rs))
+			h, err := rest.Handler(rs, mk(t, rs))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -44,7 +45,7 @@ type reply struct {
 	code int
 	hdr  http.Header
 	body string
-	rec  z0.Record
+	rec  model.Record
 }
 
 func call(h http.Handler, method, path, body string, hdr ...string) reply {
@@ -64,7 +65,7 @@ func call(h http.Handler, method, path, body string, hdr ...string) reply {
 
 func as(h http.Handler, actor string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), z0.Actor{ID: actor})))
+		h.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: actor})))
 	})
 }
 
@@ -337,7 +338,7 @@ func apiContendedPatch(t *testing.T, h http.Handler) {
 // it is sent.
 func apiIdempotency(t *testing.T, h http.Handler) {
 	n := func() int {
-		var p struct{ Items []z0.Record }
+		var p struct{ Items []model.Record }
 		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
 			t.Fatal(err)
 		}
@@ -409,7 +410,7 @@ func apiBatch(t *testing.T, h http.Handler) {
 		return call(h, "POST", "/orders/batch", `{"operations":[`+ops+`]}`, hdr...)
 	}
 	numbers := func() string {
-		var p struct{ Items []z0.Record }
+		var p struct{ Items []model.Record }
 		if err := json.Unmarshal([]byte(call(h, "GET", "/orders?limit=200", "").body), &p); err != nil {
 			t.Fatal(err)
 		}

@@ -5,7 +5,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/storetest"
+	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 func newMemory(t *testing.T, rs []model.Resource) model.Store { return memstore.New(rs...) }
