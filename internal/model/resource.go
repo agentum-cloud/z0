@@ -85,7 +85,7 @@ func (r Resource) check() (ps []*Problem) {
 			} else if err := f.validateRules(); err != nil {
 				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q: %v", r.Name, f.Name, err))
 			} else if f.Sort && (!ordered(f.Type) || f.Optional) {
-				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name))
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs an Int or Time field that is not Optional", r.Name, f.Name))
 			} else if f.Filter {
 				for _, suffix := range futureOps {
 					if strings.HasSuffix(f.Name, suffix) {
