@@ -415,15 +415,16 @@ func TestPagination(t *testing.T) {
 // types, and an entry whose check rejects a valid value.
 func TestEveryTypeAcceptsASample(t *testing.T) {
 	samples := map[Type]any{
-		String: "a",
-		Int:    json.Number("1"),
-		Bool:   true,
-		Time:   "2026-11-27T08:00:00Z",
-		Email:  "a@example.com",
-		Phone:  "+84901234567",
-		URL:    "https://example.com",
-		Domain: "example.com",
-		Money:  map[string]any{"amount": json.Number("1"), "currency": "USD"},
+		String:   "a",
+		Int:      json.Number("1"),
+		Bool:     true,
+		Time:     "2026-11-27T08:00:00Z",
+		Email:    "a@example.com",
+		Phone:    "+84901234567",
+		URL:      "https://example.com",
+		Domain:   "example.com",
+		Money:    map[string]any{"amount": json.Number("1"), "currency": "USD"},
+		Currency: "USD",
 	}
 	if len(types) != int(typeCount) {
 		t.Errorf("%d entries in types for %d constants", len(types), typeCount)

@@ -25,6 +25,7 @@ const (
 	URL
 	Domain
 	Money
+	Currency
 	typeCount // the number of types, not a type
 )
 
@@ -167,13 +168,18 @@ var types = map[Type]typeInfo{
 			"type": "object",
 			"properties": map[string]any{
 				"amount":   map[string]any{"type": "integer", "format": "int64", "description": "minor units, e.g. cents"},
-				"currency": map[string]any{"type": "string", "pattern": currencyCode.String()},
+				"currency": currencySchema(),
 			},
 			"required":             []string{"amount", "currency"},
 			"additionalProperties": false,
 		},
 		check:   validMoney,
 		columns: []column{{"_amount", "bigint"}, {"_currency", "char(3)"}}, codec: moneyCodec,
+	},
+	Currency: {
+		schema:  currencySchema(),
+		check:   str(validCurrency),
+		columns: col("char(3)"), codec: plain,
 	},
 }
 
@@ -238,12 +244,8 @@ func validDomain(s string) bool {
 	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
 }
 
-// currencyCode is the shape of an ISO 4217 code; ponytail: the code is not
-// checked against the real list, and the decimal places of each currency (USD 2,
-// VND 0, KWD 3) are unknown; one ISO 4217 table adds both when a wrong code costs money.
-var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
-
-// validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else.
+// validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else;
+// the currency is a Currency.
 // Amounts may be negative (refunds, credits).
 func validMoney(v any) bool {
 	m, ok := v.(map[string]any)
@@ -258,7 +260,7 @@ func validMoney(v any) bool {
 		return false
 	}
 	c, ok := m["currency"].(string)
-	return ok && currencyCode.MatchString(c)
+	return ok && validCurrency(c)
 }
 
 // validTime accepts RFC 3339 times whose UTC year is 1 to 9999, which is what
@@ -282,7 +284,7 @@ func normalizeTime(s string) string {
 
 // String is the name the API uses for a type, so an error says "email", not 6.
 func (t Type) String() string {
-	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain", "money"}
+	names := []string{"string", "int", "bool", "time", "email", "phone", "url", "domain", "money", "currency"}
 	if t >= 0 && int(t) < len(names) {
 		return names[t]
 	}

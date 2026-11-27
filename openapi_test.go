@@ -22,6 +22,7 @@ var order = Resource{
 		{Name: "website", Type: URL},
 		{Name: "domain", Type: Domain},
 		{Name: "price", Type: Money},
+		{Name: "invoice_currency", Type: Currency, Filter: true},
 	},
 }
 
