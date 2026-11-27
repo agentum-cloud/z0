@@ -151,3 +151,32 @@ func TestErrorsAreCappedAt20(t *testing.T) {
 		t.Errorf("%d, %d errors, %q, %d bytes", w.Code, len(p.Errors), p.Detail, w.Body.Len())
 	}
 }
+
+// unknownMembers is the body of a create with n unknown members.
+func unknownMembers(n int) string {
+	var b strings.Builder
+	b.WriteString(`{"op":"create","body":{"title":"fine"`)
+	for i := range n {
+		fmt.Fprintf(&b, `,"k%05d":1`, i)
+	}
+	b.WriteString("}}")
+	return b.String()
+}
+
+// A batch that cuts its faults says so, and an operation that is cut keeps its count.
+func TestBatchSaysWhatItCut(t *testing.T) {
+	h := ticketServer(t)
+	ops := strings.Join([]string{unknownMembers(10), unknownMembers(10), unknownMembers(10)}, ",")
+	code, r, _ := batch(h, "tickets", ops)
+	if code != 400 || len(r.Errors) != 20 || !strings.Contains(r.Detail, "3 of the 3 operations") || !strings.Contains(r.Detail, "the first 20 are in errors") {
+		t.Errorf("30 faults: %d, %d errors, %q", code, len(r.Errors), r.Detail)
+	}
+	code, r, body := batch(h, "tickets", unknownMembers(100))
+	if code != 400 || len(r.Errors) != 20 || !strings.Contains(r.Detail, "the first 20 are in errors") || !strings.Contains(r.Errors[0].Detail, "100 fields are invalid; the first 20 are in errors") {
+		t.Errorf("100 faults: %d, %d errors, %q, %s", code, len(r.Errors), r.Detail, body)
+	}
+	code, r, _ = batch(h, "tickets", unknownMembers(2))
+	if code != 400 || len(r.Errors) != 2 || strings.Contains(r.Detail, "the first") {
+		t.Errorf("2 faults: %d, %d errors, %q", code, len(r.Errors), r.Detail)
+	}
+}

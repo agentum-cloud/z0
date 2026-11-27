@@ -15,28 +15,29 @@ import (
 type FieldError struct{ Field, Code, Detail string }
 
 // Invalid is a request the data cannot take, such as a record that fails its
-// checks. Errs say every fault at once; Msg is the sentence of the only fault, or
-// the number of them.
+// checks. Errs say every fault at once, up to MaxFaults; Msg is the sentence of the
+// only fault, or the number of them; Total is the number of faults found.
 type Invalid struct {
-	Msg  string
-	Errs []FieldError
+	Msg   string
+	Errs  []FieldError
+	Total int
 }
 
 func (e *Invalid) Error() string { return e.Msg }
 
-// maxFaults caps Errs: a body of a million unknown members is answered with the first 20 and the
+// MaxFaults caps Errs: a body of a million unknown members is answered with the first 20 and the
 // count, not a megabyte of problem document.
-const maxFaults = 20
+const MaxFaults = 20
 
 func newInvalid(errs []FieldError) *Invalid {
-	msg := errs[0].Detail
-	if n := len(errs); n > maxFaults {
-		msg = fmt.Sprintf("%d fields are invalid; the first %d are in errors", n, maxFaults)
-		errs = errs[:maxFaults]
+	msg, total := errs[0].Detail, len(errs)
+	if n := len(errs); n > MaxFaults {
+		msg = fmt.Sprintf("%d fields are invalid; the first %d are in errors", n, MaxFaults)
+		errs = errs[:MaxFaults]
 	} else if n > 1 {
 		msg = fmt.Sprintf("%d fields are invalid; see errors", n)
 	}
-	return &Invalid{msg, errs}
+	return &Invalid{msg, errs, total}
 }
 
 // Prepare turns a body into the record a write takes, in place: the system fields,

@@ -24,7 +24,7 @@ func TestEngineGetAndList(t *testing.T) {
 	err := s.Do(ctx, func(tx model.Tx) error {
 		ids = nil
 		for i, n := range []string{"a", "b"} {
-			rec, err := engine.OpCreate(tx, r.Name, model.Record{"name": n}, model.Stamp{At: at.Add(time.Duration(i) * time.Second)})
+			rec, err := engine.OpCreate(tx, r.Name, model.Record{"name": n}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)})
 			if err != nil {
 				return err
 			}
@@ -58,16 +58,16 @@ func TestEngineGetAndList(t *testing.T) {
 	}
 }
 
-// TestCursorOfWholeSecondTimes: the time a Store holds is the text TimeText makes, so the cursor made from the last
-// record of page 1 is one DecodeCursor accepts for page 2, whatever fraction the time has.
-func TestCursorOfWholeSecondTimes(t *testing.T) {
+// TestCursorOfTimesWithAFraction: the time a Store holds is the text TimeText makes, so the cursor made from the last
+// record of page 1 (a time of .5 s) is one DecodeCursor accepts for page 2.
+func TestCursorOfTimesWithAFraction(t *testing.T) {
 	ctx := context.Background()
 	r := model.Resource{Name: "Item", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	s := memstore.New(r)
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	err := s.Do(ctx, func(tx model.Tx) error {
 		for i := range 3 {
-			if _, err := engine.OpCreate(tx, r.Name, model.Record{"name": "x"}, model.Stamp{At: at.Add(time.Duration(i) * time.Second)}); err != nil {
+			if _, err := engine.OpCreate(tx, r.Name, model.Record{"name": "x"}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)}); err != nil {
 				return err
 			}
 		}
@@ -80,7 +80,7 @@ func TestCursorOfWholeSecondTimes(t *testing.T) {
 	if err != nil || len(page1) != 2 {
 		t.Fatalf("page 1: %v %v", page1, err)
 	}
-	if got := page1[1]["created_at"]; got != model.TimeText(at.Add(time.Second)) {
+	if got := page1[1]["created_at"]; got != model.TimeText(at.Add(1500 * time.Millisecond)) {
 		t.Errorf("created_at is %v, not the TimeText of the time", got)
 	}
 	pos, err := model.DecodeCursor(model.EncodeCursor("created_at", false, page1[1]), "created_at", model.Time, false)

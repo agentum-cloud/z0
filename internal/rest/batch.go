@@ -103,8 +103,11 @@ func (h resourceHandler) batch(w http.ResponseWriter, req *http.Request) {
 		for _, b := range bad {
 			faulty[b["index"]] = true
 		}
-		problemWith(w, http.StatusBadRequest, codeInvalidBatch, fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(faulty), len(ops)),
-			map[string]any{"errors": bad[:min(len(bad), 20)]}) // the first 20, like a record's
+		msg := fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(faulty), len(ops))
+		if len(bad) > engine.MaxFaults {
+			msg += fmt.Sprintf("; the first %d are in errors", engine.MaxFaults)
+		}
+		problemWith(w, http.StatusBadRequest, codeInvalidBatch, msg, map[string]any{"errors": bad[:min(len(bad), engine.MaxFaults)]}) // like a record's
 		return
 	}
 	by := stampOf(req)
@@ -134,15 +137,20 @@ func (h resourceHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[
 			ops = append(ops, batchOp{})
 			continue
 		}
-		op, problem, fields := h.parseOp(m)
+		op, problem, inv := h.parseOp(m)
 		if problem != "" {
 			fault(i, "%s", problem)
 		}
 		if _, has := m["if_match"]; !has && op.op != "" && op.versioned { // the write names the version it changes
 			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.op + " needs if_match, the version of the record"})
 		}
-		for _, fe := range fields { // a fault of a field of the body is an item of its own
-			bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": fe.Code, "field": fe.Field, "detail": fe.Detail})
+		if inv != nil {
+			if inv.Total > len(inv.Errs) { // the body had more faults than Prepare lists: say how many, first, so that the cut of the batch keeps it
+				fault(i, "%s", inv.Msg)
+			}
+			for _, fe := range inv.Errs { // a fault of a field of the body is an item of its own
+				bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": fe.Code, "field": fe.Field, "detail": fe.Detail})
+			}
 		}
 		ops = append(ops, op)
 	}
@@ -151,7 +159,7 @@ func (h resourceHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[
 
 // parseOp checks one operation; the second result is what is wrong with it, or "",
 // and the third the faults of the fields of its body.
-func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []engine.FieldError) {
+func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invalid) {
 	for k := range m {
 		if k != "op" && k != "id" && k != "if_match" && k != "body" {
 			return batchOp{}, fmt.Sprintf("unknown member %q", k), nil
@@ -203,7 +211,7 @@ func (h resourceHandler) parseOp(m map[string]any) (batchOp, string, []engine.Fi
 		op.body = model.Record(rec)
 		// a patch is checked after it is merged
 		if inv, ok := errors.AsType[*engine.Invalid](engine.Prepare(h.r, op.body, row.Body == bodyPatch)); ok {
-			return op, "", inv.Errs
+			return op, "", inv
 		}
 	}
 	return op, "", nil
