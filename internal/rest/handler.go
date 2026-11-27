@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -392,11 +393,16 @@ func syntaxDetail(err error) string {
 	if se.Err == jsontext.ErrDuplicateName {
 		detail = fmt.Sprintf("body is not valid JSON: %s %q", se.Err, se.JSONPointer.LastToken())
 	}
+	detail = quoted.ReplaceAllString(detail, "") // jsontext quotes a snippet of the body after the fault; it is not echoed
+	detail = strings.Join(strings.Fields(detail), " ")
 	if se.JSONPointer != "" {
 		detail += " within " + string(se.JSONPointer)
 	}
 	return detail
 }
+
+// quoted matches a back-quoted snippet of the client's body in the text of a syntax error.
+var quoted = regexp.MustCompile("`[^`]*`")
 
 // normalize puts the values of rec in their canonical form (see typeInfo).
 func (h resourceHandler) normalize(rec model.Record) {

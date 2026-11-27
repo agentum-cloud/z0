@@ -51,3 +51,12 @@ func TestAValidBodyStillPasses(t *testing.T) {
 		}
 	}
 }
+
+// TestTheDetailDoesNotEchoTheBody: jsontext quotes the text after a lone surrogate; the neighbours of the fault stay out of the answer.
+func TestTheDetailDoesNotEchoTheBody(t *testing.T) {
+	h := newServer(t)
+	w := do(h, "POST", "/orders", `{"number":"a\ud800b","contact":"S3CRET-NEIGHBOUR"}`)
+	if d := parse(t, w.Body.String()).Detail; w.Code != 400 || strings.Contains(w.Body.String(), "S3CRET") || strings.Contains(d, "`") || !strings.HasSuffix(d, "/number") {
+		t.Errorf("%d %s: the detail echoes the body or lost its pointer", w.Code, w.Body)
+	}
+}
