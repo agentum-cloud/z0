@@ -35,6 +35,7 @@ type memStore struct {
 func New(rs ...model.Resource) model.Store {
 	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]model.Field{}, keys: map[[2]string]model.KeyRecord{}}
 	for _, r := range rs {
+		s.tables[r.Name] = &memTable{rows: map[string]model.Record{}}
 		for _, f := range r.Fields {
 			if f.Unique {
 				s.unique[r.Name] = append(s.unique[r.Name], f)
@@ -44,14 +45,13 @@ func New(rs ...model.Resource) model.Store {
 	return s
 }
 
-// table must be called with s.mu held.
-func (s *memStore) table(name string) *memTable {
+// table must be called with s.mu held. A resource New was not given has no table, as in the PostgreSQL Store.
+func (s *memStore) table(name string) (*memTable, error) {
 	t := s.tables[name]
 	if t == nil {
-		t = &memTable{rows: map[string]model.Record{}}
-		s.tables[name] = t
+		return nil, fmt.Errorf("memstore: unknown resource %q", name)
 	}
-	return t
+	return t, nil
 }
 
 type memTx struct {
@@ -111,7 +111,11 @@ func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
 }
 
 func (tx *memTx) Get(resource, id string) (model.Record, bool, error) {
-	rec, ok := tx.s.table(resource).rows[id]
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, false, err
+	}
+	rec, ok := t.rows[id]
 	return rec, ok, nil
 }
 
@@ -119,7 +123,10 @@ func (tx *memTx) Insert(resource string, rec model.Record) error {
 	if !tx.write {
 		return model.ErrReadOnly
 	}
-	t := tx.s.table(resource)
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return err
+	}
 	id := rec["id"].(string)
 	if _, ok := t.rows[id]; ok {
 		return fmt.Errorf("z0: record %s already exists", id)
@@ -140,7 +147,10 @@ func (tx *memTx) Update(resource string, rec model.Record) error {
 	if !tx.write {
 		return model.ErrReadOnly
 	}
-	t := tx.s.table(resource)
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return err
+	}
 	id := rec["id"].(string)
 	prev, ok := t.rows[id]
 	if !ok {
@@ -155,7 +165,10 @@ func (tx *memTx) Update(resource string, rec model.Record) error {
 }
 
 func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
-	t := tx.s.table(resource)
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, err
+	}
 	var rows []model.Record
 next:
 	for _, id := range t.order {

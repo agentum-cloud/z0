@@ -4,6 +4,7 @@
 package memstore_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/memstore"
@@ -15,3 +16,18 @@ func newMemory(t *testing.T, rs []model.Resource) model.Store { return memstore.
 
 func TestMemoryStore(t *testing.T)    { storetest.Run(t, newMemory) }
 func TestMemoryStoreAPI(t *testing.T) { storetest.RunAPI(t, newMemory) }
+
+// TestUnknownResource: a Store knows only the resources it was made for, as the PostgreSQL Store does.
+func TestUnknownResource(t *testing.T) {
+	s := memstore.New(model.Resource{Name: "Known"})
+	err := s.View(context.Background(), func(tx model.Tx) error {
+		_, _, err := tx.Get("Nope", "x")
+		return err
+	})
+	if err == nil {
+		t.Error("a read of an unknown resource did not fail")
+	}
+	if err := s.Do(context.Background(), func(tx model.Tx) error { return tx.Insert("Nope", model.Record{"id": "x"}) }); err == nil {
+		t.Error("a write to an unknown resource did not fail")
+	}
+}

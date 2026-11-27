@@ -155,7 +155,7 @@ type db interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// pgTx is the model.Tx of one transaction, or of a read straight on the pool.
+// pgTx is the model.Tx of one transaction.
 type pgTx struct {
 	ctx   context.Context
 	s     *Store
@@ -171,9 +171,12 @@ func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 	return s.run(ctx, func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx, write: true}) })
 }
 
-// View runs fn on the pool: each read is one statement at the default isolation.
+// View runs fn in one read-only REPEATABLE READ transaction, so every read of fn sees the same snapshot and a
+// write fails in the database as well as in pgTx.
 func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
-	return fn(&pgTx{ctx: ctx, s: s, q: s.pool})
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return fn(&pgTx{ctx: ctx, s: s, q: tx})
+	})
 }
 
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
