@@ -175,6 +175,9 @@ The path is relative to the working directory when the file is below it, else ju
 a type that does not embed `z0.Schema`, a missing `Fields` method, a duplicated field, an Enum with no `Values` or a `Default`
 that is not one of them.
 
+A request body must be valid UTF-8 JSON with no repeated member name (RFC 7493); otherwise the answer is 400 `invalid_body`, and the
+`detail` names the rule and where it was broken.
+
 ## 7. What is not public
 
 Only the names of `go doc github.com/agentum-cloud/z0` are public. The handler, the stores, the OpenAPI and hypermedia

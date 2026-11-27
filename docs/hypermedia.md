@@ -185,6 +185,10 @@ query parameter that is unknown, repeated or has a value no record can have: not
 `not_found`, `precondition_failed` (412), `unique_conflict` (409), `contention` (409), `key_reused` (422) and
 `internal_error`. A client branches on `code`.
 
+A body is I-JSON (RFC 7493): valid UTF-8, no lone surrogate escape, no member name twice in one object. A body that breaks
+a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON Pointer, where, for example
+`body is not valid JSON: duplicate object member name "number" within /number`; no `errors`.
+
 ## 8. Security
 
 Only the headers a document gives are sent, and the document comes from the server the client asked. A client MUST NOT
