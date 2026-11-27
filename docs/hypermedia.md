@@ -176,9 +176,11 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small` and
-`too_large`; a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`; a taken
+`too_large`; a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
+the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a
-query parameter that is unknown, repeated or has a bad value; no `errors`), `invalid_header`, `unsupported_media`,
+query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
+`options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
 `not_found`, `precondition_failed` (412), `unique_conflict` (409), `contention` (409), `key_reused` (422) and
 `internal_error`. A client branches on `code`.

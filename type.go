@@ -46,6 +46,7 @@ type typeInfo struct {
 	schema  map[string]any
 	check   func(v any) bool // v is a decoded JSON value; numbers are json.Number
 	sqlType string           // the PostgreSQL type of the column that holds a value of this type
+	form    string           // what a value is, in words, for an error: "an email address, such as a@example.com"
 	codec   codec            // converts a value to and from that column
 	// normalize, when set, gives the one canonical form of a string value. The
 	// handler applies it to every body and filter value, so two spellings of
@@ -114,41 +115,49 @@ func parseUUID(s string) (b [16]byte, ok bool) {
 // the Stores all read it, so a new Type is added here and in the const block above.
 var types = map[Type]typeInfo{
 	String: {
+		form:    "text",
 		schema:  map[string]any{"type": "string"},
 		check:   str(func(string) bool { return true }),
 		sqlType: "text", codec: plain,
 	},
 	Int: {
+		form:    "a whole number between -9007199254740991 and 9007199254740991",
 		schema:  map[string]any{"type": "integer", "format": "int64", "minimum": -maxSafeInt, "maximum": maxSafeInt},
 		check:   validInt,
 		sqlType: "bigint", codec: intCodec,
 	},
 	Bool: {
+		form:    "true or false",
 		schema:  map[string]any{"type": "boolean"},
 		check:   func(v any) bool { _, ok := v.(bool); return ok },
 		sqlType: "boolean", codec: plain,
 	},
 	Time: {
+		form:    "an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z",
 		schema:  map[string]any{"type": "string", "format": "date-time"},
 		check:   str(validTime),
 		sqlType: "timestamptz", codec: timeCodec, normalize: normalizeTime,
 	},
 	Email: {
+		form:    "an email address, such as a@example.com",
 		schema:  map[string]any{"type": "string", "format": "email", "maxLength": maxEmail, "description": "kept in lower case"},
 		check:   str(validEmail),
 		sqlType: "text", codec: plain, normalize: strings.ToLower,
 	},
 	Phone: {
+		form:    "a phone number in E.164 form, such as +84901234567",
 		schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
 		check:   str(e164.MatchString),
 		sqlType: "text", codec: plain,
 	},
 	URL: {
+		form:    "an absolute http or https URL, such as https://example.com",
 		schema:  map[string]any{"type": "string", "format": "uri", "maxLength": maxURL},
 		check:   str(validURL),
 		sqlType: "text", codec: plain,
 	},
 	Domain: {
+		form:    "a host name of at least two labels, such as example.com",
 		schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": maxDomain},
 		check:   str(validDomain),
 		sqlType: "text", codec: plain,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,7 +128,10 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 				if p.Type == Time && strings.Contains(v, " ") {
 					hint = " (a + in a URL means a space; write a time zone offset as %2B)"
 				}
-				return q, fmt.Errorf("query parameter %q: %q is not a valid value%s", name, v, hint)
+				return q, fmt.Errorf("query parameter %q: %q must be %s%s", name, v, types[p.Type].form, hint)
+			}
+			if enum := h.enumOf(p); enum != nil && !slices.Contains(enum, v) { // a value no record can have is a mistake, not an empty list
+				return q, fmt.Errorf("query parameter %q: %q is not one of: %s", name, v, strings.Join(enum, ", "))
 			}
 			q.Filters = append(q.Filters, Filter{p.Field, p.Type, p.Op, val})
 		}
@@ -140,6 +144,16 @@ func (h resourceHandler) parseQuery(req *http.Request) (Query, error) {
 		q.After = pos
 	}
 	return q, nil
+}
+
+// enumOf is the Enum of the field a filter parameter is on; only a text field has one, and it has no ranges.
+func (h resourceHandler) enumOf(p param) []string {
+	for _, f := range h.r.Fields {
+		if f.Name == p.Field {
+			return f.Enum
+		}
+	}
+	return nil
 }
 
 // paramValue reads a query string value as the Record form of type t.

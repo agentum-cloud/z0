@@ -438,7 +438,7 @@ func (h resourceHandler) check(rec Record) error {
 				add(f.Name, codeRequired, "field %q is required", f.Name)
 			}
 		case !types[f.Type].check(v):
-			add(f.Name, codeWrongType, "field %q has the wrong type", f.Name)
+			add(f.Name, codeWrongType, "field %q must be %s", f.Name, types[f.Type].form)
 		default:
 			if code, why := f.violation(v); code != "" {
 				add(f.Name, code, "field %q must %s", f.Name, why)

@@ -46,10 +46,25 @@ type cursorToken struct {
 }
 
 func encodeCursor(key string, desc bool, last Record) string {
-	b, _ := json.Marshal(cursorToken{key, desc, last[key], last["id"].(string)})
+	return encodeToken(cursorToken{key, desc, last[key], last["id"].(string)})
+}
+
+func encodeToken(c cursorToken) string {
+	b, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// canonicalValue says v is in the form a Record holds it: a time in UTC with microseconds, an email in lower case.
+func canonicalValue(t Type, v any) bool {
+	s, ok := v.(string)
+	n := types[t].normalize
+	return !ok || n == nil || n(s) == s
+}
+
+// decodeCursor reads a cursor. It accepts only what encodeCursor makes: the same bytes
+// come back from encoding what was read, the id is in lower case and a value that has a canonical
+// form is in it. A cursor is a position in the data, not a secret, so the check is of its shape;
+// one whose id was changed to another id is still a position.
 func decodeCursor(s, key string, t Type, desc bool) (*Position, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	var c cursorToken
@@ -58,7 +73,10 @@ func decodeCursor(s, key string, t Type, desc bool) (*Position, error) {
 		dec.UseNumber()
 		err = dec.Decode(&c)
 	}
-	if _, ok := parseUUID(c.I); err != nil || !ok || c.V == nil || !types[t].check(c.V) {
+	if err != nil || canonicalID(c.I) != c.I || c.V == nil || !types[t].check(c.V) || !canonicalValue(t, c.V) {
+		return nil, errors.New("cursor is not valid")
+	}
+	if encodeToken(c) != s { // data after the object, a member that is not one, base64 that is not canonical: none is what was issued
 		return nil, errors.New("cursor is not valid")
 	}
 	if c.K != key || c.D != desc {
