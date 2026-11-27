@@ -6,15 +6,16 @@ and knows no resource: what an agent can do is what the service's documents offe
 
 ## 1. Where it is
 
-`cmd/z0-mcp`, a program of this repository, and `internal/mcp`, its server. The server imports the official Go SDK,
+`internal/mcp`, the server of `<app> mcp` and of `/mcp` (§9). It imports the official Go SDK,
 `github.com/modelcontextprotocol/go-sdk` (v1.8.0), and the standard library only, no package of z0: it is a client of
-the media type over HTTP, like any other. The same module also serves it in the process (§9). The tests that need a z0
-handler are in `cmd/z0-mcp/e2e`.
+the media type over HTTP, like any other. There is no separate program: a z0 that runs somewhere else serves `/mcp`
+itself (§9), so an agent's host connects to that address and installs nothing. The tests that need a z0 application are
+`e2e_test.go` and its neighbours in `internal/mcp`.
 
-It runs on stdio, started by the agent's host. `Z0_URL` is the entry URL of the service (`http://localhost:8080/`,
-`https://shop.example/api/`). A call to the service takes at most 20 seconds, and stops when the host cancels. The
-program writes to stderr only (method, path without its query, status, time): never a body, a query string, an input or
-a header value, and nothing but protocol goes to stdout.
+On stdio (`<app> mcp`, started by the agent's host) the server reaches the service at an entry URL, called `Z0_URL`
+below (`http://localhost:8080/`, `https://shop.example/api/`). A call to the service takes at most 20 seconds, and
+stops when the host cancels. The process writes to stderr only (method, path without its query, status, time): never a
+body, a query string, an input or a header value, and nothing but protocol goes to stdout.
 
 ## 2. Two tools
 
@@ -81,7 +82,7 @@ request, and when someone asks); MCP resources and prompts.
 
 ## 6. Tests
 
-In `cmd/z0-mcp/e2e`, over the SDK's in-memory transport and a z0 handler in the same process: the scenario of
+In `internal/mcp` (`e2e_test.go`), over the SDK's in-memory transport and a z0 handler in the same process: the scenario of
 `walker_test.go` replayed through `open` and `run` alone (entry, create three, patch, a stale 412, read again, an
 invalid value, delete, read the deleted record, restore, update, search with a limit and `next`, a patch from an item); each
 refusal of §2; the 28 addresses of §3; a redirect that is not followed; the headers that are not sent; the four forms of

@@ -1,11 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package e2e drives the MCP server against a real z0 handler. It is a module of its own, never
-// installed, so the program's module needs no z0 and no replace. It replays the scenario of the walker
-// of z0 (walker_test.go in the library) through the two tools alone: a model that knows the entry
+// The end-to-end test of the MCP server against a real z0 application, started as a process (testdata/app). It
+// replays the scenario of the library's walker test through the two tools alone: a model that knows the entry
 // of the service and the name of a resource, and nothing else.
-package e2e
+package mcp_test
 
 import (
 	"context"

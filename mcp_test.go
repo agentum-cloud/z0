@@ -213,7 +213,7 @@ func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
 			t.Errorf("stdout holds more than the protocol: %s", l)
 		}
 	}
-	if !strings.Contains(out, "z0-mcp") || !strings.Contains(out, `/orders`) {
+	if !strings.Contains(out, "z0") || !strings.Contains(out, `/orders`) {
 		t.Errorf("no initialize or no entry in %s", out)
 	}
 }

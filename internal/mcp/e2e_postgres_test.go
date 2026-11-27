@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package e2e
+package mcp_test
 
 import (
 	"context"
@@ -36,6 +36,7 @@ func newPostgres(t *testing.T) string {
 	if err != nil {
 		storetest.NoPostgres(t, dsn, err)
 	}
+	buildApp(t)
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	name := fmt.Sprintf("z0_test_e2e_%x", b)

@@ -76,7 +76,7 @@ func New(zurl string, opts ...Option) (*mcp.Server, error) {
 	for _, o := range opts {
 		o(s)
 	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "z0-mcp", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: Instructions})
+	srv := mcp.NewServer(&mcp.Implementation{Name: "z0", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: Instructions})
 	no, yes := false, true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "open",
