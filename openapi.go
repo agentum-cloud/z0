@@ -1,26 +1,17 @@
 package z0
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type obj = map[string]any
 
 // OpenAPI returns the OpenAPI 3.1 document of rs as indented JSON. The output
 // is deterministic: encoding/json sorts map keys.
 func OpenAPI(rs []Resource) ([]byte, error) {
-	names, plurals := map[string]bool{}, map[string]bool{}
+	if err := validateAll(rs); err != nil {
+		return nil, err
+	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
-		if err := r.Validate(); err != nil {
-			return nil, err
-		}
-		if names[r.Name] || plurals[r.Plural] {
-			return nil, fmt.Errorf("resource %q: name or plural %q already used", r.Name, r.Plural)
-		}
-		names[r.Name], plurals[r.Plural] = true, true
-
 		schemas[r.Name] = schema(r)
 		ref := obj{"$ref": "#/components/schemas/" + r.Name}
 		body := obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}

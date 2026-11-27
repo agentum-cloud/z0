@@ -1,0 +1,128 @@
+package z0
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func newServer(t *testing.T) http.Handler {
+	t.Helper()
+	h, err := Handler([]Resource{order}, NewMemoryStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return w
+}
+
+func TestCRUD(t *testing.T) {
+	h := newServer(t)
+
+	w := do(h, "POST", "/orders", `{"number":"A-1","total":10}`)
+	if w.Code != 201 {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var created Record
+	json.Unmarshal(w.Body.Bytes(), &created)
+	id, _ := created["id"].(string)
+	if id == "" {
+		t.Fatalf("create returned no id: %s", w.Body)
+	}
+
+	if w := do(h, "GET", "/orders/"+id, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"A-1"`) {
+		t.Fatalf("get: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/orders", ""); w.Code != 200 || !strings.HasPrefix(w.Body.String(), "[") {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	// PUT replaces the record and ignores a client-sent id.
+	if w := do(h, "PUT", "/orders/"+id, `{"id":"zzz","number":"A-2"}`); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), `"A-2"`) || strings.Contains(w.Body.String(), "zzz") {
+		t.Fatalf("update: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "DELETE", "/orders/"+id, ""); w.Code != 204 {
+		t.Fatalf("delete: %d", w.Code)
+	}
+	for _, m := range []string{"GET", "DELETE"} {
+		if w := do(h, m, "/orders/"+id, ""); w.Code != 404 {
+			t.Fatalf("%s after delete: %d", m, w.Code)
+		}
+	}
+	if w := do(h, "PUT", "/orders/nope", `{"number":"x"}`); w.Code != 404 {
+		t.Fatalf("update missing: %d", w.Code)
+	}
+}
+
+func TestBadBodies(t *testing.T) {
+	h := newServer(t)
+	for name, body := range map[string]string{
+		"not json":        `nope`,
+		"not an object":   `[1]`,
+		"missing field":   `{"total":1}`,
+		"null required":   `{"number":null}`,
+		"unknown field":   `{"number":"a","extra":1}`,
+		"string for int":  `{"number":"a","total":"1"}`,
+		"fraction as int": `{"number":"a","total":1.5}`,
+		"int for string":  `{"number":1}`,
+		"bad time":        `{"number":"a","placed_at":"yesterday"}`,
+		"too large":       `{"number":"` + strings.Repeat("x", maxBody) + `"}`,
+	} {
+		if w := do(h, "POST", "/orders", body); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", name, w.Code)
+		}
+	}
+	if w := do(h, "POST", "/orders", `{"number":"a","placed_at":"2026-11-27T08:00:00Z","paid":true}`); w.Code != 201 {
+		t.Errorf("good time and bool: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestHandlerRejectsBadResources(t *testing.T) {
+	if _, err := Handler([]Resource{order, order}, NewMemoryStore()); err == nil {
+		t.Fatal("want error for duplicate resources")
+	}
+}
+
+// TestHandlerMatchesSpec sends a request for every operation in the spec and
+// requires the answer to be a status the spec documents for that operation.
+func TestHandlerMatchesSpec(t *testing.T) {
+	raw, err := OpenAPI([]Resource{order})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	h := newServer(t)
+	ops := 0
+	for path, item := range spec.Paths {
+		for method, rawOp := range item {
+			if method == "parameters" {
+				continue
+			}
+			var op struct {
+				Responses map[string]json.RawMessage `json:"responses"`
+			}
+			json.Unmarshal(rawOp, &op)
+			ops++
+			w := do(h, strings.ToUpper(method), strings.ReplaceAll(path, "{id}", "42"), `{}`)
+			if _, ok := op.Responses[strconv.Itoa(w.Code)]; !ok {
+				t.Errorf("%s %s: status %d is not documented in the spec", method, path, w.Code)
+			}
+		}
+	}
+	if ops != 5 {
+		t.Errorf("spec has %d operations, want 5", ops)
+	}
+}

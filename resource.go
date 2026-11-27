@@ -61,3 +61,18 @@ func (r Resource) Validate() error {
 	}
 	return nil
 }
+
+// validateAll checks every resource and that names and plurals are unique.
+func validateAll(rs []Resource) error {
+	names, plurals := map[string]bool{}, map[string]bool{}
+	for _, r := range rs {
+		if err := r.Validate(); err != nil {
+			return err
+		}
+		if names[r.Name] || plurals[r.Plural] {
+			return fmt.Errorf("resource %q: name or plural %q already used", r.Name, r.Plural)
+		}
+		names[r.Name], plurals[r.Plural] = true, true
+	}
+	return nil
+}
