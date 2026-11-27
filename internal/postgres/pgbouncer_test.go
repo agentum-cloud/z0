@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -19,7 +18,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -179,7 +177,7 @@ type commitDropper struct {
 func (c commitDropper) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	if err == nil && c.armed.Load() && len(b) > 5 && b[0] == 'Q' && strings.EqualFold(strings.TrimRight(string(b[5:]), "\x00"), "commit") {
-		_ = c.Conn.Close()
+		_ = c.Close()
 	}
 	return n, err
 }
@@ -215,10 +213,6 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h, err := rest.Handler(rs, s)
-			if err != nil {
-				t.Fatal(err)
-			}
 			armed.Store(true)
 			err = s.RunForTest(context.Background(), func(tx pgx.Tx) error {
 				commits.Add(1)
@@ -227,12 +221,9 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 			if !errors.Is(err, model.ErrOutcomeUnknown) || commits.Load() != 1 {
 				t.Fatalf("a lost COMMIT is ErrOutcomeUnknown and the transaction is not run again: %v after %d runs", err, commits.Load())
 			}
-			req := httptest.NewRequest("POST", "/orders", strings.NewReader(`{"number":"lost"}`))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, req)
-			if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "outcome_unknown") {
-				t.Fatalf("POST answers %d %s, want 503 outcome_unknown", w.Code, w.Body.String())
+			code, body, err := storetest.Post(rs, s, "/orders", `{"number":"lost"}`)
+			if err != nil || code != http.StatusServiceUnavailable || !strings.Contains(body, "outcome_unknown") {
+				t.Fatalf("POST answers %d %s (%v), want 503 outcome_unknown", code, body, err)
 			}
 		})
 	}

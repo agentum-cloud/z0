@@ -46,6 +46,16 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store
 	}
 }
 
+// Post sends a JSON body to the API over s and returns the status and the body of the answer.
+func Post(rs []model.Resource, s model.Store, path, body string) (code int, answer string, err error) {
+	h, err := rest.Handler(rs, s)
+	if err != nil {
+		return 0, "", err
+	}
+	r := call(h, "POST", path, body)
+	return r.code, r.body, nil
+}
+
 type reply struct {
 	code int
 	hdr  http.Header
