@@ -92,7 +92,7 @@ z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, w
 
 Names: a resource is named after its type in snake case (`Order` is `order`, `APIKey` is `api_key`), and its plural comes
 from ent's English rules (`orders`, `people`). A schema that needs another plural adds a method:
-`func (Order) Plural() string { return "orders_list" }`. Resource, plural and field names match `^[a-z][a-z0-9_]{0,39}$`. The
+`func (Order) Plural() string { return "orders_list" }` (`Plural()` exists because z0 puts the plural in URLs). Resource, plural and field names match `^[a-z][a-z0-9_]{0,39}$`. The
 query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a filtered field cannot end in `_in`, `_ne`,
 `_null`, `_prefix` or `_contains`.
 
@@ -104,6 +104,7 @@ Every text field (String, Email, Phone, URL, Domain, Enum) follows these rules.
 - String size: at most 4,000 characters unless `MaxLen` says otherwise. With `Filter`, `Sort` or `Unique` it needs a `MaxLen`
   of 500 or less (a btree row holds 2,704 bytes in PostgreSQL); longer text declares a larger `MaxLen` and no index flag.
   A `MinLen` above the maximum is an error.
+- Comparison: text has equality filters only, so no collation is involved.
 - Normalization: a value is converted to Unicode NFC before it is checked and stored, so `café` typed with one code point or
   with `e` and an accent is one value (409 on a `Unique` field). Filter values, `Default` and `Values` too.
 - Forbidden characters: control characters (U+0000-U+001F and U+007F-U+009F; a String may hold tab, line feed and carriage
@@ -140,13 +141,13 @@ The environment says where the records are kept:
 | `Z0_STORE=memory` | keeps the records in memory, lost at exit |
 | `PORT` | binds `localhost:PORT` (`localhost:8080` when neither this nor `Z0_LISTEN` is set) |
 | `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `serve` exits 2 |
-| `Z0_ALLOWED_HOSTS` | comma list of extra names accepted as `Host` on a loopback connection (a reverse proxy on this machine that forwards its own Host); each is matched exactly, in lower case, without the port, with no wildcard |
+| `Z0_ALLOWED_HOSTS` | comma list of extra names accepted as `Host` on a loopback connection (a reverse proxy on this machine that forwards its own Host); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`), never one with a port, which matches nothing. An IPv6 entry is not matched as typed: `fd00::1` matches only a request that has a port, `[fd00::1]` only one that has none; give a name instead |
 | `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on |
 
 There is no authentication yet. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record`. On a loopback bind the `Host` of a request must be `localhost`, `127.0.0.1` or `[::1]` (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`). The guard looks at the address the connection arrived on, so binding `Z0_LISTEN=0.0.0.0:...` does not help a proxy that dials `127.0.0.1`. A reverse proxy on this machine that forwards its own `Host` (Caddy, Traefik, nginx with `proxy_set_header Host $host`, an authentication sidecar) needs that name in `Z0_ALLOWED_HOSTS`.
 
-Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set. The development database is never `DATABASE_URL`: `migrate`
+Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set; none or both is refused. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out
@@ -203,7 +204,7 @@ promises is unique. Tables z0 does not declare are never looked at.
 
 ## 6. Errors you will see
 
-Declaration errors come all at once, one per line on stderr (exit 1), led by the file and line of the field:
+Declaration errors come all at once, one per line on stderr (exit 1), led by the file and line of the field (the path is relative to the working directory when the file is below it, else just the file name):
 
 ```text
 order.go:17: resource "order": field "total" cannot be sorted: Sort needs an Int or Time field that is not Optional
