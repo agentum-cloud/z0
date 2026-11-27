@@ -16,6 +16,7 @@ const (
 	codeInvalidQuery       = "invalid_query"       // a query parameter that is unknown, repeated or has a bad value
 	codeInvalidHeader      = "invalid_header"      // an If-Match or an Idempotency-Key that cannot be used
 	codeUnsupportedMedia   = "unsupported_media"   // a body that is not JSON
+	codeBodyTooLarge       = "body_too_large"      // a body over the limit
 	codeInvalidBody        = "invalid_body"        // a body that is not one JSON object
 	codeInvalidRecord      = "invalid_record"      // a record whose fields do not pass their checks
 	codeInvalidBatch       = "invalid_batch"       // a batch that is not made as a batch is
@@ -29,9 +30,83 @@ const (
 )
 
 // problemCodes lists the codes, for the OpenAPI document.
-var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia,
+var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge,
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed,
 	codeUniqueConflict, codeContention, codeKeyReused, codeInternal}
+
+// The codes of one field's fault, in the errors of a problem.
+const (
+	codeRequired     = "required"      // a field that must be there is not
+	codeWrongType    = "wrong_type"    // a value that is not of the type of its field
+	codeUnknownField = "unknown_field" // a member the resource does not declare
+	codeTooShort     = "too_short"     // fewer characters than MinLength
+	codeTooLong      = "too_long"      // more characters than MaxLength
+	codeNotInEnum    = "not_in_enum"   // a value that is not one of Enum
+	codeTooSmall     = "too_small"     // a number below Min
+	codeTooLarge     = "too_large"     // a number above Max
+)
+
+// fieldCodes lists them, for the OpenAPI document.
+var fieldCodes = []string{codeRequired, codeWrongType, codeUnknownField, codeTooShort, codeTooLong, codeNotInEnum, codeTooSmall, codeTooLarge}
+
+// fieldError is one fault of a record: field is a JSON Pointer (RFC 6901) to the
+// member at fault, code says which fault, detail is a sentence for a person.
+type fieldError struct{ field, code, detail string }
+
+// invalid is a request the data cannot take, such as a record that fails its
+// checks. The handler answers it with 400, and errs say every fault at once.
+type invalid struct {
+	msg  string
+	errs []fieldError
+}
+
+func (e *invalid) Error() string { return e.msg }
+
+// newInvalid makes the error of a record from its faults (at least one): the detail
+// is the sentence of the only fault, or the number of them.
+func newInvalid(errs []fieldError) *invalid {
+	msg := errs[0].detail
+	if len(errs) > 1 {
+		msg = fmt.Sprintf("%d fields are invalid; see errors", len(errs))
+	}
+	return &invalid{msg, errs}
+}
+
+// errorItems is the errors member of the problem for err: one item for each fault of a
+// record and for a Unique field that is taken, with the index of the operation
+// when it came from a batch; an item has a status only then.
+func errorItems(err error, status int, code, detail string) []map[string]any {
+	var ie *itemError
+	index := -1
+	if errors.As(err, &ie) {
+		index, err = ie.index, ie.err
+	}
+	item := func(field, code, detail string) map[string]any {
+		it := map[string]any{"code": code, "detail": detail}
+		if field != "" {
+			it["field"] = field
+		}
+		if index >= 0 {
+			it["index"], it["status"] = index, status
+		}
+		return it
+	}
+	var inv *invalid
+	var ce *ConflictError
+	switch {
+	case errors.As(err, &inv) && len(inv.errs) > 0:
+		var items []map[string]any
+		for _, fe := range inv.errs {
+			items = append(items, item(fe.field, fe.code, fe.detail))
+		}
+		return items
+	case errors.As(err, &ce):
+		return []map[string]any{item("/"+ce.Field, code, detail)}
+	case index >= 0:
+		return []map[string]any{item("", code, detail)}
+	}
+	return nil
+}
 
 // problem answers with a problem document: the status, its title, the code of the
 // failure and a sentence for a person.

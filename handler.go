@@ -293,9 +293,8 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	})
 	if status, code, detail, known := problemFor(err); known {
 		var extra map[string]any
-		var ie *itemError
-		if errors.As(err, &ie) { // an operation of a batch: say which
-			extra = map[string]any{"errors": []map[string]any{{"index": ie.index, "status": status, "code": code, "detail": detail}}}
+		if items := errorItems(err, status, code, detail); items != nil {
+			extra = map[string]any{"errors": items}
 		}
 		problemWith(w, status, code, detail, extra)
 		return
@@ -331,8 +330,6 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (Recor
 
 // readObject reads the request body as one JSON object; it answers 400 or 415 itself on failure.
 func readObject(w http.ResponseWriter, req *http.Request) (Record, bool) {
-	// ponytail: a body over maxBody answers 400, not 413, and only the first
-	// problem is reported; add 413 and an errors array when a client needs them.
 	if !jsonBody(req) {
 		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
 		return nil, false
@@ -341,6 +338,11 @@ func readObject(w http.ResponseWriter, req *http.Request) (Record, bool) {
 	dec.UseNumber()
 	var rec Record
 	if err := dec.Decode(&rec); err != nil || rec == nil { // null decodes to a nil map
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", maxBody))
+			return nil, false
+		}
 		problem(w, http.StatusBadRequest, codeInvalidBody, "body must be a JSON object")
 		return nil, false
 	}
@@ -379,37 +381,51 @@ func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record,
 	}
 	h.defaults(rec)
 	if err := h.check(rec); err != nil {
-		problem(w, http.StatusBadRequest, codeInvalidRecord, err.Error())
+		problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 		return nil, false
 	}
 	return rec, true
 }
 
-// check holds rec to the declared fields: no unknown key, required present, types match.
+// check holds rec to the declared fields: no unknown key, required present, types
+// match, the limits kept. Its error is an *invalid that lists every fault, the
+// declared fields in their order and then the unknown members in theirs.
 func (h resourceHandler) check(rec Record) error {
+	var errs []fieldError
+	add := func(name, code, format string, args ...any) {
+		errs = append(errs, fieldError{"/" + name, code, fmt.Sprintf(format, args...)})
+	}
 	known := map[string]bool{}
 	for _, f := range h.r.Fields {
 		known[f.Name] = true
 		v, present := rec[f.Name]
-		if !present || v == nil {
+		switch {
+		case !present || v == nil:
 			if f.Required {
-				return fmt.Errorf("field %q is required", f.Name)
+				add(f.Name, codeRequired, "field %q is required", f.Name)
 			}
-			continue
-		}
-		if !types[f.Type].check(v) {
-			return fmt.Errorf("field %q has the wrong type", f.Name)
-		}
-		if why := f.violation(v); why != "" {
-			return fmt.Errorf("field %q must %s", f.Name, why)
+		case !types[f.Type].check(v):
+			add(f.Name, codeWrongType, "field %q has the wrong type", f.Name)
+		default:
+			if code, why := f.violation(v); code != "" {
+				add(f.Name, code, "field %q must %s", f.Name, why)
+			}
 		}
 	}
+	var unknown []string
 	for k := range rec {
 		if !known[k] {
-			return fmt.Errorf("unknown field %q", k)
+			unknown = append(unknown, k)
 		}
 	}
-	return nil
+	slices.Sort(unknown)
+	for _, k := range unknown {
+		errs = append(errs, fieldError{"/" + k, codeUnknownField, fmt.Sprintf("unknown field %q", k)})
+	}
+	if errs == nil {
+		return nil
+	}
+	return newInvalid(errs)
 }
 
 // ifMatch reads the If-Match header into a Store condition: 0 is none (absent

@@ -86,11 +86,13 @@ func TestBadBodies(t *testing.T) {
 		"fraction as int": `{"number":"a","total":1.5}`,
 		"int for string":  `{"number":1}`,
 		"bad time":        `{"number":"a","placed_at":"yesterday"}`,
-		"too large":       `{"number":"` + strings.Repeat("x", maxBody) + `"}`,
 	} {
 		if w := do(h, "POST", "/orders", body); w.Code != 400 {
 			t.Errorf("%s: want 400, got %d", name, w.Code)
 		}
+	}
+	if w := do(h, "POST", "/orders", `{"number":"`+strings.Repeat("x", maxBody)+`"}`); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+		t.Errorf("a body over the limit: %d %s", w.Code, w.Body)
 	}
 	if w := do(h, "POST", "/orders", `{"number":"a","placed_at":"2026-11-27T08:00:00Z","paid":true}`); w.Code != 201 {
 		t.Errorf("good time and bool: %d %s", w.Code, w.Body)

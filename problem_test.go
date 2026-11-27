@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -70,7 +71,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 	if w := keyed(h, "POST", "/products", `{"name":"other","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "k1"); w.Code != 422 || codeOf(t, w) != codeKeyReused {
 		t.Errorf("a key used again: %d %s", w.Code, w.Body)
 	}
-	w := send(h, "POST", "/products/batch", `{"operations":[{"op":"create","body":{"name":"b"}}]}`, "", "")
+	w := send(h, "POST", "/products/batch", `{"operations":[{"op":"create","id":"x","body":{}}]}`, "", "")
 	var p struct {
 		Code   string
 		Errors []struct {
@@ -107,7 +108,7 @@ func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
 // and no code is used twice.
 func TestTheCodesAreOneList(t *testing.T) {
 	seen := map[string]bool{}
-	for _, c := range problemCodes {
+	for _, c := range append(slices.Clone(problemCodes), fieldCodes...) {
 		if seen[c] || c == "" || strings.ToLower(c) != c || strings.ContainsAny(c, " -") {
 			t.Errorf("code %q is empty, repeated or not snake_case", c)
 		}

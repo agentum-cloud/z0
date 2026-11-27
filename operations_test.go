@@ -152,7 +152,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 			if o.Responses[itoa(op.Success)] == nil || o.Responses["default"] == nil {
 				t.Errorf("%s has no answer for its success %d", op.Key(r), op.Success)
 			}
-			if (o.Responses["415"] != nil) != (op.Body != BodyNone) || (o.Responses["412"] != nil && !op.Version && op.Name != "batch") ||
+			if (o.Responses["415"] != nil) != (op.Body != BodyNone) || (o.Responses["413"] != nil) != (op.Body != BodyNone) || (o.Responses["412"] != nil && !op.Version && op.Name != "batch") ||
 				(o.Responses["422"] != nil) != op.Idempotent {
 				t.Errorf("%s: 415, 412 or 422 do not follow from its row", op.Key(r))
 			}

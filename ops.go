@@ -4,12 +4,6 @@ package z0
 // delete, a restore and a patch do to a record and to its system fields. Every
 // Store runs them unchanged, inside its own transaction.
 
-// invalid is a request the data cannot take, such as a patched record that
-// fails its checks. The handler answers it with 400.
-type invalid struct{ msg string }
-
-func (e *invalid) Error() string { return e.msg }
-
 func isLive(rec Record) bool { return rec["deleted_at"] == nil }
 
 // getLive returns the record when it exists and is not deleted.
@@ -67,7 +61,7 @@ func opPatch(tx Tx, resource, id string, patch Record, check func(Record) error,
 	merged := Record(mergePatch(old, patch, true)) // a copy: a stored record is never changed in place
 	stripSystem(merged)                            // the stamp sets them again
 	if err := check(merged); err != nil {
-		return nil, false, &invalid{err.Error()}
+		return nil, false, err
 	}
 	for k, v := range merged {
 		if v == nil { // a null that survived the check removes the member

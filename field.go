@@ -39,6 +39,9 @@ type Field struct {
 	Min, Max *int64
 }
 
+// isOK is true for the answer of violation that says there is none.
+func isOK(code, _ string) bool { return code == "" }
+
 // textual says the field holds a string, so it may have an Enum and a length.
 func (f Field) textual() bool { return types[f.Type].schema["type"] == "string" }
 
@@ -58,29 +61,29 @@ func (f Field) defaultValue() any {
 }
 
 // violation says how v, a value that has the type of the field, breaks what the
-// field declares, or "" when it does not.
-func (f Field) violation(v any) string {
+// field declares, as a code and a phrase; the code is "" when it does not.
+func (f Field) violation(v any) (code, why string) {
 	switch x := v.(type) {
 	case string:
 		n := utf8.RuneCountInString(x)
 		switch {
 		case f.MinLength > 0 && n < f.MinLength:
-			return fmt.Sprintf("have at least %d characters", f.MinLength)
+			return codeTooShort, fmt.Sprintf("have at least %d characters", f.MinLength)
 		case f.MaxLength > 0 && n > f.MaxLength:
-			return fmt.Sprintf("have at most %d characters", f.MaxLength)
+			return codeTooLong, fmt.Sprintf("have at most %d characters", f.MaxLength)
 		case f.Enum != nil && !slices.Contains(f.Enum, x):
-			return "be one of " + strings.Join(f.Enum, ", ")
+			return codeNotInEnum, "be one of " + strings.Join(f.Enum, ", ")
 		}
 	case json.Number:
 		n, _ := x.Int64()
 		switch {
 		case f.Min != nil && n < *f.Min:
-			return fmt.Sprintf("be at least %d", *f.Min)
+			return codeTooSmall, fmt.Sprintf("be at least %d", *f.Min)
 		case f.Max != nil && n > *f.Max:
-			return fmt.Sprintf("be at most %d", *f.Max)
+			return codeTooLarge, fmt.Sprintf("be at most %d", *f.Max)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // validateRules returns the first fault in what the field declares beyond its type.
@@ -104,7 +107,7 @@ func (f Field) validateRules() error {
 	bare := f
 	bare.Enum = nil // each value of Enum is held to the type and the length, not to Enum itself
 	for i, v := range f.Enum {
-		if !types[f.Type].check(v) || bare.violation(v) != "" || slices.Contains(f.Enum[:i], v) {
+		if !types[f.Type].check(v) || !isOK(bare.violation(v)) || slices.Contains(f.Enum[:i], v) {
 			return fmt.Errorf("the Enum value %q is repeated or not a valid value of the field", v)
 		}
 	}
@@ -113,8 +116,9 @@ func (f Field) validateRules() error {
 		switch {
 		case !types[f.Type].check(d):
 			return fmt.Errorf("the Default %v is not a valid %s", f.Default, f.Type)
-		case f.violation(d) != "":
-			return fmt.Errorf("the Default %v must %s", f.Default, f.violation(d))
+		case !isOK(f.violation(d)):
+			_, why := f.violation(d)
+			return fmt.Errorf("the Default %v must %s", f.Default, why)
 		case f.Unique:
 			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
 		}

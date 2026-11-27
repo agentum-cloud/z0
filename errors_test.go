@@ -1,0 +1,132 @@
+package z0
+
+import (
+	"strings"
+	"testing"
+)
+
+type problemDoc struct {
+	Code   string
+	Detail string
+	Errors []struct {
+		Field  string
+		Code   string
+		Detail string
+		Index  *int
+		Status int
+	}
+}
+
+func parse(t *testing.T, body string) problemDoc {
+	t.Helper()
+	var p problemDoc
+	unmarshal(t, []byte(body), &p)
+	return p
+}
+
+func TestARecordNamesEveryFaultAtOnce(t *testing.T) {
+	h := ticketServer(t)
+	w := do(h, "POST", "/tickets", `{"title":"ab","status":"paid","priority":9,"done":"yes","zzz":1,"aaa":2}`)
+	p := parse(t, w.Body.String())
+	type fault struct{ field, code string }
+	var got []fault
+	for _, e := range p.Errors {
+		got = append(got, fault{e.Field, e.Code})
+		if e.Detail == "" || e.Index != nil || e.Status != 0 {
+			t.Errorf("an item of a single record has a detail and no index or status: %+v", e)
+		}
+	}
+	want := []fault{{"/title", codeTooShort}, {"/status", codeNotInEnum}, {"/priority", codeTooLarge}, {"/done", codeWrongType},
+		{"/aaa", codeUnknownField}, {"/zzz", codeUnknownField}} // the declared fields in order, then the unknown ones sorted
+	if w.Code != 400 || p.Code != codeInvalidRecord || len(got) != len(want) || p.Detail != "6 fields are invalid; see errors" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("fault %d: %v, want %v", i, got[i], want[i])
+		}
+	}
+	// a missing field, and a null that takes the place of a value
+	p = parse(t, do(h, "POST", "/tickets", `{}`).Body.String())
+	if len(p.Errors) != 1 || p.Errors[0].Field != "/title" || p.Errors[0].Code != codeRequired || p.Detail != p.Errors[0].Detail {
+		t.Errorf("one fault: its detail is the detail of the problem: %+v", p)
+	}
+}
+
+func TestAPatchNamesItsFaultsToo(t *testing.T) {
+	h := ticketServer(t)
+	var rec Record
+	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc"}`).Body.Bytes(), &rec)
+	w := do(h, "PATCH", "/tickets/"+rec["id"].(string), `{"title":null,"priority":0}`)
+	p := parse(t, w.Body.String())
+	if w.Code != 400 || len(p.Errors) != 2 || p.Errors[0].Field != "/title" || p.Errors[0].Code != codeRequired ||
+		p.Errors[1].Field != "/priority" || p.Errors[1].Code != codeTooSmall {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestAUniqueConflictNamesItsField(t *testing.T) {
+	h := productServer(t)
+	body := `{"name":"u","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"U1"}`
+	do(h, "POST", "/products", body)
+	w := do(h, "POST", "/products", body)
+	p := parse(t, w.Body.String())
+	if w.Code != 409 || p.Code != codeUniqueConflict || len(p.Errors) != 1 || p.Errors[0].Field != "/sku" || p.Errors[0].Code != codeUniqueConflict {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestABatchNamesTheOperationAndTheField(t *testing.T) {
+	h := ticketServer(t)
+	w := withType(h, "POST", "/tickets/batch", `{"operations":[
+		{"op":"create","body":{"title":"fine"}},
+		{"op":"create","body":{"title":"x","priority":0}},
+		{"op":"create","body":{"title":"also fine"}},
+		{"op":"create","id":"no"}]}`, "application/json")
+	p := parse(t, w.Body.String())
+	if w.Code != 400 || p.Code != codeInvalidBatch || !strings.Contains(p.Detail, "2 of the 4 operations are not valid") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	type item struct {
+		index       int
+		field, code string
+	}
+	var got []item
+	for _, e := range p.Errors {
+		if e.Index == nil || e.Status != 400 {
+			t.Fatalf("an item of a batch has an index and a status: %+v", e)
+		}
+		got = append(got, item{*e.Index, e.Field, e.Code})
+	}
+	want := []item{{1, "/title", codeTooShort}, {1, "/priority", codeTooSmall}, {3, "", codeInvalidOperation}}
+	if len(got) != len(want) {
+		t.Fatalf("%v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("item %d: %v, want %v", i, got[i], want[i])
+		}
+	}
+	// a fault found only in the store: the operation, the field and the code
+	h = productServer(t)
+	do(h, "POST", "/products", `{"name":"b","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B1"}`)
+	w = withType(h, "POST", "/products/batch", `{"operations":[{"op":"create","body":{"name":"c","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B1"}}]}`, "application/json")
+	p = parse(t, w.Body.String())
+	if w.Code != 409 || len(p.Errors) != 1 || p.Errors[0].Index == nil || *p.Errors[0].Index != 0 || p.Errors[0].Field != "/sku" || p.Errors[0].Code != codeUniqueConflict {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestABodyOverTheLimitAnswers413(t *testing.T) {
+	h := ticketServer(t)
+	big := `{"title":"` + strings.Repeat("x", maxBody) + `"}`
+	if w := do(h, "POST", "/tickets", big); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+		t.Errorf("create: %d %.200s", w.Code, w.Body)
+	}
+	if w := withType(h, "POST", "/tickets/batch", `{"operations":[{"op":"create","body":`+big+`}]}`, "application/json"); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+		t.Errorf("batch: %d %.200s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/tickets", `{"title":"fine"}`); w.Code != 201 {
+		t.Errorf("a small body: %d %s", w.Code, w.Body)
+	}
+}

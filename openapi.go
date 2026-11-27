@@ -3,6 +3,7 @@ package z0
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -40,9 +41,15 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			"title":  obj{"type": "string"},
 			"code":   obj{"type": "string", "enum": problemCodes, "description": "which failure; stable, for a client to branch on"},
 			"detail": obj{"type": "string"},
-			"errors": obj{"type": "array", "description": "the operations of a batch at fault", "items": obj{
-				"type": "object", "required": []string{"index", "status", "detail"},
-				"properties": obj{"index": obj{"type": "integer"}, "status": obj{"type": "integer"}, "code": obj{"type": "string"}, "detail": obj{"type": "string"}},
+			"errors": obj{"type": "array", "description": "every fault: of a field of the record, a Unique field that is taken, or an operation of a batch", "items": obj{
+				"type": "object", "required": []string{"code", "detail"},
+				"properties": obj{
+					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
+					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
+					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
+					"code":   obj{"type": "string", "enum": append(slices.Clone(fieldCodes), problemCodes...), "description": "the fault of a field, or the problem code of the operation"},
+					"detail": obj{"type": "string"},
+				},
 			}},
 		},
 		"required": []string{"status", "title", "code"},
@@ -97,6 +104,7 @@ func specOperation(r Resource, op Operation) obj {
 		}
 	}
 	if op.Body != BodyNone {
+		responses["413"] = problemResp("the body is larger than 1 MiB")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
 	if op.Version {
