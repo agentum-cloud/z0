@@ -1,7 +1,7 @@
 # z0 Hypermedia
 
-**Status: draft 1.** Media type `application/vnd.z0+json`, not registered. This file says what z0 will answer; where
-the code does not yet, §10 lists the difference.
+**Status: draft 1, accepted by Calvin 2026-11-27.** Media type `application/vnd.z0+json`, not registered. This file
+says what z0 will answer; where the code does not yet, §10 lists the difference.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
 find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
@@ -25,8 +25,8 @@ accepts either, since both name the version.
 2. A client MUST NOT build a URL. It follows `_links` and runs `_controls`. An `href` is a URI reference (RFC 3986)
    beginning with `/`; the client resolves it against the URL it fetched.
 3. To run a control, the client sends `method` to `href`, with `Content-Type` set to `type` when there is one, and
-   **every** header in `headers`, whether or not it knows the name. It MAY add `Idempotency-Key` to any control that
-   writes. It sends nothing else the document did not give, and MUST NOT send credentials to a different origin.
+   **every** header in `headers`, whether or not it knows the name. It MAY add `Idempotency-Key` to a control whose method is
+   `POST` or `PATCH`; `PUT` and `DELETE` are idempotent already and ignore it. It sends nothing else the document did not give, and MUST NOT send credentials to a different origin.
 4. A control the client does not know by name is run the same way, from its own members.
 5. A field whose `type` the client does not know is shown and sent as the JSON value it has.
 6. A control that is absent is not offered now: for the state of the record, or for the rights of the caller. The
@@ -144,7 +144,7 @@ there is none), `headers` (§2.3), and `fields` for a control whose values go in
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads again. `Idempotency-Key` is not in `headers`, being the client's
-to choose: a request sent again with the same key within a day gets the first answer and writes nothing twice.
+to choose, and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
 
 ### 6.1 Search
 
@@ -185,11 +185,9 @@ correctly.
 ## 10. Where the code is not yet
 
 This draft is ahead of the code in these places; each is a story.
-- Nothing answers `application/vnd.z0+json` yet, nor `GET /`.
-- `int` accepts the whole 64-bit range, not RFC 7493's.
-- `If-Match` reads `"3"` and not `"3.z0"`.
-- `Idempotency-Key` is read on every write, and the operations table marks only three as taking it.
-- `href`s need the mount path: it is read from the request, and an option `WithBasePath` covers a proxy that removes it.
+- Nothing answers `application/vnd.z0+json` yet, nor `GET /`, and `If-Match` reads `"3"` and not `"3.z0"`.
+- `href`s will be built from the request, with the base path of the handler (`WithBasePath`, built) added when a proxy
+  removes it.
 
 ## 11. Taken from
 
