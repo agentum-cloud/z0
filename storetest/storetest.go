@@ -73,6 +73,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []z0.Resource) z0.Store) {
 		"Missing":           missing,
 		"ListAndCursor":     listAndCursor,
 		"ConcurrentUpdates": concurrentUpdates,
+		"IfMatch":           ifMatch,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources)) })
 	}
@@ -107,7 +108,7 @@ func systemFields(t *testing.T, s z0.Store) {
 		t.Fatalf("create: %v", created)
 	}
 
-	upd, ok, err := s.Update(ctx, "order", id, z0.Record{"number": "B"}, at(5, "bob"))
+	upd, ok, err := s.Update(ctx, "order", id, z0.Record{"number": "B"}, at(5, "bob"), 0)
 	if err != nil || !ok {
 		t.Fatalf("Update: %v %v", ok, err)
 	}
@@ -119,7 +120,7 @@ func systemFields(t *testing.T, s z0.Store) {
 		t.Errorf("Update replaces the record, total should be gone: %v", upd)
 	}
 
-	if ok, err := s.Delete(ctx, "order", id, at(6, "cy")); err != nil || !ok {
+	if ok, err := s.Delete(ctx, "order", id, at(6, "cy"), 0); err != nil || !ok {
 		t.Fatalf("Delete: %v %v", ok, err)
 	}
 	if _, ok, _ := s.Get(ctx, "order", id); ok {
@@ -140,10 +141,10 @@ func missing(t *testing.T, s z0.Store) {
 		if _, ok, err := s.Get(ctx, "order", bad); ok || err != nil {
 			t.Errorf("Get %q: %v %v", bad, ok, err)
 		}
-		if _, ok, err := s.Update(ctx, "order", bad, z0.Record{"number": "x"}, at(1, "")); ok || err != nil {
+		if _, ok, err := s.Update(ctx, "order", bad, z0.Record{"number": "x"}, at(1, ""), 0); ok || err != nil {
 			t.Errorf("Update %q: %v %v", bad, ok, err)
 		}
-		if ok, err := s.Delete(ctx, "order", bad, at(1, "")); ok || err != nil {
+		if ok, err := s.Delete(ctx, "order", bad, at(1, ""), 0); ok || err != nil {
 			t.Errorf("Delete %q: %v %v", bad, ok, err)
 		}
 		if _, ok, err := s.Restore(ctx, "order", bad, at(1, "")); ok || err != nil {
@@ -153,11 +154,11 @@ func missing(t *testing.T, s z0.Store) {
 	if _, ok, _ := s.Restore(ctx, "order", id, at(1, "")); ok {
 		t.Error("Restore of a live record")
 	}
-	s.Delete(ctx, "order", id, at(2, ""))
-	if ok, _ := s.Delete(ctx, "order", id, at(3, "")); ok {
+	s.Delete(ctx, "order", id, at(2, ""), 0)
+	if ok, _ := s.Delete(ctx, "order", id, at(3, ""), 0); ok {
 		t.Error("second Delete")
 	}
-	if _, ok, _ := s.Update(ctx, "order", id, z0.Record{"number": "x"}, at(3, "")); ok {
+	if _, ok, _ := s.Update(ctx, "order", id, z0.Record{"number": "x"}, at(3, ""), 0); ok {
 		t.Error("Update of a deleted record")
 	}
 }
@@ -184,7 +185,7 @@ func listAndCursor(t *testing.T, s z0.Store) {
 	}
 
 	// a deleted record leaves the list but still works as a cursor
-	s.Delete(ctx, "order", ids[1], at(9, ""))
+	s.Delete(ctx, "order", ids[1], at(9, ""), 0)
 	after, _ := s.List(ctx, "order", ids[1], 10)
 	if fmt.Sprint(numbers(after)) != "[n3 n4 n5]" {
 		t.Fatalf("after the deleted cursor: %v", numbers(after))
@@ -215,7 +216,7 @@ func concurrentUpdates(t *testing.T, s z0.Store) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, ok, err := s.Update(ctx, "order", id, z0.Record{"number": fmt.Sprintf("g%d", i)}, at(10+i, ""))
+			_, ok, err := s.Update(ctx, "order", id, z0.Record{"number": fmt.Sprintf("g%d", i)}, at(10+i, ""), 0)
 			if err != nil || !ok {
 				errs <- fmt.Errorf("Update: ok=%v err=%v", ok, err)
 			}
@@ -225,5 +226,76 @@ func concurrentUpdates(t *testing.T, s z0.Store) {
 	close(errs)
 	for err := range errs {
 		t.Error(err)
+	}
+}
+
+func version(rec z0.Record) int64 { return z0.Version(rec) }
+
+func ifMatch(t *testing.T, s z0.Store) {
+	created := mustCreate(t, s, full("A"), at(0, ""))
+	id := created["id"].(string)
+	if version(created) != 1 {
+		t.Fatalf("a new record is version 1, got %d", version(created))
+	}
+
+	// a stale or never-issued version is refused and changes nothing
+	for _, bad := range []int64{2, -1, 99} {
+		if _, ok, err := s.Update(ctx, "order", id, z0.Record{"number": "B"}, at(1, ""), bad); err != z0.ErrPreconditionFailed || ok {
+			t.Errorf("Update with %d: ok=%v err=%v, want ErrPreconditionFailed", bad, ok, err)
+		}
+		if ok, err := s.Delete(ctx, "order", id, at(1, ""), bad); err != z0.ErrPreconditionFailed || ok {
+			t.Errorf("Delete with %d: ok=%v err=%v, want ErrPreconditionFailed", bad, ok, err)
+		}
+	}
+	got, _, _ := s.Get(ctx, "order", id)
+	if got["number"] != "A" || version(got) != 1 {
+		t.Fatalf("a refused write changed the record: %v", got)
+	}
+
+	// the current version is accepted, and every write moves it
+	upd, ok, err := s.Update(ctx, "order", id, z0.Record{"number": "B"}, at(2, ""), 1)
+	if err != nil || !ok || version(upd) != 2 {
+		t.Fatalf("Update with 1: %v ok=%v err=%v", upd, ok, err)
+	}
+	if _, _, err := s.Update(ctx, "order", id, z0.Record{"number": "C"}, at(3, ""), 1); err != z0.ErrPreconditionFailed {
+		t.Errorf("the version 1 is stale now: %v", err)
+	}
+	if ok, err := s.Delete(ctx, "order", id, at(4, ""), 2); err != nil || !ok {
+		t.Fatalf("Delete with 2: ok=%v err=%v", ok, err)
+	}
+	back, _, _ := s.Restore(ctx, "order", id, at(5, ""))
+	if version(back) != 4 { // delete made 3, restore 4
+		t.Errorf("version after delete and restore: %d, want 4", version(back))
+	}
+
+	// a missing record is not found, whatever the condition
+	if _, ok, err := s.Update(ctx, "order", unknown, z0.Record{"number": "x"}, at(6, ""), 1); ok || err != nil {
+		t.Errorf("missing with a condition: ok=%v err=%v", ok, err)
+	}
+
+	// of writers that all read version 4, exactly one wins
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	wins, refused := 0, 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, ok, err := s.Update(ctx, "order", id, z0.Record{"number": fmt.Sprintf("w%d", i)}, at(20+i, ""), 4)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil && ok:
+				wins++
+			case err == z0.ErrPreconditionFailed:
+				refused++
+			default:
+				t.Errorf("writer %d: ok=%v err=%v", i, ok, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins != 1 || refused != 7 {
+		t.Errorf("%d writers won and %d were refused, want 1 and 7", wins, refused)
 	}
 }

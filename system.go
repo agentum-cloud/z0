@@ -2,7 +2,9 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -15,6 +17,7 @@ var systemFields = []struct {
 	codec  codec
 }{
 	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid PRIMARY KEY", uuidCodec},
+	{"version", map[string]any{"type": "integer", "format": "int64"}, "bigint NOT NULL", intCodec},
 	{"created_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL", timeCodec},
 	{"updated_at", map[string]any{"type": "string", "format": "date-time"}, "timestamptz NOT NULL", timeCodec},
 	{"created_by", map[string]any{"type": "string"}, "text", plain},
@@ -74,6 +77,7 @@ func (s Stamp) set(rec Record, prefix string) {
 // StampCreate sets id, created_* and updated_* on rec.
 func StampCreate(rec Record, by Stamp) Record {
 	rec["id"] = newID()
+	setVersion(rec, 1)
 	by.set(rec, "created")
 	by.set(rec, "updated")
 	return rec
@@ -83,6 +87,7 @@ func StampCreate(rec Record, by Stamp) Record {
 // created_* are kept, updated_* is set. It takes rec over.
 func StampUpdate(old, rec Record, by Stamp) Record {
 	rec["id"] = old["id"]
+	setVersion(rec, Version(old)+1)
 	rec["created_at"] = old["created_at"]
 	if v, ok := old["created_by"]; ok {
 		rec["created_by"] = v
@@ -94,6 +99,7 @@ func StampUpdate(old, rec Record, by Stamp) Record {
 // StampDelete returns old with deleted_* set.
 func StampDelete(old Record, by Stamp) Record {
 	rec := copyRecord(old)
+	setVersion(rec, Version(old)+1)
 	by.set(rec, "deleted")
 	return rec
 }
@@ -101,6 +107,7 @@ func StampDelete(old Record, by Stamp) Record {
 // StampRestore returns old with deleted_* cleared and updated_* set.
 func StampRestore(old Record, by Stamp) Record {
 	rec := copyRecord(old)
+	setVersion(rec, Version(old)+1)
 	delete(rec, "deleted_at")
 	delete(rec, "deleted_by")
 	by.set(rec, "updated")
@@ -114,3 +121,12 @@ func copyRecord(r Record) Record {
 	}
 	return c
 }
+
+// Version is the version of rec: 1 when created, one more after every write.
+// It is the record's ETag.
+func Version(rec Record) int64 {
+	n, _ := rec["version"].(json.Number).Int64()
+	return n
+}
+
+func setVersion(rec Record, v int64) { rec["version"] = json.Number(strconv.FormatInt(v, 10)) }

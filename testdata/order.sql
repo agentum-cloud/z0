@@ -2,6 +2,7 @@
 
 CREATE TABLE "orders" (
   "id" uuid PRIMARY KEY,
+  "version" bigint NOT NULL,
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NOT NULL,
   "created_by" text,

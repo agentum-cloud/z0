@@ -172,22 +172,24 @@ func (s *Store) Create(ctx context.Context, resource string, rec z0.Record, by z
 	return out, err
 }
 
-func (s *Store) Update(ctx context.Context, resource, id string, rec z0.Record, by z0.Stamp) (z0.Record, bool, error) {
-	return s.change(ctx, resource, id, true, func(old z0.Record) z0.Record { return z0.StampUpdate(old, rec, by) })
+func (s *Store) Update(ctx context.Context, resource, id string, rec z0.Record, by z0.Stamp, ifMatch int64) (z0.Record, bool, error) {
+	return s.change(ctx, resource, id, true, ifMatch, func(old z0.Record) z0.Record { return z0.StampUpdate(old, rec, by) })
 }
 
-func (s *Store) Delete(ctx context.Context, resource, id string, by z0.Stamp) (bool, error) {
-	_, ok, err := s.change(ctx, resource, id, true, func(old z0.Record) z0.Record { return z0.StampDelete(old, by) })
+func (s *Store) Delete(ctx context.Context, resource, id string, by z0.Stamp, ifMatch int64) (bool, error) {
+	_, ok, err := s.change(ctx, resource, id, true, ifMatch, func(old z0.Record) z0.Record { return z0.StampDelete(old, by) })
 	return ok, err
 }
 
 func (s *Store) Restore(ctx context.Context, resource, id string, by z0.Stamp) (z0.Record, bool, error) {
-	return s.change(ctx, resource, id, false, func(old z0.Record) z0.Record { return z0.StampRestore(old, by) })
+	return s.change(ctx, resource, id, false, 0, func(old z0.Record) z0.Record { return z0.StampRestore(old, by) })
 }
 
 // change reads a record, derives its replacement and writes it, in one
 // SERIALIZABLE transaction. live true needs a live record, false a deleted one.
-func (s *Store) change(ctx context.Context, resource, id string, live bool, next func(old z0.Record) z0.Record) (z0.Record, bool, error) {
+// A set ifMatch must be the version read inside the transaction, so a writer
+// that got in between makes this one fail (40001, retried, then the check fails).
+func (s *Store) change(ctx context.Context, resource, id string, live bool, ifMatch int64, next func(old z0.Record) z0.Record) (z0.Record, bool, error) {
 	t, err := s.table(resource)
 	if err != nil {
 		return nil, false, err
@@ -205,6 +207,9 @@ func (s *Store) change(ctx context.Context, resource, id string, live bool, next
 		}
 		if !ok {
 			return nil
+		}
+		if ifMatch != 0 && z0.Version(old) != ifMatch {
+			return z0.ErrPreconditionFailed
 		}
 		out, found = next(old), true
 		return t.write(ctx, tx, out)

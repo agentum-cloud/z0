@@ -16,8 +16,13 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		ref := obj{"$ref": "#/components/schemas/" + r.Name}
 		body := obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
 		one := func(code, desc string) obj {
-			return obj{code: obj{"description": desc, "content": obj{"application/json": obj{"schema": ref}}}}
+			return obj{code: obj{"description": desc,
+				"headers": obj{"ETag": obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}},
+				"content": obj{"application/json": obj{"schema": ref}}}}
 		}
+		condition := []obj{{"name": "If-Match", "in": "header", "description": "an ETag from an earlier answer, or *; the write is refused with 412 when the record has changed",
+			"schema": obj{"type": "string"}}}
+		stale := problemResp("the record changed since the If-Match version")
 		id := []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 
 		schemas[r.Name+"_patch"] = patchSchema(r)
@@ -61,21 +66,24 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 			},
 			"put": obj{
 				"operationId": "update_" + r.Name,
+				"parameters":  condition,
 				"requestBody": body,
 				"responses": merge(one("200", "updated"),
-					obj{"400": problemResp("invalid"), "404": problemResp("not found")}),
+					obj{"400": problemResp("invalid"), "404": problemResp("not found"), "412": stale}),
 			},
 			"patch": obj{
 				"operationId": "patch_" + r.Name,
+				"parameters":  condition,
 				"summary":     "JSON Merge Patch: a field is set, null removes it, absent is kept",
 				"requestBody": patchBody,
 				"responses": merge(one("200", "patched"),
-					obj{"400": problemResp("invalid"), "404": problemResp("not found")}),
+					obj{"400": problemResp("invalid"), "404": problemResp("not found"), "412": stale}),
 			},
 			"delete": obj{
 				"summary":     "hide the record; restore brings it back",
 				"operationId": "delete_" + r.Name,
-				"responses":   obj{"204": obj{"description": "deleted"}, "404": problemResp("not found")},
+				"parameters":  condition,
+				"responses":   obj{"204": obj{"description": "deleted"}, "404": problemResp("not found"), "412": stale},
 			},
 		}
 	}

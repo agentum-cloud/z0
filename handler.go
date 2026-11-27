@@ -6,17 +6,21 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 const (
 	maxBody      = 1 << 20
 	defaultLimit = 50
 	maxLimit     = 200
+	patchTries   = 10 // a PATCH without If-Match is retried when another write got in between
 )
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
+// Every record answer carries ETag, the record's version; PUT, PATCH and DELETE
+// honour If-Match (RFC 9110) and answer 412 when the version is not current.
 // DELETE hides a record and POST .../restore brings it back.
-// ponytail: no auth, no ETag or If-Match, no filter or sort on list, and no way
+// ponytail: no auth, no If-None-Match (304), no way to require If-Match (428), no filter or sort on list, and no way
 // to erase a record for good (personal-data erasure needs one); each is added
 // when a module needs it.
 func Handler(rs []Resource, store Store) (http.Handler, error) {
@@ -82,7 +86,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	case !ok:
 		problem(w, http.StatusNotFound, "not found")
 	default:
-		reply(w, http.StatusOK, rec)
+		replyRecord(w, http.StatusOK, rec)
 	}
 }
 
@@ -96,71 +100,98 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusCreated, rec)
+	replyRecord(w, http.StatusCreated, rec)
 }
 
 func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
+	cond, ok := ifMatch(w, req)
+	if !ok {
+		return
+	}
 	rec, ok := h.body(w, req)
 	if !ok {
 		return
 	}
-	rec, found, err := h.store.Update(req.Context(), h.r.Name, req.PathValue("id"), rec, stampOf(req))
+	rec, found, err := h.store.Update(req.Context(), h.r.Name, req.PathValue("id"), rec, stampOf(req), cond)
 	switch {
+	case errors.Is(err, ErrPreconditionFailed):
+		changed(w)
 	case err != nil:
 		fail(w, err)
 	case !found:
 		problem(w, http.StatusNotFound, "not found")
 	default:
-		reply(w, http.StatusOK, rec)
+		replyRecord(w, http.StatusOK, rec)
 	}
 }
 
 // patch applies a JSON Merge Patch (RFC 7396): a present field is set, null
 // removes it, an absent one is kept. The merged record must pass check, so a
 // required field cannot be removed.
-// ponytail: read then update is not atomic, two patches at once can lose one;
-// the PostgreSQL Store must do it in one transaction, or add If-Match.
+//
+// The version it read is the condition of its write, so a write that got in
+// between is noticed. Without If-Match the patch is then made again on the new
+// record, which is right because a patch names only the fields it changes; with
+// If-Match the client sees 412.
 func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	patch, ok := h.decode(w, req)
 	if !ok {
 		return
 	}
+	cond, ok := ifMatch(w, req)
+	if !ok {
+		return
+	}
 	id := req.PathValue("id")
-	cur, found, err := h.store.Get(req.Context(), h.r.Name, id)
-	switch {
-	case err != nil:
-		fail(w, err)
-		return
-	case !found:
-		problem(w, http.StatusNotFound, "not found")
-		return
-	}
-	merged := make(Record, len(cur)+len(patch)) // a copy: stored records are never changed in place
-	for k, v := range cur {
-		merged[k] = v
-	}
-	stripSystem(merged) // the store sets them again
-	for k, v := range patch {
-		merged[k] = v
-	}
-	if err := h.check(merged); err != nil {
-		problem(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	for k, v := range merged {
-		if v == nil {
-			delete(merged, k)
+	for try := 0; try < patchTries; try++ {
+		cur, found, err := h.store.Get(req.Context(), h.r.Name, id)
+		switch {
+		case err != nil:
+			fail(w, err)
+			return
+		case !found:
+			problem(w, http.StatusNotFound, "not found")
+			return
 		}
+		merged := make(Record, len(cur)+len(patch)) // a copy: stored records are never changed in place
+		for k, v := range cur {
+			merged[k] = v
+		}
+		stripSystem(merged) // the store sets them again
+		for k, v := range patch {
+			merged[k] = v
+		}
+		if err := h.check(merged); err != nil {
+			problem(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		for k, v := range merged {
+			if v == nil {
+				delete(merged, k)
+			}
+		}
+		want := cond
+		if want == 0 {
+			want = Version(cur)
+		}
+		rec, found, err := h.store.Update(req.Context(), h.r.Name, id, merged, stampOf(req), want)
+		switch {
+		case errors.Is(err, ErrPreconditionFailed):
+			if cond != 0 {
+				changed(w)
+				return
+			}
+			continue // someone else wrote first: read again and redo the merge
+		case err != nil:
+			fail(w, err)
+		case !found:
+			problem(w, http.StatusNotFound, "not found")
+		default:
+			replyRecord(w, http.StatusOK, rec)
+		}
+		return
 	}
-	rec, found, err := h.store.Update(req.Context(), h.r.Name, id, merged, stampOf(req))
-	switch {
-	case err != nil:
-		fail(w, err)
-	case !found:
-		problem(w, http.StatusNotFound, "not found")
-	default:
-		reply(w, http.StatusOK, rec)
-	}
+	problem(w, http.StatusConflict, "the record keeps changing; try again")
 }
 
 func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
@@ -171,13 +202,19 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	case !found:
 		problem(w, http.StatusNotFound, "not found")
 	default:
-		reply(w, http.StatusOK, rec)
+		replyRecord(w, http.StatusOK, rec)
 	}
 }
 
 func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
-	found, err := h.store.Delete(req.Context(), h.r.Name, req.PathValue("id"), stampOf(req))
+	cond, ok := ifMatch(w, req)
+	if !ok {
+		return
+	}
+	found, err := h.store.Delete(req.Context(), h.r.Name, req.PathValue("id"), stampOf(req), cond)
 	switch {
+	case errors.Is(err, ErrPreconditionFailed):
+		changed(w)
 	case err != nil:
 		fail(w, err)
 	case !found:
@@ -237,6 +274,41 @@ func (h resourceHandler) check(rec Record) error {
 		}
 	}
 	return nil
+}
+
+// ifMatch reads the If-Match header into a Store condition: 0 is none (absent
+// or *), and a validator that can never match (a weak one, or one z0 did not
+// issue) is -1. It answers 400 itself when the header cannot be used.
+// ponytail: one entity-tag only; a list of them is refused.
+func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
+	h := strings.TrimSpace(req.Header.Get("If-Match"))
+	switch {
+	case h == "" || h == "*":
+		return 0, true
+	case strings.Contains(h, ","):
+		problem(w, http.StatusBadRequest, "If-Match takes one entity-tag or *")
+		return 0, false
+	case strings.HasPrefix(h, `W/"`):
+		return -1, true // a weak validator never matches a strong comparison
+	case len(h) < 2 || h[0] != '"' || h[len(h)-1] != '"':
+		problem(w, http.StatusBadRequest, "If-Match must be a quoted entity-tag or *")
+		return 0, false
+	}
+	n, err := strconv.ParseInt(h[1:len(h)-1], 10, 64)
+	if err != nil || n < 1 {
+		return -1, true
+	}
+	return n, true
+}
+
+func changed(w http.ResponseWriter) {
+	problem(w, http.StatusPreconditionFailed, "the record changed since the If-Match version; fetch it again")
+}
+
+// replyRecord answers with a record and its ETag.
+func replyRecord(w http.ResponseWriter, code int, rec Record) {
+	w.Header().Set("ETag", `"`+strconv.FormatInt(Version(rec), 10)+`"`)
+	reply(w, code, rec)
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -203,6 +204,95 @@ func TestMoney(t *testing.T) {
 	w := do(h, "POST", "/orders", `{"number":"A","price":{"amount":1050,"currency":"USD"}}`)
 	if !strings.Contains(w.Body.String(), `"price":{"amount":1050,"currency":"USD"}`) {
 		t.Errorf("price not echoed: %s", w.Body)
+	}
+}
+
+// send is do with one more header.
+func send(h http.Handler, method, path, body, key, value string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if key != "" {
+		req.Header.Set(key, value)
+	}
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestETagAndIfMatch(t *testing.T) {
+	h := newServer(t)
+	w := do(h, "POST", "/orders", `{"number":"A","total":1}`)
+	var c Record
+	json.Unmarshal(w.Body.Bytes(), &c)
+	path := "/orders/" + c["id"].(string)
+	if w.Header().Get("ETag") != `"1"` {
+		t.Fatalf("create ETag %q", w.Header().Get("ETag"))
+	}
+	if w := do(h, "GET", path, ""); w.Header().Get("ETag") != `"1"` {
+		t.Fatalf("get ETag %q", w.Header().Get("ETag"))
+	}
+
+	// a write with the current ETag works and moves it
+	if w := send(h, "PUT", path, `{"number":"B"}`, "If-Match", `"1"`); w.Code != 200 || w.Header().Get("ETag") != `"2"` {
+		t.Fatalf("put with the current ETag: %d %q %s", w.Code, w.Header().Get("ETag"), w.Body)
+	}
+	// the old ETag is refused by PUT, PATCH and DELETE, and the record stays
+	for _, m := range []string{"PUT", "PATCH", "DELETE"} {
+		w := send(h, m, path, `{"number":"X"}`, "If-Match", `"1"`)
+		if w.Code != 412 || w.Header().Get("Content-Type") != "application/problem+json" {
+			t.Errorf("%s with a stale ETag: %d %s", m, w.Code, w.Body)
+		}
+	}
+	if w := do(h, "GET", path, ""); !strings.Contains(w.Body.String(), `"B"`) || w.Header().Get("ETag") != `"2"` {
+		t.Fatalf("a refused write changed the record: %s", w.Body)
+	}
+	// * and no header mean no condition; a weak or foreign tag never matches
+	if w := send(h, "PATCH", path, `{"total":5}`, "If-Match", "*"); w.Code != 200 || w.Header().Get("ETag") != `"3"` {
+		t.Errorf("If-Match *: %d %q", w.Code, w.Header().Get("ETag"))
+	}
+	for _, tag := range []string{`W/"3"`, `"abc"`, `"0"`, `"-1"`} {
+		if w := send(h, "PUT", path, `{"number":"X"}`, "If-Match", tag); w.Code != 412 {
+			t.Errorf("If-Match %s: want 412, got %d", tag, w.Code)
+		}
+	}
+	for _, tag := range []string{`abc`, `"3", "4"`, `"`} {
+		if w := send(h, "PUT", path, `{"number":"X"}`, "If-Match", tag); w.Code != 400 {
+			t.Errorf("If-Match %s: want 400, got %d", tag, w.Code)
+		}
+	}
+	if w := send(h, "DELETE", path, "", "If-Match", `"3"`); w.Code != 204 {
+		t.Errorf("delete with the current ETag: %d", w.Code)
+	}
+	if w := send(h, "POST", path+"/restore", "", "", ""); w.Code != 200 || w.Header().Get("ETag") != `"5"` {
+		t.Errorf("restore: %d %q", w.Code, w.Header().Get("ETag"))
+	}
+}
+
+// TestConcurrentPatches is the lost update: patches of different fields, made
+// at the same time without If-Match, must all survive.
+func TestConcurrentPatches(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"A"}`)
+	patches := []string{`{"total":7}`, `{"paid":true}`, `{"contact":"a@example.com"}`, `{"phone":"+84901234567"}`,
+		`{"website":"https://example.com"}`, `{"domain":"example.com"}`}
+	var wg sync.WaitGroup
+	for _, p := range patches {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if w := do(h, "PATCH", "/orders/"+id, p); w.Code != 200 {
+				t.Errorf("PATCH %s: %d %s", p, w.Code, w.Body)
+			}
+		}()
+	}
+	wg.Wait()
+	w := do(h, "GET", "/orders/"+id, "")
+	for _, want := range []string{`"total":7`, `"paid":true`, `"contact"`, `"phone"`, `"website"`, `"domain"`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("a patch was lost, %s missing in %s", want, w.Body)
+		}
+	}
+	if w.Header().Get("ETag") != `"`+strconv.Itoa(1+len(patches))+`"` {
+		t.Errorf("ETag %q, want one write per patch", w.Header().Get("ETag"))
 	}
 }
 

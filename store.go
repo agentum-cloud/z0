@@ -11,6 +11,10 @@ import (
 // Record is one stored row, user fields and system fields together.
 type Record map[string]any
 
+// ErrPreconditionFailed is returned by Update and Delete when ifMatch is set
+// and is not the version of the record.
+var ErrPreconditionFailed = errors.New("z0: precondition failed")
+
 // ErrBadCursor is returned by List when after is not an id the Store knows.
 var ErrBadCursor = errors.New("z0: bad cursor")
 
@@ -27,9 +31,11 @@ type Store interface {
 	List(ctx context.Context, resource, after string, limit int) ([]Record, error)
 	Get(ctx context.Context, resource, id string) (rec Record, ok bool, err error)
 	Create(ctx context.Context, resource string, rec Record, by Stamp) (Record, error)
-	Update(ctx context.Context, resource, id string, rec Record, by Stamp) (Record, bool, error)
+	// Update and Delete write only if ifMatch is 0 (no condition) or the
+	// version of the record; otherwise they return ErrPreconditionFailed.
+	Update(ctx context.Context, resource, id string, rec Record, by Stamp, ifMatch int64) (Record, bool, error)
 	// Delete hides the record from List, Get, Update and Delete; Restore brings it back.
-	Delete(ctx context.Context, resource, id string, by Stamp) (bool, error)
+	Delete(ctx context.Context, resource, id string, by Stamp, ifMatch int64) (bool, error)
 	Restore(ctx context.Context, resource, id string, by Stamp) (rec Record, ok bool, err error)
 }
 
@@ -115,7 +121,7 @@ func (s *memStore) Create(_ context.Context, resource string, rec Record, by Sta
 	return rec, nil
 }
 
-func (s *memStore) Update(_ context.Context, resource, id string, rec Record, by Stamp) (Record, bool, error) {
+func (s *memStore) Update(_ context.Context, resource, id string, rec Record, by Stamp, ifMatch int64) (Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
@@ -123,18 +129,24 @@ func (s *memStore) Update(_ context.Context, resource, id string, rec Record, by
 	if !ok {
 		return nil, false, nil
 	}
+	if ifMatch != 0 && Version(old) != ifMatch {
+		return nil, false, ErrPreconditionFailed
+	}
 	rec = StampUpdate(old, rec, by)
 	t.rows[id] = rec
 	return rec, true, nil
 }
 
-func (s *memStore) Delete(_ context.Context, resource, id string, by Stamp) (bool, error) {
+func (s *memStore) Delete(_ context.Context, resource, id string, by Stamp, ifMatch int64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
 	old, ok := t.live(id)
 	if !ok {
 		return false, nil
+	}
+	if ifMatch != 0 && Version(old) != ifMatch {
+		return false, ErrPreconditionFailed
 	}
 	t.rows[id] = StampDelete(old, by)
 	return true, nil
