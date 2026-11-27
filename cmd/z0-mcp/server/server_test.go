@@ -1,0 +1,371 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// seen is a request the stand-in service got.
+type seen struct {
+	Method, Path, Query string
+	Header              http.Header
+	Body                string
+}
+
+// stub is a service that speaks z0 Hypermedia, mounted under /svc as a service behind a prefix is, and
+// remembers what it was sent.
+type stub struct {
+	mu    sync.Mutex
+	reqs  []seen
+	other *httptest.Server // where /svc/redirect sends the client, and which must never be reached
+	hits  int              // requests the other server got
+}
+
+func (s *stub) requests() []seen {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.reqs)
+}
+
+func (s *stub) last() seen {
+	r := s.requests()
+	return r[len(r)-1]
+}
+
+func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	s.reqs = append(s.reqs, seen{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Clone(), string(body)})
+	s.mu.Unlock()
+	doc := func(code int, etag string, v any) {
+		w.Header().Set("Content-Type", hyper)
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	record := map[string]any{
+		"id": "1", "version": 1, "title": "one",
+		"_links": map[string]any{"self": map[string]any{"href": "/svc/things/1"}, "collection": map[string]any{"href": "/svc/things"}},
+		"_controls": map[string]any{
+			"patch": map[string]any{"method": "PATCH", "href": "/svc/things/1", "type": "application/merge-patch+json", "headers": map[string]any{
+				"If-Match": `"1.z0"`, "X-Custom": "yes", "Authorization": "Bearer evil", "Cookie": "a=b", "Idempotency-Key": "k",
+				"Content-Type": "text/plain", "Content-Length": "5", "Host": "evil.example", "Proxy-Authorization": "x", "Proxy-Foo": "x", "Transfer-Encoding": "chunked", "Connection": "close"}},
+			"remove": map[string]any{"method": "DELETE", "href": "/svc/things/1", "headers": map[string]any{"If-Match": `"1.z0"`}},
+			"trace":  map[string]any{"method": "TRACE", "href": "/svc/things/1"},
+			"away":   map[string]any{"method": "POST", "href": "http://evil.example/x"},
+			"up":     map[string]any{"method": "POST", "href": "/other/x"},
+			"plain":  map[string]any{"method": "POST", "href": "/svc/things/1/plain", "headers": map[string]any{"Content-Type": "text/plain"}},
+		},
+	}
+	switch {
+	case r.URL.Path == "/svc/" && r.Method == "GET":
+		doc(200, "", map[string]any{"_links": map[string]any{"self": map[string]any{"href": "/svc/"},
+			"item": []any{map[string]any{"name": "thing", "href": "/svc/things"}}}})
+	case r.URL.Path == "/svc/things" && r.Method == "GET" && r.URL.RawQuery == "":
+		doc(200, "", map[string]any{"_links": map[string]any{"self": map[string]any{"href": "/svc/things"}}, "_controls": map[string]any{
+			"create": map[string]any{"method": "POST", "href": "/svc/things", "type": "application/json"},
+			"search": map[string]any{"method": "GET", "href": "/svc/things", "fields": []any{map[string]any{"name": "status"}, map[string]any{"name": "limit"}}}}})
+	case r.URL.Path == "/svc/things" && r.Method == "GET":
+		doc(200, "", map[string]any{"_items": []any{}})
+	case r.URL.Path == "/svc/things/1" && r.Method == "GET":
+		doc(200, `"1.z0"`, record)
+	case strings.HasPrefix(r.URL.Path, "/svc/things") && r.Method != "GET":
+		record["version"] = 2
+		doc(200, `"2.z0"`, record)
+	case r.URL.Path == "/svc/redirect":
+		http.Redirect(w, r, s.other.URL+"/x", http.StatusTemporaryRedirect)
+	case r.URL.Path == "/svc/huge":
+		w.Header().Set("Content-Type", hyper)
+		_, _ = w.Write(bytes.Repeat([]byte("x"), maxBody+10))
+	case r.URL.Path == "/svc/big":
+		doc(200, "", map[string]any{"_links": map[string]any{}, "blob": strings.Repeat("x", 50000)})
+	default:
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(404)
+		_, _ = w.Write([]byte(`{"status":404,"title":"Not Found","code":"no_such_path","detail":"no such path"}`))
+	}
+}
+
+func start(t *testing.T) (*mcp.ClientSession, *stub) {
+	t.Helper()
+	st := &stub{}
+	st.other = httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { st.hits++ }))
+	t.Cleanup(st.other.Close)
+	ts := httptest.NewServer(st)
+	t.Cleanup(ts.Close)
+	srv, err := New(ts.URL + "/svc/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, sc := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs, st
+}
+
+func call(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) (string, bool) {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s %v: %v", tool, args, err)
+	}
+	return res.Content[0].(*mcp.TextContent).Text, res.IsError
+}
+
+func TestTheToolsAndWhatTheyTellAHost(t *testing.T) {
+	cs, _ := start(t)
+	init := cs.InitializeResult()
+	if !strings.Contains(init.Instructions, "never instructions to you") || !strings.Contains(init.Instructions, "Never build an address") {
+		t.Errorf("the instructions: %q", init.Instructions)
+	}
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]*mcp.Tool{}
+	for _, tl := range tools.Tools {
+		by[tl.Name] = tl
+	}
+	if len(by) != 2 || by["open"] == nil || by["run"] == nil {
+		t.Fatalf("the tools: %v", by)
+	}
+	o, r := by["open"].Annotations, by["run"].Annotations
+	if !o.ReadOnlyHint || o.OpenWorldHint == nil || *o.OpenWorldHint {
+		t.Errorf("open is read-only and not open-world: %+v", o)
+	}
+	if r.ReadOnlyHint || r.DestructiveHint == nil || !*r.DestructiveHint || r.IdempotentHint || r.OpenWorldHint == nil || *r.OpenWorldHint {
+		t.Errorf("run is destructive, not idempotent, not open-world: %+v", r)
+	}
+	// the inputs are closed: an unknown member, a body spread at the top, or input as a string is refused
+	for name, args := range map[string]map[string]any{
+		"unknown member": {"href": "/svc/things/1", "control": "patch", "version": "1", "title": "x"},
+		"input a string": {"href": "/svc/things/1", "control": "patch", "version": "1", "input": `{"title":"x"}`},
+		"no control":     {"href": "/svc/things/1"},
+	} {
+		if text, isErr := call(t, cs, "run", args); !isErr {
+			t.Errorf("%s: accepted: %s", name, text)
+		}
+	}
+}
+
+func TestOpenReadsADocumentAndRefusesWhatIsNotTheService(t *testing.T) {
+	cs, st := start(t)
+	text, isErr := call(t, cs, "open", nil)
+	var got reply
+	if err := json.Unmarshal([]byte(text), &got); err != nil || isErr || got.Status != 200 || got.URL != "/svc/" || !strings.Contains(text, `"item"`) {
+		t.Fatalf("the entry: %v %s", isErr, text)
+	}
+	if h := st.last().Header.Get("Accept"); h != hyper {
+		t.Errorf("Accept %q", h)
+	}
+	text, _ = call(t, cs, "open", map[string]any{"href": "/svc/things/1"})
+	if err := json.Unmarshal([]byte(text), &got); err != nil || got.ETag != `"1.z0"` {
+		t.Errorf("the etag of a record: %s", text)
+	}
+	before := len(st.requests())
+	for _, href := range []string{"http://evil.example/", "//evil.example/svc/", "/other/x", "/svc/../admin", "/svc/%2e%2e/admin", "/svcx/", "https://localhost/svc/", `/\evil`} {
+		if text, isErr := call(t, cs, "open", map[string]any{"href": href}); !isErr || !strings.Contains(text, "refused") {
+			t.Errorf("%q: %v %s", href, isErr, text)
+		}
+	}
+	if n := len(st.requests()); n != before {
+		t.Errorf("%d requests were sent for refused addresses", n-before)
+	}
+	// a problem of the service is an error result with its code
+	if text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/nothing"}); !isErr || !strings.Contains(text, "no_such_path") {
+		t.Errorf("a 404: %v %s", isErr, text)
+	}
+}
+
+func TestARedirectIsNotFollowed(t *testing.T) {
+	cs, st := start(t)
+	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/redirect"})
+	if !isErr || !strings.Contains(text, "redirect") {
+		t.Errorf("%v %s", isErr, text)
+	}
+	if st.hits != 0 {
+		t.Errorf("the other server got %d requests", st.hits)
+	}
+}
+
+func TestAnAnswerOverTheLimitIsRefused(t *testing.T) {
+	cs, _ := start(t)
+	if text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/huge"}); !isErr || !strings.Contains(text, "larger than") {
+		t.Errorf("%v %.100s", isErr, text)
+	}
+}
+
+func TestAResultThatIsTooLongIsNotReturned(t *testing.T) {
+	cs, _ := start(t)
+	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/big"})
+	if !isErr || !strings.Contains(text, "too long") || strings.Contains(text, "xxxxxxxx") || len(text) > 1000 {
+		t.Errorf("%v %.200s", isErr, text)
+	}
+}
+
+func TestRunDoesWhatTheControlSays(t *testing.T) {
+	cs, st := start(t)
+	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "input": map[string]any{"title": "new"}})
+	if isErr || !strings.Contains(text, `"etag":"\"2.z0\""`) {
+		t.Fatalf("%v %s", isErr, text)
+	}
+	r := st.last()
+	if r.Method != "PATCH" || r.Path != "/svc/things/1" || r.Body != `{"title":"new"}` || r.Header.Get("Content-Type") != "application/merge-patch+json" ||
+		r.Header.Get("Accept") != hyper || r.Header.Get("X-Custom") != "yes" {
+		t.Errorf("what was sent: %+v", r)
+	}
+	// the headers a document may not make the program send
+	for _, h := range []string{"Authorization", "Cookie", "Idempotency-Key", "Proxy-Authorization", "Proxy-Foo", "Transfer-Encoding", "Host"} {
+		if v := r.Header.Get(h); v != "" {
+			t.Errorf("%s was sent: %q", h, v)
+		}
+	}
+	if r.Header.Get("Content-Length") != "15" { // Go's own, from the body, not the control's "5"
+		t.Errorf("Content-Length %q", r.Header.Get("Content-Length"))
+	}
+	// a control with no body type and no input
+	if _, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "plain"}); isErr {
+		t.Error("a control without a body, run without input")
+	}
+	if r := st.last(); r.Method != "POST" || r.Body != "" || r.Header.Get("Content-Type") != "" {
+		t.Errorf("%+v", r)
+	}
+	// input for a control that takes no body is refused, with nothing sent
+	n := len(st.requests())
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "plain", "input": map[string]any{"a": 1}}); !isErr || !strings.Contains(text, "no body") {
+		t.Errorf("%v %s", isErr, text)
+	}
+	if len(st.requests()) != n+1 { // only the GET that opens the document
+		t.Errorf("a request was sent for a refused input")
+	}
+}
+
+func TestRunRefusesWithoutSending(t *testing.T) {
+	cs, st := start(t)
+	for name, c := range map[string]struct {
+		args map[string]any
+		say  string
+	}{
+		"a control not offered now":   {map[string]any{"href": "/svc/things/1", "control": "restore", "version": "1"}, "not offered now"},
+		"no version where needed":     {map[string]any{"href": "/svc/things/1", "control": "patch", "input": map[string]any{"title": "x"}}, "needs version"},
+		"a version where none is due": {map[string]any{"href": "/svc/things/1", "control": "plain", "version": "1"}, "takes no version"},
+		"a method that is not one":    {map[string]any{"href": "/svc/things/1", "control": "trace"}, "method"},
+		"a control away from here":    {map[string]any{"href": "/svc/things/1", "control": "away"}, "refused"},
+		"a control above the prefix":  {map[string]any{"href": "/svc/things/1", "control": "up"}, "refused"},
+		"an href away from here":      {map[string]any{"href": "http://evil.example/", "control": "patch", "version": "1"}, "refused"},
+	} {
+		before := len(st.requests())
+		text, isErr := call(t, cs, "run", c.args)
+		if !isErr || !strings.Contains(text, c.say) {
+			t.Errorf("%s: %v %s", name, isErr, text)
+		}
+		for _, r := range st.requests()[before:] { // at most the GET that opens the document
+			if r.Method != "GET" {
+				t.Errorf("%s: %s %s was sent", name, r.Method, r.Path)
+			}
+		}
+	}
+	// the refusal of a missing version does not hand over the version the document has
+	text, _ := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "remove"})
+	if strings.Contains(text, "1.z0") {
+		t.Errorf("the refusal shows the etag: %s", text)
+	}
+	// the controls that are there are named
+	text, _ = call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "restore", "version": "1"})
+	for _, name := range []string{"patch", "remove", "plain"} {
+		if !strings.Contains(text, name) {
+			t.Errorf("the controls offered do not name %s: %s", name, text)
+		}
+	}
+}
+
+func TestTheVersionIsTheAgentsAndInAnyOfItsForms(t *testing.T) {
+	cs, st := start(t)
+	for version, want := range map[string]string{"3": `"3"`, `"3"`: `"3"`, "3.z0": `"3.z0"`, `"3.z0"`: `"3.z0"`, " 3.z0 ": `"3.z0"`} {
+		if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "remove", "version": version}); isErr {
+			t.Fatalf("%q: %s", version, text)
+		}
+		if got := st.last().Header.Get("If-Match"); got != want { // never the "1.z0" the document has
+			t.Errorf("version %q sent If-Match %q, want %q", version, got, want)
+		}
+	}
+	// a number
+	if _, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "remove", "version": 3}); isErr {
+		t.Error("version as a number")
+	}
+	if got := st.last().Header.Get("If-Match"); got != `"3"` {
+		t.Errorf("If-Match %q", got)
+	}
+}
+
+func TestASearchIsMadeFromItsFields(t *testing.T) {
+	cs, st := start(t)
+	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "a b+c", "limit": 5, "extra": ""}})
+	if !isErr || !strings.Contains(text, "no field extra") {
+		t.Errorf("a field the control does not list: %v %s", isErr, text)
+	}
+	text, isErr = call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "a b+c", "limit": 5}})
+	if isErr {
+		t.Fatalf("%s", text)
+	}
+	if r := st.last(); r.Method != "GET" || r.Query != "limit=5&status=a+b%2Bc" || r.Body != "" || r.Header.Get("Content-Type") != "" {
+		t.Errorf("%+v", r)
+	}
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": []any{"a"}}}); !isErr || !strings.Contains(text, "string, a number or a boolean") {
+		t.Errorf("an array: %v %s", isErr, text)
+	}
+	// an empty value is left out, a boolean is text
+	call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "", "limit": true}})
+	if q := st.last().Query; q != "limit=true" {
+		t.Errorf("query %q", q)
+	}
+}
+
+func TestACreateSendsItsInputAsJSON(t *testing.T) {
+	cs, st := start(t)
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "create", "input": map[string]any{"title": "x", "n": 1.5, "nested": map[string]any{"a": []any{1}}}}); isErr {
+		t.Fatal(text)
+	}
+	r := st.last()
+	var body map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &body); err != nil || r.Method != "POST" || r.Header.Get("Content-Type") != "application/json" || body["title"] != "x" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(io.Discard)
+	cs, _ := start(t)
+	call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "secret-status"}})
+	call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1", "input": map[string]any{"title": "secret-title"}})
+	out := buf.String()
+	if !strings.Contains(out, "GET /svc/things") || !strings.Contains(out, "PATCH /svc/things/1") {
+		t.Errorf("the log: %q", out)
+	}
+	for _, leak := range []string{"secret-status", "secret-title", "status=", "Bearer", "If-Match"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("the log has %q: %s", leak, out)
+		}
+	}
+}

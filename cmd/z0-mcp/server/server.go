@@ -64,7 +64,7 @@ func New(zurl string) (*mcp.Server, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, // a redirect is never followed
 	}}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "z0-mcp", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: Instructions})
-	no := false
+	no, yes := false, true
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "open",
 		Description: "Reads a document of the service. href: an href from a document, copied exactly; empty for the entry. " +
@@ -77,7 +77,7 @@ func New(zurl string) (*mcp.Server, error) {
 		Description: "Performs a control of a document. href: the document that shows the control (for an item of a list, the item's own href). " +
 			"control: its name. input: the body; build it from the _fields of the document. version: the etag you last saw of the record, " +
 			"required for update, patch, delete and restore. Returns the same as open, or a problem with its code and errors[].field. Changes data.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, IdempotentHint: false, OpenWorldHint: &no},
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &yes, IdempotentHint: false, OpenWorldHint: &no},
 	}, s.run)
 	return srv, nil
 }
