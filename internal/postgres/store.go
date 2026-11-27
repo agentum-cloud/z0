@@ -319,7 +319,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		return fmt.Sprintf("$%d", len(args))
 	}
 	if !q.IncludeDeleted {
-		where = append(where, `"deleted_at" IS NULL`)
+		where = append(where, model.LiveSQL)
 	}
 	for _, f := range q.Filters {
 		op, ok := ops[f.Op]

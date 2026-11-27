@@ -62,7 +62,7 @@ func table(mt model.Table) (*schema.Table, error) {
 			i.AddColumns(cols[name])
 		}
 		if ix.Live {
-			i.AddAttrs(&postgres.IndexPredicate{P: "(deleted_at IS NULL)"})
+			i.AddAttrs(&postgres.IndexPredicate{P: "(" + model.LiveSQL + ")"})
 		}
 		t.AddIndexes(i)
 	}

@@ -11,12 +11,10 @@ import "github.com/agentum-cloud/z0/internal/model"
 // delete, a restore and a patch do to a record and to its system fields. Every
 // Store runs them unchanged, inside its own transaction.
 
-func IsLive(rec model.Record) bool { return rec["deleted_at"] == nil }
-
 // GetLive returns the record when it exists and is not deleted.
 func GetLive(tx model.Tx, resource, id string) (model.Record, bool, error) {
 	rec, ok, err := tx.Get(resource, id)
-	if err != nil || !ok || !IsLive(rec) {
+	if err != nil || !ok || !model.IsLive(rec) {
 		return nil, false, err
 	}
 	return rec, true, nil
@@ -105,7 +103,7 @@ func OpRestore(tx model.Tx, resource, id string, by model.Stamp, ifMatch int64) 
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
-	if IsLive(old) {
+	if model.IsLive(old) {
 		return old, true, nil
 	}
 	rec := model.StampRestore(old, by)

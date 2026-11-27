@@ -92,7 +92,7 @@ func (tx *memTx) rollback() {
 // clash returns the ConflictError of rec against the other live records of t, or
 // nil. A deleted record clashes with nothing.
 func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
-	if rec["deleted_at"] != nil {
+	if !model.IsLive(rec) {
 		return nil
 	}
 	id := rec["id"]
@@ -102,7 +102,7 @@ func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
 			continue
 		}
 		for other, row := range t.rows {
-			if other != id && row["deleted_at"] == nil && row[f.Name] != nil && compareValue(f.Type, row[f.Name], v) == 0 {
+			if other != id && model.IsLive(row) && row[f.Name] != nil && compareValue(f.Type, row[f.Name], v) == 0 {
 				return &model.ConflictError{Field: f.Name}
 			}
 		}
@@ -173,7 +173,7 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 next:
 	for _, id := range t.order {
 		rec := t.rows[id]
-		if !q.IncludeDeleted && rec["deleted_at"] != nil {
+		if !q.IncludeDeleted && !model.IsLive(rec) {
 			continue
 		}
 		for _, f := range q.Filters {

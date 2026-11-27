@@ -17,8 +17,15 @@ type Column struct {
 	Null       bool
 }
 
+// IsLive is true for a record that is not soft-deleted. Every Store and the
+// engine read it here; LiveSQL says the same for a WHERE clause and an index predicate.
+func IsLive(rec Record) bool { return rec["deleted_at"] == nil }
+
+// LiveSQL is IsLive as SQL.
+const LiveSQL = "deleted_at IS NULL"
+
 // Index is an index of a table. Live says it holds only the rows that are not
-// deleted (WHERE deleted_at IS NULL); the lists of the API skip deleted rows.
+// deleted (WHERE LiveSQL); the lists of the API skip deleted rows.
 type Index struct {
 	Name    string
 	Columns []string

@@ -11,8 +11,6 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
-
-	"github.com/agentum-cloud/z0/internal/engine"
 )
 
 // root is where the service is, for the hrefs of a document: the path that
@@ -70,7 +68,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	maps.Copy(doc, rec)
 	id, _ := rec["id"].(string)
 	collection := h.root(req) + "/" + h.r.Plural
-	live := engine.IsLive(rec)
+	live := model.IsLive(rec)
 	links := map[string]any{"self": link(collection + "/" + id), "collection": link(collection)}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
