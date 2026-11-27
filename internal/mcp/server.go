@@ -338,7 +338,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 		u.RawQuery = q.Encode()
 	case typ != "":
 		if name := cutCopy(in.Input, d); name != "" {
-			return fail("the field "+name+" was cut in what you read; it cannot be written from a cut copy: leave the field out and use patch", nil), nil, nil
+			return fail("the field "+name+" was cut in what you read; it cannot be written from a cut copy: leave the field out of a patch, or send its whole new text", nil), nil, nil
 		}
 		in2 := in.Input
 		if in2 == nil {

@@ -441,7 +441,7 @@ func TestACutValueIsNotWrittenBack(t *testing.T) {
 	n := len(st.requests())
 	for _, c := range []string{"patch", "replace"} {
 		text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": c, "version": "1.z0", "input": map[string]any{"number": r.Document.Number + " fixed"}})
-		if !isErr || !strings.Contains(text, "the field number was cut in what you read") || !strings.Contains(text, "leave the field out and use patch") {
+		if !isErr || !strings.Contains(text, "the field number was cut in what you read") || !strings.Contains(text, "leave the field out of a patch, or send its whole new text") {
 			t.Errorf("%s: %v %s", c, isErr, text)
 		}
 	}
