@@ -246,7 +246,11 @@ func listParams(r model.Resource) []obj {
 	for _, p := range model.FilterParams(r) {
 		s := obj{}
 		maps.Copy(s, model.Types[p.Type].Schema)
-		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.OpWords[p.Op] + " the value", "schema": s})
+		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + opWords[p.Op] + " the value", "schema": s})
 	}
 	return ps
 }
+
+// opWords says each comparison of a filter parameter in the words of its description.
+var opWords = map[string]string{"eq": "equal to", "gt": "greater than", "gte": "greater than or equal to",
+	"lt": "less than", "lte": "less than or equal to"}

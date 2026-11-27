@@ -14,9 +14,6 @@ var reservedParams = []string{"limit", "cursor", "sort", "include_deleted"}
 
 var rangeOps = []string{"gt", "gte", "lt", "lte"}
 
-var OpWords = map[string]string{"eq": "equal to", "gt": "greater than", "gte": "greater than or equal to",
-	"lt": "less than", "lte": "less than or equal to"}
-
 // ordered says whether a type has an order that ranges and sorting can use.
 func ordered(t Type) bool { return t == Int || t == Time }
 

@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"net/http"
 	"strconv"
 	"time"
 	"uuid"
@@ -65,10 +64,6 @@ func WithActor(ctx context.Context, a Actor) context.Context {
 func ActorFrom(ctx context.Context) Actor {
 	a, _ := ctx.Value(actorKey{}).(Actor)
 	return a
-}
-
-func StampOf(req *http.Request) Stamp {
-	return Stamp{At: time.Now(), By: ActorFrom(req.Context()).ID}
 }
 
 // set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.

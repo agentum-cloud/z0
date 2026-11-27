@@ -74,7 +74,7 @@ func (h resourceHandler) batch(w http.ResponseWriter, req *http.Request) {
 			map[string]any{"errors": bad})
 		return
 	}
-	by := model.StampOf(req)
+	by := stampOf(req)
 	h.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return h.runBatch(tx, ops, by) })
 }
 

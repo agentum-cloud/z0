@@ -25,6 +25,11 @@ import (
 	"github.com/agentum-cloud/z0/internal/engine"
 )
 
+// stampOf is the time and the actor that a write of req is stamped with.
+func stampOf(req *http.Request) model.Stamp {
+	return model.Stamp{At: time.Now(), By: model.ActorFrom(req.Context()).ID}
+}
+
 const (
 	maxBody      = 1 << 20
 	defaultLimit = 50
@@ -202,7 +207,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := model.StampOf(req)
+	by := stampOf(req)
 	h.write(w, req, http.StatusCreated, rec, func(tx model.Tx) (model.Record, bool, error) {
 		rec, err := engine.OpCreate(tx, h.r.Name, rec, by)
 		return rec, true, err
@@ -218,7 +223,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := model.StampOf(req)
+	by := stampOf(req)
 	h.write(w, req, http.StatusOK, rec, func(tx model.Tx) (model.Record, bool, error) {
 		return engine.OpReplace(tx, h.r.Name, h.id(req), rec, by, cond)
 	})
@@ -238,7 +243,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := model.StampOf(req)
+	by := stampOf(req)
 	h.write(w, req, http.StatusOK, patch, func(tx model.Tx) (model.Record, bool, error) {
 		return engine.OpPatch(tx, h.r.Name, h.id(req), patch, h.check, by, cond)
 	})
@@ -249,7 +254,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := model.StampOf(req)
+	by := stampOf(req)
 	h.write(w, req, http.StatusOK, nil, func(tx model.Tx) (model.Record, bool, error) {
 		return engine.OpRestore(tx, h.r.Name, h.id(req), by, cond)
 	})
@@ -260,7 +265,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	by := model.StampOf(req)
+	by := stampOf(req)
 	h.write(w, req, http.StatusNoContent, nil, func(tx model.Tx) (model.Record, bool, error) {
 		return engine.OpDelete(tx, h.r.Name, h.id(req), by, cond)
 	})
@@ -279,7 +284,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	if !ok {
 		return
 	}
-	by := model.StampOf(req).By
+	by := stampOf(req).By
 	fp := fingerprint(req, payload)
 	var res response
 	var found, replayed bool
