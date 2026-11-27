@@ -70,3 +70,17 @@ func TestTheTableIsRead(t *testing.T) {
 		}
 	}
 }
+
+func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
+	mod := "example.com/m"
+	pkgs := []listedPkg{
+		{ImportPath: mod + "/internal/model", Module: struct{ Path string }{mod}, Imports: []string{"fmt", mod + "/internal/rest"}},
+		{ImportPath: mod + "/internal/rest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/model"}, TestImports: []string{mod + "/internal/explorer"}},
+		{ImportPath: mod, Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/rest", mod + "/other"}, XTestImports: []string{mod}},
+	}
+	got := strings.Join(checkImports(pkgs), "\n")
+	want := "package internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}

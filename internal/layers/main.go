@@ -5,6 +5,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/importer"
@@ -12,12 +14,22 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 )
 
 var layer = map[string]int{"model": 0, "engine": 1, "memstore": 2, "migrate": 2, "rest": 3, "explorer": 3, "facade": 4}
+
+// pkgLayer is the table of the Epic: the layer of each package of the module, by its directory ("." is the root package z0). A
+// package that is not here is not checked yet; one that is here may import only a package of a lower layer.
+var pkgLayer = map[string]int{
+	"internal/model": 0, "internal/engine": 1,
+	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
+	"internal/rest": 3, "internal/explorer": 3, "internal/mcp": 3,
+	"internal/storetest": 4, ".": 5,
+}
 
 func main() {
 	if len(os.Args) != 2 {
@@ -34,11 +46,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, "layers:", err)
 		os.Exit(2)
 	}
+	pkgs, err := listPackages()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "layers:", err)
+		os.Exit(2)
+	}
+	bad = append(bad, checkImports(pkgs)...)
 	for _, b := range bad {
 		fmt.Println(b)
 	}
 	if len(bad) > 0 {
-		fmt.Printf("layers: %d use(s) go to a package of the same or a higher layer\n", len(bad))
+		fmt.Printf("layers: %d use(s) or import(s) go to a package of the same or a higher layer\n", len(bad))
 		os.Exit(1)
 	}
 	fmt.Println("layers ok")
@@ -144,4 +162,61 @@ func check(dir string, table map[string]string) ([]string, error) {
 	}
 	sort.Strings(bad)
 	return bad, nil
+}
+
+// listedPkg is what of go list -json is read: the package, its module and everything it imports, tests included.
+type listedPkg struct {
+	ImportPath                         string
+	Module                             struct{ Path string }
+	Imports, TestImports, XTestImports []string
+}
+
+func listPackages() ([]listedPkg, error) {
+	out, err := exec.Command("go", "list", "-json", "./...").Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list: %w", err)
+	}
+	var pkgs []listedPkg
+	for d := json.NewDecoder(bytes.NewReader(out)); d.More(); {
+		var p listedPkg
+		if err := d.Decode(&p); err != nil {
+			return nil, err
+		}
+		pkgs = append(pkgs, p)
+	}
+	return pkgs, nil
+}
+
+// checkImports returns one line for each import, in a package or its tests, of a package of the same or a higher layer. Only
+// packages of pkgLayer are looked at, on both sides.
+func checkImports(pkgs []listedPkg) []string {
+	var bad []string
+	for _, p := range pkgs {
+		rel := func(path string) string {
+			if path == p.Module.Path {
+				return "."
+			}
+			return strings.TrimPrefix(path, p.Module.Path+"/")
+		}
+		from := rel(p.ImportPath)
+		lf, ok := pkgLayer[from]
+		if !ok {
+			continue
+		}
+		seen := map[string]bool{}
+		for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
+			for _, imp := range list {
+				if !strings.HasPrefix(imp, p.Module.Path) || seen[imp] {
+					continue
+				}
+				seen[imp] = true
+				to := rel(imp)
+				if lt, ok := pkgLayer[to]; ok && lt >= lf && to != from {
+					bad = append(bad, fmt.Sprintf("package %s (layer %d) imports %s (layer %d)", from, lf, to, lt))
+				}
+			}
+		}
+	}
+	sort.Strings(bad)
+	return bad
 }
