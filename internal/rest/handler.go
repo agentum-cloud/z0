@@ -52,9 +52,6 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	if err != nil {
 		return nil, err
 	}
-	if d, ok := store.(model.Declarer); ok {
-		d.Declare(rs) // so it enforces Unique whichever way it was built
-	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
 		h := resourceHandler{r: r, store: store, base: o.basePath, fieldDocs: fieldDocs(r), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}}

@@ -29,29 +29,19 @@ type memStore struct {
 	keys   map[[2]string]model.KeyRecord
 }
 
-// New returns a Store that lives in memory, for tests and demos. It
-// learns which fields are Unique from rs, and from the resources a Handler is
-// built with.
+// New returns a Store that lives in memory, for tests and demos. It enforces
+// the Unique fields of rs and keeps a table for each of them.
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
 func New(rs ...model.Resource) model.Store {
 	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]model.Field{}, keys: map[[2]string]model.KeyRecord{}}
-	s.Declare(rs)
-	return s
-}
-
-// Declare records the Unique fields of rs; Handler calls it, so a Store built
-// without resources still enforces what the handler's resources say.
-func (s *memStore) Declare(rs []model.Resource) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, r := range rs {
-		s.unique[r.Name] = nil
 		for _, f := range r.Fields {
 			if f.Unique {
 				s.unique[r.Name] = append(s.unique[r.Name], f)
 			}
 		}
 	}
+	return s
 }
 
 // table must be called with s.mu held.

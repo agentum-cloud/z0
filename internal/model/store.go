@@ -92,7 +92,3 @@ type KeyRecord struct {
 	Body        []byte    //
 	At          time.Time // when it was kept
 }
-
-// Declarer is a Store that wants to know the resources before it is used, so that it keeps what they
-// declare (a Unique field) whichever way it was made. Handler tells it.
-type Declarer interface{ Declare(rs []Resource) }
