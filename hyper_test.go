@@ -162,8 +162,8 @@ func TestDeleteAndRestoreInHypermedia(t *testing.T) {
 	if w.Code != 200 || d["deleted_at"] == nil || d["version"] != 2.0 || w.Header().Get("ETag") != `"2.z0"` {
 		t.Fatalf("delete: %d %s", w.Code, w.Body)
 	}
-	if links := d["_links"].(map[string]any); links["self"] != nil || links["collection"] == nil {
-		t.Errorf("a deleted record has no self: %v", links)
+	if links := d["_links"].(map[string]any); links["self"] == nil || links["collection"] == nil {
+		t.Errorf("a deleted record has its self and collection: %v", links)
 	}
 	if !reflect.DeepEqual(controlNames(restore), []string{"restore"}) || d["_fields"] == nil {
 		t.Fatalf("a deleted record offers restore only, and keeps its fields: %s", w.Body)
@@ -405,7 +405,7 @@ func TestACollectionInHypermedia(t *testing.T) {
 			gone = it.(map[string]any)
 		}
 	}
-	if gone == nil || gone["_links"].(map[string]any)["self"] != nil || !reflect.DeepEqual(controlNames(controlsOf(gone)), []string{"restore"}) {
+	if gone == nil || gone["_links"].(map[string]any)["self"] == nil || !reflect.DeepEqual(controlNames(controlsOf(gone)), []string{"restore"}) {
 		t.Errorf("a deleted record in a list: %v", gone)
 	}
 }
@@ -512,5 +512,41 @@ func TestTheLinkHeaderOfAPage(t *testing.T) {
 	p := http.StripPrefix("/api", h)
 	if l := linksOf(t, call(p, "GET", "/api/tickets?limit=1", "", nil)); l["first"] != "/api/tickets?limit=1" || !strings.HasPrefix(l["next"], "/api/tickets?cursor=") {
 		t.Errorf("under a prefix: %v", l)
+	}
+}
+
+// TestADeletedRecordIsADocumentAtItsSelf: in z0 Hypermedia the address of a deleted record answers
+// the record with restore, so a client that opens a record finds out it is deleted and what it can do;
+// plain JSON still answers 404.
+func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
+	h := ticketServer(t)
+	id := createTicket(t, h, `{"title":"abc"}`)
+	call(h, "DELETE", "/tickets/"+id, "", map[string]string{"If-Match": `"1"`})
+	w := call(h, "GET", "/tickets/"+id, "", asHyper)
+	d := doc(t, w)
+	if w.Code != 200 || d["deleted_at"] == nil || d["version"] != 2.0 || w.Header().Get("ETag") != `"2.z0"` ||
+		d["_links"].(map[string]any)["self"].(map[string]any)["href"] != "/tickets/"+id ||
+		!reflect.DeepEqual(controlNames(controlsOf(d)), []string{"restore"}) || d["_fields"] == nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := call(h, "GET", "/tickets/"+id, "", nil); w.Code != 404 {
+		t.Errorf("plain JSON: %d, want 404", w.Code)
+	}
+	for _, path := range []string{"/tickets/" + someID, "/tickets/not-an-id"} {
+		if w := call(h, "GET", path, "", asHyper); w.Code != 404 || codeOf(t, w) != codeNotFound {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	// the control of that document brings it back, and the same address answers the live record
+	hdr := map[string]string{"Accept": mediaHyper}
+	c := controlsOf(d)["restore"]
+	for k, v := range c["headers"].(map[string]any) {
+		hdr[k] = v.(string)
+	}
+	if w := call(h, "POST", c["href"].(string), "", hdr); w.Code != 200 {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if back := doc(t, call(h, "GET", "/tickets/"+id, "", asHyper)); back["deleted_at"] != nil || controlsOf(back)["patch"] == nil {
+		t.Errorf("after restore: %v", back)
 	}
 }

@@ -183,7 +183,11 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	var rec Record
 	var ok bool
 	err := h.store.View(req.Context(), func(tx Tx) (err error) {
-		rec, ok, err = getLive(tx, h.r.Name, h.id(req))
+		if wantsHyper(req) { // a deleted record is a document too, which offers restore
+			rec, ok, err = tx.Get(h.r.Name, h.id(req))
+		} else {
+			rec, ok, err = getLive(tx, h.r.Name, h.id(req))
+		}
 		return
 	})
 	switch {

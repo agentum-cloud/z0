@@ -77,8 +77,9 @@ The members of the record as the plain API gives them, the system fields include
 `collection` is the list the record is in. A field with no value has no member. `_fields` is the same for every record
 of the resource (§5) and is there whatever controls are offered.
 
-A **deleted** record has `deleted_at`, no `self` (its address answers 404), and only the control `restore`. It is seen
-in a list with `include_deleted=true`, and as the answer of `delete` (§6).
+A **deleted** record has `deleted_at` and only the control `restore`; it has its `self` like any record, and in this type
+that address answers it (in plain JSON it answers 404). It is seen at its `self`, in a list with `include_deleted=true`,
+and as the answer of `delete` (§6).
 
 ### 3.3 Collection
 
