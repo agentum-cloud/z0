@@ -100,7 +100,7 @@ func TestATypeIsOneRow(t *testing.T) {
 		}
 		names[name] = ty
 		isText := Types[ty].Schema["type"] == "string" && ty != Time
-		if got := Forbidden(ty, "a‮b"); isText != (got != "") {
+		if got := Forbidden(ty, "a\u202eb"); isText != (got != "") {
 			t.Errorf("%v: Forbidden says %q for U+202E, text is %v", ty, got, isText)
 		}
 	}
