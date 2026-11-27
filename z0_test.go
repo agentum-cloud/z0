@@ -305,3 +305,34 @@ func TestEnumAndDefaultAreNFC(t *testing.T) {
 		}
 	}
 }
+
+type Bounded struct{ Schema }
+
+func (Bounded) Fields() []Field {
+	return []Field{
+		String("code").MinLen(2).MaxLen(4),
+		Int("qty").Min(1).Max(10),
+	}
+}
+
+// The limits a field declares are the limits of a write: a value on the bound passes, one past it answers 400 and names the field.
+func TestMinLenMaxLenMinAndMaxBoundAWrite(t *testing.T) {
+	h := handlerFor(t, []any{Bounded{}})
+	for name, c := range map[string]struct {
+		body  string
+		code  int
+		field string
+	}{
+		"on the lower bounds": {`{"code":"ab","qty":1}`, 201, ""},
+		"on the upper bounds": {`{"code":"abcd","qty":10}`, 201, ""},
+		"code too short":      {`{"code":"a","qty":5}`, 400, "/code"},
+		"code too long":       {`{"code":"abcde","qty":5}`, 400, "/code"},
+		"qty below Min":       {`{"code":"ab","qty":0}`, 400, "/qty"},
+		"qty above Max":       {`{"code":"ab","qty":11}`, 400, "/qty"},
+	} {
+		w := call(h, "POST", "/boundeds", c.body)
+		if w.Code != c.code || (c.field != "" && !strings.Contains(w.Body.String(), `"field":"`+c.field+`"`)) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+}
