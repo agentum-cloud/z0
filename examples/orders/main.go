@@ -8,6 +8,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/postgres"
@@ -39,11 +40,12 @@ func main() {
 	if *db != "" {
 		store = openPostgres(*db, orders)
 	}
-	api, err := z0.Handler(orders, store)
+	base := z0.WithBasePath(os.Getenv("Z0_BASE_PATH")) // "" at the root; "/api" behind a proxy that strips /api
+	api, err := z0.Handler(orders, store, base)
 	if err != nil {
 		log.Fatal(err)
 	}
-	spec, err := z0.OpenAPI(orders)
+	spec, err := z0.OpenAPI(orders, base)
 	if err != nil {
 		log.Fatal(err)
 	}

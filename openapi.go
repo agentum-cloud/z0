@@ -13,8 +13,12 @@ type obj = map[string]any
 // OpenAPI returns the OpenAPI 3.1 document of rs as indented JSON. The output
 // is deterministic: encoding/json sorts map keys. Its operations are those of
 // the operations table.
-func OpenAPI(rs []Resource) ([]byte, error) {
+func OpenAPI(rs []Resource, opts ...Option) ([]byte, error) {
 	if err := validateAll(rs); err != nil {
+		return nil, err
+	}
+	cfg, err := newOptions(opts)
+	if err != nil {
 		return nil, err
 	}
 	paths, schemas := obj{}, obj{}
@@ -56,7 +60,7 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 	}
 	doc := obj{
 		"openapi":    "3.1.0",
-		"servers":    []obj{{"url": "/"}},                        // ponytail: the paths are relative to where the handler is mounted; take the prefix as a parameter when one is used
+		"servers":    []obj{{"url": cfg.basePath + "/"}},         // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
 		"info":       obj{"title": "z0 API", "version": "0.0.0"}, // ponytail: fixed info, take it as a parameter when a caller needs another
 		"paths":      paths,
 		"components": obj{"schemas": schemas},

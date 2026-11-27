@@ -83,7 +83,7 @@ type response struct {
 }
 
 // respond builds the answer for rec; a 204 has no body.
-func respond(req *http.Request, code int, rec Record) response {
+func respond(req *http.Request, code int, rec Record, base string) response {
 	res := response{code: code}
 	if code == http.StatusNoContent {
 		return res
@@ -95,8 +95,8 @@ func respond(req *http.Request, code int, rec Record) response {
 		res.etag = `"` + strconv.FormatInt(version(rec), 10) + `"`
 	}
 	if code == http.StatusCreated {
-		base, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
-		res.location = strings.TrimSuffix(base, "/") + "/" + rec["id"].(string)
+		path, _, _ := strings.Cut(req.RequestURI, "?") // the URL as sent, so a prefix cut by http.StripPrefix stays
+		res.location = base + strings.TrimSuffix(path, "/") + "/" + rec["id"].(string)
 	}
 	return res
 }
