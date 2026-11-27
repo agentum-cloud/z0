@@ -74,7 +74,7 @@ func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 }
 
 func newStore(t *testing.T, rs []model.Resource) model.Store {
-	s, err := postgres.New(newDB(t, rs), rs)
+	s, err := postgres.New(context.Background(), newDB(t, rs), rs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestStoreAPI(t *testing.T) { storetest.RunAPI(t, newStore) }
 
 // TestWritesRunAtSerializable pins the project rule: every write transaction is SERIALIZABLE.
 func TestWritesRunAtSerializable(t *testing.T) {
-	s, err := postgres.New(newDB(t, storetest.Resources()), storetest.Resources())
+	s, err := postgres.New(context.Background(), newDB(t, storetest.Resources()), storetest.Resources())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestWritesRunAtSerializable(t *testing.T) {
 
 func TestNewNeedsTheTables(t *testing.T) {
 	pool := newDB(t, nil) // a database without the tables
-	if _, err := postgres.New(pool, storetest.Resources()); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := postgres.New(context.Background(), pool, storetest.Resources()); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("New on a database without tables: %v", err)
 	}
 }
@@ -110,7 +110,7 @@ func TestNewNeedsTheTables(t *testing.T) {
 // serialization is run again up to ten times and then reported as contention, a
 // unique violation is run again once.
 func TestRetryRules(t *testing.T) {
-	s, err := postgres.New(newDB(t, storetest.Resources()), storetest.Resources())
+	s, err := postgres.New(context.Background(), newDB(t, storetest.Resources()), storetest.Resources())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestTheStoreWritesTheColumnsOfTheRealm(t *testing.T) {
 		{Name: "number", Type: model.String, MaxLength: 100, Unique: true},
 		{Name: "total", Type: model.Int, Optional: true, Filter: true},
 	}}}
-	s, err := postgres.New(newDB(t, rs), rs)
+	s, err := postgres.New(context.Background(), newDB(t, rs), rs)
 	if err != nil {
 		t.Fatal(err)
 	}

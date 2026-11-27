@@ -17,6 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -40,13 +41,29 @@ type Store struct {
 	tables map[string]*table // by resource name
 }
 
+// Config parses a connection URL for a pool that works behind a pooler in transaction mode: the session carries no state (no setting, no
+// advisory lock, no LISTEN, no PREPARE of SQL), and a request whose context ends cancels its statement and keeps the connection, where pgx
+// by default closes it. A time limit is the deadline of the request's context, never a setting of the session: a setting sent at startup is
+// dropped by a pooler without a word. pgx's statement cache is kept, which PgBouncer 1.21 and later serve with max_prepared_statements above
+// 0; behind an older one the URL says default_query_exec_mode=cache_describe.
+func Config(url string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: time.Second}
+	}
+	return cfg, nil
+}
+
 // New returns a Store over pool for rs, whose tables must already exist (see migrate.DDL).
-func New(pool *pgxpool.Pool, rs []model.Resource) (*Store, error) {
+func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource) (*Store, error) {
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	s := &Store{pool: pool, tables: map[string]*table{}}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := s.needTable(ctx, keysTable, "Idempotency-Keys"); err != nil {
 		return nil, err
@@ -164,9 +181,21 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
 	for {
-		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, fn)
+		committing := false // fn is done: what fails next is COMMIT
+		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+			if err := fn(tx); err != nil {
+				return err
+			}
+			committing = true
+			return nil
+		})
 		var pe *pgconn.PgError
 		if !errors.As(err, &pe) {
+			if err != nil && committing && !errors.Is(err, pgx.ErrTxCommitRollback) {
+				// No answer from the server to COMMIT (the connection dropped, or the request ended): the transaction may be written.
+				// An answer (a PgError, or a COMMIT the server turned into a rollback) is final. Never run again: that could write twice.
+				return fmt.Errorf("%w: %v", model.ErrOutcomeUnknown, err)
+			}
 			return err
 		}
 		switch pe.Code {

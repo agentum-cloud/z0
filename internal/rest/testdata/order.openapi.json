@@ -171,6 +171,7 @@
               "precondition_failed",
               "unique_conflict",
               "contention",
+              "outcome_unknown",
               "key_reused",
               "internal_error"
             ],
@@ -210,6 +211,7 @@
                     "precondition_failed",
                     "unique_conflict",
                     "contention",
+                    "outcome_unknown",
                     "key_reused",
                     "internal_error"
                   ],

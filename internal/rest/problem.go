@@ -32,6 +32,7 @@ const (
 	codePreconditionFailed = "precondition_failed" // an If-Match that is not the version of the record
 	codeUniqueConflict     = "unique_conflict"     // a value that a Unique field already has
 	codeContention         = "contention"          // writes that kept clashing; try again
+	codeOutcomeUnknown     = "outcome_unknown"     // a write whose COMMIT was lost: it may or may not have happened
 	codeKeyReused          = "key_reused"          // an Idempotency-Key used with a different request
 	codeInternal           = "internal_error"      // the server's own fault
 )
@@ -39,7 +40,7 @@ const (
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed,
-	codeUniqueConflict, codeContention, codeKeyReused, codeInternal}
+	codeUniqueConflict, codeContention, codeOutcomeUnknown, codeKeyReused, codeInternal}
 
 // fieldError is one fault of a record: field is a JSON Pointer (RFC 6901) to the
 // member at fault, code says which fault, detail is a sentence for a person.
@@ -133,6 +134,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.Field), true
 	case errors.Is(err, model.ErrContention):
 		return http.StatusConflict, codeContention, "the record kept changing; try again", true
+	case errors.Is(err, model.ErrOutcomeUnknown):
+		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
 	case errors.Is(err, errMissing):
 		return http.StatusNotFound, codeNotFound, "not found", true
 	case errors.As(err, &inv):

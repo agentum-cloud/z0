@@ -33,6 +33,8 @@ func (e *ConflictError) Unwrap() error        { return e.Err }
 var (
 	// ErrContention is returned by Do when PostgreSQL kept refusing to serialize the transaction.
 	ErrContention = errors.New("z0: too many concurrent writes; try again")
+	// ErrOutcomeUnknown is returned by Do when the connection was lost while COMMIT was in flight: the transaction may or may not have been written.
+	ErrOutcomeUnknown = errors.New("z0: the outcome of the write is unknown")
 	// ErrNotFound is returned by Update for a record that is not there.
 	ErrNotFound = errors.New("z0: no such record")
 	// ErrReadOnly is returned by a write in a View.

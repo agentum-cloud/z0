@@ -20,6 +20,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/rest"
 )
 
 // serve opens the store the environment names, checks a database against the declarations, and serves until ctx ends.
@@ -45,16 +46,53 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	if err != nil {
 		return fail(err)
 	}
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	// ponytail: the purge runs here; the App that owns the store's life takes it over (stopped by Close).
+	pctx, stopPurge := context.WithCancel(ctx)
+	purged := make(chan struct{})
+	go func() { defer close(purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
+	code := listen(ctx, h, ln, stdout, stderr)
+	stopPurge()
+	<-purged
+	return code
+}
+
+// The limits of a server. A request has 30 s to arrive (a body that drips is cut there), 30 s to be answered from the store (the deadline of
+// its context, which cancels the statement on the server: no setting of the session, which a pooler would drop), 60 s to be written, and
+// a connection waits 120 s for the next one. /mcp has no write deadline.
+const (
+	readTimeout    = 30 * time.Second
+	requestTimeout = 30 * time.Second
+	writeTimeout   = 60 * time.Second
+	idleTimeout    = 120 * time.Second
+	shutdownGrace  = 25 * time.Second
+)
+
+// Idempotency-Keys older than keyAge are forgotten every purgeEvery.
+const (
+	purgeEvery = time.Hour
+	keyAge     = 24 * time.Hour
+)
+
+// listen serves h on ln until ctx ends, then stops taking requests, answers the ones in flight and returns 0, or 1 when it cannot.
+func listen(ctx context.Context, h http.Handler, ln net.Listener, stdout, stderr io.Writer) int {
+	fail := func(a ...any) int {
+		_, _ = fmt.Fprintln(stderr, append([]any{"z0:"}, a...)...)
+		return 1
+	}
+	// A /mcp request can last as long as its client wants. When the server stops, the ones open are cancelled: Shutdown would wait for them.
+	streams, endStreams := context.WithCancel(context.WithoutCancel(ctx))
+	defer endStreams()
+	srv := &http.Server{Handler: limits(h, streams), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: readTimeout, IdleTimeout: idleTimeout}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()
 	_, _ = fmt.Fprintf(stdout, "z0: serving on http://%s\n", ln.Addr())
 	select {
-	case err = <-done:
+	case err := <-done:
 		return fail(err)
 	case <-ctx.Done():
 	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+	endStreams()
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil {
 		return fail("shutdown:", err)
@@ -63,6 +101,36 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 		return fail(err)
 	}
 	return 0
+}
+
+// limits gives a request the deadline of its context and, but for /mcp, the write deadline; a request of /mcp also ends when streams does.
+func limits(h http.Handler, streams context.Context) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		if r.URL.Path == "/mcp" {
+			defer context.AfterFunc(streams, cancel)()
+		} else {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeTimeout))
+		}
+		h.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// purgeKeys forgets the Idempotency-Keys older than age every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
+func purgeKeys(ctx context.Context, s model.Store, period, age time.Duration, stderr io.Writer) {
+	t := time.NewTicker(period)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := rest.PurgeKeys(ctx, s, time.Now().Add(-age)); err != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
+			}
+		}
+	}
 }
 
 // openStore returns the store of the environment and what closes it. DATABASE_URL and Z0_STORE=memory are two answers to one question: both set, or none, is an error.
@@ -82,7 +150,11 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	if mode != "" && mode != "warn" {
 		return nil, nil, fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode)
 	}
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := postgres.Config(url)
+	if err != nil {
+		return nil, nil, err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -96,7 +168,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		pool.Close()
 		return nil, nil, err
 	}
-	s, err := postgres.New(pool, rs)
+	s, err := postgres.New(ctx, pool, rs)
 	if err != nil {
 		pool.Close()
 		return nil, nil, err
