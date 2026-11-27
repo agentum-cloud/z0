@@ -20,7 +20,7 @@ const (
 	codeNoSuchPath         = "no_such_path"          // a path no resource has
 	codeMethodNotAllowed   = "method_not_allowed"    // a method the path does not take
 	codeInvalidQuery       = "invalid_query"         // a query parameter that is unknown, repeated or has a bad value
-	codeInvalidHeader      = "invalid_header"        // an If-Match or an Idempotency-Key that cannot be used
+	codeInvalidHeader      = "invalid_header"        // an If-Match, Content-Type or Idempotency-Key that cannot be used
 	codeUnsupportedMedia   = "unsupported_media"     // a body that is not JSON
 	codeBodyTooLarge       = "body_too_large"        // a body over the limit
 	codeNotAcceptable      = "not_acceptable"        // an Accept that names nothing the address can answer

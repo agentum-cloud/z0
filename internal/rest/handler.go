@@ -221,11 +221,11 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 // and the write are one transaction, so a patch made at the same time as
 // another is made again on the result of it, not on a stale copy.
 func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
-	patch, ok := h.decode(w, req)
+	cond, ok := ifMatch(w, req)
 	if !ok {
 		return
 	}
-	cond, ok := ifMatch(w, req)
+	patch, ok := h.decode(w, req)
 	if !ok {
 		return
 	}
@@ -323,6 +323,16 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	}
 }
 
+// oneHeader answers 400 when the request repeats the header name: two Content-Type or two If-Match
+// lines may be read differently by a proxy and by z0, so neither is guessed at.
+func oneHeader(w http.ResponseWriter, req *http.Request, name string) bool {
+	if len(req.Header.Values(name)) > 1 {
+		problem(w, http.StatusBadRequest, codeInvalidHeader, name+" must not be repeated")
+		return false
+	}
+	return true
+}
+
 // jsonBody says whether the request says its body is JSON. PATCH may also say
 // it is a merge patch, which is what the spec documents for it.
 func jsonBody(req *http.Request) bool {
@@ -346,6 +356,9 @@ func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (model
 
 // readObject reads the request body as one JSON object; it answers 400 or 415 itself on failure.
 func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
+	if !oneHeader(w, req, "Content-Type") {
+		return nil, false
+	}
 	if !jsonBody(req) {
 		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
 		return nil, false
@@ -408,6 +421,9 @@ func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (model.R
 // 400 when the header cannot be used.
 // ponytail: one entity-tag only; a list of them is refused.
 func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
+	if !oneHeader(w, req, "If-Match") {
+		return 0, false
+	}
 	h := strings.TrimSpace(req.Header.Get("If-Match"))
 	switch {
 	case h == "" || h == "*":
