@@ -25,6 +25,7 @@ import (
 func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	for name, fn := range map[string]func(*testing.T, http.Handler){
 		"SystemFields":    apiSystemFields,
+		"ClientID":        apiClientID,
 		"IfMatch":         apiIfMatch,
 		"SoftDelete":      apiSoftDelete,
 		"Unique":          apiUnique,
@@ -674,5 +675,68 @@ func apiReferences(t *testing.T, h http.Handler) {
 		if d := call(h, "DELETE", "/nodes/"+x, ""); d.code != 204 {
 			t.Errorf("delete of %s once the pair is broken: %d %s", x, d.code, d.body)
 		}
+	}
+}
+
+// apiClientID: a create may carry its own id, a UUID version 4 in lower case; the primary key
+// counts the deleted records, and the same answers come from both stores.
+func apiClientID(t *testing.T, h http.Handler) {
+	const id = "3f2b8c1e-5d4a-4b7e-9a60-1c2d3e4f5a6b"
+	r := call(h, "POST", "/orders", `{"number":"A","id":"`+id+`"}`)
+	if r.code != 201 || r.rec["id"] != id || r.hdr.Get("Location") != "/orders/"+id {
+		t.Fatalf("a create with a v4 id: %d %s %q", r.code, r.body, r.hdr.Get("Location"))
+	}
+	if g := call(h, "GET", "/orders/"+id, ""); g.code != 200 || g.rec["number"] != "A" {
+		t.Errorf("read by the chosen id: %d %s", g.code, g.body)
+	}
+
+	for _, bad := range []string{
+		`"018f3b9e-7c1a-7a2b-8c3d-4e5f6a7b8c9d"`, // version 7
+		`"6ba7b810-9dad-11d1-80b4-00c04fd430c8"`, // version 1
+		`"00000000-0000-0000-0000-000000000000"`, // nil
+		`"3F2B8C1E-5D4A-4B7E-9A60-1C2D3E4F5A6B"`, // upper case
+		`"3f2b8c1e-5d4a-4b7e-1a60-1c2d3e4f5a6b"`, // variant 0
+		`"x"`, `""`, `7`, `null`, `{}`,
+	} {
+		w := call(h, "POST", "/orders", `{"number":"B","id":`+bad+`}`)
+		if w.code != 400 || !strings.Contains(w.body, `"code":"invalid_id"`) || !strings.Contains(w.body, `"field":"/id"`) {
+			t.Errorf("id %s: %d %s", bad, w.code, w.body)
+		}
+	}
+
+	// a taken id, a deleted record's too
+	if w := call(h, "POST", "/orders", `{"number":"C","id":"`+id+`"}`); w.code != 409 || !strings.Contains(w.body, `"field":"/id"`) {
+		t.Errorf("a taken id: %d %s", w.code, w.body)
+	}
+	if d := call(h, "DELETE", "/orders/"+id, ""); d.code != 204 {
+		t.Fatalf("delete: %d", d.code)
+	}
+	if w := call(h, "POST", "/orders", `{"number":"C","id":"`+id+`"}`); w.code != 409 {
+		t.Errorf("the id of a deleted record: %d %s", w.code, w.body)
+	}
+
+	// a replay with the key gets the first answer, not a 409
+	const id2 = "9b1deb4d-3b7d-4bad-8bdd-2b0d7b3dcb6d"
+	first := call(h, "POST", "/orders", `{"number":"D","id":"`+id2+`"}`, "Idempotency-Key", "ck")
+	again := call(h, "POST", "/orders", `{"number":"D","id":"`+id2+`"}`, "Idempotency-Key", "ck")
+	if first.code != 201 || again.code != 201 || again.body != first.body || again.hdr.Get("Idempotent-Replayed") != "true" {
+		t.Errorf("a replay of a create with an id: %d %q / %d %q", first.code, first.body, again.code, again.body)
+	}
+
+	// two creates of one id at once: one 201, one 409, never a 500
+	const id3 = "1b4e28ba-2fa1-4d11-883f-0eebc5d1a6f2"
+	var wg sync.WaitGroup
+	codes := make(chan int, 8)
+	for range 8 {
+		wg.Go(func() { codes <- call(h, "POST", "/orders", `{"number":"E","id":"`+id3+`"}`).code })
+	}
+	wg.Wait()
+	close(codes)
+	got := map[int]int{}
+	for c := range codes {
+		got[c]++
+	}
+	if got[201] != 1 || got[409] != 7 {
+		t.Errorf("8 creates of one id: %v, want one 201 and seven 409", got)
 	}
 }

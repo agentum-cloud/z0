@@ -688,3 +688,26 @@ func TestAnIntKeepsToWhatJSONReadersKeep(t *testing.T) {
 		t.Errorf("the spec says %v", model.Types[model.Int].Schema["maximum"])
 	}
 }
+
+func TestClientID(t *testing.T) {
+	h := newServer(t)
+	const id = "3f2b8c1e-5d4a-4b7e-9a60-1c2d3e4f5a6b"
+	if got := create(t, h, `{"number":"A","id":"`+id+`"}`); got != id {
+		t.Fatalf("created %s, want the id sent", got)
+	}
+	for _, bad := range []string{
+		"018f3b9e-7c1a-7a2b-8c3d-4e5f6a7b8c9d", // version 7
+		"6ba7b810-9dad-11d1-80b4-00c04fd430c8", // version 1
+		"00000000-0000-0000-0000-000000000000", // nil
+		"3F2B8C1E-5D4A-4B7E-9A60-1C2D3E4F5A6B", // upper case
+		"not-a-uuid",
+	} {
+		w := do(h, "POST", "/orders", `{"number":"B","id":"`+bad+`"}`)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), `"code":"invalid_id"`) || !strings.Contains(w.Body.String(), `"field":"/id"`) {
+			t.Errorf("id %s: %d %s", bad, w.Code, w.Body)
+		}
+	}
+	if w := do(h, "POST", "/orders", `{"number":"C","id":"`+id+`"}`); w.Code != 409 {
+		t.Errorf("a taken id: %d %s", w.Code, w.Body)
+	}
+}
