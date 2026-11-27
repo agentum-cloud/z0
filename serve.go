@@ -23,37 +23,44 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// serve opens the store the environment names, checks a database against the declarations, and serves until ctx ends.
+// serve makes the App the environment names (see New), binds the address it names, and serves until ctx ends. 2 is a bind named twice.
 func serve(ctx context.Context, rs []model.Resource, getenv func(string) string, stdout, stderr io.Writer, c config) int {
-	fail := func(a ...any) int {
+	fail := func(code int, a ...any) int {
 		_, _ = fmt.Fprintln(stderr, append([]any{"z0:"}, a...)...)
-		return 1
+		return code
 	}
-	store, closeStore, err := openStore(ctx, rs, getenv, stderr)
+	addr, err := bindAddr(getenv)
 	if err != nil {
-		return fail(err)
+		return fail(2, err)
 	}
-	defer closeStore()
-	h, err := newHandler(rs, store, c)
+	app, err := newApp(ctx, rs, getenv, stderr, c)
 	if err != nil {
-		return fail(err)
+		return fail(1, err)
 	}
-	addr := "localhost:8080"
-	if p := getenv("PORT"); p != "" {
-		addr = ":" + p
-	}
+	defer app.Close()
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fail(err)
+		return fail(1, err)
 	}
-	// ponytail: the purge runs here; the App that owns the store's life takes it over (stopped by Close).
-	pctx, stopPurge := context.WithCancel(ctx)
-	purged := make(chan struct{})
-	go func() { defer close(purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
-	code := listen(ctx, h, ln, readTimeout, stdout, stderr)
-	stopPurge()
-	<-purged
-	return code
+	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() {
+		_, _ = fmt.Fprintf(stderr, "z0: warning: no authentication: anyone who reaches %s can read and delete every record\n", ln.Addr())
+	}
+	return listen(ctx, app, ln, readTimeout, stdout, stderr)
+}
+
+// bindAddr is where serve listens: Z0_LISTEN as given (host:port; ":8080" is every interface), or localhost:PORT, or localhost:8080.
+// Both set is an error: they are two answers to one question.
+func bindAddr(getenv func(string) string) (string, error) {
+	listen, port := getenv("Z0_LISTEN"), getenv("PORT")
+	switch {
+	case listen != "" && port != "":
+		return "", errors.New("Z0_LISTEN and PORT are both set: choose one")
+	case listen != "":
+		return listen, nil
+	case port != "":
+		return "localhost:" + port, nil
+	}
+	return "localhost:8080", nil
 }
 
 // The limits of a server. A request has 30 s to arrive (a body that drips is cut there), 30 s to be answered from the store (the deadline of
@@ -133,10 +140,19 @@ func purgeKeys(ctx context.Context, s model.Store, period, age time.Duration, st
 	}
 }
 
-// openStore returns the store of the environment and what closes it. DATABASE_URL and Z0_STORE=memory are two answers to one question: both set, or none, is an error.
-func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer) (model.Store, func(), error) {
+// openStore returns the store and what closes it. The options name it first: WithPool (the caller's pool, which stays open) or InMemory.
+// Else the environment does: DATABASE_URL and Z0_STORE=memory are two answers to one question, and both set, or none, is an error.
+// A pool of the options with Z0_STORE set, or both options, is the same error.
+func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (model.Store, func(), error) {
 	url, kind := getenv("DATABASE_URL"), getenv("Z0_STORE")
 	switch {
+	case c.pool != nil && c.memory:
+		return nil, nil, errors.New("WithPool and InMemory are both given: choose one")
+	case c.pool != nil && kind != "":
+		return nil, nil, errors.New("WithPool is given and Z0_STORE is set: choose one")
+	case c.memory:
+		return memstore.New(rs...), func() {}, nil
+	case c.pool != nil:
 	case url != "" && kind != "":
 		return nil, nil, errors.New("DATABASE_URL and Z0_STORE are both set: choose one")
 	case kind == "memory":
@@ -150,30 +166,34 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	if mode != "" && mode != "warn" {
 		return nil, nil, fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode)
 	}
-	cfg, err := postgres.Config(url)
-	if err != nil {
-		return nil, nil, err
-	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, nil, err
+	pool, closePool := c.pool, func() {}
+	if pool == nil {
+		cfg, err := postgres.Config(url)
+		if err != nil {
+			return nil, nil, err
+		}
+		pool, err = pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		closePool = pool.Close
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := pool.Ping(cctx); err != nil {
-		pool.Close()
+		closePool()
 		return nil, nil, fmt.Errorf("the database does not answer: %w", err)
 	}
 	if err := checkSchema(cctx, pool, rs, mode == "warn", stderr); err != nil {
-		pool.Close()
+		closePool()
 		return nil, nil, err
 	}
 	s, err := postgres.New(ctx, pool, rs)
 	if err != nil {
-		pool.Close()
+		closePool()
 		return nil, nil, err
 	}
-	return s, pool.Close, nil
+	return s, closePool, nil
 }
 
 // checkSchema reads the database and compares it to the declarations. What would make a request fail is an error, unless warn says to go on; the rest is a line on stderr.

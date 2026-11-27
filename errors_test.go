@@ -47,7 +47,7 @@ func (typoD) Fields() []Field {
 
 // Four typos in four types give four lines in one run, each at the line of its own builder.
 func TestEveryTypoIsReportedAtItsLine(t *testing.T) {
-	_, err := resources([]any{typoA{}, typoB{}, typoC{}, typoD{}})
+	_, err := resources([]Interface{typoA{}, typoB{}, typoC{}, typoD{}})
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -74,7 +74,7 @@ func (manyFaults) Fields() []Field {
 
 // A duplicate, a reserved name and an Enum default outside its list come in the same run.
 func TestDuplicateReservedAndEnumDefaultTogether(t *testing.T) {
-	_, err := resources([]any{manyFaults{}})
+	_, err := resources([]Interface{manyFaults{}})
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -102,7 +102,7 @@ func (oddPlural) Fields() []Field {
 // A fault of the resource itself is at its Fields method, and a fault found across resources is at the later one; the
 // faults come in the order of their lines, whichever resource they belong to.
 func TestAResourceFaultIsAtItsFieldsMethod(t *testing.T) {
-	_, err := resources([]any{oddPlural{}, typoA{}, typoA{}})
+	_, err := resources([]Interface{oddPlural{}, typoA{}, typoA{}})
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -149,7 +149,7 @@ func TestPosAsGoReportsIt(t *testing.T) {
 // Run prints each problem on a line of its own and exits 1.
 func TestRunPrintsEveryProblemOnItsOwnLine(t *testing.T) {
 	var out, errb bytes.Buffer
-	if c := run(context.Background(), nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []any{typoA{}, typoB{}, noEmbed{}}); c != 1 {
+	if c := run(context.Background(), nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []Interface{typoA{}, typoB{}, nilField{}}); c != 1 {
 		t.Errorf("exit %d", c)
 	}
 	if n := strings.Count(errb.String(), "\n"); n != 3 {
@@ -175,7 +175,7 @@ func (seven) Fields() []Field {
 
 // A file with seven mistakes reports seven, once each, in the order of its lines.
 func TestSevenMistakesAreSevenLines(t *testing.T) {
-	_, err := resources([]any{seven{}})
+	_, err := resources([]Interface{seven{}})
 	if err == nil {
 		t.Fatal("no error")
 	}

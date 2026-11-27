@@ -107,7 +107,7 @@ func scenario(t *testing.T, cs *mcp.ClientSession, wantPrefix string) {
 }
 
 func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
-	ts := httptest.NewServer(handlerFor(t, []any{Order{}}))
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
 	if tools, err := cs.ListTools(context.Background(), nil); err != nil || len(tools.Tools) != 2 {
@@ -118,14 +118,14 @@ func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
 
 func TestMCPUnderABasePathBehindAProxy(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []any{Order{}}, WithBasePath("/api"))))
+	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []Interface{Order{}}, WithBasePath("/api"))))
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 	scenario(t, mcpSession(t, ts.URL+"/api/mcp"), "/api")
 }
 
 func TestTheDocumentsDoNotListMCPAndWithoutMCPRemovesIt(t *testing.T) {
-	h := handlerFor(t, []any{Order{}})
+	h := handlerFor(t, []Interface{Order{}})
 	if w := call(h, "GET", "/", ""); w.Code != 200 || strings.Contains(w.Body.String(), "mcp") {
 		t.Errorf("the entry names mcp: %d %s", w.Code, w.Body)
 	}
@@ -144,13 +144,13 @@ func TestTheDocumentsDoNotListMCPAndWithoutMCPRemovesIt(t *testing.T) {
 	if c := req(h); c != 200 {
 		t.Errorf("/mcp: %d", c)
 	}
-	if c := req(handlerFor(t, []any{Order{}}, WithoutMCP())); c != 404 {
+	if c := req(handlerFor(t, []Interface{Order{}}, WithoutMCP())); c != 404 {
 		t.Errorf("/mcp without MCP: %d", c)
 	}
 }
 
 func TestMCPRefusesAHostileHrefInTheProcess(t *testing.T) {
-	ts := httptest.NewServer(handlerFor(t, []any{Order{}}, WithBasePath("/api")))
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}, WithBasePath("/api")))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
 	for _, href := range []string{"http://evil.example/", "/api/../openapi.json", "/openapi.json", "/mcp"} {
@@ -169,7 +169,7 @@ func mcpCommandRun(t *testing.T, in string, want int, getenv func(string) string
 	defer cancel()
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, []any{Order{}}) }()
+	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, []Interface{Order{}}) }()
 	go func() { _, _ = io.WriteString(pw, in) }() // run may end without reading
 	for deadline := time.Now().Add(10 * time.Second); want > 0 && strings.Count(o.String(), "\n") < want && time.Now().Before(deadline); {
 		select {
@@ -213,7 +213,7 @@ func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 			t.Errorf("%v: exit %d, stdout %q, stderr %q", env, code, out, errs)
 		}
 	}
-	if code, _, _ := do(t, envOf("Z0_STORE", "memory"), []any{Order{}}, "mcp", "extra"); code != 2 {
+	if code, _, _ := do(t, envOf("Z0_STORE", "memory"), []Interface{Order{}}, "mcp", "extra"); code != 2 {
 		t.Errorf("an argument: exit %d", code)
 	}
 	if _, _, errs := do(t, envOf(), nil, "bogus"); !strings.Contains(errs, "mcp") {
@@ -222,7 +222,7 @@ func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 }
 
 func TestMCPNumbersWritesAndSessions(t *testing.T) {
-	ts := httptest.NewServer(handlerFor(t, []any{Order{}}))
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
 	orders := ordersHref(t, cs)
@@ -237,7 +237,7 @@ func TestMCPNumbersWritesAndSessions(t *testing.T) {
 	}
 
 	// a create whose answer is too long to return is still reported as done
-	nts := httptest.NewServer(handlerFor(t, []any{Note{}}))
+	nts := httptest.NewServer(handlerFor(t, []Interface{Note{}}))
 	t.Cleanup(nts.Close)
 	notes := mcpSession(t, nts.URL+"/mcp")
 	text, isErr = tool(t, notes, "run", map[string]any{"href": hrefOf(t, notes, "/notes"), "control": "create", "input": map[string]any{"body": strings.Repeat("n", 39990)}})

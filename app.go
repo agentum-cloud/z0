@@ -1,0 +1,87 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"sync"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
+)
+
+// App is the service of a set of schemas: the API, /openapi.json, the explorer and /mcp (unless [WithoutMCP]) behind one
+// [http.Handler]. [Run] makes one and listens; an application that has its own server, router or authentication makes one with
+// [New] and mounts it. Call [App.Close] when done.
+type App struct {
+	h          http.Handler
+	closeStore func()
+	stopPurge  context.CancelFunc
+	purged     chan struct{}
+	closed     sync.Once
+}
+
+// New validates the schemas, opens the store and returns the service. The schemas are the generated list (schema.All), or the
+// types by hand. The store is the one [WithPool] or [InMemory] names, else the one the environment names: DATABASE_URL, or
+// Z0_STORE=memory. New checks a database against the declarations, as Run does at start, and listens on nothing.
+//
+// A request has no actor unless a handler before the App gives its context one with [WithActor]; the actor fills created_by and
+// updated_by, and owns the Idempotency-Keys of its requests. There is no authentication in z0 itself, so whoever reaches the App can
+// read and delete every record.
+func New(schemas []Interface, opts ...Option) (*App, error) {
+	rs, err := resources(schemas)
+	if err != nil {
+		return nil, err
+	}
+	return newApp(context.Background(), rs, os.Getenv, os.Stderr, newConfig(opts))
+}
+
+func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
+	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
+	if err != nil {
+		return nil, err
+	}
+	h, err := newHandler(rs, store, c)
+	if err != nil {
+		closeStore()
+		return nil, err
+	}
+	pctx, stop := context.WithCancel(context.Background())
+	a := &App{h: rest.Guard(h), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
+	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
+	return a, nil
+}
+
+// ServeHTTP serves every path of the service. On a loopback address, a request whose Host is not localhost, 127.0.0.1 or [::1] is
+// refused with 403 invalid_host (a page of another site can make a browser reach this address under its own name), and so is a
+// cross-origin write of a browser (403 invalid_origin).
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.h.ServeHTTP(w, r) }
+
+// Close stops what New started, the purge of old Idempotency-Keys, and closes the connection pool New opened; a pool given by
+// [WithPool] stays open. It waits for the purge to stop, and may be called twice.
+func (a *App) Close() {
+	a.closed.Do(func() {
+		a.stopPurge()
+		<-a.purged
+		a.closeStore()
+	})
+}
+
+// WithActor returns a context that names who is acting. A handler in front of the [App] that has authenticated the request calls
+// it, and passes the request on with the new context.
+func WithActor(ctx context.Context, id string) context.Context {
+	return model.WithActor(ctx, model.Actor{ID: id})
+}
+
+// WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. It cannot be used with
+// [InMemory] or Z0_STORE.
+func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = pool } }
+
+// InMemory makes the App keep its records in memory, lost at exit: for tests and trials. It cannot be used with [WithPool].
+func InMemory() Option { return func(c *config) { c.memory = true } }

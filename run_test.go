@@ -100,7 +100,7 @@ func envOf(kv ...string) func(string) string {
 }
 
 // do runs a command that ends by itself.
-func do(t *testing.T, getenv func(string) string, schemas []any, args ...string) (code int, stdout, stderr string) {
+func do(t *testing.T, getenv func(string) string, schemas []Interface, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var o, e syncBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -117,7 +117,7 @@ type app struct {
 	done   chan int
 }
 
-func start(t *testing.T, getenv func(string) string, schemas []any, opts ...Option) *app {
+func start(t *testing.T, getenv func(string) string, schemas []Interface, opts ...Option) *app {
 	t.Helper()
 	var o, e syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())
@@ -172,7 +172,7 @@ func (a *app) post(t *testing.T, path, body string) int {
 func applied(t *testing.T) string {
 	t.Helper()
 	u := scratch(t)
-	code, ddl, _ := do(t, envOf(), []any{Order{}}, "ddl")
+	code, ddl, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
 	if code != 0 {
 		t.Fatalf("ddl: %d", code)
 	}
@@ -181,7 +181,7 @@ func applied(t *testing.T) string {
 }
 
 func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {
-	code, out, errs := do(t, envOf("DATABASE_URL", scratch(t)), []any{Order{}})
+	code, out, errs := do(t, envOf("DATABASE_URL", scratch(t)), []Interface{Order{}})
 	if code != 1 || out != "" {
 		t.Fatalf("%d %q", code, out)
 	}
@@ -193,7 +193,7 @@ func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {
 }
 
 func TestServeOnTheTablesOfTheDDL(t *testing.T) {
-	a := start(t, envOf("DATABASE_URL", applied(t)), []any{Order{}})
+	a := start(t, envOf("DATABASE_URL", applied(t)), []Interface{Order{}})
 	if c := a.post(t, "/orders", `{"number":"A1"}`); c != 201 {
 		t.Errorf("POST: %d", c)
 	}
@@ -214,7 +214,7 @@ func TestServeOnTheTablesOfTheDDL(t *testing.T) {
 func TestAnExtraColumnWarnsAndServes(t *testing.T) {
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ADD COLUMN extra int`, `DROP INDEX orders_paid_created_at_id_idx`)
-	a := start(t, envOf("DATABASE_URL", u), []any{Order{}})
+	a := start(t, envOf("DATABASE_URL", u), []Interface{Order{}})
 	for _, want := range []string{"warning", `column "extra"`, `index "orders_paid_created_at_id_idx"`} {
 		if !strings.Contains(a.stderr.String(), want) {
 			t.Errorf("no %q in\n%s", want, a.stderr)
@@ -228,11 +228,11 @@ func TestAnExtraColumnWarnsAndServes(t *testing.T) {
 func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ALTER COLUMN total TYPE text`)
-	code, _, errs := do(t, envOf("DATABASE_URL", u), []any{Order{}})
+	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
 	if code != 1 || !strings.Contains(errs, `column "total" of table "orders" differs: the type is text`) || !strings.Contains(errs, "migrate diff") {
 		t.Fatalf("%d %s", code, errs)
 	}
-	a := start(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []any{Order{}})
+	a := start(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []Interface{Order{}})
 	if !strings.Contains(a.stderr.String(), "warning: column \"total\"") {
 		t.Errorf("the difference is not a warning:\n%s", a.stderr)
 	}
@@ -250,11 +250,11 @@ func TestDriftBlocks(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			u := applied(t)
 			exec(t, u, c.sql...)
-			code, _, errs := do(t, envOf("DATABASE_URL", u), []any{Order{}})
+			code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
 			if code != 1 || !strings.Contains(errs, c.want) {
 				t.Fatalf("%d %s", code, errs)
 			}
-			a := start(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []any{Order{}})
+			a := start(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []Interface{Order{}})
 			if !strings.Contains(a.stderr.String(), "warning: ") {
 				t.Errorf("not a warning:\n%s", a.stderr)
 			}
@@ -272,7 +272,7 @@ func TestAColumnThatFillsItselfWarnsOnly(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			u := applied(t)
 			exec(t, u, `ALTER TABLE orders `+c.sql)
-			a := start(t, envOf("DATABASE_URL", u), []any{Order{}})
+			a := start(t, envOf("DATABASE_URL", u), []Interface{Order{}})
 			if errs := a.stderr.String(); !strings.Contains(errs, "warning: ") || !strings.Contains(errs, "is not declared") || strings.Contains(errs, "NOT NULL without a default") {
 				t.Errorf("not a warning only:\n%s", errs)
 			}
@@ -287,11 +287,11 @@ func (Sku) Fields() []Field { return []Field{String("code").MaxLen(50).Unique()}
 // A missing unique index blocks the start even with Z0_SCHEMA_CHECK=warn.
 func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
 	u := scratch(t)
-	_, ddl, _ := do(t, envOf(), []any{Sku{}}, "ddl")
+	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
 	exec(t, u, ddl)
 	exec(t, u, `DROP INDEX skus_code_key`)
 	for _, env := range [][]string{{"DATABASE_URL", u}, {"DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"}} {
-		code, _, errs := do(t, envOf(env...), []any{Sku{}})
+		code, _, errs := do(t, envOf(env...), []Interface{Sku{}})
 		if code != 1 || !strings.Contains(errs, `unique index "skus_code_key" of table "skus" is missing`) {
 			t.Errorf("%v: %d %s", env, code, errs)
 		}
@@ -300,29 +300,29 @@ func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
 
 func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 	u := scratchWith(t, "WITH ENCODING 'LATIN1' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'")
-	code, _, errs := do(t, envOf("DATABASE_URL", u), []any{Order{}})
+	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
 	if code != 1 || !strings.Contains(errs, "the database encoding is LATIN1, z0 needs UTF8") {
 		t.Fatalf("%d %s", code, errs)
 	}
 	// the tables are missing too, so the start still fails later; what matters is that the encoding is a warning
-	_, _, errs = do(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []any{Order{}})
+	_, _, errs = do(t, envOf("DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"), []Interface{Order{}})
 	if !strings.Contains(errs, "z0: warning: the database encoding is LATIN1") || strings.Contains(errs, "does not match the declarations") {
 		t.Errorf("not a warning:\n%s", errs)
 	}
 }
 
 func TestADatabaseAndAMemoryStoreAreRefused(t *testing.T) {
-	code, _, errs := do(t, envOf("DATABASE_URL", scratch(t), "Z0_STORE", "memory"), []any{Order{}})
+	code, _, errs := do(t, envOf("DATABASE_URL", scratch(t), "Z0_STORE", "memory"), []Interface{Order{}})
 	if code != 1 || !strings.Contains(errs, "choose one") {
 		t.Errorf("%d %s", code, errs)
 	}
-	if code, _, errs := do(t, envOf(), []any{Order{}}); code != 1 || !strings.Contains(errs, "no store") {
+	if code, _, errs := do(t, envOf(), []Interface{Order{}}); code != 1 || !strings.Contains(errs, "no store") {
 		t.Errorf("no store: %d %s", code, errs)
 	}
 }
 
 func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
-	code, out, errs := do(t, envOf(), []any{Order{}}, "ddl")
+	code, out, errs := do(t, envOf(), []Interface{Order{}}, "ddl")
 	want, err := os.ReadFile("testdata/order.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +334,7 @@ func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{{"nope"}, {"serve", "extra"}, {"serve", "-bogus"}, {"ddl", "x"}, {"migrate"}, {"migrate", "up"}, {"migrate", "diff"}, {"migrate", "check", "x"}, {"migrate", "lint", "-bogus"}} {
-		code, out, errs := do(t, envOf(), []any{Order{}}, args...)
+		code, out, errs := do(t, envOf(), []Interface{Order{}}, args...)
 		if code != 2 || out != "" || !strings.Contains(errs, "usage:") {
 			t.Errorf("%v: %d %q %q", args, code, out, errs)
 		}
@@ -350,7 +350,7 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 	dev := scratch(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
 	g := envOf("Z0_DEV_DATABASE_URL", dev)
-	both := []any{Order{}, Product{}}
+	both := []Interface{Order{}, Product{}}
 	if code, _, errs := do(t, g, both, "migrate", "check", "-dir", dir); code != 1 {
 		t.Errorf("check before any migration: %d %s", code, errs)
 	}
@@ -371,7 +371,7 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 		t.Errorf("lint of the first file: %d %q", code, out)
 	}
 	// the declarations lose a resource: check fails, and the migration that drops its table is destructive
-	one := []any{Order{}}
+	one := []Interface{Order{}}
 	if code, _, _ := do(t, g, one, "migrate", "check", "-dir", dir); code != 1 {
 		t.Errorf("check after a change of the declarations: %d", code)
 	}
@@ -385,7 +385,7 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 }
 
 func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
-	code, _, errs := do(t, envOf("DATABASE_URL", "postgres://x"), []any{Order{}}, "migrate", "check", "-dir", t.TempDir())
+	code, _, errs := do(t, envOf("DATABASE_URL", "postgres://x"), []Interface{Order{}}, "migrate", "check", "-dir", t.TempDir())
 	if code != 1 || !strings.Contains(errs, "Z0_DEV_DATABASE_URL") {
 		t.Errorf("%d %s", code, errs)
 	}
@@ -394,14 +394,14 @@ func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
 // A request that is half read when the signal comes is answered before the program ends. The handler says it is reading the
 // body by answering 100 Continue, and the end of the shutdown begun is seen when the listener refuses a connection.
 func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
-	a := start(t, envOf("Z0_STORE", "memory"), []any{Order{}})
+	a := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}})
 	conn, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
 	body := `{"number":"A1"}`
-	_, _ = fmt.Fprintf(conn, "POST /orders HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n", len(body))
+	_, _ = fmt.Fprintf(conn, "POST /orders HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n", len(body))
 	reader := bufio.NewReader(conn)
 	if c, err := http.ReadResponse(reader, nil); err != nil || c.StatusCode != 100 {
 		t.Fatalf("the handler did not ask for the body: %v %v", c, err)
@@ -458,7 +458,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 		return r, string(b)
 	}
 	const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-	a := start(t, envOf("Z0_STORE", "memory"), []any{Order{}})
+	a := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}})
 	if r, _ := get(a, browser); r.StatusCode != 303 || r.Header.Get("Location") != "/_explorer" {
 		t.Errorf("a browser: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
@@ -472,7 +472,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 	if r, _ := get(a, "text/html,application/vnd.z0+json"); r.StatusCode != 200 {
 		t.Errorf("a client that names z0 Hypermedia: %d", r.StatusCode)
 	}
-	b := start(t, envOf("Z0_STORE", "memory"), []any{Order{}}, WithoutExplorer())
+	b := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}}, WithoutExplorer())
 	if r, body := get(b, browser); r.StatusCode != 200 || strings.Contains(body, "explorer") {
 		t.Errorf("without the explorer: %d %s", r.StatusCode, body)
 	}

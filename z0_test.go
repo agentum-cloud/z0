@@ -37,7 +37,7 @@ func (Order) Fields() []Field {
 	}
 }
 
-func handlerFor(t *testing.T, schemas []any, opts ...Option) http.Handler {
+func handlerFor(t *testing.T, schemas []Interface, opts ...Option) http.Handler {
 	t.Helper()
 	rs, err := resources(schemas)
 	if err != nil {
@@ -61,7 +61,7 @@ func call(h http.Handler, method, path, body string) *httptest.ResponseRecorder 
 }
 
 func TestPostThenGet(t *testing.T) {
-	h := handlerFor(t, []any{Order{}})
+	h := handlerFor(t, []Interface{Order{}})
 	w := call(h, "POST", "/orders", `{"number":"A1"}`)
 	if w.Code != 201 {
 		t.Fatalf("POST: %d %s", w.Code, w.Body)
@@ -76,24 +76,24 @@ func TestPostThenGet(t *testing.T) {
 }
 
 func TestOpenAPIIsServed(t *testing.T) {
-	w := call(handlerFor(t, []any{Order{}}), "GET", "/openapi.json", "")
+	w := call(handlerFor(t, []Interface{Order{}}), "GET", "/openapi.json", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "/orders") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
 
 func TestTheExplorerIsOnUnlessRemoved(t *testing.T) {
-	on := call(handlerFor(t, []any{Order{}}), "GET", "/_explorer", "")
+	on := call(handlerFor(t, []Interface{Order{}}), "GET", "/_explorer", "")
 	if on.Code != 200 || !strings.HasPrefix(on.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("%d %q", on.Code, on.Header().Get("Content-Type"))
 	}
-	if w := call(handlerFor(t, []any{Order{}}, WithoutExplorer()), "GET", "/_explorer", ""); w.Code != 404 {
+	if w := call(handlerFor(t, []Interface{Order{}}, WithoutExplorer()), "GET", "/_explorer", ""); w.Code != 404 {
 		t.Errorf("without the explorer: %d", w.Code)
 	}
 }
 
 func TestWithBasePath(t *testing.T) {
-	h := handlerFor(t, []any{Order{}}, WithBasePath("/api"))
+	h := handlerFor(t, []Interface{Order{}}, WithBasePath("/api"))
 	w := call(h, "GET", "/", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "/api/orders") {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -102,7 +102,7 @@ func TestWithBasePath(t *testing.T) {
 
 // What the DDL of the tests' schema is.
 func TestDDLGolden(t *testing.T) {
-	rs, err := resources([]any{Order{}})
+	rs, err := resources([]Interface{Order{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,8 +125,6 @@ func TestDDLGolden(t *testing.T) {
 	}
 }
 
-type noEmbed struct{}
-type noFields struct{ Schema }
 type nilField struct{ Schema }
 
 func (nilField) Fields() []Field { return []Field{nil} }
@@ -141,17 +139,16 @@ func (bareEnum) Fields() []Field { return []Field{Enum("a")} }
 
 func TestABadSchemaIsRefusedByName(t *testing.T) {
 	for _, tc := range []struct {
-		schema any
+		schema Interface
 		want   string
 	}{
-		{noEmbed{}, "noEmbed"}, {noFields{}, "noFields"}, {nilField{}, `"nil_field"`},
-		{badValues{}, `"bad_values"`}, {bareEnum{}, `"bare_enum"`}, {42, "int"},
+		{nilField{}, `"nil_field"`}, {badValues{}, `"bad_values"`}, {bareEnum{}, `"bare_enum"`}, {nil, "<nil>"},
 	} {
-		if _, err := resources([]any{tc.schema}); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := resources([]Interface{tc.schema}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%T: %v", tc.schema, err)
 		}
 	}
-	if _, err := resources(nil); err == nil || !strings.Contains(err.Error(), "z0.Run(schema.All)") {
+	if _, err := resources(nil); err == nil || !strings.Contains(err.Error(), "z0.New(schema.All)") {
 		t.Errorf("an empty list: %v", err)
 	}
 }
@@ -197,7 +194,7 @@ func (News) Fields() []Field           { return []Field{String("a")} }
 // A name or a plural is a table: a library upgrade must not rename one.
 func TestNamesAndPluralsAreFixed(t *testing.T) {
 	for _, tc := range []struct {
-		schema       any
+		schema       Interface
 		name, plural string
 	}{
 		{APIKey{}, "api_key", "api_keys"}, {HTTPServer{}, "http_server", "http_servers"}, {UserID{}, "user_id", "user_ids"},
@@ -242,17 +239,17 @@ func env(kv map[string]string) func(string) string { return func(k string) strin
 func TestRunExitCodes(t *testing.T) {
 	var out, errb bytes.Buffer
 	ctx := context.Background()
-	if c := run(ctx, []string{"migrate"}, env(nil), nil, &out, &errb, []any{Order{}}); c != 2 {
+	if c := run(ctx, []string{"migrate"}, env(nil), nil, &out, &errb, []Interface{Order{}}); c != 2 {
 		t.Errorf("an unknown command: %d", c)
 	}
 	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, nil); c != 1 {
 		t.Errorf("an empty list: %d", c)
 	}
-	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []any{noEmbed{}}); c != 1 {
+	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []Interface{nilField{}}); c != 1 {
 		t.Errorf("a bad schema: %d", c)
 	}
 	errb.Reset()
-	if c := run(ctx, nil, env(nil), nil, &out, &errb, []any{Order{}}); c != 1 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
+	if c := run(ctx, nil, env(nil), nil, &out, &errb, []Interface{Order{}}); c != 1 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
 		t.Errorf("no store: %d %q", c, errb.String())
 	}
 }
@@ -262,7 +259,7 @@ func TestRunServesAndStopsCleanly(t *testing.T) {
 	var out, errb safeBuffer
 	code := make(chan int, 1)
 	go func() {
-		code <- run(ctx, []string{"serve"}, env(map[string]string{"Z0_STORE": "memory", "PORT": "0"}), nil, &out, &errb, []any{Order{}})
+		code <- run(ctx, []string{"serve"}, env(map[string]string{"Z0_STORE": "memory", "PORT": "0"}), nil, &out, &errb, []Interface{Order{}})
 	}()
 	for !strings.Contains(out.String(), "serving on") {
 		select {
@@ -286,7 +283,7 @@ func (kindSchema) Fields() []Field {
 
 // A Default and the Values of an Enum written as e and an accent are held and shown as one letter.
 func TestEnumAndDefaultAreNFC(t *testing.T) {
-	rs, err := resources([]any{kindSchema{}})
+	rs, err := resources([]Interface{kindSchema{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +314,7 @@ func (Bounded) Fields() []Field {
 
 // The limits a field declares are the limits of a write: a value on the bound passes, one past it answers 400 and names the field.
 func TestMinLenMaxLenMinAndMaxBoundAWrite(t *testing.T) {
-	h := handlerFor(t, []any{Bounded{}})
+	h := handlerFor(t, []Interface{Bounded{}})
 	for name, c := range map[string]struct {
 		body  string
 		code  int

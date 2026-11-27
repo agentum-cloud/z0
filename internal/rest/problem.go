@@ -35,13 +35,15 @@ const (
 	codeContention         = "contention"            // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
 	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
+	codeInvalidHost        = "invalid_host"          // a Host that is not the machine's own, on a loopback address
+	codeInvalidOrigin      = "invalid_origin"        // a write a browser sent from another origin
 	codeInternal           = "internal_error"        // the server's own fault
 )
 
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed, codePreconditionNeeded,
-	codeUniqueConflict, codeContention, codeOutcomeUnknown, codeKeyReused, codeInternal}
+	codeUniqueConflict, codeContention, codeOutcomeUnknown, codeKeyReused, codeInvalidHost, codeInvalidOrigin, codeInternal}
 
 // fieldError is one fault of a record: field is a JSON Pointer (RFC 6901) to the
 // member at fault, code says which fault, detail is a sentence for a person.

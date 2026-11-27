@@ -19,6 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/jackc/pgx/v5/pgxpool"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -29,6 +30,8 @@ type config struct {
 	basePath   string
 	noExplorer bool
 	noMCP      bool
+	pool       *pgxpool.Pool
+	memory     bool
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
@@ -50,9 +53,10 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
-// PORT says the port (localhost:8080 when it is not set); Z0_SCHEMA_CHECK=warn lets serve start on a database that
+// PORT says the port of localhost (localhost:8080 when it is not set); Z0_LISTEN=host:port binds as given (":8080" is every interface,
+// and says on stderr that nobody is authenticated; PORT with it is exit 2); Z0_SCHEMA_CHECK=warn lets serve start on a database that
 // differs from the declarations (but not on one that lacks a unique index); Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
-func Run(schemas []any, opts ...Option) {
+func Run(schemas []Interface, opts ...Option) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr, schemas, opts...)
 	stop()
@@ -68,7 +72,7 @@ const usage = `usage: <app> [serve]                 serve the API (the default)
 migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.
 `
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, schemas []any, opts ...Option) int {
+func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, schemas []Interface, opts ...Option) int {
 	cmd, rest := "serve", args
 	if len(args) > 0 {
 		cmd, rest = args[0], args[1:]

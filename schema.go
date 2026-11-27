@@ -27,7 +27,14 @@ import (
 //	}
 type Schema struct{}
 
-var schemaType = reflect.TypeFor[Schema]()
+// Interface is what a list of schemas holds: a type that embeds [Schema] and has a Fields method. It cannot be implemented
+// without embedding Schema, so a type that does not is refused when the program is compiled.
+type Interface interface {
+	Fields() []Field
+	schema()
+}
+
+func (Schema) schema() {}
 
 // where holds the places of a resource's declaration: its Fields method, and each field by name (the last, when a name is repeated).
 type where struct {
@@ -59,9 +66,9 @@ func (w where) at(field, msg string) error {
 
 // resources makes the resources of the declared schema types. It returns all the errors at once, one per problem, each led by the
 // file and line where its field is declared, in the order of the files and lines (an error with no place is last).
-func resources(schemas []any) ([]model.Resource, error) {
+func resources(schemas []Interface) ([]model.Resource, error) {
 	if len(schemas) == 0 {
-		return nil, errors.New("z0: no schema: pass the generated list, z0.Run(schema.All)")
+		return nil, errors.New("z0: no schema: pass the generated list, z0.New(schema.All)")
 	}
 	var rs []model.Resource
 	var own [][]error // the errors of each schema, so the output follows the order of the declarations
@@ -108,34 +115,23 @@ func rank(err error) string {
 
 // resourceOf makes the resource of one schema type; its errors are those of the type and of its builders, not yet those of validation.
 // A resource with no name is one the type could not give.
-func resourceOf(s any) (model.Resource, where, error) {
+func resourceOf(s Interface) (model.Resource, where, error) {
 	t := reflect.TypeOf(s)
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t == nil || t.Kind() != reflect.Struct || t.Name() == "" {
-		return model.Resource{}, where{}, fmt.Errorf("z0: schema %T: want a named struct type that embeds z0.Schema", s)
+	if t == nil || t.Name() == "" {
+		return model.Resource{}, where{}, fmt.Errorf("z0: schema %T: want a named type that embeds z0.Schema", s)
 	}
 	name := t.Name()
-	embeds := false
-	for f := range t.Fields() {
-		embeds = embeds || f.Anonymous && f.Type == schemaType
-	}
-	if !embeds {
-		return model.Resource{}, where{}, fmt.Errorf("z0: schema %s: it does not embed z0.Schema", name)
-	}
-	v := reflect.New(t).Interface() // the zero value, so a method of either receiver is found
-	d, ok := v.(interface{ Fields() []Field })
-	if !ok {
-		return model.Resource{}, where{}, fmt.Errorf("z0: schema %s: it has no Fields() []z0.Field method", name)
-	}
+	v := reflect.New(t).Interface().(Interface) // the zero value, so a method of either receiver is found
 	r := model.Resource{Name: snake(name), Plural: rules.Pluralize(snake(name))}
 	if p, ok := v.(interface{ Plural() string }); ok {
 		r.Plural = p.Plural()
 	}
 	w := where{fields: fieldsPos(t), field: map[string]pos{}}
 	var errs []error
-	fields := d.Fields()
+	fields := v.Fields()
 	if len(fields) == 0 {
 		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Fields() returned no field", r.Name)))
 	}

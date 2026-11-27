@@ -21,5 +21,5 @@ func (Invoice) Fields() []z0.Field {
 func ExampleSchema() {
 	// The generated list of the schema package, passed to Run, which reads the command line and exits.
 	// It is not called here: Run serves until it is stopped.
-	_ = func() { z0.Run([]any{Invoice{}}, z0.WithoutExplorer()) }
+	_ = func() { z0.Run([]z0.Interface{Invoice{}}, z0.WithoutExplorer()) }
 }
