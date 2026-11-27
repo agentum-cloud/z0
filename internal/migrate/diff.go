@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -86,16 +87,11 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*m
 	if err := migrate.Validate(dir); err != nil {
 		return nil, nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", cfg.Dir, err)
 	}
-	pc, err := pgx.ParseConfig(cfg.DevURL)
-	if err != nil {
-		return nil, nil, errors.New("the development database URL does not parse")
-	}
-	db := stdlib.OpenDB(*pc)
-	defer func() { _ = db.Close() }()
-	drv, err := postgres.Open(db)
+	db, drv, err := openDev(cfg.DevURL)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer func() { _ = db.Close() }()
 	// ponytail: the one schema "public", like Realm.
 	p, err := migrate.NewPlanner(drv, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
@@ -112,4 +108,19 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*m
 		return nil, nil, fmt.Errorf("the migration file %s does not replay: %w", bad.File.Name(), bad.Err)
 	}
 	return p, dir, err
+}
+
+// openDev opens the development database and Atlas's PostgreSQL driver on it.
+func openDev(url string) (*sql.DB, migrate.Driver, error) {
+	pc, err := pgx.ParseConfig(url)
+	if err != nil {
+		return nil, nil, errors.New("the development database URL does not parse")
+	}
+	db := stdlib.OpenDB(*pc)
+	drv, err := postgres.Open(db)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return db, drv, nil
 }
