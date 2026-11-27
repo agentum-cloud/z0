@@ -191,8 +191,8 @@ query parameter that is unknown, repeated or has a value no record can have: not
 `options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
 `not_found`, `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `contention` (409), `outcome_unknown` (503: the connection was lost while the write was committed, so it may or may not have
-happened; read the record, or send the request again with the same `Idempotency-Key`), `key_reused` (422) and
-`internal_error`. A client branches on `code`.
+happened; read the record, or send the request again with the same `Idempotency-Key`), `key_reused` (422), `invalid_host` (403: on a loopback address, a Host that is not `localhost`,
+`127.0.0.1` or `[::1]`), `invalid_origin` (403: a write a browser sent from another origin) and `internal_error`. A client branches on `code`.
 
 A body is I-JSON (RFC 7493): valid UTF-8, no lone surrogate escape, no member name twice in one object. A body that breaks
 a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON Pointer, where, for example

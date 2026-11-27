@@ -17,7 +17,7 @@ import (
 )
 
 // migrateCommand runs migrate diff NAME, lint or check over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
-func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []any) int {
+func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface) int {
 	if len(args) == 0 || args[0] != "diff" && args[0] != "lint" && args[0] != "check" {
 		return usageError(stderr)
 	}
@@ -82,7 +82,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return 1
 	}
-	store, closeStore, err := openStore(ctx, rs, getenv, stderr)
+	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return fail(err)
 	}

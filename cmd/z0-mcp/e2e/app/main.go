@@ -25,4 +25,4 @@ func (Ticket) Fields() []z0.Field {
 	}
 }
 
-func main() { z0.Run([]any{Ticket{}}, z0.WithBasePath(os.Getenv("E2E_BASE_PATH"))) }
+func main() { z0.Run([]z0.Interface{Ticket{}}, z0.WithBasePath(os.Getenv("E2E_BASE_PATH"))) }

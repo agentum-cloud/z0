@@ -280,3 +280,46 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 		})
 	}
 }
+
+// TestAContextDoneBeforeCommitIsNotOutcomeUnknown: COMMIT was never sent, so the write is not done and the caller is told the
+// request ended, not that the outcome is unknown.
+func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
+	rs := storetest.Resources()
+	pool := poolOf(t, newDB(t, rs), "", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, err := postgres.New(ctx, pool, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.RunForTest(ctx, func(pgx.Tx) error { cancel(); return nil })
+	if errors.Is(err, model.ErrOutcomeUnknown) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a context done before COMMIT: %v", err)
+	}
+}
+
+// TestAnErrorAtCommitThatIsNoLostConnectionIsFinal: a deferred foreign key fails at COMMIT with a PgError of its own; it is returned
+// as it is, not as an unknown outcome, and the transaction is not run again.
+func TestAnErrorAtCommitThatIsNoLostConnectionIsFinal(t *testing.T) {
+	rs := storetest.Resources()
+	direct := newDB(t, rs)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := direct.Exec(ctx, "CREATE TABLE tc_p (id int PRIMARY KEY); CREATE TABLE tc_c (p int REFERENCES tc_p DEFERRABLE INITIALLY DEFERRED)"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := postgres.New(ctx, direct, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs int
+	err = s.RunForTest(ctx, func(tx pgx.Tx) error {
+		runs++
+		_, err := tx.Exec(ctx, "INSERT INTO tc_c VALUES (1)")
+		return err
+	})
+	var pe *pgconn.PgError
+	if !errors.As(err, &pe) || pe.Code != "23503" || errors.Is(err, model.ErrOutcomeUnknown) || runs != 1 {
+		t.Fatalf("a deferred constraint failing at COMMIT: %v after %d runs", err, runs)
+	}
+}

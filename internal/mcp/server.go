@@ -152,7 +152,7 @@ func cut(v any, path string, paths *[]string) any {
 }
 
 // cutCopy names a top-level string of input that is a cut copy of the one held in cur, the record as read just before
-// the write: cur is longer than maxString runes, the input begins with its first maxString runes and is not all of it.
+// the write: cur is longer than maxString runes, the input begins with its first maxString runes and is not cur followed by more (a pure append is a write of the whole).
 // shortcut: an edit inside the first maxString runes changes the prefix and is covered only by the Instructions.
 func cutCopy(input, cur map[string]any) string {
 	names := make([]string, 0, len(input))
@@ -163,7 +163,7 @@ func cutCopy(input, cur map[string]any) string {
 	for _, n := range names {
 		in, _ := input[n].(string)
 		c, _ := cur[n].(string)
-		if utf8.RuneCountInString(c) > maxString && in != c && strings.HasPrefix(in, string([]rune(c)[:maxString])) {
+		if utf8.RuneCountInString(c) > maxString && !strings.HasPrefix(in, c) && strings.HasPrefix(in, string([]rune(c)[:maxString])) {
 			return n
 		}
 	}
@@ -338,7 +338,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 		u.RawQuery = q.Encode()
 	case typ != "":
 		if name := cutCopy(in.Input, d); name != "" {
-			return fail("the field "+name+" was cut in what you read; it cannot be written from a cut copy", nil), nil, nil
+			return fail("the field "+name+" was cut in what you read; it cannot be written from a cut copy: leave the field out and use patch", nil), nil, nil
 		}
 		in2 := in.Input
 		if in2 == nil {
