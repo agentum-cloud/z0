@@ -1,6 +1,7 @@
 package z0
 
 import (
+	"errors"
 	"strconv"
 	"sync"
 )
@@ -8,9 +9,15 @@ import (
 // Record is one stored row; "id" is set by the Store.
 type Record map[string]any
 
+// ErrBadCursor is returned by List when after is not a cursor the Store issued.
+var ErrBadCursor = errors.New("z0: bad cursor")
+
 // Store keeps the records of every resource. A false ok means no such id.
 type Store interface {
-	List(resource string) ([]Record, error)
+	// List returns at most limit records whose id comes after the id after
+	// ("" means from the start), in id order. The cursor is the id of the last
+	// record of a page, so it stays valid when that record is deleted.
+	List(resource, after string, limit int) ([]Record, error)
 	Get(resource, id string) (rec Record, ok bool, err error)
 	Create(resource string, rec Record) (Record, error)
 	Update(resource, id string, rec Record) (Record, bool, error)
@@ -41,12 +48,26 @@ func (s *memStore) table(name string) *memTable {
 	return t
 }
 
-func (s *memStore) List(resource string) ([]Record, error) {
+func (s *memStore) List(resource, after string, limit int) ([]Record, error) {
+	last := 0
+	if after != "" {
+		n, err := strconv.Atoi(after)
+		if err != nil || n < 1 {
+			return nil, ErrBadCursor
+		}
+		last = n
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
-	out := make([]Record, 0, len(t.order))
-	for _, id := range t.order {
+	out := []Record{}
+	for _, id := range t.order { // ponytail: scans from the start, a binary search on order when a page costs
+		if n, _ := strconv.Atoi(id); n <= last {
+			continue
+		}
+		if len(out) == limit {
+			break
+		}
 		out = append(out, t.rows[id])
 	}
 	return out, nil

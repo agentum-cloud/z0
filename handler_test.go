@@ -2,6 +2,7 @@ package z0
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -41,7 +42,7 @@ func TestCRUD(t *testing.T) {
 	if w := do(h, "GET", "/orders/"+id, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"A-1"`) {
 		t.Fatalf("get: %d %s", w.Code, w.Body)
 	}
-	if w := do(h, "GET", "/orders", ""); w.Code != 200 || !strings.HasPrefix(w.Body.String(), "[") {
+	if w := do(h, "GET", "/orders", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"items":[`) {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
 	}
 	// PUT replaces the record and ignores a client-sent id.
@@ -245,5 +246,84 @@ func TestHandlerMatchesSpec(t *testing.T) {
 	}
 	if ops != 5 {
 		t.Errorf("spec has %d operations, want 5", ops)
+	}
+}
+
+func TestPagination(t *testing.T) {
+	h := newServer(t)
+	if w := do(h, "GET", "/orders", ""); !strings.Contains(w.Body.String(), `"items":[]`) {
+		t.Fatalf("empty list: %s", w.Body)
+	}
+	for i := 1; i <= 5; i++ {
+		do(h, "POST", "/orders", fmt.Sprintf(`{"number":"n%d"}`, i))
+	}
+	var got []string
+	cursor, pages := "", 0
+	for ; pages < 10; pages++ {
+		path := "/orders?limit=2"
+		if cursor != "" {
+			path += "&cursor=" + cursor
+		}
+		w := do(h, "GET", path, "")
+		var page struct {
+			Items []Record
+			Next  string
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 {
+			t.Fatalf("page %d: %d %s", pages, w.Code, w.Body)
+		}
+		for _, r := range page.Items {
+			got = append(got, r["number"].(string))
+		}
+		if page.Next == "" {
+			pages++
+			break
+		}
+		cursor = page.Next
+	}
+	if strings.Join(got, ",") != "n1,n2,n3,n4,n5" || pages != 3 {
+		t.Fatalf("got %v in %d pages, want n1..n5 in 3", got, pages)
+	}
+
+	// a cursor whose record was deleted still continues after it
+	w := do(h, "GET", "/orders?limit=1", "")
+	var first struct{ Next string }
+	json.Unmarshal(w.Body.Bytes(), &first)
+	do(h, "DELETE", "/orders/"+first.Next, "")
+	w = do(h, "GET", "/orders?limit=1&cursor="+first.Next, "")
+	if !strings.Contains(w.Body.String(), `"n2"`) {
+		t.Fatalf("after deleting the cursor record: %s", w.Body)
+	}
+
+	for _, q := range []string{"limit=0", "limit=201", "limit=abc", "limit=-1", "cursor=zzz", "cursor=0", "cursor=-3"} {
+		if w := do(h, "GET", "/orders?"+q, ""); w.Code != 400 {
+			t.Errorf("%s: want 400, got %d", q, w.Code)
+		}
+	}
+	if w := do(h, "GET", "/orders?limit=200", ""); w.Code != 200 {
+		t.Errorf("limit=200: %d", w.Code)
+	}
+}
+
+// TestEveryTypeAcceptsASample catches a type added to typeSchemas but not to typeOK.
+func TestEveryTypeAcceptsASample(t *testing.T) {
+	samples := map[Type]any{
+		String: "a",
+		Int:    json.Number("1"),
+		Bool:   true,
+		Time:   "2026-11-27T08:00:00Z",
+		Email:  "a@example.com",
+		Phone:  "+84901234567",
+		URL:    "https://example.com",
+		Domain: "example.com",
+		Money:  map[string]any{"amount": json.Number("1"), "currency": "USD"},
+	}
+	for ty := range typeSchemas {
+		v, ok := samples[ty]
+		if !ok {
+			t.Errorf("type %d has no sample here", ty)
+		} else if !typeOK(ty, v) {
+			t.Errorf("type %d rejects its own sample", ty)
+		}
 	}
 }

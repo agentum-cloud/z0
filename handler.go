@@ -2,18 +2,26 @@ package z0
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const maxBody = 1 << 20
+const (
+	maxBody      = 1 << 20
+	defaultLimit = 50
+	maxLimit     = 200
+)
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
+// ponytail: no auth, no PATCH, no ETag or If-Match, no filter or sort on list;
+// each is added when a module needs it.
 func Handler(rs []Resource, store Store) (http.Handler, error) {
 	if err := validateAll(rs); err != nil {
 		return nil, err
@@ -37,12 +45,34 @@ type resourceHandler struct {
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
-	recs, err := h.store.List(h.r.Name)
+	limit := defaultLimit
+	if s := req.URL.Query().Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > maxLimit {
+			problem(w, http.StatusBadRequest, fmt.Sprintf("limit must be an integer from 1 to %d", maxLimit))
+			return
+		}
+		limit = n
+	}
+	recs, err := h.store.List(h.r.Name, req.URL.Query().Get("cursor"), limit+1) // one extra says whether a next page exists
+	if errors.Is(err, ErrBadCursor) {
+		problem(w, http.StatusBadRequest, "cursor is not valid")
+		return
+	}
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	reply(w, http.StatusOK, recs)
+	if recs == nil {
+		recs = []Record{}
+	}
+	page := map[string]any{"items": recs}
+	if len(recs) > limit {
+		recs = recs[:limit]
+		page["items"] = recs
+		page["next"] = recs[limit-1]["id"]
+	}
+	reply(w, http.StatusOK, page)
 }
 
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
@@ -100,6 +130,8 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 
 // body reads and checks the request body; it answers 400 itself on failure.
 func (h resourceHandler) body(w http.ResponseWriter, req *http.Request) (Record, bool) {
+	// ponytail: a body over maxBody answers 400, not 413, and only the first
+	// problem is reported; add 413 and an errors array when a client needs them.
 	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
 	dec.UseNumber()
 	var rec Record
@@ -139,11 +171,22 @@ func (h resourceHandler) check(rec Record) error {
 	return nil
 }
 
+// stringChecks holds the check of each type whose value is a JSON string.
+var stringChecks = map[Type]func(string) bool{
+	String: func(string) bool { return true },
+	Time:   func(s string) bool { _, err := time.Parse(time.RFC3339, s); return err == nil },
+	Email:  validEmail,
+	Phone:  e164.MatchString,
+	URL:    validURL,
+	Domain: validDomain,
+}
+
 func typeOK(t Type, v any) bool {
+	if check, ok := stringChecks[t]; ok {
+		s, ok := v.(string)
+		return ok && check(s)
+	}
 	switch t {
-	case String:
-		_, ok := v.(string)
-		return ok
 	case Int:
 		n, ok := v.(json.Number)
 		if !ok {
@@ -154,25 +197,6 @@ func typeOK(t Type, v any) bool {
 	case Bool:
 		_, ok := v.(bool)
 		return ok
-	case Time:
-		s, ok := v.(string)
-		if !ok {
-			return false
-		}
-		_, err := time.Parse(time.RFC3339, s)
-		return err == nil
-	case Email:
-		s, ok := v.(string)
-		return ok && validEmail(s)
-	case Phone:
-		s, ok := v.(string)
-		return ok && e164.MatchString(s)
-	case URL:
-		s, ok := v.(string)
-		return ok && validURL(s)
-	case Domain:
-		s, ok := v.(string)
-		return ok && validDomain(s)
 	case Money:
 		return validMoney(v)
 	}
@@ -180,15 +204,21 @@ func typeOK(t Type, v any) bool {
 }
 
 // validEmail accepts a bare address (RFC 5322, 254 bytes at most), not "Name <a@b.c>".
+// ponytail: a@b (no dot in the domain) passes and deliverability is not checked;
+// tighten when sign-ups need it.
 func validEmail(s string) bool {
 	a, err := mail.ParseAddress(s)
 	return err == nil && a.Address == s && len(s) <= 254
 }
 
 // e164 is the international phone format: "+" and up to 15 digits, no spaces.
+// ponytail: no per-country length check and no normalisation of national
+// numbers; add number-plan data when a wrong number costs money.
 var e164 = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 
 // validURL accepts absolute http and https URLs with a host, 2048 bytes at most.
+// ponytail: the host is not held to validDomain and user:pass@ is allowed;
+// tighten before z0 ever fetches a stored URL itself.
 func validURL(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && len(s) <= 2048
@@ -198,6 +228,8 @@ var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // validDomain accepts a lowercase ASCII (punycode for IDN) domain name of at
 // least two labels, 253 bytes at most, whose last label is not all digits.
+// ponytail: the TLD is not checked against the public list, and Unicode names
+// must arrive as punycode; add x/net/idna when users type Unicode.
 func validDomain(s string) bool {
 	if len(s) > 253 {
 		return false
@@ -215,7 +247,8 @@ func validDomain(s string) bool {
 }
 
 // currencyCode is the shape of an ISO 4217 code; ponytail: the code is not
-// checked against the real list, add the table when a wrong code costs money.
+// checked against the real list, and the decimal places of each currency (USD 2,
+// VND 0, KWD 3) are unknown; one ISO 4217 table adds both when a wrong code costs money.
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // validMoney accepts {"amount": <int64 minor units>, "currency": "USD"} and nothing else.
@@ -243,6 +276,8 @@ func reply(w http.ResponseWriter, code int, v any) {
 }
 
 // problem answers with an RFC 9457 problem details document.
+// ponytail: no type or instance members; add a type URI per error kind when
+// clients need to branch on it.
 func problem(w http.ResponseWriter, code int, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(code)

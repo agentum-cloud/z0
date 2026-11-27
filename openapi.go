@@ -23,8 +23,18 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		paths["/"+r.Plural] = obj{
 			"get": obj{
 				"operationId": "list_" + r.Plural,
-				"responses": obj{"200": obj{"description": "list of " + r.Plural, "content": obj{
-					"application/json": obj{"schema": obj{"type": "array", "items": ref}}}}},
+				"parameters": []obj{
+					{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}},
+					{"name": "cursor", "in": "query", "description": "the next value of the previous page", "schema": obj{"type": "string"}},
+				},
+				"responses": merge(obj{"200": obj{"description": "a page of " + r.Plural, "content": obj{"application/json": obj{"schema": obj{
+					"type": "object",
+					"properties": obj{
+						"items": obj{"type": "array", "items": ref},
+						"next":  obj{"type": "string", "description": "cursor of the next page; absent on the last page"},
+					},
+					"required": []string{"items"},
+				}}}}}, obj{"400": problemResp("invalid limit or cursor")}),
 			},
 			"post": obj{
 				"operationId": "create_" + r.Name,

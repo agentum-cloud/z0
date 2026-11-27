@@ -91,19 +91,61 @@
     "/orders": {
       "get": {
         "operationId": "list_orders",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the next value of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/order"
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/order"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "cursor of the next page; absent on the last page",
+                      "type": "string"
+                    }
                   },
-                  "type": "array"
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
                 }
               }
             },
-            "description": "list of orders"
+            "description": "a page of orders"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid limit or cursor"
           }
         }
       },
