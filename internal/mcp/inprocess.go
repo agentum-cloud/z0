@@ -4,9 +4,11 @@
 package mcp
 
 import (
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime/debug"
 	"strings"
 )
 
@@ -28,7 +30,8 @@ type inProcess struct {
 	prefix string // the base path, without its last "/"
 }
 
-// RoundTrip runs the handler on a copy of the request and returns what it wrote. It gives up when the request ends.
+// RoundTrip runs the handler on a copy of the request and returns what it wrote. It gives up when the request ends. A panic
+// of the handler is logged and answers 500: it runs on a goroutine of its own, where nothing else would catch it.
 func (t inProcess) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
 	p := "/" + strings.TrimPrefix(strings.TrimPrefix(r.URL.EscapedPath(), t.prefix), "/")
@@ -41,6 +44,15 @@ func (t inProcess) RoundTrip(req *http.Request) (*http.Response, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("panic in the handler: %v\n%s", p, debug.Stack())
+				rec = httptest.NewRecorder()
+				rec.Header().Set("Content-Type", "application/problem+json")
+				rec.WriteHeader(http.StatusInternalServerError)
+				_, _ = rec.WriteString(`{"status":500,"title":"Internal Server Error"}`)
+			}
+		}()
 		t.h.ServeHTTP(rec, r)
 	}()
 	select {

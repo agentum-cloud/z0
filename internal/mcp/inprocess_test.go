@@ -5,6 +5,8 @@ package mcp
 
 import (
 	"context"
+	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -91,6 +93,29 @@ func TestInProcessCallsTheHandlerLikeAProxyAndKeepsEveryRule(t *testing.T) {
 	for _, p := range paths {
 		if strings.Contains(p, "/other") {
 			t.Errorf("the redirect was followed: %v", paths)
+		}
+	}
+}
+
+func TestAPanickingHandlerAnswers500AndTheProcessLives(t *testing.T) {
+	log.SetOutput(io.Discard)
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
+	srv, err := New(InProcessURL+"/svc/", InProcess(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, sc := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	for range 2 { // the second call proves the server still serves
+		if text, isErr := call(t, cs, "open", nil); !isErr || !strings.Contains(text, `"status":500`) {
+			t.Fatalf("%v %s", isErr, text)
 		}
 	}
 }
