@@ -63,3 +63,25 @@ func (r Resource) FromValues(vals []any) Record {
 	}
 	return rec
 }
+
+// ColumnValue converts the Record form of a value of field (a declared field of
+// one column, or created_at or updated_at) to the value of its column. ok is
+// false when field is no such field or v is not a valid value of its type.
+func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
+	t := types[Time]
+	if field != "created_at" && field != "updated_at" {
+		found := false
+		for _, f := range r.Fields {
+			if f.Name == field {
+				t, found = types[f.Type], true
+			}
+		}
+		if !found {
+			return nil, false
+		}
+	}
+	if len(t.columns) != 1 || !t.check(v) {
+		return nil, false
+	}
+	return t.codec.enc(v)[0], true
+}

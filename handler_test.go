@@ -379,15 +379,18 @@ func TestPagination(t *testing.T) {
 
 	// a cursor whose record was deleted still continues after it
 	w := do(h, "GET", "/orders?limit=1", "")
-	var first struct{ Next string }
+	var first struct {
+		Items []Record
+		Next  string
+	}
 	json.Unmarshal(w.Body.Bytes(), &first)
-	do(h, "DELETE", "/orders/"+first.Next, "")
+	do(h, "DELETE", "/orders/"+first.Items[0]["id"].(string), "")
 	w = do(h, "GET", "/orders?limit=1&cursor="+first.Next, "")
 	if !strings.Contains(w.Body.String(), `"n2"`) {
 		t.Fatalf("after deleting the cursor record: %s", w.Body)
 	}
 
-	for _, q := range []string{"limit=0", "limit=201", "limit=abc", "limit=-1", "cursor=zzz", "cursor=0", "cursor=-3"} {
+	for _, q := range []string{"limit=0", "limit=201", "limit=abc", "limit=-1", "limit=", "cursor=zzz", "cursor=0", "cursor=-3", "sort=number"} {
 		if w := do(h, "GET", "/orders?"+q, ""); w.Code != 400 {
 			t.Errorf("%s: want 400, got %d", q, w.Code)
 		}
@@ -483,7 +486,7 @@ func create(t *testing.T, h http.Handler, body string) string {
 
 func TestSoftDeleteAndRestore(t *testing.T) {
 	h := newServer(t)
-	id1 := create(t, h, `{"number":"n1"}`)
+	create(t, h, `{"number":"n1"}`)
 	id2 := create(t, h, `{"number":"n2"}`)
 	id3 := create(t, h, `{"number":"n3"}`)
 	if w := do(h, "DELETE", "/orders/"+id2, ""); w.Code != 204 {
@@ -503,7 +506,9 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 		}
 	}
 	// pagination skips the deleted record
-	if w := do(h, "GET", "/orders?limit=1&cursor="+id1, ""); !strings.Contains(w.Body.String(), `"n3"`) {
+	var first struct{ Next string }
+	json.Unmarshal(do(h, "GET", "/orders?limit=1", "").Body.Bytes(), &first)
+	if w := do(h, "GET", "/orders?limit=1&cursor="+first.Next, ""); !strings.Contains(w.Body.String(), `"n3"`) {
 		t.Errorf("page after n1 should skip the deleted n2: %s", w.Body)
 	}
 

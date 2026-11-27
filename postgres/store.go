@@ -22,8 +22,9 @@ const maxAttempts = 10
 
 type table struct {
 	r      z0.Resource
-	name   string // quoted
-	sel    string // SELECT <columns> FROM <table>
+	cols   map[string]bool // column names
+	name   string          // quoted
+	sel    string          // SELECT <columns> FROM <table>
 	insert string
 	update string // UPDATE: every column but id, WHERE id = $1
 }
@@ -41,9 +42,10 @@ func New(pool *pgxpool.Pool, rs []z0.Resource) (*Store, error) {
 	}
 	s := &Store{pool: pool, tables: map[string]*table{}}
 	for _, r := range rs {
-		t := &table{r: r, name: `"` + r.Plural + `"`}
+		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}}
 		var cols, marks, sets []string
 		for i, c := range r.Columns() {
+			t.cols[c.Name] = true
 			q := `"` + c.Name + `"`
 			cols = append(cols, q)
 			marks = append(marks, fmt.Sprintf("$%d", i+1))
@@ -120,30 +122,52 @@ func (t *table) write(ctx context.Context, tx pgx.Tx, rec z0.Record) error {
 	return err
 }
 
-func (s *Store) List(ctx context.Context, resource, after string, limit int) ([]z0.Record, error) {
+// ops maps the operators of a Filter to SQL; the names are a fixed set.
+var ops = map[string]string{"eq": "=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
+
+func (s *Store) List(ctx context.Context, resource string, q z0.Query) ([]z0.Record, error) {
 	t, err := s.table(resource)
 	if err != nil {
 		return nil, err
 	}
-	var cursor any // nil: from the start
-	if after != "" {
-		u, ok := uuid(after)
-		if !ok {
-			return nil, z0.ErrBadCursor
-		}
-		var one int
-		err := s.pool.QueryRow(ctx, `SELECT 1 FROM `+t.name+` WHERE "id" = $1`, u).Scan(&one)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, z0.ErrBadCursor
-		}
-		if err != nil {
-			return nil, err
-		}
-		cursor = u
+	var where []string
+	var args []any
+	arg := func(v any) string { // a value is always a parameter, never part of the SQL text
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
 	}
-	// the order is the one of the index z0.SQL creates: oldest first, id breaks ties
-	recs, err := t.rows(ctx, s.pool, t.sel+` WHERE "deleted_at" IS NULL AND ($1::uuid IS NULL OR ("created_at", "id") >
-		(SELECT "created_at", "id" FROM `+t.name+` WHERE "id" = $1::uuid)) ORDER BY "created_at", "id" LIMIT $2`, cursor, limit)
+	if !q.IncludeDeleted {
+		where = append(where, `"deleted_at" IS NULL`)
+	}
+	for _, f := range q.Filters {
+		op, ok := ops[f.Op]
+		v, vok := t.r.ColumnValue(f.Field, f.Value)
+		if !ok || !vok || !t.cols[f.Field] {
+			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Op)
+		}
+		where = append(where, `"`+f.Field+`" `+op+" "+arg(v))
+	}
+	dir, after := "ASC", ">"
+	if q.Desc {
+		dir, after = "DESC", "<"
+	}
+	if !t.cols[q.SortField] {
+		return nil, fmt.Errorf("postgres: cannot sort by %q", q.SortField)
+	}
+	if q.After != nil {
+		v, ok := t.r.ColumnValue(q.SortField, q.After.Value)
+		id, idok := uuid(q.After.ID)
+		if !ok || !idok {
+			return nil, fmt.Errorf("postgres: the position does not fit the sort")
+		}
+		where = append(where, fmt.Sprintf(`("%s", "id") %s (%s, %s)`, q.SortField, after, arg(v), arg(id)))
+	}
+	sql := t.sel
+	if len(where) > 0 {
+		sql += " WHERE " + strings.Join(where, " AND ")
+	}
+	sql += fmt.Sprintf(` ORDER BY "%s" %s, "id" %s LIMIT %s`, q.SortField, dir, dir, arg(q.Limit))
+	recs, err := t.rows(ctx, s.pool, sql, args...)
 	if recs == nil {
 		recs = []z0.Record{}
 	}

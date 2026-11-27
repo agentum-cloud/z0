@@ -50,8 +50,24 @@ func writeTable(b *strings.Builder, r Resource) error {
 	}
 	table := quote(r.Plural)
 	fmt.Fprintf(b, "\nCREATE TABLE %s (\n%s\n);\n", table, strings.Join(defs, ",\n"))
-	// the order List pages in: oldest first, id breaks ties, deleted rows left out
-	fmt.Fprintf(b, "CREATE INDEX %s ON %s (\"created_at\", \"id\") WHERE \"deleted_at\" IS NULL;\n",
-		quote(r.Plural+"_created_at_id_idx"), table)
+	// The indexes serve the lists the API allows: the default order, the built-in
+	// updated_at sort, and what each field declares. They skip deleted rows;
+	// ponytail: a list with include_deleted does not use them.
+	index := func(cols ...string) {
+		for i := range cols {
+			cols[i] = quote(cols[i])
+		}
+		fmt.Fprintf(b, "CREATE INDEX ON %s (%s) WHERE \"deleted_at\" IS NULL;\n", table, strings.Join(cols, ", "))
+	}
+	index("created_at", "id")
+	index("updated_at", "id")
+	for _, f := range r.Fields {
+		if f.Sort {
+			index(f.Name, "id") // ORDER BY name, id and the keyset after it
+		}
+		if f.Filter {
+			index(f.Name, "created_at", "id") // name = x, in the default order
+		}
+	}
 	return nil
 }

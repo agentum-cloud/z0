@@ -219,10 +219,221 @@
             }
           },
           {
-            "description": "the next value of the previous page",
+            "description": "the next value of the previous page; it belongs to the sort that made it",
             "in": "query",
             "name": "cursor",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a - in front sorts downwards; the record id breaks ties",
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "also list the deleted records",
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "created_at greater than the value",
+            "in": "query",
+            "name": "created_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at greater than or equal to the value",
+            "in": "query",
+            "name": "created_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than the value",
+            "in": "query",
+            "name": "created_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than or equal to the value",
+            "in": "query",
+            "name": "created_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than the value",
+            "in": "query",
+            "name": "updated_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than or equal to the value",
+            "in": "query",
+            "name": "updated_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than the value",
+            "in": "query",
+            "name": "updated_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than or equal to the value",
+            "in": "query",
+            "name": "updated_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "number equal to the value",
+            "in": "query",
+            "name": "number",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "total equal to the value",
+            "in": "query",
+            "name": "total",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "total greater than the value",
+            "in": "query",
+            "name": "total_gt",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "total greater than or equal to the value",
+            "in": "query",
+            "name": "total_gte",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "total less than the value",
+            "in": "query",
+            "name": "total_lt",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "total less than or equal to the value",
+            "in": "query",
+            "name": "total_lte",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "paid equal to the value",
+            "in": "query",
+            "name": "paid",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "placed_at equal to the value",
+            "in": "query",
+            "name": "placed_at",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "placed_at greater than the value",
+            "in": "query",
+            "name": "placed_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "placed_at greater than or equal to the value",
+            "in": "query",
+            "name": "placed_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "placed_at less than the value",
+            "in": "query",
+            "name": "placed_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "placed_at less than or equal to the value",
+            "in": "query",
+            "name": "placed_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "contact equal to the value",
+            "in": "query",
+            "name": "contact",
+            "schema": {
+              "format": "email",
               "type": "string"
             }
           }
@@ -261,7 +472,7 @@
                 }
               }
             },
-            "description": "invalid limit or cursor"
+            "description": "invalid parameter"
           }
         }
       },

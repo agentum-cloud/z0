@@ -37,6 +37,22 @@ func (r Resource) Validate() error {
 		if _, ok := types[f.Type]; !ok {
 			return fmt.Errorf("resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type)
 		}
+		if f.Sort && !(ordered(f.Type) && f.Required) {
+			return fmt.Errorf("resource %q: field %q cannot be sorted: Sort needs a Required Int or Time field", r.Name, f.Name)
+		}
+		if f.Filter && len(types[f.Type].columns) != 1 {
+			return fmt.Errorf("resource %q: field %q cannot be filtered: its type spans several columns", r.Name, f.Name)
+		}
+	}
+	params := map[string]bool{}
+	for _, name := range reservedParams {
+		params[name] = true
+	}
+	for _, p := range filterParams(r) {
+		if params[p.Name] {
+			return fmt.Errorf("resource %q: filter parameter %q is used twice or is reserved (rename a field)", r.Name, p.Name)
+		}
+		params[p.Name] = true
 	}
 	return nil
 }

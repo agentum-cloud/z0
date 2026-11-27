@@ -39,10 +39,7 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 		paths["/"+r.Plural] = obj{
 			"get": obj{
 				"operationId": "list_" + r.Plural,
-				"parameters": []obj{
-					{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}},
-					{"name": "cursor", "in": "query", "description": "the next value of the previous page", "schema": obj{"type": "string"}},
-				},
+				"parameters":  listParams(r),
 				"responses": merge(obj{"200": obj{"description": "a page of " + r.Plural, "content": obj{"application/json": obj{"schema": obj{
 					"type": "object",
 					"properties": obj{
@@ -50,7 +47,7 @@ func OpenAPI(rs []Resource) ([]byte, error) {
 						"next":  obj{"type": "string", "description": "cursor of the next page; absent on the last page"},
 					},
 					"required": []string{"items"},
-				}}}}}, obj{"400": problemResp("invalid limit or cursor")}),
+				}}}}}, obj{"400": problemResp("invalid parameter")}),
 			},
 			"post": obj{
 				"operationId": "create_" + r.Name,
@@ -155,4 +152,28 @@ func patchSchema(r Resource) obj {
 		props[f.Name] = c
 	}
 	return obj{"type": "object", "properties": props, "additionalProperties": false}
+}
+
+// listParams are the query parameters of the list of r: paging, sort, deleted
+// and one per filter, all read from the same lists the handler uses.
+func listParams(r Resource) []obj {
+	var sorts []string
+	for _, k := range sortKeys(r) {
+		sorts = append(sorts, k.Name, "-"+k.Name)
+	}
+	ps := []obj{
+		{"name": "limit", "in": "query", "schema": obj{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}},
+		{"name": "cursor", "in": "query", "description": "the next value of the previous page; it belongs to the sort that made it", "schema": obj{"type": "string"}},
+		{"name": "sort", "in": "query", "description": "a - in front sorts downwards; the record id breaks ties",
+			"schema": obj{"type": "string", "enum": sorts, "default": "created_at"}},
+		{"name": "include_deleted", "in": "query", "description": "also list the deleted records", "schema": obj{"type": "boolean", "default": false}},
+	}
+	for _, p := range filterParams(r) {
+		s := obj{}
+		for k, v := range types[p.Type].schema {
+			s[k] = v
+		}
+		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + opWords[p.Op] + " the value", "schema": s})
+	}
+	return ps
 }

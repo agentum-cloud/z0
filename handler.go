@@ -20,7 +20,11 @@ const (
 // Every record answer carries ETag, the record's version; PUT, PATCH and DELETE
 // honour If-Match (RFC 9110) and answer 412 when the version is not current.
 // DELETE hides a record and POST .../restore brings it back.
-// ponytail: no auth, no If-None-Match (304), no way to require If-Match (428), no filter or sort on list, and no way
+// A list takes filters, a sort and a cursor (see Query); include_deleted shows
+// deleted records too.
+// ponytail: include_deleted is open to every caller until there is authorization;
+// text and Money fields cannot be sorted, Money cannot be filtered, and there is
+// no in, contains or null filter; no auth, no If-None-Match (304), no way to require If-Match (428), no filter or sort on list, and no way
 // to erase a record for good (personal-data erasure needs one); each is added
 // when a module needs it.
 func Handler(rs []Resource, store Store) (http.Handler, error) {
@@ -29,7 +33,14 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	for _, r := range rs {
-		h := resourceHandler{r, store}
+		h := resourceHandler{r: r, store: store, params: map[string]param{}, sorts: map[string]sortKey{}}
+		for _, p := range filterParams(r) {
+			h.params[p.Name] = p
+		}
+		for _, k := range sortKeys(r) {
+			h.sorts[k.Name] = k
+			h.sortNames = append(h.sortNames, k.Name)
+		}
 		base := "/" + r.Plural
 		mux.HandleFunc("GET "+base, h.list)
 		mux.HandleFunc("POST "+base, h.create)
@@ -43,25 +54,22 @@ func Handler(rs []Resource, store Store) (http.Handler, error) {
 }
 
 type resourceHandler struct {
-	r     Resource
-	store Store
+	r         Resource
+	store     Store
+	params    map[string]param   // filter parameters by name
+	sorts     map[string]sortKey // sort keys by name
+	sortNames []string
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
-	limit := defaultLimit
-	if s := req.URL.Query().Get("limit"); s != "" {
-		n, err := strconv.Atoi(s)
-		if err != nil || n < 1 || n > maxLimit {
-			problem(w, http.StatusBadRequest, fmt.Sprintf("limit must be an integer from 1 to %d", maxLimit))
-			return
-		}
-		limit = n
-	}
-	recs, err := h.store.List(req.Context(), h.r.Name, req.URL.Query().Get("cursor"), limit+1) // one extra says whether a next page exists
-	if errors.Is(err, ErrBadCursor) {
-		problem(w, http.StatusBadRequest, "cursor is not valid")
+	q, err := h.parseQuery(req)
+	if err != nil {
+		problem(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	limit := q.Limit
+	q.Limit = limit + 1 // one extra says whether a next page exists
+	recs, err := h.store.List(req.Context(), h.r.Name, q)
 	if err != nil {
 		fail(w, err)
 		return
@@ -73,7 +81,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	if len(recs) > limit {
 		recs = recs[:limit]
 		page["items"] = recs
-		page["next"] = recs[limit-1]["id"]
+		page["next"] = encodeCursor(q.SortField, q.Desc, recs[limit-1])
 	}
 	reply(w, http.StatusOK, page)
 }

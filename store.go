@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 )
 
@@ -15,9 +17,6 @@ type Record map[string]any
 // and is not the version of the record.
 var ErrPreconditionFailed = errors.New("z0: precondition failed")
 
-// ErrBadCursor is returned by List when after is not an id the Store knows.
-var ErrBadCursor = errors.New("z0: bad cursor")
-
 // Store keeps the records of every resource. A stored Record is never changed
 // in place; callers that edit one copy it first.
 //
@@ -25,10 +24,9 @@ var ErrBadCursor = errors.New("z0: bad cursor")
 // functions for them. A false ok means no such live record (for Restore, no
 // such deleted one).
 type Store interface {
-	// List returns at most limit live records after the record with id after
-	// ("" means from the start), in the Store's own stable order. The cursor is
-	// the id of the last record of a page, so it stays valid when that record is deleted.
-	List(ctx context.Context, resource, after string, limit int) ([]Record, error)
+	// List returns the page q asks for: the records that satisfy every filter,
+	// live ones only unless q.IncludeDeleted, in the order of q, after q.After.
+	List(ctx context.Context, resource string, q Query) ([]Record, error)
 	Get(ctx context.Context, resource, id string) (rec Record, ok bool, err error)
 	Create(ctx context.Context, resource string, rec Record, by Stamp) (Record, error)
 	// Update and Delete write only if ifMatch is 0 (no condition) or the
@@ -40,8 +38,7 @@ type Store interface {
 }
 
 type memTable struct {
-	order []string       // every id ever created, deleted ones included, so a restore keeps its place
-	pos   map[string]int // id to index in order
+	order []string // every id ever created, deleted ones included, so a restore keeps its place
 	rows  map[string]Record
 }
 
@@ -66,7 +63,7 @@ func newID() string {
 func (s *memStore) table(name string) *memTable {
 	t := s.tables[name]
 	if t == nil {
-		t = &memTable{pos: map[string]int{}, rows: map[string]Record{}}
+		t = &memTable{rows: map[string]Record{}}
 		s.tables[name] = t
 	}
 	return t
@@ -78,28 +75,49 @@ func (t *memTable) live(id string) (Record, bool) {
 	return rec, ok && rec["deleted_at"] == nil
 }
 
-func (s *memStore) List(_ context.Context, resource, after string, limit int) ([]Record, error) {
+func (s *memStore) List(_ context.Context, resource string, q Query) ([]Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.table(resource)
-	start := 0
-	if after != "" {
-		i, ok := t.pos[after]
-		if !ok {
-			return nil, ErrBadCursor
+	var rows []Record
+next:
+	for _, id := range t.order {
+		rec := t.rows[id]
+		if !q.IncludeDeleted && rec["deleted_at"] != nil {
+			continue
 		}
-		start = i + 1
+		for _, f := range q.Filters {
+			if !matches(rec, f) {
+				continue next
+			}
+		}
+		rows = append(rows, rec)
 	}
-	out := []Record{}
-	for _, id := range t.order[start:] {
-		if len(out) == limit {
-			break
+	// the order is (sort value, id), both up or both down
+	order := func(rec Record, pos Position) int {
+		c := compareValue(q.SortType, rec[q.SortField], pos.Value)
+		if c == 0 {
+			c = strings.Compare(rec["id"].(string), pos.ID)
 		}
-		if rec, ok := t.live(id); ok {
-			out = append(out, rec)
+		if q.Desc {
+			c = -c
 		}
+		return c
 	}
-	return out, nil
+	sort.SliceStable(rows, func(i, j int) bool {
+		return order(rows[i], Position{rows[j][q.SortField], rows[j]["id"].(string)}) < 0
+	})
+	if q.After != nil {
+		i := sort.Search(len(rows), func(i int) bool { return order(rows[i], *q.After) > 0 })
+		rows = rows[i:]
+	}
+	if len(rows) > q.Limit {
+		rows = rows[:q.Limit]
+	}
+	if rows == nil {
+		rows = []Record{}
+	}
+	return rows, nil
 }
 
 func (s *memStore) Get(_ context.Context, resource, id string) (Record, bool, error) {
@@ -116,7 +134,6 @@ func (s *memStore) Create(_ context.Context, resource string, rec Record, by Sta
 	rec = StampCreate(rec, by)
 	id := rec["id"].(string)
 	t.rows[id] = rec
-	t.pos[id] = len(t.order)
 	t.order = append(t.order, id)
 	return rec, nil
 }

@@ -21,4 +21,10 @@ CREATE TABLE "orders" (
   "price_currency" char(3),
   CHECK (("price_amount" IS NULL) = ("price_currency" IS NULL))
 );
-CREATE INDEX "orders_created_at_id_idx" ON "orders" ("created_at", "id") WHERE "deleted_at" IS NULL;
+CREATE INDEX ON "orders" ("created_at", "id") WHERE "deleted_at" IS NULL;
+CREATE INDEX ON "orders" ("updated_at", "id") WHERE "deleted_at" IS NULL;
+CREATE INDEX ON "orders" ("number", "created_at", "id") WHERE "deleted_at" IS NULL;
+CREATE INDEX ON "orders" ("total", "created_at", "id") WHERE "deleted_at" IS NULL;
+CREATE INDEX ON "orders" ("paid", "created_at", "id") WHERE "deleted_at" IS NULL;
+CREATE INDEX ON "orders" ("placed_at", "created_at", "id") WHERE "deleted_at" IS NULL;
+CREATE INDEX ON "orders" ("contact", "created_at", "id") WHERE "deleted_at" IS NULL;
