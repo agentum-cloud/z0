@@ -86,6 +86,10 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		doc(200, "", map[string]any{"_items": []any{}})
 	case r.URL.Path == "/svc/things/1" && r.Method == "GET":
 		doc(200, `"1.z0"`, record)
+	case r.URL.Path == "/svc/things/long" && r.Method == "GET":
+		doc(200, `"1.z0"`, map[string]any{"number": strings.Repeat("n", 5000), "_controls": map[string]any{
+			"patch":   map[string]any{"method": "PATCH", "href": "/svc/things/1", "type": "application/merge-patch+json", "headers": map[string]any{"If-Match": `"1.z0"`}},
+			"replace": map[string]any{"method": "PUT", "href": "/svc/things/1", "type": "application/json", "headers": map[string]any{"If-Match": `"1.z0"`}}}})
 	case r.URL.Path == "/svc/things/big" && r.Method == "POST": // a write that echoes more than a result may hold
 		w.Header().Set("Location", "/svc/things/big/1")
 		doc(201, `"1.z0"`, map[string]any{"title": strings.Repeat("x", 50000)})
@@ -100,7 +104,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/svc/big":
 		doc(200, "", map[string]any{"_links": map[string]any{}, "blob": slices.Repeat([]any{strings.Repeat("x", 1000)}, 50)})
 	case r.URL.Path == "/svc/long":
-		doc(200, "", map[string]any{"_links": map[string]any{"self": map[string]any{"href": "/svc/long"}}, "title": strings.Repeat("é", 2001), "ok": strings.Repeat("é", 2000),
+		doc(200, "", map[string]any{"_links": map[string]any{"self": map[string]any{"href": "/svc/long"}, "next": map[string]any{"href": "/svc/long?after=" + strings.Repeat("c", 2500)}}, "title": strings.Repeat("é", 2001), "ok": strings.Repeat("é", 2000),
 			"_items": []any{map[string]any{"note": strings.Repeat("y", 3000)}}})
 	default:
 		w.Header().Set("Content-Type", "application/problem+json")
@@ -407,8 +411,9 @@ func TestAReadCutsALongStringAndNamesIt(t *testing.T) {
 	var r struct {
 		Document struct {
 			Title string
-			OK    string                  `json:"ok"`
-			Items []struct{ Note string } `json:"_items"`
+			OK    string                               `json:"ok"`
+			Items []struct{ Note string }              `json:"_items"`
+			Links struct{ Next struct{ Href string } } `json:"_links"`
 		}
 		Cut []string
 	}
@@ -420,6 +425,35 @@ func TestAReadCutsALongStringAndNamesIt(t *testing.T) {
 	}
 	if !slices.Equal(r.Cut, []string{"_items[0].note", "title"}) {
 		t.Errorf("cut %v", r.Cut)
+	}
+	if h := r.Document.Links.Next.Href; h != "/svc/long?after="+strings.Repeat("c", 2500) { // a cut next link breaks paging
+		t.Errorf("the next href was changed: %d characters", len(h))
+	}
+}
+
+func TestACutValueIsNotWrittenBack(t *testing.T) {
+	cs, st := start(t)
+	text, _ := call(t, cs, "open", map[string]any{"href": "/svc/things/long"})
+	var r struct{ Document struct{ Number string } }
+	if err := json.Unmarshal([]byte(text), &r); err != nil || len([]rune(r.Document.Number)) != maxString {
+		t.Fatalf("%v %.100s", err, text)
+	}
+	n := len(st.requests())
+	for _, c := range []string{"patch", "replace"} {
+		text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": c, "version": "1.z0", "input": map[string]any{"number": r.Document.Number + " fixed"}})
+		if !isErr || !strings.Contains(text, "the field number was cut in what you read") {
+			t.Errorf("%s: %v %s", c, isErr, text)
+		}
+	}
+	if got := len(st.requests()); got != n+2 { // only the two reads, no write
+		t.Errorf("a write was sent: %d requests after %d", got, n)
+	}
+	// the whole value goes through
+	if _, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": "patch", "version": "1.z0", "input": map[string]any{"number": strings.Repeat("n", 5000)}}); isErr {
+		t.Error("a whole value was refused")
+	}
+	if r := st.last(); r.Method != "PATCH" || len(r.Body) < 5000 {
+		t.Errorf("%s %d", r.Method, len(r.Body))
 	}
 }
 

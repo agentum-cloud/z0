@@ -119,3 +119,30 @@ func TestAPanickingHandlerAnswers500AndTheProcessLives(t *testing.T) {
 		}
 	}
 }
+
+func TestAHandlerThatPanicsAfterWritingAnswersACleanProblem(t *testing.T) {
+	log.SetOutput(io.Discard)
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"half"`)
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"half`))
+		panic("boom")
+	})
+	srv, err := New(InProcessURL+"/svc/", InProcess(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, sc := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	text, isErr := call(t, cs, "open", nil)
+	if !isErr || !strings.Contains(text, `"status":500`) || strings.Contains(text, "half") {
+		t.Fatalf("%v %s", isErr, text)
+	}
+}

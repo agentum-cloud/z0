@@ -151,6 +151,25 @@ func cut(v any, path string, paths *[]string) any {
 	return v
 }
 
+// cutCopy names a top-level string of input that is a cut copy of the one held in cur, the record as read just before
+// the write: cur is longer than maxString runes, the input begins with its first maxString runes and is not all of it.
+// shortcut: an edit inside the first maxString runes changes the prefix and is covered only by the Instructions.
+func cutCopy(input, cur map[string]any) string {
+	names := make([]string, 0, len(input))
+	for n := range input {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		in, _ := input[n].(string)
+		c, _ := cur[n].(string)
+		if utf8.RuneCountInString(c) > maxString && in != c && strings.HasPrefix(in, string([]rune(c)[:maxString])) {
+			return n
+		}
+	}
+	return ""
+}
+
 // number is a number of a JSON input as a decimal, never 1e+06.
 func number(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
 
@@ -318,6 +337,9 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 		}
 		u.RawQuery = q.Encode()
 	case typ != "":
+		if name := cutCopy(in.Input, d); name != "" {
+			return fail("the field "+name+" was cut in what you read; it cannot be written from a cut copy", nil), nil, nil
+		}
 		in2 := in.Input
 		if in2 == nil {
 			in2 = map[string]any{}
