@@ -53,17 +53,18 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if err != nil {
 		return nil, err
 	}
-	h, err := newHandler(rs, store, c)
+	api, err := newHandler(rs, store, c)
 	if err != nil {
 		closeStore()
 		return nil, err
 	}
+	h := api
 	for i := len(c.mw) - 1; i >= 0; i-- {
 		h = c.mw[i](h)
 	}
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: rest.Guard(h, allowedHosts(getenv("Z0_ALLOWED_HOSTS"))), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
-	a.stopOutbox = startOutbox(store, c)
+	a.stopOutbox = startOutbox(store, api, c)
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
 	return a, nil
 }

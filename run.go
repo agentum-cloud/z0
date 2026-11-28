@@ -35,7 +35,8 @@ type config struct {
 	pool       *pgxpool.Pool
 	memory     bool
 	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handler    func(context.Context, Event) error
+	handler    func(context.Context, http.Handler, Event) error
+	handlerFor []string             // the resources the handler is for: every one when empty
 	handlers   int                  // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
 	tune       func(*outbox.Runner) // a test sets the lease and the clock of the runner
 }
@@ -58,12 +59,18 @@ func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 // There is no authentication yet, so /mcp has the same exposure as the API.
 func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 
-// WithHandler makes every successful write leave an [Event] in the outbox, in the transaction of the write, and delivers each
-// to h from the running App (see [New], [Run]) at least once: h must do its effect once per [Event.ID]. Without it nothing changes:
-// no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff then
-// hold (docs/outbox.md).
-func WithHandler(h func(ctx context.Context, e Event) error) Option {
-	return func(c *config) { c.handler, c.handlers = h, c.handlers+1 }
+// WithHandler makes every successful write of the named resources (of every resource when none is named) leave an [Event] in the
+// outbox, in the transaction of the write, and delivers each to h from the running App (see [New], [Run]) at least once: h must do
+// its effect once per [Event.ID]. A name that is no resource of the app is refused, by [New] and by [Run] (exit 2). Without it nothing
+// changes: no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff
+// then hold (docs/outbox.md).
+//
+// api is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of requests from
+// outside. h writes back through it as a request like any other, as an actor it picks with [WithActor] (the anonymous actor else),
+// and the policy decides what that actor may do; h has no standing of its own. Give the write-back the Idempotency-Key [Event.ID]:
+// then it is made once however often the event is delivered.
+func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option {
+	return func(c *config) { c.handler, c.handlerFor, c.handlers = h, resources, c.handlers+1 }
 }
 
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
@@ -194,7 +201,10 @@ func newMCP(api http.Handler, c config) (*sdk.Server, error) {
 func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
 	if c.handler != nil {
-		rs = model.EnableOutbox(rs)
+		var err error
+		if rs, err = model.EnableOutbox(rs, c.handlerFor); err != nil {
+			return nil, err
+		}
 	}
 	if !c.noExplorer {
 		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))

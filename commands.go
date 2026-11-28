@@ -144,11 +144,11 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		return fail(err)
 	}
 	defer closeStore()
-	defer startOutbox(store, c)()
 	api, err := newAPI(rs, store, c)
 	if err != nil {
 		return fail(err)
 	}
+	defer startOutbox(store, api, c)()
 	if id := getenv("Z0_ACTOR"); id != "" {
 		if !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
 			return fail(wrongSetup(errors.New("Z0_ACTOR is not valid text")))

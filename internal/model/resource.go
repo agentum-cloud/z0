@@ -24,7 +24,7 @@ type Resource struct {
 	AnyPolicy bool
 	Peers     map[string]Resource
 	// Outbox says the app has a handler for the messages of the outbox, so every write of this resource enqueues one in its
-	// transaction (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
+	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
 	Outbox bool
 }
@@ -65,13 +65,19 @@ func Link(rs []Resource) []Resource {
 	return out
 }
 
-// EnableOutbox returns rs, linked, with the outbox on for each resource: a handler is registered. It leaves rs alone.
-func EnableOutbox(rs []Resource) []Resource {
+// EnableOutbox returns rs, linked, with the outbox on for the resources a handler is registered for: those named in only, every
+// resource when only is empty. A name that is no resource is an error. It leaves rs alone.
+func EnableOutbox(rs []Resource, only []string) ([]Resource, error) {
 	out := slices.Clone(rs)
-	for i := range out {
-		out[i].Outbox = true
+	for _, n := range only {
+		if !slices.ContainsFunc(out, func(r Resource) bool { return r.Name == n }) {
+			return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+		}
 	}
-	return Link(out)
+	for i := range out {
+		out[i].Outbox = len(only) == 0 || slices.Contains(only, out[i].Name)
+	}
+	return Link(out), nil
 }
 
 // EdgeName is the name of the edge a Ref field is: the field without its _id, and the name of the link to the target.

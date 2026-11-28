@@ -156,6 +156,11 @@ func purgeKeys(ctx context.Context, s model.Store, period, age time.Duration, st
 func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (model.Store, func(), error) {
 	url, kind := getenv("DATABASE_URL"), getenv("Z0_STORE")
 	mode := getenv("Z0_SCHEMA_CHECK")
+	if c.handler != nil {
+		if _, err := model.EnableOutbox(rs, c.handlerFor); err != nil {
+			return nil, nil, wrongSetup(err)
+		}
+	}
 	switch {
 	case mode != "" && mode != "warn":
 		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))

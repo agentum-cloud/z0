@@ -25,6 +25,7 @@ func RunRunner(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 	for name, fn := range map[string]func(*testing.T, model.Store){
 		"WriteHasMessage":       emissionOfTheOps,
 		"NoMessageWithoutWrite": emissionNone,
+		"OnlyTheSet":            emissionSet,
 		"RetriedOnce":           emissionRetried,
 		"RetryBounded":          runnerRetryBounded,
 		"ClaimExclusiveLease":   runnerLease,
@@ -60,9 +61,14 @@ func (p *probe) fresh() (out []model.Message) {
 	}
 }
 
-func apiOver(t *testing.T, s model.Store, actor string) http.Handler {
+// apiOver is the API of s as actor, with the outbox on for the resources named in only (every one when none).
+func apiOver(t *testing.T, s model.Store, actor string, only ...string) http.Handler {
 	t.Helper()
-	h, err := rest.Handler(model.EnableOutbox(Resources()), s)
+	rs, err := model.EnableOutbox(Resources(), only)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := rest.Handler(rs, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +148,35 @@ func emissionNone(t *testing.T, s model.Store) {
 	}
 	if call(plain, "POST", "/orders", `{"number":"P"}`).code != 201 || len(p.fresh()) != 0 {
 		t.Error("an API without an outbox wrote a message")
+	}
+}
+
+// emissionSet: with the outbox on for the order resource only, a write of an order leaves its message and a write of a product, in one
+// batch with it or alone, leaves none, whatever the op.
+func emissionSet(t *testing.T, s model.Store) {
+	h, p := apiOver(t, s, "alice", "order"), &probe{t: t, s: s, seen: map[string]bool{}}
+	prod := `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"A"}`
+	pid := mustCreate(t, h, "products", prod).rec["id"].(string)
+	for _, r := range []reply{
+		call(h, "PATCH", "/products/"+pid, `{"price":2}`), call(h, "DELETE", "/products/"+pid, ""), call(h, "POST", "/products/"+pid+"/restore", ""),
+	} {
+		if r.code/100 != 2 {
+			t.Fatalf("a write of a product: %d %s", r.code, r.body)
+		}
+	}
+	if n := len(p.fresh()); n != 0 {
+		t.Fatalf("four writes of a product left %d messages, want 0", n)
+	}
+	mustCreate(t, h, "orders", `{"number":"A"}`)
+	if got := p.fresh(); len(got) != 1 || got[0].Resource != "order" {
+		t.Fatalf("a write of an order left %+v, want one message of order", got)
+	}
+	if r := call(h, "POST", "/batch", `{"operations":[{"resource":"orders","op":"create","body":{"number":"B"}},{"resource":"products","op":"create","body":`+
+		`{"name":"y","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B"}}]}`); r.code != 200 {
+		t.Fatalf("batch: %d %s", r.code, r.body)
+	}
+	if got := p.fresh(); len(got) != 1 || got[0].Resource != "order" {
+		t.Errorf("a batch of an order and a product left %+v, want one message of order", got)
 	}
 }
 

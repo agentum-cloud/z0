@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ type sink struct {
 	actor  bool
 }
 
-func (s *sink) handle(ctx context.Context, e Event) error {
+func (s *sink) handle(ctx context.Context, _ http.Handler, e Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = append(s.events, e)
@@ -90,7 +91,7 @@ func TestWithoutAHandlerThereIsNoOutboxTable(t *testing.T) {
 		t.Fatalf("ddl without a handler: %d, has the outbox: %t", code, strings.Contains(out, "z0_outbox"))
 	}
 	var o, e syncBuffer
-	h := WithHandler(func(context.Context, Event) error { return nil })
+	h := WithHandler(func(context.Context, http.Handler, Event) error { return nil })
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, h); code != 0 || !strings.Contains(o.String(), `CREATE TABLE "z0_outbox"`) || !strings.Contains(o.String(), "z0_outbox_due_idx") {
 		t.Fatalf("ddl with a handler: %d %s", code, e.String())
 	}
@@ -105,7 +106,7 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 	old := handlerGrace
 	handlerGrace = 100 * time.Millisecond
 	defer func() { handlerGrace = old }()
-	a, ts := memoryApp(t, []Interface{Order{}}, quick, WithHandler(func(ctx context.Context, e Event) error {
+	a, ts := memoryApp(t, []Interface{Order{}}, quick, WithHandler(func(ctx context.Context, _ http.Handler, e Event) error {
 		select {
 		case in <- struct{}{}:
 		default:
@@ -126,7 +127,7 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 
 func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t *testing.T) {
 	u := applied(t)
-	h := WithHandler(func(context.Context, Event) error { return nil })
+	h := WithHandler(func(context.Context, http.Handler, Event) error { return nil })
 	var o, e syncBuffer
 	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, h)
 	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox" is missing`) || !strings.Contains(e.String(), "ddl") {
@@ -137,14 +138,14 @@ func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t 
 func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 	u := scratch(t)
 	var o, e syncBuffer
-	nop := WithHandler(func(context.Context, Event) error { return nil })
+	nop := WithHandler(func(context.Context, http.Handler, Event) error { return nil })
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, nop); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
 	var mu sync.Mutex
 	seen := map[string]int{}
-	h := WithHandler(func(_ context.Context, ev Event) error {
+	h := WithHandler(func(_ context.Context, _ http.Handler, ev Event) error {
 		mu.Lock()
 		seen[ev.ID]++
 		mu.Unlock()
@@ -192,7 +193,7 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	u := scratch(t)
 	var o, e syncBuffer
-	nop := WithHandler(func(context.Context, Event) error { return nil })
+	nop := WithHandler(func(context.Context, http.Handler, Event) error { return nil })
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, nop); code != 0 {
 		t.Fatal(e.String())
 	}
@@ -206,7 +207,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	in, release := make(chan string, 1), make(chan struct{})
 	defer close(release)
-	a, err := New([]Interface{Order{}}, short, WithHandler(func(_ context.Context, ev Event) error {
+	a, err := New([]Interface{Order{}}, short, WithHandler(func(_ context.Context, _ http.Handler, ev Event) error {
 		in <- ev.ID
 		<-release // the runner "dies": its handler never ends
 		return nil
@@ -222,7 +223,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	first := <-in
 	got := make(chan string, 1)
-	b, err := New([]Interface{Order{}}, short, WithHandler(func(_ context.Context, ev Event) error { got <- ev.ID; return nil }))
+	b, err := New([]Interface{Order{}}, short, WithHandler(func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	g := envOf("Z0_DEV_DATABASE_URL", scratch(t))
 	dir := t.TempDir() + "/migrations"
-	h := WithHandler(func(context.Context, Event) error { return nil })
+	h := WithHandler(func(context.Context, http.Handler, Event) error { return nil })
 	mig := func(opts []Option, args ...string) (int, string) {
 		var o, e syncBuffer
 		code := run(context.Background(), append([]string{"migrate"}, args...), g, nil, &o, &e, []Interface{Order{}}, opts...)
@@ -262,7 +263,7 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 
 // A second WithHandler, or a nil one, is refused by New and by Run (exit 2), never a handler silently replaced or none.
 func TestWithHandlerTwiceOrNilIsRefused(t *testing.T) {
-	nop := func(context.Context, Event) error { return nil }
+	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, opts := range map[string][]Option{
 		"twice": {WithHandler(nop), WithHandler(nop)},
 		"nil":   {WithHandler(nil)},

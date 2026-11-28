@@ -52,7 +52,10 @@ func TestOutboxOfAPolicy(t *testing.T) {
 			n, last = n+1, m
 		}
 	}
-	on := model.EnableOutbox(rs)
+	on, err := model.EnableOutbox(rs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := write(on, "mallory"); err == nil {
 		t.Fatal("the policy let mallory write")
 	}
@@ -86,7 +89,10 @@ func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 	rs := model.Link([]model.Resource{note})
 	s := memstore.New(rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	rs = model.EnableOutbox(rs)
+	rs, err := model.EnableOutbox(rs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := model.WithActor(t.Context(), model.Actor{ID: "mallory"})
 	var refused error
 	if err := s.Do(ctx, func(tx model.Tx) error {

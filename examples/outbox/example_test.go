@@ -12,10 +12,10 @@ import (
 	"github.com/agentum-cloud/z0/examples/outbox"
 )
 
-// Three writes of a task, three events, each handled once.
+// Three writes of a task, three events, each handled once; the first is answered by a write back, which the handler skips.
 func Example() {
 	var fx outbox.Effects
-	app, err := z0.New([]z0.Interface{outbox.Task{}}, z0.InMemory(), z0.WithHandler(fx.Handle))
+	app, err := z0.New([]z0.Interface{outbox.Task{}}, z0.InMemory(), z0.WithHandler(fx.Handle, "task"))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -34,8 +34,15 @@ func Example() {
 	}
 	var rec struct{ ID string }
 	_ = json.Unmarshal([]byte(do("POST", "/tasks", `{"title":"write"}`, "")), &rec)
-	do("PATCH", "/tasks/"+rec.ID, `{"title":"rewrite"}`, `"1"`)
-	do("DELETE", "/tasks/"+rec.ID, "", `"2"`)
+	var status string
+	for deadline := time.Now().Add(10 * time.Second); status != "seen" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var got struct{ Status string }
+		_ = json.Unmarshal([]byte(do("GET", "/tasks/"+rec.ID, "", "")), &got)
+		status = got.Status
+	}
+	fmt.Println("status after the create:", status)
+	do("PATCH", "/tasks/"+rec.ID, `{"title":"rewrite"}`, `"2"`)
+	do("DELETE", "/tasks/"+rec.ID, "", `"3"`)
 	for deadline := time.Now().Add(10 * time.Second); len(fx.Done()) < 3 && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -43,6 +50,7 @@ func Example() {
 	slices.Sort(done) // the order of delivery is not promised
 	fmt.Println(strings.Join(done, "\n"))
 	// Output:
+	// status after the create: seen
 	// create task
 	// delete task
 	// patch task
