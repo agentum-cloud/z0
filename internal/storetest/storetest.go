@@ -103,7 +103,7 @@ func same(a, b any) bool {
 	return string(x) == string(y)
 }
 
-func flt(field string, ty model.Type, op string, v any) model.Filter {
+func flt(field string, ty model.Type, op model.Op, v any) model.Filter {
 	return model.Filter{Field: field, Type: ty, Op: op, Value: v}
 }
 
@@ -179,6 +179,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"Queries":       queries,
 		"Types":         types,
 		"EveryType":     everyType,
+		"UnknownOp":     unknownOp,
 		"Unique":        unique,
 		"Transactions":  transactions,
 		"ReadOnlyView":  readOnlyView,

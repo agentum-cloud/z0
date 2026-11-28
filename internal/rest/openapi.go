@@ -302,14 +302,10 @@ func listParams(r model.Resource) []obj {
 		if p.Enum != nil {
 			s["enum"] = p.Enum
 		}
-		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + opWords[p.Op] + " the value", "schema": s})
+		ps = append(ps, obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Ops[p.Op].Words + " the value", "schema": s})
 	}
 	return ps
 }
-
-// opWords says each comparison of a filter parameter in the words of its description.
-var opWords = map[string]string{"eq": "equal to", "gt": "greater than", "gte": "greater than or equal to",
-	"lt": "less than", "lte": "less than or equal to"}
 
 // readBuildInfo is where the program's own name and version come from; the tests that compare a
 // whole OpenAPI document set it to a fixed value.

@@ -168,6 +168,11 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, f := range q.Filters {
+		if _, ok := model.Ops[f.Op]; !ok {
+			return nil, fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Op)
+		}
+	}
 	var rows []model.Record
 next:
 	for _, id := range t.order {
@@ -259,16 +264,5 @@ func matches(rec model.Record, f model.Filter) bool {
 	if v == nil {
 		return false
 	}
-	c := model.Compare(f.Type, v, f.Value)
-	switch f.Op {
-	case "eq":
-		return c == 0
-	case "gt":
-		return c > 0
-	case "gte":
-		return c >= 0
-	case "lt":
-		return c < 0
-	}
-	return c <= 0 // lte
+	return model.Ops[f.Op].Holds(model.Compare(f.Type, v, f.Value))
 }

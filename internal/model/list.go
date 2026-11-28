@@ -67,7 +67,7 @@ var ListParams = []ListParam{
 	{Name: "include_deleted", Type: Bool, Default: false, Desc: "also list the deleted records"},
 }
 
-var rangeOps = []string{"gt", "gte", "lt", "lte"}
+var rangeOps = []Op{Gt, Gte, Lt, Lte}
 
 // ordered says whether a type has an order that ranges and sorting can use.
 func ordered(t Type) bool { return Types[t].Ordered }
@@ -76,7 +76,7 @@ func ordered(t Type) bool { return Types[t].Ordered }
 type Param struct {
 	Name, Field string
 	Type        Type
-	Op          string
+	Op          Op
 	Enum        []string // the values a record can have, for an equality filter on a field with an Enum
 }
 
@@ -87,17 +87,17 @@ func FilterParams(r Resource) []Param {
 	var ps []Param
 	for _, name := range []string{"created_at", "updated_at"} {
 		for _, op := range rangeOps {
-			ps = append(ps, Param{Name: name + "_" + op, Field: name, Type: Time, Op: op})
+			ps = append(ps, Param{Name: name + "_" + string(op), Field: name, Type: Time, Op: op})
 		}
 	}
 	for _, f := range r.Fields {
 		if !f.Filter {
 			continue
 		}
-		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: "eq", Enum: f.Enum})
+		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum})
 		if ordered(f.Type) {
 			for _, op := range rangeOps {
-				ps = append(ps, Param{Name: f.Name + "_" + op, Field: f.Name, Type: f.Type, Op: op})
+				ps = append(ps, Param{Name: f.Name + "_" + string(op), Field: f.Name, Type: f.Type, Op: op})
 			}
 		}
 	}

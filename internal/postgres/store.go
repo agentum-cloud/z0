@@ -299,9 +299,6 @@ func (tx *pgTx) Update(resource string, rec model.Record) error {
 	return nil
 }
 
-// ops maps the operators of a Filter to SQL; the names are a fixed set.
-var ops = map[string]string{"eq": "=", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}
-
 func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	t, err := tx.s.table(resource)
 	if err != nil {
@@ -317,12 +314,12 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		where = append(where, model.LiveSQL)
 	}
 	for _, f := range q.Filters {
-		op, ok := ops[f.Op]
+		op, ok := model.Ops[f.Op]
 		v, vok := t.r.ColumnValue(f.Field, f.Value)
 		if !ok || !vok || !t.cols[f.Field] {
 			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Op)
 		}
-		where = append(where, `"`+f.Field+`" `+op+" "+arg(v))
+		where = append(where, `"`+f.Field+`" `+op.SQL+" "+arg(v))
 	}
 	dir, after := "ASC", ">"
 	if q.Desc {

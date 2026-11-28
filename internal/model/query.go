@@ -14,8 +14,35 @@ import (
 type Filter struct {
 	Field string
 	Type  Type
-	Op    string // "eq", "gt", "gte", "lt" or "lte"
+	Op    Op
 	Value any
+}
+
+// Op is the comparison of a Filter. Ops is its one table: a Store, the filter parameters and OpenAPI all read it, so a
+// new Op is a row there and a constant here. A Store given an Op that is not a row fails; it never guesses.
+type Op string
+
+const (
+	Eq  Op = "eq"
+	Gt  Op = "gt"
+	Gte Op = "gte"
+	Lt  Op = "lt"
+	Lte Op = "lte"
+)
+
+// OpInfo says what an Op means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of
+// (record value, filter value) satisfies it.
+type OpInfo struct {
+	SQL, Words string
+	Holds      func(c int) bool
+}
+
+var Ops = map[Op]OpInfo{
+	Eq:  {"=", "equal to", func(c int) bool { return c == 0 }},
+	Gt:  {">", "greater than", func(c int) bool { return c > 0 }},
+	Gte: {">=", "greater than or equal to", func(c int) bool { return c >= 0 }},
+	Lt:  {"<", "less than", func(c int) bool { return c < 0 }},
+	Lte: {"<=", "less than or equal to", func(c int) bool { return c <= 0 }},
 }
 
 // Position is where a page ended: the sort value and the id of its last record.

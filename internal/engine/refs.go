@@ -55,7 +55,7 @@ func checkTargets(tx model.Tx, r model.Resource, rec model.Record) error {
 func checkNotNamed(tx model.Tx, r model.Resource, id string) error {
 	for _, in := range r.Inbound {
 		recs, err := tx.List(in.From, model.Query{
-			Filters:   []model.Filter{{Field: in.Field, Type: model.Ref, Op: "eq", Value: id}},
+			Filters:   []model.Filter{{Field: in.Field, Type: model.Ref, Op: model.Eq, Value: id}},
 			SortField: "created_at", SortType: model.Time, Limit: 2,
 		})
 		if err != nil {
