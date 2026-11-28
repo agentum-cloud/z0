@@ -30,8 +30,9 @@ func (f failOnce) List(resource string, q model.Query) ([]model.Record, error) {
 	return f.Tx.List(resource, q)
 }
 
-// An error of the Reader is the database's, not a refusal: a serialization failure (40001) in the read of a rule runs the transaction
-// again, rule included, and the second run commits; an error that the rule returns itself is a refusal and is not run again.
+// An error of the Reader is the database's, not a refusal: an error with the code of a serialization failure (40001), which
+// failOnce injects as a *pgconn.PgError in the read of a rule (it is not a real conflict between two transactions), runs the
+// transaction again, rule included, and the second run commits; an error that the rule returns itself is a refusal and is not run again.
 func TestAReaderSerializationFailureIsRetriedNotRefused(t *testing.T) {
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "team", Type: model.String, Enum: []string{"a", "b"}, Filter: true}}}
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}, {Name: "team", Type: model.String, Enum: []string{"a", "b"}}}}

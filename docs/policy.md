@@ -29,6 +29,11 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 A rule must be a **pure function** of its arguments and its reads: a serialization failure (PostgreSQL 40001) runs the
 transaction again, and the rule with it. Do not count, log to a ledger or call another service in it.
 
+The rule runs inside the transaction and the `Reader` takes no context, so a rule that blocks holds the transaction and the
+timeout of the request does not reach it: wait on nothing but the Reader. A rule that panics writes nothing; on the REST path
+net/http aborts the connection with no answer, and through `/mcp` the call answers 500. A get of a deleted record asks the
+rule twice, first as for a live one, then with `IncludeDeleted` set; a refusal of the second is a 404.
+
 An error the rule returns refuses the request: 403, logged at error level, never shown to the client (the body says only
 that a policy refused it). An error of the Reader is the database's and is not a refusal: it is returned as it is, so a
 serialization failure is retried and a database that fails answers 5xx. Return the Reader's error, never `Deny()` for it.
