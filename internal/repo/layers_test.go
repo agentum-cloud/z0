@@ -55,7 +55,7 @@ func listPackages(t *testing.T, dir string) []listedPkg {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list: %v", err)
+		t.Fatalf("go list: %v%s", err, stderrOf(err))
 	}
 	var pkgs []listedPkg
 	d := jsontext.NewDecoder(bytes.NewReader(out))
