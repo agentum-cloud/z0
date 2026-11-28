@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -27,11 +28,15 @@ const (
 	MaxAttempts = 10
 	poll        = time.Second // how long an idle runner waits before it looks again
 	// ponytail: a poll, not LISTEN/NOTIFY; an app that needs a message delivered in under a second adds it.
+	// ponytail: one runner delivers one message at a time, two transactions each: roughly 250-500 messages/s against thousands of
+	// writes/s, so a sustained burst grows the backlog. Several runners (each its own id) multiply it; batch claims if that is short.
 	purgeEvery = time.Hour
 	keep       = 7 * 24 * time.Hour // how long a delivered message stays
 	maxError   = 500                // the longest last_error kept
 	retries    = 20                 // how many times a transaction that PostgreSQL refuses to serialize is asked again
 )
+
+var errLeaseEnded = errors.New("the lease ended after the last attempt")
 
 // Handler delivers one message. It returns nil when the effect is done.
 type Handler func(ctx context.Context, m model.Message) error
@@ -80,14 +85,17 @@ func (r *Runner) Run(ctx context.Context) {
 func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 	now := r.Now()
 	var m model.Message
-	if err := r.do(ctx, func(tx model.Tx) (err error) { m, worked, err = tx.Claim(r.ID, now, r.Lease, r.Max); return err }); err != nil || !worked {
+	if err := r.do(ctx, func(tx model.Tx) (err error) { m, worked, err = tx.Claim(r.ID, now, r.Lease); return err }); err != nil || !worked {
 		return false, err
 	}
 	// The handler runs as the system: no actor, no policy. ctx is the app's, not the request's, and its cancel does not cut
 	// a delivery that has begun; the lease does.
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.Lease)
 	defer cancel()
-	herr := r.deliver(hctx, m)
+	herr := errLeaseEnded // a claim past the last attempt: the runner of the last one died, so the handler is not called again
+	if m.Attempts <= r.Max {
+		herr = r.deliver(hctx, m)
+	}
 	end := func(tx model.Tx) (held bool, err error) { return tx.Done(m.ID, r.ID) }
 	switch {
 	case herr == nil:
@@ -129,7 +137,10 @@ func (r *Runner) do(ctx context.Context, fn func(tx model.Tx) error) (err error)
 	return err
 }
 
+// clip makes the text of an error fit last_error: PostgreSQL refuses invalid UTF-8 and NUL in text, and a message that
+// cannot be ended waits a whole lease.
 func clip(s string) string {
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 	if utf8.RuneCountInString(s) > maxError {
 		return string([]rune(s)[:maxError])
 	}

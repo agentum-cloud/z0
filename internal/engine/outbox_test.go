@@ -40,7 +40,7 @@ func TestOutboxOfAPolicy(t *testing.T) {
 			var m model.Message
 			var ok bool
 			if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-				m, ok, err = tx.Claim("r", at.AddDate(10, 0, 0), time.Minute, 1)
+				m, ok, err = tx.Claim("r", at.AddDate(10, 0, 0), time.Minute)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -95,7 +95,7 @@ func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 	}
 	var ok bool
 	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-		_, ok, err = tx.Claim("r", at.AddDate(10, 0, 0), time.Minute, 1)
+		_, ok, err = tx.Claim("r", at.AddDate(10, 0, 0), time.Minute)
 		return err
 	}); err != nil || ok {
 		t.Fatalf("a refused write left a message (claimed %v, err %v)", ok, err)

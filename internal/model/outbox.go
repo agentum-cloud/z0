@@ -56,11 +56,11 @@ type Message struct {
 type OutboxTx interface {
 	// Enqueue writes m (its ID set by the caller) as pending with no attempt, due at m.At, in this transaction.
 	Enqueue(m Message) error
-	// Claim takes the one message that is pending and due, or claimed with a lease that ended, and has made fewer than
-	// max attempts, earliest due first. It sets claimed, the runner, the lease end now+lease and one more attempt. A
-	// claimed message with a finished lease that has made max attempts becomes dead instead. Two runners never get the
-	// same message from two overlapping transactions.
-	Claim(runner string, now time.Time, lease time.Duration, max int) (m Message, ok bool, err error)
+	// Claim takes the one message that is pending and due, or claimed with a lease that ended, earliest due first. It
+	// sets claimed, the runner, the lease end now+lease and one more attempt. It counts attempts and never limits them:
+	// the caller buries the message that has made too many. Two runners never get the same message from two overlapping
+	// transactions.
+	Claim(runner string, now time.Time, lease time.Duration) (m Message, ok bool, err error)
 	// Done marks the claimed message delivered; held is false when the runner no longer holds it.
 	Done(id, runner string) (held bool, err error)
 	// Retry puts the claimed message back to pending, due at due, with the error of the failed delivery.

@@ -49,7 +49,7 @@ func (p *probe) fresh() (out []model.Message) {
 	p.n++
 	now := t0.AddDate(100*p.n, 0, 0)
 	for {
-		m, ok := claim(p.t, p.s, "probe", now, 99)
+		m, ok := claim(p.t, p.s, "probe", now)
 		if !ok {
 			return out
 		}

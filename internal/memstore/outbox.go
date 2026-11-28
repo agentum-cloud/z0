@@ -46,19 +46,14 @@ func (tx *memTx) Enqueue(m model.Message) error {
 	return nil
 }
 
-func (tx *memTx) Claim(runner string, now time.Time, lease time.Duration, max int) (model.Message, bool, error) {
+func (tx *memTx) Claim(runner string, now time.Time, lease time.Duration) (model.Message, bool, error) {
 	if !tx.write {
 		return model.Message{}, false, model.ErrReadOnly
 	}
 	var best *model.Message
 	for _, id := range tx.s.outbox.order {
 		m := tx.s.outbox.rows[id]
-		switch {
-		case m.Status == model.MsgClaimed && !m.ClaimedUntil.After(now) && m.Attempts >= max:
-			m.Status, m.ClaimedBy, m.LastError = model.MsgDead, "", "the lease ended after the last attempt"
-			tx.put(m)
-		case m.Attempts >= max:
-		case m.Status == model.MsgPending && !m.Due.After(now), m.Status == model.MsgClaimed && !m.ClaimedUntil.After(now):
+		if m.Status == model.MsgPending && !m.Due.After(now) || m.Status == model.MsgClaimed && !m.ClaimedUntil.After(now) {
 			if best == nil || m.Due.Before(best.Due) {
 				best = &m
 			}
@@ -121,15 +116,21 @@ func (tx *memTx) PurgeOutbox(before time.Time) (int, error) {
 	if !tx.write {
 		return 0, model.ErrReadOnly
 	}
+	rows, order := tx.s.outbox.rows, tx.s.outbox.order
+	kept := make([]string, 0, len(order))
 	n := 0
-	for _, id := range slices.Clone(tx.s.outbox.order) {
-		if m := tx.s.outbox.rows[id]; m.Status == model.MsgDelivered && m.At.Before(before) {
-			rows, order := tx.s.outbox.rows, slices.Clone(tx.s.outbox.order)
-			tx.undos = append(tx.undos, func() { rows[id], tx.s.outbox.order = m, order })
+	for _, id := range order {
+		if m := rows[id]; m.Status == model.MsgDelivered && m.At.Before(before) {
+			tx.undos = append(tx.undos, func() { rows[id] = m })
 			delete(rows, id)
-			tx.s.outbox.order = slices.DeleteFunc(tx.s.outbox.order, func(x string) bool { return x == id })
 			n++
+		} else {
+			kept = append(kept, id)
 		}
+	}
+	if n > 0 {
+		tx.undos = append(tx.undos, func() { tx.s.outbox.order = order })
+		tx.s.outbox.order = kept
 	}
 	return n, nil
 }

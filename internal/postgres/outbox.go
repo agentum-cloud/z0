@@ -60,21 +60,18 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 	return err
 }
 
-// Claim buries the claimed messages whose lease ended after their last attempt, then takes one message: FOR UPDATE
-// SKIP LOCKED makes two runners that claim at once take two different rows.
-func (tx *pgTx) Claim(runner string, now time.Time, lease time.Duration, max int) (model.Message, bool, error) {
+// Claim takes one message in one indexed statement (the index of the rows still to deliver, ordered by due time): FOR UPDATE
+// SKIP LOCKED makes two runners that claim at once take two different rows. It never reads the rest of the table, so under
+// SERIALIZABLE it takes no lock that the writes of the app would conflict with.
+func (tx *pgTx) Claim(runner string, now time.Time, lease time.Duration) (model.Message, bool, error) {
 	if !tx.write {
 		return model.Message{}, false, model.ErrReadOnly
 	}
-	if _, err := tx.q.Exec(tx.ctx, `UPDATE `+outboxName+` SET status = 'dead', claimed_by = NULL, claimed_until = NULL,
-		last_error = 'the lease ended after the last attempt' WHERE status = 'claimed' AND claimed_until <= $1 AND attempts >= $2`, now, max); err != nil {
-		return model.Message{}, false, err
-	}
 	m, err := scanMessage(tx.q.QueryRow(tx.ctx, `UPDATE `+outboxName+` SET status = 'claimed', claimed_by = $1, claimed_until = $2, attempts = attempts + 1
-		WHERE id = (SELECT id FROM `+outboxName+` WHERE attempts < $4
-			AND ((status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3))
+		WHERE id = (SELECT id FROM `+outboxName+`
+			WHERE (status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3)
 			ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+outboxSel, runner, now.Add(lease), now, max))
+		RETURNING `+outboxSel, runner, now.Add(lease), now))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Message{}, false, nil
 	}

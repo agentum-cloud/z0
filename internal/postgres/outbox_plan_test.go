@@ -32,7 +32,7 @@ func TestAClaimDoesNotScanTheOutboxTable(t *testing.T) {
 		if err := tx.QueryRow(t.Context(), seq).Scan(&before); err != nil {
 			return err
 		}
-		if _, ok, err := s.ClaimForTest(t.Context(), tx, "r1", time.Now(), time.Minute, 10); err != nil || !ok {
+		if _, ok, err := s.ClaimForTest(t.Context(), tx, "r1", time.Now(), time.Minute); err != nil || !ok {
 			return errors.Join(errors.New("claim failed"), err)
 		}
 		if err := tx.QueryRow(t.Context(), seq).Scan(&scans); err != nil {

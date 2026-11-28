@@ -58,10 +58,10 @@ func enqueue(t *testing.T, s model.Store, ms ...model.Message) {
 	}
 }
 
-func claim(t *testing.T, s model.Store, runner string, now time.Time, max int) (m model.Message, ok bool) {
+func claim(t *testing.T, s model.Store, runner string, now time.Time) (m model.Message, ok bool) {
 	t.Helper()
 	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-		m, ok, err = tx.Claim(runner, now, lease, max)
+		m, ok, err = tx.Claim(runner, now, lease)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func noMessageWithoutWrite(t *testing.T, s model.Store) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := claim(t, s, "r1", t0.Add(time.Hour), 3); ok {
+	if _, ok := claim(t, s, "r1", t0.Add(time.Hour)); ok {
 		t.Error("a runner claimed the message of a rolled back transaction")
 	}
 }
@@ -139,14 +139,14 @@ func noMessageWithoutWrite(t *testing.T, s model.Store) {
 func claimExclusive(t *testing.T, s model.Store) {
 	m := message("create", t0.Add(time.Second))
 	enqueue(t, s, m)
-	if _, ok := claim(t, s, "r1", t0, 3); ok {
+	if _, ok := claim(t, s, "r1", t0); ok {
 		t.Fatal("a message was claimed before it was due")
 	}
-	got, ok := claim(t, s, "r1", t0.Add(time.Second), 3)
+	got, ok := claim(t, s, "r1", t0.Add(time.Second))
 	if !ok || got.ID != m.ID || got.Status != model.MsgClaimed || got.Attempts != 1 || got.ClaimedBy != "r1" || !got.ClaimedUntil.Equal(t0.Add(time.Second+lease)) {
 		t.Fatalf("claim = %+v, %v", got, ok)
 	}
-	if _, ok := claim(t, s, "r2", t0.Add(30*time.Second), 3); ok {
+	if _, ok := claim(t, s, "r2", t0.Add(30*time.Second)); ok {
 		t.Error("a second runner took a message under a live lease")
 	}
 	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r2") }) {
@@ -158,8 +158,8 @@ func claimExclusive(t *testing.T, s model.Store) {
 func leaseExpires(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	enqueue(t, s, m)
-	claim(t, s, "r1", t0, 3)
-	got, ok := claim(t, s, "r2", t0.Add(lease), 3)
+	claim(t, s, "r1", t0)
+	got, ok := claim(t, s, "r2", t0.Add(lease))
 	if !ok || got.ID != m.ID || got.ClaimedBy != "r2" || got.Attempts != 2 {
 		t.Fatalf("claim after the lease = %+v, %v", got, ok)
 	}
@@ -174,15 +174,14 @@ func leaseExpires(t *testing.T, s model.Store) {
 	}
 }
 
-// retryBounded and terminates: a message that always fails is claimed max times, then dead, and never again; a
-// message whose runner died on its last attempt becomes dead when the lease ends.
+// retryBounded and terminates: a message that always fails is claimed max times, then buried by its runner, and never claimed again.
 func retryBounded(t *testing.T, s model.Store) {
 	const max = 3
 	m := message("create", t0)
 	enqueue(t, s, m)
 	now := t0
 	for i := 1; i <= max; i++ {
-		got, ok := claim(t, s, "r1", now, max)
+		got, ok := claim(t, s, "r1", now)
 		if !ok || got.Attempts != i {
 			t.Fatalf("claim %d = %+v, %v", i, got, ok)
 		}
@@ -194,7 +193,7 @@ func retryBounded(t *testing.T, s model.Store) {
 			if p := peek(t, s, m.ID); p.Status != model.MsgPending || !p.Due.Equal(due) || p.LastError != "failed" || p.ClaimedBy != "" {
 				t.Fatalf("after Retry %d: %+v", i, p)
 			}
-			if _, ok := claim(t, s, "r1", due.Add(-time.Second), max); ok {
+			if _, ok := claim(t, s, "r1", due.Add(-time.Second)); ok {
 				t.Fatal("claimed before the back-off ended")
 			}
 			now = due
@@ -205,24 +204,10 @@ func retryBounded(t *testing.T, s model.Store) {
 	if p := peek(t, s, m.ID); p.Status != model.MsgDead || p.LastError != "gave up" {
 		t.Fatalf("after Bury: %+v", p)
 	}
-	if _, ok := claim(t, s, "r2", now.Add(24*time.Hour), max); ok {
+	if _, ok := claim(t, s, "r2", now.Add(24*time.Hour)); ok {
 		t.Error("a dead message was claimed")
 	}
 
-	// the runner died on the last attempt: the lease ends, the message is dead and not claimed
-	d := message("delete", t0)
-	enqueue(t, s, d)
-	for i := range max {
-		if _, ok := claim(t, s, "r1", t0.Add(time.Duration(i)*lease), max); !ok {
-			t.Fatalf("claim %d of the message that is never ended", i+1)
-		}
-	}
-	if _, ok := claim(t, s, "r2", t0.Add(max*lease), max); ok {
-		t.Error("a message past its last attempt was claimed")
-	}
-	if p := peek(t, s, d.ID); p.Status != model.MsgDead {
-		t.Errorf("a message whose last lease ended is %q, want dead", p.Status)
-	}
 }
 
 // ofTheHolder: Retry and Bury, like Done, change only the message a runner holds.
@@ -234,7 +219,7 @@ func ofTheHolder(t *testing.T, s model.Store) {
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r1") }) {
 		t.Error("a runner changed a pending message it does not hold")
 	}
-	claim(t, s, "r1", t0, 3)
+	claim(t, s, "r1", t0)
 	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "r2", t0, "x") }) ||
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "r2", "x") }) {
 		t.Error("a runner changed a message another one holds")
@@ -248,7 +233,7 @@ func earliestDueFirst(t *testing.T, s model.Store) {
 	late, early := message("create", t0.Add(2*time.Second)), message("create", t0.Add(time.Second))
 	enqueue(t, s, late, early)
 	for _, want := range []string{early.ID, late.ID} {
-		if got, ok := claim(t, s, "r1", t0.Add(time.Hour), 3); !ok || got.ID != want {
+		if got, ok := claim(t, s, "r1", t0.Add(time.Hour)); !ok || got.ID != want {
 			t.Fatalf("claimed %v (%v), want %s", got.ID, ok, want)
 		}
 	}
@@ -259,7 +244,7 @@ func purge(t *testing.T, s model.Store) {
 	old, fresh, pending := message("create", t0), message("create", t0.Add(48*time.Hour)), message("create", t0.Add(time.Hour))
 	enqueue(t, s, old, fresh)
 	for range 2 {
-		m, _ := claim(t, s, "r1", t0.Add(72*time.Hour), 3)
+		m, _ := claim(t, s, "r1", t0.Add(72*time.Hour))
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r1") })
 	}
 	enqueue(t, s, pending)
@@ -285,7 +270,7 @@ func outboxReadOnly(t *testing.T, s model.Store) {
 	if !errors.Is(err, model.ErrReadOnly) {
 		t.Errorf("Enqueue in a View = %v, want ErrReadOnly", err)
 	}
-	err = s.View(t.Context(), func(tx model.Tx) error { _, _, err := tx.Claim("r1", t0, lease, 3); return err })
+	err = s.View(t.Context(), func(tx model.Tx) error { _, _, err := tx.Claim("r1", t0, lease); return err })
 	if !errors.Is(err, model.ErrReadOnly) {
 		t.Errorf("Claim in a View = %v, want ErrReadOnly", err)
 	}
@@ -314,7 +299,7 @@ func claimRace(t *testing.T, s model.Store) {
 			for {
 				var m model.Message
 				var ok bool
-				err := s.Do(t.Context(), func(tx model.Tx) (err error) { m, ok, err = tx.Claim(runner, t0, lease, 3); return err })
+				err := s.Do(t.Context(), func(tx model.Tx) (err error) { m, ok, err = tx.Claim(runner, t0, lease); return err })
 				if errors.Is(err, model.ErrContention) {
 					continue
 				}
@@ -353,7 +338,7 @@ func leaseEndedOnTheLastAttempt(t *testing.T, s model.Store) {
 	enqueue(t, s, m)
 	const max = 2
 	for i := range max {
-		if _, ok := claim(t, s, "dead", t0.Add(time.Duration(i)*lease), max); !ok {
+		if _, ok := claim(t, s, "dead", t0.Add(time.Duration(i)*lease)); !ok {
 			t.Fatalf("claim %d", i+1)
 		}
 	}

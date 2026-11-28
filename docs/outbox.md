@@ -33,14 +33,16 @@ same as before.
 - **Back-off, then dead.** When `h` returns an error (or panics), the message goes back to `pending`, due again `attempts^4`
   seconds after: 1 s, 16 s, 81 s, 4 min, ... After the tenth attempt it is `dead` and never claimed again. Each failure and each
   dead message is one `slog` line at error level with the message id and the attempt. The error text (500 characters at most)
-  is kept in `last_error`.
+  is kept in `last_error`: it is the text of your error, so keep record data out of it.
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
   message is retried after the ones behind it, and instances race).
 - **No actor, no policy.** `h` runs as the system: its context has no actor, and no policy applies to what it does through
   z0. When the app stops (`Close`, or the signal of `Run`), the handler in flight has 30 seconds to end; after that the
-  message stays claimed until its lease ends and another runner takes it.
-- **Housekeeping.** The runner deletes `delivered` messages older than 7 days, hourly. The Idempotency-Keys are purged
-  by the app as before.
+  message stays claimed until its lease ends and another runner takes it. The handler's context is not cancelled at `Close`:
+  a handler that is still running goes on, with the lease as its only deadline.
+- **Housekeeping.** The runner deletes `delivered` messages older than 7 days, hourly. `dead` messages are never deleted
+  (they are what you look at and run again), so a handler that fails for good makes the table grow; delete them yourself when
+  you have read them. The Idempotency-Keys are purged by the app as before.
 
 ## The table
 
@@ -121,6 +123,10 @@ patch task
 
 - **No exactly once at the provider**, only at least once: dedup by `Event.ID` is yours.
 - **One handler per app.** There is no fan-out per consumer and no filter per resource: `h` switches on `e.Resource` and
-  `e.Op`. A second consumer is a second program on the same table, or `h` calling both.
+  `e.Op`. A second consumer is a second program on the same table, or `h` calling both. Given twice, `WithHandler` keeps the
+  last.
+- **No throughput beyond one runner's.** A runner delivers one message at a time, in two transactions (claim, end): roughly
+  250 to 500 messages a second, against thousands of writes a second. A sustained burst of writes makes the backlog of
+  `pending` messages grow until the burst ends; more instances on the database deliver in parallel.
 - **No data in the message, no ordering, no per-message settings.** The lease (60 s), the attempts (10) and the poll (1 s)
   are fixed.
