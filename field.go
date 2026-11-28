@@ -139,7 +139,7 @@ func (b *FieldBuilder) Sort() *FieldBuilder { b.f.Sort = true; return b }
 // Comment describes the field in words for people and agents: it is the description of the field in the OpenAPI document and in the
 // forms of the hypermedia API (so the explorer and the MCP tools show it). It is 1 to 500 characters.
 func (b *FieldBuilder) Comment(text string) *FieldBuilder {
-	if n := utf8.RuneCountInString(strings.TrimSpace(text)); n == 0 {
+	if strings.TrimSpace(text) == "" {
 		b.err = errors.New("the Comment is empty")
 	} else if utf8.RuneCountInString(text) > model.MaxComment {
 		b.err = fmt.Errorf("the Comment has %d characters, at most %d", utf8.RuneCountInString(text), model.MaxComment)

@@ -53,11 +53,13 @@ type Field struct {
 	Inverse string
 }
 
+// MaxComment is the most characters a field's Comment may have.
+const MaxComment = 500
+
 // The most characters a String may have when its field sets no MaxLen, and the most an indexed String (Filter,
 // Sort or Unique) may have: at 4 bytes a character, 500 stay under the 2,704 bytes that a PostgreSQL btree entry
 // can hold, so a longer value answers 400 and never reaches the index to fail there with a 500.
 const (
-	MaxComment = 500 // the most characters a field's Comment may have
 	MaxString  = 4000
 	MaxIndexed = 500
 )

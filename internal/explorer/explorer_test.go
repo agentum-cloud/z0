@@ -64,6 +64,14 @@ func TestTheExplorerCannotBeMadeToRunWhatTheServerSends(t *testing.T) {
 	}
 }
 
+// TestTheFieldsTableHasTheDescription: the Comment of a field is in the form document, so the table of fields has a column for it;
+// the cell is a text node made by el, which is covered by the test above.
+func TestTheFieldsTableHasTheDescription(t *testing.T) {
+	if !regexp.MustCompile(`"limits", "description"\]`).Match(pageHTML) || !strings.Contains(string(pageHTML), `el("td", {}, f.description || "")`) {
+		t.Error("the Fields table has no description column")
+	}
+}
+
 // TestEveryTypeHasAnInputKind: the page draws a field by the name of its type, so a type
 // added to model.Types without a row in the page's KINDS would be drawn by a guess.
 func TestEveryTypeHasAnInputKind(t *testing.T) {
