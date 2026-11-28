@@ -125,6 +125,8 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
 		}
+	default: // a row of the table that this switch does not dispatch
+		return usageError(stderr)
 	}
 	return 0
 }

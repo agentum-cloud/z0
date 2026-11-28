@@ -60,12 +60,17 @@ func TestOnlyTheTableDispatches(t *testing.T) {
 	}
 }
 
-// A row of the table with no dispatch is refused, not served: only serve is the fall-through.
+// A row of the table with no dispatch is refused, not served: only serve is the fall-through. That holds for a migrate row as well.
 func TestARowWithoutDispatchIsRefused(t *testing.T) {
 	all := commands
 	t.Cleanup(func() { commands = all })
-	commands = append(slices.Clone(all), struct{ use, does string }{"foo", "a row that run does not dispatch"})
-	if code, out, errs := do(t, envOf(), []Interface{Order{}}, "foo"); code != 2 || out != "" || !strings.Contains(errs, "usage:") {
-		t.Errorf("a row with no dispatch: %d %q %q", code, out, errs)
+	commands = append(slices.Clone(all),
+		struct{ use, does string }{"foo", "a row that run does not dispatch"},
+		struct{ use, does string }{"migrate foo", "a row that migrate does not dispatch"})
+	for _, args := range [][]string{{"foo"}, {"migrate", "foo"}} {
+		env := envOf("Z0_DEV_DATABASE_URL", "postgres://scratch")
+		if code, out, errs := do(t, env, []Interface{Order{}}, args...); code != 2 || out != "" || !strings.Contains(errs, "usage:") {
+			t.Errorf("%v with no dispatch: %d %q %q", args, code, out, errs)
+		}
 	}
 }
