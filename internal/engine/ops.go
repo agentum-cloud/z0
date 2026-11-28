@@ -78,12 +78,10 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	return rec, emit(tx, r, op, rec, by)
 }
 
-// done is the answer of an operation on a record that exists: the record, true, and the error of its commit.
+// done is the answer of an operation on a record that exists: what its commit returned, and true when it returned the record
+// (it does so also with the error of emit, as the operations always did).
 func done(rec model.Record, err error) (model.Record, bool, error) {
-	if err != nil {
-		return nil, false, err
-	}
-	return rec, true, nil
+	return rec, rec != nil, err
 }
 
 // OpCreate stamps rec as new and commits it.
