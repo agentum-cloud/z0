@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
 
@@ -105,11 +106,17 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		mux.HandleFunc(pattern, p.h)
 	}
 	router := problemRouter(mux)
-	if !o.outbox {
-		return router, nil
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		router.ServeHTTP(w, req.WithContext(model.WithOutbox(req.Context())))
+		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
+		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit.
+		if id := model.ActorFrom(req.Context()).ID; !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
+			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
+			return
+		}
+		if o.outbox {
+			req = req.WithContext(model.WithOutbox(req.Context()))
+		}
+		router.ServeHTTP(w, req)
 	}), nil
 }
 

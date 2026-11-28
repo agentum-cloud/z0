@@ -123,8 +123,8 @@ patch task
 
 - **No exactly once at the provider**, only at least once: dedup by `Event.ID` is yours.
 - **One handler per app.** There is no fan-out per consumer and no filter per resource: `h` switches on `e.Resource` and
-  `e.Op`. A second consumer is a second program on the same table, or `h` calling both. Given twice, `WithHandler` keeps the
-  last.
+  `e.Op`. A second consumer is a second program on the same table, or `h` calling both. Given twice, or given nil, `WithHandler` is
+  refused: `New` returns an error and `Run` exits 2.
 - **No throughput beyond one runner's.** A runner delivers one message at a time, in two transactions (claim, end): roughly
   250 to 500 messages a second, against thousands of writes a second. A sustained burst of writes makes the backlog of
   `pending` messages grow until the burst ends; more instances on the database deliver in parallel.

@@ -131,8 +131,8 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	var errs []error
 	if p, ok := v.(interface{ Plural() string }); ok {
 		r.Plural = p.Plural()
-	} else if m, found := reflect.TypeOf(v).MethodByName("Plural"); found {
-		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Plural is %s (receiver first), want func (%s) Plural() string", r.Name, m.Type, name)))
+	} else if msg := methodFault(v, r.Name, "Plural", "Plural() string"); msg != "" {
+		errs = append(errs, w.at("", msg))
 	}
 	fields := v.Fields()
 	if len(fields) == 0 {
@@ -154,13 +154,13 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		r.Fields = append(r.Fields, mf)
 	}
 	if _, ok := v.(interface{ Edges() []Edge }); !ok {
-		if m, found := reflect.TypeOf(v).MethodByName("Edges"); found {
-			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Edges is %s (receiver first), want func (%s) Edges() []z0.Edge", r.Name, m.Type, name)))
+		if msg := methodFault(v, r.Name, "Edges", "Edges() []z0.Edge"); msg != "" {
+			errs = append(errs, w.at("", msg))
 		}
 	}
 	if _, ok := v.(interface{ Policy() Rule }); !ok {
-		if m, found := reflect.TypeOf(v).MethodByName("Policy"); found {
-			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy is %s (receiver first), want func (%s) Policy() z0.Rule", r.Name, m.Type, name)))
+		if msg := methodFault(v, r.Name, "Policy", "Policy() z0.Rule"); msg != "" {
+			errs = append(errs, w.at("", msg))
 		}
 	}
 	if p, ok := v.(interface{ Policy() Rule }); ok {
@@ -187,6 +187,47 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		}
 	}
 	return r, w, errors.Join(errs...)
+}
+
+// methodFault says why the optional method of a schema type (v, a pointer to it) is not the one z0 wants: it has the
+// name with another signature, or two embedded types give it at the same depth so that Go selects none, and the resource
+// would silently go without it (no policy, no edges). It is "" when v has no such method at all.
+func methodFault(v any, resource, method, want string) string {
+	t := reflect.TypeOf(v)
+	if m, found := t.MethodByName(method); found {
+		return fmt.Sprintf("resource %q: %s is %s (receiver first), want func (%s) %s", resource, method, m.Type, t.Elem().Name(), want)
+	}
+	if embs := embeddedWith(t.Elem(), method, map[reflect.Type]bool{}); len(embs) > 0 {
+		return fmt.Sprintf("resource %q: %s is ambiguous, embedded %s all have it: define func (%s) %s on the resource itself", resource, method, strings.Join(embs, " and "), t.Elem().Name(), want)
+	}
+	return ""
+}
+
+// embeddedWith lists the embedded types below t (not through one that has the method) that have the method.
+func embeddedWith(t reflect.Type, method string, seen map[reflect.Type]bool) []string {
+	var out []string
+	if t.Kind() != reflect.Struct || seen[t] {
+		return nil
+	}
+	seen[t] = true
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.Anonymous {
+			continue
+		}
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		_, a := ft.MethodByName(method)
+		_, b := reflect.PointerTo(ft).MethodByName(method)
+		if a || b {
+			out = append(out, ft.String())
+		} else {
+			out = append(out, embeddedWith(ft, method, seen)...)
+		}
+	}
+	return out
 }
 
 // fieldsPos is where the Fields method of t is declared.

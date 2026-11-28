@@ -260,17 +260,22 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	}
 }
 
-// A second WithHandler replaces the first: only the last handler gets the events.
-func TestTheLastWithHandlerWins(t *testing.T) {
-	first, last := &sink{}, &sink{}
-	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(first.handle), WithHandler(last.handle), quick)
-	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
-		t.Fatalf("create: %d %s", c, b)
-	}
-	last.ops(t, "create")
-	first.mu.Lock()
-	defer first.mu.Unlock()
-	if len(first.events) != 0 {
-		t.Errorf("the first handler got %d events", len(first.events))
+// A second WithHandler, or a nil one, is refused by New and by Run (exit 2), never a handler silently replaced or none.
+func TestWithHandlerTwiceOrNilIsRefused(t *testing.T) {
+	nop := func(context.Context, Event) error { return nil }
+	for name, opts := range map[string][]Option{
+		"twice": {WithHandler(nop), WithHandler(nop)},
+		"nil":   {WithHandler(nil)},
+	} {
+		if a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...); err == nil || exitCode(err) != 2 {
+			if a != nil {
+				a.Close()
+			}
+			t.Errorf("%s: New: %v", name, err)
+		}
+		var o, e syncBuffer
+		if code := run(context.Background(), nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opts...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
+			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
+		}
 	}
 }

@@ -162,6 +162,10 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		return nil, nil, wrongSetup(errors.New("WithPool and InMemory are both given: choose one"))
 	case c.pool != nil && kind != "":
 		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
+	case c.handlers > 1:
+		return nil, nil, wrongSetup(errors.New("WithHandler is given twice: one handler gets every event, so make one that does both"))
+	case c.handlers == 1 && c.handler == nil:
+		return nil, nil, wrongSetup(errors.New("WithHandler is given a nil handler"))
 	case c.memory:
 		return memstore.New(rs...), func() {}, nil
 	case c.pool != nil:

@@ -35,6 +35,7 @@ type config struct {
 	pool       *pgxpool.Pool
 	memory     bool
 	handler    func(context.Context, Event) error
+	handlers   int                  // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
 	tune       func(*outbox.Runner) // a test sets the lease and the clock of the runner
 }
 
@@ -61,7 +62,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff then
 // hold (docs/outbox.md).
 func WithHandler(h func(ctx context.Context, e Event) error) Option {
-	return func(c *config) { c.handler = h }
+	return func(c *config) { c.handler, c.handlers = h, c.handlers+1 }
 }
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
