@@ -111,7 +111,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Default(v)` | the value a create or a replace gives the field when the body has none |
 | `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum, a Text 1,048,576) |
 | `Min(n)`, `Max(n)` | bound an Int |
-| `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it, and `COMMENT ON COLUMN` in the DDL (a new text is a migration) |
+| `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
 z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, which a write sends back in `If-Match`), `created_at`, `updated_at`, `deleted_at` and

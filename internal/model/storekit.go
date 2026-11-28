@@ -43,8 +43,6 @@ type Table struct {
 	Indexes    []Index
 	// ForeignKeys is set by Tables, which knows the table that a Ref field names.
 	ForeignKeys []ForeignKey
-	// Comments is the text of COMMENT ON COLUMN, by column name; a column with no Comment has no entry, so the DDL of an app without comments is unchanged.
-	Comments map[string]string
 }
 
 // ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
@@ -111,14 +109,6 @@ func columnType(f Field) string {
 // ponytail: a list with include_deleted does not use these indexes.
 func (r Resource) Table() Table {
 	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
-	for _, f := range r.Fields {
-		if f.Comment != "" {
-			if t.Comments == nil {
-				t.Comments = map[string]string{}
-			}
-			t.Comments[f.Name] = f.Comment
-		}
-	}
 	for _, u := range r.UniqueIndexes() {
 		t.Indexes = append(t.Indexes, Index{Name: u.Name, Columns: []string{u.Field}, Unique: true, Live: true})
 	}
