@@ -285,11 +285,10 @@ A table the file creates in `public` is a table z0 does not declare, and `migrat
 
 ### The actor in the database
 
-When the request carries an actor (`z0.WithActor`), z0's first statement in the transaction of that request, a write or a read
-(each attempt of a retried write), is `SELECT set_config('z0.actor', <id>, true)`. The setting is local to the transaction: it is gone at
-COMMIT or ROLLBACK, so a pooler in transaction mode never hands it to another request. With no actor z0 sends nothing. With one it is an extra round trip per transaction: 16 writers creating and patching for 4 seconds on a
-loopback PostgreSQL made 12.2k writes a second without an actor and 9.6k with one (three runs each, within 1%); across a network the cost is one latency
-per transaction. A trigger or a policy you wrote reads it as
+When the request carries an actor (`z0.WithActor`), z0 sets `z0.actor` in the transaction of that request, a write or a read
+(each attempt of a retried write): `BEGIN ...; SELECT set_config('z0.actor', <id>, true)` is sent as one statement, so it costs no round trip of its own. An id that is not valid text (a NUL byte, invalid UTF-8) is refused with 400 `invalid_header` before any rule runs. The setting is local to the transaction: it is gone at
+COMMIT or ROLLBACK, so a pooler in transaction mode never hands it to another request. With no actor z0 sends nothing. 16 writers creating and patching for 4 seconds on a loopback PostgreSQL made about 11.1k writes a second without an actor and 9.2k with an
+actor set in a statement of its own; riding the BEGIN, 11.7k and 11.5k (medians of six runs, one laptop). A trigger or a policy you wrote reads it as
 
 ```sql
 NULLIF(current_setting('z0.actor', true), '')

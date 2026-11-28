@@ -70,7 +70,7 @@ func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
 			t.Fatalf("%T: no error", s)
 		}
 		for _, m := range []string{"Policy", "Edges", "Plural"} {
-			if want := m + " is ambiguous, embedded z0.mixA and z0.mixB all have it: define func ("; !strings.Contains(err.Error(), want) {
+			if want := m + " is hidden or ambiguous, embedded z0.mixA and z0.mixB have it and Go selects none: define func ("; !strings.Contains(err.Error(), want) {
 				t.Errorf("%T %s: %v", s, m, err)
 			}
 		}
@@ -90,5 +90,21 @@ func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
 	}
 }
 
+// A field of the resource with the name of a method hides the embedded one: refused with the same words, not opened.
+type hiddenPolicy struct {
+	Schema
+	mixA
+	Policy int
+}
+
+func (hiddenPolicy) Fields() []Field { return []Field{String("a")} }
+
+func TestAFieldThatHidesAnEmbeddedMethodIsRefused(t *testing.T) {
+	_, err := resources([]Interface{hiddenPolicy{}})
+	if err == nil || !strings.Contains(err.Error(), "Policy is hidden or ambiguous, embedded z0.mixA have it") {
+		t.Errorf("%v", err)
+	}
+}
+
 // The embedded fields are read only through reflection; this reads them once so that the linter sees them used.
-var _ = []any{twoMixins{}.mixA, twoMixins{}.mixB, nestedMixins{}.holder, holder{}.mixA, holder{}.mixB, oneMixin{}.mixA, ownOverTwoMixins{}.mixA, ownOverTwoMixins{}.mixB}
+var _ = []any{twoMixins{}.mixA, twoMixins{}.mixB, nestedMixins{}.holder, holder{}.mixA, holder{}.mixB, oneMixin{}.mixA, hiddenPolicy{}.mixA, ownOverTwoMixins{}.mixA, ownOverTwoMixins{}.mixB}

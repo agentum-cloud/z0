@@ -19,7 +19,8 @@ var oddActors = []string{"o'brien", `a\b`, `\`, `'`, `\'`, `a''b`, "x'; SELECT 1
 
 func TestQuoteLiteral(t *testing.T) {
 	for in, want := range map[string]string{
-		"alice": `E'alice'`, "o'brien": `E'o''brien'`, `a\b`: `E'a\\b'`, `\'`: `E'\\'''`, "Nguyễn": `E'Nguyễn'`, "": `E''`,
+		"alice": "convert_from(decode('616c696365', 'hex'), 'UTF8')", "o'brien": "convert_from(decode('6f27627269656e', 'hex'), 'UTF8')",
+		`a\b`: "convert_from(decode('615c62', 'hex'), 'UTF8')", "": "convert_from(decode('', 'hex'), 'UTF8')",
 	} {
 		if got := postgres.QuoteLiteralForTest(in); got != want {
 			t.Errorf("%q: %s, want %s", in, got, want)

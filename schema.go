@@ -198,7 +198,8 @@ func methodFault(v any, resource, method, want string) string {
 		return fmt.Sprintf("resource %q: %s is %s (receiver first), want func (%s) %s", resource, method, m.Type, t.Elem().Name(), want)
 	}
 	if embs := embeddedWith(t.Elem(), method, map[reflect.Type]bool{}); len(embs) > 0 {
-		return fmt.Sprintf("resource %q: %s is ambiguous, embedded %s all have it: define func (%s) %s on the resource itself", resource, method, strings.Join(embs, " and "), t.Elem().Name(), want)
+		embs = slices.Compact(embs) // one type reached by two paths is named once
+		return fmt.Sprintf("resource %q: %s is hidden or ambiguous, embedded %s have it and Go selects none: define func (%s) %s on the resource itself", resource, method, strings.Join(embs, " and "), t.Elem().Name(), want)
 	}
 	return ""
 }

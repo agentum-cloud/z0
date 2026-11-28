@@ -8,6 +8,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -143,13 +144,15 @@ func withActor(ctx context.Context, begin string) string {
 	if id == "" {
 		return ""
 	}
-	return begin + "; SELECT set_config('z0.actor', " + quoteLiteral(id) + ", true)"
+	return begin + "; SELECT set_config('z0.actor', " + quoteLiteral(id) + ", true) IS NULL" // a boolean back, not the id: a client_encoding that cannot spell it would fail the request
 }
 
-// quoteLiteral writes s as an escape string constant, E'...': the backslash and the quote are doubled, so it reads the same whatever
-// standard_conforming_strings says.
+// quoteLiteral writes s as an SQL expression that is the text s and nothing else: its bytes in hex, which the server turns back into
+// text. Any quoting of the text itself depends on client_encoding (in SJIS, GBK and BIG5 a valid UTF-8 id can end in a byte that
+// swallows the backslash after it, and the quote that follows closes the string: the rest of the id runs as SQL) and on
+// standard_conforming_strings; ASCII hex depends on neither. An id with a NUL byte or invalid UTF-8 is refused by the server.
 func quoteLiteral(s string) string {
-	return "E'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(s) + "'"
+	return "convert_from(decode('" + hex.EncodeToString([]byte(s)) + "', 'hex'), 'UTF8')"
 }
 
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {

@@ -98,7 +98,8 @@ func (a *App) Close() {
 }
 
 // WithActor returns a context that names who is acting. A handler in front of the [App] that has authenticated the request calls
-// it, and passes the request on with the new context.
+// it, and passes the request on with the new context. An id that is not valid text (a NUL byte, invalid UTF-8) is refused with
+// 400 invalid_header before any rule runs; the id is never changed.
 func WithActor(ctx context.Context, id string) context.Context {
 	return model.WithActor(ctx, model.Actor{ID: id})
 }
