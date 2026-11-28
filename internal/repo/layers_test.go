@@ -83,7 +83,7 @@ func checkImports(pkgs []listedPkg) []string {
 		from := rel(p.ImportPath)
 		lf, ok := pkgLayer[from]
 		if !ok {
-			bad = append(bad, fmt.Sprintf("package %s is not in the layer table", from))
+			bad = append(bad, fmt.Sprintf("package %s is not in the layer table: add it to pkgLayer in internal/repo/layers_test.go", from))
 			continue
 		}
 		seen := map[string]bool{}
@@ -130,7 +130,7 @@ func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
 		{ImportPath: mod + "/internal/unlisted", Module: struct{ Path string }{mod}},
 	}
 	got := strings.Join(checkImports(pkgs), "\n")
-	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/unlisted is not in the layer table"
+	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/unlisted is not in the layer table: add it to pkgLayer in internal/repo/layers_test.go"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}

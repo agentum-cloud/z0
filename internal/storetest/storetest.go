@@ -360,14 +360,14 @@ func queries(t *testing.T, s model.Store) {
 		want string
 	}{
 		{"price = 20", filter(newest(), flt("price", model.Int, "eq", num(20))), "[p2 p3]"},
-		{"price > 20", filter(newest(), flt("price", model.Int, "gt", num(20))), "[p4 p5 p6 p7]"},
-		{"20 <= price <= 30", filter(newest(), flt("price", model.Int, "gte", num(20)), flt("price", model.Int, "lte", num(30))), "[p2 p3 p4 p5 p6]"},
+		{"price > 20", filter(newest(), flt("price", model.Int, model.Gt, num(20))), "[p4 p5 p6 p7]"},
+		{"20 <= price <= 30", filter(newest(), flt("price", model.Int, model.Gte, num(20)), flt("price", model.Int, model.Lte, num(30))), "[p2 p3 p4 p5 p6]"},
 		{"price < 20", filter(newest(), flt("price", model.Int, "lt", num(20))), "[p1]"},
 		{"active = true", filter(newest(), flt("active", model.Bool, "eq", true)), "[p1 p3 p5 p7]"},
 		{"active = false", filter(newest(), flt("active", model.Bool, "eq", false)), "[p2 p6]"},
 		{"name = p5", filter(newest(), flt("name", model.String, "eq", "p5")), "[p5]"},
-		{"listed_at >= day 5", filter(newest(), flt("listed_at", model.Time, "gte", "2026-11-05T08:00:00Z")), "[p1 p6 p7]"},
-		{"created_at >= the 4th record", filter(newest(), flt("created_at", model.Time, "gte", at(4, "").At.UTC().Format(time.RFC3339Nano))), "[p4 p5 p6 p7]"},
+		{"listed_at >= day 5", filter(newest(), flt("listed_at", model.Time, model.Gte, "2026-11-05T08:00:00Z")), "[p1 p6 p7]"},
+		{"created_at >= the 4th record", filter(newest(), flt("created_at", model.Time, model.Gte, at(4, "").At.UTC().Format(time.RFC3339Nano))), "[p4 p5 p6 p7]"},
 		{"price = 20 and active", filter(newest(), flt("price", model.Int, "eq", num(20)), flt("active", model.Bool, "eq", true)), "[p3]"},
 		{"no match", filter(newest(), flt("price", model.Int, "eq", num(99))), "[]"},
 	} {
@@ -403,7 +403,7 @@ func queries(t *testing.T, s model.Store) {
 	if got := names(run(byTime)); got != "[p5 p4 p3 p2 p1 p6 p7]" {
 		t.Errorf("sort by listed_at: %s", got)
 	}
-	q := filter(byPrice, flt("price", model.Int, "gte", num(20)))
+	q := filter(byPrice, flt("price", model.Int, model.Gte, num(20)))
 	q.Desc = true
 	if got, whole := names(pages(t, s, "product", q, 2)), names(run(q)); got != whole || len(run(q)) != 6 {
 		t.Errorf("filter, sort and pages: %s, whole %s", got, whole)
@@ -750,9 +750,9 @@ func types(t *testing.T, s model.Store) {
 		q    model.Query
 		want string
 	}{
-		{"amount > 12 (by value, not by text)", with(newest(), flt("amount", model.Decimal, "gt", "12")), "[12.50 100.00 99999999.99]"},
+		{"amount > 12 (by value, not by text)", with(newest(), flt("amount", model.Decimal, model.Gt, "12")), "[12.50 100.00 99999999.99]"},
 		{"amount = 12.5", with(newest(), flt("amount", model.Decimal, "eq", "12.5")), "[12.50]"},
-		{"amount <= -0.01", with(newest(), flt("amount", model.Decimal, "lte", "-0.010")), "[-0.01]"},
+		{"amount <= -0.01", with(newest(), flt("amount", model.Decimal, model.Lte, "-0.010")), "[-0.01]"},
 		{"day < 2026-03-01", with(newest(), flt("day", model.Date, "lt", "2026-03-01")), "[12.50 100.00 99999999.99 0.00]"},
 		{"day = 2026-03-01", with(newest(), flt("day", model.Date, "eq", "2026-03-01")), "[-0.01 9.99]"},
 		{"addr = the mapped address", with(newest(), flt("addr", model.IP, "eq", "::ffff:1.2.3.4")), "[12.50]"},
@@ -791,5 +791,20 @@ func types(t *testing.T, s model.Store) {
 	}
 	if got, want := amounts(list(t, s, "ledger", model.Query{SortField: "amount", SortType: model.Decimal, Limit: 100})), "[-0.01 0.00 9.99 12.50 100.00 99999999.99]"; got != want {
 		t.Errorf("sort by amount: got %s, want %s", got, want)
+	}
+}
+
+// bigPage: ten records of 1 MiB read with a Limit of 200 give the records that fill a page and one more, which tells
+// the page there is a next; a store that stops its read earlier would leave the rest of the list out of reach.
+func bigPage(t *testing.T, s model.Store) {
+	big := strings.Repeat("x", 1<<20)
+	for i := range 10 {
+		insert(t, s, "ledger", i, model.Record{"memo": big, "day": "2026-01-01", "amount": "1.00"})
+	}
+	q := newest()
+	q.Limit = model.MaxLimit
+	recs := list(t, s, "ledger", q)
+	if n := model.PageLen(recs); len(recs) <= n || n >= 10 {
+		t.Errorf("read %d records, a page holds %d, want a page and one more", len(recs), n)
 	}
 }

@@ -31,13 +31,13 @@ func Guard(h http.Handler, hosts []string) http.Handler {
 	}))
 }
 
-// knownHost says host (with or without a port) is an IP address, localhost, or one of extra.
+// knownHost says host (with or without a port) is empty (HTTP/1.0 sends none, a browser never does), an IP address, localhost, or one of extra.
 func knownHost(host string, extra []string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	host = strings.ToLower(host)
-	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil || host == "localhost" {
+	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil || host == "localhost" || host == "" {
 		return true
 	}
 	return slices.Contains(extra, host)

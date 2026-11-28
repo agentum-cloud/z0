@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net"
@@ -192,13 +193,26 @@ func TestRebinding(t *testing.T) {
 		}
 	}
 	// A Host that only begins like the machine is not the machine.
-	for _, h := range []string{"localhost.evil.example", "127.0.0.1.evil.example", "evil.example:80", ""} {
-		if h == "" {
-			continue // net/http fills an empty Host with the URL's
-		}
+	for _, h := range []string{"localhost.evil.example", "127.0.0.1.evil.example", "evil.example:80"} {
 		if c, _ := send(t, "GET", ts.URL+"/openapi.json", "", h); c != 403 {
 			t.Errorf("Host %s: %d", h, c)
 		}
+	}
+}
+
+// A request with no Host (HTTP/1.0, a proxy health check) is answered: a browser always sends one, so none is no rebinding.
+func TestNoHost(t *testing.T) {
+	_, ts := memoryApp(t, []Interface{Order{}})
+	conn, err := net.Dial("tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "GET /openapi.json HTTP/1.0\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if line, _ := bufio.NewReader(conn).ReadString('\n'); !strings.Contains(line, " 200 ") {
+		t.Errorf("GET with no Host: %q", line)
 	}
 }
 
