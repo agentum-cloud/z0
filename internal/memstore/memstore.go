@@ -169,7 +169,8 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 		return nil, err
 	}
 	for _, f := range q.Filters {
-		if _, ok := model.Ops[f.Op]; !ok {
+		op, ok := model.Ops[f.Op]
+		if xs, _ := f.Value.([]any); !ok || op.List && len(xs) == 0 { // an empty list is a mistake of the caller, as in every Store
 			return nil, fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Op)
 		}
 	}
@@ -264,5 +265,10 @@ func matches(rec model.Record, f model.Filter) bool {
 	if v == nil {
 		return false
 	}
-	return model.Ops[f.Op].Holds(model.Compare(f.Type, v, f.Value))
+	op := model.Ops[f.Op]
+	if !op.List {
+		return op.Holds(model.Compare(f.Type, v, f.Value))
+	}
+	xs, _ := f.Value.([]any)
+	return slices.ContainsFunc(xs, func(x any) bool { return op.Holds(model.Compare(f.Type, v, x)) })
 }

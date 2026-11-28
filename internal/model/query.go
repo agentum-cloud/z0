@@ -4,6 +4,7 @@
 package model
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,21 +29,25 @@ const (
 	Gte Op = "gte"
 	Lt  Op = "lt"
 	Lte Op = "lte"
+	In  Op = "in" // the value of its Filter is a []any of one to MaxLimit values of the field
 )
 
 // OpInfo says what an Op means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of
-// (record value, filter value) satisfies it.
+// (record value, filter value) satisfies it. For an Op with List the Filter holds a []any and a record satisfies it
+// when Holds is true for one of its values.
 type OpInfo struct {
 	SQL, Words string
 	Holds      func(c int) bool
+	List       bool
 }
 
 var Ops = map[Op]OpInfo{
-	Eq:  {"=", "equal to", func(c int) bool { return c == 0 }},
-	Gt:  {">", "greater than", func(c int) bool { return c > 0 }},
-	Gte: {">=", "greater than or equal to", func(c int) bool { return c >= 0 }},
-	Lt:  {"<", "less than", func(c int) bool { return c < 0 }},
-	Lte: {"<=", "less than or equal to", func(c int) bool { return c <= 0 }},
+	Eq:  {"=", "equal to", func(c int) bool { return c == 0 }, false},
+	Gt:  {">", "greater than", func(c int) bool { return c > 0 }, false},
+	Gte: {">=", "greater than or equal to", func(c int) bool { return c >= 0 }, false},
+	Lt:  {"<", "less than", func(c int) bool { return c < 0 }, false},
+	Lte: {"<=", "less than or equal to", func(c int) bool { return c <= 0 }, false},
+	In:  {"IN", "equal to one of", func(c int) bool { return c == 0 }, true},
 }
 
 // Position is where a page ended: the sort value and the id of its last record.
@@ -64,18 +69,29 @@ type Query struct {
 	IncludeDeleted bool
 }
 
-// The cursor of a page is a token that holds where the page ended and which
-// sort it belongs to. ponytail: it does not bind the filters, a cursor used with
-// other filters just continues from that position.
+// The cursor of a page is a token that holds where the page ended, which sort it
+// belongs to and which filters (F, a digest of them; none for a list with no filter).
 type CursorToken struct {
 	K string `json:"k"`
 	D bool   `json:"d,omitempty"`
 	V any    `json:"v"`
 	I string `json:"i"`
+	F string `json:"f,omitempty"`
 }
 
-func EncodeCursor(key string, desc bool, last Record) string {
-	return EncodeToken(CursorToken{key, desc, last[key], last["id"].(string)})
+// FilterDigest names the filters of a list, in the order given: the same filters in another order, or with the values of
+// an In in another order, are another list.
+func FilterDigest(fs []Filter) string {
+	if len(fs) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(fs)
+	sum := sha256.Sum256(b)
+	return base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+func EncodeCursor(key string, desc bool, fs []Filter, last Record) string {
+	return EncodeToken(CursorToken{key, desc, last[key], last["id"].(string), FilterDigest(fs)})
 }
 
 func EncodeToken(c CursorToken) string {
@@ -94,7 +110,7 @@ func canonicalValue(t Type, v any) bool {
 // come back from encoding what was read, the id is in lower case and a value that has a canonical
 // form is in it. A cursor is a position in the data, not a secret, so the check is of its shape;
 // one whose id was changed to another id is still a position.
-func DecodeCursor(s, key string, t Type, desc bool) (*Position, error) {
+func DecodeCursor(s, key string, t Type, desc bool, fs []Filter) (*Position, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	var c CursorToken
 	if err == nil {
@@ -108,6 +124,9 @@ func DecodeCursor(s, key string, t Type, desc bool) (*Position, error) {
 	}
 	if c.K != key || c.D != desc {
 		return nil, errors.New("cursor was made for another sort")
+	}
+	if c.F != FilterDigest(fs) {
+		return nil, errors.New("cursor was made for other filters")
 	}
 	return &Position{c.V, c.I}, nil
 }

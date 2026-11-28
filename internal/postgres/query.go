@@ -49,11 +49,26 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	for _, f := range q.Filters {
 		op, ok := model.Ops[f.Op]
-		v, vok := t.r.ColumnValue(f.Field, f.Value)
-		if !ok || !vok || !t.cols[f.Field] {
+		vals := []any{f.Value}
+		if op.List {
+			vals, _ = f.Value.([]any)
+		}
+		if !ok || len(vals) == 0 || !t.cols[f.Field] {
 			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Op)
 		}
-		where = append(where, `"`+f.Field+`" `+op.SQL+" "+arg(v))
+		marks := make([]string, len(vals)) // one parameter for each value, not = ANY($1): a generic plan for an array is far slower
+		for i, x := range vals {
+			v, vok := t.r.ColumnValue(f.Field, x)
+			if !vok {
+				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Op)
+			}
+			marks[i] = arg(v)
+		}
+		rhs := marks[0]
+		if op.List {
+			rhs = "(" + strings.Join(marks, ", ") + ")"
+		}
+		where = append(where, `"`+f.Field+`" `+op.SQL+" "+rhs)
 	}
 	dir, after := "ASC", ">"
 	if q.Desc {

@@ -425,6 +425,58 @@ func queries(t *testing.T, s model.Store) {
 	if got := names(run(q)); got != "[p1]" {
 		t.Errorf("include_deleted with a filter: %s", got)
 	}
+	inFilters(t, s, recs, names, run)
+}
+
+// inFilters: In keeps the records that have one of the listed values, on the id, an Int and a String, with sort, pages,
+// deleted records and a value that no record has; an empty list is an error.
+func inFilters(t *testing.T, s model.Store, recs []model.Record, names func([]model.Record) string, run func(model.Query) []model.Record) {
+	id := func(i int) any { return recs[i]["id"] }
+	many := func(vs ...any) []any { return vs }
+	in := func(q model.Query, f model.Filter) model.Query { q.Filters = []model.Filter{f}; return q }
+	// p1 is deleted by now: recs[1], recs[2] are p2, p3
+	for _, c := range []struct {
+		what string
+		q    model.Query
+		want string
+	}{
+		{"id in p2, p4, p7", in(newest(), flt("id", model.Ref, model.In, many(id(1), id(3), id(6)))), "[p2 p4 p7]"},
+		{"id in p2, p2", in(newest(), flt("id", model.Ref, model.In, many(id(1), id(1)))), "[p2]"},
+		{"id in an id no record has", in(newest(), flt("id", model.Ref, model.In, many("00000000-0000-4000-8000-0000000000ff"))), "[]"},
+		{"price in 20, 40", in(newest(), flt("price", model.Int, model.In, many(json.Number("20"), json.Number("40")))), "[p2 p3 p7]"},
+		{"name in p5, p6, nothing", in(newest(), flt("name", model.String, model.In, many("p5", "p6", "nope"))), "[p5 p6]"},
+		{"a deleted id", in(newest(), flt("id", model.Ref, model.In, many(id(0), id(1)))), "[p2]"},
+		{"a deleted id with include_deleted", func() model.Query {
+			q := in(newest(), flt("id", model.Ref, model.In, many(id(0), id(1))))
+			q.IncludeDeleted = true
+			return q
+		}(), "[p1 p2]"},
+		{"in and equal", func() model.Query {
+			q := in(newest(), flt("price", model.Int, model.In, many(json.Number("20"), json.Number("30"))))
+			q.Filters = append(q.Filters, flt("active", model.Bool, "eq", true))
+			return q
+		}(), "[p3 p5]"},
+	} {
+		if got := names(run(c.q)); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.what, got, c.want)
+		}
+	}
+	q := in(model.Query{SortField: "price", SortType: model.Int, Limit: 100}, flt("price", model.Int, model.In, many(json.Number("20"), json.Number("30"), json.Number("40"))))
+	whole := names(run(q))
+	if len(run(q)) != 6 || !strings.HasSuffix(whole, " p7]") { // the ties in price are in the order of the ids
+		t.Errorf("in with a sort: %s", whole)
+	}
+	for _, size := range []int{1, 2, 4} {
+		if got := names(pages(t, s, "product", q, size)); got != whole {
+			t.Errorf("in in pages of %d: %s, want %s", size, got, whole)
+		}
+	}
+	for _, empty := range []model.Filter{flt("id", model.Ref, model.In, []any{}), flt("id", model.Ref, model.In, nil), flt("price", model.Int, model.In, "20")} {
+		err := s.View(ctx, func(tx model.Tx) error { _, err := tx.List("product", in(newest(), empty)); return err })
+		if err == nil {
+			t.Errorf("an In with the value %#v was accepted", empty.Value)
+		}
+	}
 }
 
 func unique(t *testing.T, s model.Store) {

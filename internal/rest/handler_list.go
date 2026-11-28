@@ -66,26 +66,56 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 			if !ok {
 				return q, fmt.Errorf("unknown query parameter %q", name)
 			}
-			val, ok := model.ParamValue(p.Type, v)
-			if !ok {
-				hint := ""
-				if p.Type == model.Time && strings.Contains(v, " ") {
-					hint = " (a + in a URL means a space; write a time zone offset as %2B)"
+			var val any
+			if model.Ops[p.Op].List {
+				items := strings.Split(v, ",")
+				switch {
+				case v == "":
+					return q, fmt.Errorf("query parameter %q is empty: give one to %d values, separated by commas", name, model.MaxLimit)
+				case len(items) > model.MaxLimit:
+					return q, fmt.Errorf("query parameter %q has %d values: at most %d", name, len(items), model.MaxLimit)
 				}
-				return q, fmt.Errorf("query parameter %q: %q must be %s%s", name, v, model.Types[p.Type].Form, hint)
-			}
-			if p.Enum != nil && !slices.Contains(p.Enum, v) { // a value no record can have is a mistake, not an empty list
-				return q, fmt.Errorf("query parameter %q: %q is not one of: %s", name, v, strings.Join(p.Enum, ", "))
+				vals := make([]any, len(items))
+				for i, item := range items {
+					x, why := paramValue(p, item)
+					if why != "" {
+						return q, fmt.Errorf("query parameter %q: value %d (%q) %s", name, i+1, item, why)
+					}
+					vals[i] = x
+				}
+				val = vals
+			} else {
+				x, why := paramValue(p, v)
+				if why != "" {
+					return q, fmt.Errorf("query parameter %q: %q %s", name, v, why)
+				}
+				val = x
 			}
 			q.Filters = append(q.Filters, model.Filter{Field: p.Field, Type: p.Type, Op: p.Op, Value: val})
 		}
 	}
 	if cursor != "" {
-		pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc)
+		pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc, q.Filters)
 		if err != nil {
 			return q, err
 		}
 		q.After = pos
 	}
 	return q, nil
+}
+
+// paramValue reads one value of the filter parameter p. why is "" when it is one, else what is wrong with it.
+func paramValue(p model.Param, v string) (val any, why string) {
+	val, ok := model.ParamValue(p.Type, v)
+	if !ok {
+		hint := ""
+		if p.Type == model.Time && strings.Contains(v, " ") {
+			hint = " (a + in a URL means a space; write a time zone offset as %2B)"
+		}
+		return nil, "must be " + model.Types[p.Type].Form + hint
+	}
+	if p.Enum != nil && !slices.Contains(p.Enum, v) { // a value no record can have is a mistake, not an empty list
+		return nil, "is not one of: " + strings.Join(p.Enum, ", ")
+	}
+	return val, ""
 }

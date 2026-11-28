@@ -177,7 +177,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	if n := min(limit, model.PageLen(recs)); len(recs) > n {
 		limit, recs = n, recs[:n]
 		page["items"] = recs
-		next = model.EncodeCursor(q.SortField, q.Desc, recs[limit-1])
+		next = model.EncodeCursor(q.SortField, q.Desc, q.Filters, recs[limit-1])
 		page["next"] = next
 	}
 	self, first, nextHref := h.pageLinks(req, next)

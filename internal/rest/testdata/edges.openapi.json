@@ -938,6 +938,22 @@
             }
           },
           {
+            "description": "id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
             "description": "created_at greater than the value",
             "in": "query",
             "name": "created_at_gt",
@@ -1843,6 +1859,22 @@
             }
           },
           {
+            "description": "id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
             "description": "created_at greater than the value",
             "in": "query",
             "name": "created_at_gt",
@@ -1922,6 +1954,22 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "customer_id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "customer_id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
           }
         ],
         "responses": {

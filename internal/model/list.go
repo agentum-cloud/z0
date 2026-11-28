@@ -77,14 +77,14 @@ type Param struct {
 	Name, Field string
 	Type        Type
 	Op          Op
-	Enum        []string // the values a record can have, for an equality filter on a field with an Enum
+	Enum        []string // the values a record can have, for a filter on a field with an Enum
 }
 
-// FilterParams lists the filter parameters of r in a fixed order: created_at and
-// updated_at ranges, then, for each field with Filter, name and its ranges.
+// FilterParams lists the filter parameters of r in a fixed order: id_in, created_at and
+// updated_at ranges, then, for each field with Filter, name, its ranges, and _in for a Ref or an Enum.
 // OpenAPI, Validate and the handler all read it.
 func FilterParams(r Resource) []Param {
-	var ps []Param
+	ps := []Param{{Name: "id_in", Field: "id", Type: Ref, Op: In}}
 	for _, name := range []string{"created_at", "updated_at"} {
 		for _, op := range rangeOps {
 			ps = append(ps, Param{Name: name + "_" + string(op), Field: name, Type: Time, Op: op})
@@ -95,6 +95,9 @@ func FilterParams(r Resource) []Param {
 			continue
 		}
 		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum})
+		if f.Type == Ref || f.Enum != nil {
+			ps = append(ps, Param{Name: f.Name + "_in", Field: f.Name, Type: f.Type, Op: In, Enum: f.Enum})
+		}
 		if ordered(f.Type) {
 			for _, op := range rangeOps {
 				ps = append(ps, Param{Name: f.Name + "_" + string(op), Field: f.Name, Type: f.Type, Op: op})

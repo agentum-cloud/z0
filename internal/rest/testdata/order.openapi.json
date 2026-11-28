@@ -782,6 +782,22 @@
             }
           },
           {
+            "description": "id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
             "description": "created_at greater than the value",
             "in": "query",
             "name": "created_at_gt",

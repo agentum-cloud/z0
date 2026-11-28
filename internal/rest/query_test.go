@@ -190,6 +190,9 @@ func TestSpecParamsAreAccepted(t *testing.T) {
 				Type   any
 				Format string
 				Enum   []string
+				Items  *struct {
+					Format string
+				}
 			}
 		}
 	}
@@ -205,6 +208,8 @@ func TestSpecParamsAreAccepted(t *testing.T) {
 		}
 		value := "x"
 		switch {
+		case p.Schema.Items != nil && p.Schema.Items.Format == "uuid": // an _in of ids
+			value = "00000000-0000-4000-8000-000000000001"
 		case len(p.Schema.Enum) > 0:
 			value = p.Schema.Enum[len(p.Schema.Enum)-1] // a descending sort, the least used
 		case p.Schema.Type == "integer":
