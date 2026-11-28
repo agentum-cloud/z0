@@ -625,3 +625,22 @@ func TestScopeIsTestedBeforeTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A delete does not check the targets of the record it hides: alice deletes her comment on a doc she cannot get.
+func TestDeleteDoesNotCheckTargets(t *testing.T) {
+	a := newApp(t, true)
+	c := model.NewRecord(model.Record{"doc_id": a.id["db"]}, model.Stamp{})
+	if err := a.store.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("cmt", c) }); err != nil {
+		t.Fatal(err)
+	}
+	ctx := as(t, "alice")
+	if err := a.do(ctx, func(tx model.Tx) error {
+		_, ok, err := engine.OpDelete(ctx, tx, a.cmt, c["id"].(string), model.Stamp{}, 0)
+		if !ok {
+			t.Error("not found")
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("delete of a comment naming an invisible doc: %v", err)
+	}
+}
