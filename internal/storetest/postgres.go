@@ -11,18 +11,17 @@ import (
 	"testing"
 )
 
-var keyPassword = regexp.MustCompile(`(?i)(password\s*=\s*)('[^']*'|\S+)`)
+var keyPassword = regexp.MustCompile(`(?i)(password\s*=\s*)('(?:[^'\\]|\\.)*'|[^\s&]+)`)
 
 // NoPostgres ends a test for which no PostgreSQL answered at dsn: it skips the test, and fails it when Z0_REQUIRE_PG is
 // set (bin/check sets it), so a gate cannot go green without the tests that need the database.
 func NoPostgres(t testing.TB, dsn string, err error) {
 	t.Helper()
-	var where string
+	where := dsn
 	if u, perr := url.Parse(dsn); perr == nil && strings.Contains(dsn, "://") {
-		where = u.Redacted() // the password stays out of a log
-	} else {
-		where = keyPassword.ReplaceAllString(dsn, "${1}xxxxx") // a key=value DSN
+		where = u.Redacted() // the password of the userinfo stays out of a log
 	}
+	where = keyPassword.ReplaceAllString(where, "${1}xxxxx") // key=value, and ?password= of a URL
 	if os.Getenv("Z0_REQUIRE_PG") != "" {
 		t.Fatalf("no PostgreSQL at %s and Z0_REQUIRE_PG is set: %v\nstart PostgreSQL 18 at 127.0.0.1:5464 (user and password z0) or set Z0_TEST_PG", where, err)
 	}
