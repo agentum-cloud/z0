@@ -83,6 +83,7 @@ func TestStoreThroughPgBouncer(t *testing.T) {
 	storetest.Run(t, mk)
 	storetest.RunAPI(t, mk)
 	storetest.RunOutbox(t, mk)
+	storetest.RunRunner(t, mk)
 }
 
 func TestThroughPgBouncer(t *testing.T) {

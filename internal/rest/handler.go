@@ -103,7 +103,13 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	for pattern, p := range o.pages {
 		mux.HandleFunc(pattern, p.h)
 	}
-	return problemRouter(mux), nil
+	router := problemRouter(mux)
+	if !o.outbox {
+		return router, nil
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		router.ServeHTTP(w, req.WithContext(model.WithOutbox(req.Context())))
+	}), nil
 }
 
 // problemRouter makes the answers the router gives on its own (404 for a path

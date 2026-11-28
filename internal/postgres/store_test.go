@@ -87,6 +87,7 @@ func newStore(t *testing.T, rs []model.Resource) model.Store {
 
 func TestStore(t *testing.T)          { storetest.Run(t, newStore) }
 func TestStoreOutbox(t *testing.T)    { storetest.RunOutbox(t, newStore) }
+func TestStoreRunner(t *testing.T)    { storetest.RunRunner(t, newStore) }
 func TestStoreAPI(t *testing.T)       { storetest.RunAPI(t, newStore) }
 func TestStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newStore) }
 
