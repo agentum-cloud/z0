@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// parseQuery reads the query string of a list request. Any parameter it does
+// parseQuery reads the query string of a list request; the cursor goes back as it came, for the engine to read. Any parameter it does
 // not know is an error, so a misspelt filter cannot quietly return everything.
 func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, error) {
 	q := model.Query{Limit: model.DefaultLimit, SortField: model.DefaultSort, SortType: h.sorts[model.DefaultSort].Type}

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // A Doc belongs to a team; a Member puts a user in a team. The rule of Doc reads the memberships through the Reader.
@@ -259,7 +261,7 @@ func TestIncludeDeletedReachesTheRule(t *testing.T) {
 	if c, b := asUser(a, "auditor", "GET", "/pages", ""); c != 200 || strings.Contains(b, `"gone"`) {
 		t.Errorf("the auditor lists without deleted: %d %s", c, b)
 	}
-	for user, want := range map[string]int{"auditor": 200, "alice": 403, "bob": 403} {
+	for user, want := range map[string]int{"auditor": 200, "alice": 404, "bob": 404} { // a rule that refuses deleted records: not found, as for plain JSON
 		if c, b := asUser(a, user, "GET", "/pages/"+id, "", "Accept", "application/vnd.z0+json"); c != want {
 			t.Errorf("%s gets the deleted page where deleted records are seen: %d %s, want %d", user, c, b, want)
 		}
@@ -306,5 +308,43 @@ func TestAListUnderAPolicyFilterGoesPastThePageOne(t *testing.T) {
 	}
 	if c, b := asUser(a, "bob", "GET", "/pages?limit=2&cursor="+url.QueryEscape(first), ""); c != 400 {
 		t.Errorf("the cursor of alice used by bob: %d %s, want 400", c, b)
+	}
+}
+
+// hdrRT sets the actor of a request, which the server below turns into the actor of its context.
+type hdrRT struct{ user string }
+
+func (h hdrRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("X-User", h.user)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// A hypermedia read (the explorer and the MCP open tool send it) of a live record asks the rule about a live record: a rule that
+// refuses deleted records does not refuse the owner of the page.
+func TestAHypermediaGetOfAnOwnLiveRecordIsNotRefused(t *testing.T) {
+	a := newPageApp(t)
+	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"mine","owner":"alice"}`)
+	id := idOf(t, b)
+	if c, b := asUser(a, "alice", "GET", "/pages/"+id, "", "Accept", "application/vnd.z0+json"); c != 200 {
+		t.Errorf("hypermedia get of her own live page: %d %s", c, b)
+	}
+	if c, b := asUser(a, "bob", "GET", "/pages/"+id, "", "Accept", "application/vnd.z0+json"); c != 404 {
+		t.Errorf("hypermedia get of alice's page by bob: %d %s, want 404", c, b)
+	}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), r.Header.Get("X-User"))))
+	}))
+	t.Cleanup(ts.Close)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(t.Context(),
+		&mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: hdrRT{"alice"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	text, isErr := tool(t, cs, "open", map[string]any{"href": hrefOf(t, cs, "/pages") + "/" + id})
+	if isErr || !strings.Contains(text, `"mine"`) {
+		t.Errorf("open of her own live page: %v %s", isErr, text)
 	}
 }
