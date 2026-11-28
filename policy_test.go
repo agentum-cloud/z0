@@ -348,3 +348,27 @@ func TestAHypermediaGetOfAnOwnLiveRecordIsNotRefused(t *testing.T) {
 		t.Errorf("open of her own live page: %v %s", isErr, text)
 	}
 }
+
+// A write to a record the actor cannot see is as one to a record that is not there: 404, and the record is as it was.
+func TestAWriteToARecordTheActorCannotSeeIsNotFound(t *testing.T) {
+	a := newPageApp(t)
+	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"keep","owner":"alice"}`)
+	id := idOf(t, b)
+	for _, w := range []struct{ method, path, body string }{
+		{"PUT", "/pages/" + id, `{"title":"x","owner":"bob"}`},
+		{"PATCH", "/pages/" + id, `{"title":"x"}`},
+		{"DELETE", "/pages/" + id, ""},
+		{"POST", "/pages/" + id + "/restore", ""},
+	} {
+		hdr := []string{"If-Match", `"1.z0"`}
+		if w.method == "PATCH" {
+			hdr = append(hdr, "Content-Type", "application/merge-patch+json")
+		}
+		if c, b := asUser(a, "bob", w.method, w.path, w.body, hdr...); c != 404 {
+			t.Errorf("bob %s: %d %s, want 404", w.method, c, b)
+		}
+	}
+	if c, b := asUser(a, "alice", "GET", "/pages/"+id, ""); c != 200 || !strings.Contains(b, `"keep"`) || !strings.Contains(b, `"version":1`) {
+		t.Errorf("alice's page after bob's writes: %d %s", c, b)
+	}
+}
