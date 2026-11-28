@@ -190,3 +190,29 @@ func TestSevenMistakesAreSevenLines(t *testing.T) {
 		}
 	}
 }
+
+type wrongPlural struct{ Schema }
+
+func (wrongPlural) Plural() []string { return nil }
+func (wrongPlural) Fields() []Field  { return []Field{String("a")} }
+
+type wrongEdges struct{ Schema }
+
+func (wrongEdges) Edges() []*EdgeBuilder { return nil }
+func (wrongEdges) Fields() []Field       { return []Field{String("a")} }
+
+// Plural or Edges with another signature than the documented one is a fault, not a method that is silently left out.
+func TestAMethodWithTheWrongSignatureIsAFault(t *testing.T) {
+	for _, tc := range []struct {
+		s    Interface
+		want string
+	}{
+		{wrongPlural{}, `resource "wrong_plural": Plural is func(*z0.wrongPlural) []string (receiver first), want func (wrongPlural) Plural() string`},
+		{wrongEdges{}, `resource "wrong_edges": Edges is func(*z0.wrongEdges) []*z0.EdgeBuilder (receiver first), want func (wrongEdges) Edges() []z0.Edge`},
+	} {
+		_, err := resources([]Interface{tc.s})
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "errors_test.go:") {
+			t.Errorf("%T: %v", tc.s, err)
+		}
+	}
+}

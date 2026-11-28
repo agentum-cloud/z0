@@ -127,11 +127,13 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	name := t.Name()
 	v := reflect.New(t).Interface().(Interface) // the zero value, so a method of either receiver is found
 	r := model.Resource{Name: snake(name), Plural: rules.Pluralize(snake(name))}
-	if p, ok := v.(interface{ Plural() string }); ok {
-		r.Plural = p.Plural()
-	}
 	w := where{fields: fieldsPos(t), field: map[string]pos{}}
 	var errs []error
+	if p, ok := v.(interface{ Plural() string }); ok {
+		r.Plural = p.Plural()
+	} else if m, found := reflect.TypeOf(v).MethodByName("Plural"); found {
+		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Plural is %s (receiver first), want func (%s) Plural() string", r.Name, m.Type, name)))
+	}
 	fields := v.Fields()
 	if len(fields) == 0 {
 		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Fields() returned no field", r.Name)))
@@ -150,6 +152,11 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			continue
 		}
 		r.Fields = append(r.Fields, mf)
+	}
+	if _, ok := v.(interface{ Edges() []Edge }); !ok {
+		if m, found := reflect.TypeOf(v).MethodByName("Edges"); found {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Edges is %s (receiver first), want func (%s) Edges() []z0.Edge", r.Name, m.Type, name)))
+		}
 	}
 	if es, ok := v.(interface{ Edges() []Edge }); ok {
 		for i, e := range es.Edges() {
