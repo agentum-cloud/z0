@@ -1,0 +1,57 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import "github.com/agentum-cloud/z0/internal/model"
+
+// A Rule decides what an actor may do with a resource. A schema type declares one with func (T) Policy() z0.Rule. The rule is
+// asked in the transaction of the request, for a get, a list and every write; it reads through the [Reader] and answers with a
+// [Decision]. It must be a pure function of its arguments and its reads: a serialization failure runs the transaction again,
+// and the rule with it. An error the rule returns refuses the request (403, logged, never shown to the client); an error of
+// the Reader is the database's and is not a refusal.
+//
+// Once any resource declares a policy, a resource with none refuses everything.
+type Rule = model.Rule
+
+// Request is what a [Rule] is asked: Actor is the id given to [WithActor] ("" when anonymous), Op what is done to Resource,
+// and IncludeDeleted is set for a get or a list that asks for deleted records too.
+type Request = model.Request
+
+// Op is what a request does to a resource.
+type Op = model.Action
+
+// The operations a [Rule] is asked about.
+const (
+	OpGet     = model.ActionGet
+	OpList    = model.ActionList
+	OpCreate  = model.ActionCreate
+	OpReplace = model.ActionReplace
+	OpPatch   = model.ActionPatch
+	OpDelete  = model.ActionDelete
+	OpRestore = model.ActionRestore
+)
+
+// Decision is a rule's answer: [Allow] with a scope, or [Deny]. The zero Decision denies.
+type Decision = model.Decision
+
+// Allow allows what satisfies every filter (they are ANDed; none allows every record). For a get, a list and a delete the
+// scope says which records the actor can see or change; for a create, a replace and a patch the new record must satisfy it.
+func Allow(filters ...Filter) Decision { return model.Allow(filters...) }
+
+// Deny refuses the request.
+func Deny() Decision { return model.Deny() }
+
+// Filter is a condition of a scope, made by [Eq] or [In].
+type Filter = model.Cond
+
+// Eq is the filter field = v.
+func Eq(field string, v any) Filter { return model.CondEq(field, v) }
+
+// In is the filter that field (id, a Ref or an Enum) is one of vs (1 to 200 values).
+func In(field string, vs ...any) Filter { return model.CondIn(field, vs...) }
+
+// Reader reads, in the transaction of the request, the live records of any resource as they are: no policy applies to it, so a
+// rule can read memberships and grants as resources of their own. List returns up to limit (1 to 200) records that satisfy every
+// filter, oldest first.
+type Reader = model.Reader

@@ -324,6 +324,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		return nil
 	})
 	if status, code, detail, known := problemFor(err); known {
+		h.logRefusal(req, err)
 		var extra map[string]any
 		if items := errorItems(err, status, code, detail); items != nil {
 			extra = map[string]any{"errors": items}
@@ -494,9 +495,22 @@ func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
 // which may hold personal data.
 // ponytail: the logger is slog.Default; add a Handler option when a caller needs another.
 func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err error) {
+	if errors.Is(err, model.ErrForbidden) {
+		h.logRefusal(req, err)
+		problem(w, http.StatusForbidden, codeForbidden, textForbidden)
+		return
+	}
 	if !errors.Is(err, context.Canceled) { // the client went away, nothing to look into
 		slog.ErrorContext(req.Context(), "z0: store error",
 			"resource", h.r.Name, "method", req.Method, "path", req.URL.Path, "error", err)
 	}
 	problem(w, http.StatusInternalServerError, codeInternal, "internal error")
+}
+
+// logRefusal logs at error level a refusal that a rule's own error caused (never a plain no); the client learns nothing of it.
+func (h resourceHandler) logRefusal(req *http.Request, err error) {
+	if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Cause != nil {
+		slog.ErrorContext(req.Context(), "z0: policy error",
+			"resource", h.r.Name, "method", req.Method, "path", req.URL.Path, "error", ref.Cause)
+	}
 }

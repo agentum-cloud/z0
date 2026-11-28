@@ -32,6 +32,14 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	rs = model.Link(rs)
 	edges := slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Inbound) > 0 })
+	policy := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.AnyPolicy })
+	var omit []string // the codes the service cannot answer with
+	if !edges {
+		omit = append(omit, codeReferenced, model.CodeUnknownReference)
+	}
+	if !policy {
+		omit = append(omit, codeForbidden)
+	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
 		schemas[r.Name] = schema(r)
@@ -50,7 +58,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			item[strings.ToLower(op.Method)] = specOperation(r, op)
 		}
 	}
-	batch := specOperation(model.Resource{}, batchOperation())
+	batch := specOperation(model.Resource{AnyPolicy: policy}, batchOperation())
 	batch["requestBody"] = batchRequestBody(rs)
 	batch["responses"].(obj)["200"].(obj)["content"] = obj{"application/json": obj{"schema": batchResult(rs)}}
 	paths["/batch"] = obj{"post": batch}
@@ -66,7 +74,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"properties": obj{
 			"status": obj{"type": "integer"},
 			"title":  obj{"type": "string"},
-			"code":   obj{"type": "string", "enum": codesOf(problemCodes, edges, codeReferenced, model.CodeUnknownReference), "description": "which failure; stable, for a client to branch on"},
+			"code":   obj{"type": "string", "enum": codesOf(problemCodes, omit), "description": "which failure; stable, for a client to branch on"},
 			"detail": obj{"type": "string"},
 			"errors": obj{"type": "array", "description": "every fault: of a field of the record, a Unique field that is taken, or an operation of a batch", "items": obj{
 				"type": "object", "required": []string{"code", "detail"},
@@ -74,7 +82,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
 					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
 					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
-					"code":   obj{"type": "string", "enum": slices.Concat(model.FieldCodes, codesOf(problemCodes, edges, codeReferenced, model.CodeUnknownReference)), "description": "the fault of a field, or the problem code of the operation"},
+					"code":   obj{"type": "string", "enum": slices.Concat(model.FieldCodes, codesOf(problemCodes, omit)), "description": "the fault of a field, or the problem code of the operation"},
 					"detail": obj{"type": "string"},
 				},
 			}},
@@ -94,10 +102,10 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	return json.MarshalIndent(doc, "", "  ")
 }
 
-// codesOf is codes without the codes of references (refs) unless the service has an edge, so that the document of one without is
-// what it was.
-func codesOf(codes []string, edges bool, refs ...string) []string {
-	return slices.DeleteFunc(slices.Clone(codes), func(c string) bool { return !edges && slices.Contains(refs, c) })
+// codesOf is codes without those of omit: the codes of a feature the service does not use (edges, a policy), so that the
+// document of one without is what it was.
+func codesOf(codes, omit []string) []string {
+	return slices.DeleteFunc(slices.Clone(codes), func(c string) bool { return slices.Contains(omit, c) })
 }
 
 // specOperation is the OpenAPI operation of op, made from the table row alone
@@ -144,6 +152,9 @@ func specOperation(r model.Resource, op operation) obj {
 	if op.Returns {
 		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",
 			"content": obj{mediaHyper: hyperContent}}
+	}
+	if r.AnyPolicy {
+		responses["403"] = problemResp(textForbidden)
 	}
 	if op.Body != bodyNone {
 		responses["413"] = problemResp("the body is larger than 1 MiB")

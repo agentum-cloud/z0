@@ -201,6 +201,11 @@ type wrongEdges struct{ Schema }
 func (wrongEdges) Edges() []*EdgeBuilder { return nil }
 func (wrongEdges) Fields() []Field       { return []Field{String("a")} }
 
+type wrongPolicy struct{ Schema }
+
+func (wrongPolicy) Policy() func()  { return nil }
+func (wrongPolicy) Fields() []Field { return []Field{String("a")} }
+
 // Plural or Edges with another signature than the documented one is a fault, not a method that is silently left out.
 func TestAMethodWithTheWrongSignatureIsAFault(t *testing.T) {
 	for _, tc := range []struct {
@@ -208,6 +213,7 @@ func TestAMethodWithTheWrongSignatureIsAFault(t *testing.T) {
 		want string
 	}{
 		{wrongPlural{}, `resource "wrong_plural": Plural is func(*z0.wrongPlural) []string (receiver first), want func (wrongPlural) Plural() string`},
+		{wrongPolicy{}, `resource "wrong_policy": Policy is func(*z0.wrongPolicy) func() (receiver first), want func (wrongPolicy) Policy() z0.Rule`},
 		{wrongEdges{}, `resource "wrong_edges": Edges is func(*z0.wrongEdges) []*z0.EdgeBuilder (receiver first), want func (wrongEdges) Edges() []z0.Edge`},
 	} {
 		_, err := resources([]Interface{tc.s})

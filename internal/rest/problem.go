@@ -30,6 +30,7 @@ const (
 	codeInvalidBatch       = "invalid_batch"         // a batch that is not made as a batch is
 	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid
 	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
+	codeForbidden          = "forbidden"             // a request a policy refused
 	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
 	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
 	codeUniqueConflict     = "unique_conflict"       // a value that a Unique field already has
@@ -44,7 +45,7 @@ const (
 
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
-	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codePreconditionFailed, codePreconditionNeeded,
+	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codeForbidden, codePreconditionFailed, codePreconditionNeeded,
 	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeInvalidHost, codeInvalidOrigin, codeInternal, model.CodeUnknownReference}
 
 // errorItems is the errors member of the problem for err: one item for each fault of a
@@ -114,6 +115,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusConflict, codeContention, textBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):
 		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
+	case errors.Is(err, model.ErrForbidden):
+		return http.StatusForbidden, codeForbidden, textForbidden, true
 	case errors.Is(err, model.ErrNotFound):
 		return http.StatusNotFound, codeNotFound, textNotFound, true
 	case errors.As(err, &ref):

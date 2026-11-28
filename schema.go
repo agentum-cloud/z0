@@ -19,7 +19,7 @@ import (
 
 // Schema is embedded in the struct that declares one resource; the struct's name is the resource's name. It declares fields with a
 // method Fields() []Field, may name its plural with Plural() string, and may declare references to other resources with
-// Edges() []Edge.
+// Edges() []Edge and a policy with Policy() Rule.
 //
 //	type Order struct{ z0.Schema }
 //
@@ -156,6 +156,17 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	if _, ok := v.(interface{ Edges() []Edge }); !ok {
 		if m, found := reflect.TypeOf(v).MethodByName("Edges"); found {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Edges is %s (receiver first), want func (%s) Edges() []z0.Edge", r.Name, m.Type, name)))
+		}
+	}
+	if _, ok := v.(interface{ Policy() Rule }); !ok {
+		if m, found := reflect.TypeOf(v).MethodByName("Policy"); found {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy is %s (receiver first), want func (%s) Policy() z0.Rule", r.Name, m.Type, name)))
+		}
+	}
+	if p, ok := v.(interface{ Policy() Rule }); ok {
+		r.Policy = p.Policy()
+		if r.Policy == nil {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy() returned no rule", r.Name)))
 		}
 	}
 	if es, ok := v.(interface{ Edges() []Edge }); ok {

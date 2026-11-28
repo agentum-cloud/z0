@@ -221,7 +221,7 @@ Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `m
 query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
 `options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
-`not_found`, `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted), `contention` (409), `outcome_unknown` (503: the connection was lost while the write was committed, so it may or may not have
+`not_found`, `forbidden` (403: a policy refused the request; the answer says nothing of why), `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted), `contention` (409), `outcome_unknown` (503: the connection was lost while the write was committed, so it may or may not have
 happened; read the record, or send the request again with the same `Idempotency-Key`), `key_reused` (422), `invalid_host` (403: a Host that is not an IP address, `localhost` or a name
 the deployment lists), `invalid_origin` (403: a write a browser sent from another origin) and `internal_error`. A client branches on `code`.
 

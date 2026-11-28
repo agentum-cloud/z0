@@ -98,6 +98,7 @@ func (op operation) Key(r model.Resource) string { return r.Name + "." + op.Name
 
 const (
 	textNotFound   = "not found"
+	textForbidden  = "a policy refused the request"
 	textInvalid    = "invalid"
 	textClash      = "a Unique field already has this value"
 	textTaken      = "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
