@@ -49,7 +49,7 @@ func TestAReaderSerializationFailureIsRetriedNotRefused(t *testing.T) {
 		return model.Allow(model.CondEq("team", rows[0]["team"])), nil
 	}
 	rs := model.Link([]model.Resource{doc, member})
-	doc, member = rs[0], rs[1]
+	doc = rs[0]
 	store, err := postgres.New(context.Background(), newDB(t, rs), rs)
 	if err != nil {
 		t.Fatal(err)
