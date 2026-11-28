@@ -77,10 +77,14 @@ func (tx *memTx) held(id, runner string) (model.Message, bool, error) {
 	return m, ok && m.Status == model.MsgClaimed && m.ClaimedBy == runner, nil
 }
 
-func (tx *memTx) Done(id, runner string) (bool, error) {
-	m, ok, err := tx.held(id, runner)
-	if !ok {
-		return false, err
+// Done delivers the message whoever holds it, unless it is delivered already (see the PostgreSQL store).
+func (tx *memTx) Done(id, _ string) (bool, error) {
+	if !tx.write {
+		return false, model.ErrReadOnly
+	}
+	m, ok := tx.s.outbox.rows[id]
+	if !ok || m.Status == model.MsgDelivered {
+		return false, nil
 	}
 	m.Status, m.ClaimedBy, m.ClaimedUntil = model.MsgDelivered, "", time.Time{}
 	tx.put(m)

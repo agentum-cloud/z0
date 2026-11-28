@@ -96,8 +96,15 @@ func (tx *pgTx) finish(set, id, runner string, args ...any) (bool, error) {
 	return tag.RowsAffected() == 1, err
 }
 
-func (tx *pgTx) Done(id, runner string) (bool, error) {
-	return tx.finish(`status = 'delivered'`, id, runner)
+// Done delivers the message whoever holds it, unless it is delivered already: a handler that succeeded after its lease ended
+// has done the effect, so the success counts (pending, claimed by another runner and dead alike). Retry and Bury keep the
+// holder guard of finish: a stale failure must not undo the claim of the runner that holds the message now.
+func (tx *pgTx) Done(id, _ string) (bool, error) {
+	if !tx.write {
+		return false, model.ErrReadOnly
+	}
+	tag, err := tx.q.Exec(tx.ctx, `UPDATE `+outboxName+` SET status = 'delivered', claimed_by = NULL, claimed_until = NULL WHERE id = $1 AND status <> 'delivered'`, id)
+	return tag.RowsAffected() == 1, err
 }
 
 func (tx *pgTx) Retry(id, runner string, due time.Time, lastErr string) (bool, error) {

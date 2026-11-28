@@ -29,6 +29,11 @@ func RunOutbox(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 		"LeaseExpires":                leaseExpires,
 		"RetryBounded":                retryBounded,
 		"DoneRetryBuryAreOfTheHolder": ofTheHolder,
+		"LateSuccessDelivers":         lateSuccessDelivers,
+		"DoneFromAnyStatus":           doneFromAnyStatus,
+		"LateSuccessThroughTheRunner": lateSuccessThroughTheRunner,
+		"PastTheLastAttempt":          pastTheLastAttempt,
+		"DiesBeforeDone":              diesBeforeDone,
 		"EarliestDueFirst":            earliestDueFirst,
 		"Purge":                       purge,
 		"ReadOnly":                    outboxReadOnly,
@@ -149,12 +154,13 @@ func claimExclusive(t *testing.T, s model.Store) {
 	if _, ok := claim(t, s, "r2", t0.Add(30*time.Second)); ok {
 		t.Error("a second runner took a message under a live lease")
 	}
-	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r2") }) {
-		t.Error("a runner that does not hold the message marked it delivered")
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "r2", t0, "x") }) {
+		t.Error("a runner that does not hold the message retried it")
 	}
 }
 
-// leaseExpires: after the lease a second runner takes the message, and the first runner no longer holds it.
+// leaseExpires: after the lease a second runner takes the message, and the first runner no longer holds it (its Retry and
+// Bury are refused; its Done is the late success of lateSuccessDelivers).
 func leaseExpires(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	enqueue(t, s, m)
@@ -163,7 +169,8 @@ func leaseExpires(t *testing.T, s model.Store) {
 	if !ok || got.ID != m.ID || got.ClaimedBy != "r2" || got.Attempts != 2 {
 		t.Fatalf("claim after the lease = %+v, %v", got, ok)
 	}
-	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r1") }) {
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "r1", t0, "x") }) ||
+		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "r1", "x") }) {
 		t.Error("the first runner still held the message")
 	}
 	if !finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r2") }) {
@@ -210,13 +217,12 @@ func retryBounded(t *testing.T, s model.Store) {
 
 }
 
-// ofTheHolder: Retry and Bury, like Done, change only the message a runner holds.
+// ofTheHolder: Retry and Bury change only the message a runner holds (Done does not: lateSuccessDelivers).
 func ofTheHolder(t *testing.T, s model.Store) {
 	m := message("patch", t0)
 	enqueue(t, s, m)
 	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "r1", t0, "x") }) ||
-		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "r1", "x") }) ||
-		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r1") }) {
+		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "r1", "x") }) {
 		t.Error("a runner changed a pending message it does not hold")
 	}
 	claim(t, s, "r1", t0)
@@ -226,6 +232,161 @@ func ofTheHolder(t *testing.T, s model.Store) {
 	}
 	if p := peek(t, s, m.ID); p.Status != model.MsgClaimed || p.ClaimedBy != "r1" {
 		t.Errorf("message = %+v", p)
+	}
+	// the lease of r1 ends and r2 claims: a stale Retry or Bury of r1 must not undo the claim of r2
+	if _, ok := claim(t, s, "r2", t0.Add(lease)); !ok {
+		t.Fatal("r2 did not claim after the lease")
+	}
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "r1", t0, "x") }) ||
+		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "r1", "x") }) {
+		t.Error("a runner that lost its lease changed the message of the one that holds it")
+	}
+	if p := peek(t, s, m.ID); p.Status != model.MsgClaimed || p.ClaimedBy != "r2" {
+		t.Errorf("message = %+v, want claimed by r2", p)
+	}
+}
+
+// lateSuccessDelivers (late_success_delivers, delivered_is_final, success_never_dead, done_holder_only_loses): the lostLease
+// run of the law with at most two attempts. Runner r0 claims, its lease ends, r1 claims, r0's handler succeeds late: the
+// message is delivered, and stays so; a Done that held it only for the runner that holds it would end it dead.
+func lateSuccessDelivers(t *testing.T, s model.Store) {
+	m := message("create", t0)
+	enqueue(t, s, m)
+	claim(t, s, "r0", t0)
+	if got, ok := claim(t, s, "r1", t0.Add(lease)); !ok || got.Attempts != 2 || got.ClaimedBy != "r1" {
+		t.Fatalf("claim of r1 = %+v, %v", got, ok)
+	}
+	if !finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r0") }) {
+		t.Error("the late success of r0 was refused")
+	}
+	if p := peek(t, s, m.ID); p.Status != model.MsgDelivered || p.ClaimedBy != "" || !p.ClaimedUntil.IsZero() {
+		t.Fatalf("after the late success: %+v, want delivered and unclaimed", p)
+	}
+	// the claim of r0 after the lease of r1 (the claim after the last attempt buries) finds nothing; r1's success changes nothing
+	if _, ok := claim(t, s, "r0", t0.Add(3*lease)); ok {
+		t.Error("a delivered message was claimed")
+	}
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "r1") }) ||
+		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, "r1", t0, "x") }) ||
+		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "r1", "x") }) {
+		t.Error("a delivered message was changed")
+	}
+	if p := peek(t, s, m.ID); p.Status != model.MsgDelivered {
+		t.Errorf("message = %+v, want delivered", p)
+	}
+}
+
+// doneFromAnyStatus: a success delivers a pending row (the new holder failed and put it back), a dead one (a late success
+// after the burial) and a claimed one of another runner; the handler is idempotent by id, so none of them is a double effect
+// that the store could prevent. Cleanup of delivered rows never touches the dead ones that this can still deliver.
+func doneFromAnyStatus(t *testing.T, s model.Store) {
+	pending, dead := message("create", t0), message("create", t0)
+	enqueue(t, s, pending, dead)
+	claim(t, s, "r0", t0)
+	claim(t, s, "r1", t0)
+	finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(pending.ID, "r0", t0.Add(time.Hour), "x") })
+	finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(dead.ID, "r1", "x") })
+	if p := peek(t, s, pending.ID); p.Status != model.MsgPending {
+		t.Fatalf("pending = %+v", p)
+	}
+	if p := peek(t, s, dead.ID); p.Status != model.MsgDead {
+		t.Fatalf("dead = %+v", p)
+	}
+	var n int
+	if err := s.Do(t.Context(), func(tx model.Tx) (err error) { n, err = tx.PurgeOutbox(t0.Add(time.Hour)); return err }); err != nil || n != 0 {
+		t.Fatalf("PurgeOutbox = %d, %v: it forgot a message that is not delivered", n, err)
+	}
+	for _, id := range []string{pending.ID, dead.ID} {
+		if !finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(id, "late") }) || peek(t, s, id).Status != model.MsgDelivered {
+			t.Errorf("a late success did not deliver %s", id)
+		}
+	}
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(model.NewID(), "late") }) {
+		t.Error("Done of a message that is not there matched a row")
+	}
+}
+
+// lateSuccessThroughTheRunner: the same through the runner. The handler of r0 outlives its lease: while it runs, r1 takes the
+// message at its last attempt, fails and buries it; r0's handler then returns nil and the message ends delivered, not dead.
+// The handler of r0 is called once and the message once claimed by each runner, and the delivery of r1 is not repeated.
+func lateSuccessThroughTheRunner(t *testing.T, s model.Store) {
+	m := message("create", t0)
+	enqueue(t, s, m)
+	var r0, r1 *outbox.Runner
+	calls := 0
+	r1 = outbox.New(s, func(context.Context, model.Message) error { calls++; return errors.New("r1 failed") })
+	r1.Max, r1.Now = 2, func() time.Time { return t0.Add(lease + time.Second) }
+	r0 = outbox.New(s, func(ctx context.Context, _ model.Message) error {
+		calls++
+		if worked, err := r1.Step(ctx); err != nil || !worked {
+			t.Errorf("Step of r1 = %v, %v", worked, err)
+		}
+		if p := peek(t, s, m.ID); p.Status != model.MsgDead {
+			t.Errorf("while the handler of r0 runs: %+v, want dead", p)
+		}
+		return nil
+	})
+	r0.Max, r0.Now = 2, func() time.Time { return t0 }
+	if worked, err := r0.Step(t.Context()); err != nil || !worked {
+		t.Fatalf("Step of r0 = %v, %v", worked, err)
+	}
+	if p := peek(t, s, m.ID); calls != 2 || p.Status != model.MsgDelivered {
+		t.Errorf("%d handler calls, message %+v; want 2 and delivered", calls, p)
+	}
+}
+
+// pastTheLastAttempt: the handler is never called past attempt Max (the claim at Max+1 buries without it), and a runner that
+// dies between that claim and its Bury leaves the message claimed at Max+1; the next claim, at Max+2, buries without a call
+// too. A late success that lands between the claim at Max+1 and the Bury delivers, and the Bury is then refused.
+func pastTheLastAttempt(t *testing.T, s model.Store) {
+	const max = 1
+	calls := 0
+	h := func(context.Context, model.Message) error { calls++; return errors.New("failed") }
+	step := func(at time.Time) {
+		r := outbox.New(s, h)
+		r.Max, r.Now = max, func() time.Time { return at }
+		if _, err := r.Step(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := message("create", t0)
+	enqueue(t, s, m)
+	claim(t, s, "dead0", t0) // attempt 1 = Max: its runner died without a call
+	step(t0.Add(lease))      // attempt 2 = Max+1: buries, no call
+	if p := peek(t, s, m.ID); calls != 0 || p.Status != model.MsgDead || p.Attempts != 2 {
+		t.Fatalf("after Max+1: %d calls, %+v; want 0 calls, dead, 2 attempts", calls, p)
+	}
+	n := message("create", t0)
+	enqueue(t, s, n)
+	claim(t, s, "dead0", t0)
+	claim(t, s, "dead1", t0.Add(lease)) // attempt 2 = Max+1: its runner died before the Bury
+	step(t0.Add(2 * lease))             // attempt 3 = Max+2: buries, no call
+	if p := peek(t, s, n.ID); calls != 0 || p.Status != model.MsgDead || p.Attempts != 3 {
+		t.Fatalf("after Max+2: %d calls, %+v; want 0 calls, dead, 3 attempts", calls, p)
+	}
+	late := message("create", t0)
+	enqueue(t, s, late)
+	claim(t, s, "dead0", t0)
+	claim(t, s, "r", t0.Add(lease)) // the claim at Max+1 of the runner that will bury
+	if !finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(late.ID, "dead0") }) ||
+		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(late.ID, "r", "x") }) ||
+		peek(t, s, late.ID).Status != model.MsgDelivered {
+		t.Error("a success between the claim at Max+1 and the Bury did not win")
+	}
+}
+
+// diesBeforeDone: at least once. A runner whose handler succeeded and that dies before Done commits loses that success: the
+// message stays claimed, and after the lease it is claimed again and delivered again.
+func diesBeforeDone(t *testing.T, s model.Store) {
+	m := message("create", t0)
+	enqueue(t, s, m)
+	claim(t, s, "dies", t0) // the handler ran, then the process ended: no Done
+	got, ok := claim(t, s, "next", t0.Add(lease))
+	if !ok || got.ID != m.ID || got.Attempts != 2 {
+		t.Fatalf("claim after the death = %+v, %v", got, ok)
+	}
+	if !finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, "next") }) || peek(t, s, m.ID).Status != model.MsgDelivered {
+		t.Error("the second delivery did not end delivered")
 	}
 }
 

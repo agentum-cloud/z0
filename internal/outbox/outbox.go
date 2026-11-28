@@ -111,7 +111,9 @@ func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 	if err := r.do(context.WithoutCancel(ctx), func(tx model.Tx) (err error) { held, err = end(tx); return err }); err != nil {
 		return true, err
 	}
-	if !held { // the handler outlived the lease and another runner took the message: it is theirs to end
+	if !held && herr == nil { // a success is never lost: Done matches nothing only when the message is delivered already (or purged)
+		slog.Debug("outbox: the message was delivered already", "id", m.ID, "attempt", m.Attempts)
+	} else if !held { // the handler outlived the lease and another runner took the message: it is theirs to end
 		slog.Warn("outbox: the lease ended before the delivery did", "id", m.ID, "attempt", m.Attempts)
 	}
 	return true, nil

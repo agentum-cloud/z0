@@ -58,9 +58,12 @@ type OutboxTx interface {
 	// the caller buries the message that has made too many. Two runners never get the same message from two overlapping
 	// transactions.
 	Claim(runner string, now time.Time, lease time.Duration) (m Message, ok bool, err error)
-	// Done marks the claimed message delivered; held is false when the runner no longer holds it.
+	// Done marks the message delivered, whatever its status and whoever holds it: a success is never lost, even when the
+	// lease ended, or the message was retried or buried meanwhile. It changes nothing (held is false) when the message is
+	// delivered already or is gone. runner is the caller, kept for symmetry with Retry and Bury.
 	Done(id, runner string) (held bool, err error)
-	// Retry puts the claimed message back to pending, due at due, with the error of the failed delivery.
+	// Retry puts the claimed message back to pending, due at due, with the error of the failed delivery; held is false
+	// when the runner no longer holds it.
 	Retry(id, runner string, due time.Time, lastErr string) (held bool, err error)
 	// Bury marks the claimed message dead: it is never claimed again.
 	Bury(id, runner, lastErr string) (held bool, err error)
