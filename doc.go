@@ -35,6 +35,9 @@
 // to 100 changes, to any resources, in one transaction. Errors are RFC 9457 problems. A list takes filters (?total_gte=5), a sort (?sort=-total) and
 // a cursor; which fields allow it is declared with Filter and Sort, and the indexes come from the same declaration.
 //
+// A resource may declare a Policy() [Rule]: who may see and change which records, decided inside the transaction of every request,
+// REST, /batch and MCP alike; once one resource has a rule, a resource without one refuses everything (docs/policy.md).
+//
 // # Stability
 //
 // Until v1, a minor release may break the Go API; these do not change without a major release: the commands serve, ddl, mcp,

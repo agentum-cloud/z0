@@ -100,3 +100,24 @@ func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
 		t.Errorf("schema.md shows\n%s\nz0.New says\n%v", want, err)
 	}
 }
+
+// The one Go block of docs/policy.md is examples/policy/policy.go byte for byte, and its text block is the output of the example
+// that runs it (examples/policy/example_test.go), so what the document shows is what compiles and what happens.
+func TestPolicyDocIsTheExample(t *testing.T) {
+	doc := read(t, "docs/policy.md")
+	blocks := goBlock.FindAllStringSubmatch(doc, -1)
+	if len(blocks) != 1 {
+		t.Fatalf("docs/policy.md has %d Go blocks, want 1", len(blocks))
+	}
+	if blocks[0][1] != read(t, "examples/policy/policy.go") {
+		t.Error("the Go block of docs/policy.md is not the bytes of examples/policy/policy.go")
+	}
+	out := regexp.MustCompile("(?s)// Output:\n(.*?)\n}\n").FindStringSubmatch(read(t, "examples/policy/example_test.go"))
+	if out == nil {
+		t.Fatal("examples/policy/example_test.go has no Output comment")
+	}
+	want := regexp.MustCompile(`(?m)^\t// ?`).ReplaceAllString(out[1], "")
+	if !strings.Contains(doc, "```text\n"+want+"\n```") {
+		t.Errorf("docs/policy.md has no text block that is the output of the example:\n%s", want)
+	}
+}
