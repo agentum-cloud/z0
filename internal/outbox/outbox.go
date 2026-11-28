@@ -88,7 +88,7 @@ func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 	if err := r.do(ctx, func(tx model.Tx) (err error) { m, worked, err = tx.Claim(r.ID, now, r.Lease); return err }); err != nil || !worked {
 		return false, err
 	}
-	// The handler runs as the system: no actor, no policy. ctx is the app's, not the request's, and its cancel does not cut
+	// The handler runs as the system: no actor of its own (its write-backs through the API are under policy). ctx is the app's, not the request's, and its cancel does not cut
 	// a delivery that has begun; the lease does.
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.Lease)
 	defer cancel()

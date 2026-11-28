@@ -13,7 +13,7 @@ type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Acto
 
 `Run` and `New` take the option. Nothing changes without it: no table, no message, no runner, and the output of `ddl` is the
 same as before. A name that is no resource of the app (use the name, `order`, not the plural) is refused: `New` returns an
-error and `Run` exits 2. The table `z0_outbox` is the same whatever the names: with a handler it exists, and a write of a
+error and `Run` exits 2 (`serve` and `mcp` check it; `ddl` and `migrate` do not). The table `z0_outbox` is the same whatever the names: with a handler it exists, and a write of a
 resource that is not named leaves no row in it. A restore of a record that is not deleted writes nothing, named or not.
 
 ## What is promised
@@ -46,7 +46,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
   message is retried after the ones behind it, and instances race).
 - **No actor in the context, and the API to write back through.** `h` runs with a context that holds no actor. `api` is the
-  handler of the app's own API, `/openapi.json` and `/mcp` included, without the Host check, the 30-second deadline and the
+  handler of the app's own API, `/openapi.json` and (except under `<app> mcp` and with `WithoutMCP`) `/mcp` included, without the Host check, the 30-second deadline and the
   `WithMiddleware` functions of requests from outside (the handler is your program, not a client to authenticate). What such a middleware puts in the context of a request, a tenant
   or any value of your own, is therefore **not** there for a write-back: `h` sets what its rule needs, the actor with
   `z0.WithActor` and the rest with its own context values. A write
@@ -70,7 +70,9 @@ record it was told about, or creates another. Do it through `api`, as an actor o
 made **exactly once into z0** however often the event is delivered: a repeat with the same key replays the first answer. The
 retries span about 4.3 hours (the delays 1, 16, 81 ... seconds up to the ninth sum to that), and the keys are kept 24 hours, so
 every redelivery of the retries is covered. A message run again by hand after 24 hours has lost its key: the write is made as
-a new request, and when the record has moved on it answers 412 (the version of the event is stale), which `h` treats as done.
+a new request, and when the record has moved on it answers 412 (the version of the event is stale), which `h` treats as done. A
+write-back that creates a record has no `If-Match` to refuse it, so a re-run after the 24 hours would create a second record: a
+handler that creates keeps its own dedup by `Event.ID`.
 
 - **A loop.** The write-back is a write, so it leaves an event too, and a handler that writes back on every event answers its
   own writes for ever. Skip the events of the handler's own actor: `if e.Actor == "my-bot" { return nil }`.
