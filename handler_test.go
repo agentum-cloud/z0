@@ -127,13 +127,14 @@ func TestAHandlerWritesBackOnceThroughTheAPI(t *testing.T) {
 	}
 }
 
-// Ward refuses the actor "bot" every write: the policy is what decides, the handler has no standing of its own.
+// Ward refuses the actor "bot" every write but lets it read: the policy is what decides, the handler has no standing of its
+// own. (A rule that refused the reads too would make the write-back a 404: the record is not one bot can get.)
 type Ward struct{ Schema }
 
 func (Ward) Fields() []Field { return []Field{String("title").MaxLen(20)} }
 func (Ward) Policy() Rule {
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "bot" {
+		if req.Actor == "bot" && req.Op != OpGet && req.Op != OpList {
 			return Deny(), nil
 		}
 		return Allow(), nil
