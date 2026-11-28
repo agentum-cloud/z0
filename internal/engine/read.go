@@ -20,7 +20,7 @@ import (
 // not there.
 func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		sc, err := scope(ctx, tx, r, model.ActionGet, false)
+		sc, err := scope(ctx, tx, r, model.ActionGet, false, nil, nil)
 		var refusal error
 		if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
 			refusal, err = err, nil
@@ -37,7 +37,7 @@ func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDe
 			return err
 		}
 		if ok && !model.IsLive(rec) {
-			sc, err = scope(ctx, tx, r, model.ActionGet, true)
+			sc, err = scope(ctx, tx, r, model.ActionGet, true, nil, nil)
 			if _, refused := errors.AsType[*model.Refusal](err); refused {
 				if refusal != nil {
 					return refusal
@@ -71,7 +71,7 @@ type InvalidCursor struct{ error }
 // changed among them, is not valid.
 func List(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string) (recs []model.Record, bound []model.Filter, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		sc, err := scope(ctx, tx, r, model.ActionList, q.IncludeDeleted)
+		sc, err := scope(ctx, tx, r, model.ActionList, q.IncludeDeleted, nil, nil)
 		if err != nil {
 			return err
 		}

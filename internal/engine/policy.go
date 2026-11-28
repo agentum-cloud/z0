@@ -20,7 +20,7 @@ import (
 // allows the operation: none declared while another resource has one (closed by default), a denial, an error of the rule
 // or a scope that does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as
 // it is: it is not a refusal.
-func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, withDeleted bool) ([]model.Filter, error) {
+func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, withDeleted bool, old, rec model.Record) ([]model.Filter, error) {
 	if r.Policy == nil {
 		if r.AnyPolicy {
 			return nil, &model.Refusal{Resource: r.Name}
@@ -28,7 +28,7 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, 
 		return nil, nil
 	}
 	rd := &reader{tx: tx, peers: r.Peers}
-	d, err := r.Policy(ctx, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted})
+	d, err := r.Policy(ctx, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted, Old: maps.Clone(old), New: maps.Clone(rec)})
 	if rd.dbErr != nil { // whatever the rule did with it: the transaction is to be run again, or to answer 5xx
 		return nil, rd.dbErr
 	}
@@ -105,7 +105,7 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
 // A refusal means the actor can get none of its records.
 func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Filter, bool, error) {
-	fs, err := scope(ctx, tx, t, model.ActionGet, false)
+	fs, err := scope(ctx, tx, t, model.ActionGet, false, nil, nil)
 	if _, ok := errors.AsType[*model.Refusal](err); ok {
 		return nil, false, nil
 	}

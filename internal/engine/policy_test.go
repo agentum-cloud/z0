@@ -6,6 +6,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -162,7 +163,8 @@ func TestOpenWithoutAnyPolicy(t *testing.T) {
 }
 
 // deny_by_default: a resource with no rule (while another has one), and a rule that denies, errs or answers the zero
-// Decision, refuse every operation and leave the state as it was.
+// Decision, refuse every get, list and create, and answer a write to an id as an absent one (the record cannot be got
+// either), and leave the state as it was.
 func TestDenyByDefault(t *testing.T) {
 	a := newApp(t, true)
 	ctx := as(t, "alice")
@@ -181,14 +183,21 @@ func TestDenyByDefault(t *testing.T) {
 		err = a.do(ctx, func(tx model.Tx) error {
 			_, err := engine.OpCreate(ctx, tx, r, rec, model.Stamp{})
 			refuse(r.Name+" create", err)
-			_, _, err = engine.OpReplace(ctx, tx, r, id, rec, model.Stamp{}, 0)
-			refuse(r.Name+" replace", err)
-			_, _, err = engine.OpPatch(ctx, tx, r, id, rec, model.Stamp{}, 0)
-			refuse(r.Name+" patch", err)
-			_, _, err = engine.OpDelete(ctx, tx, r, id, model.Stamp{}, 0)
-			refuse(r.Name+" delete", err)
-			_, _, err = engine.OpRestore(ctx, tx, r, id, model.Stamp{}, 0)
-			refuse(r.Name+" restore", err)
+			// a write to an id answers as an absent id when the actor cannot get the record, and the closed ones cannot
+			notFound := func(label string, ok bool, err error) {
+				t.Helper()
+				if ok || err != nil {
+					t.Errorf("%s %s: %v %v, want not found", r.Name, label, ok, err)
+				}
+			}
+			_, ok, err := engine.OpReplace(ctx, tx, r, id, rec, model.Stamp{}, 0)
+			notFound("replace", ok, err)
+			_, ok, err = engine.OpPatch(ctx, tx, r, id, rec, model.Stamp{}, 0)
+			notFound("patch", ok, err)
+			_, ok, err = engine.OpDelete(ctx, tx, r, id, model.Stamp{}, 0)
+			notFound("delete", ok, err)
+			_, ok, err = engine.OpRestore(ctx, tx, r, id, model.Stamp{}, 0)
+			notFound("restore", ok, err)
 			return nil
 		})
 		if err != nil {
@@ -336,7 +345,7 @@ func TestRuleSeesTheRequest(t *testing.T) {
 		t.Errorf("a list with the deleted: %v, want a refusal", err)
 	}
 	last := a.seen[len(a.seen)-1]
-	if last != (model.Request{Resource: "doc", Actor: "alice", Op: model.ActionList, IncludeDeleted: true}) {
+	if !reflect.DeepEqual(last, model.Request{Resource: "doc", Actor: "alice", Op: model.ActionList, IncludeDeleted: true}) {
 		t.Errorf("the rule was asked %+v", last)
 	}
 }
