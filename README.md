@@ -4,14 +4,16 @@ z0 is a Go library for business applications on PostgreSQL. You declare resource
 serves them as an HTTP API with its OpenAPI 3.1 description, hypermedia, an explorer page and an MCP server.
 Status: pre-release, not published; the API may change. License: Apache-2.0 (see LICENSE and NOTICE).
 
-Quickstart, the four files of `examples/orders`. In an empty directory:
+Quickstart, in an empty directory (the five steps of [docs/schema.md](docs/schema.md)):
 ```
 go mod init example.com/shop
-go get github.com/agentum-cloud/z0
 go get -tool github.com/agentum-cloud/z0/cmd/z0
+go tool z0 init
+go generate ./...
+Z0_STORE=memory go run .
 ```
-The last line makes `go tool z0` the generator of the third file. Write the files below (`main.go` imports the
-schema package under the name of your own module), run `go generate ./...`, then `Z0_STORE=memory go run .`.
+`go tool z0 init` writes `main.go` and one resource. The files of `examples/orders` below show what a larger application
+looks like (in `main.go` the schema package is imported under the name of your own module).
 
 A resource embeds `z0.Schema` (`z0/schema/order.go`):
 ```go

@@ -3,7 +3,11 @@
 
 package model
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 // ticket is a valid resource with a field of each kind of limit.
 var ticket = Resource{
@@ -69,5 +73,13 @@ func TestMinLengthAboveTheMaximumSaysWhichOne(t *testing.T) {
 		if err := tc.f.validateRules(); err == nil || err.Error() != tc.want {
 			t.Errorf("%+v: %v, want %q", tc.f, err, tc.want)
 		}
+	}
+}
+
+// A Time Default given as a time.Time is refused with a message that says what to give.
+func TestATimeDefaultThatIsATimeSaysItIsAnRFC3339String(t *testing.T) {
+	f := Field{Name: "at", Type: Time, Optional: true, Default: time.Now()}
+	if err := f.validateRules(); err == nil || !strings.Contains(err.Error(), "RFC 3339 string") {
+		t.Errorf("got %v, want a message that names an RFC 3339 string", err)
 	}
 }

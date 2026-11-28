@@ -32,10 +32,10 @@ func stampOf(req *http.Request) model.Stamp {
 	return model.Stamp{At: time.Now(), By: model.ActorFrom(req.Context()).ID}
 }
 
-// maxBody is the largest request body: a Text of its 1,048,576 characters takes 4 MiB in UTF-8, and the rest of the
+// maxBody is the largest request body: a Text of its MaxText characters takes 4 bytes each in UTF-8 (4 MiB), and the rest of the
 // record 64 KiB. ponytail: one limit for every resource; a limit per resource when a service with no Text must stop
 // a body of 1 MiB.
-const maxBody = 4<<20 + 64<<10
+const maxBody = 4*model.MaxText + 64<<10
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
 //

@@ -11,11 +11,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The operations of a resource, written once. The routes of the Handler, the
-// OpenAPI description, and later the controls of a hypermedia answer and the
-// tools of an MCP server are all read from this table, so they cannot disagree
-// on which operations there are, which method and path each has, what state of a
-// record it needs, which headers it takes and what it can answer.
+// The operations of a resource, written once. The routes of the Handler, the OpenAPI description and the controls of a
+// hypermedia answer are read from this table, so they cannot disagree on which operations there are, which method and path
+// each has, what state of a record it needs, which headers it takes and what it can answer. The MCP server never reads it:
+// it reads the hypermedia documents.
 
 // target says what an operation is done to.
 type target int

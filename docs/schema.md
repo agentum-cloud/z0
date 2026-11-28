@@ -265,7 +265,7 @@ promises is unique. Tables z0 does not declare are never looked at.
 Declaration errors come all at once, one per line on stderr (exit 1), led by the file and line of the field (the path is relative to the working directory when the file is below it, else just the file name):
 
 ```text
-order.go:17: resource "order": field "total" cannot be sorted: Sort needs an Int or Time field that is not Optional
+order.go:17: resource "order": field "total" cannot be sorted: Sort needs an Int, Time, Date or Decimal field that is not Optional
 ```
 
 A line is also given for a type that does not embed `z0.Schema`, a missing `Fields` method, a duplicated field, an Enum with
@@ -286,3 +286,7 @@ and the migration code are in `internal/` and can change. A store or handler can
 - `Field` is sealed: only the builders make one.
 - There is no registry filled by `init`: the generated `All` is passed to `Run`.
 - z0 generates no client: the API is made at run time from the declarations.
+- Edges, for a reader who knows ent: `To` is many-to-one, with the key on the side that declares it (ent writes `To(...).Unique().Field("x_id")` for that). `Unique()` makes the edge one-to-one in both directions.
+- `Ref` goes on the `To` edge and names the link back on the target; in ent the back edge is declared on the target with `From`.
+- An edge is required, and `Optional()` adds NULL; in ent an edge is optional unless it is `Required()`.
+- The key column is always `<name>_id` (the edge `customer` gives `customer_id`).

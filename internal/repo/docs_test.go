@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // examples lists the Go files of examples/orders, read from the directory so that a new file cannot be left out.
@@ -76,5 +78,25 @@ func TestLicenseIsApache(t *testing.T) {
 	}
 	if first, _, _ := strings.Cut(strings.TrimSpace(text), "\n"); strings.TrimSpace(first) != "Apache License" {
 		t.Errorf("LICENSE starts with %q, want the heading Apache License", first)
+	}
+}
+
+type sorted struct{ z0.Schema }
+
+func (sorted) Fields() []z0.Field { return []z0.Field{z0.Int("total").Optional().Sort()} }
+
+// The error message that schema.md shows for a declaration error is the one z0.New gives (without the file and line it is led by).
+func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
+	_, err := z0.New([]z0.Interface{sorted{}})
+	if err == nil {
+		t.Fatal("a Sort on an optional Int was accepted")
+	}
+	shown := regexp.MustCompile("(?s)```text\n\\S+:\\d+: (.*?)\n```").FindStringSubmatch(read(t, "docs/schema.md"))
+	if shown == nil {
+		t.Fatal("docs/schema.md has no text block that shows a declaration error")
+	}
+	want := strings.Replace(shown[1], `"order"`, `"sorted"`, 1)
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("schema.md shows\n%s\nz0.New says\n%v", want, err)
 	}
 }

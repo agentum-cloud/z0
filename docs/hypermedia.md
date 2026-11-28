@@ -185,7 +185,7 @@ to choose, and is for a `POST` or a `PATCH`: a request sent again with the same 
 `search` has `fields`, one for each query parameter: a filter (`status`, `created_at_gte`…) with the type and `options`
 of its field, `sort` (its `options` are the sort keys and the same with `-` in front), `limit` (`minimum` 1, `maximum`
 200, `default` 50) and `include_deleted` (`default` false). A filter is there for each field the resource declares
-filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int` or a `time`, and for `created_at` and `updated_at`;
+filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`;
 the document lists exactly those. The client builds the query string from the values it holds, each as
 `name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
 twice. The `cursor` is not a field, and is only inside `next`.

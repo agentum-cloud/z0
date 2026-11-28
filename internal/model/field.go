@@ -19,12 +19,12 @@ type Field struct {
 	// Optional lets a write leave the field out or null; the column then allows NULL.
 	// A field is required unless it says so.
 	Optional bool
-	// Filter lets a list be filtered by this field (?name=value, and for Int and
-	// Time also ?name_gt, _gte, _lt, _lte) and gives it an index.
+	// Filter lets a list be filtered by this field (?name=value, and for a type
+	// that is Ordered in Types also ?name_gt, _gte, _lt, _lte) and gives it an index.
 	Filter bool
 	// Sort lets a list be sorted by this field (?sort=name or ?sort=-name) and
-	// gives it an index. Only a required (not Optional) Int or Time field can be sorted, so the
-	// column is never NULL.
+	// gives it an index. Only a required (not Optional) field of a type that is Ordered
+	// in Types can be sorted, so the column is never NULL.
 	Sort bool
 	// Unique means no two live records have the same value here; a write that
 	// would make one answers 409. A NULL is never equal to another.
@@ -186,7 +186,11 @@ func (f Field) validateRules() error {
 		d := DefaultValue(f)
 		switch {
 		case !Types[f.Type].Check(d):
-			return fmt.Errorf("the Default %#v is not a valid %s", f.Default, f.Type)
+			form := Types[f.Type].Form
+			if f.Type == Time {
+				form = "an RFC 3339 string with a zone, such as 2026-11-27T08:00:00Z (not a time.Time)"
+			}
+			return fmt.Errorf("the Default %#v is not a valid %s: it must be %s", f.Default, f.Type, form)
 		case !isOK(Violation(f, d)):
 			_, why := Violation(f, d)
 			return fmt.Errorf("the Default %#v must %s", f.Default, why)

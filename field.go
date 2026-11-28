@@ -82,7 +82,7 @@ func Bool(name string) *FieldBuilder { return newField(name, model.Bool) }
 // Time is a point in time.
 func Time(name string) *FieldBuilder { return newField(name, model.Time) }
 
-// Text is a long text, up to 1 MiB (1,048,576 characters) unless MaxLen says less; String stays for short values.
+// Text is a long text, up to 1,048,576 characters (counted as characters, not bytes: up to 4 MiB in UTF-8) unless MaxLen says less; String stays for short values.
 // It has no index: it cannot be Unique or Sort, and Filter lets a list match it exactly without one.
 func Text(name string) *FieldBuilder { return newField(name, model.Text) }
 
