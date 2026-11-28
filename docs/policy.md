@@ -87,7 +87,7 @@ resource, and a forgotten one is closed, not open.
 The rule is asked once for a write, after the record is found and the new one built, before any scope is tested. The
 records are copies: changing them changes nothing. Their values are in the form a client sees, not Go's: an `Int` is a
 `json.Number` (never an `int64`), a `Time` and a `Date` are strings, a `Ref` is the id as a string; `created_by` and
-`updated_by` are there as for any record. A rule that does not look at them is as it was.
+`updated_by` are there as for any record. A value of `Old` or `New` goes into a filter as it is (`z0.Lte("amount", req.Old["amount"])`: an amount may not grow). A rule that does not look at them is as it was.
 
 Rules that the scope alone cannot say (pieces of a rule, not a program):
 
