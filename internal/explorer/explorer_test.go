@@ -72,6 +72,9 @@ func TestEveryTypeHasAnInputKind(t *testing.T) {
 		t.Fatal("the page has no KINDS table")
 	}
 	for _, info := range model.Types {
+		if info.Name == "bool" { // inputFor draws it as a select without the table
+			continue
+		}
 		if !regexp.MustCompile(`\b` + info.Name + `:`).Match(m[1]) {
 			t.Errorf("the type %q has no input kind in the page", info.Name)
 		}

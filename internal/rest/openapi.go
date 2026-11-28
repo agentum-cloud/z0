@@ -134,11 +134,11 @@ func specOperation(r model.Resource, op operation) obj {
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
 	}
 
-	responses := obj{op.itoa(op.Success): specSuccess(r, op, ref)}
+	responses := obj{strconv.Itoa(op.Success): specSuccess(r, op, ref)}
 	unique := len(r.UniqueIndexes()) > 0
 	for _, oc := range op.Outcomes {
 		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifReferenced && len(r.Inbound) > 0 || oc.When == ifNotUnique && !unique {
-			responses[op.itoa(oc.Status)] = problemResp(oc.Text)
+			responses[strconv.Itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
 	if op.Returns {
@@ -160,8 +160,6 @@ func specOperation(r model.Resource, op operation) obj {
 	o["responses"] = responses
 	return o
 }
-
-func (operation) itoa(code int) string { return strconv.Itoa(code) }
 
 // hyperContent is a z0 Hypermedia answer: one generic schema, since the document says
 // itself what a record has (docs/hypermedia.md).

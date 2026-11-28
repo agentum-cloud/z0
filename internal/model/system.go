@@ -27,11 +27,18 @@ func systemOf(name string, t Type, null bool) systemField {
 	return systemField{name, i.Schema, i.SqlType, null, i.codec}
 }
 
+// withSchema is f with one more keyword in its schema (the schema of its type is shared, so it is copied).
+func withSchema(f systemField, key string, v any) systemField {
+	f.Schema = maps.Clone(f.Schema)
+	f.Schema[key] = v
+	return f
+}
+
 // SystemFields are added to every resource by z0. The Store sets them, the
 // client cannot write them, and a resource cannot declare a field of the same name.
 var SystemFields = []systemField{
 	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid", false, uuidCodec}, // the one with no Type: a uuid column
-	systemOf("version", Int, false),
+	withSchema(systemOf("version", Int, false), "minimum", 1), // a record is created at version 1
 	systemOf("created_at", Time, false),
 	systemOf("updated_at", Time, false),
 	systemOf("created_by", String, true),

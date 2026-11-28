@@ -6,6 +6,7 @@ package rest
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -157,7 +158,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 			if o.OperationID != op.ID || o.Summary != op.Summary || has("If-Match") != op.Version || has("Idempotency-Key") != op.Idempotent {
 				t.Errorf("%s: the spec says %s %q, If-Match %v, key %v", op.Key(r), o.OperationID, o.Summary, has("If-Match"), has("Idempotency-Key"))
 			}
-			if o.Responses[itoa(op.Success)] == nil || o.Responses["default"] == nil {
+			if o.Responses[strconv.Itoa(op.Success)] == nil || o.Responses["default"] == nil {
 				t.Errorf("%s has no answer for its success %d", op.Key(r), op.Success)
 			}
 			if (o.Responses["415"] != nil) != (op.Body != bodyNone) || (o.Responses["413"] != nil) != (op.Body != bodyNone) || (o.Responses["412"] != nil && !op.Version) ||
@@ -166,12 +167,10 @@ func TestTheSpecIsTheTable(t *testing.T) {
 			}
 			for _, oc := range op.Outcomes {
 				applies := oc.When == always || oc.When == ifUnique && len(r.UniqueIndexes()) > 0 || oc.When == ifNotUnique && len(r.UniqueIndexes()) == 0
-				if applies && o.Responses[itoa(oc.Status)] == nil {
+				if applies && o.Responses[strconv.Itoa(oc.Status)] == nil {
 					t.Errorf("%s: the outcome %d is not in the spec", op.Key(r), oc.Status)
 				}
 			}
 		}
 	}
 }
-
-func itoa(n int) string { return operation{}.itoa(n) }

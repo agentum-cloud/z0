@@ -193,7 +193,7 @@ operation does what the control of the same name does, in order, so one may name
 and the order that names it, in that order; the other way round is `unknown_reference`). The answer is
 `{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
 Either all the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
-`errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too.
+`errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
 
 ## 7. Errors
 

@@ -131,7 +131,11 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	for _, r := range tableRows(section(t, text, "## 6. Controls")[:strings.Index(section(t, text, "## 6. Controls"), "### 6.1")]) {
 		on, needs := onCollection, stateAny
 		switch r[2] {
-		case "the entry": // not an operation of a resource
+		case "the entry": // not an operation of a resource: the entry document must hold it with the method of the text
+			c, _ := doc(t, call(twoResources(t), "GET", "/", "", asHyper))["_controls"].(map[string]any)[strings.Trim(r[0], "`")].(map[string]any)
+			if c == nil || c["method"] != r[1] {
+				t.Errorf("the text puts %s on the entry with %s, the entry has %v", r[0], r[1], c)
+			}
 			continue
 		case "live record":
 			on, needs = onRecord, stateLive
