@@ -202,7 +202,7 @@ func TestRebinding(t *testing.T) {
 	}
 }
 
-// The names of Z0_ALLOWED_HOSTS are accepted on a loopback connection, on every path; any other name is not. The list is read by New
+// The names of Z0_ALLOWED_HOSTS are accepted on every path; any other name is not. The list is read by New
 // (an embedder) and by Run.
 func TestAllowedHosts(t *testing.T) {
 	t.Setenv("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com ,*.example.com,*")
@@ -242,8 +242,10 @@ func TestRunAcceptsTheAllowedHosts(t *testing.T) {
 	a.stop(t)
 }
 
-// A connection on another address than a loopback one is a deployment: a proxy names the service as it likes.
-func TestRebindingDoesNotApplyToANonLoopbackBind(t *testing.T) {
+// The Host is checked on every address: inside Docker or on a LAN the local address is not loopback, and a rebinding page still
+// reaches it.
+func TestRebindingAppliesToANonLoopbackBind(t *testing.T) {
+	t.Setenv("Z0_ALLOWED_HOSTS", "api.example.com")
 	a, err := New([]Interface{Order{}}, InMemory())
 	if err != nil {
 		t.Fatal(err)
@@ -257,17 +259,15 @@ func TestRebindingDoesNotApplyToANonLoopbackBind(t *testing.T) {
 		a.ServeHTTP(w, r)
 		return w.Code
 	}
-	if c := at("10.0.0.5", "shop.example.com"); c != 200 {
-		t.Errorf("a non-loopback address, any Host: %d", c)
-	}
-	if c := at("0.0.0.0", "shop.example.com"); c != 200 {
-		t.Errorf("every interface (the address of a listener, never of a connection): %d", c)
-	}
-	if c := at("127.0.0.1", "shop.example.com"); c != 403 {
-		t.Errorf("a loopback address, a foreign Host: %d", c)
-	}
-	if c := at("::1", "shop.example.com"); c != 403 {
-		t.Errorf("the IPv6 loopback, a foreign Host: %d", c)
+	for _, ip := range []string{"10.0.0.5", "172.17.0.2", "0.0.0.0", "127.0.0.1", "::1"} {
+		if c := at(ip, "evil.example"); c != 403 {
+			t.Errorf("local address %s, a foreign Host: %d", ip, c)
+		}
+		for _, h := range []string{"10.0.0.5:8080", "192.168.1.9", "[fd00::1]", "[fd00::1]:8080", "localhost:8080", "api.example.com", "API.example.com:8443"} {
+			if c := at(ip, h); c != 200 {
+				t.Errorf("local address %s, Host %s: %d", ip, h, c)
+			}
+		}
 	}
 }
 

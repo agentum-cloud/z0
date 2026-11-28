@@ -37,7 +37,7 @@ const (
 	codeContention         = "contention"            // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
 	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
-	codeInvalidHost        = "invalid_host"          // a Host that is not the machine's own, on a loopback address
+	codeInvalidHost        = "invalid_host"          // a Host that is neither an IP address, nor localhost, nor a name of Z0_ALLOWED_HOSTS
 	codeInvalidOrigin      = "invalid_origin"        // a write a browser sent from another origin
 	codeInternal           = "internal_error"        // the server's own fault
 )

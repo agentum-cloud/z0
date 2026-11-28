@@ -47,7 +47,7 @@ func ExampleNew() {
 	}))
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", "/invoices", strings.NewReader(`{"number":"INV-1","total":120}`))
+	r := httptest.NewRequest("POST", "http://localhost/invoices", strings.NewReader(`{"number":"INV-1","total":120}`))
 	r.Header.Set("Content-Type", "application/json")
 	mux.ServeHTTP(w, r)
 	fmt.Println(w.Code, strings.Contains(w.Body.String(), `"created_by":"ann"`))

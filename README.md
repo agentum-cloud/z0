@@ -74,7 +74,7 @@ func main() { z0.Run(schema.All) }
 ```
 
 Run it with `Z0_STORE=memory go run .` (records in memory), or on a PostgreSQL whose tables you made from
-`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning when it is not loopback (there is no authentication yet). A reverse proxy on the same machine that forwards its own `Host` (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; see `docs/schema.md`, section 3.
+`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning when it is not loopback (there is no authentication yet). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; see `docs/schema.md`, section 3.
 
 ### Behind a pooler
 

@@ -34,7 +34,8 @@ type App struct {
 //
 // A request has no actor unless a handler before the App gives its context one with [WithActor]; the actor fills created_by and
 // updated_by, and owns the Idempotency-Keys of its requests. There is no authentication in z0 itself, so whoever reaches the App can
-// read and delete every record.
+// read and delete every record. Every request must carry a Host that is an IP address, localhost or a name of Z0_ALLOWED_HOSTS (a
+// comma list; the public name of a deployment behind a proxy goes there), else it is refused with 403 invalid_host.
 func New(schemas []Interface, opts ...Option) (*App, error) {
 	rs, err := resources(schemas)
 	if err != nil {
@@ -70,9 +71,9 @@ func allowedHosts(list string) []string {
 	return hosts
 }
 
-// ServeHTTP serves every path of the service. On a loopback address, a request whose Host is not localhost, 127.0.0.1, [::1] or a
-// name of Z0_ALLOWED_HOSTS (a reverse proxy on this machine that forwards its own Host) is refused with 403 invalid_host (a page of another site can make a browser reach this address under its own name), and so is a
-// cross-origin write of a browser (403 invalid_origin).
+// ServeHTTP serves every path of the service. A request whose Host is not an IP address, localhost or a name of Z0_ALLOWED_HOSTS (the
+// public name of a deployment behind a proxy) is refused with 403 invalid_host (a page of another site can make a browser reach this
+// address under its own name), and so is a cross-origin write of a browser (403 invalid_origin).
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.h.ServeHTTP(w, r) }
 
 // Close stops what New started, the purge of old Idempotency-Keys, and closes the connection pool New opened; a pool given by
