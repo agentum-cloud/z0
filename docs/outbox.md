@@ -4,15 +4,17 @@ A write often has a consequence outside the database: send an email, call a prov
 program does it after the commit and crashes between the two, the consequence is lost; if it does it before and the
 transaction rolls back, it was done for nothing. The outbox settles it: with `z0.WithHandler(h)`, **every successful write
 leaves one message in the same transaction as the write**, and z0 delivers each message to `h` from the running app, until
-`h` says it is done.
+`h` says it is done. `z0.WithHandler(h, "order", "invoice")` does it for the writes of those resources only.
 
 ```text
-func WithHandler(h func(ctx context.Context, e z0.Event) error) z0.Option
+func WithHandler(h func(ctx context.Context, api http.Handler, e z0.Event) error, resources ...string) z0.Option
 type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time }
 ```
 
 `Run` and `New` take the option. Nothing changes without it: no table, no message, no runner, and the output of `ddl` is the
-same as before.
+same as before. A name that is no resource of the app (use the name, `order`, not the plural) is refused: `New` returns an
+error and `Run` exits 2. The table `z0_outbox` is the same whatever the names: with a handler it exists, and a write of a
+resource that is not named leaves no row in it. A restore of a record that is not deleted writes nothing, named or not.
 
 ## What is promised
 
@@ -43,14 +45,35 @@ same as before.
   is kept in `last_error`: it is the text of your error, so keep record data out of it.
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
   message is retried after the ones behind it, and instances race).
-- **No actor in the context.** `h` runs with a context that holds no actor. What it does through the app (for example a
-  request to `ServeHTTP`) is a request like any other: with no credentials it is the anonymous actor, and the policy applies
-  to it as to any anonymous caller. Whether the handler should have a standing of its own is not decided. When the app stops (`Close`, or the signal of `Run`), the handler in flight has 30 seconds to end; after that the
-  message stays claimed until its lease ends and another runner takes it. The handler's context is not cancelled at `Close`:
-  a handler that is still running goes on, with the lease as its only deadline.
+- **No actor in the context, and the API to write back through.** `h` runs with a context that holds no actor. `api` is the
+  handler of the app's own API, `/openapi.json` and `/mcp` included, without the Host check, the 30-second deadline and the
+  `WithMiddleware` functions of requests from outside (the handler is your program, not a client to authenticate). A write
+  through `api` is a request like any other: the guard of the policy, the version check, the Idempotency-Key and the outbox
+  all apply, and it has **no standing of its own**: it is the anonymous actor unless `h` sets one with
+  `z0.WithActor(ctx, id)` on the request it makes, and then the policy decides what that id may do. A policy that refuses the
+  id answers the write-back 403, and `h` gets that status: decide whether it is a failure to retry or not. There is no `Reader`
+  for the handler: a read is a `GET` through `api`, under the same policy. When the app stops (`Close`, or the signal of `Run`),
+  the handler in flight has 30 seconds to end; after that the message stays claimed until its lease ends and another runner
+  takes it. The handler's context is not cancelled at `Close`: a handler that is still running goes on, with the lease as its
+  only deadline.
 - **Housekeeping.** The runner deletes `delivered` messages older than 7 days, hourly. `dead` messages are never deleted
   (they are what you look at and run again), so a handler that fails for good makes the table grow; delete them yourself when
   you have read them. The Idempotency-Keys are purged by the app as before.
+
+## Writing back
+
+A handler that sends mail, calls a provider or keeps a record of its own often answers with a write to z0: it patches the
+record it was told about, or creates another. Do it through `api`, as an actor of your choosing, with `Event.ID` as the
+`Idempotency-Key`: the example below patches the task with `If-Match` the version of the event, key and all. The write is then
+made **exactly once into z0** however often the event is delivered: a repeat with the same key replays the first answer. The
+retries span about 4.3 hours (the delays 1, 16, 81 ... seconds up to the ninth sum to that), and the keys are kept 24 hours, so
+every redelivery of the retries is covered. A message run again by hand after 24 hours has lost its key: the write is made as
+a new request, and when the record has moved on it answers 412 (the version of the event is stale), which `h` treats as done.
+
+- **A loop.** The write-back is a write, so it leaves an event too, and a handler that writes back on every event answers its
+  own writes for ever. Skip the events of the handler's own actor: `if e.Actor == "my-bot" { return nil }`.
+- **No timeout.** A write-back through `api` has no request deadline; the 60-second lease of the message bounds the handler. The
+  write-backs share the connection pool of the app.
 
 ## The table
 
@@ -82,6 +105,10 @@ package outbox
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 
 	"github.com/agentum-cloud/z0"
@@ -91,7 +118,12 @@ import (
 type Task struct{ z0.Schema }
 
 // Fields lists the fields of a task.
-func (Task) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
+func (Task) Fields() []z0.Field {
+	return []z0.Field{z0.String("title").MaxLen(200), z0.String("status").Optional().MaxLen(20)}
+}
+
+// Bot is the actor of the handler's own writes. The handler has no standing of its own: a policy decides what this id may do.
+const Bot = "tasks-bot"
 
 // Effects is what the handler did. A real handler writes the event id to its own database or sends it as the idempotency key of a provider;
 // here it is a set in memory.
@@ -100,9 +132,26 @@ type Effects struct {
 	seen map[string]string
 }
 
-// Handle is the handler to give z0.WithHandler. Delivery is at least once, so a second delivery of the same Event.ID changes nothing. It
-// holds ids only: a handler that needs the record reads it through the app.
-func (f *Effects) Handle(_ context.Context, e z0.Event) error {
+// Handle is the handler to give z0.WithHandler(fx.Handle, "task"). Delivery is at least once, so a second delivery of the same
+// Event.ID changes nothing: its effect here is a write back to the task through api, as Bot, with the event's id as the
+// Idempotency-Key, so the write-back is made once however often the event comes. The event holds ids only: a handler that needs
+// the record reads it through api.
+func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) error {
+	if e.Actor == Bot { // the write-back below leaves an event too: a handler that answered it would write for ever
+		return nil
+	}
+	if e.Op == z0.OpCreate {
+		req := httptest.NewRequestWithContext(z0.WithActor(ctx, Bot), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, e.Version))
+		req.Header.Set("Idempotency-Key", e.ID)
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, req)
+		// 412: the record moved on, as it does when this delivery is a late repeat after the 24 hours the key is kept: done
+		if w.Code/100 != 2 && w.Code != http.StatusPreconditionFailed {
+			return fmt.Errorf("write back: %d %s", w.Code, w.Body)
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.seen == nil {
@@ -126,10 +175,12 @@ func (f *Effects) Done() []string {
 }
 ```
 
-Three writes of a task, handled once each (the order of delivery is not promised, so the example sorts); this is
+A task is created, the handler writes back its status as `tasks-bot` and skips that write's own event; the task is then patched
+and deleted. Three events are handled once each (the order of delivery is not promised, so the example sorts); this is
 `examples/outbox`:
 
 ```text
+status after the create: seen
 create task
 delete task
 patch task
@@ -138,8 +189,8 @@ patch task
 ## What it does not do
 
 - **No exactly once at the provider**, only at least once: dedup by `Event.ID` is yours.
-- **One handler per app.** There is no fan-out per consumer and no filter per resource: `h` switches on `e.Resource` and
-  `e.Op`. A second consumer is a second program on the same table, or `h` calling both. Given twice, or given nil, `WithHandler` is
+- **One handler per app.** There is no fan-out per consumer: the resources are one set for the one handler, and `h` switches on
+  `e.Resource` and `e.Op`. A second consumer is a second program on the same table, or `h` calling both. Given twice, or given nil, `WithHandler` is
   refused: `New` returns an error and `Run` exits 2.
 - **No throughput beyond one runner's, and more instances do not add to it.** A runner delivers one message at a time, in two
   transactions (claim, end). Measured on one database: 1,850 to 2,100 messages a second when nothing else writes; 416 to 449

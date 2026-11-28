@@ -38,8 +38,10 @@
 // A resource may declare a Policy() [Rule]: who may see and change which records, decided inside the transaction of every request,
 // REST, /batch and MCP alike; once one resource has a rule, a resource without one refuses everything (docs/policy.md).
 //
-// [WithHandler] hands every successful write to a function of yours as an [Event], written in the transaction of the write and delivered
-// at least once, retried with a back-off, so the function must do its effect once per [Event].ID (docs/outbox.md).
+// [WithHandler] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an
+// [Event], written in the transaction of the write and delivered at least once, retried with a back-off, so the function must do its
+// effect once per [Event].ID. The function gets the app's API and writes back through it as an actor it picks with [WithActor], with the
+// Idempotency-Key [Event].ID; a policy decides what that actor may do (docs/outbox.md).
 //
 // [WithMiddleware] wraps every path in a handler of yours, such as authentication that calls [WithActor]; it runs inside the Host check and
 // the deadline, around every path.
