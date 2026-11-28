@@ -70,18 +70,21 @@ func TestTheActorIsLocalToItsTransactionBehindPgBouncer(t *testing.T) {
 	testTheActorIsLocalToItsTransaction(t, pooled(t, newDB(t, rs)), rs)
 }
 
-// setConfigs counts the statements that set the actor.
-type setConfigs struct{ n atomic.Int32 }
+// setConfigs counts the statements that set the actor, and those that are not the BEGIN of the transaction (a round trip of their own).
+type setConfigs struct{ n, apart atomic.Int32 }
 
 func (c *setConfigs) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	if strings.Contains(d.SQL, "set_config") {
 		c.n.Add(1)
+		if !strings.HasPrefix(d.SQL, "BEGIN") {
+			c.apart.Add(1)
+		}
 	}
 	return ctx
 }
 func (*setConfigs) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// An app that sets no actor pays no statement; one that does pays one per transaction, again on each run of a retried write.
+// An app that sets no actor pays no statement; one that does pays one per transaction inside its BEGIN (no round trip of its own), again on each run of a retried write.
 func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 	rs := storetest.Resources()
 	var seen setConfigs
@@ -111,5 +114,8 @@ func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 		return nil
 	}); err != nil || seen.n.Load() != 4 {
 		t.Errorf("a write run twice: %v, %d statements", err, seen.n.Load())
+	}
+	if seen.apart.Load() != 0 {
+		t.Errorf("%d statements set the actor apart from the BEGIN", seen.apart.Load())
 	}
 }

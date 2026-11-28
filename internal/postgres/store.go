@@ -126,37 +126,37 @@ func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 // SERIALIZABLE writers stays possible; SERIALIZABLE READ ONLY DEFERRABLE would close it at the price of waiting.
 // Each read costs BEGIN, its statement and COMMIT. Only the memory Store is run twice by storetest.Rerun.
 func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := setActor(ctx, tx); err != nil {
-			return err
-		}
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	opts.BeginQuery = withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+	return pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
 		return fn(&pgTx{ctx: ctx, s: s, q: tx})
 	})
 }
 
-// setActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the
+// withActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the
 // transaction (the third argument true), so it ends at COMMIT or ROLLBACK and is safe behind a pooler in transaction mode. It is context, not
-// a security boundary: any session can set it. A request with no actor costs no statement. A reader must write
+// a security boundary: any session can set it. The setting rides the BEGIN: pgx sends TxOptions.BeginQuery over the simple protocol, so
+// BEGIN and set_config are one round trip. A request with no actor gets the BEGIN as it is. A reader must write
 // NULLIF(current_setting('z0.actor', true), ”), because the setting reads ” and not NULL on a connection that held it before.
-func setActor(ctx context.Context, tx pgx.Tx) error {
+func withActor(ctx context.Context, begin string) string {
 	id := model.ActorFrom(ctx).ID
 	if id == "" {
-		return nil
+		return ""
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('z0.actor', $1, true)", id); err != nil {
-		return fmt.Errorf("postgres: telling the database the actor: %w", err)
-	}
-	return nil
+	return begin + "; SELECT set_config('z0.actor', " + quoteLiteral(id) + ", true)"
+}
+
+// quoteLiteral writes s as an escape string constant, E'...': the backslash and the quote are doubled, so it reads the same whatever
+// standard_conforming_strings says.
+func quoteLiteral(s string) string {
+	return "E'" + strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(s) + "'"
 }
 
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
 	for {
 		committing := false // fn is done: what fails next is COMMIT
-		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
-			if err := setActor(ctx, tx); err != nil {
-				return err
-			}
+		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}, func(tx pgx.Tx) error {
 			if err := fn(tx); err != nil {
 				return err
 			}

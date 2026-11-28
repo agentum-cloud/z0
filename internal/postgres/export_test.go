@@ -28,3 +28,6 @@ func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner string, now 
 func (s *Store) ViewForTest(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return s.View(ctx, func(tx model.Tx) error { return fn(tx.(*pgTx).q.(pgx.Tx)) })
 }
+
+// QuoteLiteralForTest is quoteLiteral.
+func QuoteLiteralForTest(s string) string { return quoteLiteral(s) }
