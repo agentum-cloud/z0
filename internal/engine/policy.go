@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -28,7 +29,7 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, 
 		return nil, nil
 	}
 	rd := &reader{tx: tx, peers: r.Peers}
-	d, err := r.Policy(ctx, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted, Old: maps.Clone(old), New: maps.Clone(rec)})
+	d, err := ask(ctx, r, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted, Old: maps.Clone(old), New: maps.Clone(rec)})
 	if rd.dbErr != nil { // whatever the rule did with it: the transaction is to be run again, or to answer 5xx
 		return nil, rd.dbErr
 	}
@@ -43,6 +44,18 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, 
 		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}
 	return fs, nil
+}
+
+// ask calls the rule of r. A rule that panics is a rule that refuses (the panic is logged, never shown): the answer to a
+// request must not depend on a panic, which would tell a record the actor cannot see from an absent id.
+func ask(ctx context.Context, r model.Resource, rd model.Reader, req model.Request) (d model.Decision, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "op", req.Op, "panic", p)
+			d, err = model.Decision{}, fmt.Errorf("the rule panicked: %v", p)
+		}
+	}()
+	return r.Policy(ctx, rd, req)
 }
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.

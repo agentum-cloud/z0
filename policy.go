@@ -13,8 +13,8 @@ import "github.com/agentum-cloud/z0/internal/model"
 //
 // The rule runs inside the transaction and the [Reader] takes no context: a rule that blocks (a network call, a lock) holds
 // the transaction, and the timeout of the request does not reach it, so a rule waits on nothing but the Reader. A rule that
-// panics writes nothing; on the REST path net/http then aborts the connection with no answer, and through /mcp the call
-// answers 500.
+// panics is recovered and refuses the request as an error of the rule does; the panic is logged at error level with the
+// resource and never shown.
 //
 // A get of a deleted record asks the rule twice: first as for a live one, then with IncludeDeleted set; a refusal of the
 // second is a 404.
