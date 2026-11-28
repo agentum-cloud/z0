@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,11 +107,18 @@ type deadlineRecorder struct {
 
 func (r *deadlineRecorder) SetWriteDeadline(t time.Time) error { r.writeDeadline = t; return nil }
 
-// A request has the deadline of requestTimeout in its context, a write deadline unless it is /mcp.
+// A request has the deadline of requestTimeout in its context (the App's: New sets it, ServeHTTP gives it), a write deadline unless it
+// is /mcp.
 func TestLimitsOfARequest(t *testing.T) {
 	var deadline time.Time
 	var ok bool
-	h := limits(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { deadline, ok = r.Context().Deadline() }), context.Background())
+	app, err := New([]Interface{Order{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	app.h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { deadline, ok = r.Context().Deadline() })
+	h := limits(app, context.Background())
 	for _, path := range []string{"/orders", "/mcp"} {
 		deadline, ok = time.Time{}, false
 		rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
@@ -121,6 +129,20 @@ func TestLimitsOfARequest(t *testing.T) {
 		if rec.writeDeadline.IsZero() != (path == "/mcp") {
 			t.Errorf("%s: write deadline %v", path, rec.writeDeadline)
 		}
+	}
+}
+
+// An App mounted in another server (New, no Run) ends a request that waits on its context after the timeout.
+func TestAnAppEndsARequestAfterItsTimeout(t *testing.T) {
+	app := &App{timeout: 50 * time.Millisecond, h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+		http.Error(w, r.Context().Err().Error(), http.StatusGatewayTimeout)
+	})}
+	start := time.Now()
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest("GET", "/orders", nil))
+	if rec.Code != http.StatusGatewayTimeout || !strings.Contains(rec.Body.String(), "deadline exceeded") || time.Since(start) > 5*time.Second {
+		t.Errorf("%d %q after %v", rec.Code, rec.Body, time.Since(start))
 	}
 }
 

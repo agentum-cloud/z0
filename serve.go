@@ -110,10 +110,11 @@ func listen(ctx context.Context, h http.Handler, ln net.Listener, readTimeout ti
 	return 0
 }
 
-// limits gives a request the deadline of its context and, but for /mcp, the write deadline; a request of /mcp also ends when streams does.
+// limits gives a request, but for /mcp, the write deadline; a request of /mcp also ends when streams does. (The deadline of the
+// context is the App's.)
 func limits(h http.Handler, streams context.Context) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		if r.URL.Path == "/mcp" {
 			defer context.AfterFunc(streams, cancel)()

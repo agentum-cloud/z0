@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -26,6 +27,7 @@ type App struct {
 	stopPurge  context.CancelFunc
 	purged     chan struct{}
 	closed     sync.Once
+	timeout    time.Duration // the deadline of the context of a request
 }
 
 // New validates the schemas, opens the store and returns the service. The schemas are the generated list (schema.All), or the
@@ -34,7 +36,8 @@ type App struct {
 //
 // A request has no actor unless a handler before the App gives its context one with [WithActor]; the actor fills created_by and
 // updated_by, and owns the Idempotency-Keys of its requests. There is no authentication in z0 itself, so whoever reaches the App can
-// read and delete every record. Every request must carry a Host that is an IP address, localhost or a name of Z0_ALLOWED_HOSTS (a
+// read and delete every record. A request has 30 seconds to be answered: that is the deadline of its context, so a statement that runs
+// longer is cancelled on the server. Every request must carry a Host that is an IP address, localhost or a name of Z0_ALLOWED_HOSTS (a
 // comma list; the public name of a deployment behind a proxy goes there), else it is refused with 403 invalid_host.
 func New(schemas []Interface, opts ...Option) (*App, error) {
 	rs, err := resources(schemas)
@@ -55,7 +58,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		return nil, err
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{h: rest.Guard(h, allowedHosts(getenv("Z0_ALLOWED_HOSTS"))), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
+	a := &App{timeout: requestTimeout, h: rest.Guard(h, allowedHosts(getenv("Z0_ALLOWED_HOSTS"))), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
 	return a, nil
 }
@@ -74,7 +77,11 @@ func allowedHosts(list string) []string {
 // ServeHTTP serves every path of the service. A request whose Host is not an IP address, localhost or a name of Z0_ALLOWED_HOSTS (the
 // public name of a deployment behind a proxy) is refused with 403 invalid_host (a page of another site can make a browser reach this
 // address under its own name), and so is a cross-origin write of a browser (403 invalid_origin).
-func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.h.ServeHTTP(w, r) }
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), a.timeout)
+	defer cancel()
+	a.h.ServeHTTP(w, r.WithContext(ctx))
+}
 
 // Close stops what New started, the purge of old Idempotency-Keys, and closes the connection pool New opened; a pool given by
 // [WithPool] stays open. It waits for the purge to stop, and may be called twice.
