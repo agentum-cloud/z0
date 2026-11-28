@@ -63,22 +63,25 @@ func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
 		long[i] = "a"
 	}
 	for name, c := range map[string]Cond{
-		"unknown field":           CondEq("nope", "a"),
-		"int for a string":        CondEq("title", 3),
-		"string for an int":       CondEq("pages", "3"),
-		"string for a bool":       CondEq("public", "true"),
-		"bool for a string":       CondEq("title", true),
-		"a time for a string":     CondEq("title", time.Now()),
-		"not a ref":               CondEq("owner_id", "x"),
-		"a float for a string":    CondEq("team", 1.5),
-		"in on a text":            CondIn("title", "x"),
-		"in on an int":            CondIn("pages", 1),
-		"in with no value":        CondIn("team"),
-		"in over the cap":         CondIn("team", long...),
-		"in with a bad value":     CondIn("owner_id", someID, "x"),
-		"a cond nobody made":      {},
-		"a float":                 CondEq("pages", 1.5),
-		"system field not listed": CondEq("created_by", "x"),
+		"unknown field":                CondEq("nope", "a"),
+		"int for a string":             CondEq("title", 3),
+		"string for an int":            CondEq("pages", "3"),
+		"string for a bool":            CondEq("public", "true"),
+		"bool for a string":            CondEq("title", true),
+		"a time for a string":          CondEq("title", time.Now()),
+		"not a ref":                    CondEq("owner_id", "x"),
+		"a float for a string":         CondEq("team", 1.5),
+		"in on a text":                 CondIn("title", "x"),
+		"in on an int":                 CondIn("pages", 1),
+		"in with no value":             CondIn("team"),
+		"in over the cap":              CondIn("team", long...),
+		"in with a bad value":          CondIn("owner_id", someID, "x"),
+		"a cond nobody made":           {},
+		"a float":                      CondEq("pages", 1.5),
+		"a range on a text":            CondCmp("title", Lt, "x"),
+		"a range on a ref":             CondCmp("owner_id", Gt, someID),
+		"a range on an enum":           CondCmp("team", Gte, "a"),
+		"a range with the wrong value": CondCmp("pages", Lte, "3"),
 	} {
 		if _, err := scopeFixture.Scope([]Cond{c}); err == nil {
 			t.Errorf("%s: no error", name)
@@ -143,5 +146,30 @@ func TestAFilterableEnumHasNoCommaInItsValues(t *testing.T) {
 	r.Fields[0].Filter = true
 	if err := ValidateAll([]Resource{r}); err == nil || !strings.Contains(err.Error(), "comma") {
 		t.Errorf("a filterable Enum: %v", err)
+	}
+}
+
+// A range works on a type with an order, and created_by and updated_by are fields of a scope: Matches tests them as the
+// Stores do.
+func TestRangeAndOwnerScopes(t *testing.T) {
+	fs, err := scopeFixture.Scope([]Cond{CondCmp("pages", Lte, 3), CondCmp("pages", Gt, 1), CondEq("created_by", "alice"), CondEq("updated_by", "bob"), CondCmp("created_at", Gte, time.Unix(0, 0))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := func(pages, by string) Record {
+		return Record{"pages": json.Number(pages), "created_by": by, "updated_by": "bob", "created_at": "2026-01-01T00:00:00Z"}
+	}
+	for name, c := range map[string]struct {
+		rec  Record
+		want bool
+	}{
+		"inside":        {rec("3", "alice"), true},
+		"at the bottom": {rec("1", "alice"), false},
+		"above":         {rec("4", "alice"), false},
+		"another owner": {rec("2", "carol"), false},
+	} {
+		if got := Matches(fs, c.rec); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

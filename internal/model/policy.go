@@ -49,6 +49,9 @@ func CondEq(field string, v any) Cond { return Cond{field, Eq, []any{v}} }
 // CondIn is the condition that field is one of vs (one to MaxLimit values).
 func CondIn(field string, vs ...any) Cond { return Cond{field, In, slices.Clone(vs)} }
 
+// CondCmp is the condition field op v, op being Gt, Gte, Lt or Lte; Scope refuses it on a field whose type has no order.
+func CondCmp(field string, op Op, v any) Cond { return Cond{field, op, []any{v}} }
+
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
 // refuses.
 type Decision struct {
@@ -110,6 +113,9 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 		if !Ops[c.op].Allows(t, enum) {
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref and an Enum can be", r.Name, c.field)
 		}
+		if slices.Contains(rangeOps, c.op) && !ordered(t) {
+			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Ops[c.op].Words)
+		}
 		if c.op == In && (len(c.vals) == 0 || len(c.vals) > MaxLimit) {
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxLimit)
 		}
@@ -139,6 +145,8 @@ func (r Resource) fieldType(name string) (t Type, enum, ok bool) {
 		return Ref, false, true
 	case "created_at", "updated_at":
 		return Time, false, true
+	case "created_by", "updated_by": // stamped from the actor, never from the client
+		return String, false, true
 	}
 	for _, f := range r.Fields {
 		if f.Name == name {

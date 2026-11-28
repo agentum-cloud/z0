@@ -15,6 +15,7 @@ import (
 // RunPolicyAPI runs the tests of a policy that go through the API over the Store that mk returns.
 func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	t.Run("PagesUnderAFilter", func(t *testing.T) { policyPages(t, mk) })
+	t.Run("RangeAndOwnerScopes", func(t *testing.T) { policyRanges(t, mk) })
 }
 
 // policyPages: a list under a rule with a filter goes past its first page, to the last, and a cursor made for the scope of one
