@@ -15,7 +15,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Email], [Phone], [URL], [Domain]
+// Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Text], [Date], [Decimal], [IP], [CIDR], [Email], [Phone], [URL], [Domain]
 // and [Enum] only.
 type Field interface {
 	build() (model.Field, pos, error)
@@ -82,6 +82,27 @@ func Bool(name string) *FieldBuilder { return newField(name, model.Bool) }
 // Time is a point in time.
 func Time(name string) *FieldBuilder { return newField(name, model.Time) }
 
+// Text is a long text, up to 1 MiB (1,048,576 characters) unless MaxLen says less; String stays for short values.
+// It has no index: it cannot be Unique or Sort, and Filter lets a list match it exactly without one.
+func Text(name string) *FieldBuilder { return newField(name, model.Text) }
+
+// Date is a calendar day, written 2026-11-28; Time keeps an instant and Date a day with no hour or zone.
+func Date(name string) *FieldBuilder { return newField(name, model.Date) }
+
+// Decimal is an exact number of at most precision digits, scale of them after the point, held as numeric(precision, scale)
+// and written as a JSON string such as "12.50": never a float.
+func Decimal(name string, precision, scale int) *FieldBuilder {
+	b := newField(name, model.Decimal)
+	b.f.Precision, b.f.Scale = precision, scale
+	return b
+}
+
+// IP is an IPv4 or IPv6 address.
+func IP(name string) *FieldBuilder { return newField(name, model.IP) }
+
+// CIDR is an IP network such as 10.0.0.0/8, with no host bits set.
+func CIDR(name string) *FieldBuilder { return newField(name, model.CIDR) }
+
 // Email is an email address, kept in lower case.
 func Email(name string) *FieldBuilder { return newField(name, model.Email) }
 
@@ -110,7 +131,7 @@ func (b *FieldBuilder) Unique() *FieldBuilder { b.f.Unique = true; return b }
 // Filter lets a list be filtered by the field, and gives it an index.
 func (b *FieldBuilder) Filter() *FieldBuilder { b.f.Filter = true; return b }
 
-// Sort lets a list be sorted by the field, and gives it an index. Only a required Int or Time can be sorted.
+// Sort lets a list be sorted by the field, and gives it an index. Only a required Int, Time, Date or Decimal can be sorted.
 func (b *FieldBuilder) Sort() *FieldBuilder { b.f.Sort = true; return b }
 
 // Default is the value a create or a replace gives the field when the body has none.

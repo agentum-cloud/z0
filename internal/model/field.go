@@ -43,6 +43,8 @@ type Field struct {
 	MinLength, MaxLength int
 	// Min and Max bound an Int field; nil is no bound. Go 1.26 writes one as new(int64(0)).
 	Min, Max *int64
+	// Precision and Scale are the digits of a Decimal, in all and after the point: numeric(Precision, Scale).
+	Precision, Scale int
 	// Target is the name of the resource a Ref field names (an edge: the field is the edge's name and _id); it is "" for any other type.
 	Target string
 	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
@@ -57,11 +59,11 @@ const (
 	MaxIndexed = 500
 )
 
-// textLimit is the most characters a value of the field may have: its MaxLength, else 4,000 for a String that is no
-// Enum (its list bounds it), else 0 (the type gives its own bound, or none).
+// textLimit is the most characters a value of the field may have: its MaxLength, else the Cap of its type (4,000 for a
+// String, 1,048,576 for a Text) when it is no Enum (its list bounds it), else 0 (the type gives its own bound, or none).
 func textLimit(f Field) int {
-	if f.MaxLength == 0 && f.Type == String && f.Enum == nil {
-		return MaxString
+	if f.MaxLength == 0 && f.Enum == nil {
+		return Types[f.Type].Cap
 	}
 	return f.MaxLength
 }
@@ -86,7 +88,20 @@ func (f Field) indexedLong() bool {
 func isOK(code, _ string) bool { return code == "" }
 
 // textual says the field holds a string, so it may have an Enum and a length.
-func (f Field) textual() bool { return Types[f.Type].Schema["type"] == "string" }
+func (f Field) textual() bool { i := Types[f.Type]; return i.Schema["type"] == "string" && !i.Strict }
+
+// NormalizeValue is s in the one form a Record holds it for the field: the canonical form of its type, and for a
+// Decimal the form at the scale of the field.
+func NormalizeValue(f Field, s string) string {
+	i := Types[f.Type]
+	if i.Normalize != nil {
+		s = i.Normalize(s)
+	}
+	if i.Fit != nil {
+		s = i.Fit(f, s)
+	}
+	return s
+}
 
 // DefaultValue is Default in the form a Record holds.
 func DefaultValue(f Field) any {
@@ -96,9 +111,7 @@ func DefaultValue(f Field) any {
 	case int64:
 		return json.Number(strconv.FormatInt(d, 10))
 	case string:
-		if n := Types[f.Type].Normalize; n != nil {
-			return n(d)
-		}
+		return NormalizeValue(f, d)
 	}
 	return f.Default
 }
@@ -109,6 +122,11 @@ func Violation(f Field, v any) (code, why string) {
 	switch x := v.(type) {
 	case string:
 		n, limit := utf8.RuneCountInString(x), textLimit(f)
+		if rule := Types[f.Type].Rule; rule != nil {
+			if code, why := rule(f, x); code != "" {
+				return code, why
+			}
+		}
 		switch {
 		case f.MinLength > 0 && n < f.MinLength:
 			return CodeTooShort, fmt.Sprintf("have at least %d characters", f.MinLength)
@@ -137,6 +155,9 @@ func (f Field) validateRules() error {
 	if (f.Enum != nil || f.MinLength != 0 || f.MaxLength != 0) && !f.textual() {
 		return fmt.Errorf("an Enum, MinLength or MaxLength is for text fields")
 	}
+	if (f.Precision != 0 || f.Scale != 0 || f.Type == Decimal) && (f.Type != Decimal || f.Precision < 1 || f.Precision > MaxDecimalDigits || f.Scale < 0 || f.Scale > f.Precision) {
+		return fmt.Errorf("the Precision and Scale are for a Decimal field, 1 to %d digits and a Scale from 0 to the Precision", MaxDecimalDigits)
+	}
 	if (f.Min != nil || f.Max != nil) && f.Type != Int {
 		return fmt.Errorf("a Min or Max is for an Int field")
 	}
@@ -146,7 +167,7 @@ func (f Field) validateRules() error {
 	case f.MaxLength > 0 && f.MinLength > f.MaxLength:
 		return fmt.Errorf("the MinLength (%d) is more than the MaxLength (%d)", f.MinLength, f.MaxLength)
 	case f.MaxLength == 0 && textLimit(f) > 0 && f.MinLength > textLimit(f):
-		return fmt.Errorf("the MinLength (%d) is more than %d, the longest a String without a MaxLength takes", f.MinLength, MaxString)
+		return fmt.Errorf("the MinLength (%d) is more than %d, the longest a %s without a MaxLength takes", f.MinLength, textLimit(f), f.Type)
 	case f.Min != nil && (*f.Min < -MaxSafeInt || *f.Min > MaxSafeInt) || f.Max != nil && (*f.Max < -MaxSafeInt || *f.Max > MaxSafeInt):
 		return fmt.Errorf("the Min and Max must be between -%d and %d", MaxSafeInt, MaxSafeInt)
 	case f.Min != nil && f.Max != nil && *f.Min > *f.Max:
@@ -181,6 +202,9 @@ func (f Field) validateRules() error {
 func JSONSchema(f Field, patch bool) map[string]any {
 	c := map[string]any{}
 	maps.Copy(c, Types[f.Type].Schema)
+	if shape := Types[f.Type].Shape; shape != nil {
+		maps.Copy(c, shape(f))
+	}
 	if f.MinLength > 0 {
 		c["minLength"] = f.MinLength
 	}

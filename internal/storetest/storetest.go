@@ -52,6 +52,19 @@ var product = model.Resource{
 	},
 }
 
+// ledger holds one field of each of the later types: the Store keeps them in a column of their own and compares them exactly.
+var ledger = model.Resource{
+	Name:   "ledger",
+	Plural: "ledgers",
+	Fields: []model.Field{
+		{Name: "memo", Type: model.Text, Optional: true, Filter: true},
+		{Name: "day", Type: model.Date, Filter: true, Sort: true},
+		{Name: "amount", Type: model.Decimal, Precision: 10, Scale: 2, Filter: true, Sort: true},
+		{Name: "addr", Type: model.IP, Optional: true, Filter: true},
+		{Name: "net", Type: model.CIDR, Optional: true, Filter: true},
+	},
+}
+
 // customer, parcel and node are the edges: a parcel names its customer, a node may name another node (or itself).
 var (
 	customer = model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String}}}
@@ -61,7 +74,7 @@ var (
 
 // Resources are the resources the tests use, linked; the Store under test must have their tables.
 func Resources() []model.Resource {
-	return model.Link([]model.Resource{order, product, customer, parcel, node})
+	return model.Link([]model.Resource{order, product, ledger, customer, parcel, node})
 }
 
 var (
@@ -164,6 +177,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"DeletedRows":   deletedRows,
 		"ListAndCursor": listAndCursor,
 		"Queries":       queries,
+		"Types":         types,
 		"Unique":        unique,
 		"Transactions":  transactions,
 		"ReadOnlyView":  readOnlyView,
@@ -697,5 +711,80 @@ func keys(t *testing.T, s model.Store) {
 	}
 	if _, ok := load("ann", "k1", now.Add(-day)); ok {
 		t.Error("a purged key is read")
+	}
+}
+
+// types: Text, Date, Decimal, IP and CIDR come back as they were written, filter, sort and page by their own order.
+func types(t *testing.T, s model.Store) {
+	row := func(i int, day, amount string, extra model.Record) model.Record {
+		rec := model.Record{"day": day, "amount": amount}
+		maps.Copy(rec, extra)
+		return insert(t, s, "ledger", i, rec)
+	}
+	big := strings.Repeat("é", 1<<20) // a Text of 1,048,576 characters
+	r1 := row(1, "2026-02-28", "12.50", model.Record{"memo": big, "addr": "::ffff:1.2.3.4", "net": "10.0.0.0/8"})
+	row(2, "2026-03-01", "-0.01", model.Record{"addr": "10.0.0.1", "net": "2001:db8::/32"})
+	row(3, "2026-01-31", "100.00", model.Record{"addr": "2001:db8::1"})
+	row(4, "2026-03-01", "9.99", nil)
+	row(5, "0001-01-01", "99999999.99", nil)
+
+	got, ok := get(t, s, "ledger", r1["id"].(string))
+	if !ok || !same(got, r1) {
+		t.Errorf("a ledger record came back changed: amount %v, day %v, addr %v, net %v, memo of %d bytes", got["amount"], got["day"], got["addr"], got["net"], len(fmt.Sprint(got["memo"])))
+	}
+	amounts := func(recs []model.Record) string {
+		var out []string
+		for _, r := range recs {
+			out = append(out, r["amount"].(string))
+		}
+		return fmt.Sprint(out)
+	}
+	with := func(q model.Query, f ...model.Filter) model.Query { q.Filters = f; return q }
+	for _, c := range []struct {
+		what string
+		q    model.Query
+		want string
+	}{
+		{"amount > 12 (by value, not by text)", with(newest(), flt("amount", model.Decimal, "gt", "12")), "[12.50 100.00 99999999.99]"},
+		{"amount = 12.5", with(newest(), flt("amount", model.Decimal, "eq", "12.5")), "[12.50]"},
+		{"amount <= -0.01", with(newest(), flt("amount", model.Decimal, "lte", "-0.010")), "[-0.01]"},
+		{"day < 2026-03-01", with(newest(), flt("day", model.Date, "lt", "2026-03-01")), "[12.50 100.00 99999999.99]"},
+		{"day = 2026-03-01", with(newest(), flt("day", model.Date, "eq", "2026-03-01")), "[-0.01 9.99]"},
+		{"addr = the mapped address", with(newest(), flt("addr", model.IP, "eq", "::ffff:1.2.3.4")), "[12.50]"},
+		{"addr = 10.0.0.1", with(newest(), flt("addr", model.IP, "eq", "10.0.0.1")), "[-0.01]"},
+		{"net = 10.0.0.0/8", with(newest(), flt("net", model.CIDR, "eq", "10.0.0.0/8")), "[12.50]"},
+		{"memo = the big text", with(newest(), flt("memo", model.Text, "eq", big)), "[12.50]"},
+		{"memo = other", with(newest(), flt("memo", model.Text, "eq", "other")), "[]"},
+	} {
+		if got := amounts(list(t, s, "ledger", c.q)); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.what, got, c.want)
+		}
+	}
+	// sorted by the order of the type, in one page and in pages of 2 (the id breaks the tie of day 2026-03-01)
+	for _, c := range []struct {
+		field string
+		ty    model.Type
+		want  string // the first and the last of the days or the amounts, ascending
+	}{
+		{"amount", model.Decimal, "-0.01 99999999.99"},
+		{"day", model.Date, "0001-01-01 2026-03-01"},
+	} {
+		for _, desc := range []bool{false, true} {
+			q := model.Query{SortField: c.field, SortType: c.ty, Desc: desc, Limit: 100}
+			whole := list(t, s, "ledger", q)
+			first, last := fmt.Sprint(whole[0][c.field]), fmt.Sprint(whole[len(whole)-1][c.field])
+			if desc {
+				first, last = last, first
+			}
+			if first+" "+last != c.want || len(whole) != 5 {
+				t.Errorf("sort by %s desc=%v: %d records from %s to %s, want 5 from %s", c.field, desc, len(whole), first, last, c.want)
+			}
+			if got, want := amounts(pages(t, s, "ledger", q, 2)), amounts(whole); got != want {
+				t.Errorf("sort by %s desc=%v in pages of 2: got %s, want %s", c.field, desc, got, want)
+			}
+		}
+	}
+	if got, want := amounts(list(t, s, "ledger", model.Query{SortField: "amount", SortType: model.Decimal, Limit: 100})), "[-0.01 9.99 12.50 100.00 99999999.99]"; got != want {
+		t.Errorf("sort by amount: got %s, want %s", got, want)
 	}
 }

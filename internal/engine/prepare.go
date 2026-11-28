@@ -49,10 +49,8 @@ func newInvalid(errs []FieldError) *Invalid {
 func Prepare(r model.Resource, rec model.Record, patch bool) error {
 	model.StripSystem(rec)
 	for _, f := range r.Fields {
-		if n := model.Types[f.Type].Normalize; n != nil {
-			if s, ok := rec[f.Name].(string); ok {
-				rec[f.Name] = n(s)
-			}
+		if s, ok := rec[f.Name].(string); ok {
+			rec[f.Name] = model.NormalizeValue(f, s)
 		}
 	}
 	if patch {

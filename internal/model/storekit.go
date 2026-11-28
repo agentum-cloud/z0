@@ -86,9 +86,17 @@ func (r Resource) Columns() []Column {
 		cs = append(cs, Column{sf.Name, sf.typ, sf.null})
 	}
 	for _, f := range r.Fields {
-		cs = append(cs, Column{f.Name, Types[f.Type].SqlType, f.Optional})
+		cs = append(cs, Column{f.Name, columnType(f), f.Optional})
 	}
 	return cs
+}
+
+// columnType is the PostgreSQL type of the column of f.
+func columnType(f Field) string {
+	if sql := Types[f.Type].Sql; sql != nil {
+		return sql(f)
+	}
+	return Types[f.Type].SqlType
 }
 
 // Table is the table of r, named by its plural. The indexes serve the lists the
@@ -112,7 +120,7 @@ func (r Resource) Table() Table {
 		if f.Sort {
 			index(f.Name, "id") // ORDER BY name, id and the keyset after it
 		}
-		if f.Filter && !f.Unique { // the unique index answers name = x
+		if f.Filter && !f.Unique && !Types[f.Type].Unindexed { // the unique index answers name = x
 			index(f.Name, "created_at", "id") // name = x, in the default order
 		}
 	}

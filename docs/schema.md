@@ -72,7 +72,12 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `String(name)` | text |
 | `Int(name)` | a whole number |
 | `Bool(name)` | true or false |
-| `Time(name)` | a point in time |
+| `Time(name)` | a point in time: an instant, answered in UTC (a client's offset `+07:00` is not kept; use `Date` for a day) |
+| `Date(name)` | a calendar day, a string `2026-11-28` (years 0001 to 9999); a time or an offset in it is 400; column `date`; filters `=`, `_gt`, `_gte`, `_lt`, `_lte`; sortable |
+| `Decimal(name, precision, scale)` | an exact number, always a JSON string (`"12.50"`, never a number): at most `precision` digits, `scale` after the point; more is 400; answered with exactly `scale` digits; column `numeric(precision,scale)`; compared as a number; filters and sort as an Int |
+| `Text(name)` | a long text, up to 1,048,576 characters (`MaxLen` may say less); column `text`; no index: it cannot be `Unique()` or `Sort()`, and `Filter()` matches it exactly without one; a request body is at most 4 MiB and 64 KiB |
+| `IP(name)` | an IPv4 or IPv6 address (no zone, no `/prefix`), answered in its canonical form (`2001:db8::1`); column `inet`; filter `=` only |
+| `CIDR(name)` | an IP network such as `10.0.0.0/8`; one with host bits set (`10.0.0.1/8`) is 400, as PostgreSQL refuses it; column `cidr`; filter `=` only |
 | `Email(name)` | an email address, kept in lower case |
 | `Phone(name)` | a phone number |
 | `URL(name)` | a web address |
@@ -83,10 +88,10 @@ A field is made by its type's function; methods chain and say what it allows. It
 |---|---|
 | `Optional()` | a write may leave the field out or null; the column allows NULL |
 | `Unique()` | no two live records have the same value; a write that would make one answers 409 |
-| `Filter()` | a list can be filtered by `?name=value` (an Int or Time also by `_gt`, `_gte`, `_lt`, `_lte`); adds an index |
-| `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int or Time |
+| `Filter()` | a list can be filtered by `?name=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`); adds an index |
+| `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
 | `Default(v)` | the value a create or a replace gives the field when the body has none |
-| `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum) |
+| `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum, a Text 1,048,576) |
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
@@ -105,7 +110,7 @@ query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a fil
 
 ### Text
 
-Every text field (String, Email, Phone, URL, Domain, Enum) follows these rules.
+Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these rules.
 
 - Length: `MinLen` and `MaxLen` count code points, not bytes: `例子` is 2.
 - String size: at most 4,000 characters unless `MaxLen` says otherwise. With `Filter`, `Sort` or `Unique` it needs a `MaxLen`

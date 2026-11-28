@@ -40,7 +40,7 @@ var ListParams = []ListParam{
 var rangeOps = []string{"gt", "gte", "lt", "lte"}
 
 // ordered says whether a type has an order that ranges and sorting can use.
-func ordered(t Type) bool { return t == Int || t == Time }
+func ordered(t Type) bool { return Types[t].Ordered }
 
 // Param is one filter query parameter.
 type Param struct {

@@ -64,7 +64,7 @@ func TestMinLengthAboveTheMaximumSaysWhichOne(t *testing.T) {
 		want string
 	}{
 		{Field{Name: "a", Type: String, MinLength: 30, MaxLength: 20}, "the MinLength (30) is more than the MaxLength (20)"},
-		{Field{Name: "a", Type: String, MinLength: 5000}, "the MinLength (5000) is more than 4000, the longest a String without a MaxLength takes"},
+		{Field{Name: "a", Type: String, MinLength: 5000}, "the MinLength (5000) is more than 4000, the longest a string without a MaxLength takes"},
 	} {
 		if err := tc.f.validateRules(); err == nil || err.Error() != tc.want {
 			t.Errorf("%+v: %v, want %q", tc.f, err, tc.want)

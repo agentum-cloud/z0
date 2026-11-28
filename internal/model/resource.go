@@ -125,7 +125,10 @@ func (r Resource) check() (ps []*Problem) {
 				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q: %v", r.Name, f.Name, err))
 			} else {
 				if f.Sort && (!ordered(f.Type) || f.Optional) {
-					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs an Int or Time field that is not Optional", r.Name, f.Name))
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs an Int, Time, Date or Decimal field that is not Optional", r.Name, f.Name))
+				}
+				if f.Unique && Types[f.Type].Unindexed {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be Unique: a %s has no index", r.Name, f.Name, f.Type))
 				}
 				if f.indexedLong() {
 					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is a String with Filter, Sort or Unique, so it needs MaxLen(%d) or less: an index entry holds 2,704 bytes and a character takes up to 4", r.Name, f.Name, MaxIndexed))

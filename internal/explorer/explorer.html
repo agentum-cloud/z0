@@ -172,7 +172,7 @@ function documentView(doc, parentFields) {
 }
 
 // The input kind of each type of z0 (a test holds the table to model.Types); a bool is not here: inputFor draws it as a select.
-const KINDS = { string: "text", int: "number", time: "text", email: "email", phone: "tel", url: "url", domain: "text", ref: "text" };
+const KINDS = { string: "text", int: "number", time: "text", email: "email", phone: "tel", url: "url", domain: "text", text: "text", date: "date", decimal: "text", ip: "text", cidr: "text", ref: "text" };
 
 function inputFor(f, initial) {
   const value = initial !== undefined ? initial : f.default;
@@ -205,6 +205,7 @@ function inputFor(f, initial) {
     if (f.minimum !== undefined && kind === "number") input.min = f.minimum;
     if (f.maximum !== undefined && kind === "number") input.max = f.maximum;
     if (f.type === "time") input.placeholder = "2026-11-27T08:00:00Z";
+    if (f.type === "decimal") input.placeholder = "12.50";
     if (value !== undefined && value !== null) input.value = String(value);
   }
   input.dataset.initial = input.value;

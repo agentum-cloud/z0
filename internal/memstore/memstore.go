@@ -5,9 +5,7 @@
 package memstore
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -103,7 +101,7 @@ func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
 			continue
 		}
 		for other, row := range t.rows {
-			if other != id && model.IsLive(row) && row[f.Name] != nil && compareValue(f.Type, row[f.Name], v) == 0 {
+			if other != id && model.IsLive(row) && row[f.Name] != nil && model.Compare(f.Type, row[f.Name], v) == 0 {
 				return &model.ConflictError{Field: f.Name}
 			}
 		}
@@ -186,7 +184,7 @@ next:
 	}
 	// the order is (sort value, id), both up or both down
 	order := func(rec model.Record, pos model.Position) int {
-		c := compareValue(q.SortType, rec[q.SortField], pos.Value)
+		c := model.Compare(q.SortType, rec[q.SortField], pos.Value)
 		if c == 0 {
 			c = strings.Compare(rec["id"].(string), pos.ID)
 		}
@@ -255,37 +253,13 @@ func (tx *memTx) PurgeKeys(before time.Time) (int, error) {
 	return n, nil
 }
 
-// compareValue orders two values of type t in their Record form.
-func compareValue(t model.Type, a, b any) int {
-	switch t {
-	case model.Int:
-		x, _ := a.(json.Number).Int64()
-		y, _ := b.(json.Number).Int64()
-		return cmp.Compare(x, y)
-	case model.Time:
-		x, _ := time.Parse(time.RFC3339, a.(string))
-		y, _ := time.Parse(time.RFC3339, b.(string))
-		return x.Compare(y)
-	case model.Bool:
-		x, y := a.(bool), b.(bool)
-		switch {
-		case x == y:
-			return 0
-		case !x:
-			return -1
-		}
-		return 1
-	}
-	return strings.Compare(a.(string), b.(string))
-}
-
 // matches says whether rec satisfies f; a field that is NULL satisfies nothing.
 func matches(rec model.Record, f model.Filter) bool {
 	v := rec[f.Field]
 	if v == nil {
 		return false
 	}
-	c := compareValue(f.Type, v, f.Value)
+	c := model.Compare(f.Type, v, f.Value)
 	switch f.Op {
 	case "eq":
 		return c == 0

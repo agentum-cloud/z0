@@ -13,15 +13,20 @@ import (
 // types, and an entry whose check rejects a valid value.
 func TestEveryTypeAcceptsASample(t *testing.T) {
 	samples := map[Type]any{
-		String: "a",
-		Int:    json.Number("1"),
-		Bool:   true,
-		Time:   "2026-11-27T08:00:00Z",
-		Email:  "a@example.com",
-		Phone:  "+84901234567",
-		URL:    "https://example.com",
-		Domain: "example.com",
-		Ref:    "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
+		String:  "a",
+		Int:     json.Number("1"),
+		Bool:    true,
+		Time:    "2026-11-27T08:00:00Z",
+		Email:   "a@example.com",
+		Phone:   "+84901234567",
+		URL:     "https://example.com",
+		Domain:  "example.com",
+		Ref:     "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
+		Text:    "a\nb",
+		Date:    "2026-11-28",
+		Decimal: "12.50",
+		IP:      "10.0.0.1",
+		CIDR:    "10.0.0.0/8",
 	}
 	if len(Types) != int(TypeCount) {
 		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)
@@ -88,7 +93,7 @@ func TestAnIdIsTheCanonicalForm(t *testing.T) {
 }
 
 // TestATypeIsOneRow: the name, and the refusal of a bidirectional override, come from the row of Types, so a new
-// Type needs no other list: every type has its own name, and every text type (a string that is not a Time) refuses U+202E.
+// Type needs no other list: every type has its own name, and every text type (a string whose row is not Strict) refuses U+202E.
 func TestATypeIsOneRow(t *testing.T) {
 	names := map[string]Type{}
 	for ty := range TypeCount {
@@ -100,9 +105,63 @@ func TestATypeIsOneRow(t *testing.T) {
 			t.Errorf("types %d and %d are both called %q", other, ty, name)
 		}
 		names[name] = ty
-		isText := Types[ty].Schema["type"] == "string" && ty != Time
+		isText := Types[ty].Schema["type"] == "string" && !Types[ty].Strict
 		if got := Forbidden(ty, "a\u202eb"); isText != (got != "") {
 			t.Errorf("%v: Forbidden says %q for U+202E, text is %v", ty, got, isText)
+		}
+	}
+}
+
+// TestADecimalIsExact: a Decimal is held to its precision and scale and compared as a number, not as text or a float.
+func TestADecimalIsExact(t *testing.T) {
+	f := Field{Name: "p", Type: Decimal, Precision: 10, Scale: 2}
+	for _, c := range []struct {
+		in, canonical string
+		ok            bool
+	}{
+		{"12.5", "12.50", true}, {"12.500", "12.50", true}, {"12", "12.00", true}, {"-0", "0.00", true},
+		{"99999999.99", "99999999.99", true}, {"100000000.00", "100000000.00", false},
+		{"12.505", "12.505", false}, {"0.01", "0.01", true}, {"-1.5", "-1.50", true},
+	} {
+		got := NormalizeValue(f, c.in)
+		code, _ := Violation(f, got)
+		if got != c.canonical || (code == "") != c.ok {
+			t.Errorf("%q: canonical %q (want %q), fault %q (ok %v)", c.in, got, c.canonical, code, c.ok)
+		}
+	}
+	for _, s := range []string{"", "1e2", ".5", "5.", "+1", "01", "1,5", " 1", "NaN", strings.Repeat("1", MaxDecimalText+1)} {
+		if Types[Decimal].Check(s) {
+			t.Errorf("%q is no decimal", s)
+		}
+	}
+	// 0.1 + 0.2 and the like: a float64 cannot tell these apart; a Rat does
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{
+		{"0.3", "0.30", 0}, {"9007199254740993", "9007199254740992", 1}, {"0.1000000000000000055511151231257827", "0.1", 1}, {"-1", "1", -1},
+	} {
+		if got := Compare(Decimal, c.a, c.b); got != c.want {
+			t.Errorf("Compare(%s, %s) = %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestTheNetworkTypesAndDatesAreStrict(t *testing.T) {
+	for ty, c := range map[Type]struct{ good, bad []string }{
+		IP:   {[]string{"10.0.0.1", "::1", "::ffff:1.2.3.4", "2001:DB8::1"}, []string{"10.0.0.1/8", "fe80::1%eth0", "1.2.3", "", "10.0.0.1 "}},
+		CIDR: {[]string{"10.0.0.0/8", "2001:db8::/32", "0.0.0.0/0"}, []string{"10.0.0.1/8", "10.0.0.0", "10.0.0.0/33", "2001:db8::1/32"}},
+		Date: {[]string{"2026-02-28", "2024-02-29", "0001-01-01", "9999-12-31"}, []string{"2026-02-29", "2026-2-28", "0000-01-01", "2026-02-28T00:00:00Z", "2026-02-28 ", "20260228"}},
+	} {
+		for _, s := range c.good {
+			if !Types[ty].Check(s) {
+				t.Errorf("%v: %q should be valid", ty, s)
+			}
+		}
+		for _, s := range c.bad {
+			if Types[ty].Check(s) {
+				t.Errorf("%v: %q should be refused", ty, s)
+			}
 		}
 	}
 }

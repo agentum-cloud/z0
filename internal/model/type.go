@@ -31,6 +31,11 @@ const (
 	Phone
 	URL
 	Domain
+	Text      // a long string: no index, equality filter only
+	Date      // a calendar day, YYYY-MM-DD
+	Decimal   // an exact number, a JSON string, numeric(precision, scale)
+	IP        // an IPv4 or IPv6 address
+	CIDR      // an IP network, with no host bits set
 	Ref       // the id of a record of another resource, held by an edge
 	TypeCount // the number of types, not a type
 )
@@ -38,6 +43,7 @@ const (
 // The longest value of Email, URL and Domain, in bytes; the schema says the same as
 // the check (for text that is not ASCII it says more, since it counts characters).
 const (
+	MaxText   = 1 << 20 // the most characters of a Text without a MaxLen
 	MaxEmail  = 254
 	MaxURL    = 2048
 	MaxDomain = 253
@@ -61,6 +67,21 @@ type typeInfo struct {
 	// handler applies it to every body and filter value, so two spellings of
 	// one value cannot be two records, or get past a Unique field.
 	Normalize func(string) string
+	// Ordered says the type has an order that ranges (gt, gte, lt, lte) and Sort use. Compare is that
+	// order, and what eq means, on two Record values; nil compares the strings.
+	Ordered bool
+	Compare func(a, b any) int
+	// Cap is the most characters a field of the type may hold when it sets no MaxLen (0: no cap).
+	Cap int
+	// Strict says the syntax of the type alone decides a value, so it is not scanned for control characters.
+	// Lines says TAB, LF and CR may be in a value. Unindexed says no index holds the type: Unique and Sort
+	// are refused and Filter makes no index.
+	Strict, Lines, Unindexed bool
+	// The hooks of a type whose column and rules depend on the field (Decimal: precision and scale); nil for the others.
+	Sql   func(f Field) string                       // the column type, instead of SqlType
+	Fit   func(f Field, s string) string             // the value in the one form the column gives back
+	Rule  func(f Field, s string) (code, why string) // what the field declares beyond the type, for a valid value
+	Shape func(f Field) map[string]any               // added to Schema
 }
 
 // codec converts a Record value to its column value and back. enc gets a non-nil
@@ -152,74 +173,121 @@ var Types = map[Type]typeInfo{
 		Name:      "string",
 		Form:      "text",
 		Schema:    map[string]any{"type": "string"},
-		Check:     str(String, func(string) bool { return true }),
+		Check:     str(true, func(string) bool { return true }),
 		Normalize: nfc,
 		SqlType:   "text", codec: plain,
+		Cap: MaxString, Lines: true,
 	},
 	Int: {
 		Name:    "int",
 		Form:    "a whole number between -9007199254740991 and 9007199254740991",
 		Schema:  map[string]any{"type": "integer", "format": "int64", "minimum": -MaxSafeInt, "maximum": MaxSafeInt},
 		Check:   validInt,
-		SqlType: "bigint", codec: intCodec,
+		SqlType: "bigint", codec: intCodec, Ordered: true, Compare: compareInt,
 	},
 	Bool: {
 		Name:    "bool",
 		Form:    "true or false",
 		Schema:  map[string]any{"type": "boolean"},
 		Check:   func(v any) bool { _, ok := v.(bool); return ok },
-		SqlType: "boolean", codec: plain,
+		SqlType: "boolean", codec: plain, Compare: compareBool,
 	},
 	Time: {
 		Name:    "time",
 		Form:    "an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z",
 		Schema:  map[string]any{"type": "string", "format": "date-time"},
-		Check:   str(Time, validTime),
+		Check:   strict(validTime),
 		SqlType: "timestamptz", codec: timeCodec, Normalize: normalizeTime,
+		Ordered: true, Strict: true, Compare: compareTime,
 	},
 	Email: {
 		Name:    "email",
 		Form:    "an email address, such as a@example.com",
 		Schema:  map[string]any{"type": "string", "format": "email", "maxLength": MaxEmail, "description": "kept in lower case"},
-		Check:   str(Email, validEmail),
+		Check:   str(false, validEmail),
 		SqlType: "text", codec: plain, Normalize: func(s string) string { return nfc(strings.ToLower(s)) },
 	},
 	Phone: {
 		Name:    "phone",
 		Form:    "a phone number in E.164 form, such as +84901234567",
 		Schema:  map[string]any{"type": "string", "pattern": e164.String()}, // no standard format name for phone
-		Check:   str(Phone, e164.MatchString),
+		Check:   str(false, e164.MatchString),
 		SqlType: "text", codec: plain, Normalize: nfc,
 	},
 	URL: {
 		Name:    "url",
 		Form:    "an absolute http or https URL, such as https://example.com",
 		Schema:  map[string]any{"type": "string", "format": "uri", "maxLength": MaxURL},
-		Check:   str(URL, validURL),
+		Check:   str(false, validURL),
 		SqlType: "text", codec: plain, Normalize: nfc,
 	},
 	Domain: {
 		Name:    "domain",
 		Form:    "a host name of at least two labels, such as example.com",
 		Schema:  map[string]any{"type": "string", "format": "hostname", "maxLength": MaxDomain},
-		Check:   str(Domain, validDomain),
+		Check:   str(false, validDomain),
 		SqlType: "text", codec: plain, Normalize: normalizeDomain,
+	},
+	Text: {
+		Name:    "text",
+		Form:    "text",
+		Schema:  map[string]any{"type": "string"},
+		Check:   str(true, func(string) bool { return true }),
+		SqlType: "text", codec: plain, Normalize: nfc,
+		Cap: MaxText, Lines: true, Unindexed: true,
+	},
+	Date: {
+		Name:    "date",
+		Form:    "a calendar day, such as 2026-11-28",
+		Schema:  map[string]any{"type": "string", "format": "date"},
+		Check:   strict(validDate),
+		SqlType: "date", codec: dateCodec, Ordered: true, Strict: true,
+	},
+	Decimal: {
+		Name:    "decimal",
+		Form:    "a decimal number in a string, such as \"12.50\"",
+		Schema:  map[string]any{"type": "string", "pattern": decimalSyntax.String(), "maxLength": MaxDecimalText},
+		Check:   strict(validDecimal),
+		SqlType: "numeric", codec: decimalCodec, Ordered: true, Strict: true, Compare: compareDecimal,
+		Sql: decimalColumn, Fit: decimalFit, Rule: decimalRule, Shape: decimalShape,
+	},
+	IP: {
+		Name:    "ip",
+		Form:    "an IPv4 or IPv6 address, such as 10.0.0.1",
+		Schema:  map[string]any{"type": "string", "maxLength": 45, "description": "an IPv4 or IPv6 address"},
+		Check:   strict(validIP),
+		SqlType: "inet", codec: ipCodec, Strict: true, Normalize: normalizeIP,
+	},
+	CIDR: {
+		Name:    "cidr",
+		Form:    "an IP network with no host bits set, such as 10.0.0.0/8",
+		Schema:  map[string]any{"type": "string", "maxLength": 49, "description": "an IPv4 or IPv6 network, with no host bits set"},
+		Check:   strict(validCIDR),
+		SqlType: "cidr", codec: cidrCodec, Strict: true, Normalize: normalizeCIDR,
 	},
 	Ref: {
 		Name:    "ref",
 		Form:    "the id of a record, a UUID such as 3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
 		Schema:  map[string]any{"type": "string", "format": "uuid"},
-		Check:   str(Ref, func(s string) bool { _, ok := UUIDBytes(s); return ok }),
+		Check:   str(false, func(s string) bool { _, ok := UUIDBytes(s); return ok }),
 		SqlType: "uuid", codec: uuidCodec, Normalize: strings.ToLower,
 	},
 }
 
-// str makes the check of a type whose value is a JSON string.
-func str(t Type, f func(string) bool) func(any) bool {
+// str makes the check of a type of text, whose value is a JSON string; lines says TAB, LF and CR may be in it.
+func str(lines bool, f func(string) bool) func(any) bool {
 	return func(v any) bool {
 		s, ok := v.(string)
 		// PostgreSQL refuses a NUL and bytes that are not UTF-8, so every string type does
-		return ok && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && forbidden(t, s) == "" && f(s)
+		return ok && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && forbidden(lines, s) == "" && f(s)
+	}
+}
+
+// strict makes the check of a type that is no text, whose syntax alone decides a value.
+func strict(f func(string) bool) func(any) bool {
+	return func(v any) bool {
+		s, ok := v.(string)
+		return ok && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && f(s)
 	}
 }
 
@@ -234,17 +302,14 @@ func nfc(s string) string {
 
 // forbidden names the first character of s that a value of type t may not have, as
 // "U+202E (bidirectional control)", or is "" when there is none. Text may not hold a
-// control character (a String may hold TAB, LF and CR) nor a bidirectional override or
+// control character (a String or Text may hold TAB, LF and CR) nor a bidirectional override or
 // isolate, which make a value display other than it is. ZWJ, ZWNJ, variation selectors
 // and the LRM and RLM marks stay: emoji, Persian and Arabic need them.
-func forbidden(t Type, s string) string {
-	if t == Time { // the only string type that is not text
-		return ""
-	}
+func forbidden(lines bool, s string) string {
 	for _, r := range s {
 		class := ""
 		switch {
-		case t == String && (r == '\t' || r == '\n' || r == '\r'):
+		case lines && (r == '\t' || r == '\n' || r == '\r'):
 		case r < 0x20 || r >= 0x7f && r <= 0x9f:
 			class = "control character"
 		case r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069:
@@ -260,10 +325,10 @@ func forbidden(t Type, s string) string {
 // Forbidden is forbidden for a decoded JSON value v of a field of type t.
 func Forbidden(t Type, v any) string {
 	s, _ := v.(string)
-	if Types[t].Schema["type"] != "string" { // a number or a bool has no characters
+	if i := Types[t]; i.Schema["type"] != "string" || i.Strict { // a number or a bool has no characters, and the syntax of a Strict type decides
 		return ""
 	}
-	return forbidden(t, s)
+	return forbidden(Types[t].Lines, s)
 }
 
 func validInt(v any) bool {
