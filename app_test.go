@@ -207,7 +207,7 @@ func TestNoHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := io.WriteString(conn, "GET /openapi.json HTTP/1.0\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
