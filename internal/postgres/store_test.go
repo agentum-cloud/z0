@@ -85,8 +85,9 @@ func newStore(t *testing.T, rs []model.Resource) model.Store {
 	return s
 }
 
-func TestStore(t *testing.T)    { storetest.Run(t, newStore) }
-func TestStoreAPI(t *testing.T) { storetest.RunAPI(t, newStore) }
+func TestStore(t *testing.T)          { storetest.Run(t, newStore) }
+func TestStoreAPI(t *testing.T)       { storetest.RunAPI(t, newStore) }
+func TestStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newStore) }
 
 // TestWritesRunAtSerializable pins the project rule: every write transaction is SERIALIZABLE.
 func TestWritesRunAtSerializable(t *testing.T) {

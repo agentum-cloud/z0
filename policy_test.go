@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -265,5 +266,45 @@ func TestIncludeDeletedReachesTheRule(t *testing.T) {
 	}
 	if c, _ := asUser(a, "alice", "GET", "/pages/"+id, ""); c != 404 {
 		t.Errorf("alice gets the deleted page as plain JSON: %d, want 404", c)
+	}
+}
+
+// A list under a rule with a filter goes from the first page to the last, and the cursor of one actor is none for another.
+func TestAListUnderAPolicyFilterGoesPastThePageOne(t *testing.T) {
+	a := newPageApp(t)
+	for range 5 {
+		asUser(a, "alice", "POST", "/pages", `{"title":"t","owner":"alice"}`)
+	}
+	asUser(a, "bob", "POST", "/pages", `{"title":"t","owner":"bob"}`)
+	var first string
+	seen, pages := map[string]bool{}, 0
+	for path := "/pages?limit=2"; path != "" && pages < 5; pages++ {
+		c, b := asUser(a, "alice", "GET", path, "")
+		var p struct {
+			Items []struct{ ID, Owner string }
+			Next  string
+		}
+		if err := json.Unmarshal([]byte(b), &p); err != nil || c != 200 {
+			t.Fatalf("GET %s: %d %s", path, c, b)
+		}
+		for _, it := range p.Items {
+			if it.Owner != "alice" || seen[it.ID] {
+				t.Errorf("a page outside the scope or seen twice: %v", it)
+			}
+			seen[it.ID] = true
+		}
+		if first == "" {
+			first = p.Next
+		}
+		path = ""
+		if p.Next != "" {
+			path = "/pages?limit=2&cursor=" + url.QueryEscape(p.Next)
+		}
+	}
+	if len(seen) != 5 || pages != 3 {
+		t.Errorf("alice has 5 pages: %d seen in %d requests, want 5 in 3", len(seen), pages)
+	}
+	if c, b := asUser(a, "bob", "GET", "/pages?limit=2&cursor="+url.QueryEscape(first), ""); c != 400 {
+		t.Errorf("the cursor of alice used by bob: %d %s, want 400", c, b)
 	}
 }
