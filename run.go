@@ -70,7 +70,7 @@ func WithHandler(h func(ctx context.Context, e Event) error) Option {
 // environment is wrong (an unknown command or flag, a variable with a bad value, two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment) and migrate diff|lint|check.
+// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check and migrate hash.
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
@@ -83,15 +83,6 @@ func Run(schemas []Interface, opts ...Option) {
 	stop()
 	os.Exit(code)
 }
-
-const usage = `usage: <app> [serve]                 serve the API (the default)
-       <app> mcp                     serve MCP on stdin and stdout
-       <app> ddl                     print the DDL of the tables
-       <app> migrate diff NAME       write the migration that reaches the declarations
-       <app> migrate lint            analyze the migrations
-       <app> migrate check           fail when the migrations do not reach the declarations
-migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.
-`
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, schemas []Interface, opts ...Option) int {
 	cmd, rest := "serve", args
@@ -153,7 +144,7 @@ func exitCode(err error) int {
 }
 
 func usageError(stderr io.Writer) int {
-	_, _ = io.WriteString(stderr, usage)
+	_, _ = io.WriteString(stderr, usage())
 	return 2
 }
 

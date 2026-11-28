@@ -9,12 +9,39 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 )
+
+// commands is the one list of the commands of Run: usage is printed from it, and a test holds the README table and the doc comment
+// of Run to it. use is how the command is written; does what it does.
+var commands = []struct{ use, does string }{
+	{"[serve]", "serve the API (the default)"},
+	{"mcp", "serve MCP on stdin and stdout"},
+	{"ddl", "print the DDL of the tables"},
+	{"migrate diff NAME", "write the migration that reaches the declarations"},
+	{"migrate lint", "analyze the migrations"},
+	{"migrate check", "fail when the migrations do not reach the declarations"},
+	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
+}
+
+// usage is the text printed for a command line that is wrong.
+func usage() string {
+	var b strings.Builder
+	for i, c := range commands {
+		lead := "       "
+		if i == 0 {
+			lead = "usage: "
+		}
+		fmt.Fprintf(&b, "%s<app> %-24s%s\n", lead, c.use, c.does)
+	}
+	b.WriteString("migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.\n")
+	return b.String()
+}
 
 // migrateCommand runs migrate diff NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
 func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
