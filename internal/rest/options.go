@@ -16,7 +16,6 @@ type Option func(*options)
 type options struct {
 	basePath string
 	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
-	outbox   bool             // every write enqueues a message
 }
 
 // extra is what is not a resource, served beside them and linked from the entry under rel.
@@ -43,10 +42,6 @@ func WithPage(rel, pattern string, h http.HandlerFunc) Option {
 		o.pages[pattern] = extra{rel, h}
 	}
 }
-
-// WithOutbox makes every write of the handler enqueue a message in its transaction (the app has a handler for them); the
-// Store must have the outbox table.
-func WithOutbox() Option { return func(o *options) { o.outbox = true } }
 
 var basePathForm = regexp.MustCompile(`^(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)+$`)
 

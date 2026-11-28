@@ -12,13 +12,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The statements of the outbox. Every time is a parameter, never now(), so a test controls the clock. Column order is
-// that of model.OutboxTable.
+// The statements of the outbox are built from model.OutboxTable and name every column they use (see keys.go). Every time is
+// a parameter, never now(), so a test controls the clock.
 var (
 	outboxName = `"` + model.OutboxTable.Name + `"`
-	outboxCols = quoteAll(model.OutboxTable.Columns)
-	// id and record_id are read as text: pgx hands a uuid column to a string only through the text form.
-	outboxSel = `id::text, resource, record_id::text, op, version, actor, created_at, status, attempts, due_at, claimed_by, claimed_until, last_error`
+	outboxSel  = selectList(model.OutboxTable)
+	// a message is written pending, with no attempt and due when it was written; the claim columns and the error stay NULL
+	outboxIns = insertStmt(model.OutboxTable, map[string]string{"id": "$1", "resource": "$2", "record_id": "$3", "op": "$4", "version": "$5",
+		"actor": "$6", "created_at": "$7", "status": "'pending'", "attempts": "0", "due_at": "$7"})
 )
 
 func scanMessage(row pgx.Row) (model.Message, error) {
@@ -27,7 +28,9 @@ func scanMessage(row pgx.Row) (model.Message, error) {
 		actor, by, lerr *string
 		until           *time.Time
 	)
-	err := row.Scan(&m.ID, &m.Resource, &m.RecordID, &m.Op, &m.Version, &actor, &m.At, &m.Status, &m.Attempts, &m.Due, &by, &until, &lerr)
+	err := row.Scan(receivers(model.OutboxTable, map[string]any{"id": &m.ID, "resource": &m.Resource, "record_id": &m.RecordID, "op": &m.Op,
+		"version": &m.Version, "actor": &actor, "created_at": &m.At, "status": &m.Status, "attempts": &m.Attempts, "due_at": &m.Due,
+		"claimed_by": &by, "claimed_until": &until, "last_error": &lerr})...)
 	m.At, m.Due = m.At.UTC(), m.Due.UTC()
 	if actor != nil {
 		m.Actor = *actor
@@ -55,10 +58,18 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 	if !tx.write {
 		return model.ErrReadOnly
 	}
-	_, err := tx.q.Exec(tx.ctx, `INSERT INTO `+outboxName+` (`+outboxCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', 0, $7, NULL, NULL, NULL)`,
+	_, err := tx.q.Exec(tx.ctx, outboxIns,
 		m.ID, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At)
 	return err
 }
+
+// claimSQL takes the first message to deliver. Its ORDER BY is the column list of the index of the rows still to deliver
+// (model.OutboxTable): when the two differ the database sorts every due row for each claim.
+var claimSQL = `UPDATE ` + outboxName + ` SET status = 'claimed', claimed_by = $1, claimed_until = $2, attempts = attempts + 1
+	WHERE id = (SELECT id FROM ` + outboxName + `
+		WHERE (status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3)
+		ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+	RETURNING ` + outboxSel
 
 // Claim takes one message in one indexed statement (the index of the rows still to deliver, ordered by due time): FOR UPDATE
 // SKIP LOCKED makes two runners that claim at once take two different rows. It never reads the rest of the table, so under
@@ -67,11 +78,7 @@ func (tx *pgTx) Claim(runner string, now time.Time, lease time.Duration) (model.
 	if !tx.write {
 		return model.Message{}, false, model.ErrReadOnly
 	}
-	m, err := scanMessage(tx.q.QueryRow(tx.ctx, `UPDATE `+outboxName+` SET status = 'claimed', claimed_by = $1, claimed_until = $2, attempts = attempts + 1
-		WHERE id = (SELECT id FROM `+outboxName+`
-			WHERE (status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3)
-			ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-		RETURNING `+outboxSel, runner, now.Add(lease), now))
+	m, err := scanMessage(tx.q.QueryRow(tx.ctx, claimSQL, runner, now.Add(lease), now))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Message{}, false, nil
 	}

@@ -3,10 +3,7 @@
 
 package model
 
-import (
-	"context"
-	"time"
-)
+import "time"
 
 // The statuses of an outbox message. A message is written pending, a runner claims it for a lease, and it ends
 // delivered, or dead after Max claims; a failed one goes back to pending with a later due time.
@@ -28,7 +25,7 @@ var OutboxTable = Table{
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
 	},
 	PrimaryKey: []string{"id"},
-	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"due_at"},
+	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"due_at", "id"},
 		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}}, // the rows still to deliver: the table's tail
 }
 
@@ -72,14 +69,3 @@ type OutboxTx interface {
 	// PurgeOutbox forgets the delivered messages written before the given time and says how many.
 	PurgeOutbox(before time.Time) (int, error)
 }
-
-type outboxKey struct{}
-
-// WithOutbox says that the writes made under ctx enqueue a message each: a handler is registered. Without it the engine
-// touches no outbox, so an app that has none has no table and pays nothing.
-func WithOutbox(ctx context.Context) context.Context {
-	return context.WithValue(ctx, outboxKey{}, true)
-}
-
-// OutboxOn reports whether ctx was given WithOutbox.
-func OutboxOn(ctx context.Context) bool { on, _ := ctx.Value(outboxKey{}).(bool); return on }

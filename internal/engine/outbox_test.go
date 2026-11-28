@@ -14,7 +14,8 @@ import (
 )
 
 // no_message_without_write and write_has_message at the engine: a write the policy refuses leaves no message, one it allows
-// leaves one with the actor and the version, and without WithOutbox nothing is written at all.
+// leaves one with the actor and the version, and with a resource that has no outbox nothing is written at all. Nothing here goes
+// through REST: the switch is data on the resource.
 func TestOutboxOfAPolicy(t *testing.T) {
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
@@ -26,8 +27,8 @@ func TestOutboxOfAPolicy(t *testing.T) {
 	rs := model.Link([]model.Resource{note})
 	s := memstore.New(rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	write := func(ctx context.Context, actor string) (model.Record, error) {
-		ctx = model.WithActor(ctx, model.Actor{ID: actor})
+	write := func(rs []model.Resource, actor string) (model.Record, error) {
+		ctx := model.WithActor(t.Context(), model.Actor{ID: actor})
 		var rec model.Record
 		err := s.Do(ctx, func(tx model.Tx) (err error) {
 			rec, err = engine.OpCreate(ctx, tx, rs[0], model.Record{"text": "x"}, model.Stamp{At: at, By: actor})
@@ -51,14 +52,14 @@ func TestOutboxOfAPolicy(t *testing.T) {
 			n, last = n+1, m
 		}
 	}
-	on := model.WithOutbox(t.Context())
+	on := model.EnableOutbox(rs)
 	if _, err := write(on, "mallory"); err == nil {
 		t.Fatal("the policy let mallory write")
 	}
 	if n, _ := pending(); n != 0 {
 		t.Errorf("a refused write left %d messages", n)
 	}
-	if _, err := write(t.Context(), "alice"); err != nil { // no outbox
+	if _, err := write(rs, "alice"); err != nil { // no outbox
 		t.Fatal(err)
 	}
 	if n, _ := pending(); n != 0 {
@@ -85,7 +86,8 @@ func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 	rs := model.Link([]model.Resource{note})
 	s := memstore.New(rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-	ctx := model.WithOutbox(model.WithActor(t.Context(), model.Actor{ID: "mallory"}))
+	rs = model.EnableOutbox(rs)
+	ctx := model.WithActor(t.Context(), model.Actor{ID: "mallory"})
 	var refused error
 	if err := s.Do(ctx, func(tx model.Tx) error {
 		_, refused = engine.OpCreate(ctx, tx, rs[0], model.Record{"text": "x"}, model.Stamp{At: at, By: "mallory"})

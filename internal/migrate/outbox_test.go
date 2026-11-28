@@ -28,7 +28,7 @@ func TestOutboxTableExistsOnlyWhenAskedFor(t *testing.T) {
 	if strings.Contains(plain, "z0_outbox") {
 		t.Errorf("the DDL of an app with no handler has the outbox:\n%s", plain)
 	}
-	for _, want := range []string{`CREATE TABLE "z0_outbox"`, `"claimed_until" timestamptz NULL`, `CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("due_at") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`} {
+	for _, want := range []string{`CREATE TABLE "z0_outbox"`, `"claimed_until" timestamptz NULL`, `CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`} {
 		if !strings.Contains(with, want) {
 			t.Errorf("no %q in\n%s", want, with)
 		}
@@ -63,6 +63,15 @@ func TestDriftOfTheOutbox(t *testing.T) {
 	// a handler removed: the table stays, and nothing is reported
 	if got, err := migrate.Drift(ctx, readOnly(t, u), fixture); err != nil || len(got) != 0 {
 		t.Errorf("table without a handler: %v, %v", got, err)
+	}
+	// an outbox made before the index held the id: the index is the old one, and the check says so
+	for _, s := range []string{`DROP INDEX z0_outbox_due_idx`, `CREATE INDEX z0_outbox_due_idx ON z0_outbox (due_at) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := migrate.Drift(ctx, readOnly(t, u), fixture, model.OutboxTable); err != nil || len(got) == 0 {
+		t.Errorf("the old index (due_at) alone went unseen: %v, %v", got, err)
 	}
 	// a column of another type and a missing index
 	for _, s := range []string{`ALTER TABLE z0_outbox ALTER COLUMN attempts TYPE text`, `DROP INDEX z0_outbox_due_idx`} {

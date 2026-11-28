@@ -186,7 +186,7 @@ func newMCP(api http.Handler, c config) (*sdk.Server, error) {
 func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
 	if c.handler != nil {
-		ropts = append(ropts, rest.WithOutbox())
+		rs = model.EnableOutbox(rs)
 	}
 	if !c.noExplorer {
 		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))

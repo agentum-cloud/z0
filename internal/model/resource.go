@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -22,6 +23,10 @@ type Resource struct {
 	Policy    Rule
 	AnyPolicy bool
 	Peers     map[string]Resource
+	// Outbox says the app has a handler for the messages of the outbox, so every write of this resource enqueues one in its
+	// transaction (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
+	// table and pays nothing.
+	Outbox bool
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
@@ -58,6 +63,15 @@ func Link(rs []Resource) []Resource {
 		}
 	}
 	return out
+}
+
+// EnableOutbox returns rs, linked, with the outbox on for each resource: a handler is registered. It leaves rs alone.
+func EnableOutbox(rs []Resource) []Resource {
+	out := slices.Clone(rs)
+	for i := range out {
+		out[i].Outbox = true
+	}
+	return Link(out)
 }
 
 // EdgeName is the name of the edge a Ref field is: the field without its _id, and the name of the link to the target.

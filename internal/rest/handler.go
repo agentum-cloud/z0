@@ -113,9 +113,6 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
 			return
 		}
-		if o.outbox {
-			req = req.WithContext(model.WithOutbox(req.Context()))
-		}
 		router.ServeHTTP(w, req)
 	}), nil
 }

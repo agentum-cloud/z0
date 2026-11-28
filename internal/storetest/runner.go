@@ -62,7 +62,7 @@ func (p *probe) fresh() (out []model.Message) {
 
 func apiOver(t *testing.T, s model.Store, actor string) http.Handler {
 	t.Helper()
-	h, err := rest.Handler(Resources(), s, rest.WithOutbox())
+	h, err := rest.Handler(model.EnableOutbox(Resources()), s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func emissionNone(t *testing.T, s model.Store) {
 	if n := len(p.fresh()); n != 1 {
 		t.Errorf("one request twice with one key wrote %d messages, want 1", n)
 	}
-	// no handler registered: the API without WithOutbox writes none
+	// no handler registered: the API over resources without the outbox writes none
 	plain, err := rest.Handler(Resources(), s)
 	if err != nil {
 		t.Fatal(err)

@@ -45,9 +45,9 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 
 // emit enqueues the message of a write that succeeded, in the transaction of the write: it is the one place the outbox is
 // written, so every Op below ends with it and a refused write (which returns before) leaves nothing. The message holds
-// ids and metadata, never the record's data. It does nothing when no handler is registered (ctx says so).
-func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, rec model.Record, by model.Stamp) error {
-	if !model.OutboxOn(ctx) {
+// ids and metadata, never the record's data. It does nothing when no handler is registered (the resource says so).
+func emit(tx model.Tx, r model.Resource, op model.Action, rec model.Record, by model.Stamp) error {
+	if !r.Outbox {
 		return nil
 	}
 	id, _ := rec["id"].(string)
@@ -71,7 +71,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err := tx.Insert(r.Name, rec); err != nil {
 		return nil, err
 	}
-	return rec, emit(ctx, tx, r, model.ActionCreate, rec, by)
+	return rec, emit(tx, r, model.ActionCreate, rec, by)
 }
 
 // target is the record id of r the operation op works on, as its scope shows it: ok is false when there is none that is live
@@ -111,7 +111,7 @@ func OpReplace(ctx context.Context, tx model.Tx, r model.Resource, id string, re
 	if err := update(tx, r.Name, rec); err != nil {
 		return nil, false, err
 	}
-	return rec, true, emit(ctx, tx, r, model.ActionReplace, rec, by)
+	return rec, true, emit(tx, r, model.ActionReplace, rec, by)
 }
 
 // OpPatch applies a merge patch to the live record id. The merged record
@@ -144,7 +144,7 @@ func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patc
 	if err := update(tx, r.Name, rec); err != nil {
 		return nil, false, err
 	}
-	return rec, true, emit(ctx, tx, r, model.ActionPatch, rec, by)
+	return rec, true, emit(tx, r, model.ActionPatch, rec, by)
 }
 
 // OpDelete hides the live record id.
@@ -163,7 +163,7 @@ func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by 
 	if err := update(tx, r.Name, rec); err != nil {
 		return nil, false, err
 	}
-	return rec, true, emit(ctx, tx, r, model.ActionDelete, rec, by)
+	return rec, true, emit(tx, r, model.ActionDelete, rec, by)
 }
 
 // OpRestore brings a deleted record back. A record that is not deleted is
@@ -187,7 +187,7 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 	if err := update(tx, r.Name, rec); err != nil {
 		return nil, false, err
 	}
-	return rec, true, emit(ctx, tx, r, model.ActionRestore, rec, by)
+	return rec, true, emit(tx, r, model.ActionRestore, rec, by)
 }
 
 // MergePatch applies the JSON Merge Patch of RFC 7396 to target and returns the

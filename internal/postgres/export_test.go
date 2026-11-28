@@ -24,6 +24,9 @@ func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner string, now 
 	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runner, now, lease)
 }
 
+// ClaimSQLForTest is the statement of Claim, with its parameters $1 runner, $2 lease end, $3 now.
+func ClaimSQLForTest() string { return claimSQL }
+
 // ViewForTest runs fn inside the read-only transaction of View.
 func (s *Store) ViewForTest(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return s.View(ctx, func(tx model.Tx) error { return fn(tx.(*pgTx).q.(pgx.Tx)) })
