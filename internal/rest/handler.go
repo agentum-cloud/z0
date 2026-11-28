@@ -68,6 +68,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	for _, r := range rs {
 		byPlural[r.Plural] = r
 	}
+	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
 	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural}.batch)
 	for _, r := range rs {
 		h := resourceHandler{r: r, store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}}
@@ -519,4 +520,12 @@ func (h resourceHandler) logRefusal(req *http.Request, err error) {
 		slog.ErrorContext(req.Context(), "z0: policy error",
 			"resource", ref.Resource, "method", req.Method, "path", req.URL.Path, "error", ref.Cause)
 	}
+}
+
+// healthz answers that the process serves. It never touches the store: a probe that pinged the database would restart every replica
+// during a database blip. Readiness is the check of the database at start.
+func healthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }

@@ -44,7 +44,7 @@
 // # Stability
 //
 // Until v1, a minor release may break the Go API; these do not change without a major release: the commands serve, ddl, mcp,
-// migrate diff|lint|check and exit codes 0 (done), 1 (could not do the work), 2 (the command line or the environment is wrong); the variables DATABASE_URL, Z0_STORE, PORT, Z0_LISTEN, Z0_ALLOWED_HOSTS, Z0_SCHEMA_CHECK,
+// migrate diff|lint|check|hash and exit codes 0 (done), 1 (could not do the work), 2 (the command line or the environment is wrong); the variables DATABASE_URL, Z0_STORE, PORT, Z0_LISTEN, Z0_ALLOWED_HOSTS, Z0_SCHEMA_CHECK,
 // Z0_DEV_DATABASE_URL; -dir default z0/migrations; z0 init, z0 generate [-check], the file schemas_gen.go and its All; the media type
 // application/vnd.z0+json, its control names and problem codes; the MCP tools open and run.
 package z0

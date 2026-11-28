@@ -80,7 +80,7 @@ Run it with `Z0_STORE=memory go run .` (records in memory), or on a PostgreSQL w
 
 ### Behind a pooler
 
-z0 keeps no session state (no setting, no advisory lock, no `LISTEN`, no `PREPARE` of its own), so a pooler in transaction mode
+z0 keeps no session state (no session-level setting, no advisory lock, no `LISTEN`, no `PREPARE` of its own), so a pooler in transaction mode
 is fine. Check five things:
 
 - PgBouncer 1.21 or later, with `max_prepared_statements` above 0: pgx names its prepared statements. For an older PgBouncer

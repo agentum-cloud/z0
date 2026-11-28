@@ -401,3 +401,25 @@ func TestInterfaceIsSealedByTheEmbeddedSchema(t *testing.T) {
 	var _ Interface = &Order{}
 	Order{}.schema()
 }
+
+// /healthz answers 200 in an app whose resources are closed by a policy, and stays behind the Host guard.
+func TestHealthzIsOutsideThePolicyAndBehindTheHostGuard(t *testing.T) {
+	_, ts := memoryApp(t, []Interface{Doc{}, Member{}, Order{}})
+	resp, err := http.Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 200 || string(b) != `{"status":"ok"}` || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("%d %s %v", resp.StatusCode, b, resp.Header)
+	}
+	if c, _ := send(t, "HEAD", ts.URL+"/healthz", "", ""); c != 200 {
+		t.Errorf("HEAD: %d", c)
+	}
+	if c, _ := send(t, "POST", ts.URL+"/healthz", "", ""); c != 405 {
+		t.Errorf("POST: %d", c)
+	}
+	if c, b := send(t, "GET", ts.URL+"/healthz", "", "evil.example"); c != 403 || !strings.Contains(b, "invalid_host") {
+		t.Errorf("Host evil.example: %d %s", c, b)
+	}
+}

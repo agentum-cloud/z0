@@ -67,7 +67,7 @@ func TestAFilterOnAUniqueFieldAddsNoIndex(t *testing.T) {
 }
 
 func TestAPluralOfZ0ItselfIsRefused(t *testing.T) {
-	for _, plural := range []string{"batch", "mcp"} {
+	for _, plural := range []string{"batch", "mcp", "healthz"} {
 		if err := ValidateAll([]Resource{{Name: "thing", Plural: plural, Fields: []Field{{Name: "n", Type: String}}}}); err == nil {
 			t.Errorf("plural %q accepted", plural)
 		}

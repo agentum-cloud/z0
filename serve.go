@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -195,6 +196,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, err
 	}
+	warnUnboundedTimeouts(cctx, pool, stderr)
 	s, err := postgres.New(ctx, pool, rs, c.extra()...)
 	if err != nil {
 		closePool()
@@ -223,4 +225,24 @@ func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, e
 		return fmt.Errorf("the database does not match the declarations:\n%s\nrun `<app> ddl` and apply it, or `<app> migrate diff NAME` and apply the file (Z0_SCHEMA_CHECK=warn starts anyway, except where a unique index is missing)", strings.Join(blocking, "\n"))
 	}
 	return nil
+}
+
+// warnUnboundedTimeouts prints one line on stderr for each of statement_timeout, idle_in_transaction_session_timeout and lock_timeout that
+// is 0 (unbounded) for the role and database of a fresh connection, with the statement that bounds it. It never refuses: PostgreSQL's
+// default is 0, and a failed read is silent (the start check has just talked to the same database).
+func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Writer) {
+	var role, db string
+	var values [3]string
+	names := [3]string{"statement_timeout", "idle_in_transaction_session_timeout", "lock_timeout"}
+	err := pool.QueryRow(ctx, `SELECT current_user, current_database(), current_setting('statement_timeout'),
+		current_setting('idle_in_transaction_session_timeout'), current_setting('lock_timeout')`).Scan(&role, &db, &values[0], &values[1], &values[2])
+	if err != nil {
+		return
+	}
+	for i, v := range values {
+		if v == "0" {
+			_, _ = fmt.Fprintf(stderr, "z0: warning: %s is 0 (unbounded): ALTER ROLE %s IN DATABASE %s SET %s = '30s'\n",
+				names[i], pgx.Identifier{role}.Sanitize(), pgx.Identifier{db}.Sanitize(), names[i])
+		}
+	}
 }

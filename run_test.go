@@ -516,3 +516,43 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 		t.Errorf("without the explorer: %d %s", r.StatusCode, body)
 	}
 }
+
+// The start prints one line for each timeout of the role that is 0, with the statement that bounds it, and nothing once all three are bounded.
+func TestUnboundedTimeoutsOfTheRoleAreWarnedAboutAtStart(t *testing.T) {
+	u := scratch(t)
+	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
+	exec(t, u, ddl)
+	pu, err := url.Parse(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, db := pu.User.Username(), strings.TrimPrefix(pu.Path, "/")
+	start := func() string {
+		rs, err := resources([]Interface{Sku{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var e syncBuffer
+		a, err := newApp(context.Background(), rs, envOf("DATABASE_URL", u), &e, newConfig(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Close()
+		return e.String()
+	}
+	errs := start()
+	for _, name := range []string{"statement_timeout", "idle_in_transaction_session_timeout", "lock_timeout"} {
+		want := fmt.Sprintf(`z0: warning: %s is 0 (unbounded): ALTER ROLE "%s" IN DATABASE "%s" SET %s = '30s'`, name, role, db, name)
+		if !strings.Contains(errs, want) {
+			t.Errorf("no line %q in\n%s", want, errs)
+		}
+	}
+	exec(t, u, fmt.Sprintf(`ALTER DATABASE "%s" SET statement_timeout = '30s'`, db))
+	if errs = start(); strings.Contains(errs, "statement_timeout is 0") || !strings.Contains(errs, "lock_timeout is 0") {
+		t.Errorf("one bounded, two not:\n%s", errs)
+	}
+	exec(t, u, fmt.Sprintf(`ALTER DATABASE "%s" SET idle_in_transaction_session_timeout = '1min'`, db), fmt.Sprintf(`ALTER DATABASE "%s" SET lock_timeout = '5s'`, db))
+	if errs = start(); strings.Contains(errs, "timeout is 0") {
+		t.Errorf("all bounded, still a warning:\n%s", errs)
+	}
+}

@@ -195,6 +195,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate diff [-dir D] NAME` | writes the migration that reaches the declarations; prints its path, or `no changes` |
 | `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
+| `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
 
 Exit codes: 0 done; 1 it could not do the work (a database that does not answer, `migrate lint` found something, `migrate check`
 found a difference, a start check failed); 2 the command line or the environment is wrong (an unknown command or flag, a
@@ -226,8 +227,11 @@ the explorer; `WithoutMCP()` leaves out `/mcp`. What is served:
 | `/openapi.json` | the OpenAPI 3.1 document; its `info` has the last element of your module path as the title (a trailing `/v2` is skipped) and the module version as the version: `go run` gives `0.0.0`, `go build` a pseudo-version per commit (`v0.0.0-<time>-<commit>`), and a tree with uncommitted changes adds `+dirty` |
 | `/_explorer` | a page that draws what it opens |
 | `/mcp` | the MCP server, over HTTP |
+| `/healthz` | liveness: `200 {"status":"ok"}` (`GET` and `HEAD`, other methods 405), `Cache-Control: no-store` |
 
 There is no authentication yet; `/mcp` is as open as the API.
+
+`/healthz` is for the liveness probe of an orchestrator. It makes no database call (a probe that pinged the database would restart every replica during a database blip), needs no actor, is outside every policy and the closed default (it names no resource), and is in neither the OpenAPI document nor the entry of the hypermedia API. It stays behind the `Host` guard: a probe by pod IP or `localhost` passes, a probe by a proxy name needs that name in `Z0_ALLOWED_HOSTS`. Its plural is reserved: a resource named `healthz` is refused at start. Readiness is the check at start (section 5): the program does not listen until the database answers and matches the declarations.
 
 ## 4. The generator
 
@@ -265,6 +269,61 @@ field that already holds a null. These only print a warning: an undeclared colum
 undeclared index, a missing plain index, a nullable column of a required field with no null in it. `Z0_SCHEMA_CHECK=warn`
 turns the first group into warnings too, except a missing unique index: without it two records may share a value the API
 promises is unique. Tables z0 does not declare are never looked at.
+
+### Hand-written files
+
+Atlas, which writes the files, cannot write an extension, a trigger or a row-level security policy. Add them as a file of your own in the
+directory, named so that it sorts after the file it depends on (`<timestamp>_NAME.sql`). `migrate check` then fails with `checksum
+mismatch`, because `atlas.sum` does not know the file: run `migrate hash`. It rewrites `atlas.sum` from the files that are there, writes
+no other file (it never edits a `.sql`), needs neither `Z0_DEV_DATABASE_URL` nor the resources, and in an empty directory writes the sum
+of no files; a directory it cannot read is exit 1. A file that adds an extension or a policy leaves `check` at 0 and `lint` at 0
+(tried with `CREATE EXTENSION IF NOT EXISTS pg_trgm; ALTER TABLE products ENABLE ROW LEVEL SECURITY; CREATE POLICY ...`).
+
+A table the file creates in `public` is a table z0 does not declare, and `migrate diff` and `check` want to drop it
+(`drop "audit" table`). Put it in a schema of its own, as the example below does: the comparison looks at the schema `public` only.
+(Declaring the table as a resource works too, but then z0 owns its columns.)
+
+### The actor in the database
+
+When the request carries an actor (`z0.WithActor`), z0's first statement in the transaction of that request, a write or a read
+(each attempt of a retried write), is `SELECT set_config('z0.actor', <id>, true)`. The setting is local to the transaction: it is gone at
+COMMIT or ROLLBACK, so a pooler in transaction mode never hands it to another request. With no actor z0 sends nothing (no extra round
+trip). A trigger or a policy you wrote reads it as
+
+```sql
+NULLIF(current_setting('z0.actor', true), '')
+```
+
+`true` makes a missing setting NULL, not an error, and `NULLIF` turns the empty string, which a reused connection reads after the
+transaction that set it, into NULL as well. The setting is context, not a security boundary: any session of the role may `SET` it. Use it
+to say who did a thing (an audit row), and enforce who may with a policy ([policy.md](policy.md)), a role and grants.
+
+An audit trigger, as a hand-written file after the migration of `products`:
+
+```sql
+CREATE SCHEMA audit;
+CREATE TABLE audit.log (id bigserial PRIMARY KEY, tbl text NOT NULL, at timestamptz NOT NULL DEFAULT now(), actor text);
+CREATE FUNCTION audit.row() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN INSERT INTO audit.log (tbl, actor) VALUES (TG_TABLE_NAME, NULLIF(current_setting('z0.actor', true), '')); RETURN NEW; END $$;
+CREATE TRIGGER products_audit AFTER INSERT OR UPDATE ON products FOR EACH ROW EXECUTE FUNCTION audit.row();
+```
+
+Run on PostgreSQL 18 (after `migrate hash`, `migrate check` and `migrate lint` exit 0, `migrate diff` says `no changes`): a `POST /products`
+from a middleware that called `WithActor(ctx, "alice")` leaves a row with `actor = alice`; one with no actor leaves NULL; both
+the same through PgBouncer in transaction mode.
+
+### Operations: the timeouts of the role
+
+At start z0 reads `statement_timeout`, `idle_in_transaction_session_timeout` and `lock_timeout` of its role and database. PostgreSQL's
+default for each is 0, unbounded, so this is a warning, never a refusal: one line on stderr for each that is 0,
+
+```
+z0: warning: statement_timeout is 0 (unbounded): ALTER ROLE "app" IN DATABASE "shop" SET statement_timeout = '30s'
+```
+
+and none when all three are bounded. A request already has 30 seconds, but that bounds the client: a crashed client, or a pooler that
+keeps the server connection after its client left, leaves a statement running or a transaction idle with its locks held, and only the
+role's settings end it. Run the statement the line prints (the value is yours to choose) and restart.
 
 ## 6. Errors you will see
 
