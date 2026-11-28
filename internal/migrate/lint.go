@@ -173,13 +173,13 @@ type Difference struct {
 	Text        string
 }
 
-// Drift compares the tables of rs, and the table of the Idempotency-Keys, in
+// Drift compares the tables of rs, the table of the Idempotency-Keys and the extra tables, in
 // the schema "public" of db with their declarations and says what differs. It
 // only reads and does not close db. A table the application owns and z0 does
 // not declare is never looked at; a column or an index a table of z0 has beyond
 // its declaration is reported.
-func Drift(ctx context.Context, db *sql.DB, rs []model.Resource) ([]Difference, error) {
-	realm, err := Realm(rs)
+func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.Table) ([]Difference, error) {
+	realm, err := Realm(rs, extra...)
 	if err != nil {
 		return nil, err
 	}

@@ -31,6 +31,7 @@ type Index struct {
 	Columns []string
 	Unique  bool
 	Live    bool
+	Where   string // a predicate as PostgreSQL prints it, for a partial index that is not Live
 }
 
 // Table is the one description of a table z0 needs: Realm in internal/migrate

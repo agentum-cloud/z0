@@ -99,7 +99,7 @@ func (s Stamp) set(rec Record, prefix string) {
 // one the client chose (engine.PrepareCreate checked it); there is none otherwise.
 func StampCreate(rec Record, by Stamp) Record {
 	if rec["id"] == nil {
-		rec["id"] = newID()
+		rec["id"] = NewID()
 	}
 	setVersion(rec, 1)
 	by.set(rec, "created")
@@ -158,7 +158,7 @@ func setVersion(rec Record, v int64) { rec["version"] = json.Number(strconv.Form
 // set. It exists for the tests of a Store, which have to hand it complete records.
 func NewRecord(rec Record, by Stamp) Record { return StampCreate(rec, by) }
 
-// newID returns a random UUID (version 4), never a time-ordered one (version 7): under SERIALIZABLE the page-level
+// NewID returns a random UUID (version 4), never a time-ordered one (version 7): under SERIALIZABLE the page-level
 // SIREAD locks of a key that grows put every new row on the right-edge leaf of its index, and pairs of concurrent
 // writers then abort each other (200 of 200 pairs with a time-ordered id, 1 of 200 with a random one).
-func newID() string { return uuid.NewV4().String() }
+func NewID() string { return uuid.NewV4().String() }

@@ -19,14 +19,15 @@ import (
 
 // Realm is the database of rs as Atlas sees it: the schema "public" with one
 // table per resource (model.Resource.Table) and the table of the
-// Idempotency-Keys. It is what the diff, the check and the DDL start from.
-func Realm(rs []model.Resource) (*schema.Realm, error) {
+// Idempotency-Keys, then the extra tables (the outbox of an app with a handler). It is what the diff, the check and
+// the DDL start from.
+func Realm(rs []model.Resource, extra ...model.Table) (*schema.Realm, error) {
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	s := schema.New("public")
 	byName := map[string]*schema.Table{}
-	for _, mt := range append(model.Tables(rs), model.KeysTable) {
+	for _, mt := range append(append(model.Tables(rs), model.KeysTable), extra...) {
 		t, err := table(mt)
 		if err != nil {
 			return nil, err
@@ -70,6 +71,9 @@ func table(mt model.Table) (*schema.Table, error) {
 		if ix.Live {
 			i.AddAttrs(&postgres.IndexPredicate{P: "(" + model.LiveSQL + ")"})
 		}
+		if ix.Where != "" {
+			i.AddAttrs(&postgres.IndexPredicate{P: ix.Where})
+		}
 		t.AddIndexes(i)
 	}
 	return t, nil
@@ -82,8 +86,8 @@ func table(mt model.Table) (*schema.Table, error) {
 // ponytail: only the first version of the tables; the change of a declaration
 // is a diff against the database, which comes with the migration commands. No
 // CHECK for the semantic types, whose one home is Go.
-func DDL(rs []model.Resource) (string, error) {
-	realm, err := Realm(rs)
+func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
+	realm, err := Realm(rs, extra...)
 	if err != nil {
 		return "", err
 	}

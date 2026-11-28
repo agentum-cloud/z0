@@ -83,6 +83,8 @@ type Tx interface {
 	SaveKey(k KeyRecord, since time.Time) error
 	// PurgeKeys forgets the keys kept before the given time and says how many.
 	PurgeKeys(before time.Time) (int, error)
+
+	OutboxTx
 }
 
 // KeyRecord is the answer kept under an Idempotency-Key.

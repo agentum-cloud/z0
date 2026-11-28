@@ -36,14 +36,14 @@ var nameRE = regexp.MustCompile(`^[a-z0-9_]+$`)
 // closes the gap and updates atlas.sum. It returns the file's name, or "" when
 // the directory already reaches rs. The text is for a person to read and the
 // team's tool to apply.
-func Diff(ctx context.Context, cfg Config, rs []model.Resource, name string) (string, error) {
+func Diff(ctx context.Context, cfg Config, rs []model.Resource, name string, extra ...model.Table) (string, error) {
 	if !nameRE.MatchString(name) {
 		return "", fmt.Errorf("migration name %q: use lower-case letters, digits and _", name)
 	}
 	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
 		return "", err
 	}
-	plan, dir, err := plan(ctx, cfg, rs, name)
+	plan, dir, err := plan(ctx, cfg, rs, name, extra)
 	if err != nil || plan == nil {
 		return "", err
 	}
@@ -65,8 +65,8 @@ func Diff(ctx context.Context, cfg Config, rs []model.Resource, name string) (st
 // Check fails when atlas.sum does not match the files (one was edited by hand),
 // when a file does not replay, or when the directory does not yet reach rs;
 // the error then lists what is missing.
-func Check(ctx context.Context, cfg Config, rs []model.Resource) error {
-	p, _, err := plan(ctx, cfg, rs, "check")
+func Check(ctx context.Context, cfg Config, rs []model.Resource, extra ...model.Table) error {
+	p, _, err := plan(ctx, cfg, rs, "check", extra)
 	if err != nil || p == nil {
 		return err
 	}
@@ -79,8 +79,8 @@ func Check(ctx context.Context, cfg Config, rs []model.Resource) error {
 
 // plan returns nil when the directory replayed on the development database is
 // the Realm of rs.
-func plan(ctx context.Context, cfg Config, rs []model.Resource, name string) (*migrate.Plan, migrate.Dir, error) {
-	realm, err := Realm(rs)
+func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, extra []model.Table) (*migrate.Plan, migrate.Dir, error) {
+	realm, err := Realm(rs, extra...)
 	if err != nil {
 		return nil, nil, err
 	}

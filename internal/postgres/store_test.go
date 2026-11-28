@@ -67,7 +67,7 @@ func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 
-	ddl, err := migrate.DDL(rs)
+	ddl, err := migrate.DDL(rs, model.OutboxTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 }
 
 func newStore(t *testing.T, rs []model.Resource) model.Store {
-	s, err := postgres.New(context.Background(), newDB(t, rs), rs)
+	s, err := postgres.New(context.Background(), newDB(t, rs), rs, model.OutboxTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,7 @@ func newStore(t *testing.T, rs []model.Resource) model.Store {
 }
 
 func TestStore(t *testing.T)          { storetest.Run(t, newStore) }
+func TestStoreOutbox(t *testing.T)    { storetest.RunOutbox(t, newStore) }
 func TestStoreAPI(t *testing.T)       { storetest.RunAPI(t, newStore) }
 func TestStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newStore) }
 
@@ -161,7 +162,7 @@ func TestTheStoreWritesTheColumnsOfTheRealm(t *testing.T) {
 		{Name: "number", Type: model.String, MaxLength: 100, Unique: true},
 		{Name: "total", Type: model.Int, Optional: true, Filter: true},
 	}}}
-	s, err := postgres.New(context.Background(), newDB(t, rs), rs)
+	s, err := postgres.New(context.Background(), newDB(t, rs), rs, model.OutboxTable)
 	if err != nil {
 		t.Fatal(err)
 	}

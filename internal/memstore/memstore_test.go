@@ -15,6 +15,7 @@ import (
 func newMemory(t *testing.T, rs []model.Resource) model.Store { return memstore.New(rs...) }
 
 func TestMemoryStore(t *testing.T)          { storetest.Run(t, newMemory) }
+func TestMemoryOutbox(t *testing.T)         { storetest.RunOutbox(t, newMemory) }
 func TestMemoryStoreAPI(t *testing.T)       { storetest.RunAPI(t, newMemory) }
 func TestMemoryStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newMemory) }
 

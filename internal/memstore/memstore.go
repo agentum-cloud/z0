@@ -26,13 +26,14 @@ type memStore struct {
 	tables map[string]*memTable
 	unique map[string][]model.Field // the Unique fields of each resource
 	keys   map[[2]string]model.KeyRecord
+	outbox outbox
 }
 
 // New returns a Store that lives in memory, for tests and demos. It enforces
 // the Unique fields of rs and keeps a table for each of them.
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
 func New(rs ...model.Resource) model.Store {
-	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]model.Field{}, keys: map[[2]string]model.KeyRecord{}}
+	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]model.Field{}, keys: map[[2]string]model.KeyRecord{}, outbox: outbox{rows: map[string]model.Message{}}}
 	for _, r := range rs {
 		s.tables[r.Name] = &memTable{rows: map[string]model.Record{}}
 		for _, f := range r.Fields {

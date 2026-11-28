@@ -87,8 +87,8 @@ func TestAnIdIsTheCanonicalForm(t *testing.T) {
 			t.Errorf("CanonicalID(%q) accepted it", s)
 		}
 	}
-	if got := newID(); CanonicalID(got) != got || got[14] != '4' {
-		t.Errorf("newID() = %q, want a canonical version 4 id", got)
+	if got := NewID(); CanonicalID(got) != got || got[14] != '4' {
+		t.Errorf("NewID() = %q, want a canonical version 4 id", got)
 	}
 }
 

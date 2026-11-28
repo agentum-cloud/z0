@@ -74,7 +74,7 @@ func pooled(t *testing.T, direct *pgxpool.Pool) *pgxpool.Pool {
 // TestStoreThroughPgBouncer runs the tests of every Store, and of the API over it, with the database behind the pooler.
 func TestStoreThroughPgBouncer(t *testing.T) {
 	mk := func(t *testing.T, rs []model.Resource) model.Store {
-		s, err := postgres.New(context.Background(), pooled(t, newDB(t, rs)), rs)
+		s, err := postgres.New(context.Background(), pooled(t, newDB(t, rs)), rs, model.OutboxTable)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,6 +82,7 @@ func TestStoreThroughPgBouncer(t *testing.T) {
 	}
 	storetest.Run(t, mk)
 	storetest.RunAPI(t, mk)
+	storetest.RunOutbox(t, mk)
 }
 
 func TestThroughPgBouncer(t *testing.T) {

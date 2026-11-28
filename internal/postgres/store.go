@@ -44,8 +44,8 @@ func Config(url string) (*pgxpool.Config, error) {
 	return cfg, nil
 }
 
-// New returns a Store over pool for rs, whose tables must already exist (see migrate.DDL).
-func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource) (*Store, error) {
+// New returns a Store over pool for rs, whose tables and the extra ones (the outbox, when a handler is registered) must already exist (see migrate.DDL).
+func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...model.Table) (*Store, error) {
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
@@ -54,6 +54,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource) (*Store, 
 	defer cancel()
 	if err := s.needTable(ctx, keysTable, "Idempotency-Keys"); err != nil {
 		return nil, err
+	}
+	for _, t := range extra {
+		if err := s.needTable(ctx, t.Name, "the outbox of the handler"); err != nil {
+			return nil, err
+		}
 	}
 	for _, r := range rs {
 		if err := s.needTable(ctx, r.Plural, fmt.Sprintf("resource %q", r.Name)); err != nil {
