@@ -52,7 +52,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	}
 	rec = model.StampCreate(rec, by)
 	if !model.Matches(sc, rec) {
-		return nil, &model.Refusal{}
+		return nil, &model.Refusal{Resource: r.Name}
 	}
 	if err := checkTargets(ctx, tx, r, rec); err != nil {
 		return nil, err
@@ -92,7 +92,7 @@ func OpReplace(ctx context.Context, tx model.Tx, r model.Resource, id string, re
 	}
 	rec = model.StampUpdate(old, rec, by)
 	if !model.Matches(sc, rec) {
-		return nil, false, &model.Refusal{}
+		return nil, false, &model.Refusal{Resource: r.Name}
 	}
 	if err := checkTargets(ctx, tx, r, rec); err != nil {
 		return nil, false, err
@@ -125,7 +125,7 @@ func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patc
 	}
 	rec := model.StampUpdate(old, merged, by)
 	if !model.Matches(sc, rec) {
-		return nil, false, &model.Refusal{}
+		return nil, false, &model.Refusal{Resource: r.Name}
 	}
 	if err := checkTargets(ctx, tx, r, rec); err != nil {
 		return nil, false, err

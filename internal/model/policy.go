@@ -80,7 +80,11 @@ type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
 var ErrForbidden = errors.New("z0: forbidden")
 
 // Refusal is a refusal by policy. Cause is the error the rule returned or the fault of its answer, nil when it said no.
-type Refusal struct{ Cause error }
+// Resource is the name of the resource whose rule refused.
+type Refusal struct {
+	Cause    error
+	Resource string
+}
 
 func (e *Refusal) Error() string {
 	if e.Cause != nil {

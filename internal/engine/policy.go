@@ -23,7 +23,7 @@ import (
 func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, withDeleted bool) ([]model.Filter, error) {
 	if r.Policy == nil {
 		if r.AnyPolicy {
-			return nil, &model.Refusal{}
+			return nil, &model.Refusal{Resource: r.Name}
 		}
 		return nil, nil
 	}
@@ -33,14 +33,14 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, 
 		return nil, rd.dbErr
 	}
 	if err != nil {
-		return nil, &model.Refusal{Cause: err}
+		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}
 	if !d.Allowed() {
-		return nil, &model.Refusal{}
+		return nil, &model.Refusal{Resource: r.Name}
 	}
 	fs, err := r.Scope(d.Conds())
 	if err != nil {
-		return nil, &model.Refusal{Cause: err}
+		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}
 	return fs, nil
 }

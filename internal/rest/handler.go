@@ -511,6 +511,6 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 func (h resourceHandler) logRefusal(req *http.Request, err error) {
 	if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Cause != nil {
 		slog.ErrorContext(req.Context(), "z0: policy error",
-			"resource", h.r.Name, "method", req.Method, "path", req.URL.Path, "error", ref.Cause)
+			"resource", ref.Resource, "method", req.Method, "path", req.URL.Path, "error", ref.Cause)
 	}
 }
