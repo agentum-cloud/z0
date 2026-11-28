@@ -173,6 +173,10 @@ attributes (the teams of the actor) and build them.
 - **Accepted disclosures.** A delete counts every live record that names the one deleted, the ones the actor cannot see
   too, so a 409 `referenced` can tell that an invisible record exists (check B). A create that carries an id of its own,
   which exists outside the scope, answers 409 `unique_conflict`. Both stay until partition keys exist.
+  A `Unique()` field or a one-to-one edge tells an actor the same: a create or patch with a value that a record they cannot
+  see holds answers 409 `unique_conflict`, and any other value is accepted. A unique value is global until partition keys exist.
+- **A write answers with the whole record.** A rule whose write scope is wider than its get scope lets the actor read what
+  they changed: a patch of a record they cannot get answers 200 with it. Keep the write scope inside the get scope.
 - **A rule that reads can leak through its answer.** The Reader is raw: a rule that returns a different scope for a user
   because of a record that user cannot see (a membership of someone else's) shows that record's existence by the answer.
 - **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong
