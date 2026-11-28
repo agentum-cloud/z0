@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -386,6 +387,24 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 
 // A hand-written file (what Atlas cannot write: an extension, a trigger, a policy) fails check until hash blesses the directory;
 // hash writes atlas.sum alone, and diff after it writes only what the declarations still lack.
+// readSQL maps the name of each .sql file of dir to its content.
+func readSQL(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no .sql file in %s (%v)", dir, err)
+	}
+	m := map[string]string{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m[filepath.Base(f)] = string(b)
+	}
+	return m
+}
+
 func TestMigrateHashBlessesAHandWrittenFile(t *testing.T) {
 	dev := scratch(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
@@ -403,12 +422,13 @@ func TestMigrateHashBlessesAHandWrittenFile(t *testing.T) {
 	if code != 1 || !strings.Contains(errs, "checksum") {
 		t.Fatalf("check with a hand file: %d %s", code, errs)
 	}
+	sqlBefore := readSQL(t, dir)
 	code, out, errs := do(t, g, both, "migrate", "hash", "-dir", dir)
 	if code != 0 || strings.TrimSpace(out) != "atlas.sum: written" {
 		t.Fatalf("hash: %d %q %s", code, out, errs)
 	}
-	if got, _ := os.ReadFile(p); string(got) != hand {
-		t.Errorf("hash changed the hand file: %q", got)
+	if got := readSQL(t, dir); !maps.Equal(got, sqlBefore) || got[filepath.Base(p)] != hand {
+		t.Errorf("hash changed a SQL file:\n%q\nwas\n%q", got, sqlBefore)
 	}
 	if code, _, errs := do(t, g, both, "migrate", "check", "-dir", dir); code != 0 {
 		t.Errorf("check after hash: %d %s", code, errs)
