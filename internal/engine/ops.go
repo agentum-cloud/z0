@@ -82,9 +82,12 @@ func done(rec model.Record, err error) (model.Record, bool, error) {
 	return rec, rec != nil, err
 }
 
-// OpCreate stamps rec as new, asks the rule with it (there is no old record) and commits it.
+// OpCreate stamps rec as new, runs the hook on it, asks the rule with the result (there is no old record) and commits it.
 func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
-	rec = model.StampCreate(rec, by)
+	rec, err := runHook(ctx, r, model.ActionCreate, nil, model.StampCreate(rec, by))
+	if err != nil {
+		return nil, err
+	}
 	sc, err := scope(ctx, tx, r, model.ActionCreate, false, nil, rec)
 	if err != nil {
 		return nil, err
@@ -96,9 +99,9 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
-// and a restore). The rule is asked once, with both, and then the new record must be within its scope (else a refusal) and
+// and a restore) and the hook of r leaves (a delete and a restore run none). The rule is asked once, with both, and then the new record must be within its scope (else a refusal) and
 // the old one too (else not found). ok is false when there is no live record (for a restore, any) or the old record is outside
-// the scope. A refusal, and a failure of mk, on a record the actor cannot get are not found as well: the answer does not
+// the scope. A refusal, and a failure of mk or of the hook, on a record the actor cannot get are not found as well: the answer does not
 // tell a record the actor may not see from an absent id. "Can get" is what a GET of the record answers: a live record is
 // asked of the get scope, a deleted one of the get scope with IncludeDeleted. The rule is not asked about an absent id.
 func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, id string, mk func(model.Record) (model.Record, error)) (old, rec model.Record, ok bool, err error) {
@@ -118,6 +121,8 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		if gerr != nil || !can {
 			if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Cause != nil && gerr == nil { // the 404 hides it: it is logged here, not by the API
 				slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", op, "error", ref.Cause)
+			} else if rf, ok := errors.AsType[*Refused](err); ok && gerr == nil {
+				slog.ErrorContext(ctx, "z0: hook refused", "resource", r.Name, "op", op, "error", rf)
 			}
 			return nil, nil, false, gerr
 		}
@@ -125,6 +130,9 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	}
 	if mk != nil {
 		if rec, err = mk(old); err != nil {
+			return hide(err)
+		}
+		if rec, err = runHook(ctx, r, op, old, rec); err != nil {
 			return hide(err)
 		}
 	}

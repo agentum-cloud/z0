@@ -82,6 +82,12 @@ type Reader interface {
 // the transaction may run again, and so the rule.
 type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
 
+// A Hook completes or refuses the record of a create, an update and a patch, before the rule is asked about it: req has the
+// Resource, the Actor, the Op and Old (the stored record; nil for a create), and rec is a copy of the new record, with its system
+// fields, in the Record form. The hook changes rec (the engine takes it back when the hook returns nil); an error refuses the write.
+// It must be pure: the transaction may run again, and the hook with it. It has no Reader.
+type Hook func(ctx context.Context, req Request, rec map[string]any) error
+
 // ErrForbidden matches the error of a request a policy refused; the error itself is a *Refusal.
 var ErrForbidden = errors.New("z0: forbidden")
 

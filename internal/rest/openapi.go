@@ -164,7 +164,13 @@ func specOperation(r model.Resource, op operation) obj {
 		responses["412"] = problemResp("the record changed since the If-Match version")
 		responses["428"] = problemResp("there is no If-Match, or it is *")
 	}
-	if op.Idempotent {
+	hooked := r.Hook != nil && slices.Contains([]string{"create", "update", "patch"}, op.Name)
+	switch {
+	case op.Idempotent && hooked:
+		responses["422"] = problemResp("the hook of the resource refused the record, or the Idempotency-Key was used with a different request")
+	case hooked:
+		responses["422"] = problemResp("the hook of the resource refused the record")
+	case op.Idempotent:
 		responses["422"] = problemResp("the Idempotency-Key was used with a different request")
 	}
 	responses["default"] = problemResp("any other error")

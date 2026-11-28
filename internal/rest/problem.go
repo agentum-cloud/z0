@@ -40,13 +40,14 @@ const (
 	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
 	codeInvalidHost        = "invalid_host"          // a Host that is neither an IP address, nor localhost, nor a name of Z0_ALLOWED_HOSTS
 	codeInvalidOrigin      = "invalid_origin"        // a write a browser sent from another origin
+	codeHookRefused        = "hook_refused"          // the hook of the resource refused the record
 	codeInternal           = "internal_error"        // the server's own fault
 )
 
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codeForbidden, codePreconditionFailed, codePreconditionNeeded,
-	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeInvalidHost, codeInvalidOrigin, codeInternal, model.CodeUnknownReference}
+	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeInvalidHost, codeInvalidOrigin, codeHookRefused, codeInternal, model.CodeUnknownReference}
 
 // errorItems is the errors member of the problem for err: one item for each fault of a
 // record and for a Unique field that is taken, with the index of the operation
@@ -103,6 +104,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	var inv *engine.Invalid
 	var ce *model.ConflictError
 	var ref *engine.Referenced
+	var hr *engine.Refused
 	switch {
 	case err == nil:
 	case errors.Is(err, model.ErrPreconditionFailed):
@@ -121,6 +123,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusNotFound, codeNotFound, textNotFound, true
 	case errors.As(err, &ref):
 		return http.StatusConflict, codeReferenced, ref.Error(), true
+	case errors.As(err, &hr):
+		return http.StatusUnprocessableEntity, codeHookRefused, hr.Msg, true
 	case errors.As(err, &inv):
 		return http.StatusBadRequest, cmp.Or(inv.Code, codeInvalidRecord), inv.Msg, true
 	}

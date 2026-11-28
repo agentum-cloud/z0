@@ -22,7 +22,9 @@ type Resource struct {
 	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
 	Policy    Rule
 	AnyPolicy bool
-	Peers     map[string]Resource
+	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
+	Hook  Hook
+	Peers map[string]Resource
 	// Outbox says the app has a handler for the messages of the outbox, so every write of this resource enqueues one in its
 	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.

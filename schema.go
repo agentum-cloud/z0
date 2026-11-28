@@ -169,6 +169,17 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy() returned no rule", r.Name)))
 		}
 	}
+	if _, ok := v.(interface{ Hook() Hook }); !ok {
+		if msg := methodFault(v, r.Name, "Hook", "Hook() z0.Hook"); msg != "" {
+			errs = append(errs, w.at("", msg))
+		}
+	}
+	if h, ok := v.(interface{ Hook() Hook }); ok {
+		r.Hook = h.Hook()
+		if r.Hook == nil {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Hook() returned no hook", r.Name)))
+		}
+	}
 	if es, ok := v.(interface{ Edges() []Edge }); ok {
 		for i, e := range es.Edges() {
 			if e == nil {

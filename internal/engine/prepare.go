@@ -48,11 +48,7 @@ func newInvalid(errs []FieldError) *Invalid {
 // held to its fields by Check; a patch is checked after it is merged.
 func Prepare(r model.Resource, rec model.Record, patch bool) error {
 	model.StripSystem(rec)
-	for _, f := range r.Fields {
-		if s, ok := rec[f.Name].(string); ok {
-			rec[f.Name] = model.NormalizeValue(f, s)
-		}
-	}
+	normalize(r, rec)
 	if patch {
 		return nil
 	}
@@ -62,6 +58,15 @@ func Prepare(r model.Resource, rec model.Record, patch bool) error {
 		}
 	}
 	return Check(r, rec)
+}
+
+// normalize puts the string values of rec in their canonical form.
+func normalize(r model.Resource, rec model.Record) {
+	for _, f := range r.Fields {
+		if s, ok := rec[f.Name].(string); ok {
+			rec[f.Name] = model.NormalizeValue(f, s)
+		}
+	}
 }
 
 // PrepareCreate is Prepare for a create, which may carry the id the client chose:

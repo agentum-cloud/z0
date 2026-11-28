@@ -81,3 +81,21 @@ func Gte(field string, v any) Filter { return model.CondCmp(field, model.Gte, v)
 // rule can read memberships and grants as resources of their own. List returns up to limit (1 to 200) records that satisfy every
 // filter, oldest first.
 type Reader = model.Reader
+
+// A Hook completes or refuses the record of a create, an update and a patch. A schema type declares one with func (T) Hook()
+// z0.Hook. It runs in the transaction of the write, after the record is stamped (a create) or merged (an update, a patch) and
+// before the rule is asked about it, so the rule and the scope see the record the hook leaves.
+//
+// req holds the Resource, the Actor, the Op and Old, the record as stored (nil for a create); its New is nil, since rec is the new
+// record: a copy of it, with its system fields, in the Record form of a [Request]. The hook changes rec, and the engine takes it
+// back when the hook returns nil; the hook changes nothing else, and it has no [Reader]. It must be pure: a serialization failure
+// runs the transaction again, and the hook with it. The engine undoes a change of id, version and the other system fields,
+// removes the members the hook set to nil and holds the record to the declared fields again, as a client's record is.
+//
+// An error the hook returns refuses the write with a 422 (code hook_refused) and its text, which is sent to the client: keep
+// the data of records out of it. A refusal of a record the actor cannot get is a 404, as any refusal is, and the text is
+// then only logged. A hook that panics refuses as an error does, with the text "the hook failed"; the panic is logged at error
+// level. A delete and a restore, and an idempotent replay, run no hook.
+//
+// A field the hook fills must be optional or have a default: the body of a create or an update is checked before the engine.
+type Hook = model.Hook
