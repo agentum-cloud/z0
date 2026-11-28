@@ -87,13 +87,18 @@ func txReads(t *testing.T, fset *token.FileSet, files []*ast.File, exports map[s
 	if _, err := (&types.Config{Importer: imp}).Check(files[0].Name.Name, fset, files, info); err != nil {
 		t.Fatalf("type-check of package %s: %v", files[0].Name.Name, err)
 	}
+	mp, err := imp.Import(rootModule + "/internal/model")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var found []string
 	for sel, s := range info.Selections {
 		fn, _ := s.Obj().(*types.Func)
 		if fn == nil || (fn.Name() != "Get" && fn.Name() != "List") {
 			continue
 		}
-		if n, _ := types.Unalias(fn.Type().(*types.Signature).Recv().Type()).(*types.Named); n != nil && n.Obj().Name() == "Tx" && n.Obj().Pkg().Path() == rootModule+"/internal/model" {
+		own, _, _ := types.LookupFieldOrMethod(mp.Scope().Lookup("Tx").Type(), false, mp, fn.Name())
+		if types.Identical(fn.Type(), own.Type()) {
 			found = append(found, fset.Position(sel.Sel.Pos()).String()+": "+fn.Name())
 		}
 	}
@@ -166,6 +171,8 @@ func TestTheScopeGuardSeesEveryWayToATx(t *testing.T) {
 		"alias":       {"type a = model.Tx\nfunc f(tx a) { tx.Get(\"a\", \"b\") }", 1},
 		"interface":   {"type myTx interface{ model.Tx }\nfunc f(tx myTx) { tx.Get(\"a\", \"b\") }", 1},
 		"struct":      {"type wrap struct{ model.Tx }\nfunc f(w wrap) { w.Get(\"a\", \"b\") }", 1},
+		"getter":      {"type getter interface{ Get(string, string) (model.Record, bool, error) }\nfunc f(tx model.Tx) { var g getter = tx; g.Get(\"a\", \"b\") }", 1},
+		"assertion":   {"func f(tx model.Tx) { tx.(interface{ List(string, model.Query) ([]model.Record, error) }).List(\"a\", model.Query{}) }", 1},
 		"http client": {"func f(c *http.Client) { c.Get(\"x\") }", 0},
 		"other write": {"func f(tx model.Tx) { _ = tx.Insert(\"a\", nil) }", 0},
 	} {
