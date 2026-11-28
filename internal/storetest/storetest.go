@@ -727,10 +727,13 @@ func types(t *testing.T, s model.Store) {
 	row(3, "2026-01-31", "100.00", model.Record{"addr": "2001:db8::1"})
 	row(4, "2026-03-01", "9.99", nil)
 	row(5, "0001-01-01", "99999999.99", nil)
+	zero := row(6, "2026-02-01", "0.00", nil) // a zero keeps its scale: the column's own text of a zero has none
 
-	got, ok := get(t, s, "ledger", r1["id"].(string))
-	if !ok || !same(got, r1) {
-		t.Errorf("a ledger record came back changed: amount %v, day %v, addr %v, net %v, memo of %d bytes", got["amount"], got["day"], got["addr"], got["net"], len(fmt.Sprint(got["memo"])))
+	for _, w := range []model.Record{r1, zero} {
+		got, ok := get(t, s, "ledger", w["id"].(string))
+		if !ok || !same(got, w) {
+			t.Errorf("a ledger record came back changed: amount %v (was %v), day %v, addr %v, net %v, memo of %d bytes", got["amount"], w["amount"], got["day"], got["addr"], got["net"], len(fmt.Sprint(got["memo"])))
+		}
 	}
 	amounts := func(recs []model.Record) string {
 		var out []string
@@ -748,7 +751,7 @@ func types(t *testing.T, s model.Store) {
 		{"amount > 12 (by value, not by text)", with(newest(), flt("amount", model.Decimal, "gt", "12")), "[12.50 100.00 99999999.99]"},
 		{"amount = 12.5", with(newest(), flt("amount", model.Decimal, "eq", "12.5")), "[12.50]"},
 		{"amount <= -0.01", with(newest(), flt("amount", model.Decimal, "lte", "-0.010")), "[-0.01]"},
-		{"day < 2026-03-01", with(newest(), flt("day", model.Date, "lt", "2026-03-01")), "[12.50 100.00 99999999.99]"},
+		{"day < 2026-03-01", with(newest(), flt("day", model.Date, "lt", "2026-03-01")), "[12.50 100.00 99999999.99 0.00]"},
 		{"day = 2026-03-01", with(newest(), flt("day", model.Date, "eq", "2026-03-01")), "[-0.01 9.99]"},
 		{"addr = the mapped address", with(newest(), flt("addr", model.IP, "eq", "::ffff:1.2.3.4")), "[12.50]"},
 		{"addr = 10.0.0.1", with(newest(), flt("addr", model.IP, "eq", "10.0.0.1")), "[-0.01]"},
@@ -776,15 +779,15 @@ func types(t *testing.T, s model.Store) {
 			if desc {
 				first, last = last, first
 			}
-			if first+" "+last != c.want || len(whole) != 5 {
-				t.Errorf("sort by %s desc=%v: %d records from %s to %s, want 5 from %s", c.field, desc, len(whole), first, last, c.want)
+			if first+" "+last != c.want || len(whole) != 6 {
+				t.Errorf("sort by %s desc=%v: %d records from %s to %s, want 6 from %s", c.field, desc, len(whole), first, last, c.want)
 			}
 			if got, want := amounts(pages(t, s, "ledger", q, 2)), amounts(whole); got != want {
 				t.Errorf("sort by %s desc=%v in pages of 2: got %s, want %s", c.field, desc, got, want)
 			}
 		}
 	}
-	if got, want := amounts(list(t, s, "ledger", model.Query{SortField: "amount", SortType: model.Decimal, Limit: 100})), "[-0.01 9.99 12.50 100.00 99999999.99]"; got != want {
+	if got, want := amounts(list(t, s, "ledger", model.Query{SortField: "amount", SortType: model.Decimal, Limit: 100})), "[-0.01 0.00 9.99 12.50 100.00 99999999.99]"; got != want {
 		t.Errorf("sort by amount: got %s, want %s", got, want)
 	}
 }
