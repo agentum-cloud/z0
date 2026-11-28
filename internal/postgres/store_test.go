@@ -85,8 +85,61 @@ func newStore(t *testing.T, rs []model.Resource) model.Store {
 	return s
 }
 
-func TestStore(t *testing.T)          { storetest.Run(t, newStore) }
-func TestStoreOutbox(t *testing.T)    { storetest.RunOutbox(t, newStore) }
+func TestStore(t *testing.T)       { storetest.Run(t, newStore) }
+func TestStoreOutbox(t *testing.T) { storetest.RunOutbox(t, newStore) }
+
+// claim_exclusive costs a runner no waiting: while one runner holds a claim that is not committed yet, another claims a different
+// message at once, instead of waiting for the first (FOR UPDATE SKIP LOCKED; plain FOR UPDATE would make it wait, or retry).
+func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
+	s := newStore(t, storetest.Resources())
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		for i := range 2 {
+			if err := tx.Enqueue(model.Message{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	holding, release, done := make(chan string), make(chan struct{}), make(chan error)
+	go func() {
+		done <- s.Do(t.Context(), func(tx model.Tx) error {
+			m, ok, err := tx.Claim("a", at, time.Minute, 10)
+			if err != nil || !ok {
+				return fmt.Errorf("first claim: %v %v", ok, err)
+			}
+			holding <- m.ID
+			<-release // the claim stays uncommitted
+			return nil
+		})
+	}()
+	first := <-holding
+	got := make(chan model.Message, 1)
+	go func() {
+		_ = s.Do(t.Context(), func(tx model.Tx) error {
+			m, ok, err := tx.Claim("b", at, time.Minute, 10)
+			if err != nil || !ok {
+				m = model.Message{}
+			}
+			got <- m
+			return err
+		})
+	}()
+	select {
+	case m := <-got:
+		if m.ID == "" || m.ID == first {
+			t.Errorf("the second runner got %q, the first holds %q", m.ID, first)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the second claim waited for the first runner's uncommitted claim")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
 func TestStoreRunner(t *testing.T)    { storetest.RunRunner(t, newStore) }
 func TestStoreAPI(t *testing.T)       { storetest.RunAPI(t, newStore) }
 func TestStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newStore) }
