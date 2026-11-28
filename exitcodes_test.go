@@ -1,0 +1,52 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestTheExitCodes holds every row of the exit-code rule of docs/schema.md: 0 done; 1 it could not do the work;
+// 2 the command line or the environment is wrong (an unknown command or flag, a bad variable, two in conflict).
+func TestTheExitCodes(t *testing.T) {
+	mem := []string{"Z0_STORE", "memory"}
+	with := func(kv ...string) []string { return append(append([]string{}, mem...), kv...) }
+	for _, c := range []struct {
+		what string
+		env  []string
+		args []string
+		code int
+	}{
+		{"ddl", mem, []string{"ddl"}, 0},
+		{"unknown command", mem, []string{"bogus"}, 2},
+		{"unknown flag of serve", mem, []string{"serve", "-bogus"}, 2},
+		{"a word after mcp", mem, []string{"mcp", "extra"}, 2},
+		{"migrate without a subcommand", mem, []string{"migrate"}, 2},
+		{"migrate lint with an unknown flag", mem, []string{"migrate", "lint", "-bogus"}, 2},
+		{"migrate without the scratch database", mem, []string{"migrate", "check"}, 2},
+		{"Z0_STORE=mem", []string{"Z0_STORE", "mem"}, nil, 2},
+		{"Z0_STORE=mem for mcp", []string{"Z0_STORE", "mem"}, []string{"mcp"}, 2},
+		{"no store", nil, nil, 2},
+		{"DATABASE_URL with Z0_STORE=memory", with("DATABASE_URL", "postgres://x"), nil, 2},
+		{"a DATABASE_URL that is no URL", []string{"DATABASE_URL", "%"}, nil, 2},
+		{"PORT=abc", with("PORT", "abc"), nil, 2},
+		{"PORT=70000", with("PORT", "70000"), nil, 2},
+		{"Z0_LISTEN without a port", with("Z0_LISTEN", "localhost"), nil, 2},
+		{"Z0_LISTEN with PORT", with("Z0_LISTEN", ":0", "PORT", "0"), nil, 2},
+		{"Z0_SCHEMA_CHECK=foo with Z0_STORE=memory", with("Z0_SCHEMA_CHECK", "foo"), nil, 2},
+		{"Z0_SCHEMA_CHECK=foo with a database", []string{"DATABASE_URL", "postgres://x", "Z0_SCHEMA_CHECK", "foo"}, nil, 2},
+		{"a database that does not answer", []string{"DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1"}, nil, 1},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			code, _, errs := do(t, envOf(c.env...), []Interface{Order{}}, c.args...)
+			if code != c.code || (c.code != 0 && errs == "") {
+				t.Errorf("exit %d, want %d: %q", code, c.code, errs)
+			}
+			if env := c.args == nil || c.args[0] == "mcp" && len(c.args) == 1; c.code == 2 && env && strings.Count(errs, "\n") != 1 {
+				t.Errorf("a wrong environment is one line on stderr: %q", errs)
+			}
+		})
+	}
+}

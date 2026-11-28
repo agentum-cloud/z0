@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -45,8 +46,9 @@ func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
-// types such as schema.All, and exits with 0 when it went well, 1 when it could not (also when migrate lint or check
-// found something), 2 for a command or flag it does not know.
+// types such as schema.All, and exits with 0 when it went well, 1 when it could not do the work (a database that does not
+// answer, a start check that failed; also when migrate lint or check found something), 2 when the command line or the
+// environment is wrong (an unknown command or flag, a variable with a bad value, two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
 // the same service, with the same environment) and migrate diff|lint|check.
@@ -114,6 +116,21 @@ func flagSet(name string, stderr io.Writer) *flag.FlagSet {
 	f.SetOutput(stderr)
 	f.Usage = func() {}
 	return f
+}
+
+// setupError is an error of the command line or the environment, not of the work: the exit code is 2.
+type setupError struct{ error }
+
+func (e setupError) Unwrap() error { return e.error }
+
+func wrongSetup(err error) error { return setupError{err} }
+
+// exitCode is 2 for a setup error (a bad or conflicting variable, option or flag), else 1.
+func exitCode(err error) int {
+	if errors.As(err, new(setupError)) {
+		return 2
+	}
+	return 1
 }
 
 func usageError(stderr io.Writer) int {

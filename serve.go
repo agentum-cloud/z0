@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// serve makes the App the environment names (see New), binds the address it names, and serves until ctx ends. 2 is a bind named twice.
+// serve makes the App the environment names (see New), binds the address it names, and serves until ctx ends.
 func serve(ctx context.Context, rs []model.Resource, getenv func(string) string, stdout, stderr io.Writer, c config) int {
 	fail := func(code int, a ...any) int {
 		_, _ = fmt.Fprintln(stderr, append([]any{"z0:"}, a...)...)
@@ -31,11 +32,11 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	}
 	addr, err := bindAddr(getenv)
 	if err != nil {
-		return fail(2, err)
+		return fail(exitCode(err), err)
 	}
 	app, err := newApp(ctx, rs, getenv, stderr, c)
 	if err != nil {
-		return fail(1, err)
+		return fail(exitCode(err), err)
 	}
 	defer app.Close()
 	ln, err := net.Listen("tcp", addr)
@@ -54,10 +55,16 @@ func bindAddr(getenv func(string) string) (string, error) {
 	listen, port := getenv("Z0_LISTEN"), getenv("PORT")
 	switch {
 	case listen != "" && port != "":
-		return "", errors.New("Z0_LISTEN and PORT are both set: choose one")
+		return "", wrongSetup(errors.New("Z0_LISTEN and PORT are both set: choose one"))
 	case listen != "":
+		if _, _, err := net.SplitHostPort(listen); err != nil {
+			return "", wrongSetup(fmt.Errorf("Z0_LISTEN=%q is not host:port: %w", listen, err))
+		}
 		return listen, nil
 	case port != "":
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return "", wrongSetup(fmt.Errorf("PORT=%q is not a port number (0 to 65535)", port))
+		}
 		return "localhost:" + port, nil
 	}
 	return "localhost:8080", nil
@@ -146,32 +153,31 @@ func purgeKeys(ctx context.Context, s model.Store, period, age time.Duration, st
 // A pool of the options with Z0_STORE set, or both options, is the same error.
 func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (model.Store, func(), error) {
 	url, kind := getenv("DATABASE_URL"), getenv("Z0_STORE")
+	mode := getenv("Z0_SCHEMA_CHECK")
 	switch {
+	case mode != "" && mode != "warn":
+		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
 	case c.pool != nil && c.memory:
-		return nil, nil, errors.New("WithPool and InMemory are both given: choose one")
+		return nil, nil, wrongSetup(errors.New("WithPool and InMemory are both given: choose one"))
 	case c.pool != nil && kind != "":
-		return nil, nil, errors.New("WithPool is given and Z0_STORE is set: choose one")
+		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
 	case c.memory:
 		return memstore.New(rs...), func() {}, nil
 	case c.pool != nil:
 	case url != "" && kind != "":
-		return nil, nil, errors.New("DATABASE_URL and Z0_STORE are both set: choose one")
+		return nil, nil, wrongSetup(errors.New("DATABASE_URL and Z0_STORE are both set: choose one"))
 	case kind == "memory":
 		return memstore.New(rs...), func() {}, nil
 	case kind != "":
-		return nil, nil, fmt.Errorf("Z0_STORE=%q: only memory is known", kind)
+		return nil, nil, wrongSetup(fmt.Errorf("Z0_STORE=%q: only memory is known", kind))
 	case url == "":
-		return nil, nil, errors.New("no store: set DATABASE_URL, or Z0_STORE=memory to keep the records in memory")
-	}
-	mode := getenv("Z0_SCHEMA_CHECK")
-	if mode != "" && mode != "warn" {
-		return nil, nil, fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode)
+		return nil, nil, wrongSetup(errors.New("no store: set DATABASE_URL, or Z0_STORE=memory to keep the records in memory"))
 	}
 	pool, closePool := c.pool, func() {}
 	if pool == nil {
 		cfg, err := postgres.Config(url)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, wrongSetup(err)
 		}
 		pool, err = pgxpool.NewWithConfig(ctx, cfg)
 		if err != nil {

@@ -129,3 +129,11 @@ func countFiles(t *testing.T, dir string) (n int) {
 	}
 	return n
 }
+
+// TestAFlagMistakePrintsTheUsageOnce: `z0 generate -bogus` says what is wrong and prints the usage text once, exit 2.
+func TestAFlagMistakePrintsTheUsageOnce(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := run([]string{"generate", "-bogus"}, &out, &errb); code != 2 || strings.Count(errb.String(), "usage:") != 1 || !strings.Contains(errb.String(), "-bogus") {
+		t.Fatalf("exit %d: %q", code, errb.String())
+	}
+}

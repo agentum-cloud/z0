@@ -35,6 +35,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.Usage = func() {} // the flag package says what is wrong; the usage is ours, once
 	check := fs.Bool("check", false, "write nothing; exit 1 when schemas_gen.go is out of date")
 	if fs.Parse(args[1:]) != nil || fs.NArg() > 1 {
 		say(stderr, usage)

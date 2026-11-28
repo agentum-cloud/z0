@@ -221,7 +221,7 @@ func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
 func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 	for _, env := range [][]string{nil, {"Z0_STORE", "memory", "DATABASE_URL", "postgres://x"}} {
 		out, errs, code := mcpCommandRun(t, "", 0, envOf(env...))
-		if code != 1 || out != "" || !strings.Contains(errs, "z0:") {
+		if code != 2 || out != "" || !strings.Contains(errs, "z0:") {
 			t.Errorf("%v: exit %d, stdout %q, stderr %q", env, code, out, errs)
 		}
 	}

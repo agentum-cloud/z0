@@ -39,7 +39,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	url := getenv("Z0_DEV_DATABASE_URL")
 	if url == "" {
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL is not set: migrate replays the migrations on a scratch database and wipes it, so it is never DATABASE_URL")
-		return 1
+		return 2
 	}
 	cfg := migrate.Config{Dir: *dir, DevURL: url}
 	switch sub {
@@ -80,7 +80,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, c config) int {
 	fail := func(err error) int {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
-		return 1
+		return exitCode(err)
 	}
 	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {

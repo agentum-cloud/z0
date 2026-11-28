@@ -249,7 +249,7 @@ func TestRunExitCodes(t *testing.T) {
 		t.Errorf("a bad schema: %d", c)
 	}
 	errb.Reset()
-	if c := run(ctx, nil, env(nil), nil, &out, &errb, []Interface{Order{}}); c != 1 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
+	if c := run(ctx, nil, env(nil), nil, &out, &errb, []Interface{Order{}}); c != 2 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
 		t.Errorf("no store: %d %q", c, errb.String())
 	}
 }

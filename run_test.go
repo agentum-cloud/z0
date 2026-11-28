@@ -313,10 +313,10 @@ func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 
 func TestADatabaseAndAMemoryStoreAreRefused(t *testing.T) {
 	code, _, errs := do(t, envOf("DATABASE_URL", scratch(t), "Z0_STORE", "memory"), []Interface{Order{}})
-	if code != 1 || !strings.Contains(errs, "choose one") {
+	if code != 2 || !strings.Contains(errs, "choose one") {
 		t.Errorf("%d %s", code, errs)
 	}
-	if code, _, errs := do(t, envOf(), []Interface{Order{}}); code != 1 || !strings.Contains(errs, "no store") {
+	if code, _, errs := do(t, envOf(), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "no store") {
 		t.Errorf("no store: %d %s", code, errs)
 	}
 }
@@ -386,7 +386,7 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 
 func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
 	code, _, errs := do(t, envOf("DATABASE_URL", "postgres://x"), []Interface{Order{}}, "migrate", "check", "-dir", t.TempDir())
-	if code != 1 || !strings.Contains(errs, "Z0_DEV_DATABASE_URL") {
+	if code != 2 || !strings.Contains(errs, "Z0_DEV_DATABASE_URL") {
 		t.Errorf("%d %s", code, errs)
 	}
 }

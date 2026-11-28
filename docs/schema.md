@@ -190,8 +190,9 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 
-Exit codes: 0 done; 1 it could not (and `migrate lint` found something, or `migrate check` found a difference); 2 an
-unknown command or flag. Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
+Exit codes: 0 done; 1 it could not do the work (a database that does not answer, `migrate lint` found something, `migrate check`
+found a difference, a start check failed); 2 the command line or the environment is wrong (an unknown command or flag, a
+variable with a bad value, two variables in conflict, no store named). Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
 
 The environment says where the records are kept:
 
