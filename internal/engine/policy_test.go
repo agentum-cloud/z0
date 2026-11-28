@@ -595,3 +595,33 @@ func TestCursorIsBoundToThePolicy(t *testing.T) {
 		t.Errorf("another scope: %v, want an invalid cursor", err)
 	}
 }
+
+// A write whose new record is outside the scope AND names a target the actor cannot get is refused for the scope (a
+// Refusal, 403), not for the target (unknown_reference, 422): the scope is tested first.
+func TestScopeIsTestedBeforeTargets(t *testing.T) {
+	a := newApp(t, true)
+	a.cmt.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		return model.Allow(model.CondEq("doc_id", a.id["da"])), nil // alice acts on comments of one doc
+	}
+	ctx := as(t, "alice")
+	err := a.do(ctx, func(tx model.Tx) error {
+		// a doc of team b is outside the scope and invisible to alice
+		if _, err := engine.OpCreate(ctx, tx, a.cmt, model.Record{"doc_id": a.id["db"]}, model.Stamp{}); !isRefusal(err) {
+			t.Errorf("a create outside the scope that names an invisible doc: %v", err)
+		}
+		c, err := engine.OpCreate(ctx, tx, a.cmt, model.Record{"doc_id": a.id["da"]}, model.Stamp{})
+		if err != nil {
+			return err
+		}
+		if _, _, err := engine.OpPatch(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
+			t.Errorf("a patch outside the scope that names an invisible doc: %v", err)
+		}
+		if _, _, err := engine.OpReplace(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
+			t.Errorf("a replace outside the scope that names an invisible doc: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
