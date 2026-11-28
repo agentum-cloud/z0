@@ -232,9 +232,10 @@ the explorer; `WithoutMCP()` leaves out `/mcp`; `WithMiddleware(mw)` wraps every
 
 There is no authentication yet; `/mcp` is as open as the API.
 
-`WithMiddleware(func(http.Handler) http.Handler)` is where authentication, a tenant, a request id or an access log go: z0 has none of them. The middleware runs after the 30 second deadline and the `Host` and `Origin` check (a request of a foreign `Host` never reaches it) and before every path: the API, `/openapi.json`, the explorer, `/mcp` and `/healthz`. Given several, the first given is the outermost. The call of `/mcp` to the API is inside the process and does not run it again, but the actor it set with `WithActor` arrives there. `Run` takes the option as `New` does and keeps its limits, graceful shutdown and commands. `nil` is refused (`New` returns an error, `Run` exits 2). The command `mcp` does not run it: it has `Z0_ACTOR`.
+`WithMiddleware(func(http.Handler) http.Handler)` is where authentication, a tenant, a request id or an access log go: z0 has none of them. The middleware runs after the 30 second deadline and the `Host` and `Origin` check (a request of a foreign `Host` never reaches it) and before every path: the API, `/openapi.json`, the explorer, `/mcp` and `/healthz`. Given several, the first given is the outermost. The call of `/mcp` to the API is inside the process and does not run it again, but the actor it set with `WithActor` arrives there. `Run` takes the option as `New` does and keeps its limits, graceful shutdown and commands. `nil` is refused (`New` returns an error; `serve` and `mcp` exit 2; `ddl` and `migrate` never open the store and do not check it). The command `mcp` does not run it: it has `Z0_ACTOR`.
 
-- A middleware that wraps the `http.ResponseWriter` must keep `http.Flusher`: embed nothing, give it an `Unwrap() http.ResponseWriter` method and flush through `http.NewResponseController(w)`, or `/mcp` breaks.
+- A middleware that wraps the `http.ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back.
+- A middleware that panics gets no 500 from z0: `net/http` drops the connection.
 - An authentication middleware also guards `/healthz`: let that path through, or the probe of the orchestrator fails.
 
 ```
