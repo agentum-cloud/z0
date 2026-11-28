@@ -36,7 +36,7 @@ func Example() {
 	id("admin", "/members", `{"user":"alice","team_id":"`+a+`"}`)
 	id("admin", "/members", `{"user":"bob","team_id":"`+b+`"}`)
 
-	code, _ := do("alice", "POST", "/docs", `{"title":"plan","team_id":"`+a+`"}`)
+	code, doc := do("alice", "POST", "/docs", `{"title":"plan","team_id":"`+a+`"}`)
 	fmt.Println("alice creates a doc of team a:", code)
 	code, _ = do("alice", "POST", "/docs", `{"title":"plan","team_id":"`+b+`"}`)
 	fmt.Println("alice creates a doc of team b:", code)
@@ -46,10 +46,15 @@ func Example() {
 	fmt.Println("bob lists:", strings.Count(list, `"title"`))
 	code, _ = do("carol", "GET", "/docs", "")
 	fmt.Println("carol, in no team, lists:", code)
+	fmt.Println("the hook set the author:", strings.Contains(doc, `"author":"alice"`))
+	code, _ = do("alice", "POST", "/docs", `{"title":" ","team_id":"`+a+`"}`)
+	fmt.Println("alice creates a doc with a blank title:", code)
 	// Output:
 	// alice creates a doc of team a: 201
 	// alice creates a doc of team b: 403
 	// alice lists: 1
 	// bob lists: 0
 	// carol, in no team, lists: 403
+	// the hook set the author: true
+	// alice creates a doc with a blank title: 422
 }

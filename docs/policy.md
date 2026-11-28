@@ -249,6 +249,8 @@ alice creates a doc of team b: 403
 alice lists: 1
 bob lists: 0
 carol, in no team, lists: 403
+the hook set the author: true
+alice creates a doc with a blank title: 422
 ```
 
 Bob's `GET /docs/<alice's doc>` answers 404, the answer for an id that does not exist; his `PUT` and `DELETE` of it do too.
