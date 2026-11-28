@@ -212,7 +212,7 @@ The same hook is in `examples/policy`, and runs there. The contract:
   other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
   that record must be in the scope of the rule.
 - An error of the hook is a 422 with code `hook_refused` and the text of the error, which is sent to the client: keep data out of it. Where the
-  actor cannot get the record (a write to an id) it is the 404 of any refusal, and the text is only logged. A hook that panics
+  actor cannot get the record (a write to an id) it is the 404 of any refusal, and the text is not sent. A hook that panics
   refuses with the text "the hook failed" and the panic is logged at error level, never a 500. A record that fails its fields after the hook is
   the usual 400 `invalid_record`.
 - A field the hook fills must be `Optional()` or have a `Default`: a body is checked for required fields before the engine, so it is

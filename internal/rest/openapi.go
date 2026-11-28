@@ -40,6 +40,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	if !policy {
 		omit = append(omit, codeForbidden)
 	}
+	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
+		omit = append(omit, codeHookRefused)
+	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
 		schemas[r.Name] = schema(r)

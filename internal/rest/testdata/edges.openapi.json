@@ -145,7 +145,6 @@
               "key_reused",
               "invalid_host",
               "invalid_origin",
-              "hook_refused",
               "internal_error",
               "unknown_reference"
             ],
@@ -192,7 +191,6 @@
                     "key_reused",
                     "invalid_host",
                     "invalid_origin",
-                    "hook_refused",
                     "internal_error",
                     "unknown_reference"
                   ],

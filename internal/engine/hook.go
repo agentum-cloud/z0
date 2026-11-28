@@ -25,8 +25,10 @@ func runHook(ctx context.Context, r model.Resource, op model.Action, old, rec mo
 	if r.Hook == nil {
 		return rec, nil
 	}
-	next := model.Record(cloneMap(rec))
-	req := model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, Old: cloneMap(old)}
+	// Copies, so that the hook cannot change the stored record or keep a map that becomes it. They are shallow: no field type holds a
+	// nested value (a deep copy comes when a JSON or an array type exists).
+	next := maps.Clone(rec)
+	req := model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, Old: maps.Clone(old)}
 	if err := callHook(ctx, r, req, next); err != nil {
 		return nil, err
 	}
@@ -48,7 +50,7 @@ func runHook(ctx context.Context, r model.Resource, op model.Action, old, rec mo
 	if err := Check(r, user); err != nil {
 		return nil, err
 	}
-	return next, nil
+	return maps.Clone(next), nil // the hook may still hold next: the record the engine stores is another map
 }
 
 func callHook(ctx context.Context, r model.Resource, req model.Request, rec model.Record) (err error) {
@@ -62,30 +64,4 @@ func callHook(ctx context.Context, r model.Resource, req model.Request, rec mode
 		return &Refused{Msg: err.Error()}
 	}
 	return nil
-}
-
-// cloneMap is a deep copy of a record, so that a hook cannot change the stored one through a nested object or array.
-func cloneMap(m map[string]any) map[string]any {
-	if m == nil {
-		return nil
-	}
-	out := make(map[string]any, len(m))
-	for k, v := range m {
-		out[k] = cloneValue(v)
-	}
-	return out
-}
-
-func cloneValue(v any) any {
-	switch v := v.(type) {
-	case map[string]any:
-		return cloneMap(v)
-	case []any:
-		out := make([]any, len(v))
-		for i, e := range v {
-			out[i] = cloneValue(e)
-		}
-		return out
-	}
-	return v
 }

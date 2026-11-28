@@ -94,7 +94,7 @@ type Reader = model.Reader
 //
 // An error the hook returns refuses the write with a 422 (code hook_refused) and its text, which is sent to the client: keep
 // the data of records out of it. A refusal of a record the actor cannot get is a 404, as any refusal is, and the text is
-// then only logged. A hook that panics refuses as an error does, with the text "the hook failed"; the panic is logged at error
+// then not sent. A hook that panics refuses as an error does, with the text "the hook failed"; the panic is logged at error
 // level. A delete and a restore, and an idempotent replay, run no hook.
 //
 // A field the hook fills must be optional or have a default: the body of a create or an update is checked before the engine.

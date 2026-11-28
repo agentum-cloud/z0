@@ -80,7 +80,7 @@ resource, and a forgotten one is closed, not open.
 A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the rule, so
 the rule and its scope see the record the hook left: a hook that fills the owner from the actor is tested by the scope as filled.
 A hook that returns an error refuses the write with a 422 `hook_refused` and its text, where the actor can get the record, and
-with the 404 of any refusal where not (the text is then only logged). The hook is not asked about an absent id, and not at all
+with the 404 of any refusal where not (the text is then not sent). The hook is not asked about an absent id, and not at all
 on a delete and a restore. A resource that is closed (a policy exists elsewhere, none here) still runs its hook on a create,
 and the answer to a create its hook refuses is a 422, not the 403 of the closed resource. A record that fails its fields after
 the hook is the 400 `invalid_record` of any record that fails them (a 404 where the actor cannot get it).
