@@ -42,11 +42,7 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-`main.go` holds the directive that writes the list:
-
-```go
-//go:generate go tool z0 generate ./z0/schema
-```
+The `go:generate` directive in `main.go` (below) writes the list.
 
 `go generate ./...` lists every such type in `z0/schema/schemas_gen.go` (the example has two more types, `Customer` and `Product`; an order names its customer by an edge, `z0.To`):
 
@@ -71,6 +67,8 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 )
+
+//go:generate go tool z0 generate ./z0/schema
 
 func main() { z0.Run(schema.All) }
 ```

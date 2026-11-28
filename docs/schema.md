@@ -76,6 +76,8 @@ import (
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 )
 
+//go:generate go tool z0 generate ./z0/schema
+
 func main() { z0.Run(schema.All) }
 ```
 
@@ -224,7 +226,7 @@ There is no authentication yet; `/mcp` is as open as the API.
 `z0.Schema`, sorted by name. It reads the source and checks no field; the declarations are checked when the program starts.
 Install it once with `go get -tool github.com/agentum-cloud/z0/cmd/z0`; `z0 init` puts the directive in `main.go`:
 
-```go
+```
 //go:generate go tool z0 generate ./z0/schema
 ```
 
