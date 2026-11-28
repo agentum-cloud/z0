@@ -29,10 +29,22 @@ type guarded struct {
 
 // exportData maps the import path of the guarded packages and of everything they import to its compiled export file (from the
 // build cache), so the packages are type-checked without type-checking their dependencies from source. It returns the guarded
-// packages too: every package under the three directories, found by go list (so build tags apply).
-func exportData(t *testing.T) (map[string]string, []guarded) {
+// packages too: every package under the three directories, found by go list (so build tags apply). overlay maps a path of the
+// source tree to a file that stands in for it (go list -overlay): the tree itself is never written.
+func exportData(t *testing.T, overlay map[string]string) (map[string]string, []guarded) {
 	t.Helper()
 	args := []string{"list", "-export", "-deps", "-json"}
+	if overlay != nil {
+		js, err := json.Marshal(map[string]map[string]string{"Replace": overlay})
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "overlay.json")
+		if err := os.WriteFile(file, js, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "-overlay", file)
+	}
 	for _, p := range scopeGuarded {
 		args = append(args, "./internal/"+p+"/...")
 	}
@@ -105,15 +117,25 @@ func txReads(t *testing.T, fset *token.FileSet, files []*ast.File, exports map[s
 	return found
 }
 
-// scopeReads type-checks each guarded package and returns what txReads finds, one message per package.
-func scopeReads(t *testing.T, exports map[string]string, pkgs []guarded) []string {
+// scopeReads type-checks each guarded package and returns what txReads finds, one message per package. A file in overlay is read
+// from the file it maps to.
+func scopeReads(t *testing.T, exports map[string]string, pkgs []guarded, overlay map[string]string) []string {
 	t.Helper()
 	var out []string
 	for _, pkg := range pkgs {
 		fset := token.NewFileSet()
 		var files []*ast.File
 		for _, n := range pkg.GoFiles {
-			f, err := parser.ParseFile(fset, filepath.Join(pkg.Dir, n), nil, 0)
+			name := filepath.Join(pkg.Dir, n)
+			var src any
+			if real, ok := overlay[name]; ok {
+				b, err := os.ReadFile(real)
+				if err != nil {
+					t.Fatal(err)
+				}
+				src = b
+			}
+			f, err := parser.ParseFile(fset, name, src, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,35 +152,47 @@ func scopeReads(t *testing.T, exports map[string]string, pkgs []guarded) []strin
 // records through the engine, where the scope of the policy is applied; a call of Get or List of model.Tx there would skip it. The
 // guard cannot see reflection, or a helper in a package it does not guard that reads with the tx.
 func TestHandlersDoNotReadWithoutTheScope(t *testing.T) {
-	exports, pkgs := exportData(t)
+	exports, pkgs := exportData(t, nil)
 	if len(pkgs) < len(scopeGuarded) {
 		t.Fatalf("go list found %d packages to guard", len(pkgs))
 	}
-	for _, msg := range scopeReads(t, exports, pkgs) {
+	for _, msg := range scopeReads(t, exports, pkgs, nil) {
 		t.Error(msg)
 	}
 }
 
-// A package below a guarded one is guarded too.
-func TestTheScopeGuardSeesASubpackage(t *testing.T) {
-	dir, err := os.MkdirTemp("../rest", "zzprobe")
+// overlayPkg returns an overlay that puts one file, with source src, in a package below internal/rest that does not exist on disk.
+func overlayPkg(t *testing.T, pkg, file, src string) map[string]string {
+	t.Helper()
+	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	src := "package p\nimport \"github.com/agentum-cloud/z0/internal/model\"\nfunc f(tx model.Tx) { tx.Get(\"a\", \"b\") }\n"
-	if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o600); err != nil {
+	stand := filepath.Join(t.TempDir(), file)
+	if err := os.WriteFile(stand, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	exports, pkgs := exportData(t)
-	if got := scopeReads(t, exports, pkgs); len(got) != 1 || !strings.Contains(got[0], filepath.Base(dir)) {
+	return map[string]string{filepath.Join(root, "internal", "rest", pkg, file): stand}
+}
+
+// A package below a guarded one is guarded too.
+func TestTheScopeGuardSeesASubpackage(t *testing.T) {
+	src := "package p\nimport \"github.com/agentum-cloud/z0/internal/model\"\nfunc f(tx model.Tx) { tx.Get(\"a\", \"b\") }\n"
+	overlay := overlayPkg(t, "zzprobe", "p.go", src)
+	exports, pkgs := exportData(t, overlay)
+	if got := scopeReads(t, exports, pkgs, overlay); len(got) != 1 || !strings.Contains(got[0], "zzprobe") {
 		t.Errorf("the subpackage read is not found: %v", got)
+	}
+	for p := range overlay {
+		if _, err := os.Stat(filepath.Dir(p)); err == nil {
+			t.Errorf("the source tree was written: %s", filepath.Dir(p))
+		}
 	}
 }
 
 // The guard sees each way to reach model.Tx's Get and List, and not the Get of another type.
 func TestTheScopeGuardSeesEveryWayToATx(t *testing.T) {
-	exports, _ := exportData(t)
+	exports, _ := exportData(t, nil)
 	const head = "package p\nimport (\"net/http\"; \"github.com/agentum-cloud/z0/internal/model\")\nvar _ = http.StatusOK\nvar _ model.Tx\n"
 	for name, c := range map[string]struct {
 		src  string
