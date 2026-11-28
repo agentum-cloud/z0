@@ -21,13 +21,20 @@ import (
 
 var scopeGuarded = []string{"rest", "mcp", "explorer"}
 
-// exportData maps the import path of the three guarded packages and of everything they import to its compiled export file (from the
-// build cache), so the packages are type-checked without type-checking their dependencies from source.
-func exportData(t *testing.T) map[string]string {
+// guarded is one package of internal/rest, mcp or explorer or below them: its directory and the files that build.
+type guarded struct {
+	ImportPath, Dir string
+	GoFiles         []string
+}
+
+// exportData maps the import path of the guarded packages and of everything they import to its compiled export file (from the
+// build cache), so the packages are type-checked without type-checking their dependencies from source. It returns the guarded
+// packages too: every package under the three directories, found by go list (so build tags apply).
+func exportData(t *testing.T) (map[string]string, []guarded) {
 	t.Helper()
 	args := []string{"list", "-export", "-deps", "-json"}
 	for _, p := range scopeGuarded {
-		args = append(args, "./internal/"+p)
+		args = append(args, "./internal/"+p+"/...")
 	}
 	cmd := exec.Command("go", args...)
 	cmd.Dir = "../.."
@@ -36,14 +43,22 @@ func exportData(t *testing.T) map[string]string {
 		t.Fatalf("go list: %v%s", err, stderrOf(err))
 	}
 	files := map[string]string{}
+	var pkgs []guarded
 	for d := json.NewDecoder(strings.NewReader(string(out))); ; {
-		var p struct{ ImportPath, Export string }
+		var p struct {
+			guarded
+			Export  string
+			DepOnly bool
+		}
 		if err := d.Decode(&p); err == io.EOF {
-			return files
+			return files, pkgs
 		} else if err != nil {
 			t.Fatal(err)
 		}
 		files[p.ImportPath] = p.Export
+		if !p.DepOnly {
+			pkgs = append(pkgs, p.guarded)
+		}
 	}
 }
 
@@ -54,8 +69,9 @@ func stderrOf(err error) string {
 	return ""
 }
 
-// txReads returns where, in files (one package), a method Get or List is used whose own receiver is model.Tx: through a variable of
-// that type, or of an interface or a struct that embeds it, or as a method value or expression; http.Client.Get is not one. A
+// txReads returns where, in files (one package), a method Get or List is used that is model.Tx's own (the same name and signature):
+// through a variable of that type, of an interface or a struct that embeds it, of an interface that only has the method, or as a
+// method value or expression; http.Client.Get is not one. A
 // package that does not type-check, or an import without export data, fails the test: a guard that goes quiet when it cannot see
 // is no guard.
 func txReads(t *testing.T, fset *token.FileSet, files []*ast.File, exports map[string]string) []string {
@@ -84,39 +100,60 @@ func txReads(t *testing.T, fset *token.FileSet, files []*ast.File, exports map[s
 	return found
 }
 
-// TestHandlersDoNotReadWithoutTheScope: internal/rest, internal/mcp and internal/explorer reach records through the engine, where
-// the scope of the policy is applied; a call of Get or List of model.Tx there would skip it.
-func TestHandlersDoNotReadWithoutTheScope(t *testing.T) {
-	exports := exportData(t)
-	for _, pkg := range scopeGuarded {
-		dir, err := filepath.Abs("../" + pkg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
+// scopeReads type-checks each guarded package and returns what txReads finds, one message per package.
+func scopeReads(t *testing.T, exports map[string]string, pkgs []guarded) []string {
+	t.Helper()
+	var out []string
+	for _, pkg := range pkgs {
 		fset := token.NewFileSet()
 		var files []*ast.File
-		for _, e := range entries {
-			if n := e.Name(); strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go") {
-				f, err := parser.ParseFile(fset, filepath.Join(dir, n), nil, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				files = append(files, f)
+		for _, n := range pkg.GoFiles {
+			f, err := parser.ParseFile(fset, filepath.Join(pkg.Dir, n), nil, 0)
+			if err != nil {
+				t.Fatal(err)
 			}
+			files = append(files, f)
 		}
 		if found := txReads(t, fset, files, exports); len(found) > 0 {
-			t.Errorf("internal/%s reads a record without the scope of the policy (go through internal/engine):\n%s", pkg, strings.Join(found, "\n"))
+			out = append(out, pkg.ImportPath+" reads a record without the scope of the policy (go through internal/engine):\n"+strings.Join(found, "\n"))
 		}
+	}
+	return out
+}
+
+// TestHandlersDoNotReadWithoutTheScope: internal/rest, internal/mcp and internal/explorer, and the packages below them, reach
+// records through the engine, where the scope of the policy is applied; a call of Get or List of model.Tx there would skip it. The
+// guard cannot see reflection, or a helper in a package it does not guard that reads with the tx.
+func TestHandlersDoNotReadWithoutTheScope(t *testing.T) {
+	exports, pkgs := exportData(t)
+	if len(pkgs) < len(scopeGuarded) {
+		t.Fatalf("go list found %d packages to guard", len(pkgs))
+	}
+	for _, msg := range scopeReads(t, exports, pkgs) {
+		t.Error(msg)
+	}
+}
+
+// A package below a guarded one is guarded too.
+func TestTheScopeGuardSeesASubpackage(t *testing.T) {
+	dir, err := os.MkdirTemp("../rest", "zzprobe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	src := "package p\nimport \"github.com/agentum-cloud/z0/internal/model\"\nfunc f(tx model.Tx) { tx.Get(\"a\", \"b\") }\n"
+	if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exports, pkgs := exportData(t)
+	if got := scopeReads(t, exports, pkgs); len(got) != 1 || !strings.Contains(got[0], filepath.Base(dir)) {
+		t.Errorf("the subpackage read is not found: %v", got)
 	}
 }
 
 // The guard sees each way to reach model.Tx's Get and List, and not the Get of another type.
 func TestTheScopeGuardSeesEveryWayToATx(t *testing.T) {
-	exports := exportData(t)
+	exports, _ := exportData(t)
 	const head = "package p\nimport (\"net/http\"; \"github.com/agentum-cloud/z0/internal/model\")\nvar _ = http.StatusOK\nvar _ model.Tx\n"
 	for name, c := range map[string]struct {
 		src  string
