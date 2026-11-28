@@ -124,6 +124,9 @@ func scopeReads(t *testing.T, exports map[string]string, pkgs []guarded, overlay
 	var out []string
 	for _, pkg := range pkgs {
 		fset := token.NewFileSet()
+		if len(pkg.GoFiles) == 0 { // only _test.go files: nothing is built, nothing to guard
+			continue
+		}
 		var files []*ast.File
 		for _, n := range pkg.GoFiles {
 			name := filepath.Join(pkg.Dir, n)
@@ -187,6 +190,15 @@ func TestTheScopeGuardSeesASubpackage(t *testing.T) {
 		if _, err := os.Stat(filepath.Dir(p)); err == nil {
 			t.Errorf("the source tree was written: %s", filepath.Dir(p))
 		}
+	}
+}
+
+// A package below a guarded one that has only _test.go files has nothing built: the guard skips it and does not panic.
+func TestTheScopeGuardSkipsATestOnlyPackage(t *testing.T) {
+	overlay := overlayPkg(t, "zzonly", "p_test.go", "package p\n")
+	exports, pkgs := exportData(t, overlay)
+	if got := scopeReads(t, exports, pkgs, overlay); len(got) != 0 {
+		t.Errorf("a test-only package: %v", got)
 	}
 }
 
