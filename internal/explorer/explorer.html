@@ -149,8 +149,8 @@ function documentView(doc, parentFields) {
   }
   const fields = doc._fields || parentFields;
   if (doc._fields) {
-    box.append(el("h2", {}, "Fields"), el("table", {}, el("tr", {}, ["name", "type", "required", "default", "options", "limits", "description"].map((h) => el("th", {}, h))),
-      doc._fields.map((f) => el("tr", {}, el("td", {}, f.name), el("td", {}, f.type), el("td", {}, f.required ? "yes" : ""),
+    box.append(el("h2", {}, "Fields"), el("table", {}, el("tr", {}, ["name", "type", "required", "immutable", "default", "options", "limits", "description"].map((h) => el("th", {}, h))),
+      doc._fields.map((f) => el("tr", {}, el("td", {}, f.name), el("td", {}, f.type), el("td", {}, f.required ? "yes" : ""), el("td", {}, f.immutable ? "yes" : ""),
         el("td", {}, f.default === undefined ? "" : valueText(f.default)), el("td", {}, Array.isArray(f.options) ? f.options.join(", ") : f.options ? f.options.href : ""),
         el("td", {}, ["minLength", "maxLength", "minimum", "maximum"].filter((k) => f[k] !== undefined).map((k) => k + " " + f[k]).join(", ")),
         el("td", {}, f.description || "")))));

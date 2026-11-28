@@ -43,6 +43,12 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
 		omit = append(omit, codeHookRefused)
 	}
+	fieldCodes := model.FieldCodes
+	if !slices.ContainsFunc(rs, func(r model.Resource) bool {
+		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Immutable })
+	}) {
+		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeImmutable })
+	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
 		schemas[r.Name] = schema(r)
@@ -85,7 +91,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 					"field":  obj{"type": "string", "description": "a JSON Pointer (RFC 6901) to the member at fault"},
 					"index":  obj{"type": "integer", "description": "the operation of a batch the fault is in"},
 					"status": obj{"type": "integer", "description": "what the operation of a batch answers with"},
-					"code":   obj{"type": "string", "enum": slices.Concat(model.FieldCodes, codesOf(problemCodes, omit)), "description": "the fault of a field, or the problem code of the operation"},
+					"code":   obj{"type": "string", "enum": slices.Concat(fieldCodes, codesOf(problemCodes, omit)), "description": "the fault of a field, or the problem code of the operation"},
 					"detail": obj{"type": "string"},
 				},
 			}},

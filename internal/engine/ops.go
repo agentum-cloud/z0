@@ -133,6 +133,9 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		if rec, err = runHook(ctx, r, op, old, rec); err != nil {
 			return hide(err)
 		}
+		if err := checkImmutable(r, old, rec); err != nil {
+			return hide(err)
+		}
 	}
 	sc, err := scope(ctx, tx, r, op, false, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {

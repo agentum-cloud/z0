@@ -112,6 +112,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum, a Text 1,048,576) |
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
+| `Immutable()` | a create sets the field and no later write changes it: a replace or a patch that ends with another value (a hook's change too) is a 400 `invalid_record` with the code `immutable` at the field; the same value, or a patch that leaves it out, is fine; a delete and a restore are not affected; the explorer, `_fields` (`immutable`) and the OpenAPI description say so; z0 adds no database rule, a trigger is yours |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
 z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, which a write sends back in `If-Match`), `created_at`, `updated_at`, `deleted_at` and

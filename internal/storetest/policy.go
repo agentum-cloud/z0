@@ -12,11 +12,12 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// RunPolicyAPI runs the tests of a policy that go through the API over the Store that mk returns.
+// RunPolicyAPI runs the tests of a policy, a hook and an Immutable field that go through the API over the Store that mk returns.
 func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	t.Run("PagesUnderAFilter", func(t *testing.T) { policyPages(t, mk) })
 	t.Run("RangeAndOwnerScopes", func(t *testing.T) { policyRanges(t, mk) })
 	t.Run("Hook", func(t *testing.T) { runHookAPI(t, mk) })
+	t.Run("Immutable", func(t *testing.T) { runImmutableAPI(t, mk) })
 }
 
 // policyPages: a list under a rule with a filter goes past its first page, to the last, and a cursor made for the scope of one

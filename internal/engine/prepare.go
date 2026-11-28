@@ -6,6 +6,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -91,6 +92,21 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 		return err
 	}
 	return newInvalid(faults)
+}
+
+// checkImmutable is the fault of a write that gives an Immutable field of r another value than old has (none is the same as none).
+// It runs on the record the engine ends with, after the hook, so a body, a merge and a hook are all held to it.
+func checkImmutable(r model.Resource, old, rec model.Record) error {
+	var errs []FieldError
+	for _, f := range r.Fields {
+		if f.Immutable && !reflect.DeepEqual(old[f.Name], rec[f.Name]) {
+			errs = append(errs, FieldError{"/" + f.Name, model.CodeImmutable, fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
+		}
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	return newInvalid(errs)
 }
 
 // Check holds rec to the declared fields: no unknown key, required present, types

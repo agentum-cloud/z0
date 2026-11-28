@@ -148,6 +148,10 @@ func (b *FieldBuilder) Comment(text string) *FieldBuilder {
 	return b
 }
 
+// Immutable lets a create set the field and no later write change it: a replace or a patch that ends with another value of it
+// (a hook's change counts) answers 400 invalid_record, and one that repeats the value or, in a patch, leaves it out is fine.
+func (b *FieldBuilder) Immutable() *FieldBuilder { b.f.Immutable = true; return b }
+
 // Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 

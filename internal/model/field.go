@@ -49,9 +49,15 @@ type Field struct {
 	Target string
 	// Comment is the description of the field for people and agents: 1 to MaxComment characters.
 	Comment string
+	// Immutable means a write may set the field when it creates the record and never change it after: the engine refuses a
+	// replace or a patch that ends with another value (CodeImmutable).
+	Immutable bool
 	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
 	Inverse string
 }
+
+// ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
+const ImmutableText = "Immutable: set on create, never changed."
 
 // MaxComment is the most characters a field's Comment may have.
 const MaxComment = 500
@@ -240,6 +246,10 @@ func JSONSchema(f Field, patch bool) map[string]any {
 		}
 		c["description"] = f.Comment
 	}
+	if f.Immutable {
+		d, _ := c["description"].(string)
+		c["description"] = strings.TrimSpace(d + " " + ImmutableText)
+	}
 	if !patch && f.Default != nil {
 		c["default"] = DefaultValue(f)
 	}
@@ -258,6 +268,7 @@ const (
 	CodeTooLarge     = "too_large"           // a number above Max
 	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
 	CodeInvalidID    = "invalid_id"          // an id a client chose that is not a UUID version 4
+	CodeImmutable    = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
 )
 
 // CodeUnknownReference is the code of an edge that names a record that is not there, or is deleted: the answer's own
@@ -265,4 +276,4 @@ const (
 const CodeUnknownReference = "unknown_reference"
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable}

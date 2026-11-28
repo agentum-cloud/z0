@@ -136,6 +136,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `options` | the only values it may have; for a `ref`, an object `{"href": "/customers", "value": "id"}`: the list the choices are in, and the member of its items that is the value |
 | `minLength`, `maxLength` | bounds of a text, counted in characters |
 | `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
+| `immutable` | present and true for an `Immutable` field: a create sets it and a replace or a patch cannot change it; absent means false |
 | `minimum`, `maximum` | bounds of an `int` |
 
 ### 5.1 Types
@@ -215,7 +216,7 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `invalid_id` (an `id` of a create that is not a UUID version 4 in lower case), `unknown_reference` (a `ref` field that names no record that is there and not deleted; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
+`too_large`, `immutable` (a replace or a patch that would give an `Immutable` field another value than the stored record has; listed in the OpenAPI document only for a service that has such a field), `invalid_id` (an `id` of a create that is not a UUID version 4 in lower case), `unknown_reference` (a `ref` field that names no record that is there and not deleted; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
 bidirectional override or isolate; its `detail` names the code point, `contains U+202E (bidirectional control)`); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
 the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a
