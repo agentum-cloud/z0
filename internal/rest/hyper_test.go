@@ -461,6 +461,11 @@ func TestTheControlsOfACollection(t *testing.T) {
 		!slices.Contains(byName["sort"]["options"].([]any), any("-updated_at")) || byName["sort"]["default"] != "created_at" {
 		t.Errorf("%v", byName)
 	}
+	// a list parameter says so, with its bounds; id_in is always there
+	if in := byName["status_in"]; in["list"] != true || in["minItems"] != 1.0 || in["maxItems"] != 200.0 || !reflect.DeepEqual(in["options"], []any{"open", "closed"}) ||
+		byName["id_in"]["list"] != true || byName["status"]["list"] != nil {
+		t.Errorf("%v", byName)
+	}
 	// run it as the spec says: a value for some fields, the others left out
 	d = doc(t, call(h, "GET", "/tickets?status=open&limit=1", "", asHyper))
 	if len(d["_items"].([]any)) > 1 {

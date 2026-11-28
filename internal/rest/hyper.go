@@ -139,6 +139,10 @@ func searchDocs(r model.Resource) []map[string]any {
 		if p.Enum != nil {
 			d["options"] = p.Enum
 		}
+		if p.Op == model.In {
+			// a comma list: the client sends `name=a,b,c`
+			d["list"], d["minItems"], d["maxItems"] = true, 1, model.MaxLimit
+		}
 		out = append(out, d)
 	}
 	for _, p := range model.ListParams {

@@ -46,7 +46,7 @@ It opens `href` again, finds the control, and sends it as hypermedia.md §2 says
 3. It sends the method to the `href`, `type` as `Content-Type`, and the headers the control gives, except `Host`,
    `Authorization`, `Cookie`, `Proxy-*`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Content-Type` and
    `Idempotency-Key`. The control's `href` passes §3, and its method is GET, POST, PUT, PATCH or DELETE.
-4. A GET control sends a query string made from the values with `url.Values`; a field the document does not list is refused.
+4. A GET control sends a query string made from the values with `url.Values`; a field the document does not list is refused. A `list` field takes its values as one string, `"a,b,c"`.
 5. It follows no redirect: a 3xx answer is an error and nothing is sent to its `Location`.
 6. A string of `input` that is a cut copy of the field just read (that is longer than 2,000 characters, begins with its first 2,000 and is not the whole field followed by more) is refused, with the advice to leave the field out of a patch, or send its whole new text: the field was cut in what the agent read. An edit inside those first 2,000 characters is not caught.
 

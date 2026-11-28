@@ -106,7 +106,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 |---|---|
 | `Optional()` | a write may leave the field out or null; the column allows NULL |
 | `Unique()` | no two live records have the same value; a write that would make one answers 409 |
-| `Filter()` | a list can be filtered by `?name=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`); adds an index |
+| `Filter()` | a list can be filtered by `?name=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`; a Ref or an Enum also by `?name_in=a,b,c`); adds an index |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
 | `Default(v)` | the value a create or a replace gives the field when the body has none |
 | `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum, a Text 1,048,576) |
@@ -125,6 +125,12 @@ from ent's English rules (`orders`, `people`). A schema that needs another plura
 `func (Order) Plural() string { return "orders_list" }` (`Plural()` exists because z0 puts the plural in URLs). Resource, plural and field names match `^[a-z][a-z0-9_]{0,39}$`. The
 query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a filtered field cannot end in `_in`, `_ne`,
 `_null`, `_prefix` or `_contains`.
+
+`?id_in=a,b,c` lists the records with those ids, on every resource; `_in` also works on a Ref and an Enum field with
+`Filter()`. Its value is a comma list of one to 200 values, each as valid as one value of the field (a lower-case UUID v4, a
+member of `Values`); an empty list, more than 200 values or a bad one (the answer names its position) is 400 `invalid_query`.
+A repeated value changes nothing. A cursor belongs to the filters and the sort of the list it came from: used with other
+ones it is 400.
 
 ### Text
 
