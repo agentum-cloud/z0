@@ -38,7 +38,7 @@ func withSchema(f systemField, key string, v any) systemField {
 // client cannot write them, and a resource cannot declare a field of the same name.
 var SystemFields = []systemField{
 	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid", false, uuidCodec}, // the one with no Type: a uuid column
-	withSchema(systemOf("version", Int, false), "minimum", 1), // a record is created at version 1
+	withSchema(systemOf("version", Int, false), "minimum", 1),                            // a record is created at version 1
 	systemOf("created_at", Time, false),
 	systemOf("updated_at", Time, false),
 	systemOf("created_by", String, true),
