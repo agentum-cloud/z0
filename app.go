@@ -25,6 +25,7 @@ type App struct {
 	h          http.Handler
 	closeStore func()
 	stopPurge  context.CancelFunc
+	stopOutbox func()
 	purged     chan struct{}
 	closed     sync.Once
 	timeout    time.Duration // the deadline of the context of a request
@@ -59,6 +60,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	}
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: rest.Guard(h, allowedHosts(getenv("Z0_ALLOWED_HOSTS"))), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
+	a.stopOutbox = startOutbox(store, c)
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
 	return a, nil
 }
@@ -83,12 +85,14 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.h.ServeHTTP(w, r.WithContext(ctx))
 }
 
-// Close stops what New started, the purge of old Idempotency-Keys, and closes the connection pool New opened; a pool given by
-// [WithPool] stays open. It waits for the purge to stop, and may be called twice.
+// Close stops what New started, the purge of old Idempotency-Keys and the delivery of a [WithHandler] handler, and closes the
+// connection pool New opened; a pool given by [WithPool] stays open. It waits for the purge to stop and for the handler in flight (up
+// to 30 seconds, then the message stays claimed until its lease ends), and may be called twice.
 func (a *App) Close() {
 	a.closed.Do(func() {
 		a.stopPurge()
 		<-a.purged
+		a.stopOutbox()
 		a.closeStore()
 	})
 }

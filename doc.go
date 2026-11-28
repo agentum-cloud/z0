@@ -38,6 +38,9 @@
 // A resource may declare a Policy() [Rule]: who may see and change which records, decided inside the transaction of every request,
 // REST, /batch and MCP alike; once one resource has a rule, a resource without one refuses everything (docs/policy.md).
 //
+// [WithHandler] hands every successful write to a function of yours as an [Event], written in the transaction of the write and delivered
+// at least once, retried with a back-off, so the function must do its effect once per [Event].ID (docs/outbox.md).
+//
 // # Stability
 //
 // Until v1, a minor release may break the Go API; these do not change without a major release: the commands serve, ddl, mcp,

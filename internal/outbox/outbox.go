@@ -64,7 +64,7 @@ func (r *Runner) Run(ctx context.Context) {
 			}
 		}
 		worked, err := r.Step(ctx)
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			slog.Error("outbox: step failed", "err", err)
 		}
 		if !worked {

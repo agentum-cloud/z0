@@ -110,5 +110,5 @@ To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 
 transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or
 `Z0_TEST_PGBOUNCER` to use others; `bin/check` fails when either is down, a plain `go test` skips the tests that need them.
 
-Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md),
+Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md),
 [THIRD_PARTY.md](THIRD_PARTY.md).

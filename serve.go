@@ -191,11 +191,11 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, fmt.Errorf("the database does not answer: %w", err)
 	}
-	if err := checkSchema(cctx, pool, rs, mode == "warn", stderr); err != nil {
+	if err := checkSchema(cctx, pool, rs, c.extra(), mode == "warn", stderr); err != nil {
 		closePool()
 		return nil, nil, err
 	}
-	s, err := postgres.New(ctx, pool, rs)
+	s, err := postgres.New(ctx, pool, rs, c.extra()...)
 	if err != nil {
 		closePool()
 		return nil, nil, err
@@ -204,10 +204,10 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 }
 
 // checkSchema reads the database and compares it to the declarations. What would make a request fail is an error, unless warn says to go on; the rest is a line on stderr.
-func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, warn bool, stderr io.Writer) error {
+func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, warn bool, stderr io.Writer) error {
 	db := stdlib.OpenDBFromPool(pool) // closing db releases its connections; the pool stays open
 	defer func() { _ = db.Close() }()
-	ds, err := migrate.Drift(ctx, db, rs)
+	ds, err := migrate.Drift(ctx, db, rs, extra...)
 	if err != nil {
 		return fmt.Errorf("the database cannot be checked: %w", err)
 	}

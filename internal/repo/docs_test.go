@@ -121,3 +121,24 @@ func TestPolicyDocIsTheExample(t *testing.T) {
 		t.Errorf("docs/policy.md has no text block that is the output of the example:\n%s", want)
 	}
 }
+
+// The one Go block of docs/outbox.md is examples/outbox/outbox.go byte for byte, and its text block is the output of the example that
+// runs it (examples/outbox/example_test.go).
+func TestOutboxDocIsTheExample(t *testing.T) {
+	doc := read(t, "docs/outbox.md")
+	blocks := goBlock.FindAllStringSubmatch(doc, -1)
+	if len(blocks) != 1 {
+		t.Fatalf("docs/outbox.md has %d Go blocks, want 1", len(blocks))
+	}
+	if blocks[0][1] != read(t, "examples/outbox/outbox.go") {
+		t.Error("the Go block of docs/outbox.md is not the bytes of examples/outbox/outbox.go")
+	}
+	out := regexp.MustCompile("(?s)// Output:\n(.*?)\n}\n").FindStringSubmatch(read(t, "examples/outbox/example_test.go"))
+	if out == nil {
+		t.Fatal("examples/outbox/example_test.go has no Output comment")
+	}
+	want := regexp.MustCompile(`(?m)^\t// ?`).ReplaceAllString(out[1], "")
+	if !strings.Contains(doc, "```text\n"+want+"\n```") {
+		t.Errorf("docs/outbox.md has no text block that is the output of the example:\n%s", want)
+	}
+}

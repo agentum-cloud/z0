@@ -17,7 +17,7 @@ import (
 )
 
 // migrateCommand runs migrate diff NAME, lint or check over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
-func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface) int {
+func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) == 0 || args[0] != "diff" && args[0] != "lint" && args[0] != "check" {
 		return usageError(stderr)
 	}
@@ -44,7 +44,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	cfg := migrate.Config{Dir: *dir, DevURL: url}
 	switch sub {
 	case "diff":
-		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0))
+		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra()...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
@@ -68,7 +68,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 			return 1
 		}
 	case "check":
-		if err := migrate.Check(ctx, cfg, rs); err != nil {
+		if err := migrate.Check(ctx, cfg, rs, c.extra()...); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
 		}
@@ -87,6 +87,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		return fail(err)
 	}
 	defer closeStore()
+	defer startOutbox(store, c)()
 	api, err := newAPI(rs, store, c)
 	if err != nil {
 		return fail(err)

@@ -1,0 +1,126 @@
+# Outbox: change events, delivered
+
+A write often has a consequence outside the database: send an email, call a provider, update a search index. If the
+program does it after the commit and crashes between the two, the consequence is lost; if it does it before and the
+transaction rolls back, it was done for nothing. The outbox settles it: with `z0.WithHandler(h)`, **every successful write
+leaves one message in the same transaction as the write**, and z0 delivers each message to `h` from the running app, until
+`h` says it is done.
+
+```text
+func WithHandler(h func(ctx context.Context, e z0.Event) error) z0.Option
+type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time }
+```
+
+`Run` and `New` take the option. Nothing changes without it: no table, no message, no runner, and the output of `ddl` is the
+same as before.
+
+## What is promised
+
+- **Written with the write.** A create, replace, patch, delete or restore that commits leaves exactly one message; one that
+  is refused (a 4xx, a policy refusal, a conflict) or rolled back leaves none. A transaction that PostgreSQL asks to run again
+  (40001) leaves one. `POST /batch` of n changes leaves n messages in its one transaction. A request repeated with the same
+  `Idempotency-Key` writes nothing, so it leaves nothing. A delete is the op `delete` and its undoing is `restore`.
+- **At least once.** A message is delivered until `h` returns nil. `h` may be called twice for one message (it finished but
+  the app died before the message was marked, or it ran longer than its lease), so **`h` must do its effect once per
+  `Event.ID`**: keep the id in your own database, or send it as the idempotency key of the provider. z0 cannot give exactly
+  once at the provider.
+- **Ids and metadata only.** An `Event` names the resource, the record id, the op, the version of the record after the write,
+  the actor and the time. It never holds the record's data: `h` reads the record through the app if it needs it (the record
+  may have changed, or been deleted, since).
+- **A lease.** A runner claims one message for 60 seconds, and `h`'s context ends then. After that another runner, in this
+  app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
+  Any number of instances on one database may run; each message is held by one runner at a time within its lease.
+- **Back-off, then dead.** When `h` returns an error (or panics), the message goes back to `pending`, due again `attempts^4`
+  seconds after: 1 s, 16 s, 81 s, 4 min, ... After the tenth attempt it is `dead` and never claimed again. Each failure and each
+  dead message is one `slog` line at error level with the message id and the attempt. The error text (500 characters at most)
+  is kept in `last_error`.
+- **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
+  message is retried after the ones behind it, and instances race).
+- **No actor, no policy.** `h` runs as the system: its context has no actor, and no policy applies to what it does through
+  z0. When the app stops (`Close`, or the signal of `Run`), the handler in flight has 30 seconds to end; after that the
+  message stays claimed until its lease ends and another runner takes it.
+- **Housekeeping.** The runner deletes `delivered` messages older than 7 days, hourly. The Idempotency-Keys are purged
+  by the app as before.
+
+## The table
+
+With a handler the database needs the table `z0_outbox` (id, resource, record_id, op, version, actor, created_at, status,
+attempts, due_at, claimed_by, claimed_until, last_error, and a partial index on `due_at` of the messages still to deliver).
+`<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
+check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
+never runs DDL. `<app> mcp` delivers too, since its writes leave messages.
+
+To run a dead message again, by hand:
+
+```text
+UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE id = '...';
+```
+
+## Example
+
+```go
+// Package outbox declares tasks whose writes are handed to a handler: it does its effect once per event, though delivery may repeat.
+package outbox
+
+import (
+	"context"
+	"sync"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Task is a resource; every write of it leaves an event.
+type Task struct{ z0.Schema }
+
+// Fields lists the fields of a task.
+func (Task) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
+
+// Effects is what the handler did. A real handler writes the event id to its own database or sends it as the idempotency key of a provider;
+// here it is a set in memory.
+type Effects struct {
+	mu   sync.Mutex
+	seen map[string]string
+}
+
+// Handle is the handler to give z0.WithHandler. Delivery is at least once, so a second delivery of the same Event.ID changes nothing. It
+// holds ids only: a handler that needs the record reads it through the app.
+func (f *Effects) Handle(_ context.Context, e z0.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.seen == nil {
+		f.seen = map[string]string{}
+	}
+	if _, done := f.seen[e.ID]; !done {
+		f.seen[e.ID] = string(e.Op) + " " + e.Resource
+	}
+	return nil
+}
+
+// Done lists what was done, one entry per event.
+func (f *Effects) Done() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, v := range f.seen {
+		out = append(out, v)
+	}
+	return out
+}
+```
+
+Three writes of a task, handled once each (the order of delivery is not promised, so the example sorts); this is
+`examples/outbox`:
+
+```text
+create task
+delete task
+patch task
+```
+
+## What it does not do
+
+- **No exactly once at the provider**, only at least once: dedup by `Event.ID` is yours.
+- **One handler per app.** There is no fan-out per consumer and no filter per resource: `h` switches on `e.Resource` and
+  `e.Op`. A second consumer is a second program on the same table, or `h` calling both.
+- **No data in the message, no ordering, no per-message settings.** The lease (60 s), the attempts (10) and the poll (1 s)
+  are fixed.

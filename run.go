@@ -19,6 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/mcp"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/jackc/pgx/v5/pgxpool"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,6 +34,16 @@ type config struct {
 	noMCP      bool
 	pool       *pgxpool.Pool
 	memory     bool
+	handler    func(context.Context, Event) error
+	tune       func(*outbox.Runner) // a test sets the lease and the clock of the runner
+}
+
+// extra is the tables beyond the resources': the outbox, when a handler is registered.
+func (c config) extra() []model.Table {
+	if c.handler == nil {
+		return nil
+	}
+	return []model.Table{model.OutboxTable}
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
@@ -44,6 +55,14 @@ func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 // WithoutMCP leaves out /mcp, the MCP server that lets an AI agent open and run what the API offers; it is on by default.
 // There is no authentication yet, so /mcp has the same exposure as the API.
 func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
+
+// WithHandler makes every successful write leave an [Event] in the outbox, in the transaction of the write, and delivers each
+// to h from the running App (see [New], [Run]) at least once: h must do its effect once per [Event.ID]. Without it nothing changes:
+// no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff then
+// hold (docs/outbox.md).
+func WithHandler(h func(ctx context.Context, e Event) error) Option {
+	return func(c *config) { c.handler = h }
+}
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
 // types such as schema.All, and exits with 0 when it went well, 1 when it could not do the work (a database that does not
@@ -86,7 +105,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			return usageError(stderr)
 		}
 	case "migrate":
-		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas)
+		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	default:
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
 		return usageError(stderr)
@@ -97,7 +116,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return 1
 	}
 	if cmd == "ddl" {
-		ddl, err := migrate.DDL(rs)
+		ddl, err := migrate.DDL(rs, newConfig(opts).extra()...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
@@ -173,6 +192,9 @@ func newMCP(api http.Handler, c config) (*sdk.Server, error) {
 // newAPI serves the resources over store, and their OpenAPI document at /openapi.json.
 func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
+	if c.handler != nil {
+		ropts = append(ropts, rest.WithOutbox())
+	}
 	if !c.noExplorer {
 		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))
 	}
