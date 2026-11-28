@@ -94,14 +94,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 			q.Filters = append(q.Filters, model.Filter{Field: p.Field, Type: p.Type, Op: p.Op, Value: val})
 		}
 	}
-	if cursor != "" {
-		pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc, q.Filters)
-		if err != nil {
-			return q, "", err
-		}
-		q.After = pos
-	}
-	return q, "", nil
+	return q, cursor, nil // engine.List is the one decoder of the cursor: it alone knows the filters of the rule
 }
 
 // paramValue reads one value of the filter parameter p. why is "" when it is one, else what is wrong with it.
