@@ -36,7 +36,7 @@ func (goneTx) Update(string, model.Record) error { return model.ErrNotFound }
 
 // A record that was read in the transaction and is gone on update is a broken invariant, not a 404.
 func TestUpdateOfAReadRecordThatIsGoneIsNotNotFound(t *testing.T) {
-	_, _, err := OpDelete(goneTx{}, model.Resource{Name: "order", Plural: "orders"}, "x", model.Stamp{}, 0)
+	_, _, err := OpDelete(t.Context(), goneTx{}, model.Resource{Name: "order", Plural: "orders"}, "x", model.Stamp{}, 0)
 	if err == nil || errors.Is(err, model.ErrNotFound) {
 		t.Errorf("OpDelete: %v, want an error that is not ErrNotFound", err)
 	}

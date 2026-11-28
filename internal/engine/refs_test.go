@@ -30,68 +30,68 @@ func TestReferencesAreChecked(t *testing.T) {
 	by := model.Stamp{}
 	err := store.Do(t.Context(), func(tx model.Tx) error {
 		// check A: a create, a replace, a patch name a live target
-		_, err := engine.OpCreate(tx, order, model.Record{"customer_id": ghost}, by)
+		_, err := engine.OpCreate(t.Context(), tx, order, model.Record{"customer_id": ghost}, by)
 		if inv, ok := errors.AsType[*engine.Invalid](err); !ok || inv.Code != model.CodeUnknownReference || inv.Errs[0].Field != "/customer_id" {
 			t.Errorf("an order of a customer nobody has: %v", err)
 		}
-		c, err := engine.OpCreate(tx, customer, model.Record{"name": "a"}, by)
+		c, err := engine.OpCreate(t.Context(), tx, customer, model.Record{"name": "a"}, by)
 		if err != nil {
 			return err
 		}
 		cid := c["id"].(string)
-		o, err := engine.OpCreate(tx, order, model.Record{"customer_id": cid}, by)
+		o, err := engine.OpCreate(t.Context(), tx, order, model.Record{"customer_id": cid}, by)
 		if err != nil {
 			t.Errorf("an order of a customer: %v", err)
 			return nil
 		}
-		if _, _, err := engine.OpReplace(tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
+		if _, _, err := engine.OpReplace(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
 			t.Error("a replace to a customer nobody has")
 		}
-		if _, _, err := engine.OpPatch(tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
+		if _, _, err := engine.OpPatch(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
 			t.Error("a patch to a customer nobody has")
 		}
 		// check B: the customer cannot go while the order names it
-		_, _, err = engine.OpDelete(tx, customer, cid, by, 0)
+		_, _, err = engine.OpDelete(t.Context(), tx, customer, cid, by, 0)
 		if ref, ok := errors.AsType[*engine.Referenced](err); !ok || ref.Resource != "order" || ref.Field != "customer_id" {
 			t.Errorf("a delete of a customer that an order names: %v", err)
 		}
 		// the order goes, then the customer; the order cannot come back to a deleted customer
-		if _, _, err := engine.OpDelete(tx, order, o["id"].(string), by, 0); err != nil {
+		if _, _, err := engine.OpDelete(t.Context(), tx, order, o["id"].(string), by, 0); err != nil {
 			t.Errorf("a delete of an order: %v", err)
 		}
-		if _, _, err := engine.OpDelete(tx, customer, cid, by, 0); err != nil {
+		if _, _, err := engine.OpDelete(t.Context(), tx, customer, cid, by, 0); err != nil {
 			t.Errorf("a delete of a customer no order names: %v", err)
 		}
-		if _, _, err := engine.OpRestore(tx, order, o["id"].(string), by, 0); !errors.As(err, new(*engine.Invalid)) {
+		if _, _, err := engine.OpRestore(t.Context(), tx, order, o["id"].(string), by, 0); !errors.As(err, new(*engine.Invalid)) {
 			t.Errorf("a restore of an order whose customer is deleted: %v", err)
 		}
-		if _, _, err := engine.OpRestore(tx, customer, cid, by, 0); err != nil {
+		if _, _, err := engine.OpRestore(t.Context(), tx, customer, cid, by, 0); err != nil {
 			t.Errorf("a restore of a customer: %v", err)
 		}
-		if _, _, err := engine.OpRestore(tx, order, o["id"].(string), by, 0); err != nil {
+		if _, _, err := engine.OpRestore(t.Context(), tx, order, o["id"].(string), by, 0); err != nil {
 			t.Errorf("a restore of an order whose customer is back: %v", err)
 		}
 
 		// a record that names itself, and two that name each other, can still be deleted and restored
-		boss, err := engine.OpCreate(tx, employee, model.Record{}, by)
+		boss, err := engine.OpCreate(t.Context(), tx, employee, model.Record{}, by)
 		if err != nil {
 			return err
 		}
 		bid := boss["id"].(string)
-		if _, _, err := engine.OpPatch(tx, employee, bid, model.Record{"manager_id": bid}, by, 0); err != nil {
+		if _, _, err := engine.OpPatch(t.Context(), tx, employee, bid, model.Record{"manager_id": bid}, by, 0); err != nil {
 			t.Errorf("an employee that names itself: %v", err)
 		}
-		if _, _, err := engine.OpDelete(tx, employee, bid, by, 0); err != nil {
+		if _, _, err := engine.OpDelete(t.Context(), tx, employee, bid, by, 0); err != nil {
 			t.Errorf("a delete of an employee that names itself: %v", err)
 		}
-		if _, _, err := engine.OpRestore(tx, employee, bid, by, 0); err != nil {
+		if _, _, err := engine.OpRestore(t.Context(), tx, employee, bid, by, 0); err != nil {
 			t.Errorf("a restore of an employee that names itself: %v", err)
 		}
-		other, err := engine.OpCreate(tx, employee, model.Record{"manager_id": bid}, by)
+		other, err := engine.OpCreate(t.Context(), tx, employee, model.Record{"manager_id": bid}, by)
 		if err != nil {
 			return err
 		}
-		if _, _, err := engine.OpDelete(tx, employee, bid, by, 0); !errors.As(err, new(*engine.Referenced)) {
+		if _, _, err := engine.OpDelete(t.Context(), tx, employee, bid, by, 0); !errors.As(err, new(*engine.Referenced)) {
 			t.Errorf("a delete of a manager that another employee names: %v", err)
 		}
 		_ = other

@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -22,12 +23,18 @@ func (e *Referenced) Error() string {
 	return fmt.Sprintf("a live record of %s still names this one in %s", e.Resource, e.Field)
 }
 
-// checkTargets (check A) refuses a record that names a target that is not live. A record that names itself is skipped (it counts as live), so one that
+// checkTargets (check A) refuses a record that names a target the actor cannot get: one that is not live, or that the get scope of
+// its own resource hides (it is refused as if absent). A record that names itself is skipped (it counts as live), so one that
 // does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
 // the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
 // catches a row a migration left without a live target (ponytail: a patch of one field reads every Ref of the record).
-func checkTargets(tx model.Tx, r model.Resource, rec model.Record) error {
+func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
+	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
+		fs  []model.Filter
+		can bool
+	}
+	views := map[string]view{} // asked once for each target resource
 	for _, f := range r.Fields {
 		id, _ := rec[f.Name].(string)
 		if f.Type != model.Ref || id == "" {
@@ -36,9 +43,29 @@ func checkTargets(tx model.Tx, r model.Resource, rec model.Record) error {
 		if f.Target == r.Name && id == rec["id"] {
 			continue
 		}
-		if _, ok, err := GetLive(tx, f.Target, id); err != nil {
-			return err
-		} else if !ok {
+		v, asked := views[f.Target]
+		if !asked {
+			t, known := r.Peers[f.Target]
+			if !known {
+				t = model.Resource{Name: f.Target, AnyPolicy: r.AnyPolicy} // a target the app does not know: with a policy anywhere it is closed
+			}
+			t.Peers = r.Peers // a peer has none of its own
+			fs, can, err := canGet(ctx, tx, t)
+			if err != nil {
+				return err
+			}
+			v = view{fs, can}
+			views[f.Target] = v
+		}
+		seen := false
+		if v.can {
+			target, ok, err := GetLive(tx, f.Target, id)
+			if err != nil {
+				return err
+			}
+			seen = ok && model.Matches(v.fs, target)
+		}
+		if !seen {
 			errs = append(errs, FieldError{"/" + f.Name, model.CodeUnknownReference, fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
 		}
 	}

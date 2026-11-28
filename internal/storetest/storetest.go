@@ -471,7 +471,11 @@ func inFilters(t *testing.T, s model.Store, recs []model.Record, names func([]mo
 			t.Errorf("in in pages of %d: %s, want %s", size, got, whole)
 		}
 	}
-	for _, empty := range []model.Filter{flt("id", model.Ref, model.In, []any{}), flt("id", model.Ref, model.In, nil), flt("price", model.Int, model.In, "20")} {
+	tooMany := make([]any, model.MaxLimit+1) // a Store refuses a list longer than the API takes, whoever made the filter
+	for i := range tooMany {
+		tooMany[i] = json.Number(strconv.Itoa(i))
+	}
+	for _, empty := range []model.Filter{flt("id", model.Ref, model.In, []any{}), flt("id", model.Ref, model.In, nil), flt("price", model.Int, model.In, "20"), flt("price", model.Int, model.In, tooMany)} {
 		err := s.View(ctx, func(tx model.Tx) error { _, err := tx.List("product", in(newest(), empty)); return err })
 		if err == nil {
 			t.Errorf("an In with the value %#v was accepted", empty.Value)

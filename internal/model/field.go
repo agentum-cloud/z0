@@ -181,6 +181,9 @@ func (f Field) validateRules() error {
 		if !Types[f.Type].Check(v) || !isOK(Violation(bare, v)) || slices.Contains(f.Enum[:i], v) {
 			return fmt.Errorf("the Enum value %q is repeated or not a valid value of the field", v)
 		}
+		if f.Filter && strings.Contains(v, ",") { // the _in parameter splits its value at commas
+			return fmt.Errorf("the Enum value %q has a comma, and a filterable Enum is asked for by a list separated by commas", v)
+		}
 	}
 	if f.Default != nil {
 		d := DefaultValue(f)

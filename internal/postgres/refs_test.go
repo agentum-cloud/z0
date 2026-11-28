@@ -43,7 +43,7 @@ func TestAWriteAndTheDeleteOfItsCustomerCross(t *testing.T) {
 	}
 	newCustomer := func() (id string) {
 		do(func(tx model.Tx) error {
-			c, err := engine.OpCreate(tx, customer, model.Record{"name": "c"}, model.Stamp{})
+			c, err := engine.OpCreate(t.Context(), tx, customer, model.Record{"name": "c"}, model.Stamp{})
 			if err == nil {
 				id = c["id"].(string)
 			}
@@ -53,7 +53,7 @@ func TestAWriteAndTheDeleteOfItsCustomerCross(t *testing.T) {
 	}
 	newOrder := func(customerID string) (id string) {
 		do(func(tx model.Tx) error {
-			o, err := engine.OpCreate(tx, order, model.Record{"customer_id": customerID}, model.Stamp{})
+			o, err := engine.OpCreate(t.Context(), tx, order, model.Record{"customer_id": customerID}, model.Stamp{})
 			if err == nil {
 				id = o["id"].(string)
 			}
@@ -65,22 +65,25 @@ func TestAWriteAndTheDeleteOfItsCustomerCross(t *testing.T) {
 	for name, write := range map[string]func(cid string) func(tx model.Tx) error{
 		"create": func(cid string) func(tx model.Tx) error {
 			return func(tx model.Tx) error {
-				_, err := engine.OpCreate(tx, order, model.Record{"customer_id": cid}, model.Stamp{})
+				_, err := engine.OpCreate(t.Context(), tx, order, model.Record{"customer_id": cid}, model.Stamp{})
 				return err
 			}
 		},
 		"update": func(cid string) func(tx model.Tx) error {
 			oid := newOrder(newCustomer()) // names another customer until the update
 			return func(tx model.Tx) error {
-				_, _, err := engine.OpPatch(tx, order, oid, model.Record{"customer_id": cid}, model.Stamp{}, 0)
+				_, _, err := engine.OpPatch(t.Context(), tx, order, oid, model.Record{"customer_id": cid}, model.Stamp{}, 0)
 				return err
 			}
 		},
 		"restore": func(cid string) func(tx model.Tx) error {
 			oid := newOrder(cid)
-			do(func(tx model.Tx) error { _, _, err := engine.OpDelete(tx, order, oid, model.Stamp{}, 0); return err })
+			do(func(tx model.Tx) error {
+				_, _, err := engine.OpDelete(t.Context(), tx, order, oid, model.Stamp{}, 0)
+				return err
+			})
 			return func(tx model.Tx) error {
-				_, _, err := engine.OpRestore(tx, order, oid, model.Stamp{}, 0)
+				_, _, err := engine.OpRestore(t.Context(), tx, order, oid, model.Stamp{}, 0)
 				return err
 			}
 		},
@@ -104,7 +107,7 @@ func TestAWriteAndTheDeleteOfItsCustomerCross(t *testing.T) {
 					<-start
 					deleted = store.Do(t.Context(), func(tx model.Tx) error {
 						runs.Add(1)
-						_, _, err := engine.OpDelete(tx, customer, cid, model.Stamp{}, 0)
+						_, _, err := engine.OpDelete(t.Context(), tx, customer, cid, model.Stamp{}, 0)
 						return err
 					})
 				}()

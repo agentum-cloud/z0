@@ -170,21 +170,18 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	for _, f := range q.Filters {
 		op, ok := model.Ops[f.Op]
-		if xs, _ := f.Value.([]any); !ok || op.List && len(xs) == 0 { // an empty list is a mistake of the caller, as in every Store
+		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 || len(xs) > model.MaxLimit) { // an empty or long list is a mistake of the caller, as in every Store
 			return nil, fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Op)
 		}
 	}
 	var rows []model.Record
-next:
 	for _, id := range t.order {
 		rec := t.rows[id]
 		if !q.IncludeDeleted && !model.IsLive(rec) {
 			continue
 		}
-		for _, f := range q.Filters {
-			if !matches(rec, f) {
-				continue next
-			}
+		if !model.Matches(q.Filters, rec) {
+			continue
 		}
 		rows = append(rows, rec)
 	}
@@ -257,18 +254,4 @@ func (tx *memTx) PurgeKeys(before time.Time) (int, error) {
 		}
 	}
 	return n, nil
-}
-
-// matches says whether rec satisfies f; a field that is NULL satisfies nothing.
-func matches(rec model.Record, f model.Filter) bool {
-	v := rec[f.Field]
-	if v == nil {
-		return false
-	}
-	op := model.Ops[f.Op]
-	if !op.List {
-		return op.Holds(model.Compare(f.Type, v, f.Value))
-	}
-	xs, _ := f.Value.([]any)
-	return slices.ContainsFunc(xs, func(x any) bool { return op.Holds(model.Compare(f.Type, v, x)) })
 }

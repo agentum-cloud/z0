@@ -7,6 +7,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -42,10 +43,18 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 	return err
 }
 
-// OpCreate stamps rec as new, checks the records it names, and inserts it.
-func OpCreate(tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
+// OpCreate stamps rec as new, checks that it is within the scope of the actor and that the records it names are visible
+// to the actor, and inserts it.
+func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
+	sc, err := scope(ctx, tx, r, model.ActionCreate, false)
+	if err != nil {
+		return nil, err
+	}
 	rec = model.StampCreate(rec, by)
-	if err := checkTargets(tx, r, rec); err != nil {
+	if !model.Matches(sc, rec) {
+		return nil, &model.Refusal{}
+	}
+	if err := checkTargets(ctx, tx, r, rec); err != nil {
 		return nil, err
 	}
 	if err := tx.Insert(r.Name, rec); err != nil {
@@ -54,10 +63,27 @@ func OpCreate(tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (
 	return rec, nil
 }
 
+// target is the record id of r the operation op works on, as its scope shows it: ok is false when there is none that is live
+// (for a restore, any) or the actor cannot see it, which look the same. sc is the scope, for the check of the new record.
+func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, id string) (old model.Record, sc []model.Filter, ok bool, err error) {
+	if sc, err = scope(ctx, tx, r, op, false); err != nil {
+		return nil, nil, false, err
+	}
+	if op == model.ActionRestore {
+		old, ok, err = tx.Get(r.Name, id)
+	} else {
+		old, ok, err = GetLive(tx, r.Name, id)
+	}
+	if err != nil || !ok || !model.Matches(sc, old) {
+		return nil, nil, false, err
+	}
+	return old, sc, true, nil
+}
+
 // OpReplace makes rec (the new user fields) the record id; ok is false when
-// there is no live record.
-func OpReplace(tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := GetLive(tx, r.Name, id)
+// there is no live record the actor can see.
+func OpReplace(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, sc, ok, err := target(ctx, tx, r, model.ActionReplace, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -65,7 +91,10 @@ func OpReplace(tx model.Tx, r model.Resource, id string, rec model.Record, by mo
 		return nil, false, err
 	}
 	rec = model.StampUpdate(old, rec, by)
-	if err := checkTargets(tx, r, rec); err != nil {
+	if !model.Matches(sc, rec) {
+		return nil, false, &model.Refusal{}
+	}
+	if err := checkTargets(ctx, tx, r, rec); err != nil {
 		return nil, false, err
 	}
 	if err := update(tx, r.Name, rec); err != nil {
@@ -76,8 +105,8 @@ func OpReplace(tx model.Tx, r model.Resource, id string, rec model.Record, by mo
 
 // OpPatch applies a merge patch to the live record id. The merged record
 // is tested by Check, the way a whole record is; its error is an *Invalid.
-func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := GetLive(tx, r.Name, id)
+func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, sc, ok, err := target(ctx, tx, r, model.ActionPatch, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -95,7 +124,10 @@ func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by mo
 		}
 	}
 	rec := model.StampUpdate(old, merged, by)
-	if err := checkTargets(tx, r, rec); err != nil {
+	if !model.Matches(sc, rec) {
+		return nil, false, &model.Refusal{}
+	}
+	if err := checkTargets(ctx, tx, r, rec); err != nil {
 		return nil, false, err
 	}
 	if err := update(tx, r.Name, rec); err != nil {
@@ -105,8 +137,8 @@ func OpPatch(tx model.Tx, r model.Resource, id string, patch model.Record, by mo
 }
 
 // OpDelete hides the live record id.
-func OpDelete(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := GetLive(tx, r.Name, id)
+func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, _, ok, err := target(ctx, tx, r, model.ActionDelete, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -121,9 +153,10 @@ func OpDelete(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch 
 }
 
 // OpRestore brings a deleted record back. A record that is not deleted is
-// returned as it is: asking again for what is already so is not an error.
-func OpRestore(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, ok, err := tx.Get(r.Name, id)
+// returned as it is: asking again for what is already so is not an error. The record it makes live
+// is not tested against the scope: the actor has to see the deleted one.
+func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, _, ok, err := target(ctx, tx, r, model.ActionRestore, id)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -134,7 +167,7 @@ func OpRestore(tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch
 		return old, true, nil
 	}
 	rec := model.StampRestore(old, by)
-	if err := checkTargets(tx, r, rec); err != nil {
+	if err := checkTargets(ctx, tx, r, rec); err != nil {
 		return nil, false, err
 	}
 	if err := update(tx, r.Name, rec); err != nil {

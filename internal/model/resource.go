@@ -16,6 +16,12 @@ type Resource struct {
 	Fields []Field
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
+	// Policy is the rule of the resource, nil when it has none. AnyPolicy says some resource of the app has one (filled by
+	// Link): then a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
+	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
+	Policy    Rule
+	AnyPolicy bool
+	Peers     map[string]Resource
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
@@ -30,9 +36,19 @@ var reserved = []string{"self", "collection"}
 func Link(rs []Resource) []Resource {
 	out := make([]Resource, len(rs))
 	at := map[string]int{}
+	peers := make(map[string]Resource, len(rs))
+	some := false
 	for i, r := range rs {
-		r.Inbound = nil
-		out[i], at[r.Name] = r, i
+		r.Inbound, r.Peers = nil, nil
+		out[i], at[r.Name], peers[r.Name] = r, i, r
+		some = some || r.Policy != nil
+	}
+	for i := range out {
+		out[i].AnyPolicy, out[i].Peers = some, peers
+	}
+	for n, r := range peers {
+		r.AnyPolicy = some
+		peers[n] = r
 	}
 	for _, r := range rs {
 		for _, f := range r.Fields {

@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,7 +121,7 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	by := stampOf(req)
-	h.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(tx, ops, by) })
+	h.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
 }
 
 // parseBatch checks the whole request before anything is written, so that every
@@ -242,7 +243,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 
 // runBatch does the operations in order inside tx. It may run more than once,
 // like any function given to Do.
-func runBatch(tx model.Tx, ops []batchOp, by model.Stamp) (model.Record, bool, error) {
+func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (model.Record, bool, error) {
 	results := make([]any, 0, len(ops))
 	for i, op := range ops {
 		by := by
@@ -252,15 +253,15 @@ func runBatch(tx model.Tx, ops []batchOp, by model.Stamp) (model.Record, bool, e
 		var err error
 		switch op.op {
 		case "create":
-			rec, err = engine.OpCreate(tx, op.r, op.body, by)
+			rec, err = engine.OpCreate(ctx, tx, op.r, op.body, by)
 		case "update":
-			rec, found, err = engine.OpReplace(tx, op.r, op.id, op.body, by, op.ifMatch)
+			rec, found, err = engine.OpReplace(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
 		case "patch":
-			rec, found, err = engine.OpPatch(tx, op.r, op.id, op.body, by, op.ifMatch)
+			rec, found, err = engine.OpPatch(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
 		case "delete":
-			_, found, err = engine.OpDelete(tx, op.r, op.id, by, op.ifMatch)
+			_, found, err = engine.OpDelete(ctx, tx, op.r, op.id, by, op.ifMatch)
 		case "restore":
-			rec, found, err = engine.OpRestore(tx, op.r, op.id, by, op.ifMatch)
+			rec, found, err = engine.OpRestore(ctx, tx, op.r, op.id, by, op.ifMatch)
 		default:
 			err = errNoBatchCase
 		}

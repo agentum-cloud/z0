@@ -53,7 +53,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		if op.List {
 			vals, _ = f.Value.([]any)
 		}
-		if !ok || len(vals) == 0 || !t.cols[f.Field] {
+		if !ok || len(vals) == 0 || len(vals) > model.MaxLimit || !t.cols[f.Field] {
 			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Op)
 		}
 		marks := make([]string, len(vals)) // one parameter for each value, not = ANY($1): a generic plan for an array is far slower

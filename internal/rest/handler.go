@@ -157,14 +157,18 @@ type resourceHandler struct {
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
-	q, err := h.parseQuery(req)
+	q, cursor, err := h.parseQuery(req)
 	if err != nil {
 		problem(w, http.StatusBadRequest, codeInvalidQuery, err.Error())
 		return
 	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
-	recs, err := engine.List(req.Context(), h.store, h.r, q)
+	recs, bound, err := engine.List(req.Context(), h.store, h.r, q, cursor)
+	if bad, ok := errors.AsType[*engine.InvalidCursor](err); ok {
+		problem(w, http.StatusBadRequest, codeInvalidQuery, bad.Error())
+		return
+	}
 	if err != nil {
 		h.fail(w, req, err)
 		return
@@ -177,7 +181,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	if n := min(limit, model.PageLen(recs)); len(recs) > n {
 		limit, recs = n, recs[:n]
 		page["items"] = recs
-		next = model.EncodeCursor(q.SortField, q.Desc, q.Filters, recs[limit-1])
+		next = model.EncodeCursor(q.SortField, q.Desc, bound, recs[limit-1])
 		page["next"] = next
 	}
 	self, first, nextHref := h.pageLinks(req, next)
@@ -209,7 +213,7 @@ func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusCreated, rec, func(tx model.Tx) (model.Record, bool, error) {
-		rec, err := engine.OpCreate(tx, h.r, rec, by)
+		rec, err := engine.OpCreate(req.Context(), tx, h.r, rec, by)
 		return rec, true, err
 	})
 }
@@ -225,7 +229,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusOK, rec, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpReplace(tx, h.r, h.id(req), rec, by, cond)
+		return engine.OpReplace(req.Context(), tx, h.r, h.id(req), rec, by, cond)
 	})
 }
 
@@ -245,7 +249,7 @@ func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusOK, patch, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpPatch(tx, h.r, h.id(req), patch, by, cond)
+		return engine.OpPatch(req.Context(), tx, h.r, h.id(req), patch, by, cond)
 	})
 }
 
@@ -256,7 +260,7 @@ func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusOK, nil, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpRestore(tx, h.r, h.id(req), by, cond)
+		return engine.OpRestore(req.Context(), tx, h.r, h.id(req), by, cond)
 	})
 }
 
@@ -267,7 +271,7 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusNoContent, nil, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpDelete(tx, h.r, h.id(req), by, cond)
+		return engine.OpDelete(req.Context(), tx, h.r, h.id(req), by, cond)
 	})
 }
 

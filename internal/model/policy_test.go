@@ -1,0 +1,147 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+var scopeFixture = Resource{Name: "doc", Plural: "docs", Fields: []Field{
+	{Name: "title", Type: String},
+	{Name: "team", Type: String, Enum: []string{"a", "b"}, Filter: true},
+	{Name: "owner_id", Type: Ref, Target: "user", Filter: true},
+	{Name: "pages", Type: Int, Filter: true},
+	{Name: "public", Type: Bool},
+}}
+
+const someID = "3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C"
+
+func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
+	fs, err := scopeFixture.Scope([]Cond{
+		CondEq("team", "a"), CondIn("owner_id", someID, "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"),
+		CondEq("pages", 3), CondEq("public", true), CondEq("created_at", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
+		CondEq("id", someID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Filter{
+		{"team", String, Eq, "a"},
+		{"owner_id", Ref, In, []any{"3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"}},
+		{"pages", Int, Eq, json.Number("3")},
+		{"public", Bool, Eq, true},
+		{"created_at", Time, Eq, "2026-01-02T03:04:05Z"},
+		{"id", Ref, Eq, "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
+	}
+	if len(fs) != len(want) {
+		t.Fatalf("%d filters, want %d: %v", len(fs), len(want), fs)
+	}
+	for i := range want {
+		if !sameFilter(fs[i], want[i]) {
+			t.Errorf("filter %d: %v, want %v", i, fs[i], want[i])
+		}
+	}
+	if none, err := scopeFixture.Scope(nil); err != nil || none != nil {
+		t.Errorf("no conds: %v %v", none, err)
+	}
+}
+
+func sameFilter(a, b Filter) bool {
+	return a.Field == b.Field && a.Type == b.Type && a.Op == b.Op && strings.EqualFold(toText(a.Value), toText(b.Value))
+}
+
+func toText(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
+	long := make([]any, MaxLimit+1)
+	for i := range long {
+		long[i] = "a"
+	}
+	for name, c := range map[string]Cond{
+		"unknown field":           CondEq("nope", "a"),
+		"int for a string":        CondEq("title", 3),
+		"string for an int":       CondEq("pages", "3"),
+		"string for a bool":       CondEq("public", "true"),
+		"bool for a string":       CondEq("title", true),
+		"a time for a string":     CondEq("title", time.Now()),
+		"not a ref":               CondEq("owner_id", "x"),
+		"a float for a string":    CondEq("team", 1.5),
+		"in on a text":            CondIn("title", "x"),
+		"in on an int":            CondIn("pages", 1),
+		"in with no value":        CondIn("team"),
+		"in over the cap":         CondIn("team", long...),
+		"in with a bad value":     CondIn("owner_id", someID, "x"),
+		"a cond nobody made":      {},
+		"a float":                 CondEq("pages", 1.5),
+		"system field not listed": CondEq("created_by", "x"),
+	} {
+		if _, err := scopeFixture.Scope([]Cond{c}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if _, err := scopeFixture.Scope([]Cond{CondIn("team", long[:MaxLimit]...)}); err != nil {
+		t.Errorf("200 values: %v", err)
+	}
+}
+
+func TestMatches(t *testing.T) {
+	fs, err := scopeFixture.Scope([]Cond{CondIn("team", "a", "b"), CondEq("pages", 3)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		rec  Record
+		want bool
+	}{
+		"both":          {Record{"team": "b", "pages": json.Number("3")}, true},
+		"one fails":     {Record{"team": "b", "pages": json.Number("4")}, false},
+		"other fails":   {Record{"team": "c", "pages": json.Number("3")}, false},
+		"a null":        {Record{"team": "a"}, false},
+		"no conditions": {Record{}, false},
+	} {
+		if got := Matches(fs, c.rec); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if !Matches(nil, Record{}) {
+		t.Error("no filter is every record")
+	}
+}
+
+func TestADecisionIsADenialUntilAllowed(t *testing.T) {
+	if (Decision{}).Allowed() || Deny().Allowed() || !Allow().Allowed() {
+		t.Error("the zero Decision and Deny deny, Allow allows")
+	}
+}
+
+func TestLinkGivesEachResourceThePolicyOfTheApp(t *testing.T) {
+	rule := func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Policy: rule}})
+	for _, r := range rs {
+		if !r.AnyPolicy || len(r.Peers) != 2 || r.Peers["b"].Policy == nil || !r.Peers["a"].AnyPolicy || r.Peers["a"].Peers != nil {
+			t.Errorf("%s: %v %d", r.Name, r.AnyPolicy, len(r.Peers))
+		}
+	}
+	for _, r := range Link([]Resource{{Name: "a", Plural: "as"}}) {
+		if r.AnyPolicy {
+			t.Error("no rule in the app")
+		}
+	}
+}
+
+func TestAFilterableEnumHasNoCommaInItsValues(t *testing.T) {
+	f := Field{Name: "kind", Type: String, Enum: []string{"a,b", "c"}}
+	r := Resource{Name: "doc", Plural: "docs", Fields: []Field{f}}
+	if err := ValidateAll([]Resource{r}); err != nil {
+		t.Errorf("an Enum that is not filterable: %v", err)
+	}
+	r.Fields[0].Filter = true
+	if err := ValidateAll([]Resource{r}); err == nil || !strings.Contains(err.Error(), "comma") {
+		t.Errorf("a filterable Enum: %v", err)
+	}
+}

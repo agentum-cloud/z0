@@ -18,13 +18,13 @@ import (
 
 // parseQuery reads the query string of a list request. Any parameter it does
 // not know is an error, so a misspelt filter cannot quietly return everything.
-func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
+func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, error) {
 	q := model.Query{Limit: model.DefaultLimit, SortField: model.DefaultSort, SortType: h.sorts[model.DefaultSort].Type}
 	// not req.URL.Query(), which drops a pair it cannot read and so would turn a
 	// broken filter into no filter at all
 	vals, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil {
-		return q, fmt.Errorf("the query string is malformed: %v", err)
+		return q, "", fmt.Errorf("the query string is malformed: %v", err)
 	}
 	names := make([]string, 0, len(vals))
 	for n := range vals {
@@ -35,14 +35,14 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 	for _, name := range names {
 		vs := vals[name]
 		if len(vs) != 1 {
-			return q, fmt.Errorf("query parameter %q is given %d times", name, len(vs))
+			return q, "", fmt.Errorf("query parameter %q is given %d times", name, len(vs))
 		}
 		v := vs[0]
 		switch name {
 		case "limit":
 			n, err := strconv.Atoi(v)
 			if err != nil || n < 1 || n > model.MaxLimit {
-				return q, fmt.Errorf("limit must be an integer from 1 to %d", model.MaxLimit)
+				return q, "", fmt.Errorf("limit must be an integer from 1 to %d", model.MaxLimit)
 			}
 			q.Limit = n
 		case "cursor":
@@ -50,7 +50,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 		case "sort":
 			k, ok := h.sorts[strings.TrimPrefix(v, "-")]
 			if !ok {
-				return q, fmt.Errorf("sort must be one of: %s (a - in front sorts downwards)", strings.Join(h.sortNames, ", "))
+				return q, "", fmt.Errorf("sort must be one of: %s (a - in front sorts downwards)", strings.Join(h.sortNames, ", "))
 			}
 			q.SortField, q.SortType, q.Desc = k.Name, k.Type, strings.HasPrefix(v, "-")
 		case "include_deleted":
@@ -59,27 +59,27 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 				q.IncludeDeleted = true
 			case "false":
 			default:
-				return q, errors.New(`include_deleted must be "true" or "false"`)
+				return q, "", errors.New(`include_deleted must be "true" or "false"`)
 			}
 		default:
 			p, ok := h.params[name]
 			if !ok {
-				return q, fmt.Errorf("unknown query parameter %q", name)
+				return q, "", fmt.Errorf("unknown query parameter %q", name)
 			}
 			var val any
 			if model.Ops[p.Op].List {
 				items := strings.Split(v, ",")
 				switch {
 				case v == "":
-					return q, fmt.Errorf("query parameter %q is empty: give one to %d values, separated by commas", name, model.MaxLimit)
+					return q, "", fmt.Errorf("query parameter %q is empty: give one to %d values, separated by commas", name, model.MaxLimit)
 				case len(items) > model.MaxLimit:
-					return q, fmt.Errorf("query parameter %q has %d values: at most %d", name, len(items), model.MaxLimit)
+					return q, "", fmt.Errorf("query parameter %q has %d values: at most %d", name, len(items), model.MaxLimit)
 				}
 				vals := make([]any, len(items))
 				for i, item := range items {
 					x, why := paramValue(p, item)
 					if why != "" {
-						return q, fmt.Errorf("query parameter %q: value %d (%q) %s", name, i+1, item, why)
+						return q, "", fmt.Errorf("query parameter %q: value %d (%q) %s", name, i+1, item, why)
 					}
 					vals[i] = x
 				}
@@ -87,7 +87,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 			} else {
 				x, why := paramValue(p, v)
 				if why != "" {
-					return q, fmt.Errorf("query parameter %q: %q %s", name, v, why)
+					return q, "", fmt.Errorf("query parameter %q: %q %s", name, v, why)
 				}
 				val = x
 			}
@@ -97,11 +97,11 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, error) {
 	if cursor != "" {
 		pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc, q.Filters)
 		if err != nil {
-			return q, err
+			return q, "", err
 		}
 		q.After = pos
 	}
-	return q, nil
+	return q, "", nil
 }
 
 // paramValue reads one value of the filter parameter p. why is "" when it is one, else what is wrong with it.

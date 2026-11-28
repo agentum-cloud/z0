@@ -103,7 +103,7 @@ func TestBatchCoversWrites(t *testing.T) {
 	for _, row := range batchRows(ticket) {
 		op := batchOp{r: ticket, op: row.Name, id: "6f9619ff-8b86-4011-b42d-00c04fc964ff", ifMatch: 1, body: model.Record{"title": "abc"}, status: row.Success}
 		err := memstore.New(ticket).Do(context.Background(), func(tx model.Tx) error {
-			_, _, err := runBatch(tx, []batchOp{op}, model.Stamp{})
+			_, _, err := runBatch(t.Context(), tx, []batchOp{op}, model.Stamp{})
 			return err
 		})
 		if errors.Is(err, errNoBatchCase) {

@@ -1,0 +1,197 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+)
+
+// Action is what a request does to a resource: the operation a Rule is asked about.
+type Action string
+
+const (
+	ActionGet     Action = "get"
+	ActionList    Action = "list"
+	ActionCreate  Action = "create"
+	ActionReplace Action = "replace"
+	ActionPatch   Action = "patch"
+	ActionDelete  Action = "delete"
+	ActionRestore Action = "restore"
+)
+
+// Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
+// a get or a list that asks for deleted records too.
+type Request struct {
+	Resource, Actor string
+	Op              Action
+	IncludeDeleted  bool
+}
+
+// Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have. Its members are
+// not exported, so it can be made only by CondEq and CondIn; Resource.Scope turns it into a Filter of the field's type.
+type Cond struct {
+	field string
+	op    Op
+	vals  []any
+}
+
+// CondEq is the condition field = v.
+func CondEq(field string, v any) Cond { return Cond{field, Eq, []any{v}} }
+
+// CondIn is the condition that field is one of vs (one to MaxLimit values).
+func CondIn(field string, vs ...any) Cond { return Cond{field, In, slices.Clone(vs)} }
+
+// Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
+// refuses.
+type Decision struct {
+	allow bool
+	conds []Cond
+}
+
+// Allow is the decision to allow what satisfies every cond; none allows every record.
+func Allow(conds ...Cond) Decision { return Decision{true, slices.Clone(conds)} }
+
+// Deny is the decision to refuse.
+func Deny() Decision { return Decision{} }
+
+// Allowed says whether d allows anything; Conds are the conditions of the scope.
+func (d Decision) Allowed() bool { return d.allow }
+func (d Decision) Conds() []Cond { return d.conds }
+
+// Reader reads the transaction of the request, as it is: no rule applies to it. Get returns a live record; List returns up
+// to limit (1 to MaxLimit) live records of resource that satisfy every cond, oldest first. An error that is the
+// database's is returned as it is, so that the Store can run the transaction again.
+type Reader interface {
+	Get(resource, id string) (map[string]any, bool, error)
+	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
+}
+
+// A Rule decides what an actor may do with a resource. It must be a pure function of its arguments and its reads:
+// the transaction may run again, and so the rule.
+type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
+
+// ErrForbidden matches the error of a request a policy refused; the error itself is a *Refusal.
+var ErrForbidden = errors.New("z0: forbidden")
+
+// Refusal is a refusal by policy. Cause is the error the rule returned or the fault of its answer, nil when it said no.
+type Refusal struct{ Cause error }
+
+func (e *Refusal) Error() string {
+	if e.Cause != nil {
+		return "z0: forbidden: " + e.Cause.Error()
+	}
+	return "z0: forbidden"
+}
+func (e *Refusal) Is(target error) bool { return target == ErrForbidden }
+func (e *Refusal) Unwrap() error        { return e.Cause }
+
+// Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
+// names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
+// a Ref nor an Enum nor id, is an error: a scope is never guessed.
+func (r Resource) Scope(conds []Cond) ([]Filter, error) {
+	var fs []Filter
+	for _, c := range conds {
+		t, enum, ok := r.fieldType(c.field)
+		if !ok {
+			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
+		}
+		if c.op == In && !(t == Ref || enum) {
+			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref and an Enum can be", r.Name, c.field)
+		}
+		if c.op == In && (len(c.vals) == 0 || len(c.vals) > MaxLimit) {
+			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxLimit)
+		}
+		vals := make([]any, len(c.vals))
+		for i, v := range c.vals {
+			x, ok := recordValue(t, v)
+			if !ok {
+				return nil, fmt.Errorf("the scope gives %s.%s the value %v (%T), which is not %s", r.Name, c.field, v, v, Types[t].Form)
+			}
+			vals[i] = x
+		}
+		f := Filter{Field: c.field, Type: t, Op: c.op}
+		if c.op == In {
+			f.Value = vals
+		} else {
+			f.Value = vals[0]
+		}
+		fs = append(fs, f)
+	}
+	return fs, nil
+}
+
+// fieldType is the type of a field of r, and whether it has an Enum.
+func (r Resource) fieldType(name string) (t Type, enum, ok bool) {
+	switch name {
+	case "id":
+		return Ref, false, true
+	case "created_at", "updated_at":
+		return Time, false, true
+	}
+	for _, f := range r.Fields {
+		if f.Name == name {
+			return f.Type, f.Enum != nil, true
+		}
+	}
+	return 0, false, false
+}
+
+// recordValue is the Record form of the Go value v for type t; ok is false when v is not a value of t. A string stands for
+// every type but Int and Bool; an integer for Int, a bool for Bool and a time.Time for Time.
+func recordValue(t Type, v any) (any, bool) {
+	var s string
+	switch x := v.(type) {
+	case string:
+		s = x
+		if t == Int || t == Bool {
+			return nil, false
+		}
+	case bool:
+		s = strconv.FormatBool(x)
+		if t != Bool {
+			return nil, false
+		}
+	case int, int64:
+		s = fmt.Sprint(x)
+		if t != Int {
+			return nil, false
+		}
+	case time.Time:
+		s = TimeText(x)
+		if t != Time {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	return ParamValue(t, s)
+}
+
+// Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing. It is the one place a filter is
+// tested in memory: a Store keeps its own list, and the engine uses this for the record it has in hand.
+func Matches(fs []Filter, rec Record) bool {
+	for _, f := range fs {
+		v := rec[f.Field]
+		if v == nil {
+			return false
+		}
+		op := Ops[f.Op]
+		if !op.List {
+			if !op.Holds(Compare(f.Type, v, f.Value)) {
+				return false
+			}
+			continue
+		}
+		xs, _ := f.Value.([]any)
+		if !slices.ContainsFunc(xs, func(x any) bool { return op.Holds(Compare(f.Type, v, x)) }) {
+			return false
+		}
+	}
+	return true
+}

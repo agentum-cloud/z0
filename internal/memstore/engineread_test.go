@@ -24,13 +24,13 @@ func TestEngineGetAndList(t *testing.T) {
 	err := s.Do(ctx, func(tx model.Tx) error {
 		ids = nil
 		for i, n := range []string{"a", "b"} {
-			rec, err := engine.OpCreate(tx, r, model.Record{"name": n}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)})
+			rec, err := engine.OpCreate(t.Context(), tx, r, model.Record{"name": n}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)})
 			if err != nil {
 				return err
 			}
 			ids = append(ids, rec["id"].(string))
 		}
-		_, _, err := engine.OpDelete(tx, r, ids[1], model.Stamp{At: at}, 0)
+		_, _, err := engine.OpDelete(t.Context(), tx, r, ids[1], model.Stamp{At: at}, 0)
 		return err
 	})
 	if err != nil {
@@ -49,11 +49,11 @@ func TestEngineGetAndList(t *testing.T) {
 		t.Error("an unknown id was found")
 	}
 	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 10}
-	if recs, err := engine.List(ctx, s, r, q); err != nil || len(recs) != 1 || recs[0]["name"] != "a" {
+	if recs, _, err := engine.List(ctx, s, r, q, ""); err != nil || len(recs) != 1 || recs[0]["name"] != "a" {
 		t.Errorf("list: %v %v", recs, err)
 	}
 	q.IncludeDeleted = true
-	if recs, _ := engine.List(ctx, s, r, q); len(recs) != 2 {
+	if recs, _, _ := engine.List(ctx, s, r, q, ""); len(recs) != 2 {
 		t.Errorf("list with deleted: %d records", len(recs))
 	}
 }
@@ -67,7 +67,7 @@ func TestCursorOfTimesWithAFraction(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	err := s.Do(ctx, func(tx model.Tx) error {
 		for i := range 3 {
-			if _, err := engine.OpCreate(tx, r, model.Record{"name": "x"}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)}); err != nil {
+			if _, err := engine.OpCreate(t.Context(), tx, r, model.Record{"name": "x"}, model.Stamp{At: at.Add(time.Duration(i) * 1500 * time.Millisecond)}); err != nil {
 				return err
 			}
 		}
@@ -76,7 +76,7 @@ func TestCursorOfTimesWithAFraction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page1, err := engine.List(ctx, s, r, model.Query{SortField: "created_at", SortType: model.Time, Limit: 2})
+	page1, _, err := engine.List(ctx, s, r, model.Query{SortField: "created_at", SortType: model.Time, Limit: 2}, "")
 	if err != nil || len(page1) != 2 {
 		t.Fatalf("page 1: %v %v", page1, err)
 	}
@@ -87,7 +87,7 @@ func TestCursorOfTimesWithAFraction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the cursor of page 1 is refused: %v", err)
 	}
-	page2, err := engine.List(ctx, s, r, model.Query{SortField: "created_at", SortType: model.Time, Limit: 2, After: pos})
+	page2, _, err := engine.List(ctx, s, r, model.Query{SortField: "created_at", SortType: model.Time, Limit: 2, After: pos}, "")
 	if err != nil || len(page2) != 1 {
 		t.Errorf("page 2: %v %v", page2, err)
 	}

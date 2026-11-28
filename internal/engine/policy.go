@@ -1,0 +1,113 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// This file is the one place a policy is evaluated. Every Get, List and Op* asks scope for the filters of its operation
+// and uses them: a list ANDs them into its query, anything else tests the record in hand with model.Matches. REST,
+// /batch, /mcp and the explorer reach the engine and nothing else, so none of them can skip it.
+
+// scope returns the filters op of r allows, nil when it allows every record. The answer is a *model.Refusal when no rule
+// allows the operation: none declared while another resource has one (closed by default), a denial, an error of the rule
+// or a scope that does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as
+// it is: it is not a refusal.
+func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, withDeleted bool) ([]model.Filter, error) {
+	if r.Policy == nil {
+		if r.AnyPolicy {
+			return nil, &model.Refusal{}
+		}
+		return nil, nil
+	}
+	rd := &reader{tx: tx, peers: r.Peers}
+	d, err := r.Policy(ctx, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted})
+	if rd.dbErr != nil { // whatever the rule did with it: the transaction is to be run again, or to answer 5xx
+		return nil, rd.dbErr
+	}
+	if err != nil {
+		return nil, &model.Refusal{Cause: err}
+	}
+	if !d.Allowed() {
+		return nil, &model.Refusal{}
+	}
+	fs, err := r.Scope(d.Conds())
+	if err != nil {
+		return nil, &model.Refusal{Cause: err}
+	}
+	return fs, nil
+}
+
+// reader is the model.Reader of a rule: it reads the transaction of the request, raw.
+type reader struct {
+	tx    model.Tx
+	peers map[string]model.Resource
+	dbErr error // the first error of the transaction
+}
+
+func (rd *reader) fail(err error) {
+	if rd.dbErr == nil {
+		rd.dbErr = err
+	}
+}
+
+func (rd *reader) peer(name string) (model.Resource, error) {
+	r, ok := rd.peers[name]
+	if !ok {
+		return r, fmt.Errorf("the rule reads %q, which is not a resource of the app", name)
+	}
+	return r, nil
+}
+
+func (rd *reader) Get(resource, id string) (map[string]any, bool, error) {
+	if _, err := rd.peer(resource); err != nil {
+		return nil, false, err
+	}
+	rec, ok, err := GetLive(rd.tx, resource, model.CanonicalID(id))
+	if err != nil {
+		rd.fail(err)
+		return nil, false, err
+	}
+	return maps.Clone(rec), ok, nil
+}
+
+func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[string]any, error) {
+	r, err := rd.peer(resource)
+	if err != nil {
+		return nil, err
+	}
+	if limit < 1 || limit > model.MaxLimit {
+		return nil, fmt.Errorf("the rule lists %d records of %s: one to %d", limit, resource, model.MaxLimit)
+	}
+	fs, err := r.Scope(conds)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := rd.tx.List(resource, model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: limit})
+	if err != nil {
+		rd.fail(err)
+		return nil, err
+	}
+	out := make([]map[string]any, len(recs))
+	for i, rec := range recs {
+		out[i] = maps.Clone(rec)
+	}
+	return out, nil
+}
+
+// canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
+// A refusal means the actor can get none of its records.
+func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Filter, bool, error) {
+	fs, err := scope(ctx, tx, t, model.ActionGet, false)
+	if _, ok := errors.AsType[*model.Refusal](err); ok {
+		return nil, false, nil
+	}
+	return fs, err == nil, err
+}
