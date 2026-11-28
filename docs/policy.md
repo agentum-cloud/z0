@@ -175,6 +175,10 @@ attributes (the teams of the actor) and build them.
   which exists outside the scope, answers 409 `unique_conflict`. Both stay until partition keys exist.
   A `Unique()` field or a one-to-one edge tells an actor the same: a create or patch with a value that a record they cannot
   see holds answers 409 `unique_conflict`, and any other value is accepted. A unique value is global until partition keys exist.
+- **A list that includes deleted records can disagree with a get.** A list with `include_deleted` asks the rule once, with
+  `IncludeDeleted` set, and shows a live record by that answer; a get of a live record asks it without. A rule that treats
+  the two differently lists a live record that a get refuses (403), or the reverse. For deleted records they agree. Answer
+  the same scope in both cases unless the rule must tell them apart.
 - **A write answers with the whole record.** A rule whose write scope is wider than its get scope lets the actor read what
   they changed: a patch of a record they cannot get answers 200 with it. Keep the write scope inside the get scope.
 - **A rule that reads can leak through its answer.** The Reader is raw: a rule that returns a different scope for a user
