@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -48,10 +49,10 @@ type listedPkg struct {
 	Imports, TestImports, XTestImports []string
 }
 
-func listPackages(t *testing.T) []listedPkg {
+func listPackages(t *testing.T, dir string) []listedPkg {
 	t.Helper()
 	cmd := exec.Command("go", "list", "-json", "./...")
-	cmd.Dir = "../.."
+	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)
@@ -110,8 +111,42 @@ func checkImports(pkgs []listedPkg) []string {
 
 // TestLayers: no package of the module imports a package of the same or a higher layer.
 func TestLayers(t *testing.T) {
-	if bad := checkImports(listPackages(t)); len(bad) > 0 {
+	if bad := checkImports(listPackages(t, "../..")); len(bad) > 0 {
 		t.Errorf("%d import(s) go to a package of the same or a higher layer:\n%s", len(bad), strings.Join(bad, "\n"))
+	}
+}
+
+// rootModule is the module of the facade; a module of contrib/ may import its root package and nothing else of it.
+const rootModule = "github.com/agentum-cloud/z0"
+
+// internalImports returns one line for each import, in a package of a module of its own or its tests, of a package of the root
+// module other than the root package and its own: a module of contrib/ builds on the public face only (Go's internal rule goes by
+// the path, so a contrib module may import internal/ and build; only this test notices).
+func internalImports(pkgs []listedPkg) []string {
+	var bad []string
+	for _, p := range pkgs {
+		for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
+			for _, imp := range list {
+				if strings.HasPrefix(imp, rootModule+"/") && imp != p.Module.Path && !strings.HasPrefix(imp, p.Module.Path+"/") {
+					bad = append(bad, fmt.Sprintf("package %s imports %s: a module of contrib/ may import only %s", p.ImportPath, imp, rootModule))
+				}
+			}
+		}
+	}
+	sort.Strings(bad)
+	return bad
+}
+
+// TestContribImportsOnlyTheRoot: no module of contrib/ imports a package of z0 but the root.
+func TestContribImportsOnlyTheRoot(t *testing.T) {
+	mods, err := filepath.Glob("../../contrib/*/go.mod")
+	if err != nil || len(mods) == 0 {
+		t.Fatalf("no module in contrib/: %v", err)
+	}
+	for _, m := range mods {
+		if bad := internalImports(listPackages(t, filepath.Dir(m))); len(bad) > 0 {
+			t.Errorf("%s:\n%s", filepath.Dir(m), strings.Join(bad, "\n"))
+		}
 	}
 }
 
