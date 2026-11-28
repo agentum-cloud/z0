@@ -5,8 +5,12 @@ package main
 
 import (
 	"bytes"
+	"go/parser"
+	"go/token"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -68,6 +72,7 @@ func TestInitExitCodes(t *testing.T) {
 		files int    // regular files in the directory afterwards
 	}{
 		{"ok", func(d string) { write(d, "go.mod", gomod) }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 5},
+		{"comment after module", func(d string) { write(d, "go.mod", "module example.com/a/v2 // the shop\n\ngo 1.27\n") }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 5},
 		{"no go.mod", func(string) {}, func(d string) []string { return []string{"init", d} }, 2, "run go mod init first", 0},
 		{"main.go exists", func(d string) { write(d, "go.mod", gomod); write(d, "main.go", "package main\n") }, func(d string) []string { return []string{"init", d} }, 2, "main.go already exists", 2},
 		{"z0 exists", func(d string) { write(d, "go.mod", gomod); write(d, "z0/keep", "") }, func(d string) []string { return []string{"init", d} }, 2, "z0 already exists", 2},
@@ -86,6 +91,28 @@ func TestInitExitCodes(t *testing.T) {
 				t.Fatalf("%d files after, want %d", n, c.files)
 			}
 		})
+	}
+}
+
+// TestInitQuotesTheModule: a module path is text from the user's go.mod; main.go keeps it inside its import string.
+func TestInitQuotesTheModule(t *testing.T) {
+	for _, mod := range []string{"example.com/a/v2", `a"b`, `a\b`, "a`b", `a";import"os`} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+mod+" // c\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run([]string{"init", dir}, io.Discard, io.Discard) // the type listing may fail on a module that is no path; main.go is written first
+		src, err := os.ReadFile(filepath.Join(dir, "main.go"))
+		if err != nil {
+			t.Fatalf("%q: %v", mod, err)
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), "main.go", src, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("%q: main.go does not parse: %v", mod, err)
+		}
+		if got, _ := strconv.Unquote(f.Imports[1].Path.Value); got != mod+"/z0/schema" {
+			t.Errorf("%q: the import is %s", mod, f.Imports[1].Path.Value)
+		}
 	}
 }
 

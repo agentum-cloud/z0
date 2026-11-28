@@ -134,6 +134,12 @@ func TestADecimalIsExact(t *testing.T) {
 			t.Errorf("%q is no decimal", s)
 		}
 	}
+	// the longest value of the widest field: numeric(1000,1000) holds "-0." and 1,000 fraction digits
+	wide := Field{Name: "w", Type: Decimal, Precision: MaxDecimalDigits, Scale: MaxDecimalDigits}
+	long := "-0." + strings.Repeat("9", MaxDecimalDigits)
+	if code, _ := Violation(wide, NormalizeValue(wide, long)); len(long) != MaxDecimalText || code != "" {
+		t.Errorf("a %d-character decimal of numeric(1000,1000): fault %q, limit %d", len(long), code, MaxDecimalText)
+	}
 	// 0.1 + 0.2 and the like: a float64 cannot tell these apart; a Rat does
 	for _, c := range []struct {
 		a, b string

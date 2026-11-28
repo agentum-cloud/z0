@@ -162,6 +162,12 @@ func (r Resource) FromValues(vals []any) Record {
 	}
 	for _, f := range r.Fields {
 		take(f.Name, Types[f.Type].codec)
+		// the column's own text of a value may lack the form of the type (pgx gives a zero numeric without its scale)
+		if fit := Types[f.Type].Fit; fit != nil {
+			if s, ok := rec[f.Name].(string); ok {
+				rec[f.Name] = fit(f, s)
+			}
+		}
 	}
 	return rec
 }

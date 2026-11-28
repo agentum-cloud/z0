@@ -93,7 +93,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Time(name)` | a point in time: an instant, answered in UTC (a client's offset `+07:00` is not kept; use `Date` for a day) |
 | `Date(name)` | a calendar day, a string `2026-11-28` (years 0001 to 9999); a time or an offset in it is 400; column `date`; filters `=`, `_gt`, `_gte`, `_lt`, `_lte`; sortable |
 | `Decimal(name, precision, scale)` | an exact number, always a JSON string (`"12.50"`, never a number): at most `precision` digits, `scale` after the point; more is 400; answered with exactly `scale` digits; column `numeric(precision,scale)`; compared as a number; filters and sort as an Int |
-| `Text(name)` | a long text, up to 1,048,576 characters (`MaxLen` may say less); column `text`; no index: it cannot be `Unique()` or `Sort()`, and `Filter()` matches it exactly without one; a request body is at most 4 MiB and 64 KiB |
+| `Text(name)` | a long text, up to 1,048,576 characters (`MaxLen` may say less); column `text`; no index: it cannot be `Unique()` or `Sort()`, and `Filter()` matches it exactly without one; a request body is at most 4 MiB and 64 KiB (the limit applies to the encoded body: a Text sent with `\u` escapes takes up to 6 bytes a character) |
 | `IP(name)` | an IPv4 or IPv6 address (no zone, no `/prefix`), answered in its canonical form (`2001:db8::1`); column `inet`; filter `=` only |
 | `CIDR(name)` | an IP network such as `10.0.0.0/8`; one with host bits set (`10.0.0.1/8`) is 400, as PostgreSQL refuses it; column `cidr`; filter `=` only |
 | `Email(name)` | an email address, kept in lower case |

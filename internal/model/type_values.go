@@ -69,8 +69,9 @@ var dateCodec = codec{ // the Record holds the day as text, the column a date
 
 // Decimal: an exact number kept as text, numeric(Precision, Scale) in the column and compared by math/big, never as a float.
 
-// MaxDecimalText is the longest decimal the type takes, in characters: a numeric holds 1,000 digits, and a sign and a point.
-const MaxDecimalText = 1002
+// MaxDecimalText is the longest decimal the type takes, in characters: a numeric holds 1,000 digits, and a sign, a "0" and a point
+// ("-0." and 1,000 fraction digits).
+const MaxDecimalText = 1003
 
 // MaxDecimalDigits is the most digits of a Decimal, what PostgreSQL's numeric takes as its precision.
 const MaxDecimalDigits = 1000

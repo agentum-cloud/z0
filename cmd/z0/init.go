@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/generate"
@@ -19,7 +20,7 @@ const mainTemplate = `package main
 import (
 	"github.com/agentum-cloud/z0"
 
-	"MODULE/z0/schema"
+	SCHEMA_IMPORT
 )
 
 //go:generate go tool z0 generate ./z0/schema
@@ -71,7 +72,7 @@ func initApp(dir string, stdout io.Writer) error {
 		}
 	}
 	files := map[string]string{
-		filepath.Join(dir, "main.go"):          strings.ReplaceAll(mainTemplate, "MODULE", mod),
+		filepath.Join(dir, "main.go"):          strings.ReplaceAll(mainTemplate, "SCHEMA_IMPORT", strconv.Quote(mod+"/z0/schema")),
 		filepath.Join(schemaDir, "invoice.go"): invoiceTemplate,
 		// git keeps no empty directory.
 		filepath.Join(migrations, ".gitkeep"): "",
@@ -98,6 +99,7 @@ func modulePath(file string) (string, error) {
 		return "", err
 	}
 	for _, line := range strings.Split(string(b), "\n") {
+		line, _, _ = strings.Cut(line, "//") // go.mod allows a comment after the module line
 		if f := strings.Fields(line); len(f) == 2 && f[0] == "module" {
 			return strings.Trim(f[1], `"`), nil
 		}
