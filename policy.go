@@ -23,7 +23,11 @@ import "github.com/agentum-cloud/z0/internal/model"
 type Rule = model.Rule
 
 // Request is what a [Rule] is asked: Actor is the id given to [WithActor] ("" when anonymous), Op what is done to Resource,
-// and IncludeDeleted is set for a get or a list that asks for deleted records too.
+// and IncludeDeleted is set for a get or a list that asks for deleted records too. A write to an id has Old, the record as
+// stored (a restore: deleted or not), and New, the record it leaves (nil for a delete and a restore); a create has only New;
+// a get and a list have neither. The maps are copies, with the values of a record as a client sees them: an Int is a
+// json.Number, a Time a string. The rule is not asked about an id that has no record. A write to an id that the rule refuses,
+// and whose record the actor cannot get, answers 404, as an absent id does.
 type Request = model.Request
 
 // Op is what a request does to a resource.

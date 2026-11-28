@@ -16,12 +16,15 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 ```
 
 - `z0.Request` holds `Resource`, `Actor`, `Op` (`OpGet`, `OpList`, `OpCreate`, `OpReplace`, `OpPatch`, `OpDelete`, `OpRestore`)
-  and `IncludeDeleted` (a get or a list that asks to see deleted records).
+  and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
+  before and after it (see "What a rule sees of a write").
 - `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
   The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
-- A filter is `z0.Eq(field, v)` or `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref` and an `Enum` can be in a
-  list). `field` is `id`, `created_at`, `updated_at` or any field of the resource, whether or not it is declared `Filter()`: a
-  field without an index is scanned. A value of the wrong type is an error, never a guess. A client cannot make a filter.
+- A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref` and an `Enum` can be in a
+  list) or a range, `z0.Lt`, `z0.Lte`, `z0.Gt` and `z0.Gte(field, v)` (only an `Int`, a `Time`, a `Date` and a `Decimal` have an
+  order; a record with no value for the field is outside the scope). `field` is `id`, `created_at`, `updated_at`,
+  `created_by`, `updated_by` or any field of the resource, whether or not it is declared `Filter()`: a field without an
+  index is scanned. `created_by` and `updated_by` are stamped from the actor, so a client cannot forge them. A value of the wrong type is an error, never a guess. A client cannot make a filter.
 - `z0.Reader` has `Get(resource, id)` and `List(resource, limit, filters...)` (limit 1 to 200, oldest first). It reads the
   transaction of the request, **raw**: no rule applies to it, so a rule reads memberships and grants whatever their own
   rules say. It sees live records only, not deleted ones.
@@ -49,15 +52,76 @@ resource, and a forgotten one is closed, not open.
 - **get, replace, patch, delete, restore of an id**: the record is looked up and tested against the scope the rule gives for
   that operation. A record outside the scope, one that is not there and, for replace, patch and delete, one that is deleted
   all answer 404 with the same body: nobody learns that an invisible record exists. A visible record whose operation the
-  rule denies answers 403. Restoring a live record that is visible says ok and changes nothing.
+  rule denies answers 403. Restoring a live record that is visible says ok and changes nothing. A write to an id reads the
+  record first: an id with no record answers 404 and the rule is not asked.
+- **a refusal of a record the actor cannot get**: a write to an id that the rule refuses (it denies, it fails, the new
+  record is outside the scope, or the merged record is not valid) answers 404, like an absent id, when the actor cannot
+  *get* the record: the rule is asked once more, for a get without `IncludeDeleted`, and its scope is tested against the
+  stored record, deleted or not. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
+  has no record to hide and is always 403.
 - **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
   policy's: when a rule's answer changes, the cursors made before it stop working.
 - **create, replace, patch**: the new record must satisfy the scope of the operation, else 403 and nothing is written. A
-  user cannot put a record out of their own reach, or into another team's.
+  user cannot put a record out of their own reach, or into another team's. For a replace and a patch the new record is
+  tested first, then the old one: a visible record that a patch would move out of the scope answers 403, one whose old
+  state is outside the scope answers 404.
 - **every id a write names** (check A): a `Ref` must name a record the actor can *get*, under the rule of the target's own
   resource. One they cannot get, a closed resource or an absent one all answer 400 `unknown_reference`, as if absent. The
   scope of the write itself does not decide this.
+
+## What a rule sees of a write
+
+`req.Old` is the record as it is stored, read raw (before any scope), and `req.New` the record the write would leave:
+
+| operation | `Old` | `New` |
+| --- | --- | --- |
+| get, list | nil | nil |
+| create | nil | the new record |
+| replace, patch | the live record | the new record: system fields stamped, a patch merged and checked |
+| delete | the live record | nil |
+| restore | the record, deleted or not | nil |
+
+The rule is asked once for a write, after the record is found and the new one built, before any scope is tested. The
+records are copies: changing them changes nothing. Their values are in the form a client sees, not Go's: an `Int` is a
+`json.Number` (never an `int64`), a `Time` and a `Date` are strings, a `Ref` is the id as a string; `created_by` and
+`updated_by` are there as for any record. A rule that does not look at them is as it was.
+
+Rules that the scope alone cannot say (pieces of a rule, not a program):
+
+```text
+// An invoice that is locked is not changed again, not even to unlock it; locking it is allowed.
+if req.Old != nil && req.Old["locked"] == true {
+	return z0.Deny(), nil
+}
+
+// The lines of a locked invoice are not changed: the rule reads the invoice through the Reader, from the old line and the
+// new one (a line may be moved from one invoice to another).
+for _, line := range []map[string]any{req.Old, req.New} {
+	if line == nil {
+		continue
+	}
+	inv, ok, err := r.Get("invoice", line["invoice_id"].(string))
+	if err != nil {
+		return z0.Deny(), err
+	}
+	if ok && inv["locked"] == true {
+		return z0.Deny(), nil
+	}
+}
+
+// An actor writes an amount of up to 100 (the new record must satisfy the scope); anyone reads.
+if req.Op == z0.OpGet || req.Op == z0.OpList {
+	return z0.Allow(), nil
+}
+return z0.Allow(z0.Lte("amount", 100)), nil
+
+// A user changes what they created.
+return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+```
+
+A rule that reads another record in a write conflicts with a concurrent write of that record (the transaction runs again):
+that is the invariant holding.
 
 POST /batch and the MCP `run` tool call the same code as the resource paths: a delete a rule refuses is refused in a
 batch item (403, and the batch is rolled back) and through MCP as it is on `DELETE`.
@@ -180,7 +244,15 @@ attributes (the teams of the actor) and build them.
   the two differently lists a live record that a get refuses (403), or the reverse. For deleted records they agree. Answer
   the same scope in both cases unless the rule must tell them apart.
 - **A write answers with the whole record.** A rule whose write scope is wider than its get scope lets the actor read what
-  they changed: a patch of a record they cannot get answers 200 with it. Keep the write scope inside the get scope.
+  they changed: a patch of a record they cannot get answers 200 with it. Keep the write scope inside the get scope:
+  otherwise the status of a write (200 or 400 against 404) gives the record away, not only the body it returns, and a
+  record the actor cannot get is no longer indistinguishable from an absent id.
+- **A closed resource answers GET 403 but a write to an id 404.** A resource with no rule while another has one, and a rule
+  that denies everything, refuse a get, a list and a create with 403; a patch, a replace, a delete or a restore of an id
+  answers 404, since the actor can get nothing there (the same as an absent id).
+- **A restore asks the rule as a restore.** It is asked with `OpRestore` and `IncludeDeleted` false, `Old` the deleted record
+  and `New` nil; the record it makes live is not tested against the scope. A restore of a deleted record that the get scope
+  shows is refused with 403, otherwise 404.
 - **A rule that reads can leak through its answer.** The Reader is raw: a rule that returns a different scope for a user
   because of a record that user cannot see (a membership of someone else's) shows that record's existence by the answer.
 - **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong
