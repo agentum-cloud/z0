@@ -145,7 +145,7 @@ func TestTheScopeGuardSeesASubpackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	src := "package p\nimport \"github.com/agentum-cloud/z0/internal/model\"\nfunc f(tx model.Tx) { tx.Get(\"a\", \"b\") }\n"
 	if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
