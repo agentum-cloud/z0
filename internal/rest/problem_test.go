@@ -149,7 +149,7 @@ func TestTheCodesAreOneList(t *testing.T) {
 // capital must be an element of problemCodes or model.FieldCodes, which hold nothing else, and must be used once more.
 func codesOfTheProgram(t *testing.T) {
 	t.Helper()
-	declared, listed := map[string]bool{}, map[string]bool{}
+	declared, listed, top, sent := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	uses := map[string]int{}
 	fset := token.NewFileSet()
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
@@ -175,7 +175,20 @@ func codesOfTheProgram(t *testing.T) {
 					}
 					if (id.Name == "problemCodes" || id.Name == "FieldCodes") && i < len(n.Values) {
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
-							listed[strings.TrimPrefix(types.ExprString(e), "model.")] = true
+							c := strings.TrimPrefix(types.ExprString(e), "model.")
+							listed[c], top[c] = true, top[c] || id.Name == "problemCodes"
+						}
+					}
+				}
+			case *ast.AssignStmt: // inv.Code = c
+				if sel, ok := n.Lhs[0].(*ast.SelectorExpr); ok && sel.Sel.Name == "Code" && strings.Contains(path, "engine") {
+					sent[strings.TrimPrefix(types.ExprString(n.Rhs[0]), "model.")] = true
+				}
+			case *ast.CompositeLit: // &Invalid{Code: c}
+				if id, ok := n.Type.(*ast.Ident); ok && id.Name == "Invalid" {
+					for _, e := range n.Elts {
+						if kv, ok := e.(*ast.KeyValueExpr); ok && types.ExprString(kv.Key) == "Code" {
+							sent[strings.TrimPrefix(types.ExprString(kv.Value), "model.")] = true
 						}
 					}
 				}
@@ -198,6 +211,14 @@ func codesOfTheProgram(t *testing.T) {
 		}
 		if uses[c] < 3 { // its declaration, its place in the list, and a place that sends it
 			t.Errorf("%s is declared but never sent (its declaration and its list are two of the three uses)", c)
+		}
+	}
+	if len(sent) == 0 {
+		t.Fatal("found no Invalid.Code in the engine, the walk misses it")
+	}
+	for c := range sent { // an Invalid.Code is the code of the top-level problem
+		if !top[c] {
+			t.Errorf("the engine sends %s as the code of a problem and problemCodes does not list it", c)
 		}
 	}
 	for c := range listed {

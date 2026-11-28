@@ -240,9 +240,11 @@ const (
 	CodeTooLarge     = "too_large"           // a number above Max
 	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
 	CodeInvalidID    = "invalid_id"          // an id a client chose that is not a UUID version 4
-
-	CodeUnknownReference = "unknown_reference" // an edge that names a record that is not there, or is deleted
 )
 
+// CodeUnknownReference is the code of an edge that names a record that is not there, or is deleted: the answer's own
+// code and that of the fault of the field, so it is listed with the codes of the problem (problemCodes), not FieldCodes.
+const CodeUnknownReference = "unknown_reference"
+
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeUnknownReference}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID}

@@ -145,7 +145,8 @@
               "key_reused",
               "invalid_host",
               "invalid_origin",
-              "internal_error"
+              "internal_error",
+              "unknown_reference"
             ],
             "type": "string"
           },
@@ -169,7 +170,6 @@
                     "too_large",
                     "forbidden_character",
                     "invalid_id",
-                    "unknown_reference",
                     "no_such_path",
                     "method_not_allowed",
                     "invalid_query",
@@ -191,7 +191,8 @@
                     "key_reused",
                     "invalid_host",
                     "invalid_origin",
-                    "internal_error"
+                    "internal_error",
+                    "unknown_reference"
                   ],
                   "type": "string"
                 },
