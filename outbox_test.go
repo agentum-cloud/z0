@@ -187,6 +187,56 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 	}
 }
 
+// A runner that dies holding a message (here: one whose handler never returns) is recovered by the lease: another app delivers the same
+// message, with the same id.
+func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
+	u := scratch(t)
+	var o, e syncBuffer
+	nop := WithHandler(func(context.Context, Event) error { return nil })
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, nop); code != 0 {
+		t.Fatal(e.String())
+	}
+	exec(t, u, o.String())
+	old := handlerGrace
+	handlerGrace = 100 * time.Millisecond
+	defer func() { handlerGrace = old }()
+	t.Setenv("DATABASE_URL", u)
+	short := func(c *config) {
+		c.tune = func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond }
+	}
+	in, release := make(chan string, 1), make(chan struct{})
+	defer close(release)
+	a, err := New([]Interface{Order{}}, short, WithHandler(func(_ context.Context, ev Event) error {
+		in <- ev.ID
+		<-release // the runner "dies": its handler never ends
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ts := httptest.NewServer(a)
+	defer ts.Close()
+	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
+		t.Fatalf("%d %s", c, b)
+	}
+	first := <-in
+	got := make(chan string, 1)
+	b, err := New([]Interface{Order{}}, short, WithHandler(func(_ context.Context, ev Event) error { got <- ev.ID; return nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	select {
+	case id := <-got:
+		if id != first {
+			t.Errorf("redelivered as %s, first delivery %s", id, first)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the message was not delivered again after its lease")
+	}
+}
+
 func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	g := envOf("Z0_DEV_DATABASE_URL", scratch(t))
 	dir := t.TempDir() + "/migrations"
