@@ -116,6 +116,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if cmd == "mcp" {
 		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, newConfig(opts))
 	}
+	if cmd != "serve" {
+		return usageError(stderr)
+	}
 	return serve(ctx, rs, getenv, stdout, stderr, newConfig(opts))
 }
 

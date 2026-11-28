@@ -59,3 +59,13 @@ func TestOnlyTheTableDispatches(t *testing.T) {
 		}
 	}
 }
+
+// A row of the table with no dispatch is refused, not served: only serve is the fall-through.
+func TestARowWithoutDispatchIsRefused(t *testing.T) {
+	all := commands
+	t.Cleanup(func() { commands = all })
+	commands = append(slices.Clone(all), struct{ use, does string }{"foo", "a row that run does not dispatch"})
+	if code, out, errs := do(t, envOf(), []Interface{Order{}}, "foo"); code != 2 || out != "" || !strings.Contains(errs, "usage:") {
+		t.Errorf("a row with no dispatch: %d %q %q", code, out, errs)
+	}
+}
