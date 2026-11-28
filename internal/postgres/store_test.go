@@ -103,7 +103,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	holding, release, done := make(chan string), make(chan struct{}), make(chan error)
+	holding, release, done := make(chan string, 8), make(chan struct{}), make(chan error) // a transaction PostgreSQL cannot serialize runs again: its sends must not block
 	go func() {
 		done <- s.Do(t.Context(), func(tx model.Tx) error {
 			m, ok, err := tx.Claim("a", at, time.Minute, 10)
@@ -116,7 +116,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 		})
 	}()
 	first := <-holding
-	got := make(chan model.Message, 1)
+	got := make(chan model.Message, 8)
 	go func() {
 		_ = s.Do(t.Context(), func(tx model.Tx) error {
 			m, ok, err := tx.Claim("b", at, time.Minute, 10)
