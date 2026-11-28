@@ -89,16 +89,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if len(args) > 0 {
 		cmd, rest = args[0], args[1:]
 	}
-	switch cmd {
-	case "serve", "ddl", "mcp":
-		f := flagSet(cmd, stderr)
-		if f.Parse(rest) != nil || f.NArg() != 0 {
-			return usageError(stderr)
-		}
-	case "migrate":
+	if cmd == "migrate" {
 		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
-	default:
+	}
+	if !known(cmd) {
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
+		return usageError(stderr)
+	}
+	if f := flagSet(cmd, stderr); f.Parse(rest) != nil || f.NArg() != 0 {
 		return usageError(stderr)
 	}
 	rs, err := resources(schemas)

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,6 +30,23 @@ var commands = []struct{ use, does string }{
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
 }
 
+// words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.
+func words(use string) []string {
+	var w []string
+	for _, x := range strings.Fields(strings.Trim(use, "[]")) {
+		if x != strings.ToUpper(x) {
+			w = append(w, x)
+		}
+	}
+	return w
+}
+
+// known says whether the words (a command, or migrate and its subcommand) name a row of the table: run and migrateCommand
+// dispatch only what is here, so a command cannot be added to a switch alone.
+func known(w ...string) bool {
+	return slices.ContainsFunc(commands, func(c struct{ use, does string }) bool { return slices.Equal(words(c.use), w) })
+}
+
 // usage is the text printed for a command line that is wrong.
 func usage() string {
 	var b strings.Builder
@@ -45,7 +63,7 @@ func usage() string {
 
 // migrateCommand runs migrate diff NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
 func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
-	if len(args) == 0 || args[0] != "diff" && args[0] != "lint" && args[0] != "check" && args[0] != "hash" {
+	if len(args) == 0 || !known("migrate", args[0]) {
 		return usageError(stderr)
 	}
 	sub := args[0]

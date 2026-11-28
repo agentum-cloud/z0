@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,17 +31,31 @@ func TestCommandListIsTheSameEverywhere(t *testing.T) {
 		}
 	}
 	for _, c := range commands {
-		var name []string // the words of use that are not an argument (NAME)
-		for _, w := range strings.Fields(strings.Trim(c.use, "[]")) {
-			if w != strings.ToUpper(w) {
-				name = append(name, w)
-			}
-		}
+		name := words(c.use)
 		if !strings.Contains(string(readme), "| `"+c.use+"` |") {
 			t.Errorf("README.md has no table row for `%s`", c.use)
 		}
 		if !strings.Contains(strings.Join(strings.Fields(doc), " "), strings.Join(name, " ")) {
 			t.Errorf("the doc comment of Run does not name the command %q", strings.Join(name, " "))
+		}
+	}
+}
+
+// run and migrateCommand dispatch only what the table lists: a command whose row is gone is unknown (exit 2 and the usage), and a
+// word that no row has never was one.
+func TestOnlyTheTableDispatches(t *testing.T) {
+	for _, w := range [][]string{{"bogus"}, {"migrate"}, {"migrate", "bogus"}, {"hash"}, {}} {
+		if known(w...) {
+			t.Errorf("known(%q) is true", w)
+		}
+	}
+	all := commands
+	t.Cleanup(func() { commands = all })
+	for i, c := range all {
+		args := words(c.use)
+		commands = append(slices.Clone(all[:i]), all[i+1:]...)
+		if code, out, errs := do(t, envOf(), []Interface{Order{}}, args...); code != 2 || out != "" || !strings.Contains(errs, "usage:") {
+			t.Errorf("without the row of %q: %d %q %q", c.use, code, out, errs)
 		}
 	}
 }
