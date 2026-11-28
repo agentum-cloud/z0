@@ -4,7 +4,11 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
@@ -288,5 +292,27 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 	a.deny[model.ActionRestore] = true
 	if ok, err := answer("restore", a.id["gone"]); ok || !isRefusal(err) {
 		t.Errorf("a refused restore of a deleted record the actor can get: %v %v, want a refusal", ok, err)
+	}
+}
+
+// An error of the rule on a write to a record the actor cannot get answers not found, and is logged all the same.
+func TestARuleErrorUnderANotFoundIsLogged(t *testing.T) {
+	a := newApp(t, true)
+	inner := a.doc.Policy
+	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		if req.Op == model.ActionPatch {
+			return model.Decision{}, errors.New("the rule failed on the stored record")
+		}
+		return inner(ctx, rd, req)
+	}
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+	if ok, err := a.patchDoc(as(t, "alice"), a.id["db"], model.Record{"title": "x"}); ok || err != nil { // team b: not hers to get
+		t.Fatalf("a failing rule on a record of another team: %v %v, want not found", ok, err)
+	}
+	if log := buf.String(); !strings.Contains(log, "level=ERROR") || !strings.Contains(log, "resource=doc") || !strings.Contains(log, "the rule failed on the stored record") {
+		t.Errorf("the error of the rule is not logged: %q", log)
 	}
 }

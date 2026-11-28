@@ -39,8 +39,10 @@ the resource, never shown. (An answer that depended on a panic would tell a reco
 A get of a deleted record asks the
 rule twice, first as for a live one, then with `IncludeDeleted` set; a refusal of the second is a 404.
 
-An error the rule returns refuses the request: 403, logged at error level, never shown to the client (the body says only
-that a policy refused it). An error of the Reader is the database's and is not a refusal: it is returned as it is, so a
+An error the rule returns refuses the request: 403 (404 when the request is a write to a record the actor cannot get,
+below), logged at error level with the resource whichever it is, never shown to the client (the body says only that a policy
+refused it). The text of the error and the value of a panic go to the log as they are, so keep the data of a record out of
+them. An error of the Reader is the database's and is not a refusal: it is returned as it is, so a
 serialization failure is retried and a database that fails answers 5xx. Return the Reader's error, never `Deny()` for it.
 
 ## Closed once any policy exists
@@ -58,8 +60,9 @@ resource, and a forgotten one is closed, not open.
   record first: an id with no record answers 404 and the rule is not asked.
 - **a refusal of a record the actor cannot get**: a write to an id that the rule refuses (it denies, it fails, the new
   record is outside the scope, or the merged record is not valid) answers 404, like an absent id, when the actor cannot
-  *get* the record, which means that a GET of it would return it: the rule is asked once more, as a get without
-  `IncludeDeleted` for a live record and with it for a deleted one, and the scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
+  *get* the record, which means that a GET of it would return it: the rule is asked once more for a live record
+  (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`), and the
+  scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
   has no record to hide and is always 403.
 - **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
@@ -103,7 +106,8 @@ for _, line := range []map[string]any{req.Old, req.New} {
 	if line == nil {
 		continue
 	}
-	inv, ok, err := r.Get("invoice", line["invoice_id"].(string))
+	id, _ := line["invoice_id"].(string)
+	inv, ok, err := r.Get("invoice", id)
 	if err != nil {
 		return z0.Deny(), err
 	}
