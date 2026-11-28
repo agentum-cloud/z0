@@ -95,7 +95,7 @@ func FilterParams(r Resource) []Param {
 			continue
 		}
 		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum})
-		if f.Type == Ref || f.Enum != nil {
+		if Ops[In].Allows(f.Type, f.Enum != nil) {
 			ps = append(ps, Param{Name: f.Name + "_in", Field: f.Name, Type: f.Type, Op: In, Enum: f.Enum})
 		}
 		if ordered(f.Type) {

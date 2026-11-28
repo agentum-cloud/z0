@@ -105,7 +105,7 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 		if !ok {
 			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
 		}
-		if c.op == In && t != Ref && !enum {
+		if !Ops[c.op].Allows(t, enum) {
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref and an Enum can be", r.Name, c.field)
 		}
 		if c.op == In && (len(c.vals) == 0 || len(c.vals) > MaxLimit) {
