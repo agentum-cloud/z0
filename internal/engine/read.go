@@ -5,17 +5,19 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Get reads the record id of r in a read-only transaction of s. A deleted record
-// is found only when withDeleted says so (a hypermedia document offers its restore). A record outside the scope
-// of the actor is not found, as one that is not there.
+// Get reads the record id of r in a read-only transaction of s. A deleted record is found only when withDeleted says so (a
+// hypermedia document offers its restore). The rule is asked about live records first; it is asked about deleted ones only
+// for a record found deleted, and a refusal then is not found. A record outside the scope of the actor is not found, as one
+// that is not there.
 func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		sc, err := scope(ctx, tx, r, model.ActionGet, withDeleted)
+		sc, err := scope(ctx, tx, r, model.ActionGet, false)
 		if err != nil {
 			return err
 		}
@@ -24,10 +26,23 @@ func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDe
 		} else {
 			rec, ok, err = GetLive(tx, r.Name, id)
 		}
+		if err != nil {
+			return err
+		}
+		if ok && !model.IsLive(rec) {
+			sc, err = scope(ctx, tx, r, model.ActionGet, true)
+			if _, refused := errors.AsType[*model.Refusal](err); refused {
+				rec, ok = nil, false
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
 		if ok && !model.Matches(sc, rec) {
 			rec, ok = nil, false
 		}
-		return
+		return nil
 	})
 	return
 }
