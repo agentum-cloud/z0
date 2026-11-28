@@ -237,7 +237,7 @@ There is no authentication yet; `/mcp` is as open as the API.
 - A middleware that wraps the `http.ResponseWriter` must keep `http.Flusher`: embed nothing, give it an `Unwrap() http.ResponseWriter` method and flush through `http.NewResponseController(w)`, or `/mcp` breaks.
 - An authentication middleware also guards `/healthz`: let that path through, or the probe of the orchestrator fails.
 
-```go
+```
 func authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
