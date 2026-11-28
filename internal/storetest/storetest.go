@@ -179,6 +179,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"Queries":       queries,
 		"Types":         types,
 		"EveryType":     everyType,
+		"ScopeMatches":  scopeMatchesStore,
 		"UnknownOp":     unknownOp,
 		"Unique":        unique,
 		"Transactions":  transactions,

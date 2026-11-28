@@ -46,11 +46,14 @@ type Label struct{ Schema } // no rule: closed once Doc has one
 
 func (Label) Fields() []Field { return []Field{String("name").MaxLen(20)} }
 
-func asUser(a *App, user, method, path, body string) (int, string) {
+func asUser(a *App, user, method, path, body string, hdr ...string) (int, string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Host = "localhost"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	w := httptest.NewRecorder()
 	a.ServeHTTP(w, req.WithContext(WithActor(req.Context(), user)))
@@ -144,5 +147,123 @@ func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
 	}
 	if c, b := post("GET", "/note2s/"+rec.ID, ""); c != 200 {
 		t.Errorf("the record is gone: %d %s", c, b)
+	}
+}
+
+// A Page belongs to its owner, who reads and writes it; the "auditor" sees every page, deleted ones too. A rule that does not
+// let a request include deleted pages refuses it.
+type Page struct{ Schema }
+
+func (Page) Fields() []Field {
+	return []Field{String("title").MaxLen(50), String("owner").MaxLen(20).Filter()}
+}
+
+func (Page) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		switch {
+		case req.Actor == "auditor":
+			return Allow(), nil
+		case req.IncludeDeleted || req.Actor == "":
+			return Deny(), nil
+		}
+		return Allow(Eq("owner", req.Actor)), nil
+	}
+}
+
+// A Remark names a page and is its author's alone, whatever page it names.
+type Remark struct{ Schema }
+
+func (Remark) Fields() []Field { return []Field{String("author").MaxLen(20).Filter()} }
+func (Remark) Edges() []Edge   { return []Edge{To("page", Page{})} }
+func (Remark) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		return Allow(Eq("author", req.Actor)), nil
+	}
+}
+
+func idOf(t *testing.T, body string) string {
+	t.Helper()
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &rec); err != nil || rec.ID == "" {
+		t.Fatalf("no record in %s", body)
+	}
+	return rec.ID
+}
+
+func newPageApp(t *testing.T) *App {
+	t.Helper()
+	a, err := New([]Interface{Page{}, Remark{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	return a
+}
+
+// Check A: a write that names a record names one its actor can get under the rule of that record's own resource, else the
+// record is as if absent (400 unknown_reference) whatever the write's own rule says. Check B: a delete counts every live
+// record that names the one deleted, the ones the actor cannot see too (409 referenced).
+func TestAReferenceNamesOnlyWhatTheActorCanGet(t *testing.T) {
+	a := newPageApp(t)
+	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"t","owner":"alice"}`)
+	alices := idOf(t, b)
+	_, b = asUser(a, "bob", "POST", "/pages", `{"title":"t","owner":"bob"}`)
+	bobs := idOf(t, b)
+
+	if c, b := asUser(a, "alice", "POST", "/remarks", `{"author":"alice","page_id":"`+alices+`"}`); c != 201 {
+		t.Fatalf("a remark that names alice's own page: %d %s", c, b)
+	}
+	if c, b := asUser(a, "alice", "POST", "/remarks", `{"author":"alice","page_id":"`+bobs+`"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+		t.Errorf("a remark that names bob's page: %d %s", c, b)
+	}
+	if c, b := asUser(a, "alice", "POST", "/remarks", `{"author":"alice","page_id":"00000000-0000-4000-8000-000000000000"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+		t.Errorf("a page that is not there: %d %s", c, b) // the same answer as bob's page: nothing tells them apart
+	}
+	_, b = asUser(a, "auditor", "POST", "/remarks", `{"author":"auditor","page_id":"`+bobs+`"}`)
+	remark := idOf(t, b) // the auditor can get bob's page, and its own scope for a remark has nothing to do with it
+
+	// bob cannot see the auditor's remark, and still cannot delete his page while it names it.
+	if c, b := asUser(a, "bob", "GET", "/remarks/"+remark, ""); c != 404 {
+		t.Errorf("bob reads the auditor's remark: %d %s", c, b)
+	}
+	if c, b := asUser(a, "bob", "DELETE", "/pages/"+bobs, "", "If-Match", `"1.z0"`); c != 409 || !strings.Contains(b, `"referenced"`) {
+		t.Errorf("bob deletes a page that a remark he cannot see names: %d %s", c, b)
+	}
+	if c, _ := asUser(a, "bob", "GET", "/pages/"+bobs, ""); c != 200 {
+		t.Errorf("the page is gone: %d", c)
+	}
+}
+
+// include_deleted reaches the rule: a rule that refuses it answers 403, one that allows it lists the deleted records under the
+// same scope that a get uses.
+func TestIncludeDeletedReachesTheRule(t *testing.T) {
+	a := newPageApp(t)
+	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"gone","owner":"alice"}`)
+	id := idOf(t, b)
+	if c, b := asUser(a, "alice", "DELETE", "/pages/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
+		t.Fatalf("delete: %d %s", c, b)
+	}
+	_, b = asUser(a, "bob", "POST", "/pages", `{"title":"other","owner":"bob"}`)
+	idOf(t, b)
+	if c, b := asUser(a, "alice", "GET", "/pages", ""); c != 200 || strings.Contains(b, `"gone"`) {
+		t.Errorf("alice lists: %d %s", c, b)
+	}
+	if c, b := asUser(a, "alice", "GET", "/pages?include_deleted=true", ""); c != 403 || !strings.Contains(b, `"forbidden"`) {
+		t.Errorf("alice lists with deleted, her rule refuses it: %d %s", c, b)
+	}
+	c, b := asUser(a, "auditor", "GET", "/pages?include_deleted=true", "")
+	if c != 200 || !strings.Contains(b, `"gone"`) || !strings.Contains(b, `"other"`) {
+		t.Errorf("the auditor lists with deleted: %d %s", c, b)
+	}
+	if c, b := asUser(a, "auditor", "GET", "/pages", ""); c != 200 || strings.Contains(b, `"gone"`) {
+		t.Errorf("the auditor lists without deleted: %d %s", c, b)
+	}
+	for user, want := range map[string]int{"auditor": 200, "alice": 403, "bob": 403} {
+		if c, b := asUser(a, user, "GET", "/pages/"+id, "", "Accept", "application/vnd.z0+json"); c != want {
+			t.Errorf("%s gets the deleted page where deleted records are seen: %d %s, want %d", user, c, b, want)
+		}
+	}
+	if c, _ := asUser(a, "alice", "GET", "/pages/"+id, ""); c != 404 {
+		t.Errorf("alice gets the deleted page as plain JSON: %d, want 404", c)
 	}
 }
