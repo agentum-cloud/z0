@@ -5,6 +5,7 @@ package rest
 
 import (
 	"fmt"
+	"math"
 	"mime"
 	"net/http"
 	"strconv"
@@ -39,7 +40,7 @@ func weights(req *http.Request) map[string]float64 {
 		}
 		q := 1.0
 		if s, ok := params["q"]; ok {
-			if v, err := strconv.ParseFloat(s, 64); err == nil {
+			if v, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(v) {
 				q = v
 			}
 		}

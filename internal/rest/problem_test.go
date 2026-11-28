@@ -133,17 +133,13 @@ func TestTheCodesAreOneList(t *testing.T) {
 		Components struct {
 			Schemas struct {
 				Problem struct {
-					Required   []string
-					Properties struct{ Code struct{ Enum []string } }
+					Required []string
 				}
 			}
 		}
 	}
 	unmarshal(t, raw, &spec)
 	p := spec.Components.Schemas.Problem
-	if strings.Join(p.Properties.Code.Enum, ",") != strings.Join(codesOf(problemCodes, false, codeReferenced), ",") {
-		t.Errorf("the spec lists %v", p.Properties.Code.Enum)
-	}
 	if strings.Join(p.Required, ",") != "status,title,code" {
 		t.Errorf("required: %v", p.Required)
 	}

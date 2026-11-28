@@ -325,7 +325,7 @@ func twoResources(t *testing.T, opts ...Option) http.Handler {
 
 func TestTheEntry(t *testing.T) {
 	h := twoResources(t)
-	for _, accept := range []string{"", "*/*", mediaHyper, "application/*", "application/json, " + mediaHyper + ";q=0.1"} {
+	for _, accept := range []string{"", "*/*", mediaHyper, "application/*", "application/json, " + mediaHyper + ";q=0.1", mediaHyper + ";q=nan, */*", "*/*;q=bad"} {
 		hdr := map[string]string{}
 		if accept != "" {
 			hdr["Accept"] = accept
