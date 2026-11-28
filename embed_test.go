@@ -89,3 +89,6 @@ func TestAnAmbiguousEmbeddedMethodIsRefused(t *testing.T) {
 		t.Errorf("the resource's own method wins: %+v", rs[0])
 	}
 }
+
+// The embedded fields are read only through reflection; this reads them once so that the linter sees them used.
+var _ = []any{twoMixins{}.mixA, twoMixins{}.mixB, nestedMixins{}.holder, holder{}.mixA, holder{}.mixB, oneMixin{}.mixA, ownOverTwoMixins{}.mixA, ownOverTwoMixins{}.mixB}
