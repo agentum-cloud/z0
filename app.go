@@ -58,6 +58,9 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		closeStore()
 		return nil, err
 	}
+	for i := len(c.mw) - 1; i >= 0; i-- {
+		h = c.mw[i](h)
+	}
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: rest.Guard(h, allowedHosts(getenv("Z0_ALLOWED_HOSTS"))), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
 	a.stopOutbox = startOutbox(store, c)

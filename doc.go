@@ -41,10 +41,13 @@
 // [WithHandler] hands every successful write to a function of yours as an [Event], written in the transaction of the write and delivered
 // at least once, retried with a back-off, so the function must do its effect once per [Event].ID (docs/outbox.md).
 //
+// [WithMiddleware] wraps every path in a handler of yours, such as authentication that calls [WithActor]; it runs inside the Host check and
+// the deadline, around every path.
+//
 // # Stability
 //
 // Until v1, a minor release may break the Go API; these do not change without a major release: the commands serve, ddl, mcp,
 // migrate diff|lint|check|hash and exit codes 0 (done), 1 (could not do the work), 2 (the command line or the environment is wrong); the variables DATABASE_URL, Z0_STORE, PORT, Z0_LISTEN, Z0_ALLOWED_HOSTS, Z0_SCHEMA_CHECK,
-// Z0_DEV_DATABASE_URL; -dir default z0/migrations; z0 init, z0 generate [-check], the file schemas_gen.go and its All; the media type
+// Z0_DEV_DATABASE_URL, Z0_ACTOR; -dir default z0/migrations; z0 init, z0 generate [-check], the file schemas_gen.go and its All; the media type
 // application/vnd.z0+json, its control names and problem codes; the MCP tools open and run.
 package z0

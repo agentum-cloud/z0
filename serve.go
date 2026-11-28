@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -166,6 +167,8 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		return nil, nil, wrongSetup(errors.New("WithHandler is given twice: one handler gets every event, so make one that does both"))
 	case c.handlers == 1 && c.handler == nil:
 		return nil, nil, wrongSetup(errors.New("WithHandler is given a nil handler"))
+	case slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }):
+		return nil, nil, wrongSetup(errors.New("WithMiddleware is given a nil function"))
 	case c.memory:
 		return memstore.New(rs...), func() {}, nil
 	case c.pool != nil:

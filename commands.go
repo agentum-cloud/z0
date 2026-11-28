@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -146,6 +148,15 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 	api, err := newAPI(rs, store, c)
 	if err != nil {
 		return fail(err)
+	}
+	if id := getenv("Z0_ACTOR"); id != "" {
+		if !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
+			return fail(wrongSetup(errors.New("Z0_ACTOR is not valid text")))
+		}
+		inner := api
+		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
+		})
 	}
 	srv, err := newMCP(api, c)
 	if err != nil {

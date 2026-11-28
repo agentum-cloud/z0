@@ -34,6 +34,7 @@ type config struct {
 	noMCP      bool
 	pool       *pgxpool.Pool
 	memory     bool
+	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
 	handler    func(context.Context, Event) error
 	handlers   int                  // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
 	tune       func(*outbox.Runner) // a test sets the lease and the clock of the runner
@@ -63,6 +64,13 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // hold (docs/outbox.md).
 func WithHandler(h func(ctx context.Context, e Event) error) Option {
 	return func(c *config) { c.handler, c.handlers = h, c.handlers+1 }
+}
+
+// WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
+// deadline and the Host and Origin check, so a request of a foreign Host never reaches it. Given several, the first given is the
+// outermost. The in-process hop of /mcp to the API does not run it again; the actor it set with [WithActor] still arrives.
+func WithMiddleware(mw func(http.Handler) http.Handler) Option {
+	return func(c *config) { c.mw = append(c.mw, mw) }
 }
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
