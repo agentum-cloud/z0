@@ -70,6 +70,9 @@ func TestAReaderSerializationFailureIsRetriedNotRefused(t *testing.T) {
 	err = store.Do(ctx, func(tx model.Tx) error {
 		runs++
 		_, _, err := engine.OpDelete(ctx, failOnce{tx, "member", &pgconn.PgError{Code: "40001"}, &failed}, doc, id, model.Stamp{}, 0)
+		if _, ok := errors.AsType[*model.Refusal](err); ok {
+			t.Errorf("the error of the database came out as a refusal: %v", err)
+		}
 		return err
 	})
 	if err != nil || runs != 2 || evaluated != 2 {
