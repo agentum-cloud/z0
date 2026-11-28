@@ -18,7 +18,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
 
 ## What is promised
 
-- **Written with the write.** A create, replace, patch, delete or restore that commits leaves exactly one message; one that
+- **Written with the write.** A create, update, patch, delete or restore that commits leaves exactly one message; one that
   is refused (a 4xx, a policy refusal, a conflict) or rolled back leaves none. A transaction that PostgreSQL asks to run again
   (40001) leaves one. `POST /batch` of n changes leaves n messages in its one transaction. A request repeated with the same
   `Idempotency-Key` writes nothing, so it leaves nothing. A delete is the op `delete` and its undoing is `restore`.

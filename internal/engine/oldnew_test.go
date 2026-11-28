@@ -252,8 +252,8 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 			_, ok, err = engine.OpRestore(ctx, tx, a.doc, id, model.Stamp{}, 0)
 			return
 		},
-		"replace": func(tx model.Tx, id string) (ok bool, err error) {
-			_, ok, err = engine.OpReplace(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "a"}, model.Stamp{}, 0)
+		"update": func(tx model.Tx, id string) (ok bool, err error) {
+			_, ok, err = engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "a"}, model.Stamp{}, 0)
 			return
 		},
 		"patch": func(tx model.Tx, id string) (ok bool, err error) {
@@ -274,8 +274,8 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 		return ok, err
 	}
 	a.hideDeleted = true // every read that includes deleted records is refused; the live ones are as they were
-	for _, op := range []string{"restore", "replace", "patch", "delete"} {
-		a.deny[model.ActionRestore], a.deny[model.ActionReplace], a.deny[model.ActionPatch], a.deny[model.ActionDelete] = true, true, true, true
+	for _, op := range []string{"restore", "update", "patch", "delete"} {
+		a.deny[model.ActionRestore], a.deny[model.ActionUpdate], a.deny[model.ActionPatch], a.deny[model.ActionDelete] = true, true, true, true
 		for _, id := range []string{a.id["gone"], absent} {
 			if ok, err := answer(op, id); ok || err != nil {
 				t.Errorf("%s of %s with every write denied: %v %v, want not found", op, id, ok, err)

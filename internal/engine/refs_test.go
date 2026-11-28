@@ -29,7 +29,7 @@ func TestReferencesAreChecked(t *testing.T) {
 	customer, order, employee := rs[0], rs[1], rs[2]
 	by := model.Stamp{}
 	err := store.Do(t.Context(), func(tx model.Tx) error {
-		// check A: a create, a replace, a patch name a live target
+		// check A: a create, an update, a patch name a live target
 		_, err := engine.OpCreate(t.Context(), tx, order, model.Record{"customer_id": ghost}, by)
 		if inv, ok := errors.AsType[*engine.Invalid](err); !ok || inv.Code != model.CodeUnknownReference || inv.Errs[0].Field != "/customer_id" {
 			t.Errorf("an order of a customer nobody has: %v", err)
@@ -44,8 +44,8 @@ func TestReferencesAreChecked(t *testing.T) {
 			t.Errorf("an order of a customer: %v", err)
 			return nil
 		}
-		if _, _, err := engine.OpReplace(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
-			t.Error("a replace to a customer nobody has")
+		if _, _, err := engine.OpUpdate(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
+			t.Error("an update to a customer nobody has")
 		}
 		if _, _, err := engine.OpPatch(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
 			t.Error("a patch to a customer nobody has")

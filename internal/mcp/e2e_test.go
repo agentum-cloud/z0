@@ -249,7 +249,7 @@ func knowsOnlyTheEntry(t *testing.T, dbURL string) {
 		t.Fatalf("restore: %d %v", back.Status, back.Document)
 	}
 
-	// a replace, from the fields
+	// an update, from the fields
 	if r, isErr := a.run(self, "update", bodyFor(fields, "replaced"), back.ETag); isErr || !strings.HasPrefix(r.Document["title"].(string), "replaced") {
 		t.Fatalf("update: %d %v", r.Status, r.Document)
 	}

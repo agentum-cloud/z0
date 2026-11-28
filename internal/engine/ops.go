@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package engine holds the rules of the API, written once against model.Tx: what a create, a replace, a delete, a restore and
+// Package engine holds the rules of the API, written once against model.Tx: what a create, an update, a delete, a restore and
 // a patch do to a record and to its system fields, how a record is checked, and how the edges between records hold. Every
 // Store runs them unchanged, inside its own transaction.
 package engine
@@ -144,10 +144,10 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	return old, rec, true, nil
 }
 
-// OpReplace makes rec (the new user fields) the record id; ok is false when
+// OpUpdate makes rec (the new user fields) the record id; ok is false when
 // there is no live record the actor can see.
-func OpReplace(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, rec, ok, err := target(ctx, tx, r, model.ActionReplace, id, func(old model.Record) (model.Record, error) {
+func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	old, rec, ok, err := target(ctx, tx, r, model.ActionUpdate, id, func(old model.Record) (model.Record, error) {
 		return model.StampUpdate(old, rec, by), nil
 	})
 	if err != nil || !ok {
@@ -156,7 +156,7 @@ func OpReplace(ctx context.Context, tx model.Tx, r model.Resource, id string, re
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
-	return done(commit(ctx, tx, r, model.ActionReplace, rec, by))
+	return done(commit(ctx, tx, r, model.ActionUpdate, rec, by))
 }
 
 // OpPatch applies a merge patch to the live record id. The merged record

@@ -190,8 +190,8 @@ func TestDenyByDefault(t *testing.T) {
 					t.Errorf("%s %s: %v %v, want not found", r.Name, label, ok, err)
 				}
 			}
-			_, ok, err := engine.OpReplace(ctx, tx, r, id, rec, model.Stamp{}, 0)
-			notFound("replace", ok, err)
+			_, ok, err := engine.OpUpdate(ctx, tx, r, id, rec, model.Stamp{}, 0)
+			notFound("update", ok, err)
 			_, ok, err = engine.OpPatch(ctx, tx, r, id, rec, model.Stamp{}, 0)
 			notFound("patch", ok, err)
 			_, ok, err = engine.OpDelete(ctx, tx, r, id, model.Stamp{}, 0)
@@ -241,8 +241,8 @@ func TestInvisibleIsAbsent(t *testing.T) {
 		}
 		err := a.do(ctx, func(tx model.Tx) error {
 			for name, op := range map[string]func() (model.Record, bool, error){
-				"replace": func() (model.Record, bool, error) {
-					return engine.OpReplace(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "b"}, model.Stamp{}, 99)
+				"update": func() (model.Record, bool, error) {
+					return engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "b"}, model.Stamp{}, 99)
 				},
 				"patch": func() (model.Record, bool, error) {
 					return engine.OpPatch(ctx, tx, a.doc, id, model.Record{"title": "x"}, model.Stamp{}, 99)
@@ -260,7 +260,7 @@ func TestInvisibleIsAbsent(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	// a visible one that is deleted: replace, patch and delete find no live record, a restore finds the deleted one
+	// a visible one that is deleted: update, patch and delete find no live record, a restore finds the deleted one
 	a2 := as(t, "alice")
 	if err := a.do(a2, func(tx model.Tx) error {
 		if _, ok, err := engine.OpDelete(a2, tx, a.doc, a.id["gone"], model.Stamp{}, 0); ok || err != nil {
@@ -350,7 +350,7 @@ func TestRuleSeesTheRequest(t *testing.T) {
 	}
 }
 
-// write_within_scope: a create, replace or patch whose new record is outside the scope is refused and changes nothing.
+// write_within_scope: a create, update or patch whose new record is outside the scope is refused and changes nothing.
 func TestWriteWithinScope(t *testing.T) {
 	a := newApp(t, true)
 	ctx := as(t, "alice")
@@ -359,8 +359,8 @@ func TestWriteWithinScope(t *testing.T) {
 		if _, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"title": "x", "team": "b"}, model.Stamp{}); !isRefusal(err) {
 			t.Errorf("a create in team b: %v", err)
 		}
-		if _, _, err := engine.OpReplace(ctx, tx, a.doc, a.id["da"], model.Record{"title": "x", "team": "b"}, model.Stamp{}, 0); !isRefusal(err) {
-			t.Errorf("a replace that moves the doc to team b: %v", err)
+		if _, _, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "x", "team": "b"}, model.Stamp{}, 0); !isRefusal(err) {
+			t.Errorf("an update that moves the doc to team b: %v", err)
 		}
 		if _, _, err := engine.OpPatch(ctx, tx, a.doc, a.id["da"], model.Record{"team": "b"}, model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("a patch that moves the doc to team b: %v", err)
@@ -369,8 +369,8 @@ func TestWriteWithinScope(t *testing.T) {
 		if _, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"title": "x", "team": "a"}, model.Stamp{}); err != nil {
 			t.Errorf("a create in team a: %v", err)
 		}
-		if _, ok, err := engine.OpReplace(ctx, tx, a.doc, a.id["da"], model.Record{"title": "y", "team": "a"}, model.Stamp{}, 0); !ok || err != nil {
-			t.Errorf("a replace in team a: %v %v", ok, err)
+		if _, ok, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "y", "team": "a"}, model.Stamp{}, 0); !ok || err != nil {
+			t.Errorf("an update in team a: %v %v", ok, err)
 		}
 		if rec, ok, err := engine.OpPatch(ctx, tx, a.doc, a.id["da"], model.Record{"title": "z"}, model.Stamp{}, 0); !ok || err != nil || rec["title"] != "z" {
 			t.Errorf("a patch in team a: %v %v", ok, err)
@@ -443,7 +443,7 @@ func TestReferencesReadTheGetScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the get scope decides, not the scope of the write: a rule that lets alice read but not write docs of team a
-	a.deny[model.ActionCreate], a.deny[model.ActionReplace] = true, true // docs only; the comment rule is open
+	a.deny[model.ActionCreate], a.deny[model.ActionUpdate] = true, true // docs only; the comment rule is open
 	err = a.do(ctx, func(tx model.Tx) error {
 		if _, err := engine.OpCreate(ctx, tx, a.cmt, model.Record{"doc_id": a.id["da"]}, model.Stamp{}); err != nil {
 			t.Errorf("a comment on a doc she can get but not write: %v", err)
@@ -625,8 +625,8 @@ func TestScopeIsTestedBeforeTargets(t *testing.T) {
 		if _, _, err := engine.OpPatch(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("a patch outside the scope that names an invisible doc: %v", err)
 		}
-		if _, _, err := engine.OpReplace(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
-			t.Errorf("a replace outside the scope that names an invisible doc: %v", err)
+		if _, _, err := engine.OpUpdate(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
+			t.Errorf("an update outside the scope that names an invisible doc: %v", err)
 		}
 		return nil
 	})

@@ -255,7 +255,7 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 		case "create":
 			rec, err = engine.OpCreate(ctx, tx, op.r, op.body, by)
 		case "update":
-			rec, found, err = engine.OpReplace(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
+			rec, found, err = engine.OpUpdate(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
 		case "patch":
 			rec, found, err = engine.OpPatch(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
 		case "delete":

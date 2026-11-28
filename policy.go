@@ -38,7 +38,7 @@ const (
 	OpGet     = model.ActionGet
 	OpList    = model.ActionList
 	OpCreate  = model.ActionCreate
-	OpReplace = model.ActionReplace
+	OpUpdate  = model.ActionUpdate
 	OpPatch   = model.ActionPatch
 	OpDelete  = model.ActionDelete
 	OpRestore = model.ActionRestore
@@ -48,7 +48,7 @@ const (
 type Decision = model.Decision
 
 // Allow allows what satisfies every filter (they are ANDed; none allows every record). For a get, a list and a delete the
-// scope says which records the actor can see or change; for a create, a replace and a patch the new record must satisfy it.
+// scope says which records the actor can see or change; for a create, an update and a patch the new record must satisfy it.
 func Allow(filters ...Filter) Decision { return model.Allow(filters...) }
 
 // Deny refuses the request.

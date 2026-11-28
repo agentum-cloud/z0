@@ -32,7 +32,7 @@ type Field struct {
 	// ponytail: Default, Enum, the length and the range are kept by the API and shown in
 	// the OpenAPI document; the DDL has no DEFAULT or CHECK for them, so a write that does
 	// not go through z0 can break them. Add the CHECKs when something else writes the table.
-	// Default is the value a create or a replace gives the field when the body
+	// Default is the value a create or an update gives the field when the body
 	// has none (or null). It is a Go value of the field's type: a string, a bool
 	// or an int. A patch does not use it; an absent field is kept as it is.
 	Default any

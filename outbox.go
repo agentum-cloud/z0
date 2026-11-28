@@ -19,7 +19,7 @@ type Event struct {
 	ID       string    // the message's id, stable across redeliveries: deduplicate by it
 	Resource string    // the resource name
 	RecordID string    // the id of the record the write touched
-	Op       Op        // OpCreate, OpReplace, OpPatch, OpDelete or OpRestore
+	Op       Op        // OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore
 	Version  int64     // the record's version after the write
 	Actor    string    // who wrote, "" when no actor
 	At       time.Time // when the write was made

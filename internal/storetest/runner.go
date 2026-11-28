@@ -75,13 +75,13 @@ func apiOver(t *testing.T, s model.Store, actor string, only ...string) http.Han
 	return versioned(as(h, actor))
 }
 
-// emissionOfTheOps: create, replace, patch, delete and restore of one record are five messages, each of the write that made
+// emissionOfTheOps: create, update, patch, delete and restore of one record are five messages, each of the write that made
 // it, written pending with no data of the record; a restore of a live record writes nothing and so is no message.
 func emissionOfTheOps(t *testing.T, s model.Store) {
 	h, p := apiOver(t, s, "alice"), &probe{t: t, s: s, seen: map[string]bool{}}
 	id := mustCreate(t, h, "orders", `{"number":"A","total":1}`).rec["id"].(string)
 	steps := []struct{ method, path, body, op string }{
-		{"PUT", "", `{"number":"B"}`, "replace"}, {"PATCH", "", `{"total":2}`, "patch"}, {"DELETE", "", "", "delete"}, {"POST", "/restore", "", "restore"},
+		{"PUT", "", `{"number":"B"}`, "update"}, {"PATCH", "", `{"total":2}`, "patch"}, {"DELETE", "", "", "delete"}, {"POST", "/restore", "", "restore"},
 	}
 	got := p.fresh()
 	for i, st := range steps {
@@ -96,7 +96,7 @@ func emissionOfTheOps(t *testing.T, s model.Store) {
 	if len(got) != 5 {
 		t.Fatalf("%d messages after five writes, want 5", len(got))
 	}
-	for i, op := range []string{"create", "replace", "patch", "delete", "restore"} {
+	for i, op := range []string{"create", "update", "patch", "delete", "restore"} {
 		m := got[i]
 		if m.Op != op || m.Version != int64(i+1) || m.RecordID != id || m.Resource != "order" || m.Actor != "alice" || m.Attempts != 1 {
 			t.Errorf("message %d = %+v, want op %s version %d of %s", i, m, op, i+1, id)

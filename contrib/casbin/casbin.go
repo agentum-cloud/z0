@@ -13,7 +13,7 @@ import (
 )
 
 // Rule asks the enforcer whether the actor may do the operation on the resource, as Enforce(actor, resource, op): the
-// resource is its singular name (`doc`) and the operation is one of get, list, create, replace, patch, delete, restore.
+// resource is its singular name (`doc`) and the operation is one of get, list, create, update, patch, delete, restore.
 // A yes allows every record, a no refuses, and an error of the enforcer refuses and is logged by z0, never shown to the client.
 // A yes on get is a yes for every record, the deleted ones too when the get asks for them (the Casbin request does not say that
 // it does): a policy that is to hide deleted records from some actors needs a rule of your own.

@@ -35,7 +35,7 @@ type Message struct {
 	ID       string    // a UUID v4, the Event.ID the handler deduplicates by
 	Resource string    // the resource name
 	RecordID string    // the id of the record the write touched
-	Op       string    // create, replace, patch, delete or restore
+	Op       string    // create, update, patch, delete or restore
 	Version  int64     // the record's version after the write
 	Actor    string    // who wrote ("" when no actor)
 	At       time.Time // when the write committed (created_at)

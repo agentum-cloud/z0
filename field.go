@@ -148,7 +148,7 @@ func (b *FieldBuilder) Comment(text string) *FieldBuilder {
 	return b
 }
 
-// Default is the value a create or a replace gives the field when the body has none.
+// Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 
 // MinLen sets the fewest characters (code points) a text field may hold; a shorter value answers 400.

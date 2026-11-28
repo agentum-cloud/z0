@@ -81,7 +81,7 @@ func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
 	}
 }
 
-func TestDefaultsOnReplaceAndPatch(t *testing.T) {
+func TestDefaultsOnUpdateAndPatch(t *testing.T) {
 	h := ticketServer(t)
 	var rec model.Record
 	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc","status":"closed","priority":5}`).Body.Bytes(), &rec)
@@ -99,9 +99,9 @@ func TestDefaultsOnReplaceAndPatch(t *testing.T) {
 	if w := do(h, "PATCH", path, `{"status":null}`); w.Code != 200 || strings.Contains(w.Body.String(), `"status"`) {
 		t.Errorf("a patch does not use the Default: null removes the field: %d %s", w.Code, w.Body)
 	}
-	// a replace is a whole record, so what it leaves out gets its Default
+	// an update is a whole record, so what it leaves out gets its Default
 	if w := do(h, "PUT", path, `{"title":"xyz"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"open"`) || !strings.Contains(w.Body.String(), `"priority":3`) {
-		t.Errorf("a replace gives the Default: %d %s", w.Code, w.Body)
+		t.Errorf("an update gives the Default: %d %s", w.Code, w.Body)
 	}
 	// a batch does the same as the single writes
 	w := withType(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":{"title":"bat"}},{"resource":"tickets","op":"create","body":{"title":"ab"}}]}`, "application/json")

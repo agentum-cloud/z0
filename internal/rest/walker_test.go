@@ -222,7 +222,7 @@ func TestAClientThatKnowsOnlyTheEntry(t *testing.T) {
 		t.Fatalf("restore: %d %s", rec.Code, rec.Body)
 	}
 
-	// a replace from the fields of the record
+	// an update from the fields of the record
 	rec, replaced := w.run(back, "update", bodyFor(fields, "replaced", func(f map[string]any) bool { return f["required"] == true }))
 	if rec.Code != 200 || replaced["title"] != "replaced" && !strings.HasPrefix(replaced["title"].(string), "replaced") {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body)

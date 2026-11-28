@@ -20,7 +20,7 @@ const (
 	ActionGet     Action = "get"
 	ActionList    Action = "list"
 	ActionCreate  Action = "create"
-	ActionReplace Action = "replace"
+	ActionUpdate  Action = "update"
 	ActionPatch   Action = "patch"
 	ActionDelete  Action = "delete"
 	ActionRestore Action = "restore"

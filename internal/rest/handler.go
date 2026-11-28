@@ -240,7 +240,7 @@ func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	by := stampOf(req)
 	h.write(w, req, http.StatusOK, rec, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpReplace(req.Context(), tx, h.r, h.id(req), rec, by, cond)
+		return engine.OpUpdate(req.Context(), tx, h.r, h.id(req), rec, by, cond)
 	})
 }
 

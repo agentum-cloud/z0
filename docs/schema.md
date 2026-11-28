@@ -108,7 +108,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Unique()` | no two live records have the same value; a write that would make one answers 409 |
 | `Filter()` | a list can be filtered by `?name=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`; a Ref or an Enum also by `?name_in=a,b,c`); adds an index |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
-| `Default(v)` | the value a create or a replace gives the field when the body has none |
+| `Default(v)` | the value a create or an update gives the field when the body has none |
 | `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum, a Text 1,048,576) |
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
@@ -168,7 +168,7 @@ its orders. The `Order` is the one that names, so an edge is one-to-many; `Uniqu
 
 What z0 does with it:
 
-- A create, replace, patch or restore that names a target that is not there, or is deleted, answers 400 `unknown_reference`; a missing
+- A create, update, patch or restore that names a target that is not there, or is deleted, answers 400 `unknown_reference`; a missing
   required `customer_id` answers 400 like any required field. A record may name itself.
 - A delete of a record that a live record names answers 409 `referenced`; delete the referrers first (a deleted record names nothing).
   Restoring a record whose target was deleted answers 400 `unknown_reference` until the target is restored.

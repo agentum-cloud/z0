@@ -88,8 +88,8 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		doc(200, `"1.z0"`, record)
 	case r.URL.Path == "/svc/things/long" && r.Method == "GET":
 		doc(200, `"1.z0"`, map[string]any{"number": strings.Repeat("n", 5000), "_controls": map[string]any{
-			"patch":   map[string]any{"method": "PATCH", "href": "/svc/things/1", "type": "application/merge-patch+json", "headers": map[string]any{"If-Match": `"1.z0"`}},
-			"replace": map[string]any{"method": "PUT", "href": "/svc/things/1", "type": "application/json", "headers": map[string]any{"If-Match": `"1.z0"`}}}})
+			"patch":  map[string]any{"method": "PATCH", "href": "/svc/things/1", "type": "application/merge-patch+json", "headers": map[string]any{"If-Match": `"1.z0"`}},
+			"update": map[string]any{"method": "PUT", "href": "/svc/things/1", "type": "application/json", "headers": map[string]any{"If-Match": `"1.z0"`}}}})
 	case r.URL.Path == "/svc/things/big" && r.Method == "POST": // a write that echoes more than a result may hold
 		w.Header().Set("Location", "/svc/things/big/1")
 		doc(201, `"1.z0"`, map[string]any{"title": strings.Repeat("x", 50000)})
@@ -439,7 +439,7 @@ func TestACutValueIsNotWrittenBack(t *testing.T) {
 		t.Fatalf("%v %.100s", err, text)
 	}
 	n := len(st.requests())
-	for _, c := range []string{"patch", "replace"} {
+	for _, c := range []string{"patch", "update"} {
 		text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/long", "control": c, "version": "1.z0", "input": map[string]any{"number": r.Document.Number + " fixed"}})
 		if !isErr || !strings.Contains(text, "the field number was cut in what you read") || !strings.Contains(text, "leave the field out of a patch, or send its whole new text") {
 			t.Errorf("%s: %v %s", c, isErr, text)

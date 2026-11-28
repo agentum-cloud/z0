@@ -15,7 +15,7 @@ func (Doc) Policy() z0.Rule
 type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, error)
 ```
 
-- `z0.Request` holds `Resource`, `Actor`, `Op` (`OpGet`, `OpList`, `OpCreate`, `OpReplace`, `OpPatch`, `OpDelete`, `OpRestore`)
+- `z0.Request` holds `Resource`, `Actor`, `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
   and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
   before and after it (see "What a rule sees of a write").
 - `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
@@ -53,8 +53,8 @@ resource, and a forgotten one is closed, not open.
 
 ## What each operation does
 
-- **get, replace, patch, delete, restore of an id**: the record is looked up and tested against the scope the rule gives for
-  that operation. A record outside the scope, one that is not there and, for replace, patch and delete, one that is deleted
+- **get, update, patch, delete, restore of an id**: the record is looked up and tested against the scope the rule gives for
+  that operation. A record outside the scope, one that is not there and, for update, patch and delete, one that is deleted
   all answer 404 with the same body: nobody learns that an invisible record exists. A visible record whose operation the
   rule denies answers 403. Restoring a live record that is visible says ok and changes nothing. A write to an id reads the
   record first: an id with no record answers 404 and the rule is not asked.
@@ -67,8 +67,8 @@ resource, and a forgotten one is closed, not open.
 - **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
   policy's: when a rule's answer changes, the cursors made before it stop working.
-- **create, replace, patch**: the new record must satisfy the scope of the operation, else 403 and nothing is written. A
-  user cannot put a record out of their own reach, or into another team's. For a replace and a patch the new record is
+- **create, update, patch**: the new record must satisfy the scope of the operation, else 403 and nothing is written. A
+  user cannot put a record out of their own reach, or into another team's. For an update and a patch the new record is
   tested first, then the old one: a visible record that a patch would move out of the scope answers 403, one whose old
   state is outside the scope answers 404.
 - **every id a write names** (check A): a `Ref` must name a record the actor can *get*, under the rule of the target's own
@@ -83,7 +83,7 @@ resource, and a forgotten one is closed, not open.
 | --- | --- | --- |
 | get, list | nil | nil |
 | create | nil | the new record |
-| replace, patch | the live record | the new record: system fields stamped, a patch merged and checked |
+| update, patch | the live record | the new record: system fields stamped, a patch merged and checked |
 | delete | the live record | nil |
 | restore | the record, deleted or not | nil |
 
@@ -254,12 +254,12 @@ attributes (the teams of the actor) and build them.
   otherwise the status of a write (200 or 400 against 404) gives the record away, not only the body it returns, and a
   record the actor cannot get is no longer indistinguishable from an absent id.
 - **A closed resource answers GET 403 but a write to an id 404.** A resource with no rule while another has one, and a rule
-  that denies everything, refuse a get, a list and a create with 403; a patch, a replace, a delete or a restore of an id
+  that denies everything, refuse a get, a list and a create with 403; a patch, an update, a delete or a restore of an id
   answers 404, since the actor can get nothing there (the same as an absent id).
 - **A restore asks the rule as a restore.** It is asked with `OpRestore` and `IncludeDeleted` false, `Old` the deleted record
   and `New` nil; the record it makes live is not tested against the scope. If the rule refuses it, the answer is 403 when
   a GET of the deleted record would return it (the get scope with `IncludeDeleted` shows it), else 404, as for an id that is
-  not there: a rule that refuses every read of deleted records makes a deleted record as absent for a restore, a replace, a
+  not there: a rule that refuses every read of deleted records makes a deleted record as absent for a restore, an update, a
   patch and a delete. A restore that the rule allows on a record the actor cannot read still reveals it (200 against 404):
   keep the write scope inside the get scope.
 - **A rule that reads can leak through its answer.** The Reader is raw: a rule that returns a different scope for a user

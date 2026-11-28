@@ -5,7 +5,7 @@ func (Doc) Policy() z0.Rule { return z0casbin.Rule(enforcer) }
 ```
 
 `Rule` asks `enforcer.Enforce(actor, resource, op)`: the resource is its singular name (`doc`) and the op is one of `get`,
-`list`, `create`, `replace`, `patch`, `delete`, `restore`. A yes allows every record, a no refuses (403), and an error of the
+`list`, `create`, `update`, `patch`, `delete`, `restore`. A yes allows every record, a no refuses (403), and an error of the
 enforcer refuses and is logged. A yes on `get` allows every record, deleted ones too when the get asks for them (the
 Casbin request does not say that it does). The answer is for the whole resource; to narrow it to rows, ask the enforcer in a rule of
 your own and return `z0.Allow(z0.Eq(...))` (see the doc comment of `Rule` and `docs/policy.md`).
