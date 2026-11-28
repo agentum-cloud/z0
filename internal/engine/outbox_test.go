@@ -76,10 +76,12 @@ func TestOutboxOfAPolicy(t *testing.T) {
 }
 
 // no_message_without_write at the engine alone: the refusal is the reason there is no message, not the rollback of the caller. Here the
-// caller swallows the refusal and commits, and the message of the refused create must not exist.
+// caller swallows the refusal (a record outside the scope the rule allows) and commits, and the message of the refused create must not exist.
 func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}},
-		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Deny(), nil }}
+		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+			return model.Allow(model.CondEq("text", "ok")), nil
+		}}
 	rs := model.Link([]model.Resource{note})
 	s := memstore.New(rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
