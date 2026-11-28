@@ -98,7 +98,8 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 // and a restore). The rule is asked once, with both, and then the new record must be within its scope (else a refusal) and
 // the old one too (else not found). ok is false when there is no live record (for a restore, any) or the old record is outside
 // the scope. A refusal, and a failure of mk, on a record the actor cannot get are not found as well: the answer does not
-// tell a record the actor may not see from an absent id. The rule is not asked about an absent id.
+// tell a record the actor may not see from an absent id. "Can get" is what a GET of the record answers: a live record is
+// asked of the get scope, a deleted one of the get scope with IncludeDeleted. The rule is not asked about an absent id.
 func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, id string, mk func(model.Record) (model.Record, error)) (old, rec model.Record, ok bool, err error) {
 	if op == model.ActionRestore {
 		old, ok, err = tx.Get(r.Name, id)
@@ -109,8 +110,11 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		return nil, nil, false, err
 	}
 	hide := func(err error) (model.Record, model.Record, bool, error) { // the answer to a refusal of this record
-		gs, can, gerr := canGet(ctx, tx, r)
-		if gerr != nil || !can || !model.Matches(gs, old) {
+		_, can, gerr := get(ctx, tx, r, id, !model.IsLive(old)) // what a GET of this record would return
+		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
+			gerr = nil
+		}
+		if gerr != nil || !can {
 			return nil, nil, false, gerr
 		}
 		return nil, nil, false, err

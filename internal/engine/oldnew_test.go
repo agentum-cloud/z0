@@ -235,3 +235,58 @@ func TestAPanickingRuleDoesNotTellARecordFromAnAbsentId(t *testing.T) {
 		}
 	}
 }
+
+// A write to a deleted id is refused as a GET of it is answered: when the actor can never read deleted records (the rule
+// refuses any request that includes them) a deleted record is as an absent id, for a restore as well; when the get scope
+// with the deleted shows it, a refused restore is a 403, and a restore the rule allows works.
+func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
+	a := newApp(t, true)
+	ctx := as(t, "alice") // team a: the deleted doc "gone" is of her team
+	absent := "11111111-2222-4333-8444-555555555555"
+	writes := map[string]func(tx model.Tx, id string) (bool, error){
+		"restore": func(tx model.Tx, id string) (ok bool, err error) {
+			_, ok, err = engine.OpRestore(ctx, tx, a.doc, id, model.Stamp{}, 0)
+			return
+		},
+		"replace": func(tx model.Tx, id string) (ok bool, err error) {
+			_, ok, err = engine.OpReplace(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "a"}, model.Stamp{}, 0)
+			return
+		},
+		"patch": func(tx model.Tx, id string) (ok bool, err error) {
+			_, ok, err = engine.OpPatch(ctx, tx, a.doc, id, model.Record{"title": "x"}, model.Stamp{}, 0)
+			return
+		},
+		"delete": func(tx model.Tx, id string) (ok bool, err error) {
+			_, ok, err = engine.OpDelete(ctx, tx, a.doc, id, model.Stamp{}, 0)
+			return
+		},
+	}
+	answer := func(op, id string) (bool, error) {
+		var ok bool
+		err := a.do(ctx, func(tx model.Tx) (err error) {
+			ok, err = writes[op](tx, id)
+			return
+		})
+		return ok, err
+	}
+	a.hideDeleted = true // every read that includes deleted records is refused; the live ones are as they were
+	for _, op := range []string{"restore", "replace", "patch", "delete"} {
+		a.deny[model.ActionRestore], a.deny[model.ActionReplace], a.deny[model.ActionPatch], a.deny[model.ActionDelete] = true, true, true, true
+		for _, id := range []string{a.id["gone"], absent} {
+			if ok, err := answer(op, id); ok || err != nil {
+				t.Errorf("%s of %s with every write denied: %v %v, want not found", op, id, ok, err)
+			}
+		}
+	}
+	// the rule allows a restore: the scope holds the record, whatever the get of deleted records says
+	a.deny = map[model.Action]bool{}
+	if ok, err := answer("restore", a.id["gone"]); !ok || err != nil {
+		t.Errorf("an allowed restore: %v %v", ok, err)
+	}
+	// the get scope with the deleted shows the record, and the rule refuses the restore: a refusal
+	a = newApp(t, true)
+	a.deny[model.ActionRestore] = true
+	if ok, err := answer("restore", a.id["gone"]); ok || !isRefusal(err) {
+		t.Errorf("a refused restore of a deleted record the actor can get: %v %v, want a refusal", ok, err)
+	}
+}

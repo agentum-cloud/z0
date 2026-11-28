@@ -58,8 +58,8 @@ resource, and a forgotten one is closed, not open.
   record first: an id with no record answers 404 and the rule is not asked.
 - **a refusal of a record the actor cannot get**: a write to an id that the rule refuses (it denies, it fails, the new
   record is outside the scope, or the merged record is not valid) answers 404, like an absent id, when the actor cannot
-  *get* the record: the rule is asked once more, for a get without `IncludeDeleted`, and its scope is tested against the
-  stored record, deleted or not. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
+  *get* the record, which means that a GET of it would return it: the rule is asked once more, as a get without
+  `IncludeDeleted` for a live record and with it for a deleted one, and the scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
   has no record to hide and is always 403.
 - **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
@@ -253,8 +253,11 @@ attributes (the teams of the actor) and build them.
   that denies everything, refuse a get, a list and a create with 403; a patch, a replace, a delete or a restore of an id
   answers 404, since the actor can get nothing there (the same as an absent id).
 - **A restore asks the rule as a restore.** It is asked with `OpRestore` and `IncludeDeleted` false, `Old` the deleted record
-  and `New` nil; the record it makes live is not tested against the scope. A restore of a deleted record that the get scope
-  shows is refused with 403, otherwise 404.
+  and `New` nil; the record it makes live is not tested against the scope. If the rule refuses it, the answer is 403 when
+  a GET of the deleted record would return it (the get scope with `IncludeDeleted` shows it), else 404, as for an id that is
+  not there: a rule that refuses every read of deleted records makes a deleted record as absent for a restore, a replace, a
+  patch and a delete. A restore that the rule allows on a record the actor cannot read still reveals it (200 against 404):
+  keep the write scope inside the get scope.
 - **A rule that reads can leak through its answer.** The Reader is raw: a rule that returns a different scope for a user
   because of a record that user cannot see (a membership of someone else's) shows that record's existence by the answer.
 - **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong

@@ -20,46 +20,51 @@ import (
 // not there.
 func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		sc, err := scope(ctx, tx, r, model.ActionGet, false, nil, nil)
-		var refusal error
-		if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
-			refusal, err = err, nil
-		}
-		if err != nil {
-			return err
-		}
-		if withDeleted {
-			rec, ok, err = tx.Get(r.Name, id)
-		} else {
-			rec, ok, err = GetLive(tx, r.Name, id)
-		}
-		if err != nil {
-			return err
-		}
-		if ok && !model.IsLive(rec) {
-			sc, err = scope(ctx, tx, r, model.ActionGet, true, nil, nil)
-			if _, refused := errors.AsType[*model.Refusal](err); refused {
-				if refusal != nil {
-					return refusal
-				}
-				rec, ok = nil, false
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if refusal != nil && !model.Matches(sc, rec) {
-				return refusal
-			}
-		} else if refusal != nil {
-			return refusal
-		}
-		if ok && !model.Matches(sc, rec) {
-			rec, ok = nil, false
-		}
-		return nil
+		rec, ok, err = get(ctx, tx, r, id, withDeleted)
+		return err
 	})
 	return
+}
+
+// get is Get in the transaction tx. It is also what "the actor can get this record" means to a write that is refused (see target).
+func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
+	sc, err := scope(ctx, tx, r, model.ActionGet, false, nil, nil)
+	var refusal error
+	if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
+		refusal, err = err, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if withDeleted {
+		rec, ok, err = tx.Get(r.Name, id)
+	} else {
+		rec, ok, err = GetLive(tx, r.Name, id)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if ok && !model.IsLive(rec) {
+		sc, err = scope(ctx, tx, r, model.ActionGet, true, nil, nil)
+		if _, refused := errors.AsType[*model.Refusal](err); refused {
+			if refusal != nil {
+				return nil, false, refusal
+			}
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if refusal != nil && !model.Matches(sc, rec) {
+			return nil, false, refusal
+		}
+	} else if refusal != nil {
+		return nil, false, refusal
+	}
+	if ok && !model.Matches(sc, rec) {
+		rec, ok = nil, false
+	}
+	return rec, ok, nil
 }
 
 // InvalidCursor is a cursor List cannot continue from.
