@@ -47,6 +47,8 @@ type Field struct {
 	Precision, Scale int
 	// Target is the name of the resource a Ref field names (an edge: the field is the edge's name and _id); it is "" for any other type.
 	Target string
+	// Comment is the description of the field for people and agents: 1 to MaxComment characters.
+	Comment string
 	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
 	Inverse string
 }
@@ -55,6 +57,7 @@ type Field struct {
 // Sort or Unique) may have: at 4 bytes a character, 500 stay under the 2,704 bytes that a PostgreSQL btree entry
 // can hold, so a longer value answers 400 and never reaches the index to fail there with a 500.
 const (
+	MaxComment = 500 // the most characters a field's Comment may have
 	MaxString  = 4000
 	MaxIndexed = 500
 )
@@ -228,6 +231,12 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	}
 	if f.Max != nil {
 		c["maximum"] = *f.Max
+	}
+	if f.Comment != "" { // the author's words first; a type that describes its form keeps that in brackets
+		if d, ok := c["description"].(string); ok {
+			f.Comment += " (" + d + ")"
+		}
+		c["description"] = f.Comment
 	}
 	if !patch && f.Default != nil {
 		c["default"] = DefaultValue(f)

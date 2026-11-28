@@ -135,6 +135,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `default` | the value a create or a replace gives when the body has none, or `null` |
 | `options` | the only values it may have; for a `ref`, an object `{"href": "/customers", "value": "id"}`: the list the choices are in, and the member of its items that is the value |
 | `minLength`, `maxLength` | bounds of a text, counted in characters |
+| `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
 | `minimum`, `maximum` | bounds of an `int` |
 
 ### 5.1 Types

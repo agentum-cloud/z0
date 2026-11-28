@@ -56,6 +56,9 @@ func table(mt model.Table) (*schema.Table, error) {
 			return nil, err
 		}
 		cols[c.Name] = schema.NewColumn(c.Name).SetType(typ).SetNull(c.Null)
+		if txt := mt.Comments[c.Name]; txt != "" {
+			cols[c.Name].AddAttrs(&schema.Comment{Text: txt})
+		}
 		t.AddColumns(cols[c.Name])
 	}
 	pk := schema.NewPrimaryKey()

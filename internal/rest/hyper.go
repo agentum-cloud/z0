@@ -62,6 +62,9 @@ func fieldDocs(r model.Resource, plurals map[string]string) []map[string]any {
 				d[to] = v
 			}
 		}
+		if f.Comment != "" { // not the schema's description: a type's own (an email, a decimal) stays in OpenAPI only, as before
+			d["description"] = f.Comment
+		}
 		if f.Type == model.Ref {
 			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}
 		}
