@@ -28,7 +28,7 @@ func RunOutbox(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 		"ClaimExclusive":              claimExclusive,
 		"LeaseExpires":                leaseExpires,
 		"RetryBounded":                retryBounded,
-		"DoneRetryBuryAreOfTheHolder": ofTheHolder,
+		"RetryAndBuryAreOfTheHolder":  ofTheHolder,
 		"LateSuccessDelivers":         lateSuccessDelivers,
 		"DoneFromAnyStatus":           doneFromAnyStatus,
 		"LateSuccessThroughTheRunner": lateSuccessThroughTheRunner,
@@ -280,10 +280,10 @@ func lateSuccessDelivers(t *testing.T, s model.Store) {
 // after the burial) and a claimed one of another runner; the handler is idempotent by id, so none of them is a double effect
 // that the store could prevent. Cleanup of delivered rows never touches the dead ones that this can still deliver.
 func doneFromAnyStatus(t *testing.T, s model.Store) {
-	pending, dead := message("create", t0), message("create", t0)
+	pending, dead := message("create", t0), message("create", t0.Add(time.Second)) // claimed in this order
 	enqueue(t, s, pending, dead)
-	claim(t, s, "r0", t0)
-	claim(t, s, "r1", t0)
+	claim(t, s, "r0", t0.Add(time.Second))
+	claim(t, s, "r1", t0.Add(time.Second))
 	finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(pending.ID, "r0", t0.Add(time.Hour), "x") })
 	finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(dead.ID, "r1", "x") })
 	if p := peek(t, s, pending.ID); p.Status != model.MsgPending {
