@@ -259,3 +259,18 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 		t.Errorf("lint: %d %s", code, out)
 	}
 }
+
+// A second WithHandler replaces the first: only the last handler gets the events.
+func TestTheLastWithHandlerWins(t *testing.T) {
+	first, last := &sink{}, &sink{}
+	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(first.handle), WithHandler(last.handle), quick)
+	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	last.ops(t, "create")
+	first.mu.Lock()
+	defer first.mu.Unlock()
+	if len(first.events) != 0 {
+		t.Errorf("the first handler got %d events", len(first.events))
+	}
+}

@@ -4,12 +4,15 @@
 package storetest
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 var t0 = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -30,6 +33,8 @@ func RunOutbox(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 		"Purge":                       purge,
 		"ReadOnly":                    outboxReadOnly,
 		"ClaimRace":                   claimRace,
+		"LeaseEndedOnTheLastAttempt":  leaseEndedOnTheLastAttempt,
+		"ErrorTextOfAnyBytes":         errorTextOfAnyBytes,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
 	}
@@ -338,5 +343,46 @@ func claimRace(t *testing.T, s model.Store) {
 		if n != 1 || !ids[id] {
 			t.Errorf("message %s was claimed %d times", id, n)
 		}
+	}
+}
+
+// leaseEndedOnTheLastAttempt: a runner died on the last attempt and left the message claimed; the next runner that takes it
+// after the lease ends buries it and does not call the handler (stuck_iff_final).
+func leaseEndedOnTheLastAttempt(t *testing.T, s model.Store) {
+	m := message("delete", t0)
+	enqueue(t, s, m)
+	const max = 2
+	for i := range max {
+		if _, ok := claim(t, s, "dead", t0.Add(time.Duration(i)*lease), max); !ok {
+			t.Fatalf("claim %d", i+1)
+		}
+	}
+	calls := 0
+	r := outbox.New(s, func(context.Context, model.Message) error { calls++; return nil })
+	r.Max, r.Now = max, func() time.Time { return t0.Add(max * lease) }
+	if worked, err := r.Step(t.Context()); err != nil || !worked {
+		t.Fatalf("Step = %v, %v", worked, err)
+	}
+	if p := peek(t, s, m.ID); calls != 0 || p.Status != model.MsgDead || p.LastError != "the lease ended after the last attempt" {
+		t.Errorf("handler called %d times, message %+v; want 0 calls and dead with the lease text", calls, p)
+	}
+	if worked, err := r.Step(t.Context()); err != nil || worked {
+		t.Errorf("a dead message was claimed: %v, %v", worked, err)
+	}
+}
+
+// errorTextOfAnyBytes: whatever bytes the error of a handler holds, the message goes back to pending with its back-off and keeps
+// a text (PostgreSQL refuses invalid UTF-8 and NUL in text, and the message would stay claimed for a whole lease).
+func errorTextOfAnyBytes(t *testing.T, s model.Store) {
+	m := message("create", t0)
+	enqueue(t, s, m)
+	r := outbox.New(s, func(context.Context, model.Message) error { return errors.New("bad \xff byte, nul \x00, end") })
+	r.Max, r.Now = 3, func() time.Time { return t0 }
+	if worked, err := r.Step(t.Context()); err != nil || !worked {
+		t.Fatalf("Step = %v, %v", worked, err)
+	}
+	p := peek(t, s, m.ID)
+	if p.Status != model.MsgPending || !p.Due.Equal(t0.Add(time.Second)) || p.LastError == "" || !utf8.ValidString(p.LastError) {
+		t.Errorf("after a failed delivery: %+v, want pending, due in 1 s, with a valid non-empty last_error", p)
 	}
 }

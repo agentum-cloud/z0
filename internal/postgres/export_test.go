@@ -5,7 +5,9 @@ package postgres
 
 import (
 	"context"
+	"time"
 
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -16,3 +18,8 @@ func (s *Store) RunForTest(ctx context.Context, fn func(tx pgx.Tx) error) error 
 
 // InsertForTest is the INSERT statement of a resource's table.
 func (s *Store) InsertForTest(resource string) string { return s.tables[resource].insert }
+
+// ClaimForTest runs Claim inside tx, so a test can look at what the statements do to the table.
+func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner string, now time.Time, lease time.Duration, max int) (model.Message, bool, error) {
+	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runner, now, lease, max)
+}
