@@ -274,7 +274,10 @@ func TestWithHandlerTwiceOrNilIsRefused(t *testing.T) {
 			t.Errorf("%s: New: %v", name, err)
 		}
 		var o, e syncBuffer
-		if code := run(context.Background(), nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opts...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
+		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second) // a Run that accepts the setup serves until then
+		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opts...)
+		stop()
+		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
 		}
 	}
