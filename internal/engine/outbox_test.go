@@ -74,3 +74,28 @@ func TestOutboxOfAPolicy(t *testing.T) {
 		t.Errorf("%d messages, the last %+v, want %+v", n, m, want)
 	}
 }
+
+// no_message_without_write at the engine alone: the refusal is the reason there is no message, not the rollback of the caller. Here the
+// caller swallows the refusal and commits, and the message of the refused create must not exist.
+func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
+	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}},
+		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Deny(), nil }}
+	rs := model.Link([]model.Resource{note})
+	s := memstore.New(rs...)
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	ctx := model.WithOutbox(model.WithActor(t.Context(), model.Actor{ID: "mallory"}))
+	var refused error
+	if err := s.Do(ctx, func(tx model.Tx) error {
+		_, refused = engine.OpCreate(ctx, tx, rs[0], model.Record{"text": "x"}, model.Stamp{At: at, By: "mallory"})
+		return nil // commit anyway
+	}); err != nil || refused == nil {
+		t.Fatalf("do: %v, refusal: %v", err, refused)
+	}
+	var ok bool
+	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
+		_, ok, err = tx.Claim("r", at.AddDate(10, 0, 0), time.Minute, 1)
+		return err
+	}); err != nil || ok {
+		t.Fatalf("a refused write left a message (claimed %v, err %v)", ok, err)
+	}
+}
