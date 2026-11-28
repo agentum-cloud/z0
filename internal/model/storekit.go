@@ -43,7 +43,8 @@ type Table struct {
 	Indexes    []Index
 	// ForeignKeys is set by Tables, which knows the table that a Ref field names.
 	ForeignKeys []ForeignKey
-	Comments    map[string]string
+	// Comments is the text of COMMENT ON COLUMN, by column name; a column with no Comment has no entry, so the DDL of an app without comments is unchanged.
+	Comments map[string]string
 }
 
 // ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
