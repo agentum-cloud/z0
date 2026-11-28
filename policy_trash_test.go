@@ -98,7 +98,23 @@ func (Vault) Policy() Rule {
 // A get that refuses the live record answers the same for every id: a deleted record is not told from a live or an absent one
 // unless the deleted scope lets the actor have it, so the refusal does not say whether a record exists.
 func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
-	a, err := New([]Interface{Vault{}}, InMemory())
+	pool, err := pgxpool.New(context.Background(), func() string {
+		u := scratch(t)
+		_, ddl, _ := do(t, envOf(), []Interface{Vault{}}, "ddl")
+		exec(t, u, ddl)
+		return u
+	}())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
+		t.Run(name, func(t *testing.T) { refusedGetSaysNothing(t, opt) })
+	}
+}
+
+func refusedGetSaysNothing(t *testing.T, opt Option) {
+	a, err := New([]Interface{Vault{}}, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
