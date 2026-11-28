@@ -47,7 +47,9 @@ resource that is not named leaves no row in it. A restore of a record that is no
   message is retried after the ones behind it, and instances race).
 - **No actor in the context, and the API to write back through.** `h` runs with a context that holds no actor. `api` is the
   handler of the app's own API, `/openapi.json` and `/mcp` included, without the Host check, the 30-second deadline and the
-  `WithMiddleware` functions of requests from outside (the handler is your program, not a client to authenticate). A write
+  `WithMiddleware` functions of requests from outside (the handler is your program, not a client to authenticate). What such a middleware puts in the context of a request, a tenant
+  or any value of your own, is therefore **not** there for a write-back: `h` sets what its rule needs, the actor with
+  `z0.WithActor` and the rest with its own context values. A write
   through `api` is a request like any other: the guard of the policy, the version check, the Idempotency-Key and the outbox
   all apply, and it has **no standing of its own**: it is the anonymous actor unless `h` sets one with
   `z0.WithActor(ctx, id)` on the request it makes, and then the policy decides what that id may do. A policy that refuses the
