@@ -16,6 +16,36 @@ const (
 	DefaultSort  = "created_at"
 )
 
+// PageBytes is the size at which a page stops taking records: a list of MaxLimit records of 1 MiB would
+// be 200 MiB in memory and in one answer. A page holds fewer than limit records when they are large, and
+// its next cursor says where the rest starts.
+const PageBytes = 8 << 20
+
+// RecordSize is what rec weighs when encoded, about: the text of its strings and a few bytes for every other value.
+func RecordSize(rec Record) int {
+	n := 0
+	for k, v := range rec {
+		n += len(k) + 8
+		if s, ok := v.(string); ok {
+			n += len(s)
+		}
+	}
+	return n
+}
+
+// PageLen is how many of recs a page holds: all of them, or the longest prefix of at most PageBytes, and never
+// fewer than one. A store may stop reading at the record that takes the sum over PageBytes (the
+// second one at the earliest): that record is the one that tells the page there is a next.
+func PageLen(recs []Record) int {
+	size := 0
+	for i, rec := range recs {
+		if size += RecordSize(rec); size > PageBytes && i > 0 {
+			return i
+		}
+	}
+	return len(recs)
+}
+
 // ListParam is a query parameter every list has, besides its filters. The handler,
 // OpenAPI, the hypermedia search control and Validate (the names a filter may not
 // take) all read ListParams. Max is 0 where the parameter has no bounds.

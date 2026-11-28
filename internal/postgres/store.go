@@ -231,7 +231,7 @@ func lostConn(pe *pgconn.PgError) bool {
 	return pe.Severity == "FATAL" || pe.SeverityUnlocalized == "FATAL" || strings.HasPrefix(pe.Code, "08")
 }
 
-// rows reads every row of a query into records.
+// rows reads the rows of a query into records, up to the one that takes them over model.PageBytes (a page needs no more).
 func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]model.Record, error) {
 	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
@@ -239,12 +239,16 @@ func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]mode
 	}
 	defer rows.Close()
 	var out []model.Record
+	size := 0
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, t.r.FromValues(vals))
+		if size += model.RecordSize(out[len(out)-1]); size > model.PageBytes && len(out) > 1 {
+			break
+		}
 	}
 	return out, rows.Err()
 }

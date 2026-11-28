@@ -134,6 +134,8 @@ Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these r
 - String size: at most 4,000 characters unless `MaxLen` says otherwise. With `Filter`, `Sort` or `Unique` it needs a `MaxLen`
   of 500 or less (a btree row holds 2,704 bytes in PostgreSQL); longer text declares a larger `MaxLen` and no index flag.
   A `MinLen` above the maximum is an error.
+- Page size: a list page holds `limit` records at most and fewer when they would take over 8 MiB together (always at least
+  one), so a page of long texts has fewer than `limit` records; `next` is there all the same.
 - Comparison: text has equality filters only, so no collation is involved.
 - Normalization: a value is converted to Unicode NFC before it is checked and stored, so `café` typed with one code point or
   with `e` and an accent is one value (409 on a `Unique` field). Filter values, `Default` and `Values` too.

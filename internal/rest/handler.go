@@ -174,8 +174,8 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	page := map[string]any{"items": recs}
 	next := ""
-	if len(recs) > limit {
-		recs = recs[:limit]
+	if n := min(limit, model.PageLen(recs)); len(recs) > n {
+		limit, recs = n, recs[:n]
 		page["items"] = recs
 		next = model.EncodeCursor(q.SortField, q.Desc, recs[limit-1])
 		page["next"] = next
