@@ -77,3 +77,60 @@ func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 		})
 	}
 }
+
+// A Vault is written by "writer"; its reads are refused to everyone but "alice", who may get deleted vaults of her own.
+type Vault struct{ Schema }
+
+func (Vault) Fields() []Field { return []Field{String("owner").MaxLen(20).Filter()} }
+
+func (Vault) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		switch {
+		case req.Op != OpGet && req.Op != OpList:
+			return Allow(), nil
+		case req.Actor == "alice" && req.IncludeDeleted:
+			return Allow(Eq("owner", "alice")), nil
+		}
+		return Deny(), nil
+	}
+}
+
+// A get that refuses the live record answers the same for every id: a deleted record is not told from a live or an absent one
+// unless the deleted scope lets the actor have it, so the refusal does not say whether a record exists.
+func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
+	a, err := New([]Interface{Vault{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	mk := func(owner string, del bool) string {
+		_, b := asUser(a, "writer", "POST", "/vaults", `{"owner":"`+owner+`"}`)
+		id := idOf(t, b)
+		if del {
+			if c, b := asUser(a, "writer", "DELETE", "/vaults/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
+				t.Fatalf("delete: %d %s", c, b)
+			}
+		}
+		return id
+	}
+	ids := map[string]string{"alice's deleted": mk("alice", true), "bob's deleted": mk("bob", true), "alice's live": mk("alice", false), "absent": "00000000-0000-4000-8000-000000000000"}
+	hm := []string{"Accept", "application/vnd.z0+json"}
+	ref, want := asUser(a, "bob", "GET", "/vaults/"+ids["absent"], "", hm...)
+	if ref != 403 {
+		t.Fatalf("absent id: %d %s", ref, want)
+	}
+	for _, user := range []string{"bob", "alice", ""} {
+		for what, id := range ids {
+			c, b := asUser(a, user, "GET", "/vaults/"+id, "", hm...)
+			if user == "alice" && what == "alice's deleted" {
+				if c != 200 {
+					t.Errorf("alice gets her deleted vault: %d %s", c, b)
+				}
+				continue
+			}
+			if c != 403 || b != want {
+				t.Errorf("%q gets %s: %d %s, want the 403 of an absent id %s", user, what, c, b, want)
+			}
+		}
+	}
+}

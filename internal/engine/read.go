@@ -15,7 +15,8 @@ import (
 // hypermedia document offers its restore). The rule is asked about live records first; it is asked about deleted ones only
 // for a record found deleted, and a refusal then is not found. When it refuses the live get and withDeleted is set, the
 // record is read anyway: a live or missing one is refused as before, a deleted one is decided by the deleted scope alone,
-// as a list that includes deleted records decides it. A record outside the scope of the actor is not found, as one that is
+// as a list that includes deleted records decides it, and unless that scope allows it the answer is the same refusal as for
+// any other id, so that the refusal does not say whether a deleted record exists. A record outside the scope of the actor is not found, as one that is
 // not there.
 func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
@@ -38,11 +39,17 @@ func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDe
 		if ok && !model.IsLive(rec) {
 			sc, err = scope(ctx, tx, r, model.ActionGet, true)
 			if _, refused := errors.AsType[*model.Refusal](err); refused {
+				if refusal != nil {
+					return refusal
+				}
 				rec, ok = nil, false
 				return nil
 			}
 			if err != nil {
 				return err
+			}
+			if refusal != nil && !model.Matches(sc, rec) {
+				return refusal
 			}
 		} else if refusal != nil {
 			return refusal
