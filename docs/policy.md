@@ -157,6 +157,13 @@ carol, in no team, lists: 403
 
 Bob's `GET /docs/<alice's doc>` answers 404, the answer for an id that does not exist; his `PUT` and `DELETE` of it do too.
 
+## Another engine
+
+The rule is the seam: it may call any engine that runs in your process and turn its answer into `Allow(filters...)` or
+`Deny()`. `contrib/casbin` (a module of its own, so that z0 does not depend on Casbin) does it for a Casbin enforcer. An
+engine that decides one record at a time cannot filter a list; it must give filters, or the rule must ask it for the
+attributes (the teams of the actor) and build them.
+
 ## What a policy does not do
 
 - **The ceiling of the core: an AND of filters.** A scope has no OR and no per-grant attributes. "A user sees the documents of
