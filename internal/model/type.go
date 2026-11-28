@@ -56,6 +56,23 @@ const MaxSafeInt = 1<<53 - 1
 
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
+//
+// Three rules are not in the code and every new type must keep them; storetest's EveryType proves them through each
+// Store, for every row of Types and a pair of samples of its own:
+//   - Normal form round trip: a value in its normal form (Normalize, then Fit) goes through the column and comes back
+//     the same, so dec(enc(x)) == x for every x a handler lets through.
+//   - Compare is the SQL order: where Ordered is set, the order Compare gives two Record values is the order of the column,
+//     ascending and descending, so a memory Store, PostgreSQL and a cursor agree.
+//   - The decoder receives the Go values pgx gives, not the SQL text: int64, time.Time, [16]byte for a uuid,
+//     netip.Prefix for inet and for cidr, a driver.Valuer for numeric, string for text. dec returns nil for
+//     anything else, so a changed driver shows as a missing value, never a wrong one.
+//
+// What a flag enables: Ordered lets a field of the type be filtered by a range (gt, gte, lt, lte) and sorted, and says
+// Compare is the order; Strict says the syntax alone decides a value, so it is not scanned for control characters and the
+// type is no text (no Enum, no length); Unindexed refuses Unique and Sort and gives Filter no index (Text, too long for
+// an index entry). The hooks are for a type whose column depends on the field: Sql is the column type (numeric(p, s)),
+// Fit the value in the form the column gives back (the scale added), Rule what the field declares beyond the type
+// (Precision and Scale as a limit), Shape what is added to the schema (the same limits).
 type typeInfo struct {
 	Name    string // what the API calls the type: an error says "email", not 6
 	Schema  map[string]any

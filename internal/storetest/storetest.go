@@ -74,7 +74,7 @@ var (
 
 // Resources are the resources the tests use, linked; the Store under test must have their tables.
 func Resources() []model.Resource {
-	return model.Link([]model.Resource{order, product, ledger, customer, parcel, node})
+	return model.Link([]model.Resource{order, product, ledger, specimen, customer, parcel, node})
 }
 
 var (
@@ -178,6 +178,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"ListAndCursor": listAndCursor,
 		"Queries":       queries,
 		"Types":         types,
+		"EveryType":     everyType,
 		"Unique":        unique,
 		"Transactions":  transactions,
 		"ReadOnlyView":  readOnlyView,
