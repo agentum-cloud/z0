@@ -38,6 +38,9 @@
 // A resource may declare a Policy() [Rule]: who may see and change which records, decided inside the transaction of every request,
 // REST, /batch and MCP alike; once one resource has a rule, a resource without one refuses everything (docs/policy.md).
 //
+// A resource may also declare a Hook() [Hook]: it fills or refuses the record of a create, an update and a patch before the rule sees it
+// (docs/schema.md).
+//
 // [WithHandler] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an
 // [Event], written in the transaction of the write and delivered at least once, retried with a back-off, so the function must do its
 // effect once per [Event].ID. The function gets the app's API and writes back through it as an actor it picks with [WithActor], with the

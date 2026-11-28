@@ -63,7 +63,7 @@ resource, and a forgotten one is closed, not open.
   *get* the record, which means that a GET of it would return it: the rule is asked once more for a live record
   (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`), and the
   scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
-  has no record to hide and is always 403.
+  has no record to hide and is always 403 (or the 422 of its hook).
 - **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
   policy's: when a rule's answer changes, the cursors made before it stop working.
@@ -77,13 +77,21 @@ resource, and a forgotten one is closed, not open.
 
 ## What a rule sees of a write
 
+A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the rule, so
+the rule and its scope see the record the hook left: a hook that fills the owner from the actor is tested by the scope as filled.
+A hook that returns an error refuses the write with a 422 `hook_refused` and its text, where the actor can get the record, and
+with the 404 of any refusal where not (the text is then only logged). The hook is not asked about an absent id, and not at all
+on a delete and a restore. A resource that is closed (a policy exists elsewhere, none here) still runs its hook on a create,
+and the answer to a create its hook refuses is a 422, not the 403 of the closed resource. A record that fails its fields after
+the hook is the 400 `invalid_record` of any record that fails them (a 404 where the actor cannot get it).
+
 `req.Old` is the record as it is stored, read raw (before any scope), and `req.New` the record the write would leave:
 
 | operation | `Old` | `New` |
 | --- | --- | --- |
 | get, list | nil | nil |
-| create | nil | the new record |
-| update, patch | the live record | the new record: system fields stamped, a patch merged and checked |
+| create | nil | the new record, as the hook left it |
+| update, patch | the live record | the new record: system fields stamped, a patch merged and checked, and left by the hook |
 | delete | the live record | nil |
 | restore | the record, deleted or not | nil |
 
@@ -144,6 +152,8 @@ package policy
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -190,7 +200,9 @@ func (Member) Policy() z0.Rule {
 type Doc struct{ z0.Schema }
 
 // Fields lists the fields of a doc.
-func (Doc) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
+func (Doc) Fields() []z0.Field {
+	return []z0.Field{z0.String("title").MaxLen(200), z0.String("author").MaxLen(100).Optional()}
+}
 
 // Edges names the team of a doc.
 func (Doc) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
@@ -211,6 +223,20 @@ func (Doc) Policy() z0.Rule {
 			teams[i] = m["team_id"]
 		}
 		return z0.Allow(z0.In("team_id", teams...)), nil
+	}
+}
+
+// Hook fills the author of a new doc from the actor and refuses a blank title (422). It runs before the rule, which sees the record
+// it leaves. A field a hook fills is Optional: the body is checked before the hook runs.
+func (Doc) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpCreate {
+			rec["author"] = req.Actor
+		}
+		if title, _ := rec["title"].(string); strings.TrimSpace(title) == "" {
+			return errors.New("the title is blank")
+		}
+		return nil
 	}
 }
 ```
@@ -269,6 +295,6 @@ attributes (the teams of the actor) and build them.
 - **Hypermedia links are not filtered.** A record's `_links` and the explorer offer the controls of the resource; one the
   rule would refuse answers 403 when it is run.
 - **An idempotent replay is not re-evaluated.** A POST or PATCH repeated with the same `Idempotency-Key` of the same actor
-  returns the stored answer without asking the rule again.
+  returns the stored answer without asking the rule or the hook again.
 - **A policy is not authentication.** The actor is what `WithActor` put in the context. An application that does not call it
   has the anonymous actor `""`, and its rules decide what that means.

@@ -3,6 +3,8 @@ package policy
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -49,7 +51,9 @@ func (Member) Policy() z0.Rule {
 type Doc struct{ z0.Schema }
 
 // Fields lists the fields of a doc.
-func (Doc) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
+func (Doc) Fields() []z0.Field {
+	return []z0.Field{z0.String("title").MaxLen(200), z0.String("author").MaxLen(100).Optional()}
+}
 
 // Edges names the team of a doc.
 func (Doc) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
@@ -70,5 +74,19 @@ func (Doc) Policy() z0.Rule {
 			teams[i] = m["team_id"]
 		}
 		return z0.Allow(z0.In("team_id", teams...)), nil
+	}
+}
+
+// Hook fills the author of a new doc from the actor and refuses a blank title (422). It runs before the rule, which sees the record
+// it leaves. A field a hook fills is Optional: the body is checked before the hook runs.
+func (Doc) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpCreate {
+			rec["author"] = req.Actor
+		}
+		if title, _ := rec["title"].(string); strings.TrimSpace(title) == "" {
+			return errors.New("the title is blank")
+		}
+		return nil
 	}
 }

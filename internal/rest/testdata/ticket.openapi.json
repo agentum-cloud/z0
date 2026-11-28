@@ -26,6 +26,7 @@
               "key_reused",
               "invalid_host",
               "invalid_origin",
+              "hook_refused",
               "internal_error"
             ],
             "type": "string"
@@ -70,6 +71,7 @@
                     "key_reused",
                     "invalid_host",
                     "invalid_origin",
+                    "hook_refused",
                     "internal_error"
                   ],
                   "type": "string"

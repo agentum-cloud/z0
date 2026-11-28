@@ -145,3 +145,18 @@ func TestAHookDeclarationFaults(t *testing.T) {
 		}
 	}
 }
+
+func TestTheOpenAPIOfAHookedResourceHasItsRefusal(t *testing.T) {
+	a, err := New([]Interface{Hooked{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	req := httptest.NewRequest("GET", "/openapi.json", nil)
+	req.Host = "localhost"
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, req)
+	if got := strings.Count(w.Body.String(), "the hook of the resource refused the record"); got < 3 { // create, update and patch
+		t.Errorf("%d responses of a hook in the OpenAPI document, want 3 or more", got)
+	}
+}

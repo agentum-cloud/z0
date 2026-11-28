@@ -183,6 +183,42 @@ What z0 does with it:
 - Adding an edge to a resource that has rows: a required column cannot be added to them (`go run . migrate lint` says so,
   MF103). Declare the edge `Optional()` first, fill the column with the ids of live customers, then drop `Optional()`.
 
+### Hooks
+
+A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch. Use it to
+fill the owner from the actor, to derive a field from others, or to refuse across fields:
+
+```text
+func (Doc) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpCreate {
+			rec["author"] = req.Actor // the owner comes from who acts, not from the body
+		}
+		if title, _ := rec["title"].(string); strings.TrimSpace(title) == "" {
+			return errors.New("the title is blank") // 422 hook_refused, with this text
+		}
+		return nil
+	}
+}
+```
+
+The same hook is in `examples/policy`, and runs there. The contract:
+
+- `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
+  it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
+  for a create). The hook has no `Reader` and changes nothing else.
+- It runs in the transaction, so it must be **pure**: a serialization failure runs it again. Side effects belong in the outbox.
+- Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
+  other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
+  that record must be in the scope of the rule.
+- An error of the hook is a 422 with code `hook_refused` and the text of the error, which is sent to the client: keep data out of it. Where the
+  actor cannot get the record (a write to an id) it is the 404 of any refusal, and the text is only logged. A hook that panics
+  refuses with the text "the hook failed" and the panic is logged at error level, never a 500. A record that fails its fields after the hook is
+  the usual 400 `invalid_record`.
+- A field the hook fills must be `Optional()` or have a `Default`: a body is checked for required fields before the engine, so it is
+  a 400 before the hook runs.
+- A delete and a restore run no hook, and neither does an idempotent replay. `/batch` and the MCP `run` tool call the same code.
+
 ## 3. Run
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.
