@@ -5,6 +5,7 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -161,6 +162,11 @@ func (r Resource) fieldType(name string) (t Type, enum, ok bool) {
 func recordValue(t Type, v any) (any, bool) {
 	var s string
 	switch x := v.(type) {
+	case json.Number: // the Record form of an Int, as a rule finds it in Old and New
+		s = x.String()
+		if t != Int {
+			return nil, false
+		}
 	case string:
 		s = x
 		if t == Int || t == Bool {

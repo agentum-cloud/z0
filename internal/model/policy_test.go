@@ -173,3 +173,30 @@ func TestRangeAndOwnerScopes(t *testing.T) {
 		}
 	}
 }
+
+// A rule can put what it is given, the values of Old and New, into a scope: each ordered type holds its own value (<=, >=)
+// and refuses a smaller or a greater one.
+func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
+	r := Resource{Name: "acct", Plural: "accts", Fields: []Field{
+		{Name: "n", Type: Int}, {Name: "d", Type: Decimal, Scale: 2, Precision: 10}, {Name: "at", Type: Time}, {Name: "day", Type: Date},
+	}}
+	rec := Record{"n": json.Number("7"), "d": "12.50", "at": "2026-11-28T14:24:27.821966Z", "day": "2026-11-28"}
+	for _, f := range []string{"n", "d", "at", "day"} {
+		for op, want := range map[Op]bool{Lte: true, Gte: true, Lt: false, Gt: false, Eq: true} {
+			fs, err := r.Scope([]Cond{CondCmp(f, op, rec[f])})
+			if err != nil {
+				t.Errorf("%s %s: %v", f, op, err)
+				continue
+			}
+			if got := Matches(fs, rec); got != want {
+				t.Errorf("%s %s its own value: %v, want %v", f, op, got, want)
+			}
+		}
+	}
+	if _, err := r.Scope([]Cond{CondEq("n", json.Number("1.5"))}); err == nil {
+		t.Error("a json.Number that is not whole is a scope")
+	}
+	if _, err := r.Scope([]Cond{CondEq("day", json.Number("7"))}); err == nil {
+		t.Error("a json.Number for a Date is a scope")
+	}
+}
