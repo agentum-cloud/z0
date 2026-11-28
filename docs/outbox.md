@@ -29,15 +29,23 @@ same as before.
   may have changed, or been deleted, since).
 - **A lease.** A runner claims one message for 60 seconds, and `h`'s context ends then. After that another runner, in this
   app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
-  Any number of instances on one database may run; each message is held by one runner at a time within its lease.
+  Any number of instances on one database may run; each message is held by one runner at a time within its lease. The lease
+  is timed by the clocks of the instances (a claim writes the end of the lease from its own clock, and another instance
+  compares it with its own), so a clock that runs ahead shortens the lease and makes a second delivery more frequent; `h`
+  is idempotent by `Event.ID` anyway.
+- **A success is never lost.** When `h` returns nil the message is delivered, even if its lease ended meanwhile and another
+  runner holds it, has put it back to `pending` or has buried it: a `dead` message can still become `delivered` by a late
+  success. Whatever counts, alerts on or runs again `dead` messages must expect that. A failure of a runner that lost its
+  lease changes nothing: the message is the new holder's to end.
 - **Back-off, then dead.** When `h` returns an error (or panics), the message goes back to `pending`, due again `attempts^4`
   seconds after: 1 s, 16 s, 81 s, 4 min, ... After the tenth attempt it is `dead` and never claimed again. Each failure and each
   dead message is one `slog` line at error level with the message id and the attempt. The error text (500 characters at most)
   is kept in `last_error`: it is the text of your error, so keep record data out of it.
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
   message is retried after the ones behind it, and instances race).
-- **No actor, no policy.** `h` runs as the system: its context has no actor, and no policy applies to what it does through
-  z0. When the app stops (`Close`, or the signal of `Run`), the handler in flight has 30 seconds to end; after that the
+- **No actor in the context.** `h` runs with a context that holds no actor. What it does through the app (for example a
+  request to `ServeHTTP`) is a request like any other: with no credentials it is the anonymous actor, and the policy applies
+  to it as to any anonymous caller. Whether the handler should have a standing of its own is not decided. When the app stops (`Close`, or the signal of `Run`), the handler in flight has 30 seconds to end; after that the
   message stays claimed until its lease ends and another runner takes it. The handler's context is not cancelled at `Close`:
   a handler that is still running goes on, with the lease as its only deadline.
 - **Housekeeping.** The runner deletes `delivered` messages older than 7 days, hourly. `dead` messages are never deleted
@@ -47,16 +55,24 @@ same as before.
 ## The table
 
 With a handler the database needs the table `z0_outbox` (id, resource, record_id, op, version, actor, created_at, status,
-attempts, due_at, claimed_by, claimed_until, last_error, and a partial index on `due_at` of the messages still to deliver).
+attempts, due_at, claimed_by, claimed_until, last_error, and a partial index on `(due_at, id)` of the messages still to deliver:
+the claim takes them in that order, and an index on `due_at` alone makes the database sort every due message for each claim).
 `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
 check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
 never runs DDL. `<app> mcp` delivers too, since its writes leave messages.
 
-To run a dead message again, by hand:
+To run a dead message again, by hand, or all of them at once:
 
 ```text
 UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE id = '...';
+UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE status = 'dead';
 ```
+
+The second sets one `due_at` on every row, and the claim takes them in `(due_at, id)` order: with that index each claim
+costs a fraction of a millisecond whatever the number of rows (measured: 100,000 rows due at one instant, 32 ms per claim with
+an index on `due_at` alone, which sorts them on disk, 0.06 ms with `(due_at, id)`). A database made with the index on `due_at`
+alone is reported as drift by the check of the schema: replace the index by hand
+(`DROP INDEX z0_outbox_due_idx`, then create it on `(due_at, id)` with the same `WHERE`, as `<app> ddl` prints).
 
 ## Example
 
@@ -125,8 +141,12 @@ patch task
 - **One handler per app.** There is no fan-out per consumer and no filter per resource: `h` switches on `e.Resource` and
   `e.Op`. A second consumer is a second program on the same table, or `h` calling both. Given twice, or given nil, `WithHandler` is
   refused: `New` returns an error and `Run` exits 2.
-- **No throughput beyond one runner's.** A runner delivers one message at a time, in two transactions (claim, end): roughly
-  250 to 500 messages a second, against thousands of writes a second. A sustained burst of writes makes the backlog of
-  `pending` messages grow until the burst ends; more instances on the database deliver in parallel.
+- **No throughput beyond one runner's, and more instances do not add to it.** A runner delivers one message at a time, in two
+  transactions (claim, end). Measured on one database: 1,850 to 2,100 messages a second when nothing else writes; 416 to 449
+  a second under a write load on a direct connection; 138 a second under that load through PgBouncer (258 a second idle).
+  A backlog of `pending` messages grows whenever the writes outrun that rate, until they stop. A second and a fourth
+  instance made it worse (1 runner 2,122 a second, 2 runners 1,895, 4 runners 1,515): under SERIALIZABLE `FOR UPDATE SKIP
+  LOCKED` does not keep two claims apart, and each runner met 30 to 65 serialization failures a second at the claim and at
+  the commit. More instances give safety (a crashed one is recovered by another), not throughput.
 - **No data in the message, no ordering, no per-message settings.** The lease (60 s), the attempts (10) and the poll (1 s)
   are fixed.
