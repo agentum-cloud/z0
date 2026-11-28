@@ -4,6 +4,22 @@ You declare resources and their fields as Go types. z0 serves them as an HTTP AP
 [hypermedia](hypermedia.md), an explorer page and an [MCP server](mcp.md), and keeps your PostgreSQL schema in step through
 migration files.
 
+## The first application in five steps
+
+```sh
+mkdir shop && cd shop
+go mod init example.com/shop
+go get -tool github.com/agentum-cloud/z0/cmd/z0
+go tool z0 init
+go generate ./...
+Z0_STORE=memory go run .
+```
+
+`z0 init` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
+written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All)`), `z0/schema/invoice.go` (one resource of
+four fields), `z0/schema/schemas_gen.go` and `z0/migrations/`, which holds a `.gitkeep` because git keeps no empty directory.
+Then `curl localhost:8080/invoices` lists the (empty) collection.
+
 ## 1. A resource
 
 One file declares one resource. A type embeds `z0.Schema` and lists its fields in a `Fields` method:
@@ -204,15 +220,12 @@ There is no authentication yet; `/mcp` is as open as the API.
 
 ## 4. The generator
 
-`go tool z0 generate [dir]` writes `z0_gen.go` in the package of `dir` (default `.`): every package-level struct type that embeds
+`go tool z0 generate [dir]` writes `schemas_gen.go` in the package of `dir` (default `.`): every package-level struct type that embeds
 `z0.Schema`, sorted by name. It reads the source and checks no field; the declarations are checked when the program starts.
-Install it once with `go get -tool github.com/agentum-cloud/z0/cmd/z0`, and put the directive in any file of the package:
+Install it once with `go get -tool github.com/agentum-cloud/z0/cmd/z0`; `z0 init` puts the directive in `main.go`:
 
 ```go
-package schema
-
-// z0_gen.go lists every schema type of this package; add a type in a new file, then run go generate ./...
-//go:generate go tool z0 generate .
+//go:generate go tool z0 generate ./z0/schema
 ```
 
 A new resource is a new file, then `go generate ./...`. Forgetting `go generate` is silent: `serve` starts without the new

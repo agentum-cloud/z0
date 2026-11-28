@@ -1,12 +1,14 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Command z0 is the tool of the z0 library. `z0 generate [dir]` writes z0_gen.go, the list of the schema types of the package in
+// Command z0 is the tool of the z0 library. `z0 init [dir]` writes a first application (main.go, one example schema, z0/migrations)
+// into a directory that has a go.mod and neither main.go nor z0; `z0 generate [dir]` writes schemas_gen.go, the list of the schema types of the package in
 // dir (default "."); `z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date, for CI. Exit codes: 0 ok,
 // 1 error, 2 usage.
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,7 +17,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/generate"
 )
 
-const usage = "usage: z0 generate [-check] [dir]   write z0_gen.go, the list of the schema types of the package in dir (default .)"
+const usage = `usage: z0 init [dir]               write main.go, an example schema and z0/migrations into dir (default .)
+       z0 generate [-check] [dir]   write schemas_gen.go, the list of the schema types of the package in dir (default .)`
 
 // say prints one line; a failed write to a terminal has no better remedy.
 func say(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, a...) }
@@ -23,13 +26,16 @@ func say(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, a...) }
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "generate" {
+	if len(args) == 0 || (args[0] != "generate" && args[0] != "init") {
 		say(stderr, usage)
 		return 2
 	}
+	if args[0] == "init" {
+		return runInit(args[1:], stdout, stderr)
+	}
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	check := fs.Bool("check", false, "write nothing; exit 1 when z0_gen.go is out of date")
+	check := fs.Bool("check", false, "write nothing; exit 1 when schemas_gen.go is out of date")
 	if fs.Parse(args[1:]) != nil || fs.NArg() > 1 {
 		say(stderr, usage)
 		return 2
@@ -45,17 +51,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		if stale {
-			say(stderr, "z0_gen.go is out of date: run go generate")
+			say(stderr, "schemas_gen.go is out of date: run go generate")
 			return 1
 		}
-		say(stdout, "z0_gen.go: up to date")
+		say(stdout, "schemas_gen.go: up to date")
 		return 0
 	}
 	_, n, err := generate.Plan(dir)
 	if err == nil {
 		var changed bool
 		if changed, err = generate.Generate(dir); err == nil && !changed {
-			say(stdout, "z0_gen.go: up to date")
+			say(stdout, "schemas_gen.go: up to date")
 			return 0
 		}
 	}
@@ -63,6 +69,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		say(stderr, "z0:", err)
 		return 1
 	}
-	say(stdout, "z0_gen.go:", n, "schemas")
+	say(stdout, "schemas_gen.go:", n, "schemas")
 	return 0
+}
+
+func runInit(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 1 {
+		say(stderr, usage)
+		return 2
+	}
+	dir := "."
+	if len(args) == 1 {
+		dir = args[0]
+	}
+	err := initApp(dir, stdout)
+	var r refusal
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &r):
+		say(stderr, "z0 init:", err)
+		return 2
+	default:
+		say(stderr, "z0:", err)
+		return 1
+	}
 }

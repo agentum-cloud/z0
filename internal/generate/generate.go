@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package generate writes z0_gen.go, the explicit list of the schema types of a package: `var All = []z0.Interface{A{}, B{}}`.
+// Package generate writes schemas_gen.go, the explicit list of the schema types of a package: `var All = []z0.Interface{A{}, B{}}`.
 // It reads the syntax only (go/parser, no type loading): a schema type is a package-level struct type with an embedded
 // field named Schema, selected from the import of module github.com/agentum-cloud/z0 under whatever name the file gives it.
 package generate
@@ -21,11 +21,11 @@ import (
 )
 
 // File is the name of the generated file; it is never read as input.
-const File = "z0_gen.go"
+const File = "schemas_gen.go"
 
 const modulePath = "github.com/agentum-cloud/z0"
 
-// Plan returns the content of z0_gen.go for the package in dir and the number of schema types in it.
+// Plan returns the content of schemas_gen.go for the package in dir and the number of schema types in it.
 func Plan(dir string) (src []byte, n int, err error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
@@ -114,7 +114,7 @@ func schemaTypes(f *ast.File) ([]string, error) {
 	return out, nil
 }
 
-// Stale reports whether z0_gen.go in dir is missing or differs from what Plan makes now.
+// Stale reports whether schemas_gen.go in dir is missing or differs from what Plan makes now.
 func Stale(dir string) (bool, error) {
 	src, _, err := Plan(dir)
 	if err != nil {
@@ -124,7 +124,7 @@ func Stale(dir string) (bool, error) {
 	return err != nil || !bytes.Equal(have, src), nil
 }
 
-// Generate writes z0_gen.go in dir, only when its bytes would change (so its modification time stays otherwise).
+// Generate writes schemas_gen.go in dir, only when its bytes would change (so its modification time stays otherwise).
 func Generate(dir string) (changed bool, err error) {
 	src, _, err := Plan(dir)
 	if err != nil {

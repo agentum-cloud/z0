@@ -22,16 +22,16 @@ func TestRun(t *testing.T) {
 		code := run(args, &out, &errb)
 		return code, out.String(), errb.String()
 	}
-	if code, _, e := do("generate", "-check", dir); code != 1 || !strings.Contains(e, "z0_gen.go is out of date: run go generate") {
+	if code, _, e := do("generate", "-check", dir); code != 1 || !strings.Contains(e, "schemas_gen.go is out of date: run go generate") {
 		t.Fatalf("stale -check: %d %q", code, e)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "z0_gen.go")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "schemas_gen.go")); err == nil {
 		t.Fatal("-check wrote the file")
 	}
-	if code, o, _ := do("generate", dir); code != 0 || o != "z0_gen.go: 1 schemas\n" {
+	if code, o, _ := do("generate", dir); code != 0 || o != "schemas_gen.go: 1 schemas\n" {
 		t.Fatalf("generate: %d %q", code, o)
 	}
-	if code, o, _ := do("generate", dir); code != 0 || o != "z0_gen.go: up to date\n" {
+	if code, o, _ := do("generate", dir); code != 0 || o != "schemas_gen.go: up to date\n" {
 		t.Fatalf("again: %d %q", code, o)
 	}
 	if code, _, _ := do("generate", "-check", dir); code != 0 {
@@ -46,4 +46,59 @@ func TestRun(t *testing.T) {
 	if code, _, _ := do("generate", t.TempDir()); code != 1 {
 		t.Fatalf("no schema: %d", code)
 	}
+}
+
+func TestInitExitCodes(t *testing.T) {
+	write := func(dir, name, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const gomod = "module example.com/shop\n\ngo 1.27\n"
+	for _, c := range []struct {
+		name  string
+		setup func(dir string)
+		args  func(dir string) []string
+		code  int
+		say   string // a part of the line printed
+		files int    // regular files in the directory afterwards
+	}{
+		{"ok", func(d string) { write(d, "go.mod", gomod) }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 5},
+		{"no go.mod", func(string) {}, func(d string) []string { return []string{"init", d} }, 2, "run go mod init first", 0},
+		{"main.go exists", func(d string) { write(d, "go.mod", gomod); write(d, "main.go", "package main\n") }, func(d string) []string { return []string{"init", d} }, 2, "main.go already exists", 2},
+		{"z0 exists", func(d string) { write(d, "go.mod", gomod); write(d, "z0/keep", "") }, func(d string) []string { return []string{"init", d} }, 2, "z0 already exists", 2},
+		{"two dirs", func(d string) {}, func(d string) []string { return []string{"init", d, d} }, 2, "usage:", 0},
+		{"unreadable go.mod", func(d string) { write(d, "go.mod/x", "") }, func(d string) []string { return []string{"init", d} }, 1, "z0:", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			c.setup(dir)
+			var out, errb bytes.Buffer
+			code := run(c.args(dir), &out, &errb)
+			if code != c.code || !strings.Contains(out.String()+errb.String(), c.say) {
+				t.Fatalf("exit %d, want %d: %q %q", code, c.code, out.String(), errb.String())
+			}
+			if n := countFiles(t, dir); n != c.files {
+				t.Fatalf("%d files after, want %d", n, c.files)
+			}
+		})
+	}
+}
+
+func countFiles(t *testing.T, dir string) (n int) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
