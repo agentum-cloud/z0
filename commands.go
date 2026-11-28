@@ -16,9 +16,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// migrateCommand runs migrate diff NAME, lint or check over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
+// migrateCommand runs migrate diff NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
 func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
-	if len(args) == 0 || args[0] != "diff" && args[0] != "lint" && args[0] != "check" {
+	if len(args) == 0 || args[0] != "diff" && args[0] != "lint" && args[0] != "check" && args[0] != "hash" {
 		return usageError(stderr)
 	}
 	sub := args[0]
@@ -30,6 +30,14 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	}
 	if f.Parse(args[1:]) != nil || f.NArg() != want {
 		return usageError(stderr)
+	}
+	if sub == "hash" { // reads and writes the directory only: no declarations, no database
+		if err := migrate.Hash(*dir); err != nil {
+			_, _ = fmt.Fprintln(stderr, "z0:", err)
+			return 1
+		}
+		_, _ = fmt.Fprintln(stdout, "atlas.sum: written")
+		return 0
 	}
 	rs, err := resources(schemas)
 	if err != nil {

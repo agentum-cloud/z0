@@ -25,6 +25,8 @@ func TestTheExitCodes(t *testing.T) {
 		{"a word after mcp", mem, []string{"mcp", "extra"}, 2},
 		{"migrate without a subcommand", mem, []string{"migrate"}, 2},
 		{"migrate lint with an unknown flag", mem, []string{"migrate", "lint", "-bogus"}, 2},
+		{"migrate hash with an unknown flag", mem, []string{"migrate", "hash", "-bogus"}, 2},
+		{"migrate hash of a directory that is not there", mem, []string{"migrate", "hash", "-dir", "/nonexistent/z0"}, 1},
 		{"migrate without the scratch database", mem, []string{"migrate", "check"}, 2},
 		{"Z0_STORE=mem", []string{"Z0_STORE", "mem"}, nil, 2},
 		{"Z0_STORE=mem for mcp", []string{"Z0_STORE", "mem"}, []string{"mcp"}, 2},

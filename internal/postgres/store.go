@@ -127,8 +127,26 @@ func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 // Each read costs BEGIN, its statement and COMMIT. Only the memory Store is run twice by storetest.Rerun.
 func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := setActor(ctx, tx); err != nil {
+			return err
+		}
 		return fn(&pgTx{ctx: ctx, s: s, q: tx})
 	})
+}
+
+// setActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the
+// transaction (the third argument true), so it ends at COMMIT or ROLLBACK and is safe behind a pooler in transaction mode. It is context, not
+// a security boundary: any session can set it. A request with no actor costs no statement. A reader must write
+// NULLIF(current_setting('z0.actor', true), ”), because the setting reads ” and not NULL on a connection that held it before.
+func setActor(ctx context.Context, tx pgx.Tx) error {
+	id := model.ActorFrom(ctx).ID
+	if id == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('z0.actor', $1, true)", id); err != nil {
+		return fmt.Errorf("postgres: telling the database the actor: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
@@ -136,6 +154,9 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	for {
 		committing := false // fn is done: what fails next is COMMIT
 		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+			if err := setActor(ctx, tx); err != nil {
+				return err
+			}
 			if err := fn(tx); err != nil {
 				return err
 			}

@@ -62,6 +62,21 @@ func Diff(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	return f.Name(), migrate.WriteSumFile(dir, sum)
 }
 
+// Hash writes atlas.sum for the files of dir as they are: how a person blesses a hand-written file (an extension, a
+// trigger, a row-level security policy: what Atlas cannot write) that Check would refuse as a checksum mismatch. It
+// reads the directory and writes only atlas.sum; a directory with no file gets the sum of none.
+func Hash(dir string) error {
+	d, err := migrate.NewLocalDir(dir)
+	if err != nil {
+		return err
+	}
+	sum, err := d.Checksum()
+	if err != nil {
+		return err
+	}
+	return migrate.WriteSumFile(d, sum)
+}
+
 // Check fails when atlas.sum does not match the files (one was edited by hand),
 // when a file does not replay, or when the directory does not yet reach rs;
 // the error then lists what is missing.

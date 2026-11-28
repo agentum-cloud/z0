@@ -333,7 +333,7 @@ func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{{"nope"}, {"serve", "extra"}, {"serve", "-bogus"}, {"ddl", "x"}, {"migrate"}, {"migrate", "up"}, {"migrate", "diff"}, {"migrate", "check", "x"}, {"migrate", "lint", "-bogus"}} {
+	for _, args := range [][]string{{"nope"}, {"serve", "extra"}, {"serve", "-bogus"}, {"ddl", "x"}, {"migrate"}, {"migrate", "up"}, {"migrate", "diff"}, {"migrate", "check", "x"}, {"migrate", "lint", "-bogus"}, {"migrate", "hash", "-bogus"}, {"migrate", "hash", "x"}} {
 		code, out, errs := do(t, envOf(), []Interface{Order{}}, args...)
 		if code != 2 || out != "" || !strings.Contains(errs, "usage:") {
 			t.Errorf("%v: %d %q %q", args, code, out, errs)
@@ -381,6 +381,45 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 	code, out, errs = do(t, g, one, "migrate", "lint", "-dir", dir)
 	if code != 1 || !strings.Contains(out, "b_drop.sql:") || !strings.Contains(out, "DS102") {
 		t.Errorf("lint of a destructive file: %d %q %s", code, out, errs)
+	}
+}
+
+// A hand-written file (what Atlas cannot write: an extension, a trigger, a policy) fails check until hash blesses the directory;
+// hash writes atlas.sum alone, and diff after it writes only what the declarations still lack.
+func TestMigrateHashBlessesAHandWrittenFile(t *testing.T) {
+	dev := scratch(t)
+	dir := filepath.Join(t.TempDir(), "migrations")
+	g := envOf("Z0_DEV_DATABASE_URL", dev)
+	both := []Interface{Order{}, Product{}}
+	if code, _, errs := do(t, g, both, "migrate", "diff", "-dir", dir, "a_create"); code != 0 {
+		t.Fatalf("diff: %d %s", code, errs)
+	}
+	hand := "-- an extension and a policy of the team\nCREATE EXTENSION IF NOT EXISTS pg_trgm;\nALTER TABLE orders ENABLE ROW LEVEL SECURITY;\n"
+	p := filepath.Join(dir, "99990101000000_hand.sql")
+	if err := os.WriteFile(p, []byte(hand), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs := do(t, g, both, "migrate", "check", "-dir", dir)
+	if code != 1 || !strings.Contains(errs, "checksum") {
+		t.Fatalf("check with a hand file: %d %s", code, errs)
+	}
+	code, out, errs := do(t, g, both, "migrate", "hash", "-dir", dir)
+	if code != 0 || strings.TrimSpace(out) != "atlas.sum: written" {
+		t.Fatalf("hash: %d %q %s", code, out, errs)
+	}
+	if got, _ := os.ReadFile(p); string(got) != hand {
+		t.Errorf("hash changed the hand file: %q", got)
+	}
+	if code, _, errs := do(t, g, both, "migrate", "check", "-dir", dir); code != 0 {
+		t.Errorf("check after hash: %d %s", code, errs)
+	}
+	// the declarations change: diff writes only the difference, over the hand file's effect
+	one := []Interface{Order{}}
+	if code, out, errs := do(t, g, one, "migrate", "diff", "-dir", dir, "b_drop"); code != 0 || !strings.Contains(out, "b_drop.sql") {
+		t.Errorf("diff after hash: %d %q %s", code, out, errs)
+	}
+	if code, out, errs := do(t, g, one, "migrate", "hash", "-dir", filepath.Join(dir, "missing")); code != 1 || out != "" || errs == "" {
+		t.Errorf("hash of a directory that is not there: %d %q %q", code, out, errs)
 	}
 }
 

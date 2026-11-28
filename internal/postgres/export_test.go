@@ -23,3 +23,8 @@ func (s *Store) InsertForTest(resource string) string { return s.tables[resource
 func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner string, now time.Time, lease time.Duration) (model.Message, bool, error) {
 	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runner, now, lease)
 }
+
+// ViewForTest runs fn inside the read-only transaction of View.
+func (s *Store) ViewForTest(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return s.View(ctx, func(tx model.Tx) error { return fn(tx.(*pgTx).q.(pgx.Tx)) })
+}
