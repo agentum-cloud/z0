@@ -112,6 +112,23 @@ func TestPolicyRuleErrorIsLoggedNotShown(t *testing.T) {
 	}
 }
 
+// A rule's error in a batch is logged with the resource the rule belongs to, not the name of the batch.
+func TestPolicyRuleErrorInABatchNamesItsResource(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	h := policyServer(t, func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		return model.Decision{}, errors.New("secret reason")
+	})
+	if code, _, body := batch(h, "notes", `{"op":"create","body":{"title":"t"}}`); code != 403 {
+		t.Fatalf("batch create: %d %s", code, body)
+	}
+	if log := buf.String(); !strings.Contains(log, "secret reason") || !strings.Contains(log, "resource=note ") {
+		t.Errorf("want the log line to name resource=note, got %q", log)
+	}
+}
+
 // TestPolicyAddsTheForbiddenAnswerOnlyWhenThereIsAPolicy: the document of an app with a policy is the golden; one without is unchanged.
 func TestPolicyOpenAPI(t *testing.T) {
 	got, err := OpenAPI(policyApp(noDelete))

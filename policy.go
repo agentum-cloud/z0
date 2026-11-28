@@ -11,6 +11,14 @@ import "github.com/agentum-cloud/z0/internal/model"
 // and the rule with it. An error the rule returns refuses the request (403, logged, never shown to the client); an error of
 // the Reader is the database's and is not a refusal.
 //
+// The rule runs inside the transaction and the [Reader] takes no context: a rule that blocks (a network call, a lock) holds
+// the transaction, and the timeout of the request does not reach it, so a rule waits on nothing but the Reader. A rule that
+// panics writes nothing; on the REST path net/http then aborts the connection with no answer, and through /mcp the call
+// answers 500.
+//
+// A get of a deleted record asks the rule twice: first as for a live one, then with IncludeDeleted set; a refusal of the
+// second is a 404.
+//
 // Once any resource declares a policy, a resource with none refuses everything.
 type Rule = model.Rule
 
