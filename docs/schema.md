@@ -128,6 +128,8 @@ from ent's English rules (`orders`, `people`). A schema that needs another plura
 query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a filtered field cannot end in `_in`, `_ne`,
 `_null`, `_prefix` or `_contains`.
 
+The plural rule is that of go-openapi/inflect, and only the words of `TestNamesAndPluralsAreFixed` are pinned: the plural of any other word may change with the library, so declare `Plural()` to fix one. Two spellings of a resource exist: `Event.Resource`, `Request.Resource`, the Casbin object and the `resource` column of `z0_outbox` hold its NAME (`order`, as the `z0.Schema` type gives it), while a URL and the `resource` of an operation of `/batch` use the PLURAL (`orders`).
+
 `?id_in=a,b,c` lists the records with those ids, on every resource; `_in` also works on a Ref and an Enum field with
 `Filter()`. Its value is a comma list of one to 200 values, each as valid as one value of the field (a lower-case UUID v4, a
 member of `Values`); an empty list, more than 200 values or a bad one (the answer names its position) is 400 `invalid_query`.
@@ -323,6 +325,7 @@ answers `cannot run inside a transaction block`): give each concurrent index a f
 The file's other statements then run without a transaction too. A failed concurrent build leaves an INVALID index: drop it
 before a rerun. Checked on PostgreSQL: the transaction error, the multi-statement string and the invalid index. The settings
 of the four tools are from each tool's documentation.
+The order of the tables in the output of `migrate diff` and `ddl`, and the bytes of the DDL, are not promised; the naming RULE is: a table is the plural snake name of its resource, a field is a column of that name, an edge is the column `<edge>_id`, and an index or constraint is named `<plural>_<columns joined by _>_idx` (a plain index), `<plural>_<field>_key` (a unique one) or `<plural>_<field>_fkey` (a foreign key), shortened with a hash when over 63 bytes.
 `migrate check` also fails when `atlas.sum` does not match the files, and `migrate lint` runs Atlas's checks for
 destructive, data-dependent and incompatible changes.
 
@@ -403,6 +406,8 @@ no `Values` or a `Default` that is not one of them, an edge whose target is not 
 
 A request body must be valid UTF-8 JSON with no repeated member name (RFC 7493); otherwise the answer is 400 `invalid_body`, and the
 `detail` names the rule and where it was broken.
+
+The order of the members of a JSON object, in an answer, a document or a record, is not promised.
 
 ## 7. What is not public
 
