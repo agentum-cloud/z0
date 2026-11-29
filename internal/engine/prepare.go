@@ -50,6 +50,11 @@ func newInvalid(errs []FieldError) *Invalid {
 // (see model.Types). A whole record (patch false) then gets its defaults and is
 // held to its fields by Check; a patch is checked after it is merged.
 func Prepare(r model.Resource, rec model.Record, patch bool) error {
+	return prepare(r, rec, patch, nil)
+}
+
+// prepare is Prepare, with the fields that skip says (when it is not nil) left out of the check.
+func prepare(r model.Resource, rec model.Record, patch bool, skip func(model.Field) bool) error {
 	model.StripSystem(rec)
 	normalize(r, rec)
 	if patch {
@@ -60,7 +65,7 @@ func Prepare(r model.Resource, rec model.Record, patch bool) error {
 			rec[f.Name] = model.DefaultValue(f)
 		}
 	}
-	return Check(r, rec)
+	return check(r, rec, skip)
 }
 
 // normalize puts the string values of rec, and the Int values, in their canonical form. An Int is written as its number:
@@ -130,14 +135,7 @@ func sameValue(f model.Field, a, b any) bool {
 // PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
 // back; OpUpdate keeps the stored value. A Secret sent as null is removed (refused when required).
 func PrepareReplace(r model.Resource, rec model.Record) error {
-	model.StripSystem(rec)
-	normalize(r, rec)
-	for _, f := range r.Fields {
-		if f.Default != nil && rec[f.Name] == nil {
-			rec[f.Name] = model.DefaultValue(f)
-		}
-	}
-	return check(r, rec, func(f model.Field) bool { _, sent := rec[f.Name]; return f.Secret && !sent })
+	return prepare(r, rec, false, func(f model.Field) bool { _, sent := rec[f.Name]; return f.Secret && !sent })
 }
 
 // keepSecrets is rec with each Secret field it leaves out set as old has it.
