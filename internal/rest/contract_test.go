@@ -151,6 +151,9 @@ func TestTheDocumentGrammarOfZ0Hypermedia(t *testing.T) {
 	get := func(path string) map[string]any {
 		return doc(t, call(h, "GET", path, "", map[string]string{"Accept": mediaHyper}))
 	}
+	if ct := call(h, "GET", "/", "", map[string]string{"Accept": "application/vnd.z0+json"}).Header().Get("Content-Type"); ct != "application/vnd.z0+json" {
+		t.Errorf("the media type of a document: %q", ct)
+	}
 	entry, record, list := get("/"), get("/tickets/"+id), get("/tickets")
 	if got := keys(entry); got != "_controls _links" {
 		t.Errorf("the entry has the members %q", got)
