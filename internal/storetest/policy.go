@@ -16,6 +16,7 @@ import (
 func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	t.Run("PagesUnderAFilter", func(t *testing.T) { policyPages(t, mk) })
 	t.Run("RangeAndOwnerScopes", func(t *testing.T) { policyRanges(t, mk) })
+	t.Run("InOwnerScope", func(t *testing.T) { policyOwnerIn(t, mk) })
 	t.Run("Hook", func(t *testing.T) { runHookAPI(t, mk) })
 	t.Run("Immutable", func(t *testing.T) { runImmutableAPI(t, mk) })
 	t.Run("Replay", func(t *testing.T) { runReplayAPI(t, mk) })

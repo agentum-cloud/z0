@@ -20,11 +20,11 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
   before and after it (see "What a rule sees of a write").
 - `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
   The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
-- A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref` and an `Enum` can be in a
-  list) or a range, `z0.Lt`, `z0.Lte`, `z0.Gt` and `z0.Gte(field, v)` (only an `Int`, a `Time`, a `Date` and a `Decimal` have an
+- A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref`, an `Enum`, `created_by` and `updated_by` can be
+  in a list) or a range, `z0.Lt`, `z0.Lte`, `z0.Gt` and `z0.Gte(field, v)` (only an `Int`, a `Time`, a `Date` and a `Decimal` have an
   order; a record with no value for the field is outside the scope). `field` is `id`, `created_at`, `updated_at`,
   `created_by`, `updated_by` or any field of the resource, whether or not it is declared `Filter()`: a field without an
-  index is scanned. `created_by` and `updated_by` are stamped from the actor, so a client cannot forge them. A value of the wrong type is an error, never a guess. A client cannot make a filter.
+  index is scanned. `created_by` and `updated_by` are stamped from the actor, so a client cannot forge them; a record made with no actor has neither, so it is outside `In("created_by", ...)`, `""` included. A value of the wrong type is an error, never a guess. A client cannot make a filter.
 - `z0.Reader` has `Get(resource, id)` and `List(resource, limit, filters...)` (limit 1 to 200, oldest first). It reads the
   transaction of the request, **raw**: no rule applies to it, so a rule reads memberships and grants whatever their own
   rules say. It sees live records only, not deleted ones.

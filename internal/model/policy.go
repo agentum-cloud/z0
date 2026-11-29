@@ -109,7 +109,7 @@ func (e *Refusal) Unwrap() error        { return e.Cause }
 
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
-// a Ref nor an Enum nor id, is an error: a scope is never guessed.
+// a Ref nor an Enum nor id, created_by or updated_by, is an error: a scope is never guessed.
 func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 	var fs []Filter
 	for _, c := range conds {
@@ -117,8 +117,8 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 		if !ok {
 			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
 		}
-		if !Ops[c.op].Allows(t, enum) {
-			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref and an Enum can be", r.Name, c.field)
+		if !Ops[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
+			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, c.field)
 		}
 		if slices.Contains(rangeOps, c.op) && !ordered(t) {
 			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Ops[c.op].Words)

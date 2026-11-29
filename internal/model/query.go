@@ -41,9 +41,10 @@ type OpInfo struct {
 	List       bool
 }
 
-// Allows says whether the Op can be asked of a field of type t, an Enum or not: a list of values (In) only of an id, a Ref or an Enum.
-// Both places that take an Op from outside, the filter parameters and the scope of a rule, ask it here.
-func (o OpInfo) Allows(t Type, enum bool) bool { return !o.List || t == Ref || enum }
+// Allows says whether the Op can be asked of a field of type t, an Enum or not, an actor stamp (created_by, updated_by) or not:
+// a list of values (In) only of an id, a Ref, an Enum or an actor stamp. Both places that take an Op from outside, the filter
+// parameters and the scope of a rule, ask it here.
+func (o OpInfo) Allows(t Type, enum, stamp bool) bool { return !o.List || t == Ref || enum || stamp }
 
 var Ops = map[Op]OpInfo{
 	Eq:  {"=", "equal to", func(c int) bool { return c == 0 }, false},

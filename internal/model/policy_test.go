@@ -200,3 +200,44 @@ func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
 		t.Error("a json.Number for a Date is a scope")
 	}
 }
+
+// In takes created_by and updated_by (a String stamped from the actor): one to MaxLimit values of a string, "" allowed; a
+// record with no actor (NULL) is outside, "" included; the query string has no created_by_in.
+func TestInOwnerScope(t *testing.T) {
+	fs, err := scopeFixture.Scope([]Cond{CondIn("created_by", "alice", "bob"), CondIn("updated_by", "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 2 || fs[0].Op != In || len(fs[0].Value.([]any)) != 2 {
+		t.Fatalf("filters %v", fs)
+	}
+	rec := func(by, upd any) Record { return Record{"created_by": by, "updated_by": upd} }
+	for name, c := range map[string]struct {
+		rec  Record
+		want bool
+	}{
+		"listed, updated by the empty string": {rec("bob", ""), true},
+		"not listed":                          {rec("carol", ""), false},
+		"no creator":                          {rec(nil, ""), false},
+		"no updater":                          {rec("bob", nil), false},
+	} {
+		if got := Matches(fs, c.rec); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	for name, c := range map[string]Cond{
+		"an int":       CondIn("created_by", 1),
+		"no value":     CondIn("updated_by"),
+		"over the cap": CondIn("created_by", make([]any, MaxLimit+1)...),
+		"deleted_by":   CondIn("deleted_by", "x"),
+	} {
+		if _, err := scopeFixture.Scope([]Cond{c}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	for _, p := range FilterParams(scopeFixture) {
+		if p.Field == "created_by" || p.Field == "updated_by" {
+			t.Errorf("the query string takes %s", p.Name)
+		}
+	}
+}
