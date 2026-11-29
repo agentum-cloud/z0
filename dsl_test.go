@@ -53,7 +53,9 @@ var (
 // dslThing declares every optional method of a schema, each with its exact signature.
 type dslThing struct{ z0.Schema }
 
-func (dslThing) Fields() []z0.Field  { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (dslThing) Fields() []z0.Field {
+	return []z0.Field{z0.String("name").MaxLen(20), z0.String("note").MaxLen(20).Optional()}
+}
 func (dslThing) Edges() []z0.Edge    { return []z0.Edge{z0.To("owner", dslOwner{}).Optional()} }
 func (dslThing) Indexes() []z0.Index { return []z0.Index{z0.Unique("name")} }
 func (dslThing) Plural() string      { return "stuff" }
@@ -66,9 +68,11 @@ func (dslThing) Policy() z0.Rule { // everything but a delete
 	}
 }
 
-// Hook is looked up by name; its function type is Experimental, so the method returns nil and freezes only the name z0.Hook. The lookup
-// is pinned by TestAHookRunsInBatchAndMCP.
-func (dslThing) Hook() z0.Hook { return nil }
+// Hook is looked up by name. Its function type is Experimental (docs/stability.md): this body is the one place that freezes it, and a
+// change of the type changes this file, not the promise of the method's name.
+func (dslThing) Hook() z0.Hook {
+	return func(_ context.Context, _ z0.Request, rec map[string]any) error { rec["note"] = "hooked"; return nil }
+}
 
 type dslOwner struct{ z0.Schema }
 
@@ -102,10 +106,10 @@ func TestTheSchemaDSLIsFrozen(t *testing.T) {
 		}
 	}
 	w := send(http.MethodPost, "/stuff", `{"name":"a"}`)
-	var rec struct{ ID string }
+	var rec struct{ ID, Note string }
 	_ = json.Unmarshal(w.Body.Bytes(), &rec)
-	if w.Code != 201 {
-		t.Fatalf("a create: %d %s", w.Code, w.Body)
+	if w.Code != 201 || rec.Note != "hooked" {
+		t.Fatalf("a create (the Hook sets note): %d %s", w.Code, w.Body)
 	}
 	if w := send(http.MethodPost, "/stuff", `{"name":"a"}`); w.Code != 409 {
 		t.Errorf("a second record of the same name (Indexes): %d %s", w.Code, w.Body)
