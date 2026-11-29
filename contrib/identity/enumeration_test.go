@@ -79,7 +79,7 @@ func TestSignupClosed(t *testing.T) {
 // Signup and login answer the same way for an address EmailKey refuses as for any other wrong thing; they never panic or 500.
 func TestRefusedEmails(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
-	for _, email := range []string{"", "a@b", "ann@exämple.com", "ａnn@example.com", "ann@example.com‮", "a​nn@example.com", "ann@@example.com", strings.Repeat("a", 300) + "@example.com"} {
+	for _, email := range []string{"", "a@b", "ann@ex\u00e4mple.com", "\uff41nn@example.com", "ann@example.com\u202e", "a\u200bnn@example.com", "ann@@example.com", strings.Repeat("a", 300) + "@example.com"} {
 		if c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(email, goodPassword)); c != 400 || !strings.Contains(body, "invalid_request") {
 			t.Errorf("signup %q: %d %s", email, c, body)
 		}

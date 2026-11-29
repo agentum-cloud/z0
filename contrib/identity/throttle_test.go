@@ -172,7 +172,7 @@ func TestCountWindowIsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	const window = 900.0
 	for _, age := range []string{"900 seconds", "900.000001 seconds", "899.999999 seconds"} {
 		if _, err := tx.Exec(ctx, `INSERT INTO identity.attempt (id, key, at) VALUES (gen_random_uuid(), $1, now() - $2::interval)`, age, age); err != nil {

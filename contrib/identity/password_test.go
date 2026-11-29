@@ -262,7 +262,7 @@ func TestNoHashInOutput(t *testing.T) {
 	const secret = "a very unusual pass phrase 9f3c"
 	var out strings.Builder
 	grab := func(c int, body string, h map[string][]string) {
-		out.WriteString(fmt.Sprint(c, body, h))
+		fmt.Fprint(&out, c, body, h)
 	}
 	c, b, h := post(m, "/auth/signup", "192.0.2.1:1", cr("ann@example.com", secret))
 	grab(c, b, h)
