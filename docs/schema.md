@@ -325,7 +325,7 @@ answers `cannot run inside a transaction block`): give each concurrent index a f
 The file's other statements then run without a transaction too. A failed concurrent build leaves an INVALID index: drop it
 before a rerun. Checked on PostgreSQL: the transaction error, the multi-statement string and the invalid index. The settings
 of the four tools are from each tool's documentation.
-The order of the tables in the output of `migrate diff` and `ddl`, and the bytes of the DDL, are not promised; the naming RULE is: a table is the plural snake name of its resource, a field is a column of that name, an edge is the column `<edge>_id`, and an index or constraint is named `<plural>_<columns joined by _>_idx` (a plain index), `<plural>_<field>_key` (a unique one) or `<plural>_<field>_fkey` (a foreign key), shortened with a hash when over 63 bytes.
+The order of the tables in the output of `migrate diff` and `ddl`, and the bytes of the DDL, are not promised; the naming RULE is: a table is the plural snake name of its resource, a field is a column of that name, an edge is the column `<edge>_id`. The names of indexes and constraints are generated and not promised: they may change.
 `migrate check` also fails when `atlas.sum` does not match the files, and `migrate lint` runs Atlas's checks for
 destructive, data-dependent and incompatible changes.
 

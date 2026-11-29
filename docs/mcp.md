@@ -6,7 +6,7 @@ and knows no resource: what an agent can do is what the service's documents offe
 ## 1. Where it is
 
 `internal/mcp`, the server of `<app> mcp` and of `/mcp` (§7). It imports the official Go SDK,
-`github.com/modelcontextprotocol/go-sdk` (v1.8.0), and the standard library only, no package of z0: it is a client of
+`github.com/modelcontextprotocol/go-sdk` (v1.8.0), the standard library and, of z0, only `internal/version` (the one version string): it is a client of
 the media type over HTTP, like any other. There is no separate program: a z0 that runs somewhere else serves `/mcp`
 itself (§7), so an agent's host connects to that address and installs nothing. The tests that need a z0 application are
 `e2e_test.go` and its neighbours in `internal/mcp`.

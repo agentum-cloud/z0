@@ -52,3 +52,18 @@ func TestCursorRefusesAnotherFilter(t *testing.T) {
 		t.Error("a cursor of another filter was accepted")
 	}
 }
+
+// ?n=-0 and ?n=0 are one filter, so one cursor digest.
+func TestParamValueWritesAnIntAsItsNumber(t *testing.T) {
+	a, okA := ParamValue(Int, "-0")
+	b, okB := ParamValue(Int, "0")
+	if !okA || !okB || a != b {
+		t.Fatalf("ParamValue(-0) = %v %v, ParamValue(0) = %v %v", a, okA, b, okB)
+	}
+	if FilterDigest([]Filter{{Field: "n", Type: Int, Op: Eq, Value: a}}) != FilterDigest([]Filter{{Field: "n", Type: Int, Op: Eq, Value: b}}) {
+		t.Error("-0 and 0 have two digests")
+	}
+	if _, ok := ParamValue(Int, "1e0"); ok {
+		t.Error("1e0 is no Int")
+	}
+}

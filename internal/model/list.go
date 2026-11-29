@@ -5,6 +5,7 @@ package model
 
 import (
 	"encoding/json"
+	"strconv"
 )
 
 // The parameters of a list, read from the query string of a request.
@@ -138,6 +139,9 @@ func ParamValue(t Type, s string) (any, bool) {
 	switch t {
 	case Int:
 		v = json.Number(s)
+		if i, err := json.Number(s).Int64(); err == nil { // one text for one number: ?n=-0 is ?n=0, so one cursor digest
+			v = json.Number(strconv.FormatInt(i, 10))
+		}
 	case Bool:
 		switch s {
 		case "true":
