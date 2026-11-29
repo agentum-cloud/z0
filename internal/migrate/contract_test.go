@@ -48,7 +48,7 @@ func TestTheInternalTablesAreWhatTheDocsListAndTheForeignKeyDeletesNothing(t *te
 	if got := strings.Join(idx, "|"); got != "z0_outbox_due_idx (due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))" {
 		t.Errorf("z0_outbox indexes: %s", got)
 	}
-	cols, idx, pk = shape(realm.Schemas[0], "z0_idempotency")
+	cols, _, pk = shape(realm.Schemas[0], "z0_idempotency")
 	const wantKeys = "actor text NOT NULL|key text NOT NULL|fingerprint bytea NOT NULL|value bytea NOT NULL|created_at timestamptz NOT NULL"
 	if got := strings.Join(cols, "|"); got != wantKeys || pk != "actor key " {
 		t.Errorf("z0_idempotency:\n%s\nwant\n%s\nprimary key %q", got, wantKeys, pk)
