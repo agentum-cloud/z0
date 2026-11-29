@@ -1,7 +1,8 @@
 # Relations: declaring and using them
 
-z0 has one relation mechanism, the edge `z0.To`, and documents the rest as recipes over it. Everything below runs: the Go
-block is `examples/relations/relations.go`, and the transcripts are what `examples/relations/example_test.go` prints.
+z0 has one relation mechanism, the edge `z0.To`, and documents the rest as recipes over it. The Go
+block is `examples/relations/relations.go` and the transcripts are what `examples/relations/example_test.go` prints. Every
+section runs there but the frozen record, which was run by hand and is not in the example.
 
 ```go
 // Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and a rule that keeps a tenant's records together.
@@ -53,9 +54,9 @@ var Member = map[string][]any{"ann": {"acme", "beta"}, "bob": {"beta"}}
 // Client belongs to a company.
 type Client struct{ z0.Schema }
 
-// Fields lists the fields of a client.
+// Fields lists the fields of a client. Its company is fixed at the create: the rule below checks the writes of the child only.
 func (Client) Fields() []z0.Field {
-	return []z0.Field{z0.Enum("company").Values("acme", "beta").Filter()}
+	return []z0.Field{z0.Enum("company").Values("acme", "beta").Immutable().Filter()}
 }
 
 // Policy is the rule of Client: an actor sees the clients of their companies.
@@ -121,6 +122,7 @@ then GET of the customer in it: 404
 101 operations: 400 invalid_batch
 delete <ada> while orders name her: 409 referenced
 delete the orders, then <ada>: 204
+restore <a1> while <ada> is deleted: 400 unknown_reference
 restore <ada>: 200 and her orders: 0
 ```
 
@@ -132,7 +134,7 @@ restore <ada>: 200 and her orders: 0
 ## Many-to-many, and an edge with properties
 
 `OrderTag` is a resource of two edges and `z0.Unique("order", "tag")`: link is `POST /order_tags`, unlink is `DELETE
-/order_tags/{id}`, the same pair twice is 409 `unique_conflict`. Its own URL, policy, version and outbox events come with it.
+/order_tags/{id}`, the same pair twice is 409 `unique_conflict`.
 Give it a field (`z0.String("role")`) and the pair has a property: that is z0's property graph, a typed edge with properties
 as a resource. There is no graph engine and no traversal beyond one hop.
 
@@ -158,9 +160,10 @@ the scope, or write as an actor who has it.
 
 ## Tenancy through an edge
 
-A scope cannot cross an edge yet (a one-hop filter in a scope is not built), so the tenant is a field copied onto every record, and the
+A scope cannot cross an edge yet, so the tenant is a field copied onto every record, and the
 rule of the child compares it with the record its edge names. The scope alone is not enough for an actor of several companies:
-both records are theirs, but a job of one company could name a client of the other. `Job` and `sameCompany` above:
+both records are theirs, but a job of one company could name a client of the other. `Job` and `sameCompany` above. The rule checks
+only the write of the child, so the tenant of the parent must be `Immutable()`: else a client moved to another company freezes the jobs that name it.
 
 ```text
 ann, a job of acme for a client of acme: 201
@@ -168,7 +171,12 @@ ann, a job of acme for a client of beta: 403 forbidden
 bob, a job of beta for a client of beta: 201
 bob, a job of beta for a client of acme: 403
 bob lists the jobs: 1
+ann moves the client of acme to beta: 400 invalid_record
 ```
+
+The `Enum` keeps the example short, but each new tenant is then a code change and a migration. When tenants are data, make the company a
+resource, give each record an edge `z0.To("company", Company{}).Immutable()` and scope on `company_id` with `z0.In("company_id", ids...)`.
+An `In` takes at most 200 ids: a user of more than 200 companies does not fit one scope, so let your middleware set one company for each request.
 
 ## What z0 does not do, on purpose
 

@@ -125,6 +125,8 @@ func Example() {
 	}
 	st, _, _ = c.do("", "DELETE", "/customers/"+id(1), "", "If-Match", ver)
 	fmt.Println("delete the orders, then <ada>:", st)
+	st, body, _ = c.do("", "POST", "/orders/"+id(2)+"/restore", "", "If-Match", `"2"`)
+	fmt.Println("restore <a1> while <ada> is deleted:", st, code(body))
 	st, _, _ = c.do("", "POST", "/customers/"+id(1)+"/restore", "", "If-Match", `"2"`)
 	_, body, _ = c.do("", "GET", "/orders?customer_id="+id(1), "")
 	fmt.Println("restore <ada>:", st, "and her orders:", strings.Count(body, `"number"`))
@@ -143,6 +145,7 @@ func Example() {
 	// 101 operations: 400 invalid_batch
 	// delete <ada> while orders name her: 409 referenced
 	// delete the orders, then <ada>: 204
+	// restore <a1> while <ada> is deleted: 400 unknown_reference
 	// restore <ada>: 200 and her orders: 0
 }
 
@@ -163,10 +166,14 @@ func Example_tenancy() {
 	fmt.Println("bob, a job of beta for a client of acme:", st)
 	_, body, _ = c.do("bob", "GET", "/jobs", "")
 	fmt.Println("bob lists the jobs:", strings.Count(body, `"client_id"`))
+	_, _, ver := c.do("ann", "GET", "/clients/"+id(1), "")
+	st, body, _ = c.do("ann", "PATCH", "/clients/"+id(1), `{"company":"beta"}`, "If-Match", ver)
+	fmt.Println("ann moves the client of acme to beta:", st, code(body))
 	// Output:
 	// ann, a job of acme for a client of acme: 201
 	// ann, a job of acme for a client of beta: 403 forbidden
 	// bob, a job of beta for a client of beta: 201
 	// bob, a job of beta for a client of acme: 403
 	// bob lists the jobs: 1
+	// ann moves the client of acme to beta: 400 invalid_record
 }

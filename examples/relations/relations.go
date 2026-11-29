@@ -47,9 +47,9 @@ var Member = map[string][]any{"ann": {"acme", "beta"}, "bob": {"beta"}}
 // Client belongs to a company.
 type Client struct{ z0.Schema }
 
-// Fields lists the fields of a client.
+// Fields lists the fields of a client. Its company is fixed at the create: the rule below checks the writes of the child only.
 func (Client) Fields() []z0.Field {
-	return []z0.Field{z0.Enum("company").Values("acme", "beta").Filter()}
+	return []z0.Field{z0.Enum("company").Values("acme", "beta").Immutable().Filter()}
 }
 
 // Policy is the rule of Client: an actor sees the clients of their companies.
