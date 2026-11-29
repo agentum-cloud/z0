@@ -78,11 +78,27 @@ func newKey(t *testing.T, kid, alg string) key {
 // sign makes a compact JWT of claims with the algorithm and key id given (they may differ from the key's own).
 func sign(t *testing.T, alg, kid string, priv any, claims map[string]any) string {
 	t.Helper()
+	return signTyp(t, "JWT", alg, kid, priv, claims)
+}
+
+// signTyp is sign with the typ of the JWS header given ("-" leaves it out).
+func signTyp(t *testing.T, typ, alg, kid string, priv any, claims map[string]any) string {
+	t.Helper()
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.SignatureAlgorithm(alg), Key: jose.JSONWebKey{Key: priv, KeyID: kid}}, (&jose.SignerOptions{}).WithType("JWT"))
+	return signPayload(t, typ, alg, kid, priv, payload)
+}
+
+// signPayload signs the bytes given, which need not be JSON.
+func signPayload(t *testing.T, typ, alg, kid string, priv any, payload []byte) string {
+	t.Helper()
+	so := &jose.SignerOptions{}
+	if typ != "-" {
+		so = so.WithType(jose.ContentType(typ))
+	}
+	s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.SignatureAlgorithm(alg), Key: jose.JSONWebKey{Key: priv, KeyID: kid}}, so)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +113,10 @@ func sign(t *testing.T, alg, kid string, priv any, claims map[string]any) string
 	return tok
 }
 
+func (k key) signTyp(t *testing.T, typ string, claims map[string]any) string {
+	return signTyp(t, typ, k.alg, k.kid, k.priv, claims)
+}
+
 func (k key) sign(t *testing.T, claims map[string]any) string {
 	return sign(t, k.alg, k.kid, k.priv, claims)
 }
@@ -108,9 +128,10 @@ type provider struct {
 	jwksURI            string // what it says of the key set, when not empty
 	discTo, jwksTo     string // where /.well-known/openid-configuration and /redirect redirect to, when not empty
 	discHits, jwksHits atomic.Int32
-	jwksStatus         atomic.Int32 // 0 is 200
-	jwksDelay          atomic.Int64 // ns
-	jwksPad            atomic.Int64 // bytes of padding in the key set
+	jwksStatus         atomic.Int32           // 0 is 200
+	jwksDelay          atomic.Int64           // ns
+	jwksPad            atomic.Int64           // bytes of padding in the key set
+	jwksRaw            atomic.Pointer[string] // the body of the key set, instead of the published keys, when set
 	mu                 sync.Mutex
 	published          []jose.JSONWebKey
 }
@@ -157,6 +178,10 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(time.Duration(p.jwksDelay.Load()))
 		if s := p.jwksStatus.Load(); s != 0 {
 			http.Error(w, "down", int(s))
+			return
+		}
+		if raw := p.jwksRaw.Load(); raw != nil {
+			_, _ = w.Write([]byte(*raw))
 			return
 		}
 		p.mu.Lock()

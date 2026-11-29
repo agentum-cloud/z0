@@ -4,20 +4,27 @@
 package oidc
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	jose "github.com/go-jose/go-jose/v4"
 )
 
 // capBody makes a response of more than maxBody bytes an error while it is read, instead of an unbounded read of go-oidc.
 type capBody struct{ base http.RoundTripper }
 
 func (c capBody) RoundTrip(r *http.Request) (*http.Response, error) {
-	if err := secure(r.URL.String()); err != nil { // belt and braces: whatever the client is about to fetch obeys the rule
-		return nil, fmt.Errorf("oidc: %w", err)
-	}
 	resp, err := c.base.RoundTrip(r)
 	if err == nil {
 		resp.Body = http.MaxBytesReader(nil, resp.Body, maxBody)
@@ -28,6 +35,9 @@ func (c capBody) RoundTrip(r *http.Request) (*http.Response, error) {
 // errThrottled is what a request for the key set gets when the last one was less than the refresh time ago and did not fail.
 var errThrottled = errors.New("oidc: key set was fetched a moment ago")
 
+// errNoKeys is a key set that holds no key for the allowed algorithms: the provider's problem, not the token's.
+var errNoKeys = errors.New("oidc: the key set holds no key for the allowed algorithms")
+
 // gate is the transport of the key set. go-oidc asks for the keys again on every token whose key it does not hold, with no limit
 // but one request at a time: the gate lets one request through per interval. When the one before failed, the same failure is
 // the answer until the interval is over, so that an outage stays an outage (503) and does not turn into refused tokens.
@@ -36,6 +46,7 @@ type gate struct {
 	base  http.RoundTripper
 	every time.Duration
 	now   func() time.Time
+	algs  []jose.SignatureAlgorithm
 
 	mu   sync.Mutex
 	last time.Time
@@ -61,8 +72,60 @@ func (g *gate) RoundTrip(r *http.Request) (*http.Response, error) {
 		g.fail(err)
 	case resp.StatusCode != http.StatusOK:
 		g.fail(fmt.Errorf("oidc: key set answered %s", resp.Status))
+	default:
+		return g.checked(resp)
 	}
 	return resp, err
+}
+
+// checked reads the key set, which is capped, and hands go-oidc the keys that may verify an allowed algorithm and no other (a key for
+// encryption, or of a kind no allowed algorithm uses, would else verify a token). When there is none the key set is the provider's
+// failure (errNoKeys), not a verdict on the token. What is not a key set is left to go-oidc, whose error is an outage as well.
+func (g *gate) checked(resp *http.Response) (*http.Response, error) {
+	b, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		g.fail(err)
+		return nil, err
+	}
+	var set jose.JSONWebKeySet
+	if json.Unmarshal(b, &set) == nil {
+		set.Keys = slices.DeleteFunc(set.Keys, func(k jose.JSONWebKey) bool { return !g.usable(k) })
+		if len(set.Keys) == 0 {
+			g.fail(errNoKeys)
+		}
+		if b, err = json.Marshal(set); err != nil {
+			g.fail(err)
+			return nil, err
+		}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	return resp, nil
+}
+
+// usable is a key that may verify: for signatures (use sig or none), of a kind one of the allowed algorithms uses.
+func (g *gate) usable(k jose.JSONWebKey) bool {
+	if k.Use != "" && k.Use != "sig" {
+		return false
+	}
+	return slices.ContainsFunc(g.algs, func(a jose.SignatureAlgorithm) bool {
+		switch k.Key.(type) {
+		case *rsa.PublicKey:
+			return strings.HasPrefix(string(a), "RS") || strings.HasPrefix(string(a), "PS")
+		case *ecdsa.PublicKey:
+			return strings.HasPrefix(string(a), "ES")
+		case ed25519.PublicKey:
+			return a == jose.EdDSA
+		}
+		return false
+	})
+}
+
+// failure is the failure of the last request for the keys, nil when it gave a key set.
+func (g *gate) failure() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.err
 }
 
 // fail records that the last request for the keys did not give a key set (the transport, the status, the body or the JSON).

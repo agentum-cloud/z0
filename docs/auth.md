@@ -50,8 +50,10 @@ z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, issuer))
 ```
 
 It checks the signature (RS256, ES256 and EdDSA; never `none` or HS256) against the key set of the provider, `iss` exactly, `exp` and `nbf` (30 s of skew) and
-a `sub`, which becomes the actor. `aud` is carried as `Principal.Audience` and z0 checks it; `scope` or `scp` become `Scopes`; `Claims` holds every claim, so a rule
-reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken` (401); a key set that does not answer is not (503). The key set is asked for again at
+a `sub`, which becomes the actor (text without control characters or only white space). It refuses the tokens of other kinds that it can tell: a `typ` of `logout+jwt`,
+`secevent+jwt`, `refresh+jwt`, `dpop+jwt` or `id_token+jwt` in the header, and a token with a `nonce`, `at_hash` or `c_hash` and no scope, which is an ID token; a provider that issues
+`at+jwt` (RFC 9068) can have it required with `WithRequireTokenType`. `aud` is carried as `Principal.Audience` and z0 checks it; `scope` or `scp` become `Scopes`; `Claims` holds every claim, so a rule
+reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken` (401); a key set that does not answer, or holds no key to verify with, is not (503). The key set is asked for again at
 most once per 10 s. An opaque access token is refused: it needs introspection, which is not done. The options, the claim names of each provider and two issuers at once:
 `contrib/oidc/README.md`.
 

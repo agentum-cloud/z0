@@ -38,6 +38,8 @@ type config struct {
 	client   *http.Client
 	audience string
 	prefix   string
+	typ      string
+	idTokens bool
 	claims   func(map[string]any, z0.Principal) (z0.Principal, error)
 	now      func() time.Time
 }
@@ -67,6 +69,16 @@ func WithAudience(audience string) Option { return func(c *config) { c.audience 
 // WithActorPrefix puts prefix before the sub in Principal.Actor, so that the sub of two issuers cannot clash: the first issuer of an
 // application keeps the bare sub, the others get a prefix such as "google:".
 func WithActorPrefix(prefix string) Option { return func(c *config) { c.prefix = prefix } }
+
+// WithRequireTokenType refuses a token whose JWS header typ is not typ (case-insensitive, "application/" optional, an absent typ refused):
+// WithRequireTokenType("at+jwt") is the check of RFC 9068 section 4, for a provider that issues its access tokens that way (Auth0 with the
+// RFC 9068 profile, Keycloak with "Use at+jwt as access token header type", ZITADEL). Without it a token whose typ is absent, JWT or
+// at+jwt passes, and one of logout+jwt, secevent+jwt, refresh+jwt, dpop+jwt and id_token+jwt is refused.
+func WithRequireTokenType(typ string) Option { return func(c *config) { c.typ = typ } }
+
+// WithIDTokens lets through what looks like an ID token (a nonce, at_hash or c_hash claim and no scope, or the typ id_token+jwt), which
+// is refused by default: for a provider whose tokens for an API are ID tokens, Google's.
+func WithIDTokens() Option { return func(c *config) { c.idTokens = true } }
 
 // WithClaims is the one place for what is specific to a provider: it gets the whole claim set and the Principal that New made of it
 // (Actor, Scopes, Audience and Claims) and returns the one to use, for instance Scopes from Keycloak's realm_access.roles. An error
@@ -120,14 +132,14 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 	disc.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("oidc: the discovery address redirects") }
 	keys.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("oidc: the key set address redirects") }
 	disc.Transport = capped
-	g := &gate{base: capped, every: c.refresh, now: c.now}
+	g := &gate{base: capped, every: c.refresh, now: c.now, algs: algs}
 	keys.Transport = g
 
 	jwks := c.jwks
 	if jwks == "" {
 		p, err := goidc.NewProvider(goidc.ClientContext(ctx, &disc), issuer)
 		if err != nil {
-			return nil, fmt.Errorf("oidc: discovery of %s: %w", issuer, err)
+			return nil, fmt.Errorf("oidc: discovery of %s: %w", issuer, clipped{err})
 		}
 		var doc struct {
 			JWKS string `json:"jwks_uri"`
@@ -164,6 +176,17 @@ type verifier struct {
 	keys   goidc.KeySet
 }
 
+// clipped is an error of go-oidc whose text may hold up to 1 MiB of what the provider answered: the text is cut, the chain is kept.
+type clipped struct{ err error }
+
+func (e clipped) Error() string {
+	if s := e.err.Error(); len(s) > 200 {
+		return strings.ToValidUTF8(s[:200], "") + "..."
+	}
+	return e.err.Error()
+}
+func (e clipped) Unwrap() error { return e.err }
+
 // bad is a token that is refused; reason is a fixed word, never a part of the token.
 func bad(reason string) (z0.Principal, error) {
 	return z0.Principal{}, fmt.Errorf("%w: %s", z0.ErrInvalidToken, reason)
@@ -174,8 +197,12 @@ func (v *verifier) verify(ctx context.Context, raw string) (z0.Principal, error)
 		return bad("too long")
 	}
 	// The algorithm is checked here, before any key is looked at: the key set of go-oidc knows every asymmetric one.
-	if _, err := jose.ParseSignedCompact(raw, v.algs); err != nil {
+	jws, err := jose.ParseSignedCompact(raw, v.algs)
+	if err != nil {
 		return bad("not a JWT, or an algorithm that is not allowed")
+	}
+	if !v.typeOK(jws.Signatures[0].Header.ExtraHeaders[jose.HeaderType]) {
+		return bad("the token type is not an access token")
 	}
 	payload, err := v.keys.VerifySignature(ctx, raw)
 	if errors.Is(err, errThrottled) { // the keys arrived between the cache and the fetch of a request: look again
@@ -186,13 +213,32 @@ func (v *verifier) verify(ctx context.Context, raw string) (z0.Principal, error)
 	// fail when a new text turns the one into the other.
 	switch {
 	case err == nil:
+	case v.gate.failure() != nil && err.Error() == "failed to verify id token signature":
+		// the provider's last answer held no key it could sign with: its problem, not the token's
+		return z0.Principal{}, fmt.Errorf("oidc: key set: %w", v.gate.failure())
 	case errors.Is(err, errThrottled), err.Error() == "failed to verify id token signature":
 		return bad("no key of the provider verifies the signature")
 	default: // the key set could not be had: not a verdict on the token
 		if ctx.Err() == nil {
 			v.gate.fail(err)
 		}
-		return z0.Principal{}, fmt.Errorf("oidc: key set: %w", err)
+		return z0.Principal{}, fmt.Errorf("oidc: key set: %w", clipped{err})
 	}
 	return v.principal(payload)
+}
+
+// notAccess are the typ values (lower case, without "application/") of tokens that are not access tokens.
+var notAccess = []string{"logout+jwt", "secevent+jwt", "refresh+jwt", "dpop+jwt"}
+
+// typeOK is the typ of the JWS header (nil when absent): with WithRequireTokenType the one asked for, else anything but another kind of token.
+func (v *verifier) typeOK(h any) bool {
+	typ, isString := h.(string)
+	if h != nil && !isString {
+		return false
+	}
+	typ = strings.TrimPrefix(strings.ToLower(typ), "application/")
+	if v.c.typ != "" {
+		return typ == strings.TrimPrefix(strings.ToLower(v.c.typ), "application/")
+	}
+	return !slices.Contains(notAccess, typ) && (typ != "id_token+jwt" || v.c.idTokens)
 }

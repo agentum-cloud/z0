@@ -448,9 +448,143 @@ func TestAnIDTokenWithTheClientIDAsAudience(t *testing.T) {
 		pr.Audience = []string{"https://api.example.com"}
 		return pr, nil
 	}))
+	refuse(t, v, k.sign(t, p.claims("aud", client, "scope", nil, "nonce", "n"))) // as an ID token it is refused ...
+	v, _ = verifierOf(t, p, WithIDTokens(), WithAudience(client), WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
+		pr.Audience = []string{"https://api.example.com"}
+		return pr, nil
+	}))
+	accept(t, v, k.sign(t, p.claims("aud", client, "scope", nil, "nonce", "n"))) // ... unless it is what the IdP sends
 	got := accept(t, v, k.sign(t, p.claims("aud", client)))
 	if !slices.Equal(got.Audience, []string{"https://api.example.com"}) || got.Claims["aud"] != client {
 		t.Errorf("%+v", got)
 	}
 	refuse(t, v, k.sign(t, p.claims("aud", "another-client")))
+}
+
+// RFC 9068 section 4: an access token is at+jwt; most providers send JWT or nothing, so those pass, and a token of another kind does not.
+func TestTheTokenType(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	for _, typ := range []string{"JWT", "jwt", "-", "at+jwt", "AT+JWT", "application/at+jwt", "Application/AT+JWT"} {
+		accept(t, v, k.signTyp(t, typ, p.claims()))
+	}
+	for _, typ := range []string{"logout+jwt", "Logout+JWT", "application/logout+jwt", "secevent+jwt", "refresh+jwt", "dpop+jwt", "id_token+jwt"} {
+		refuse(t, v, k.signTyp(t, typ, p.claims()))
+	}
+	// a typ that is not a string
+	hdr := b64(`{"alg":"RS256","kid":"k","typ":7}`)
+	refuse(t, v, hdr+"."+b64(`{}`)+"."+b64("x"))
+
+	strict, _ := verifierOf(t, p, WithRequireTokenType("at+jwt"))
+	for _, typ := range []string{"at+jwt", "AT+JWT", "application/at+jwt"} {
+		accept(t, strict, k.signTyp(t, typ, p.claims()))
+	}
+	for _, typ := range []string{"JWT", "-", "logout+jwt", "id_token+jwt"} {
+		refuse(t, strict, k.signTyp(t, typ, p.claims()))
+	}
+}
+
+// An ID token that says JWT in its header is told by its claims: an access token never has a nonce, an at_hash or a c_hash.
+func TestAnIDTokenIsToldByItsClaims(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	for _, m := range []string{"nonce", "at_hash", "c_hash"} {
+		refuse(t, v, k.sign(t, p.claims("scope", nil, m, "SECRET")))
+		refuse(t, v, k.sign(t, p.claims("scope", "", m, "x")))
+		accept(t, v, k.sign(t, p.claims(m, "x")))                                     // with a scope it is an access token that has a claim of that name
+		accept(t, v, k.sign(t, p.claims("scope", nil, "scp", []string{"a"}, m, "x"))) // Entra's scp too
+	}
+	accept(t, v, k.sign(t, p.claims("scope", nil))) // no scope and no marker: still an access token
+
+	ids, _ := verifierOf(t, p, WithIDTokens())
+	accept(t, ids, k.sign(t, p.claims("scope", nil, "nonce", "x")))
+	accept(t, ids, k.signTyp(t, "id_token+jwt", p.claims()))
+	refuse(t, ids, k.signTyp(t, "logout+jwt", p.claims())) // the others stay refused
+}
+
+func TestTheSubject(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	for _, sub := range []any{" ", "   ", "\t", " ", " ", "a\nb", "a\tb", "a\x7fb", "a\u0085b", "a\u001bb", "a\x00b", "�", "a�b", "\x00", 1.5, true, []string{"a"}, map[string]any{}, nil, "", strings.Repeat("a", 256)} {
+		refuse(t, v, k.sign(t, p.claims("sub", sub)))
+	}
+	if got := accept(t, v, k.sign(t, p.claims("sub", strings.Repeat("a", 255)))); len(got.Actor) != 255 {
+		t.Errorf("%d", len(got.Actor))
+	}
+	for _, sub := range []string{"auth0|123", "a b", "ü-é", "名前", " a "} {
+		if got := accept(t, v, k.sign(t, p.claims("sub", sub))); got.Actor != sub {
+			t.Errorf("%q became %q", sub, got.Actor)
+		}
+	}
+	// bytes that are not UTF-8, and an escape for half a pair: the decoder would turn them into U+FFFD
+	for _, body := range []string{"{\"iss\":\"" + p.srv.URL + "\",\"exp\":1800003600,\"sub\":\"a\xffb\"}", "{\"iss\":\"" + p.srv.URL + "\",\"exp\":1800003600,\"sub\":\"a\\ud800b\"}"} {
+		refuse(t, v, signPayload(t, "JWT", k.alg, k.kid, k.priv, []byte(body)))
+	}
+	good := "{\"iss\":\"" + p.srv.URL + "\",\"exp\":1800003600,\"sub\":\"ab\"}"
+	accept(t, v, signPayload(t, "JWT", k.alg, k.kid, k.priv, []byte(good))) // the forged form is otherwise good
+}
+
+// An empty key set, one with no key of the allowed kind and one that is not a key set are the provider's fault (503); an unknown kid in a
+// key set that has keys is the token's (401).
+func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	other := newKey(t, "other", "RS256")
+	enc := k
+	enc.pub.Use = "enc"
+	ec := newKey(t, "ec", "ES256")
+	ed := newKey(t, "ed", "EdDSA")
+	for _, c := range []struct {
+		name    string
+		publish []key
+		raw     string
+	}{
+		{"empty", nil, `{"keys":[]}`},
+		{"no keys member", nil, `{}`},
+		{"garbage", nil, `<html>not json</html>`},
+		{"only keys for encryption", []key{enc}, ""},
+		{"only EC and EdDSA keys under an RS256-only list", []key{ec, ed}, ""},
+	} {
+		p := newProvider(t)
+		p.publish(c.publish...)
+		if c.raw != "" {
+			p.jwksRaw.Store(&c.raw)
+		}
+		opts := []Option{}
+		if c.name == "only EC and EdDSA keys under an RS256-only list" {
+			opts = append(opts, WithAlgorithms("RS256"))
+		}
+		v, clk := verifierOf(t, p, opts...)
+		outage(t, v, k.sign(t, p.claims()))
+		outage(t, v, k.sign(t, p.claims())) // the same failure until the interval is over
+		if n := p.jwksHits.Load(); n != 1 {
+			t.Errorf("%s: %d requests for the key set, want 1", c.name, n)
+		}
+		// the provider repairs it
+		p.jwksRaw.Store(nil)
+		p.published = nil
+		p.publish(k)
+		clk.advance(11 * time.Second)
+		accept(t, v, k.sign(t, p.claims()))
+	}
+	// a key set that has keys: the unknown kid is a refused token
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	refuse(t, v, other.sign(t, p.claims()))
+	accept(t, v, k.sign(t, p.claims()))
+}
+
+// go-oidc puts what the provider answered into its error; the 503 text of a key set that is not JSON holds a part of it only.
+func TestTheErrorTextOfABadKeySetIsShort(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t)
+	raw := "SECRET" + strings.Repeat("x", 500<<10)
+	p.jwksRaw.Store(&raw)
+	v, _ := verifierOf(t, p)
+	_, err := v(context.Background(), k.sign(t, p.claims()))
+	if err == nil || errors.Is(err, z0.ErrInvalidToken) || len(err.Error()) > 400 {
+		t.Errorf("%v", err)
+	}
 }

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -18,7 +20,7 @@ const maxSub = 255 // bytes, OpenID Connect Core section 2
 // principal checks the claims of a token whose signature is good and makes the Principal of it.
 func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 	var claims map[string]any
-	if err := json.Unmarshal(payload, &claims); err != nil || claims == nil {
+	if err := json.Unmarshal(payload, &claims); err != nil || claims == nil || !utf8.Valid(payload) {
 		return bad("the claims are not a JSON object")
 	}
 	if iss, _ := claims["iss"].(string); iss != v.issuer {
@@ -42,7 +44,7 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 		}
 	}
 	sub, _ := claims["sub"].(string)
-	if sub == "" || len(sub) > maxSub || strings.ContainsRune(sub, 0) {
+	if !validSub(sub) {
 		return bad("no valid sub")
 	}
 	aud, ok := list(claims["aud"], false)
@@ -59,6 +61,13 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 	if !ok {
 		return bad("no valid scope")
 	}
+	if !v.c.idTokens && len(scopes) == 0 {
+		for _, k := range []string{"nonce", "at_hash", "c_hash"} { // only an ID token has them; an access token never does
+			if _, has := claims[k]; has {
+				return bad("an ID token, not an access token")
+			}
+		}
+	}
 	p := z0.Principal{Actor: v.c.prefix + sub, Scopes: scopes, Audience: aud, Claims: claims}
 	if v.c.claims != nil {
 		var err error
@@ -67,6 +76,15 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 		}
 	}
 	return p, nil
+}
+
+// validSub is a string of at most 255 bytes that is not only white space and holds no control character, nor U+FFFD, which is what
+// the JSON decoder makes of a byte or an escape that is not Unicode (an actor made of it could clash with another one).
+func validSub(s string) bool {
+	if len(s) > maxSub || strings.TrimSpace(s) == "" {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == utf8.RuneError })
 }
 
 // seconds is a NumericDate (seconds since 1970, possibly fractional) as a time; false when it is anything else or out of range.
