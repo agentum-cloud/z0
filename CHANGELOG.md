@@ -7,6 +7,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - `WithPublic(h, paths...)`: serves `h` at exact paths with no token, for the routes of a module that are called before there is one (a login, a token endpoint). It runs inside the Host and Origin check, outside `WithAuth` and `WithMiddleware`; `h` sees no `Authorization` header and no actor. A path of z0's or of a resource, `/`, a path given twice and a nil handler are refused (exit 2). Experimental.
+- docs/schema.md: a module ships its tables in a schema of its own (a hand-written file beside the migrations; `migrate check`, `diff` and `lint` leave the schema alone, a foreign key to a resource included), with a test.
 
 ## v0.1.0 - 2026-11-29
 

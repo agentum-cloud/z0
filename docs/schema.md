@@ -390,6 +390,21 @@ A table the file creates in `public` is a table z0 does not declare, and `migrat
 (`drop "audit" table`). Put it in a schema of its own, as the example below does: the comparison looks at the schema `public` only.
 (Declaring the table as a resource works too, but then z0 owns its columns.)
 
+**A module ships its tables in a schema of its own.** A package that needs tables that are not resources (no route, no OpenAPI, no MCP tool: password hashes, throttle counters) ships them as SQL files, which the application copies into its migration directory and blesses with `migrate hash`. The tables go in a schema named for the module, never in `public` under a prefix (`identity_password` in `public` is dropped by the next `migrate diff`). A foreign key to a resource is allowed:
+
+```sql
+CREATE SCHEMA identity;
+CREATE TABLE identity.password (
+  account_id uuid PRIMARY KEY REFERENCES public.accounts (id),
+  hash text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now());
+CREATE FUNCTION identity.touch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN NEW.updated_at = now(); RETURN NEW; END $$;
+CREATE TRIGGER password_touch BEFORE UPDATE ON identity.password FOR EACH ROW EXECUTE FUNCTION identity.touch();
+```
+
+`migrate check`, `diff` and `lint` stay clean with this file, after a new module file is added in a later version and `migrate hash` is run, and when the resource gains a field; z0 starts and serves the resource only. The foreign key makes the diff that drops the resource fail to replay (`migrate lint` says so), which is the point. A transaction at SERIALIZABLE reads `accounts` and `identity.password` together as it reads any two tables. A test of the repository runs this block on PostgreSQL 18.
+
 ### The actor in the database
 
 When the request carries an actor (`z0.WithActor`), z0 sets `z0.actor` in the transaction of that request, a write or a read
