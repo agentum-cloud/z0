@@ -444,6 +444,34 @@ Run on PostgreSQL 18 (after `migrate hash`, `migrate check` and `migrate lint` e
 from a middleware that called `WithActor(ctx, "alice")` leaves a row with `actor = alice`; one with no actor leaves NULL; both
 the same through PgBouncer in transaction mode.
 
+### Rules in the database: triggers and refusals
+
+A rule the database enforces (a ledger that must balance, a period that is closed) is a trigger or a CHECK constraint, in a hand-written file. When it refuses a
+write, the answer is a **422** with the code `database_refused` (a problem of RFC 9457, in REST, in `/batch` with the index of the operation, and in MCP), and its `detail` is
+one thing only: for a `RAISE EXCEPTION` of your function (SQLSTATE `P0001`), the message you wrote; for a CHECK constraint (`23514`), the name of the constraint. Nothing else
+of the error is sent or logged by z0: not PostgreSQL's `DETAIL` (for a CHECK it is `Failing row contains (...)`, every column, a Secret too), not `WHERE`, not `HINT`. Every other class of error stays a 500
+`internal_error`, with its text in the log only. A transaction that PostgreSQL cannot serialize is still run again (`40001`, `40P01`, and once `23505`, `23P01`) whatever your trigger does.
+
+```sql
+CREATE SCHEMA ledger;
+CREATE TABLE ledger.balance (account bigint PRIMARY KEY, total bigint NOT NULL CONSTRAINT balance_not_negative CHECK (total >= 0));
+CREATE FUNCTION ledger.apply() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.period <= 202512 THEN RAISE EXCEPTION 'the period is closed'; END IF;
+  INSERT INTO ledger.balance (account, total) VALUES (NEW.account, NEW.amount)
+    ON CONFLICT (account) DO UPDATE SET total = ledger.balance.total + NEW.amount;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER postings_apply BEFORE INSERT ON postings FOR EACH ROW EXECUTE FUNCTION ledger.apply();
+```
+
+for a resource `Posting` with the `Int` fields `account`, `period` and `amount`. `POST /postings` with `period` 202512 answers `422 database_refused`, `detail` `the period is closed`; one that
+would take the balance of its account below 0 answers `422 database_refused`, `detail` `balance_not_negative`; both leave no row. A test of the repository runs this block on PostgreSQL 18,
+and `migrate check`, `diff` and `lint` stay clean with it.
+
+- **Write no data in the message of `RAISE`.** The message is sent to the client as it is: `RAISE EXCEPTION 'balance of %', NEW.account` tells every caller the account. A fixed sentence, or a name, is safe.
+- **A CHECK on a table z0 declares does not survive**: z0 owns the constraints of its tables, and the next `migrate diff` writes `DROP CONSTRAINT`. Put the rule in a trigger there, or the CHECK on a table of your own schema, as above.
+
 ### Operations: the timeouts of the role
 
 At start z0 reads `statement_timeout`, `idle_in_transaction_session_timeout` and `lock_timeout` of its role and database. PostgreSQL's
