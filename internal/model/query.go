@@ -84,12 +84,23 @@ type CursorToken struct {
 }
 
 // FilterDigest names the filters of a list, in the order given: the same filters in another order, or with the values of
-// an In in another order, are another list.
+// an In in another order, are another list. It hashes text that does not move with the code: the field name, the name
+// of its type as the API says it ("int", not the number of the constant), the Op's text and the value. A new Type
+// between two others does not change a digest, so a cursor in flight stays valid.
 func FilterDigest(fs []Filter) string {
 	if len(fs) == 0 {
 		return ""
 	}
-	b, _ := json.Marshal(fs)
+	type wire struct {
+		Field, Type string
+		Op          Op
+		Value       any
+	}
+	ws := make([]wire, len(fs))
+	for i, f := range fs {
+		ws[i] = wire{f.Field, Types[f.Type].Name, f.Op, f.Value}
+	}
+	b, _ := json.Marshal(ws)
 	sum := sha256.Sum256(b)
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }

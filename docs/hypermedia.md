@@ -105,7 +105,7 @@ and as the answer of `delete` (§6).
                  "search": { "method": "GET", "href": "/tickets", "fields": [ … ] } } }
 ```
 
-`first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque. A page holds `limit`
+`first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque (valid only for the same filters and sort, and not promised across releases). A page holds `limit`
 records at most and fewer when they would take over 8 MiB together (at least one); `next` says there are more. The same `first` and
 `next` are in the `Link` header (RFC 8288), `<href>; rel="first"` and `<href>; rel="next"`, of the plain JSON answer too,
 for a client that reads no document; the query keeps its parameters in alphabetical order. Every `_items` entry

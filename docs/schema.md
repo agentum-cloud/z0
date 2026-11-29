@@ -131,8 +131,8 @@ query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a fil
 `?id_in=a,b,c` lists the records with those ids, on every resource; `_in` also works on a Ref and an Enum field with
 `Filter()`. Its value is a comma list of one to 200 values, each as valid as one value of the field (a lower-case UUID v4, a
 member of `Values`); an empty list, more than 200 values or a bad one (the answer names its position) is 400 `invalid_query`.
-A repeated value changes nothing. A cursor belongs to the filters and the sort of the list it came from: used with other
-ones it is 400.
+A repeated value changes nothing. A cursor is opaque: it is valid only for the filters and the sort of the list it came from (used with other
+ones it is 400), and it is not promised across releases.
 
 ### Text
 
