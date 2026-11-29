@@ -304,7 +304,8 @@ attributes (the teams of the actor) and build them.
   the rule of its own resource and one refusal refuses the whole replay, without saying which item. A refusal keeps the key,
   so the replay answers again once the actor may get the record. The stored snapshot is tested, no row is read: a record that
   was deleted or moved since still replays its first answer, so that a client that lost the answer to a create does not create
-  twice. Under a rule that allows the write and denies the get (a write-only resource) the replay is therefore `403` at once.
+  twice. The rule asked is the get rule, so under a rule that allows the write and denies the get (a write-only resource)
+  the replay is `403` at once.
   No hook, field check or write rule runs on a replay. With no policy in the app nothing is asked and the replay is
   unchanged.
 - **The anonymous actor has one key space.** Every unauthenticated client is the actor `""`, so two of them that send the

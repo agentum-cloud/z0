@@ -5,6 +5,7 @@ package storetest
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,8 +18,8 @@ import (
 // now: 403 where the rule refuses (a denial, an error, a panic), 404, the body of a GET of an absent id, where the snapshot is
 // outside the scope; asked once, the key kept by a refusal, the fingerprint tested first, a record deleted since still replays.
 func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	var noteGets atomic.Int64                             // the get questions asked of the rule of note
-	var denyNoteGet, panicNoteGet, denyDocGet atomic.Bool // a rule that allows every write and refuses a get
+	var noteGets atomic.Int64                                         // the get questions asked of the rule of note
+	var denyNoteGet, panicNoteGet, errNoteGet, denyDocGet atomic.Bool // a rule that allows every write and refuses a get
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "team", Type: model.String, MaxLength: 20, Filter: true},
@@ -27,6 +28,9 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 			noteGets.Add(1)
 			if panicNoteGet.Load() {
 				panic("boom")
+			}
+			if errNoteGet.Load() {
+				return model.Decision{}, errors.New("secret cause")
 			}
 			if denyNoteGet.Load() {
 				return model.Deny(), nil
@@ -53,8 +57,10 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		{Name: "actor", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "team", Type: model.String, MaxLength: 20},
 	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
-	rs := model.Link([]model.Resource{note, doc, member})
-	h, err := rest.Handler(rs, mk(t, rs))
+	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}}
+	rs := model.Link([]model.Resource{note, doc, member, plain})
+	store := mk(t, rs)
+	h, err := rest.Handler(rs, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +134,13 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	}
 	panicNoteGet.Store(false)
 
+	// a rule that returns an error on the replay refuses too, with the generic text: the cause is not shown
+	errNoteGet.Store(true)
+	if r := call(alice, "POST", "/notes", `{"title":"t","team":"a"}`, "Idempotency-Key", "k1"); r.code != 403 || r.rec["code"] != "forbidden" || strings.Contains(r.body, "secret cause") {
+		t.Errorf("a rule that fails on a replay: %d %s, want 403 forbidden without the cause", r.code, r.body)
+	}
+	errNoteGet.Store(false)
+
 	// the replay of a patch
 	id := first.rec["id"].(string)
 	p := call(alice, "PATCH", "/notes/"+id, `{"title":"p"}`, "Idempotency-Key", "p1", "If-Match", `"1"`)
@@ -165,6 +178,19 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	if r := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1"); r.code != 200 || r.body != b.body || r.hdr.Get("Idempotent-Replayed") != "true" {
 		t.Errorf("the replay of a batch: %d %s, want the kept answer", r.code, r.body)
 	}
+	// two records of one resource: the rule of that resource is asked once, not for each record
+	two := `{"operations":[{"resource":"notes","op":"create","body":{"title":"x","team":"a"}},{"resource":"notes","op":"create","body":{"title":"y","team":"a"}}]}`
+	if r := call(alice, "POST", "/batch", two, "Idempotency-Key", "b2"); r.code != 200 {
+		t.Fatalf("batch of two notes: %d %s", r.code, r.body)
+	}
+	asked := noteGets.Load()
+	if r := call(alice, "POST", "/batch", two, "Idempotency-Key", "b2"); r.code != 200 || r.hdr.Get("Idempotent-Replayed") != "true" {
+		t.Errorf("the replay of a batch of two notes: %d %s, want the kept answer", r.code, r.body)
+	}
+	if n := noteGets.Load() - asked; n != 1 {
+		t.Errorf("the rule of note was asked %d times for a batch of two notes, want 1", n)
+	}
+
 	denyDocGet.Store(true) // the second resource refuses
 	refusal := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1")
 	if refusal.code != 403 || refusal.rec["errors"] != nil || strings.Contains(refusal.body, "docs") {
@@ -181,5 +207,27 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	join()
 	if r := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1"); r.code != 200 || r.body != b.body {
 		t.Errorf("the replay of the batch once the actor is back: %d %s, want the kept answer again", r.code, r.body)
+	}
+
+	// a resource with no rule while another has one: an answer kept by an app with no policy is refused, not sent
+	open := make([]model.Resource, len(rs))
+	for i, r := range rs {
+		r.Policy = nil
+		open[i] = r
+	}
+	open = model.Link(open)
+	ho, err := rest.Handler(open, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pk := call(as(ho, "alice"), "POST", "/plains", `{"title":"p"}`, "Idempotency-Key", "n1")
+	if pk.code != 201 {
+		t.Fatalf("create of a resource with no rule in an app with no policy: %d %s", pk.code, pk.body)
+	}
+	if r := call(as(ho, "alice"), "POST", "/plains", `{"title":"p"}`, "Idempotency-Key", "n1"); r.code != 201 || r.body != pk.body {
+		t.Errorf("the replay with no policy at all: %d %s, want the kept answer", r.code, r.body)
+	}
+	if r := call(alice, "POST", "/plains", `{"title":"p"}`, "Idempotency-Key", "n1"); r.code != 403 || r.rec["code"] != "forbidden" || r.hdr.Get("Idempotent-Replayed") != "" {
+		t.Errorf("a replay of a resource with no rule while another has one: %d %s, want 403 forbidden", r.code, r.body)
 	}
 }

@@ -130,9 +130,10 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res respon
 		r   model.Resource
 		rec model.Record
 	}
-	items := []item{{h.r, res.rec}}
-	if h.batched != nil {
-		items = items[:0]
+	var items []item
+	if h.batched == nil {
+		items = []item{{h.r, res.rec}}
+	} else {
 		results, _ := res.rec["results"].([]any)
 		if len(results) != len(h.batched) {
 			return false, &model.Refusal{} // the same body, so the same operations: closed if it ever differs
