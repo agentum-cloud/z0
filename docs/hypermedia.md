@@ -115,25 +115,21 @@ is a copy made when the page was read.
 ### 3.4 Expand
 
 `GET /orders?expand=customer` and `GET /orders/<id>?expand=customer,payer` embed the record at the other end of an
-edge (§3.2) in the document of each record they return, in `_embedded`, a member whose names are the edges asked for:
+edge (§3.2) in the document of each record returned, under `_embedded`, named for the edge:
 
 ```json
 { "id": "…", "customer_id": "0e5e…", "_links": { "self": { … }, "customer": { "href": "/customers/0e5e…" } },
   "_embedded": { "customer": { "id": "0e5e…", "name": "Ada", "_links": { … }, "_controls": { … } } } }
 ```
 
-The embedded record is an entry of the list of its own resource (§3.3: its own `self`, links and controls, no `_fields`
-and no `_embedded`: one hop). The link stays. It is there only when the actor can **get** that record: the rule of the
-**target's resource** is asked once for each edge, as for a get, so a record of another resource is shown to nobody who could
-not open it at its `self`. The member of an edge is left out for the records whose edge is empty, whose target is deleted
-or hidden from the actor, and for all of them when the rule of the target refuses; the answer is then the one without
-`expand`, never an error. At most 4 edges, each once; a name that is no edge of the resource, a path (`customer.name`) and
-a repeated name are `400` `invalid_query`, as is `expand` with plain JSON, which has no `_embedded`. The targets of a page are read in
-one query for each edge, in the transaction of the page. They count in the 8 MiB of a page (§3.3): a page with `expand` holds
-the first records of the page without it, fewer when the targets are large, and `next` continues after the last. A record the
-actor cannot get is not in the list, and its own address answers as it does without `expand`.
-The `search` control lists `expand` (§6.1) for a resource that has an edge; the parameter of one record is the same, and a
-record carries no control for it.
+The embedded record is an entry of the list of its own resource (§3.3, with no `_embedded`: one hop). The link stays. It
+is there only when the actor can **get** the target: the rule of the target's resource is asked once for each edge, as
+for a get. For a record whose edge is empty, or whose target is deleted or hidden from the actor, or for all of them when
+that rule refuses, the member is left out and the answer is the one without `expand`, never an error. At most 4 edges,
+each once; a name that is no edge, a path (`customer.name`), a repeated name and `expand` in plain JSON (which has no
+`_embedded`) are `400` `invalid_query`. The targets of a page are read in one query for each edge. They count in the 8 MiB
+of a page (§3.3): a page with `expand` holds the first records of the page without it, and `next` continues after the last.
+`search` lists `expand` (§6.1) for a resource that has an edge; one record takes it too, with no control.
 
 ## 4. System fields
 
