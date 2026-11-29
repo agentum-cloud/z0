@@ -64,7 +64,8 @@ when a decision cannot be made (a database error: the module fails closed, it ne
 
 **A login needs a verified email** (`email_verified_at` set) unless `Config.AllowUnverifiedLogin`. Without that, whoever signs up
 first with someone else's address and a password of their own would own the account the owner meets later. `Verified(true)` is for an address your
-application already knows belongs to the user. Verification itself (the code by mail) is a later part of this module.
+application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with
+`CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one. Verification itself (the code by mail) is a later part of this module.
 
 `POST /signup` (only with `SignupOpen`; otherwise 404 `not_found`): 202 `{"challenge":{}}` for a new address **and** for a taken one, the
 same statements and the same time, no second user, no change to the first. The new user is unverified.
