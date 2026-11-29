@@ -106,6 +106,9 @@ func (g *gate) checked(resp *http.Response) (*http.Response, error) {
 	return resp, nil
 }
 
+// minRSABits is the shortest RSA key a key set may hold (NIST SP 800-131A): a shorter one is skipped like an unusable key.
+const minRSABits = 2048
+
 // usable is a key that may verify: for signatures (use sig or none), of a kind one of the allowed algorithms uses.
 func (g *gate) usable(k jose.JSONWebKey) bool {
 	if k.Use != "" && k.Use != "sig" {
@@ -114,7 +117,7 @@ func (g *gate) usable(k jose.JSONWebKey) bool {
 	return slices.ContainsFunc(g.algs, func(a jose.SignatureAlgorithm) bool {
 		switch pub := k.Key.(type) {
 		case *rsa.PublicKey:
-			return strings.HasPrefix(string(a), "RS") || strings.HasPrefix(string(a), "PS")
+			return pub.N.BitLen() >= minRSABits && (strings.HasPrefix(string(a), "RS") || strings.HasPrefix(string(a), "PS"))
 		case *ecdsa.PublicKey:
 			return curves[a] != nil && pub.Curve == curves[a]
 		case ed25519.PublicKey:

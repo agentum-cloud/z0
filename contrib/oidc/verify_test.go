@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -546,6 +547,11 @@ func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
 		t.Fatal(err)
 	}
 	p384 := key{"p384", "ES256", k384, jose.JSONWebKey{Key: &k384.PublicKey, KeyID: "p384", Use: "sig"}}
+	k1024, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small := key{"k", "RS256", k1024, jose.JSONWebKey{Key: &k1024.PublicKey, KeyID: "k", Algorithm: "RS256", Use: "sig"}}
 	for _, c := range []struct {
 		name    string
 		publish []key
@@ -557,6 +563,7 @@ func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
 		{"only keys for encryption", []key{enc}, ""},
 		{"only EC and EdDSA keys under an RS256-only list", []key{ec, ed}, ""},
 		{"only a P-384 key under ES256", []key{p384}, ""},
+		{"only a 1024-bit RSA key", []key{small}, ""},
 	} {
 		p := newProvider(t)
 		p.publish(c.publish...)
@@ -596,6 +603,12 @@ func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
 	v, _ := verifierOf(t, p)
 	refuse(t, v, other.sign(t, p.claims()))
 	accept(t, v, k.sign(t, p.claims()))
+	// a short key beside a good one is skipped: its token is refused, the good key still verifies
+	small.pub.KeyID, small.kid = "small", "small"
+	p = newProvider(t, k, small)
+	v, _ = verifierOf(t, p)
+	accept(t, v, k.sign(t, p.claims()))
+	refuse(t, v, small.sign(t, p.claims()))
 }
 
 // go-oidc puts what the provider answered into its error; the 503 text of a key set that is not JSON holds a part of it only.

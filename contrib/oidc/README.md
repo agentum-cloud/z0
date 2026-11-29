@@ -53,7 +53,7 @@ or `http` on `localhost`, `127.0.0.1` or `::1`.
 
 A token it refuses (bad signature, wrong algorithm or issuer, expired, not yet valid, not a JWT) is an error that wraps `z0.ErrInvalidToken`:
 z0 answers 401. A key set that cannot be had (the provider is down, a timeout, a response over 1 MiB, the request's own deadline, an answer that is not a key set, or a key set with no key for
-signatures of the allowed algorithms and curves, `{"keys":[]}` included) is an error that does not: z0 answers 503 (its text holds at most 200 bytes of the answer), never 401 and never anonymous. During an outage the keys already cached still verify. No error text holds the token or a claim.
+signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA key of fewer than 2048 bits is skipped like any key that is not usable) is an error that does not: z0 answers 503 (its text holds at most 200 bytes of the answer), never 401 and never anonymous. During an outage the keys already cached still verify. No error text holds the token or a claim.
 
 ## The Principal
 
