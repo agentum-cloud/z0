@@ -155,9 +155,10 @@ func TestExpandAsksTheTargetsGetScopeOncePerEdge(t *testing.T) {
 // One read per edge for the page, however many orders it has and however many name one customer.
 func TestExpandReadsOnePerEdge(t *testing.T) {
 	a := newExpandApp(t, nil)
-	c1 := a.create(t, "customers", `{"name":"visible","team":"a"}`)
-	for i := range 30 {
-		a.create(t, "orders", fmt.Sprintf(`{"number":"o%d","customer_id":%q,"billing_id":%q}`, i, c1, c1))
+	shared := a.create(t, "customers", `{"name":"shared","team":"a"}`)
+	for i := range 30 { // thirty customers, and one that every order bills
+		c := a.create(t, "customers", fmt.Sprintf(`{"name":"c%d","team":"a"}`, i))
+		a.create(t, "orders", fmt.Sprintf(`{"number":"o%d","customer_id":%q,"billing_id":%q}`, i, c, shared))
 	}
 	for _, n := range a.store.lists {
 		n.Store(0)
