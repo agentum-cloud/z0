@@ -48,7 +48,7 @@ const maxBody = 4*model.MaxText + 64<<10
 //
 // ponytail: include_deleted is open to every caller until there is
 // authorization; text fields cannot be sorted, and there is no in, contains or null filter; no auth, no
-// If-None-Match (304), and no way to erase a
+// If-None-Match (304; never for a request with expand, whose ETag is the source record's version and does not cover _embedded), and no way to erase a
 // record for good (personal-data erasure needs one); each is added when a
 // module needs it.
 func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handler, error) {

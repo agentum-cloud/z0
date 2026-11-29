@@ -61,6 +61,7 @@ const (
 	ifUnique          // the resource has a Unique field
 	ifNotUnique       // it has none
 	ifReferenced      // another resource has an edge to it
+	ifEdge            // the resource has an edge: its get takes expand
 )
 
 // outcome is a status an operation can answer with besides its success, and what
@@ -137,7 +138,7 @@ func operations(r model.Resource) []operation {
 		}),
 		op("get", "get_"+r.Name, http.MethodGet, "/{id}", operation{
 			Needs: stateLive, Result: resultRecord, Success: 200, SuccessMsg: r.Name,
-			Outcomes: []outcome{notFound},
+			Outcomes: []outcome{{400, "invalid parameter", ifEdge}, notFound},
 		}),
 		op("update", "update_"+r.Name, http.MethodPut, "/{id}", operation{
 			Needs: stateLive, Writes: true, Body: bodyRecord, Result: resultRecord, Success: 200, SuccessMsg: "updated", Version: true,

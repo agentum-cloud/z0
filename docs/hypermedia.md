@@ -129,6 +129,7 @@ that rule refuses, the member is left out and the answer is the one without `exp
 each once; a name that is no edge, a path (`customer.name`), a repeated name and `expand` in plain JSON (which has no
 `_embedded`) are `400` `invalid_query`. The targets of a page are read in one query for each edge. They count in the 8 MiB
 of a page (§3.3): a page with `expand` holds the first records of the page without it, and `next` continues after the last.
+The `ETag` of an answer with `expand` names the source record, for `If-Match`; it does not cover `_embedded`.
 `search` lists `expand` (§6.1) for a resource that has an edge; one record takes it too, with no control.
 
 ## 4. System fields

@@ -158,7 +158,7 @@ func specOperation(r model.Resource, op operation) obj {
 	responses := obj{strconv.Itoa(op.Success): specSuccess(r, op, ref)}
 	unique := len(r.UniqueIndexes()) > 0
 	for _, oc := range op.Outcomes {
-		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifReferenced && len(r.Inbound) > 0 || oc.When == ifNotUnique && !unique {
+		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifReferenced && len(r.Inbound) > 0 || oc.When == ifEdge && len(model.ExpandNames(r)) > 0 || oc.When == ifNotUnique && !unique {
 			responses[strconv.Itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
