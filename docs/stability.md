@@ -31,7 +31,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `Z0_LISTEN` | Promised | TestTheBindAddress | the address to bind; refused together with `PORT` |
 | `Z0_ALLOWED_HOSTS` | Promised | TestAllowedHosts | a comma list of host names; `*.` prefix and `*` allowed |
 | `Z0_SCHEMA_CHECK` | Promised | TestAChangedTypeBlocksUnlessTheCheckIsWarn | the one value `warn` |
-| `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase, TestTheScratchDatabaseIsZ0DevDatabaseURLAlone | the scratch database of the migrate commands |
+| `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase, TestMigrateDiffThenCheckThenLint, TestTheScratchDatabaseIsZ0DevDatabaseURLAlone | the scratch database of the migrate commands |
 | `Z0_TOKEN` | Experimental | TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor | only with `WithAuth`, in the `mcp` command: verified once at start for the audience `<resource>/mcp`, no trimming; not decided yet: Promised is Calvin's call before the first tag |
 | `Z0_ACTOR` | Promised | TestTheMcpCommandActsAsZ0Actor | acts in the `mcp` command only |
 | `Z0_TEST_PG` | Not promised | none | test-only |
@@ -71,7 +71,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `/` | Not promised | none | where `Run` mounts the API; `WithBasePath` moves it |
 | `ETag` | Experimental | TestETagAndIfMatch | the version of a record, opaque to a client; not decided yet: Promised is Calvin's call before the first tag |
 | `If-Match` | Experimental | TestETagAndIfMatch | either tag form takes; not decided yet: Promised is Calvin's call before the first tag |
-| `Idempotency-Key` | Experimental | TestAKeptAnswerOfTheFirstReleaseIsStillRead, TestIdempotentCreateReplays, TestIdempotencyKeyShape, TestIdempotencyKeysBelongToTheActor, TestTheKeyIsForPostAndPatch | on POST and PATCH; a replay answers the first answer, a different request under the same key is `key_reused`, the key belongs to the actor; not decided yet: Promised is Calvin's call before the first tag |
+| `Idempotency-Key` | Experimental | TestAKeptAnswerOfTheFirstReleaseIsStillRead, TestAKeptAnswerOfAnUnknownVersionIsRefusedOverHTTP, TestIdempotentCreateReplays, TestIdempotencyKeyShape, TestIdempotencyKeysBelongToTheActor, TestTheKeyIsForPostAndPatch | on POST and PATCH; a replay answers the first answer, a different request under the same key is `key_reused`, the key belongs to the actor; not decided yet: Promised is Calvin's call before the first tag |
 | `Idempotent-Replayed` | Experimental | TestIdempotentCreateReplays | set on a replayed answer; not decided yet: Promised is Calvin's call before the first tag |
 | `Location` | Experimental | TestLocationAndCacheControl | of a created record; not decided yet: Promised is Calvin's call before the first tag |
 | `Link` | Experimental | TestTheLinkHeaderOfAPage | the next page of a list; not decided yet: Promised is Calvin's call before the first tag |
@@ -107,7 +107,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 
 | Surface | Tier | Pinned by | Note |
 |---|---|---|---|
-| Action strings | Experimental | TestTheActionStringsAreFixed, TestTheTableSaysWhatEachOperationNeeds | `get`, `list`, `create`, `update`, `patch`, `delete`, `restore`: `Request.Op`, `Event.Op`, the outbox `op` (pinned on both stores by `WriteHasMessage` of storetest) and the `act` of a Casbin file (`TestTheActionsAreTheActsOfAPolicyFile` of contrib/casbin, a nested module); the set is closed and an unknown action is denied. Experimental because auth and edges may add actions; not decided yet: Promised is Calvin's call before the first tag |
+| Action strings | Experimental | TestTheActionStringsAreFixed, TestTheTableSaysWhatEachOperationNeeds | `get`, `list`, `create`, `update`, `patch`, `delete`, `restore`: `Request.Op`, `Event.Op`, the outbox `op` (the op of a real written row, pinned on both stores by `emissionOfTheOps` of storetest) and the `act` of a Casbin file (`TestTheActionsAreTheActsOfAPolicyFile` of contrib/casbin, a nested module); the set is closed and an unknown action is denied. Experimental because auth and edges may add actions; not decided yet: Promised is Calvin's call before the first tag |
 | Request members | Experimental | TestRuleSeesOldAndNew, TestPolicyDocIsTheExample | `Resource` (the singular name of the type), `Actor`, `Op`, `IncludeDeleted`, `Old`, `New` in the Record form. Experimental because auth and edges are still to come and may add members or change what a rule sees |
 | Event members | Experimental | TestOutboxDocIsTheExample, TestAHandlerGetsOneEventPerWriteAndNoActor, TestRunDeliversAndStops | `ID` is the same on every delivery; members may be added. Experimental with the handler that delivers them, which is Experimental |
 | Range filters Lt, Lte, Gt, Gte | Experimental | TestRangesAndTheOwnerInAScope, TestRangeAndOwnerScopes | the Go names that make a scope filter, as the `_gt`, `_gte`, `_lt` and `_lte` suffixes of the wire; a name of the Go API, so it would be promised before v1.0.0; not decided yet: Promised is Calvin's call before the first tag |

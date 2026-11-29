@@ -44,7 +44,8 @@ func seenSince() []string {
 // the Go constants, the Request.Op a rule sees through a real write, the Event.Op a handler gets, the op of a batch and the names
 // of the hypermedia controls. A change of the spelling of one fails here. The outbox op column of a stored row is pinned on the
 // PostgreSQL and the memory store by storetest (emissionOfTheOps), and the act of a Casbin file by contrib/casbin
-// (TestTheActionsAreTheActsOfAPolicyFile).
+// (TestTheActionsAreTheActsOfAPolicyFile). "An unknown action is denied" has no test here: a rule is never asked one (the set is
+// these seven) and a batch with an unknown op answers 400 invalid_operation before any rule.
 func TestTheActionStringsAreFixed(t *testing.T) {
 	seven := []string{"get", "list", "create", "update", "patch", "delete", "restore"}
 	for i, a := range []model.Action{model.ActionGet, model.ActionList, model.ActionCreate, model.ActionUpdate, model.ActionPatch, model.ActionDelete, model.ActionRestore} {

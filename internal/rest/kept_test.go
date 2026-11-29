@@ -8,6 +8,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // TestAKeptAnswerOfTheFirstReleaseIsStillRead: testdata/kept holds bytes written by v0.1.0 (the Value of a KeyRecord): a later
@@ -44,7 +48,10 @@ func TestAKeptAnswerOfTheFirstReleaseIsStillRead(t *testing.T) {
 		}
 		if file == "v1-batch.json" {
 			rs, _ := res.rec["results"].([]any)
-			if first, _ := rs[0].(map[string]any); len(rs) != 2 || first["op"] != "create" || first["status"] != json.Number("201") {
+			if len(rs) != 2 {
+				t.Fatalf("%s: results %v", file, rs)
+			}
+			if first, _ := rs[0].(map[string]any); first["op"] != "create" || first["status"] != json.Number("201") {
 				t.Errorf("%s: results %v", file, rs)
 			}
 		}
@@ -58,5 +65,37 @@ func TestAKeptAnswerOfTheFirstReleaseIsStillRead(t *testing.T) {
 	}
 	if res, err := decodeKept(b); err == nil || !strings.Contains(err.Error(), "version 2") {
 		t.Errorf("a version no release writes: %v, %v; it must be refused", res, err)
+	}
+}
+
+// A stored answer of a version this release does not know is never replayed. Today the request answers 500 internal_error on
+// every repeat until the key expires; story 6.13 may change this answer to a refusal code.
+func TestAKeptAnswerOfAnUnknownVersionIsRefusedOverHTTP(t *testing.T) {
+	st := memstore.New(order)
+	h, err := Handler([]model.Resource{order}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k1"); w.Code != 201 {
+		t.Fatalf("first: %d %s", w.Code, w.Body)
+	}
+	v2, err := os.ReadFile("testdata/kept/v2-unknown.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Do(t.Context(), func(tx model.Tx) error {
+		k, ok, err := tx.LoadKey("", "k1", time.Now().Add(-keyTTL))
+		if !ok || err != nil {
+			t.Fatalf("the key: %v %v", ok, err)
+		}
+		k.Key, k.Value = "k2", v2 // the same request, kept with the bytes of a later release
+		return tx.SaveKey(k, time.Now().Add(-keyTTL))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k2"); w.Code != 500 || strings.Contains(w.Body.String(), `"number":"A"`) || countOrders(t, h) != 1 {
+			t.Errorf("a version 2 answer: %d %s, want a 500 and no replay", w.Code, w.Body)
+		}
 	}
 }
