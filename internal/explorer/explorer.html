@@ -219,6 +219,8 @@ function typed(f, raw) {
   return raw;
 }
 
+const READ_ONLY_ON = ["PUT", "PATCH"]; // the controls where an immutable field is shown and cannot be edited (a create keeps it editable)
+
 function controlView(name, c, doc, fields) {
   const card = el("div", { class: "card" });
   card.append(el("div", { class: "row" }, el("strong", {}, name), el("span", { class: "badge" }, c.method), el("code", {}, c.href)));
@@ -229,6 +231,7 @@ function controlView(name, c, doc, fields) {
   const form = el("form", {});
   for (const f of fs) {
     const input = inputFor(f, asQuery ? undefined : doc[f.name]);
+    if (f.immutable && READ_ONLY_ON.includes(c.method)) input[input.tagName === "SELECT" ? "disabled" : "readOnly"] = true; // a create sets it, a select has no readonly
     inputs.push([f, input]);
     form.append(el("div", { class: "row" }, el("label", {}, f.name + (f.required ? " *" : "")), input, el("span", { class: "muted" }, f.type)));
   }

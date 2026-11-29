@@ -72,6 +72,39 @@ func TestTheFieldsTableHasTheDescription(t *testing.T) {
 	}
 }
 
+// TestTheFieldsTableShowsImmutable: the table has an immutable column, and its cell says yes for an immutable field and nothing for another.
+func TestTheFieldsTableShowsImmutable(t *testing.T) {
+	page := string(pageHTML)
+	if !regexp.MustCompile(`"required", "immutable", "default"`).MatchString(page) || !strings.Contains(page, `el("td", {}, f.immutable ? "yes" : "")`) {
+		t.Error("the Fields table has no immutable column that says yes for an immutable field and nothing for another")
+	}
+}
+
+// TestAnImmutableFieldIsReadOnlyInTheUpdateForms: the input of an immutable field is locked in the PUT and PATCH controls, and
+// only there (a create sets it). The page is not run here: the test holds the one line and the two methods it names.
+func TestAnImmutableFieldIsReadOnlyInTheUpdateForms(t *testing.T) {
+	page := string(pageHTML)
+	if !strings.Contains(page, `if (f.immutable && READ_ONLY_ON.includes(c.method)) input[`) {
+		t.Fatal("the form does not lock an immutable field by the method of the control")
+	}
+	m := regexp.MustCompile(`const READ_ONLY_ON = \[([^\]]*)\]`).FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("the page has no READ_ONLY_ON list")
+	}
+	for _, method := range []string{"PUT", "PATCH"} {
+		t.Run(method, func(t *testing.T) {
+			if !strings.Contains(m[1], `"`+method+`"`) {
+				t.Errorf("the %s control does not lock an immutable field: %s", method, m[1])
+			}
+		})
+	}
+	for _, method := range []string{"POST", "GET", "DELETE"} {
+		if strings.Contains(m[1], `"`+method+`"`) {
+			t.Errorf("the %s control locks an immutable field: %s", method, m[1])
+		}
+	}
+}
+
 // TestEveryTypeHasAnInputKind: the page draws a field by the name of its type, so a type
 // added to model.Types without a row in the page's KINDS would be drawn by a guess.
 func TestEveryTypeHasAnInputKind(t *testing.T) {
