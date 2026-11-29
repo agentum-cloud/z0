@@ -19,9 +19,9 @@ func TestFilterDigestIsStableText(t *testing.T) {
 		want string
 	}{
 		"none":     {nil, ""},
-		"one":      {json1, "F4AWyDvdnufDlnQm"},
-		"two":      {two, "U4lKBSe1xhcyZQYH"},
-		"reversed": {[]Filter{two[1], two[0]}, "KA_K85DgwKk9YumI"},
+		"one":      {json1, "xwIRQDhoXecWCdtG"},
+		"two":      {two, "R_cFZdsrggommwZB"},
+		"reversed": {[]Filter{two[1], two[0]}, "5UPRCaESDKd8L_nW"},
 	} {
 		if got := FilterDigest(c.fs); got != c.want {
 			t.Errorf("%s: FilterDigest = %q, want %q", name, got, c.want)

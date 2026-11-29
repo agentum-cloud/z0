@@ -91,10 +91,11 @@ func FilterDigest(fs []Filter) string {
 	if len(fs) == 0 {
 		return ""
 	}
-	type wire struct {
-		Field, Type string
-		Op          Op
-		Value       any
+	type wire struct { // the keys are written here, so renaming a Go field cannot change a digest
+		Field string `json:"field"`
+		Type  string `json:"type"`
+		Op    Op     `json:"op"`
+		Value any    `json:"value"`
 	}
 	ws := make([]wire, len(fs))
 	for i, f := range fs {
