@@ -106,6 +106,9 @@ func TestRuleSeesOldAndNew(t *testing.T) {
 	if len(a.seen) != n+1 || last().Op != model.ActionPatch {
 		t.Fatalf("the rule was asked %d times: %+v", len(a.seen)-n, a.seen[n:])
 	}
+	if r := last(); r.Resource != "doc" || r.Actor != "alice" { // the singular name of the type, spelt by hand: it is the object of a Casbin policy
+		t.Errorf("patch: Resource %q, Actor %q", r.Resource, r.Actor)
+	}
 	if o, nw := last().Old, last().New; o["title"] != "a doc" || nw["title"] != "new" || o["team"] != "a" || nw["team"] != "a" || o["id"] != a.id["da"] || nw["id"] != a.id["da"] {
 		t.Errorf("patch: Old %v, New %v", o, nw)
 	}
