@@ -62,7 +62,7 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 		return bad("no valid scope")
 	}
 	if !v.c.idTokens && len(scopes) == 0 {
-		for _, k := range []string{"nonce", "at_hash", "c_hash"} { // only an ID token has them; an access token never does
+		for _, k := range []string{"nonce", "at_hash", "c_hash"} { // an ID token has them; some providers have put a nonce in access tokens, which have a scope
 			if _, has := claims[k]; has {
 				return bad("an ID token, not an access token")
 			}
@@ -78,13 +78,16 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 	return p, nil
 }
 
-// validSub is a string of at most 255 bytes that is not only white space and holds no control character, nor U+FFFD, which is what
+// validSub is a string of at most 255 bytes that is not only white space and holds no control or format character (a bidi override, a
+// zero width space, a BOM), no line or paragraph separator, nor U+FFFD, which is what
 // the JSON decoder makes of a byte or an escape that is not Unicode (an actor made of it could clash with another one).
 func validSub(s string) bool {
 	if len(s) > maxSub || strings.TrimSpace(s) == "" {
 		return false
 	}
-	return !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == utf8.RuneError })
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) || r == utf8.RuneError
+	})
 }
 
 // seconds is a NumericDate (seconds since 1970, possibly fractional) as a time; false when it is anything else or out of range.

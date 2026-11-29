@@ -39,6 +39,7 @@ type config struct {
 	audience string
 	prefix   string
 	typ      string
+	typSet   bool
 	idTokens bool
 	claims   func(map[string]any, z0.Principal) (z0.Principal, error)
 	now      func() time.Time
@@ -74,7 +75,7 @@ func WithActorPrefix(prefix string) Option { return func(c *config) { c.prefix =
 // WithRequireTokenType("at+jwt") is the check of RFC 9068 section 4, for a provider that issues its access tokens that way (Auth0 with the
 // RFC 9068 profile, Keycloak with "Use at+jwt as access token header type", ZITADEL). Without it a token whose typ is absent, JWT or
 // at+jwt passes, and one of logout+jwt, secevent+jwt, refresh+jwt, dpop+jwt and id_token+jwt is refused.
-func WithRequireTokenType(typ string) Option { return func(c *config) { c.typ = typ } }
+func WithRequireTokenType(typ string) Option { return func(c *config) { c.typ, c.typSet = typ, true } }
 
 // WithIDTokens lets through what looks like an ID token (a nonce, at_hash or c_hash claim and no scope, or the typ id_token+jwt), which
 // is refused by default: for a provider whose tokens for an API are ID tokens, Google's.
@@ -104,6 +105,8 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 		return nil, errors.New("oidc: the clock skew is from 0 to 5 minutes")
 	case c.refresh < 0:
 		return nil, errors.New("oidc: the key refresh time is not negative")
+	case c.typSet && strings.TrimSpace(c.typ) == "":
+		return nil, errors.New("oidc: WithRequireTokenType needs a type, such as at+jwt")
 	case len(c.algs) == 0:
 		return nil, errors.New("oidc: no signature algorithm")
 	}

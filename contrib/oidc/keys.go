@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
@@ -35,8 +36,8 @@ func (c capBody) RoundTrip(r *http.Request) (*http.Response, error) {
 // errThrottled is what a request for the key set gets when the last one was less than the refresh time ago and did not fail.
 var errThrottled = errors.New("oidc: key set was fetched a moment ago")
 
-// errNoKeys is a key set that holds no key for the allowed algorithms: the provider's problem, not the token's.
-var errNoKeys = errors.New("oidc: the key set holds no key for the allowed algorithms")
+// errNoKeys is a key set that holds no key to verify with: the provider's problem, not the token's.
+var errNoKeys = errors.New("oidc: the key set holds no usable key (its keys are not signature keys of an allowed algorithm and curve)")
 
 // gate is the transport of the key set. go-oidc asks for the keys again on every token whose key it does not hold, with no limit
 // but one request at a time: the gate lets one request through per interval. When the one before failed, the same failure is
@@ -63,7 +64,7 @@ func (g *gate) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
-	g.last, g.err = g.now(), nil
+	g.last = g.now() // g.err stays until the key set that follows is READ: a token that finds it later must not see it cleared by a fetch that has just begun
 	g.mu.Unlock()
 
 	resp, err := g.base.RoundTrip(r)
@@ -89,16 +90,18 @@ func (g *gate) checked(resp *http.Response) (*http.Response, error) {
 		return nil, err
 	}
 	var set jose.JSONWebKeySet
+	var failure error // one write of the outcome, so that no reader sees it half way
 	if json.Unmarshal(b, &set) == nil {
 		set.Keys = slices.DeleteFunc(set.Keys, func(k jose.JSONWebKey) bool { return !g.usable(k) })
 		if len(set.Keys) == 0 {
-			g.fail(errNoKeys)
+			failure = errNoKeys
 		}
 		if b, err = json.Marshal(set); err != nil {
 			g.fail(err)
 			return nil, err
 		}
 	}
+	g.fail(failure)
 	resp.Body = io.NopCloser(bytes.NewReader(b))
 	return resp, nil
 }
@@ -109,17 +112,20 @@ func (g *gate) usable(k jose.JSONWebKey) bool {
 		return false
 	}
 	return slices.ContainsFunc(g.algs, func(a jose.SignatureAlgorithm) bool {
-		switch k.Key.(type) {
+		switch pub := k.Key.(type) {
 		case *rsa.PublicKey:
 			return strings.HasPrefix(string(a), "RS") || strings.HasPrefix(string(a), "PS")
 		case *ecdsa.PublicKey:
-			return strings.HasPrefix(string(a), "ES")
+			return curves[a] != nil && pub.Curve == curves[a]
 		case ed25519.PublicKey:
 			return a == jose.EdDSA
 		}
 		return false
 	})
 }
+
+// curves is the curve each ECDSA algorithm signs on (RFC 7518 section 3.4).
+var curves = map[jose.SignatureAlgorithm]elliptic.Curve{jose.ES256: elliptic.P256(), jose.ES384: elliptic.P384(), jose.ES512: elliptic.P521()}
 
 // failure is the failure of the last request for the keys, nil when it gave a key set.
 func (g *gate) failure() error {

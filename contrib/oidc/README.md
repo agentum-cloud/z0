@@ -33,11 +33,14 @@ authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authenti
 
 - **By default** a `typ` that is absent, `JWT`, `at+jwt` or `application/at+jwt` (any case) passes, and a `typ` of `logout+jwt`, `secevent+jwt`, `refresh+jwt`, `dpop+jwt` or
   `id_token+jwt` is refused, before any key is fetched. Where the header does not tell, the claims do: a token with a `nonce`, `at_hash` or `c_hash` and **no** `scope` or `scp`
-  is an ID token (an access token never has a `nonce`) and is refused as an invalid token.
+  is taken for an ID token and refused as an invalid token (an access token has a scope; some providers have put a `nonce` in access tokens, which is why the scope matters).
+  **Any other `typ` passes too** (`foo+jwt`, `JOSE`, `application/jwt`, one with a trailing space): the deny list catches only the exact forms a provider signs, and only the
+  provider signs them.
 - `WithRequireTokenType("at+jwt")` is the strict form of RFC 9068: only that `typ` passes, an absent one too is refused. Use it when your provider sends it.
 - **What it cannot catch**: an ID token that the provider issues for exactly this audience, with a `JWT` header and none of those claims, is accepted. Only `WithRequireTokenType`
   closes that, and only where the provider issues `at+jwt`. An ID token is not an access token for your API, whatever this check says.
-- `WithIDTokens()` turns the two checks above off, for a provider whose tokens for an API are ID tokens (Google's: below). Keycloak's `Refresh` and `Logout` tokens have
+- `WithIDTokens()` turns the two checks above off. **With it an ID token can authenticate a caller: use it only for a provider whose access tokens are ID tokens (Google), and set
+  the audience (`WithAudience`).** Keycloak's `Refresh` and `Logout` tokens have
   `typ` in the payload, not the header; they are not JWTs a client sends to an API, and `WithClaims` can refuse them if you want.
 
 The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
@@ -50,7 +53,7 @@ or `http` on `localhost`, `127.0.0.1` or `::1`.
 
 A token it refuses (bad signature, wrong algorithm or issuer, expired, not yet valid, not a JWT) is an error that wraps `z0.ErrInvalidToken`:
 z0 answers 401. A key set that cannot be had (the provider is down, a timeout, a response over 1 MiB, the request's own deadline, an answer that is not a key set, or a key set with no key for
-signatures of the allowed algorithms, `{"keys":[]}` included) is an error that does not: z0 answers 503 (its text holds at most 200 bytes of the answer), never 401 and never anonymous. During an outage the keys already cached still verify. No error text holds the token or a claim.
+signatures of the allowed algorithms and curves, `{"keys":[]}` included) is an error that does not: z0 answers 503 (its text holds at most 200 bytes of the answer), never 401 and never anonymous. During an outage the keys already cached still verify. No error text holds the token or a claim.
 
 ## The Principal
 

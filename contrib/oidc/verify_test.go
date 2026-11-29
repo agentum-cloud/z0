@@ -5,6 +5,9 @@ package oidc
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -508,7 +512,7 @@ func TestTheSubject(t *testing.T) {
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
-	for _, sub := range []any{" ", "   ", "\t", " ", " ", "a\nb", "a\tb", "a\x7fb", "a\u0085b", "a\u001bb", "a\x00b", "�", "a�b", "\x00", 1.5, true, []string{"a"}, map[string]any{}, nil, "", strings.Repeat("a", 256)} {
+	for _, sub := range []any{" ", "   ", "\t", " ", " ", "a\nb", "a\tb", "a\x7fb", "a\u0085b", "a\u001bb", "a\x00b", "�", "a�b", "\x00", "a\u202eb", "a\u200bb", "\ufeffa", "a\u2028b", "a\u2029b", 1.5, true, []string{"a"}, map[string]any{}, nil, "", strings.Repeat("a", 256)} {
 		refuse(t, v, k.sign(t, p.claims("sub", sub)))
 	}
 	if got := accept(t, v, k.sign(t, p.claims("sub", strings.Repeat("a", 255)))); len(got.Actor) != 255 {
@@ -537,6 +541,11 @@ func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
 	enc.pub.Use = "enc"
 	ec := newKey(t, "ec", "ES256")
 	ed := newKey(t, "ed", "EdDSA")
+	k384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p384 := key{"p384", "ES256", k384, jose.JSONWebKey{Key: &k384.PublicKey, KeyID: "p384", Use: "sig"}}
 	for _, c := range []struct {
 		name    string
 		publish []key
@@ -547,6 +556,7 @@ func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
 		{"garbage", nil, `<html>not json</html>`},
 		{"only keys for encryption", []key{enc}, ""},
 		{"only EC and EdDSA keys under an RS256-only list", []key{ec, ed}, ""},
+		{"only a P-384 key under ES256", []key{p384}, ""},
 	} {
 		p := newProvider(t)
 		p.publish(c.publish...)
@@ -557,18 +567,29 @@ func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
 		if c.name == "only EC and EdDSA keys under an RS256-only list" {
 			opts = append(opts, WithAlgorithms("RS256"))
 		}
+		if c.name == "only a P-384 key under ES256" {
+			opts = append(opts, WithAlgorithms("ES256"))
+		}
 		v, clk := verifierOf(t, p, opts...)
-		outage(t, v, k.sign(t, p.claims()))
-		outage(t, v, k.sign(t, p.claims())) // the same failure until the interval is over
+		tk := k
+		if c.name == "only a P-384 key under ES256" {
+			tk = ec // a token the allowed algorithm accepts
+		}
+		_, err := v(context.Background(), tk.sign(t, p.claims()))
+		if c.raw == "" && (err == nil || !strings.Contains(err.Error(), "no usable key")) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		outage(t, v, tk.sign(t, p.claims()))
+		outage(t, v, tk.sign(t, p.claims())) // the same failure until the interval is over
 		if n := p.jwksHits.Load(); n != 1 {
 			t.Errorf("%s: %d requests for the key set, want 1", c.name, n)
 		}
 		// the provider repairs it
 		p.jwksRaw.Store(nil)
 		p.published = nil
-		p.publish(k)
+		p.publish(tk)
 		clk.advance(11 * time.Second)
-		accept(t, v, k.sign(t, p.claims()))
+		accept(t, v, tk.sign(t, p.claims()))
 	}
 	// a key set that has keys: the unknown kid is a refused token
 	p := newProvider(t, k)
@@ -587,5 +608,40 @@ func TestTheErrorTextOfABadKeySetIsShort(t *testing.T) {
 	_, err := v(context.Background(), k.sign(t, p.claims()))
 	if err == nil || errors.Is(err, z0.ErrInvalidToken) || len(err.Error()) > 400 {
 		t.Errorf("%v", err)
+	}
+}
+
+// With no limit on the requests for the keys every token may start a fetch: an empty key set is an outage for all of them, none is told
+// that its key is unknown. Run with -race -count=5.
+func TestAnEmptyKeySetIsAnOutageForConcurrentTokens(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t)
+	raw := `{"keys":[]}`
+	p.jwksRaw.Store(&raw)
+	v, _ := verifierOf(t, p, WithKeyRefresh(0))
+	tok := k.sign(t, p.claims())
+	var wg sync.WaitGroup
+	var wrong atomic.Int32
+	for range 200 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := v(context.Background(), tok); err == nil || errors.Is(err, z0.ErrInvalidToken) {
+				wrong.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := wrong.Load(); n != 0 {
+		t.Errorf("%d of 200 tokens were not an outage", n)
+	}
+}
+
+func TestRequireTokenTypeNeedsAType(t *testing.T) {
+	p := newProvider(t)
+	for _, typ := range []string{"", " "} {
+		if _, err := New(context.Background(), p.srv.URL, WithRequireTokenType(typ)); err == nil {
+			t.Errorf("WithRequireTokenType(%q) was accepted", typ)
+		}
 	}
 }
