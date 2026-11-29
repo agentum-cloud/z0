@@ -133,6 +133,9 @@ func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
 // post sends a JSON body to the public handler of m, as if from remote.
 func post(m *Module, path, remote string, body any, hdr ...string) (int, string, http.Header) {
 	b, _ := json.Marshal(body)
+	if raw, ok := body.(rawJSON); ok {
+		b = []byte(raw)
+	}
 	req := httptest.NewRequest("POST", path, strings.NewReader(string(b)))
 	req.RemoteAddr = remote
 	for i := 0; i+1 < len(hdr); i += 2 {
@@ -143,6 +146,9 @@ func post(m *Module, path, remote string, body any, hdr ...string) (int, string,
 	out, _ := io.ReadAll(w.Result().Body)
 	return w.Code, string(out), w.Header()
 }
+
+// rawJSON is a body sent as it is.
+type rawJSON string
 
 type creds map[string]string
 
