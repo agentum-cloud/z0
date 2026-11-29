@@ -1,0 +1,85 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestEmailKey(t *testing.T) {
+	good := map[string]string{
+		"Ann@Example.COM":        "ann@example.com",
+		"a.b+tag@sub.example.io": "a.b+tag@sub.example.io",
+		"o'neil@example.com":     "o'neil@example.com",
+	}
+	for in, want := range good {
+		if got, err := EmailKey(in); err != nil || got != want {
+			t.Errorf("EmailKey(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	bad := map[string]string{
+		"empty":              "",
+		"no at":              "ann.example.com",
+		"two at":             "a@b@example.com",
+		"no local":           "@example.com",
+		"no dot":             "ann@localhost",
+		"ip":                 "ann@127.0.0.1",
+		"space":              "ann @example.com",
+		"leading dot":        ".ann@example.com",
+		"double dot":         "a..b@example.com",
+		"quote":              `"ann"@example.com`,
+		"hyphen label":       "ann@-example.com",
+		"empty label":        "ann@example..com",
+		"long local":         strings.Repeat("a", 65) + "@example.com",
+		"long":               "a@" + strings.Repeat("b.", 130) + "com",
+		"bidi override":      "ann‮@example.com",
+		"bidi isolate":       "ann⁦@example.com",
+		"zero width space":   "an​n@example.com",
+		"zero width joiner":  "an‍n@example.com",
+		"word joiner":        "an⁠n@example.com",
+		"bom":                "\ufeffann@example.com",
+		"soft hyphen":        "an­n@example.com",
+		"variation selector": "ann️@example.com",
+		"fullwidth letter":   "ａnn@example.com",
+		"fullwidth at":       "ann＠example.com",
+		"fullwidth domain":   "ann@ｅxample.com",
+		"dotless i":          "ınfo@example.com",
+		"kelvin sign":        "Kate@example.com",
+		"cyrillic a":         "аnn@example.com",
+		"unicode domain":     "ann@例子.广告",
+		"nul":                "ann\x00@example.com",
+		"newline":            "ann\n@example.com",
+		"invalid utf8":       "ann\xff@example.com",
+	}
+	for name, in := range bad {
+		if got, err := EmailKey(in); !errors.Is(err, ErrInvalidEmail) {
+			t.Errorf("%s: EmailKey(%q) = %q, %v; want ErrInvalidEmail", name, in, got, err)
+		}
+	}
+}
+
+func TestCreateUser(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	ctx := context.Background()
+	u, err := m.CreateUser(ctx, "Ann@Example.com")
+	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "Ann@Example.com" {
+		t.Fatalf("CreateUser: %+v %v", u, err)
+	}
+	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com"); !errors.Is(err, ErrEmailTaken) {
+		t.Errorf("a taken key: %v", err)
+	}
+	if _, err := m.CreateUser(ctx, "ann‮@example.com"); !errors.Is(err, ErrInvalidEmail) {
+		t.Errorf("a bidi control: %v", err)
+	}
+	a, _, ok, err := m.account(ctx, "ann@example.com")
+	if err != nil || !ok || a.ID != u.ID || a.EmailVerifiedAt != nil || a.DisabledAt != nil {
+		t.Errorf("account: %+v %v %v", a, ok, err)
+	}
+	if v := u.ID[14]; v != '4' {
+		t.Errorf("the id %s is not a UUID v4", u.ID)
+	}
+}

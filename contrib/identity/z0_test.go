@@ -1,0 +1,310 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+const resource = "http://localhost"
+
+// verify: the token "t-<id>" is the user <id>, for the API and for /mcp.
+func verify(_ context.Context, tok string) (z0.Principal, error) {
+	if id, ok := strings.CutPrefix(tok, "t-"); ok && id != "" {
+		return z0.Principal{Actor: id, Audience: []string{resource, resource + "/mcp"}}, nil
+	}
+	return z0.Principal{}, z0.ErrInvalidToken
+}
+
+// Probe is a resource that anyone may create: the version a z0 write gives is what the module must give.
+type Probe struct{ z0.Schema }
+
+func (Probe) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (Probe) Policy() z0.Rule {
+	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
+}
+
+type rig struct {
+	m   *identity.Module
+	app *z0.App
+	srv *httptest.Server
+}
+
+func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identity.Config)) *rig {
+	t.Helper()
+	pool := identity.NewDB(t, nil)
+	if _, err := pool.Exec(context.Background(), `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+		created_by text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if ddl != "" {
+		if _, err := pool.Exec(context.Background(), ddl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := identity.Config{Prefix: "/auth", Tokens: identity.Tokens{}, SignupOpen: true}
+	if edit != nil {
+		edit(&cfg)
+	}
+	m, err := identity.New(context.Background(), pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	app, err := z0.New(append(schemas, Probe{}), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example"))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	return &rig{m, app, srv}
+}
+
+func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, string, http.Header) {
+	t.Helper()
+	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b), res.Header
+}
+
+// TestUserThroughZ0: a row the module wrote reads like a row z0 wrote, and nobody reads or writes another's.
+func TestUserThroughZ0(t *testing.T) {
+	r := newRig(t, r0(), "", nil)
+	ann, err := r.m.CreateUser(context.Background(), "ann@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := r.m.CreateUser(context.Background(), "bob@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body, hdr := r.do(t, "GET", "/users/"+ann.ID, "t-"+ann.ID, "")
+	if code != 200 {
+		t.Fatalf("GET own: %d %s", code, body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["id"] != ann.ID || got["email"] != "ann@example.com" || got["email_key"] != "ann@example.com" || got["version"] != float64(1) {
+		t.Errorf("record: %v", got)
+	}
+	for _, k := range []string{"created_at", "updated_at"} {
+		if s, _ := got[k].(string); s == "" {
+			t.Errorf("%s is missing: %v", k, got)
+		}
+	}
+	if strings.Contains(body, "password") || strings.Contains(body, "argon2") {
+		t.Errorf("a hash or a password in the record: %s", body)
+	}
+	// the version and the ETag of a row z0 wrote itself
+	code, pb, phdr := r.do(t, "POST", "/probes", "t-"+ann.ID, `{"name":"x"}`)
+	if code != 201 {
+		t.Fatalf("POST /probes: %d %s", code, pb)
+	}
+	var probe map[string]any
+	_ = json.Unmarshal([]byte(pb), &probe)
+	if probe["version"] != got["version"] || phdr.Get("ETag") != hdr.Get("ETag") || hdr.Get("ETag") == "" {
+		t.Errorf("version/ETag differ from a z0 row: %v %q vs %v %q", got["version"], hdr.Get("ETag"), probe["version"], phdr.Get("ETag"))
+	}
+	// a stranger and an anonymous request
+	for name, c := range map[string]struct {
+		method, path, token, body string
+	}{
+		"get another":    {"GET", "/users/" + bob.ID, "t-" + ann.ID, ""},
+		"get anonymous":  {"GET", "/users/" + ann.ID, "", ""},
+		"list":           {"GET", "/users", "t-" + ann.ID, ""},
+		"create":         {"POST", "/users", "t-" + ann.ID, `{"email":"eve@example.com","email_key":"eve@example.com"}`},
+		"patch own":      {"PATCH", "/users/" + ann.ID, "t-" + ann.ID, `{"disabled_at":null,"email":"x@example.com"}`},
+		"patch another":  {"PATCH", "/users/" + bob.ID, "t-" + ann.ID, `{"email":"x@example.com"}`},
+		"put another":    {"PUT", "/users/" + bob.ID, "t-" + ann.ID, `{"email":"x@example.com","email_key":"x@example.com"}`},
+		"delete own":     {"DELETE", "/users/" + ann.ID, "t-" + ann.ID, ""},
+		"delete another": {"DELETE", "/users/" + bob.ID, "t-" + ann.ID, ""},
+		"batch":          {"POST", "/batch", "t-" + ann.ID, `{"operations":[{"op":"delete","resource":"users","id":"` + bob.ID + `","if_match":1}]}`},
+	} {
+		code, body, _ := r.do(t, c.method, c.path, c.token, c.body, "If-Match", hdr.Get("ETag"))
+		if code != 401 && code != 403 && code != 404 && code != 412 && code != 428 {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+		if code == 200 || code == 201 || code == 204 {
+			t.Errorf("%s was allowed: %d", name, code)
+		}
+	}
+	for _, id := range []string{ann.ID, bob.ID} { // nothing changed
+		a, _, ok, err := r.m.ExportedAccount(context.Background(), map[string]string{ann.ID: "ann@example.com", bob.ID: "bob@example.com"}[id])
+		if err != nil || !ok || a.DisabledAt != nil || a.Email != strings.Split(a.Email, "@")[0]+"@example.com" {
+			t.Errorf("user %s changed: %+v %v %v", id, a, ok, err)
+		}
+	}
+	if code, body, _ := r.do(t, "GET", "/users/"+bob.ID, "t-"+bob.ID, ""); code != 200 {
+		t.Errorf("bob reads bob: %d %s", code, body)
+	}
+}
+
+func r0() []z0.Interface { return []z0.Interface{identity.User{}} }
+
+// bearer adds a token to every request of a client.
+type bearer struct{ tok string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.tok)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestUserThroughMCP: an agent with another user's token gets no record and no list, and cannot write.
+func TestUserThroughMCP(t *testing.T) {
+	r := newRig(t, r0(), "", nil)
+	ann, _ := r.m.CreateUser(context.Background(), "ann@example.com")
+	bob, _ := r.m.CreateUser(context.Background(), "bob@example.com")
+	ctx := context.Background()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: r.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{"t-" + ann.ID}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	call := func(name string, args map[string]any) string {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	for _, href := range []string{"/users/" + bob.ID, "/users"} {
+		var out struct{ Status int }
+		txt := call("open", map[string]any{"href": href})
+		if err := json.Unmarshal([]byte(txt), &out); err != nil || (out.Status != 403 && out.Status != 404) {
+			t.Errorf("open %s: %s", href, txt)
+		}
+		if strings.Contains(txt, "bob@example.com") {
+			t.Errorf("open %s leaks: %s", href, txt)
+		}
+	}
+	if txt := call("open", map[string]any{"href": "/users/" + ann.ID}); !strings.Contains(txt, `"status":200`) {
+		t.Errorf("an agent reads its own user: %s", txt)
+	}
+}
+
+// User is the application's own user: the fields of identity.User and a display name. The table is users, so the type is named User.
+type User struct {
+	z0.Schema
+	identity.User
+}
+
+func (User) Fields() []z0.Field {
+	return append(identity.User{}.Fields(), z0.String("display_name").MaxLen(50).Optional())
+}
+
+// TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the module's rule still guards it.
+func TestUserExtendedByEmbedding(t *testing.T) {
+	r := newRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil)
+	ann, _ := r.m.CreateUser(context.Background(), "ann@example.com")
+	bob, _ := r.m.CreateUser(context.Background(), "bob@example.com")
+	if code, body, _ := r.do(t, "GET", "/users/"+ann.ID, "t-"+ann.ID, ""); code != 200 || !strings.Contains(body, `"email":"ann@example.com"`) {
+		t.Errorf("GET own: %d %s", code, body)
+	}
+	if code, _, _ := r.do(t, "GET", "/users/"+bob.ID, "t-"+ann.ID, ""); code != 404 {
+		t.Errorf("GET another: %d", code)
+	}
+	if code, body, _ := r.do(t, "PATCH", "/users/"+ann.ID, "t-"+ann.ID, `{"display_name":"Ann"}`, "If-Match", "1"); code == 200 {
+		t.Errorf("PATCH own: %d %s", code, body)
+	}
+}
+
+// TestGenerateFindsTheEmbeddedType: "z0 generate" lists a struct that embeds z0.Schema and identity.User, and, as documented, skips
+// one that embeds identity.User alone.
+func TestGenerateFindsTheEmbeddedType(t *testing.T) {
+	dir := t.TempDir()
+	src := `package schema
+
+import (
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+type User struct {
+	z0.Schema
+	identity.User
+}
+
+type Bare struct{ identity.User }
+`
+	if err := os.WriteFile(filepath.Join(dir, "user.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "run", "github.com/agentum-cloud/z0/cmd/z0", "generate", dir).CombinedOutput(); err != nil {
+		t.Fatalf("z0 generate: %v\n%s", err, out)
+	}
+	gen, err := os.ReadFile(filepath.Join(dir, "schemas_gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gen), "User{}") || strings.Contains(string(gen), "Bare") {
+		t.Errorf("schemas_gen.go:\n%s", gen)
+	}
+}
+
+// TestOpenAPI: the users resource has no hash column, and both routes are described with no security requirement.
+func TestOpenAPI(t *testing.T) {
+	r := newRig(t, r0(), "", nil)
+	code, body, _ := r.do(t, "GET", "/openapi.json", "t-x", "")
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	var doc struct {
+		Paths      map[string]map[string]json.RawMessage
+		Components struct {
+			Schemas map[string]struct{ Properties map[string]json.RawMessage }
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/auth/signup", "/auth/login"} {
+		var op struct{ Security []any }
+		if err := json.Unmarshal(doc.Paths[p]["post"], &op); err != nil || op.Security == nil || len(op.Security) != 0 {
+			t.Errorf("%s: %s %v", p, doc.Paths[p]["post"], err)
+		}
+	}
+	props := doc.Components.Schemas["user"].Properties
+	for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "external_id"} {
+		if _, ok := props[f]; !ok {
+			t.Errorf("user has no %s: %v", f, props)
+		}
+	}
+	for f := range props {
+		if strings.Contains(f, "hash") || strings.Contains(f, "password") {
+			t.Errorf("user has the field %s", f)
+		}
+	}
+}

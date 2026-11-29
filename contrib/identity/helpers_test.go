@@ -1,0 +1,172 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// recorder is a pgx tracer that keeps the SQL of every statement, in order.
+type recorder struct {
+	mu  sync.Mutex
+	sql []string
+}
+
+func (r *recorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	r.mu.Lock()
+	r.sql = append(r.sql, d.SQL)
+	r.mu.Unlock()
+	return ctx
+}
+func (r *recorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (r *recorder) take() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.sql
+	r.sql = nil
+	return s
+}
+
+func adminURL() string {
+	if u := os.Getenv("Z0_TEST_PG"); u != "" {
+		return u
+	}
+	return "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
+}
+
+// newDB makes a database of its own with the table users and the schema identity, and returns a pool on it.
+func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, adminURL())
+	if err != nil {
+		if os.Getenv("Z0_REQUIRE_PG") != "" {
+			t.Fatalf("no PostgreSQL: %v", err)
+		}
+		t.Skipf("no PostgreSQL: %v", err)
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	name := "z0_identity_" + hex.EncodeToString(b[:])
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := pgxpool.ParseConfig(adminURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = name
+	cfg.MaxConns = 40
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
+		admin.Close(ctx)
+	})
+	users, err := os.ReadFile("testdata/users.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mig, err := os.ReadFile("migrations/20261129000000_identity.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{string(users), string(mig)} {
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tr != nil { // after the setup: the recorder sees the module's statements only
+		pool.Close()
+		cfg.ConnConfig.Tracer = tr
+		if pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+	}
+	return pool
+}
+
+// tokens is the TokenIssuer of the tests: the token is "t-<user id>".
+type tokens struct{}
+
+func (tokens) Issue(_ context.Context, id string) (string, time.Duration, error) {
+	return "t-" + id, time.Hour, nil
+}
+
+func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
+	t.Helper()
+	cfg := Config{Prefix: "/auth", Tokens: tokens{}, SignupOpen: true}
+	if edit != nil {
+		edit(&cfg)
+	}
+	m, err := New(context.Background(), pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	return m
+}
+
+// post sends a JSON body to the public handler of m, as if from remote.
+func post(m *Module, path, remote string, body any, hdr ...string) (int, string, http.Header) {
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", path, strings.NewReader(string(b)))
+	req.RemoteAddr = remote
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	m.Public().ServeHTTP(w, req)
+	out, _ := io.ReadAll(w.Result().Body)
+	return w.Code, string(out), w.Header()
+}
+
+type creds map[string]string
+
+func cr(email, password string) creds { return creds{"email": email, "password": password} }
+
+const goodPassword = "correct horse battery"
+
+// signed makes a user with a password through the module and returns its id.
+func signed(t *testing.T, m *Module, email, password string) string {
+	t.Helper()
+	key, err := EmailKey(email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := m.hash.make(context.Background(), password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, made, err := m.insertUser(context.Background(), email, key, h)
+	if err != nil || !made {
+		t.Fatalf("insertUser: %v %v", made, err)
+	}
+	return id
+}
+
+var _ = netip.Prefix{}
+var _ z0.Option

@@ -93,7 +93,9 @@ func (m *Module) Options() []z0.Option {
 }
 
 // PublicPaths are the exact paths of the routes of the module.
-func (m *Module) PublicPaths() []string { return []string{m.cfg.Prefix + "/signup", m.cfg.Prefix + "/login"} }
+func (m *Module) PublicPaths() []string {
+	return []string{m.cfg.Prefix + "/signup", m.cfg.Prefix + "/login"}
+}
 
 // Public is the handler of those paths.
 func (m *Module) Public() http.Handler {
