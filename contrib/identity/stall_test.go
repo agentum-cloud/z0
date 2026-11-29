@@ -35,7 +35,7 @@ func TestAnOpenWriteTransactionStallsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close(ctx)
+	defer func() { _ = other.Close(ctx) }()
 	for name, begin := range map[string]func() (pgx.Tx, error){
 		"same database":    func() (pgx.Tx, error) { return r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable}) },
 		"another database": func() (pgx.Tx, error) { return other.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable}) },
