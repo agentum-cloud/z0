@@ -134,6 +134,24 @@ func TestThrottleFailsClosed(t *testing.T) {
 	}
 }
 
+// An insert that fails while the count would work: the attempt was not recorded, so it is not admitted (or an attacker whose
+// inserts fail would guess without limit).
+func TestThrottleInsertFailsClosed(t *testing.T) {
+	m, tok := newCounting(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	for _, sql := range []string{
+		`CREATE FUNCTION identity.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`,
+		`CREATE TRIGGER refuse BEFORE INSERT ON identity.attempt FOR EACH ROW EXECUTE FUNCTION identity.refuse()`,
+	} {
+		if _, err := m.pool.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword)); c != 503 || tok.n.Load() != 0 {
+		t.Errorf("a failing insert: %d, tokens %d", c, tok.n.Load())
+	}
+}
+
 // A stopped pool: no decision, no admission.
 func TestThrottleStoppedPool(t *testing.T) {
 	m, tok := newCounting(t)
