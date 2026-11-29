@@ -1,0 +1,133 @@
+# Stability of z0
+
+This file lists what z0 promises not to break, and how firmly. It is a DRAFT until the first tag (v0.1.0, which comes when the edge and auth features are done); the list freezes then.
+The rule: before v1.0.0 a Promised item changes only in a minor release, under Breaking in the changelog, never in a patch; after v1.0.0 only in a major; an Experimental item may change in any minor with a line in the release notes and must be promoted or deleted within two minors; anything not listed is not promised.
+
+A thing is Promised when all of these hold:
+1. something outside the process depends on it (an operator, a client, a trigger, a user's Casbin file or migration);
+2. it is documented (what the documents tell a user to type or read is in by force);
+3. it is a mechanism, not an accident: no incidental order, text or number;
+4. a named test pins it (the test name is in the third column; no test, no promise);
+5. it can grow without breaking a reader that ignores what it does not know;
+6. its removal can be signalled (a string cannot be deprecated, so strings are fixed before the first tag).
+
+Out by default: error `detail` texts, log wording, the order of members, tuning numbers, test-only variables, the content of the internal tables, the bytes of generated DDL and diffs, the lint rules, dependency versions.
+
+A name in backticks in the first column is checked by `internal/repo/stability_test.go` against the code, both ways: a surface of the code with no row fails it, and so does a row whose name is gone. A name in plain words is not checked; the section "Rows the test cannot see" says which they are. Every Pinned by name is a test of the module (the test checks it).
+
+## 1 Operator contract
+
+| Surface | Tier | Pinned by | Note |
+|---|---|---|---|
+| `serve` `mcp` `ddl` `migrate diff` `migrate lint` `migrate check` `migrate hash` | Promised | TestCommandListIsTheSameEverywhere | the commands of an app's binary; `serve` is the default; a command is added in a minor, never removed |
+| Exit codes 0, 1, 2 | Promised | TestTheExitCodes, TestRunExitCodes | 0 done, 1 could not do the work (a lint or check finding too), 2 the command line or the environment is wrong |
+| `-dir` | Promised | TestMigrateDiffThenCheckThenLint | the migrations directory of the four migrate commands, default `z0/migrations`, relative to the working directory |
+| `z0 init` `z0 generate` | Promised | TestInitExitCodes, TestFindsEmbeddedSchemaSorted | the commands of the binary `cmd/z0`, not of the app |
+| `-check` | Promised | TestGeneratedFileCompiles | of `z0 generate`: write nothing, exit 1 when `schemas_gen.go` is out of date |
+| `schemas_gen.go` | Promised | TestGeneratedFileCompiles | the file name and its `All`; its content is not promised |
+| `DATABASE_URL` | Promised | TestRunExitCodes | the PostgreSQL to serve on; what pgx takes |
+| `Z0_STORE` | Promised | TestTheStoreOptionsAreRefusedTogetherAndAgainstTheEnvironment | the one value `memory` |
+| `PORT` | Promised | TestTheBindAddress | binds localhost only |
+| `Z0_LISTEN` | Promised | TestTheBindAddress | the address to bind; refused together with `PORT` |
+| `Z0_ALLOWED_HOSTS` | Promised | TestAllowedHosts | a comma list of host names; `*.` prefix and `*` allowed |
+| `Z0_SCHEMA_CHECK` | Promised | TestAChangedTypeBlocksUnlessTheCheckIsWarn | the one value `warn` |
+| `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase | the scratch database of the migrate commands |
+| `Z0_ACTOR` | Promised | TestTheMcpCommandActsAsZ0Actor | acts in the `mcp` command only |
+| `Z0_TEST_PG` | Not promised | none | test-only |
+| `Z0_TEST_PGBOUNCER` | Not promised | none | test-only |
+| `Z0_REQUIRE_PG` | Not promised | none | test-only |
+| `Z0_UPDATE` | Not promised | none | test-only: rewrites the goldens |
+| Log lines | Not promised | none | the text and the keys of what z0 logs |
+
+## 2 Database contract
+
+| Surface | Tier | Pinned by | Note |
+|---|---|---|---|
+| Naming rule of the tables | Promised | TestNamesAndPluralsAreFixed, TestDDLGolden, TestEntryDDLGolden | the table is the plural snake case of the type, a field is a column of its name, an edge is `<edge>_id`, the system columns and the types of the fields table; a change makes every deployment refuse to start. The names of indexes and constraints and the order of the DDL are not promised |
+| Start check | Promised | TestDriftBlocks | the schema `public` only; the app refuses to start on a database that differs from the declarations, unless `Z0_SCHEMA_CHECK=warn` |
+| `z0.actor` | Promised | TestTheActorIsLocalToItsTransaction | the PostgreSQL setting that holds the actor: its name, set per transaction, empty when there is none |
+| `z0_outbox` | Promised | TestDriftOfTheOutbox, TestOutboxTableExistsOnlyWhenAskedFor | the table and the columns the documents tell an operator to update: `status`, `attempts`, `due_at`, `claimed_by`, `claimed_until`; `last_error` is a text and is Experimental |
+| `z0_outbox_due_idx` | Promised | TestDriftOfTheOutbox | the index the documents tell an operator to rebuild: on `(due_at, id)` where the status is pending or claimed |
+| `z0_idempotency` | Experimental | TestRealmHasTheColumnsAndIndexesOfTheOldDDL | the table; what it stores and the retention (at least 24 hours) may change |
+| `z0_idempotency_created_at_idx` | Experimental | TestRealmHasTheColumnsAndIndexesOfTheOldDDL | the index of the purge |
+
+## 3 Wire contract
+
+| Surface | Tier | Pinned by | Note |
+|---|---|---|---|
+| `GET /healthz` | Promised | TestHealthzAnswersWithoutTouchingTheStore | 200 `{"status":"ok"}`, HEAD too, no call to the store, no cache; members may be added |
+| `GET /openapi.json` | Promised | TestOpenAPIGolden | the path; the document is OpenAPI 3.1 |
+| `GET /{$}` | Promised | TestTheEntry | the entry document of the hypermedia API |
+| `POST /batch` | Promised | TestBatchDoesEveryOperationInOrder | up to 100 operations, all or none; an operation's `resource` is the plural |
+| `GET /{plural}` `POST /{plural}` `GET /{plural}/{id}` `PUT /{plural}/{id}` `PATCH /{plural}/{id}` `DELETE /{plural}/{id}` `POST /{plural}/{id}/restore` | Promised | TestTheHandlerServesTheTable, TestOperationsTableIsConsistent | the routes of every resource, with the statuses of the OpenAPI document; a method the path does not take is 405 with `Allow` |
+| `/mcp` | Promised | TestTheToolsAndWhatTheyTellAHost | the MCP endpoint: POST only |
+| `GET /_explorer` | Experimental | TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer | the path; the page is not promised |
+| `/` | Not promised | none | where `Run` mounts the API; `WithBasePath` moves it |
+| `ETag` | Promised | TestETagAndIfMatch | the version of a record, opaque to a client |
+| `If-Match` | Promised | TestETagAndIfMatch | either tag form takes |
+| `Idempotency-Key` | Promised | TestIdempotentCreateReplays, TestIdempotencyKeyShape | on POST and PATCH; a replay answers the first answer, a different request under the same key is `key_reused`, the key belongs to the actor |
+| `Idempotent-Replayed` | Promised | TestIdempotentCreateReplays | set on a replayed answer |
+| `Location` | Promised | TestLocationAndCacheControl | of a created record |
+| `Link` | Promised | TestTheLinkHeaderOfAPage | the next page of a list |
+| `Vary` | Promised | TestEveryAnswerVariesOnAccept | `Accept` |
+| `Cache-Control` | Promised | TestLocationAndCacheControl | what an answer may be cached as |
+| `Allow` | Promised | TestTheHandlerServesTheTable | on a 405 |
+| `Accept` | Promised | TestAcceptDecidesTheRepresentation | plain JSON, or the media type below |
+| `Content-Type` | Promised | TestContentTypeAndBodyShape | JSON bodies only, else `unsupported_media` |
+| `X-Content-Type-Options` | Not promised | none | set on what the explorer serves |
+| `limit` `cursor` `sort` `include_deleted` `id_in` | Promised | TestSpecParamsAreAccepted, TestParseQueryCasesAreTheListParams | the reserved query names; the set is closed; the filters are the field name, `_in` and the range suffixes; an unknown or repeated name is `invalid_query`; `cursor` and the sort tokens are opaque |
+| `_in` `_gt` `_gte` `_lt` `_lte` | Promised | TestListParamsAreInTheSpecAndTheSearchControl | the suffixes of the filters: a field cannot end in one |
+| `_ne` `_null` `_prefix` `_contains` | Promised | TestDuplicateReservedAndEnumDefaultTogether | reserved, not implemented: a field cannot end in one |
+| `no_such_path` `method_not_allowed` `invalid_query` `invalid_header` `unsupported_media` `body_too_large` `not_acceptable` `invalid_body` `invalid_record` `invalid_batch` `invalid_operation` `not_found` `forbidden` `precondition_failed` `precondition_required` `unique_conflict` `referenced` `contention` `outcome_unknown` `key_reused` `invalid_host` `invalid_origin` `hook_refused` `internal_error` `unknown_reference` | Promised | TestTheCodesAreOneList, TestEveryFailureHasItsCode | the `code` of a problem: a new code only for a new situation, an existing situation keeps its code and status; a client treats an unknown code by its status; the `detail` is a sentence for a person and not promised |
+| `required` `wrong_type` `unknown_field` `too_short` `too_long` `not_in_enum` `too_small` `too_large` `forbidden_character` `invalid_id` `immutable` | Promised | TestTheCodesAreOneList | the `code` of an item of `errors[]`; a new field code may be added |
+
+## 4 Self-versioned specifications
+
+| Surface | Tier | Pinned by | Note |
+|---|---|---|---|
+| `application/vnd.z0+json` | Promised | TestTheTextNamesTheControls | the hypermedia media type, as `docs/hypermedia.md` states it, with its own rule of change |
+| Control names | Promised | TestTheControlNamesOfTheRunTagExist | `create`, `update`, `patch`, `delete`, `restore` and `search` of a resource, `batch` of the entry; the controls of an edge are named by the user |
+| `create` `update` `patch` `delete` `restore` `get` `list` | Promised | TestTheControlsAreTheTable, TestOperationsTableIsConsistent | the operation names: the controls, the `op` of a batch operation, and the keys of the OpenAPI operations |
+| `z0_document` | Promised | TestOpenAPIGolden | the name of the schema of a hypermedia document in the OpenAPI document |
+| OpenAPI names | Experimental | TestOpenAPIGolden | the operationIds and the schema names (`{n}`, `{n}_create`, `{n}_patch`, `problem`); `info.version` follows the build, not a release |
+| `open` `run` | Promised | TestTheToolsAndWhatTheyTellAHost | the two MCP tools; their inputs `href`, `control`, `input`, `version` and the answer `status`, `etag`, `location`, `url`, `document`, `cut` |
+
+## 5 Policy vocabulary
+
+| Surface | Tier | Pinned by | Note |
+|---|---|---|---|
+| Action strings | Experimental | TestTheTableSaysWhatEachOperationNeeds | `get`, `list`, `create`, `update`, `patch`, `delete`, `restore`: `Request.Op`, `Event.Op`, the outbox `op` and the `act` of a Casbin file; the set is closed and an unknown action is denied; Promised when a test pins the spelling (see "Rows without a pinning test") |
+| Request and Event members | Experimental | TestOutboxDocIsTheExample, TestPolicyDocIsTheExample | `Resource` is the singular name of the type; `Event.ID` is the same on every delivery; members may be added |
+| WithMiddleware | Promised | TestWithMiddlewareRunsInsideTheGuardAndTheDeadline, TestTwoMiddlewaresTheFirstGivenIsOutermost | its place: after the deadline and the Host check, before every path, the first given outermost; nil is refused |
+| WithHandler | Experimental | TestAHandlerGetsOneEventPerWriteAndNoActor | delivery at least once; the function type may change |
+| Hook | Experimental | TestAHookRunsInBatchAndMCP | a pure function of its arguments; its type may change |
+
+## 6 Go API
+
+| Surface | Tier | Pinned by | Note |
+|---|---|---|---|
+| The exported names of package z0 | Not promised | none | not promised before v1.0.0 (after it, by `apidiff` against the last tag); `internal/repo/testdata/api.txt` (`go doc -all .`, with the members of the types aliased to `internal/model`) makes a change show in review: `TestTheGoAPIGolden` |
+
+## 7 Unstable by declaration
+
+Error `detail` texts, the wording of logs, the order of JSON members, the HTML of the explorer, the bytes of `migrate diff` and of the DDL, the codes of `migrate lint`, the content of the internal tables, the tuning numbers (deadlines, the limits, the lease, the purge period) may change in any release.
+
+## 8 Inherited
+
+z0 promises nothing that its dependencies decide: the Atlas version and its lint rules, pgx, the plural rule of go-openapi/inflect (its result for the words in `TestNamesAndPluralsAreFixed` is promised), the MCP SDK, the Go and PostgreSQL versions.
+
+## How additions are treated
+
+A response member, a problem member or an `Event` member may be added in a minor release, and a client ignores the members it does not know. A new problem code comes only for a new situation. Three sets are closed, and a change to them is a Breaking one: the action strings, the reserved query names and the filter suffixes.
+
+## Deprecation
+
+None before the first tag: a thing is renamed. After it, a thing is marked deprecated, works for two minor releases and six months, and is then removed under a Breaking section of the changelog.
+
+## Rows the test cannot see
+
+Plain-word rows, not checked against the code: the exit codes, the naming rule of the tables, the start check, the action strings, the `Request` and `Event` members, `WithMiddleware`, `WithHandler`, Hook, the control names (`search` and `batch` too), the OpenAPI names, the Go API, the log lines. The test lists what the code lets it find: the commands, flags, variables, routes, headers, query names and suffixes, codes, the control and action words of the operations table, the MCP tools, `z0_` and `z0.` names in string literals, the media type.
+
+## Rows without a pinning test
+
+To write in story 6.3: the spelling of the action strings (a test that fails when a `model.Action` value changes); the stored bytes of a cursor, an idempotency record and an outbox row (no test holds bytes of a previous release); `Z0_DEV_DATABASE_URL` and `-dir` have pins that use them, not that fix their meaning alone; `/mcp` answering 405 to GET.
