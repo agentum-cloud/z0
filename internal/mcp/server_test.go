@@ -505,6 +505,17 @@ func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
 	}
 	opened, _ := call(t, cs, "open", map[string]any{"href": "/svc/things/1"})
 	ran, _ := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "input": map[string]any{"title": "new"}})
+	cut, _ := call(t, cs, "open", map[string]any{"href": "/svc/long"})                                                            // a document with a string cut
+	made, _ := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "big", "input": map[string]any{"title": "x"}}) // a create that has a Location
+	seen := map[string]bool{}
+	for _, text := range []string{opened, ran, cut, made} {
+		for _, k := range strings.Fields(keys(text)) {
+			seen[k] = true
+		}
+	}
+	if got := strings.Join(slices.Sorted(maps.Keys(seen)), " "); got != "cut document etag location status url" {
+		t.Errorf("the members of the answers of open and run: %s", got)
+	}
 	for what, text := range map[string]string{"open": opened, "run": ran} {
 		for _, k := range strings.Fields(keys(text)) {
 			if !slices.Contains([]string{"status", "etag", "location", "url", "document", "cut"}, k) {
