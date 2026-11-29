@@ -15,9 +15,9 @@ type Resource struct {
 	Name   string // "order"
 	Plural string // "orders", used for URL
 	Fields []Field
-	// Uniques are the unique constraints over several fields: each is the column names of one tuple (an edge is its <name>_id),
-	// of which at most one live record holds a given value; a tuple with a null member holds nothing. A Unique field is a
-	// tuple of one and is not repeated here.
+	// Uniques are the unique constraints over several fields: each is the names of one tuple, a field's or an edge's (the edge
+	// "tag" is the field tag_id), of which at most one live record holds a given value; a tuple with a null member holds
+	// nothing. A Unique field is a tuple of one and is not repeated here.
 	Uniques [][]string
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
@@ -206,7 +206,8 @@ func (r Resource) check() (ps []*Problem) {
 const MaxUniqueMembers = 32
 
 // checkUniques is the faults of the unique tuples: an empty one, a name that is no field or edge, a name twice, a field that
-// has no index, and too many members.
+// has no index, and too many members; and two different constraints that would make one index name (a field a_b with Unique() and
+// the tuple (a, b)), which is refused because the second would silently go.
 func (r Resource) checkUniques() (ps []*Problem) {
 	for _, t := range r.Uniques {
 		in := map[string]bool{}
@@ -220,19 +221,38 @@ func (r Resource) checkUniques() (ps []*Problem) {
 			fault("at most %d members", MaxUniqueMembers)
 		}
 		for _, n := range t {
-			f, ok := r.Field(n)
+			f, ok := r.Member(n)
 			switch {
 			case !ok:
 				fault("%q is neither a field nor an edge of the resource", n)
-			case in[n]:
+			case in[f.Name]:
 				fault("%q is named twice", n)
 			case Types[f.Type].Unindexed:
 				fault("%q cannot be unique: a %s has no index", n, f.Type)
 			}
-			in[n] = true
+			in[f.Name] = true
 		}
 	}
+	var names []string
+	for _, u := range r.UniqueIndexes() {
+		if slices.Contains(names, u.Name) {
+			ps = append(ps, bad(r.Name, "", "resource %q: two unique constraints would both be the index %q (a field named like the others joined by _): rename a field", r.Name, u.Name))
+		}
+		names = append(names, u.Name)
+	}
 	return ps
+}
+
+// Member is the field that a name of a unique tuple stands for: the field of that name, or else the edge of that name, which is its
+// field <name>_id.
+func (r Resource) Member(n string) (Field, bool) {
+	if f, ok := r.Field(n); ok {
+		return f, true
+	}
+	if f, ok := r.Field(n + "_id"); ok && f.Type == Ref {
+		return f, true
+	}
+	return Field{}, false
 }
 
 // Field is the declared field with the column name n.

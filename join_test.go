@@ -65,6 +65,11 @@ func TestAJoinResourceOfTwoEdgesAndAUniquePair(t *testing.T) {
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "unique_conflict") || !strings.Contains(w.Body.String(), "post_id and topic_id") {
 		t.Errorf("the same pair twice: %d %s, want 409 unique_conflict naming both fields", w.Code, w.Body)
 	}
+	for _, member := range []string{`"field":"/post_id"`, `"field":"/topic_id"`} { // errors[] names every member of the pair
+		if !strings.Contains(w.Body.String(), member) {
+			t.Errorf("errors[] lacks %s: %s", member, w.Body)
+		}
+	}
 	id("/post_topics", pair(p1, t2))
 	id("/post_topics", pair(p2, t1))
 
@@ -162,6 +167,28 @@ func (manyMembers) Indexes() []Index {
 	return []Index{Unique(strings.Split(strings.Repeat("a,", 33), ",")[:33]...)}
 }
 
+type namedTwice struct{ Schema }
+
+func (namedTwice) Fields() []Field  { return nil }
+func (namedTwice) Edges() []Edge    { return []Edge{To("post", Post{})} }
+func (namedTwice) Indexes() []Index { return []Index{Unique("post", "post_id")} }
+
+type sameName struct{ Schema }
+
+func (sameName) Fields() []Field {
+	return []Field{String("a_b").MaxLen(10).Unique(), String("a").MaxLen(10), String("b").MaxLen(10)}
+}
+func (sameName) Indexes() []Index { return []Index{Unique("a", "b")} }
+
+type sameNameTuples struct{ Schema }
+
+func (sameNameTuples) Fields() []Field {
+	return []Field{String("a").MaxLen(10), String("b_c").MaxLen(10), String("a_b").MaxLen(10), String("c").MaxLen(10)}
+}
+func (sameNameTuples) Indexes() []Index {
+	return []Index{Unique("a_b", "c"), Unique("a", "b_c")}
+}
+
 func TestUniqueFaultsAreRefusedAtDeclaration(t *testing.T) {
 	for _, tc := range []struct {
 		s    Interface
@@ -174,6 +201,9 @@ func TestUniqueFaultsAreRefusedAtDeclaration(t *testing.T) {
 		{textMember{}, "cannot be unique"},
 		{wrongIndexes{}, "Indexes is "},
 		{manyMembers{}, "at most 32 members"},
+		{namedTwice{}, `Unique(post, post_id): "post_id" is named twice`}, // the names as written
+		{sameName{}, "two unique constraints would both be the index"},
+		{sameNameTuples{}, "two unique constraints would both be the index"},
 	} {
 		if _, err := resources([]Interface{tc.s}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%T: %v, want %q", tc.s, err, tc.want)

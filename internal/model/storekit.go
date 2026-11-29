@@ -200,9 +200,11 @@ type UniqueIndex struct {
 func (r Resource) UniqueIndexes() []UniqueIndex {
 	var out []UniqueIndex
 	add := func(cols ...string) {
-		u := UniqueIndex{indexName(r.Plural + "_" + strings.Join(cols, "_") + "_key"), cols}
-		if !slices.ContainsFunc(out, func(o UniqueIndex) bool { return o.Name == u.Name }) { // a tuple twice, or of a Unique field
-			out = append(out, u)
+		same := func(o UniqueIndex) bool { // the same constraint in another order of its members
+			return slices.Equal(slices.Sorted(slices.Values(o.Columns)), slices.Sorted(slices.Values(cols)))
+		}
+		if !slices.ContainsFunc(out, same) {
+			out = append(out, UniqueIndex{indexName(r.Plural + "_" + strings.Join(cols, "_") + "_key"), cols})
 		}
 	}
 	for _, f := range r.Fields {
@@ -211,7 +213,14 @@ func (r Resource) UniqueIndexes() []UniqueIndex {
 		}
 	}
 	for _, t := range r.Uniques {
-		add(t...)
+		cols := make([]string, len(t))
+		for i, n := range t {
+			cols[i] = n
+			if f, ok := r.Member(n); ok {
+				cols[i] = f.Name
+			}
+		}
+		add(cols...)
 	}
 	return out
 }

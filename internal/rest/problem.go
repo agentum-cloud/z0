@@ -77,7 +77,15 @@ func errorItems(err error, status int, code, detail string) []map[string]any {
 		}
 		return items
 	case errors.As(err, &ce):
-		return []map[string]any{item("/"+ce.Field, code, detail)}
+		fields := ce.Fields // every member of a tuple
+		if len(fields) == 0 {
+			fields = []string{ce.Field}
+		}
+		var items []map[string]any
+		for _, f := range fields {
+			items = append(items, item("/"+f, code, detail))
+		}
+		return items
 	case index >= 0:
 		return []map[string]any{item("", code, detail)}
 	}

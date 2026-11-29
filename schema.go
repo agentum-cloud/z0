@@ -204,25 +204,10 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	if ix, ok := v.(interface{ Indexes() []Index }); ok {
 		for _, x := range ix.Indexes() {
-			r.Uniques = append(r.Uniques, columns(r, x.names))
+			r.Uniques = append(r.Uniques, x.names)
 		}
 	}
 	return r, w, errors.Join(errs...)
-}
-
-// columns are the column names of the members of a unique tuple: a field is its name, an edge the name and _id. A name that is
-// neither is kept, for Validate to refuse.
-func columns(r model.Resource, names []string) []string {
-	out := make([]string, len(names))
-	for i, n := range names {
-		out[i] = n
-		if _, ok := r.Field(n); !ok {
-			if f, ok := r.Field(n + "_id"); ok && f.Type == model.Ref {
-				out[i] = f.Name
-			}
-		}
-	}
-	return out
 }
 
 // Index is a unique constraint over several fields, made by [Unique]. A schema declares its indexes with a method Indexes() []Index.

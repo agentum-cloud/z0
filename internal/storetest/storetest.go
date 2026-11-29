@@ -74,7 +74,7 @@ var (
 )
 
 // link holds a customer and a parcel and is unique over the pair; a link with no parcel holds no pair.
-var link = model.Resource{Name: "link", Plural: "links", Uniques: [][]string{{"customer_id", "parcel_id"}}, Fields: []model.Field{
+var link = model.Resource{Name: "link", Plural: "links", Uniques: [][]string{{"customer_id", "parcel_id"}, {"parcel_id", "customer_id"}}, Fields: []model.Field{
 	{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true},
 	{Name: "parcel_id", Type: model.Ref, Target: "parcel", Optional: true, Filter: true},
 	{Name: "kind", Type: model.String, MaxLength: 20, Optional: true},
@@ -623,6 +623,17 @@ func uniqueTuple(t *testing.T, s model.Store) {
 		if _, err := create(c1, nil); err != nil {
 			t.Errorf("a link without a parcel: %v", err)
 		}
+	}
+
+	// a patch that sets a member to null leaves the pair, and escapes it
+	esc, err := create(c2, p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := copyRec(esc)
+	delete(gone, "parcel_id")
+	if err := update(s, "link", gone); err != nil {
+		t.Errorf("Update that nulls a member of the pair: %v", err)
 	}
 
 	// an update keeps its own pair, and a change outside the pair is no change of it

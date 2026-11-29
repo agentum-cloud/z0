@@ -274,8 +274,9 @@ attributes (the teams of the actor) and build them.
 - **Accepted disclosures.** A delete counts every live record that names the one deleted, the ones the actor cannot see
   too, so a 409 `referenced` can tell that an invisible record exists (check B). A create that carries an id of its own,
   which exists outside the scope, answers 409 `unique_conflict`. Both stay until partition keys exist.
-  A `Unique()` field or a one-to-one edge tells an actor the same: a create or patch with a value that a record they cannot
-  see holds answers 409 `unique_conflict`, and any other value is accepted. A unique value is global until partition keys exist.
+  A `Unique()` field, a one-to-one edge or a unique tuple (`Indexes()`) tells an actor the same: a create, an update, a patch or a
+  restore with a value, or a pair, that a record they cannot see holds answers 409 `unique_conflict`, and any other value is
+  accepted. A unique value is global until partition keys exist.
 - **A list that includes deleted records can disagree with a get.** A list with `include_deleted` asks the rule once, with
   `IncludeDeleted` set, and shows a live record by that answer; a get of a live record asks it without. A rule that treats
   the two differently lists a live record that a get refuses (403), or the reverse. For deleted records they agree. Answer
