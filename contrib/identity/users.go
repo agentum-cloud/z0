@@ -73,7 +73,7 @@ func EmailKey(email string) (string, error) {
 		return "", ErrInvalidEmail
 	}
 	for i := 0; i < len(local); i++ {
-		if c := local[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("!#$%&'*+/=?^_`{|}~-.", c) >= 0) {
+		if c := local[i]; !alnum(c) && strings.IndexByte("!#$%&'*+/=?^_`{|}~-.", c) < 0 {
 			return "", ErrInvalidEmail
 		}
 	}
@@ -86,7 +86,7 @@ func EmailKey(email string) (string, error) {
 			return "", ErrInvalidEmail
 		}
 		for i := 0; i < len(l); i++ {
-			if c := l[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+			if c := l[i]; !alnum(c) && c != '-' {
 				return "", ErrInvalidEmail
 			}
 		}
@@ -99,39 +99,59 @@ func EmailKey(email string) (string, error) {
 
 // insertUser is one statement whatever the answer: the user and the password row appear together, or, for a taken key, nothing
 // does (ON CONFLICT DO NOTHING), so a signup of a known and of an unknown address run the same statements. hash may be empty (no
-// password row). It reports whether a user was made.
+// password row); $4 says the address is already verified. It reports whether a user was made.
 const insertUser = `
 WITH u AS (
-  INSERT INTO users (id, version, created_at, updated_at, email, email_key)
-  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)
+  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
+  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END)
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (
   INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u WHERE $3 <> '' RETURNING 1)
 SELECT id FROM u`
 
-// CreateUser makes a user, unverified, with no password, and returns it. It fills the system columns of the resource itself (a
+// CreateOption changes what [Module.CreateUser] makes.
+type CreateOption func(*createOpts)
+
+type createOpts struct{ verified bool }
+
+// Verified(true) makes the user with a verified address: for an application that already knows it belongs to them (it sent the
+// invitation, an administrator typed it). Without it the user is unverified and cannot log in with a password (see
+// [Config.AllowUnverifiedLogin]) until the address is verified.
+func Verified(v bool) CreateOption { return func(o *createOpts) { o.verified = v } }
+
+// CreateUser makes a user with no password, unverified unless [Verified] says otherwise, and returns it. A user the application
+// makes has no way to log in with a password until the reset flow sets one, which also verifies the address. It fills the system columns of the resource itself (a
 // UUID v4 id, version 1, created_at and updated_at): the API reads such a row like any other. The write fires no outbox event.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
-func (m *Module) CreateUser(ctx context.Context, email string) (Account, error) {
+func (m *Module) CreateUser(ctx context.Context, email string, opts ...CreateOption) (Account, error) {
+	var o createOpts
+	for _, f := range opts {
+		f(&o)
+	}
 	key, err := EmailKey(email)
 	if err != nil {
 		return Account{}, err
 	}
-	id, made, err := m.insertUser(ctx, email, key, "")
+	id, made, err := m.insertUser(ctx, email, key, "", o.verified)
 	if err != nil {
 		return Account{}, err
 	}
 	if !made {
 		return Account{}, ErrEmailTaken
 	}
-	return Account{ID: id, Email: email, EmailKey: key}, nil
+	a := Account{ID: id, Email: email, EmailKey: key}
+	if o.verified {
+		now := time.Now()
+		a.EmailVerifiedAt = &now
+	}
+	return a, nil
 }
 
-func (m *Module) insertUser(ctx context.Context, email, key, hash string) (id string, made bool, err error) {
+func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool) (id string, made bool, err error) {
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		id, made = "", false
-		e := tx.QueryRow(ctx, insertUser, email, key, hash).Scan(&id)
+		e := tx.QueryRow(ctx, insertUser, email, key, hash, verified).Scan(&id)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -163,3 +183,17 @@ func retryable(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
 }
+
+// markVerified sets email_verified_at of a user whose address is not verified yet, and bumps the version like any write. The email OTP
+// of a later story calls it when a code proves the address. It reports whether it changed a row.
+func (m *Module) markVerified(ctx context.Context, userID string) (changed bool, err error) {
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, `UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
+			WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL`, userID)
+		changed = tag.RowsAffected() == 1
+		return e
+	})
+	return changed, err
+}
+
+func alnum(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }

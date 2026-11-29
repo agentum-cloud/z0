@@ -36,13 +36,13 @@ func TestEmailKey(t *testing.T) {
 		"empty label":        "ann@example..com",
 		"long local":         strings.Repeat("a", 65) + "@example.com",
 		"long":               "a@" + strings.Repeat("b.", 130) + "com",
-		"bidi override":      "ann‮@example.com",
-		"bidi isolate":       "ann⁦@example.com",
-		"zero width space":   "an​n@example.com",
-		"zero width joiner":  "an‍n@example.com",
-		"word joiner":        "an⁠n@example.com",
+		"bidi override":      "ann\u202e@example.com",
+		"bidi isolate":       "ann\u2066@example.com",
+		"zero width space":   "an\u200bn@example.com",
+		"zero width joiner":  "an\u200dn@example.com",
+		"word joiner":        "an\u2060n@example.com",
 		"bom":                "\ufeffann@example.com",
-		"soft hyphen":        "an­n@example.com",
+		"soft hyphen":        "an\u00adn@example.com",
 		"variation selector": "ann️@example.com",
 		"fullwidth letter":   "ａnn@example.com",
 		"fullwidth at":       "ann＠example.com",
@@ -72,7 +72,7 @@ func TestCreateUser(t *testing.T) {
 	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com"); !errors.Is(err, ErrEmailTaken) {
 		t.Errorf("a taken key: %v", err)
 	}
-	if _, err := m.CreateUser(ctx, "ann‮@example.com"); !errors.Is(err, ErrInvalidEmail) {
+	if _, err := m.CreateUser(ctx, "ann\u202e@example.com"); !errors.Is(err, ErrInvalidEmail) {
 		t.Errorf("a bidi control: %v", err)
 	}
 	a, _, ok, err := m.account(ctx, "ann@example.com")

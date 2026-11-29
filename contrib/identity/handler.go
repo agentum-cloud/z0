@@ -88,7 +88,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		hashFailed(w, err)
 		return
 	}
-	if _, _, err := m.insertUser(r.Context(), c.Email, key, hash); err != nil {
+	if _, _, err := m.insertUser(r.Context(), c.Email, key, hash, false); err != nil {
 		slog.Error("identity: signup failed", "error", err)
 		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
 		return
@@ -97,7 +97,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 }
 
 // login checks a password. Every failure is the same 401: a wrong password, an unknown email, a user with no password, a disabled
-// user, an unverified one when Config.RequireVerified is set. The hash runs for all of them (an unknown email against a dummy).
+// user, an unverified one unless Config.AllowUnverifiedLogin is set. The hash runs for all of them (an unknown email against a dummy).
 func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	c, ok := read(w, r)
 	if !ok {
@@ -135,7 +135,7 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 		hashFailed(w, err)
 		return
 	}
-	if !real || !match || acct.DisabledAt != nil || (m.cfg.RequireVerified && acct.EmailVerifiedAt == nil) {
+	if !real || !match || acct.DisabledAt != nil || (!m.cfg.AllowUnverifiedLogin && acct.EmailVerifiedAt == nil) {
 		invalidCredentials(w)
 		return
 	}

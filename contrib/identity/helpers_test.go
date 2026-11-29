@@ -83,7 +83,7 @@ func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
 	t.Cleanup(func() {
 		pool.Close()
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-		admin.Close(ctx)
+		_ = admin.Close(ctx)
 	})
 	users, err := os.ReadFile("testdata/users.sql")
 	if err != nil {
@@ -150,8 +150,8 @@ func cr(email, password string) creds { return creds{"email": email, "password":
 
 const goodPassword = "correct horse battery"
 
-// signed makes a user with a password through the module and returns its id.
-func signed(t *testing.T, m *Module, email, password string) string {
+// signed makes a user with a password, verified or not, and returns its id.
+func signed(t *testing.T, m *Module, email, password string, verified bool) string {
 	t.Helper()
 	key, err := EmailKey(email)
 	if err != nil {
@@ -161,7 +161,7 @@ func signed(t *testing.T, m *Module, email, password string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, made, err := m.insertUser(context.Background(), email, key, h)
+	id, made, err := m.insertUser(context.Background(), email, key, h, verified)
 	if err != nil || !made {
 		t.Fatalf("insertUser: %v %v", made, err)
 	}

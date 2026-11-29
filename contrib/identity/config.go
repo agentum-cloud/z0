@@ -22,8 +22,11 @@ type Config struct {
 	Sender Sender
 	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404.
 	SignupOpen bool
-	// RequireVerified refuses a login of a user whose email is not verified, with the same answer as a wrong password.
-	RequireVerified bool
+	// AllowUnverifiedLogin lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
+	// wrong password, after the same throttle count and hash. Turn it on only when nothing trusts the email of a user: with SignupOpen,
+	// anyone can sign up with another person's address and a password of their own (an account pre-hijack), and an unverified
+	// login would hand them a token for an account that carries the victim's address.
+	AllowUnverifiedLogin bool
 	// TrustedProxies are the networks of your reverse proxies. Only a request that arrives from one of them has its
 	// X-Forwarded-For read, from the right, up to the first address that is not one of them. Empty: RemoteAddr only.
 	TrustedProxies []netip.Prefix
