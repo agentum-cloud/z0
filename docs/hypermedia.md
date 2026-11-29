@@ -1,7 +1,6 @@
 # z0 Hypermedia
 
-**Status: draft 1.** Media type `application/vnd.z0+json`, not registered. This file
-says what z0 answers.
+Media type `application/vnd.z0+json`, not registered. This file says what z0 answers.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
 find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
@@ -166,7 +165,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `string` | string | any text |
 | `int` | number | a whole number from −9007199254740991 to 9007199254740991 (RFC 7493) |
 | `bool` | `true` or `false` | |
-| `time` | string | RFC 3339 with an offset; answered in UTC with microseconds, e.g. `2026-11-27T08:04:05.123456Z` |
+| `time` | string | RFC 3339 with an offset; answered in UTC with up to microseconds, trailing zeros dropped, e.g. `2026-11-27T08:04:05.123456Z` |
 | `email` | string | one address, at most 254 bytes; answered in lower case |
 | `phone` | string | E.164: `+` and 2 to 15 digits, the first not 0 |
 | `url` | string | an absolute `http` or `https` URL with a host, at most 2048 bytes |
@@ -256,16 +255,16 @@ a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON P
 
 Only the headers a document gives are sent, and the document comes from the server the client asked. A client MUST NOT
 follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
-server checks every request. A client learns that a service needs a token from the OpenAPI `securitySchemes` and from the `WWW-Authenticate` challenge of a 401. A record's `href` holds its id, which is not a secret.
+server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` challenge of a 401. A record's `href` holds its id, which is not a secret.
 
 ## 9. Versioning
 
 Members and control names MAY be added to this type. Nothing is removed and no meaning changes within
-`application/vnd.z0+json`; a breaking change is a new media type. A new member MUST NOT be needed to run a control
+`application/vnd.z0+json`, except what docs/stability.md marks Experimental (today `_embedded` with `expand`); a breaking change is a new media type. A new member MUST NOT be needed to run a control
 correctly.
 
 ## 10. Taken from
 
 Fielding's rules for a hypermedia API (2008); `_links` and relations from HAL and RFC 8288; controls with a method,
 a target and fields from Siren and HAL-FORMS, here with `headers`, typed values and a state-driven set; problems from
-RFC 9457. It is none of them, and a client of those is not assumed to read this.
+RFC 9457. It is none of them.

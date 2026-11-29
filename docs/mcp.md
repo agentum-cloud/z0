@@ -74,8 +74,7 @@ customer of each in `_embedded.customer`: one call instead of one `open` for eac
 
 A record is about 400 tokens and a page of 25 about 7,000 as the service sends it (chars/3.2, measured). A line of stdio
 is at most 1 MiB and a response body is read to 4 MiB. Result values come from users: they are only inside the JSON of a
-result, never in the program's own words. There is no token yet; when one is added it goes only on a request that
-passed §3 and is in no result, error or log. `run` is marked destructive so that a host asks before each call.
+result, never in the program's own words. The tools send no `Authorization` header and no token is in a result, an error or a log. `run` is marked destructive so that a host asks before each call.
 
 ## 5. Left out, on purpose
 
@@ -102,4 +101,4 @@ start of `serve`, and logs on stderr only. `internal/mcp` reaches the service th
 calls the handler directly, at the fixed address `http://z0.local` plus the base path: no socket, and the address rule,
 the forbidden headers, the absence of redirects, the size cap and the log rule are the same code as for any entry URL.
 `z0.WithoutMCP()` turns `/mcp` and the command off. `/mcp` is not a resource: the API's documents do not list it.
-There is no authentication yet, so `/mcp` has the exposure of the API, and the same guard on `Host` and `Origin` (`docs/schema.md`, section 3). The in-process client calls the handler directly and is not subject to it.
+Without `WithAuth`, `/mcp` has the exposure of the API, and the same guard on `Host` and `Origin` (`docs/schema.md`, section 3). The in-process client calls the handler directly and is not subject to it.
