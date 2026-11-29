@@ -51,8 +51,5 @@
 //
 // # Stability
 //
-// Before v1.0.0 a Promised item changes only in a minor release, under Breaking in CHANGELOG.md, never in a patch; after v1.0.0
-// only in a major; an Experimental item may change in any minor release and must be promoted or deleted within two minors; what
-// is not listed is not promised. The Go API is not promised before v1.0.0, except the names that docs/stability.md lists as
-// Promised. That file is the list (a draft until the first tag), with the tier of each item and the test that pins it.
+// See docs/stability.md: the tier of each surface, the test that pins it, and the rule of change.
 package z0

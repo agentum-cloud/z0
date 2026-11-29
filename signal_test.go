@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"os"
 	osexec "os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,14 +17,14 @@ import (
 // docs/stability.md: SIGINT and SIGTERM make Run drain and exit 0. The test starts its own binary as the app (Run reads the process
 // signals, so a context that is cancelled would not prove it) and sends each signal once "serving on" is on stdout.
 func TestASignalDrainsAndExitsZero(t *testing.T) {
-	if os.Getenv("Z0_SIGNAL_CHILD") != "" {
+	if slices.Contains(os.Environ(), "SIGNAL_CHILD=1") {
 		os.Args = os.Args[:1] // the test flags are no command
 		Run([]Interface{Sku{}})
 		return
 	}
 	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		cmd := osexec.Command(os.Args[0], "-test.run=^TestASignalDrainsAndExitsZero$")
-		cmd.Env = append(os.Environ(), "Z0_SIGNAL_CHILD=1", "Z0_STORE=memory", "PORT=0", "DATABASE_URL=", "Z0_LISTEN=")
+		cmd.Env = append(os.Environ(), "SIGNAL_CHILD=1", "Z0_STORE=memory", "PORT=0", "DATABASE_URL=", "Z0_LISTEN=")
 		out, err := cmd.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
