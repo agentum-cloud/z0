@@ -26,7 +26,8 @@ func runImmutableAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 		}
 		return nil
 	}}
-	rs := model.Link([]model.Resource{doc})
+	tally := model.Resource{Name: "tally", Plural: "tallies", Fields: []model.Field{{Name: "n", Type: model.Int, Immutable: true}}}
+	rs := model.Link([]model.Resource{doc, tally})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {
 		t.Fatal(err)
@@ -96,5 +97,17 @@ func runImmutableAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 	}
 	if r := call(h, "POST", "/docs/"+id+"/restore", "", "If-Match", `"`+strconv.Itoa(v+1)+`"`); r.code != 200 || r.rec["title"] != "t" || r.rec["label"] != "l" {
 		t.Errorf("restore: %d %s, want 200 with the fields kept", r.code, r.body)
+	}
+
+	// the same number in another spelling (-0 is 0 in JSON) is not a change; another number is
+	tid := mustCreate(t, h, "tallies", `{"n":0}`).rec["id"].(string)
+	tput := func(body string) reply {
+		return call(h, "PUT", "/tallies/"+tid, body, "If-Match", call(h, "GET", "/tallies/"+tid, "").hdr.Get("ETag"))
+	}
+	if r := tput(`{"n":-0}`); r.code != 200 {
+		t.Errorf("PUT of -0 on a stored 0: %d %s, want 200", r.code, r.body)
+	}
+	if r := tput(`{"n":1}`); r.code != 400 || !strings.Contains(r.body, `"/n"`) {
+		t.Errorf("PUT of 1 on a stored 0: %d %s, want 400", r.code, r.body)
 	}
 }

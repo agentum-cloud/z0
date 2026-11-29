@@ -99,7 +99,7 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 func checkImmutable(r model.Resource, old, rec model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if f.Immutable && !reflect.DeepEqual(old[f.Name], rec[f.Name]) {
+		if f.Immutable && !sameValue(f, old[f.Name], rec[f.Name]) {
 			errs = append(errs, FieldError{"/" + f.Name, model.CodeImmutable, fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
 		}
 	}
@@ -107,6 +107,15 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 		return nil
 	}
 	return newInvalid(errs)
+}
+
+// sameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int
+// -0 is 0), else as they are. None is the same as none and nothing else.
+func sameValue(f model.Field, a, b any) bool {
+	if c := model.Types[f.Type].Compare; c != nil && a != nil && b != nil {
+		return c(a, b) == 0
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 // Check holds rec to the declared fields: no unknown key, required present, types
