@@ -129,7 +129,13 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 }
 
 func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx) error) error {
-	tx, err := m.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: mode})
+	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: mode}
+	if mode == pgx.ReadOnly {
+		// DEFERRABLE: the read waits for a snapshot that needs no SSI bookkeeping (no predicate locks, no conflicts), so a flood of
+		// attempts cannot exhaust PostgreSQL's conflict pool (SQLSTATE 53200) and stop the owner's login: measured on the victim test.
+		opts.DeferrableMode = pgx.Deferrable
+	}
+	tx, err := m.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return err
 	}

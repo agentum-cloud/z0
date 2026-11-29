@@ -42,6 +42,11 @@ type keyed struct {
 // success of a login writes nothing here and reads nothing here.
 type throttle struct{ m *Module }
 
+// countAttempts reads the newest limit+1 rows of a key inside the window, newest first, with the seconds each has left. The window is
+// closed: a row exactly one window old still counts.
+const countAttempts = `SELECT extract(epoch FROM at + make_interval(secs => $2) - now())::float8
+	FROM identity.attempt WHERE key = $1 AND at >= now() - make_interval(secs => $2) ORDER BY at DESC LIMIT $3`
+
 // pass reports whether the attempt on the keys is admitted. When it is not, retry says when the first of the full keys admits
 // again. An error means no decision: the caller must refuse.
 func (t *throttle) pass(ctx context.Context, ks ...keyed) (ok bool, retry time.Duration, err error) {
@@ -63,9 +68,7 @@ func (t *throttle) pass(ctx context.Context, ks ...keyed) (ok bool, retry time.D
 	err = t.m.serializable(ctx, true, func(tx pgx.Tx) error {
 		ok, retry = true, 0
 		for _, k := range ks {
-			rows, e := tx.Query(ctx, `SELECT extract(epoch FROM at + make_interval(secs => $2) - now())::float8
-				FROM identity.attempt WHERE key = $1 AND at >= now() - make_interval(secs => $2) ORDER BY at DESC LIMIT $3`,
-				k.key, k.window.Seconds(), k.n+1)
+			rows, e := tx.Query(ctx, countAttempts, k.key, k.window.Seconds(), k.n+1)
 			if e != nil {
 				return e
 			}

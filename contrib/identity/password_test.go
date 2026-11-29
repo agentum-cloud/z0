@@ -290,7 +290,7 @@ func TestNoHashInOutput(t *testing.T) {
 	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, old); err != nil {
 		t.Fatal(err)
 	}
-		mu.Lock()
+	mu.Lock()
 	defer mu.Unlock()
 	all := out.String() + logs.String()
 	parts, _ := parsePHC(stored)
@@ -309,7 +309,11 @@ type lockedWriter struct {
 	b  *bytes.Buffer
 }
 
-func (w *lockedWriter) Write(p []byte) (int, error) { w.mu.Lock(); defer w.mu.Unlock(); return w.b.Write(p) }
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
 
 // 100 hashes at once never hold more than 8 slots (8 x 19 MiB, not 100 x 19 MiB).
 func TestHashSemaphore(t *testing.T) {
@@ -370,4 +374,3 @@ func TestLoginWhenHashesAreBusy(t *testing.T) {
 		t.Errorf("after the slots are free: %d", c)
 	}
 }
-
