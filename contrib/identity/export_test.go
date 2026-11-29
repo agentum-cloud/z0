@@ -13,3 +13,5 @@ type Tokens = tokens
 func (m *Module) ExportedAccount(ctx context.Context, key string) (Account, string, bool, error) {
 	return m.account(ctx, key)
 }
+
+var AdminURL = adminURL

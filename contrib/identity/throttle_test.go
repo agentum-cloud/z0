@@ -383,8 +383,14 @@ func TestSuccessNeverTouchesTheThrottle(t *testing.T) {
 		}
 	}
 	for _, s := range stmts {
-		if l := strings.ToLower(s); strings.HasPrefix(strings.TrimSpace(l), "begin") && !strings.Contains(l, "serializable") {
-			t.Errorf("a transaction below SERIALIZABLE: %s", s)
+		l := strings.ToLower(strings.TrimSpace(s))
+		if !strings.HasPrefix(l, "begin") {
+			continue
+		}
+		// a write is SERIALIZABLE; a read is one snapshot (REPEATABLE READ READ ONLY): not serializable, not deferrable
+		readOnly := strings.Contains(l, "read only")
+		if readOnly && (!strings.Contains(l, "repeatable read") || strings.Contains(l, "deferrable") || strings.Contains(l, "serializable")) || !readOnly && !strings.Contains(l, "serializable") {
+			t.Errorf("a transaction at the wrong level: %s", s)
 		}
 	}
 }

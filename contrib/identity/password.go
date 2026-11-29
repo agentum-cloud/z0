@@ -28,7 +28,7 @@ const (
 	saltLen      = 16
 
 	// What a stored hash may ask for. A string above them is refused without being computed: a row somebody planted must not make
-	// the server allocate a gigabyte per login or spin for minutes.
+	// the server allocate more than a gigabyte per login or spin for minutes.
 	maxMemory  = 1 << 20 // KiB: 1 GiB
 	maxTime    = 10
 	maxThreads = 16

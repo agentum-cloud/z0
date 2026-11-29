@@ -131,9 +131,11 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx) error) error {
 	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: mode}
 	if mode == pgx.ReadOnly {
-		// DEFERRABLE: the read waits for a snapshot that needs no SSI bookkeeping (no predicate locks, no conflicts), so a flood of
-		// attempts cannot exhaust PostgreSQL's conflict pool (SQLSTATE 53200) and stop the owner's login: measured on the victim test.
-		opts.DeferrableMode = pgx.Deferrable
+		// A read here is REPEATABLE READ READ ONLY: one snapshot, no predicate locks, it cannot abort, and it waits for nothing. The
+		// throttle law needs only that the count's snapshot is taken after the insert's COMMIT returned, and it is: the count's
+		// transaction begins after. SERIALIZABLE would fill PostgreSQL's SSI conflict pool under a flood (SQLSTATE 53200), and
+		// DEFERRABLE would wait for every open serializable write of the whole server. Every write stays SERIALIZABLE.
+		opts.IsoLevel = pgx.RepeatableRead
 	}
 	tx, err := m.pool.BeginTx(ctx, opts)
 	if err != nil {

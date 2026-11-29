@@ -1,0 +1,206 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// The body of a route: at most 16 KiB, one JSON object, no unknown field, nothing after it. Every refusal is a 400 problem+json that
+// is not cached. Each body would be a 200 or a 202 for a good user if the rule were missing.
+func TestBodyRules(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	good := `{"email":"ann@example.com","password":"` + goodPassword + `"}`
+	for name, body := range map[string]string{
+		"over 16 KiB":    good + strings.Repeat(" ", 20<<10),
+		"unknown field":  `{"email":"ann@example.com","password":"` + goodPassword + `","admin":true}`,
+		"trailing data":  good + ` {}`,
+		"two objects":    good + good,
+		"trailing junk":  good + `x`,
+		"an array":       `[` + good + `]`,
+		"empty":          ``,
+		"not json":       `email=ann`,
+		"null":           `null`,
+		"number as text": `{"email":1,"password":"` + goodPassword + `"}`,
+	} {
+		for _, path := range []string{"/auth/login", "/auth/signup"} {
+			c, b, h := post(m, path, "192.0.2.77:1", rawJSON(body))
+			if c != 400 || !strings.Contains(b, "invalid_request") || h.Get("Cache-Control") != "no-store" || !strings.HasPrefix(h.Get("Content-Type"), "application/problem+json") {
+				t.Errorf("%s %s: %d %s %v", name, path, c, b, h)
+			}
+		}
+	}
+	// the good body still passes: the table above fails for the right reason
+	if c, b, _ := post(m, "/auth/login", "192.0.2.78:1", rawJSON(good+"\n  ")); c != 200 {
+		t.Errorf("a good body with white space after it: %d %s", c, b)
+	}
+}
+
+// No answer is cached: errors and the token alike.
+func TestNoStore(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	seed(t, m, keyOf("login", "pair", "busy@example.com", "192.0.2.9"), 6, time.Second)
+	for name, tc := range map[string]struct {
+		path, remote string
+		body         creds
+		want         int
+	}{
+		"token":         {"/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword), 200},
+		"wrong":         {"/auth/login", "192.0.2.2:1", cr("ann@example.com", "a wrong password"), 401},
+		"throttled":     {"/auth/login", "192.0.2.9:1", cr("busy@example.com", goodPassword), 429},
+		"signup":        {"/auth/signup", "192.0.2.3:1", cr("new@example.com", goodPassword), 202},
+		"signup refuse": {"/auth/signup", "192.0.2.4:1", cr("bad", goodPassword), 400},
+	} {
+		c, b, h := post(m, tc.path, tc.remote, tc.body)
+		if c != tc.want || h.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %s %v", name, c, b, h)
+		}
+	}
+}
+
+// Retry-After is whole seconds rounded UP, never 0; the throttle never asks for less than a second.
+func TestRetryAfter(t *testing.T) {
+	for retry, want := range map[time.Duration]string{time.Millisecond: "1", 999 * time.Millisecond: "1", time.Second: "1", 1001 * time.Millisecond: "2", 1500 * time.Millisecond: "2", 61 * time.Second: "61"} {
+		w := httptest.NewRecorder()
+		problem(w, http.StatusTooManyRequests, "x", "y", retry)
+		if got := w.Header().Get("Retry-After"); got != want {
+			t.Errorf("Retry-After for %v = %q, want %q", retry, got, want)
+		}
+	}
+	w := httptest.NewRecorder()
+	problem(w, http.StatusBadRequest, "x", "y", 0)
+	if w.Header().Get("Retry-After") != "" {
+		t.Error("a Retry-After of 0")
+	}
+	// a window about to open again still says one second
+	m := newModule(t, newDB(t, nil), nil)
+	key := keyOf("floor")
+	seed(t, m, key, 6, 59*time.Minute+59*time.Second+800*time.Millisecond)
+	ok, retry, err := m.thr.pass(context.Background(), keyed{key, rule{5, time.Hour}})
+	if ok || err != nil || retry != time.Second {
+		t.Errorf("ok=%v retry=%v err=%v: the least a refusal asks is one second", ok, retry, err)
+	}
+	seed(t, m, keyOf("login", "pair", "ann@example.com", "192.0.2.1"), 6, time.Second)
+	_, _, h := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword))
+	if n, err := strconv.Atoi(h.Get("Retry-After")); err != nil || n < 1 || n > 15*60 {
+		t.Errorf("Retry-After of a 429 = %q", h.Get("Retry-After"))
+	}
+}
+
+// A user who was deleted cannot log in, even when a live user took the same address and the deleted row is still there.
+func TestDeletedUserCannotLogIn(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	old := signed(t, m, "ann@example.com", "the old password 1", true)
+	if c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", "the old password 1")); c != 200 {
+		t.Fatal(c)
+	}
+	if _, err := m.pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE id = $1`, old); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := post(m, "/auth/login", "192.0.2.2:1", cr("ann@example.com", "the old password 1")); c != 401 {
+		t.Errorf("a deleted user logged in: %d", c)
+	}
+	signed(t, m, "ann@example.com", "the new password 2", true) // a live user with the address of the deleted one
+	for i := 0; i < 5; i++ {
+		if c, _, _ := post(m, "/auth/login", fmt.Sprintf("192.0.2.%d:1", 10+i), cr("ann@example.com", "the old password 1")); c != 401 {
+			t.Fatalf("the deleted user's password works again: %d", c)
+		}
+		if c, _, _ := post(m, "/auth/login", fmt.Sprintf("192.0.2.%d:1", 30+i), cr("ann@example.com", "the new password 2")); c != 200 {
+			t.Fatalf("the live user: %d", c)
+		}
+	}
+}
+
+// An address that is not an email is throttled too, or sending garbage would cost a hash each with no limit.
+func TestInvalidEmailIsThrottled(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	var n429, n401 int
+	for i := 0; i < 60; i++ {
+		switch c, _, _ := post(m, "/auth/login", "192.0.2.50:1", cr(fmt.Sprintf("not an email %d", i), goodPassword)); c {
+		case 401:
+			n401++
+		case 429:
+			n429++
+		default:
+			t.Fatalf("attempt %d: %d", i, c)
+		}
+	}
+	if n401 != 50 || n429 != 10 {
+		t.Errorf("401 %d, 429 %d: the address key allows 50", n401, n429)
+	}
+	// the same garbage again and again is stopped by the pair key too
+	var last int
+	for i := 0; i < 8; i++ {
+		last, _, _ = post(m, "/auth/login", "192.0.2.51:1", cr("not an email", goodPassword))
+	}
+	if last != 429 {
+		t.Errorf("one invalid address 8 times: %d", last)
+	}
+}
+
+// serializable runs again after 40001 and 40P01 (not after anything else), at most ten times, and returns the last error.
+func TestSerializableRetries(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	pgErr := func(code string) error { return &pgconn.PgError{Code: code} }
+	for _, tc := range []struct {
+		name  string
+		code  string
+		fails int // how many calls fail before one succeeds
+		calls int
+		err   bool
+	}{
+		{"serialization failure", "40001", 3, 4, false},
+		{"deadlock", "40P01", 3, 4, false},
+		{"no retry for a unique violation", "23505", 1, 1, true},
+		{"no retry for a refusal", "23514", 1, 1, true},
+		{"gives up after ten", "40001", 100, 10, true},
+	} {
+		calls := 0
+		err := m.serializable(context.Background(), false, func(pgx.Tx) error {
+			calls++
+			if calls <= tc.fails {
+				return pgErr(tc.code)
+			}
+			return nil
+		})
+		if calls != tc.calls || (err != nil) != tc.err {
+			t.Errorf("%s: %d calls (want %d), err %v", tc.name, calls, tc.calls, err)
+		}
+		var pg *pgconn.PgError
+		if tc.err && !errors.As(err, &pg) {
+			t.Errorf("%s: the error is %v", tc.name, err)
+		}
+	}
+}
+
+// Close returns only when the pruning goroutine has ended, and is safe to call twice.
+func TestCloseWaitsForThePruner(t *testing.T) {
+	pool := newDB(t, nil)
+	for i := 0; i < 20; i++ {
+		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Tokens: tokens{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Close()
+		select {
+		case <-m.done:
+		default:
+			t.Fatal("Close returned before the pruning goroutine ended")
+		}
+		m.Close()
+	}
+}

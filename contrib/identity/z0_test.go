@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
@@ -40,9 +41,10 @@ func (Probe) Policy() z0.Rule {
 }
 
 type rig struct {
-	m   *identity.Module
-	app *z0.App
-	srv *httptest.Server
+	pool *pgxpool.Pool
+	m    *identity.Module
+	app  *z0.App
+	srv  *httptest.Server
 }
 
 func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identity.Config)) *rig {
@@ -73,7 +75,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 	t.Cleanup(app.Close)
 	srv := httptest.NewServer(app)
 	t.Cleanup(srv.Close)
-	return &rig{m, app, srv}
+	return &rig{pool, m, app, srv}
 }
 
 func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, string, http.Header) {

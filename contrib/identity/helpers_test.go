@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -20,8 +19,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/agentum-cloud/z0"
 )
 
 // recorder is a pgx tracer that keeps the SQL of every statement, in order.
@@ -173,6 +170,3 @@ func signed(t *testing.T, m *Module, email, password string, verified bool) stri
 	}
 	return id
 }
-
-var _ = netip.Prefix{}
-var _ z0.Option
