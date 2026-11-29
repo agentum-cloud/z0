@@ -53,7 +53,7 @@ func TestTheGoAPIGolden(t *testing.T) {
 				if d.Recv != nil {
 					recv := strings.TrimPrefix(types.ExprString(d.Recv.List[0].Type), "*")
 					key = recv + "." + key
-					if !(root || aliased[recv]) {
+					if !root && !aliased[recv] {
 						continue
 					}
 				} else if !root {
@@ -65,7 +65,7 @@ func TestTheGoAPIGolden(t *testing.T) {
 					switch s := s.(type) {
 					case *ast.TypeSpec:
 						s.Doc, s.Comment, key = nil, nil, s.Name.Name
-						return !(root || aliased[s.Name.Name])
+						return !root && !aliased[s.Name.Name]
 					case *ast.ValueSpec:
 						s.Doc, s.Comment, key = nil, nil, s.Names[0].Name
 						return !root
