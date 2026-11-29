@@ -190,16 +190,20 @@ func conflict(err error) bool {
 	return errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23P01")
 }
 
-// markVerified sets email_verified_at of a user whose address is not verified yet, and bumps the version like any write. The email OTP
-// of a later story calls it when a code proves the address. It reports whether it changed a row.
-func (m *Module) markVerified(ctx context.Context, userID string) (changed bool, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		tag, e := tx.Exec(ctx, `UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
-			WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL`, userID)
-		changed = tag.RowsAffected() == 1
-		return e
-	})
-	return changed, err
+// markVerified, in tx, sets email_verified_at of a user whose address is not verified yet (and bumps the version like any write). A password
+// that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with another person's address), so
+// it is deleted and every token and key of the user revoked in the same transaction: the owner who proved the address sets a password of
+// their own. It reports whether it changed a row; for a verified user it does nothing.
+func markVerified(ctx context.Context, tx pgx.Tx, userID string) (changed bool, err error) {
+	tag, err := tx.Exec(ctx, `UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
+		WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL`, userID)
+	if err != nil || tag.RowsAffected() != 1 {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
+		return false, err
+	}
+	return true, revokeAllOf(ctx, tx, userID)
 }
 
 func alnum(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }

@@ -38,8 +38,19 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 }
 
-// Message is what the module hands to the [Sender]: a code for To, for a Purpose ("verify", "login" or "reset"), valid for
-// ExpiresIn, in the Locale the request asked for (the Accept-Language it carried, "" when none).
+// The purposes of a [Message]. A code is for PurposeVerify (the address of a new user, or the new address of a change) and PurposeReset (a
+// forgotten password). The others carry no code: PurposeAccountExists tells the owner of an address that someone signed up with it,
+// PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened.
+const (
+	PurposeVerify          = "verify"
+	PurposeReset           = "reset"
+	PurposeAccountExists   = "account_exists"
+	PurposePasswordChanged = "password_changed"
+	PurposeEmailChanged    = "email_changed"
+)
+
+// Message is what the module hands to the [Sender]: for To, a Purpose and, for a verify or a reset, a Code of 8 digits valid for ExpiresIn,
+// in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). Never log or store the Code.
 type Message struct {
 	To        string
 	Purpose   string

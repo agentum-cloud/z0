@@ -25,14 +25,7 @@ type credentials struct {
 // read decodes the one JSON object of the body (at most 16 KiB: a password of 1024 bytes escaped as \uXXXX is 6 KiB) and checks
 // the password length. It answers the error itself and returns false.
 func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
-		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with email and password", 0)
-		return c, false
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with email and password", 0)
+	if !decode(w, r, &c, "email and password") {
 		return c, false
 	}
 	if len(c.Password) < minPassword || len(c.Password) > maxPassword {
@@ -42,9 +35,29 @@ func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
 	return c, true
 }
 
+// decode reads the one JSON object of the body into v (at most 16 KiB, no unknown member). It answers 400 itself and returns false.
+func decode(w http.ResponseWriter, r *http.Request, v any, members string) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with "+members, 0)
+		return false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with "+members, 0)
+		return false
+	}
+	return true
+}
+
 // gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.
 func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, account bool) bool {
 	ok, retry, err := m.thr.attempt(r.Context(), kind, key, m.addr(r), account)
+	return refuse(w, ok, retry, err)
+}
+
+// refuse answers the verdict of the throttle when it is a refusal and returns whether the attempt may go on.
+func refuse(w http.ResponseWriter, ok bool, retry time.Duration, err error) bool {
 	switch {
 	case err != nil:
 		slog.Error("identity: the throttle could not decide", "error", err)
@@ -65,7 +78,9 @@ func hashFailed(w http.ResponseWriter, err error) {
 	problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", time.Second)
 }
 
-// signup answers 202 with an empty challenge whether the address is new or taken: no second user, no sign of the first.
+// signup answers 202 {challenge, expires_in} whether the address is new or taken: no second user, no sign of the first. A new address gets
+// a verify code through the Sender, a taken one a "account_exists" message to the address the user has (no code); the challenge row is made
+// in both cases, for a taken address with no user, so that nobody can use it.
 func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	if !m.cfg.SignupOpen {
 		problem(w, http.StatusNotFound, "not_found", "no such route", 0)
@@ -80,7 +95,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "invalid_request", "the email is not accepted", 0)
 		return
 	}
-	if !m.gate(w, r, "signup", key, false) {
+	if !m.gate(w, r, "signup", key, false) || !m.sendGate(w, r, key) {
 		return
 	}
 	hash, err := m.hash.make(r.Context(), c.Password) // before the transaction: it can run ten times
@@ -88,12 +103,29 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		hashFailed(w, err)
 		return
 	}
-	if _, _, err := m.insertUser(r.Context(), c.Email, key, hash, false); err != nil {
+	ch, err := newChallenge()
+	if err != nil {
+		slog.Error("identity: no randomness", "error", err)
+		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		return
+	}
+	var made, taken *string
+	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+		made, taken = nil, nil
+		return tx.QueryRow(r.Context(), signupSQL, c.Email, key, hash, ch.id, ch.digest, otpTTL.Seconds()).Scan(&made, &taken)
+	})
+	if err != nil {
 		slog.Error("identity: signup failed", "error", err)
 		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"challenge": map[string]any{}})
+	switch {
+	case made != nil:
+		m.mail(Message{To: c.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: otpTTL, Locale: locale(r)})
+	case taken != nil:
+		m.mail(Message{To: *taken, Purpose: PurposeAccountExists, ExpiresIn: otpTTL, Locale: locale(r)})
+	}
+	ch.answer(w)
 }
 
 // login checks a password. Every failure is the same 401: a wrong password, an unknown email, a user with no password, a disabled
@@ -194,9 +226,10 @@ func (m *Module) docs() []byte {
 	}
 	str := map[string]any{"type": "string"}
 	b, _ := json.Marshal(map[string]any{
-		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, refresh and revoke tokens."}},
+		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
 		"paths": map[string]any{
 			m.cfg.Prefix + "/signup": op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 429, 503),
+			m.cfg.Prefix + "/otp":    opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 429, 503),
 			m.cfg.Prefix + "/login":  op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 429, 503),
 			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
 				"identity_token_request", 400, 503),
@@ -206,7 +239,10 @@ func (m *Module) docs() []byte {
 		"components": map[string]any{"schemas": map[string]any{
 			"identity_credentials": map[string]any{"type": "object", "required": []string{"email", "password"}, "additionalProperties": false,
 				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "8 to 1024 bytes."}}},
-			"identity_challenge": map[string]any{"type": "object", "properties": map[string]any{"challenge": map[string]any{"type": "object"}}},
+			"identity_challenge": map[string]any{"type": "object", "required": []string{"challenge", "expires_in"}, "properties": map[string]any{
+				"challenge": map[string]any{"type": "string", "description": "256 random bits, base64url: send it back with the code."}, "expires_in": map[string]any{"type": "integer", "description": "Seconds."}}},
+			"identity_otp_request": map[string]any{"type": "object", "required": []string{"email", "purpose"}, "additionalProperties": false,
+				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset"}}}},
 			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
 				"properties": map[string]any{"access_token": str, "token_type": map[string]any{"type": "string", "enum": []string{"Bearer"}}, "expires_in": map[string]any{"type": "integer"},
 					"refresh_token": str, "scope": map[string]any{"type": "string", "description": "The scopes, separated by spaces."}}},

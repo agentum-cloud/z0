@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,9 @@ func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 		took[i] = time.Since(start)
 		stmts[i] = rec.take()
 	}
+	for i := range bodies { // the challenge is random: the rest of the body is the same
+		bodies[i] = regexp.MustCompile(`"challenge":"[A-Za-z0-9_-]{43}"`).ReplaceAllString(bodies[i], `"challenge":"X"`)
+	}
 	if codes[0] != 202 || codes[1] != 202 || bodies[0] != bodies[1] || !strings.Contains(bodies[0], `"challenge"`) {
 		t.Fatalf("known %d %s; unknown %d %s", codes[0], bodies[0], codes[1], bodies[1])
 	}
@@ -49,7 +53,8 @@ func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 		t.Errorf("the stranger's password works: %d", c)
 	}
 	// the same address in another spelling is the same known address
-	if c, b, _ := post(m, "/auth/signup", "192.0.2.4:1", cr("TAKEN@Example.com", "another password 1")); c != 202 || b != bodies[0] {
+	challenge := regexp.MustCompile(`"challenge":"[A-Za-z0-9_-]{43}"`)
+	if c, b, _ := post(m, "/auth/signup", "192.0.2.4:1", cr("TAKEN@Example.com", "another password 1")); c != 202 || challenge.ReplaceAllString(b, `"challenge":"X"`) != bodies[0] {
 		t.Errorf("another spelling: %d %s", c, b)
 	}
 	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM users`).Scan(&n); err != nil || n != 2 {

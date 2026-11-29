@@ -3,7 +3,11 @@
 
 package identity
 
-import "context"
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+)
 
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
@@ -15,3 +19,9 @@ func (m *Module) ExportedAccount(ctx context.Context, key string) (Account, stri
 }
 
 var AdminURL = adminURL
+
+// MarkVerified runs markVerified in a transaction of its own.
+func (m *Module) MarkVerified(ctx context.Context, id string) (changed bool, err error) {
+	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { changed, e = markVerified(ctx, tx, id); return e })
+	return changed, err
+}

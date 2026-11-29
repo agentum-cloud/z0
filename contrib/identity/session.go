@@ -235,7 +235,6 @@ func (m *Module) revokeToken(ctx context.Context, token string) error {
 }
 
 // revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used).
-// ponytail: unexported until the reset flow calls it.
 func revokeAllOf(ctx context.Context, tx pgx.Tx, userID string) error {
 	if _, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID); err != nil {
 		return err

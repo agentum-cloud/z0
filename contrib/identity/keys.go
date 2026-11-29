@@ -79,18 +79,19 @@ const (
 	keyLogin = 10 * time.Minute // a key is minted only by a token whose login (auth_time) is this recent
 )
 
-// keysRoute serves POST {Prefix}/keys behind WithAuth: it needs a token, so it cannot be a public route.
-func (m *Module) keysRoute(next http.Handler) http.Handler {
-	path := m.cfg.Prefix + "/keys"
+// bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email) behind WithAuth: they cannot be public.
+func (m *Module) bearerRoutes(next http.Handler) http.Handler {
+	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": m.mint, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, ok := routes[r.URL.Path]
 		switch {
-		case r.URL.Path != path:
+		case !ok:
 			next.ServeHTTP(w, r)
 		case r.Method != http.MethodPost:
 			w.Header().Set("Allow", "POST")
 			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes POST", 0)
 		default:
-			m.mint(w, r)
+			h(w, r)
 		}
 	})
 }

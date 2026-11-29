@@ -45,6 +45,8 @@ type Module struct {
 	stop  context.CancelFunc
 	done  chan struct{}
 	live  atomic.Bool
+	bg    context.Context // ends at Close: the context of a Sender call
+	slots chan struct{}   // the Sender calls in flight
 }
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
@@ -66,7 +68,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, fmt.Errorf("identity: the table %s does not exist: copy identity.Migrations() into the migration directory and apply it", t)
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, hash: newHasher()}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -74,13 +76,15 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m.dummy = dummy
 	pctx, stop := context.WithCancel(context.Background())
+	m.bg = pctx
 	m.stop, m.done = stop, make(chan struct{})
 	go func() { defer close(m.done); m.thr.prune(pctx, time.Minute) }()
 	m.live.Store(true)
 	return m, nil
 }
 
-// Close stops the pruning goroutine. It leaves the pool open.
+// Close stops the pruning goroutine and cancels the context of the Sender calls still running (it does not wait for them). It leaves the
+// pool open.
 func (m *Module) Close() {
 	if m.live.Swap(false) {
 		m.stop()
@@ -93,16 +97,16 @@ func (m *Module) Close() {
 func (m *Module) Resources() []z0.Interface { return []z0.Interface{User{}, APIKey{}} }
 
 // Options are what the application passes to z0.New or z0.Run for the routes: z0.WithPublic and z0.WithDocs for the routes that need
-// no token, and z0.WithMiddleware for POST {Prefix}/keys, which needs one (so it is not in the OpenAPI document, which describes
+// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, which need one (so it is not in the OpenAPI document, which describes
 // public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.keysRoute)}
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	return []string{p + "/signup", p + "/login", p + "/token", p + "/revoke"}
+	return []string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp"}
 }
 
 // Public is the handler of those paths.
@@ -112,6 +116,7 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/login", m.login)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.token)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.revoke)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
 	return mux
 }
 
