@@ -419,3 +419,15 @@ func TestOTPAddressBudgetAndSharedPair(t *testing.T) {
 		t.Errorf("a signup after five sends of the pair: %d", c)
 	}
 }
+
+// The code is 8 digits whatever the number (leading zeros kept), the challenge 43 characters, and no two are alike.
+func TestNewChallenge(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 3000; i++ {
+		c, err := newChallenge()
+		if err != nil || !codeRe.MatchString(c.code) || len(c.text) != 43 || seen[c.text] || len(c.id) != 32 || len(c.digest) != 32 {
+			t.Fatalf("%+v %v", c, err)
+		}
+		seen[c.text] = true
+	}
+}
