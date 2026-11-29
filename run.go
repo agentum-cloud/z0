@@ -39,6 +39,8 @@ type config struct {
 	handlerFor []string             // the resources the handler is for: every one when empty
 	handlers   int                  // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
 	tune       func(*outbox.Runner) // a test sets the lease and the clock of the runner
+	auth       *authConfig          // WithAuth; checked by openStore
+	auths      int                  // how many WithAuth options were given: more than one is refused
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.
@@ -207,7 +209,7 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		}
 	}
 	if !c.noExplorer {
-		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))
+		ropts = append(ropts, rest.WithPage("service-doc", "GET "+explorerPath, explorer.Page))
 	}
 	spec, err := rest.OpenAPI(rs, rest.WithBasePath(c.basePath))
 	if err != nil {

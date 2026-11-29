@@ -519,7 +519,9 @@ func encode(v any) []byte {
 func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
 	if body != nil {
 		w.Header().Set("Content-Type", ctype)
-		w.Header().Set("Cache-Control", "private, no-cache")
+		if w.Header().Get("Cache-Control") == "" {
+			w.Header().Set("Cache-Control", "private, no-cache")
+		}
 	}
 	w.WriteHeader(code)
 	_, _ = w.Write(body)

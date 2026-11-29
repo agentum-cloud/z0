@@ -149,7 +149,22 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		return fail(err)
 	}
 	defer startOutbox(store, api, c)()
-	if id := getenv("Z0_ACTOR"); id != "" {
+	if c.auth != nil { // Z0_TOKEN is read only here, and Z0_ACTOR, which would bypass the verifier, is refused
+		if getenv("Z0_ACTOR") != "" {
+			return fail(wrongSetup(errors.New("Z0_ACTOR is set and WithAuth is on: the actor is the one the verifier gives Z0_TOKEN")))
+		}
+		vctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		p, err := c.auth.stdio(vctx, getenv("Z0_TOKEN"))
+		cancel()
+		if err != nil {
+			return fail(wrongSetup(err))
+		}
+		warnNoPolicy(rs, stderr)
+		inner := api
+		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r.WithContext(into(r.Context(), p)))
+		})
+	} else if id := getenv("Z0_ACTOR"); id != "" {
 		if !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
 			return fail(wrongSetup(errors.New("Z0_ACTOR is not valid text")))
 		}

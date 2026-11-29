@@ -45,7 +45,7 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	if err != nil {
 		return fail(1, err)
 	}
-	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() {
+	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() && c.auth == nil {
 		_, _ = fmt.Fprintf(stderr, "z0: warning: no authentication: anyone who reaches %s can read and delete every record\n", ln.Addr())
 	}
 	return listen(ctx, app, ln, readTimeout, stdout, stderr)
@@ -160,6 +160,9 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		if _, err := model.EnableOutbox(rs, c.handlerFor); err != nil {
 			return nil, nil, wrongSetup(err)
 		}
+	}
+	if err := c.authErr(); err != nil {
+		return nil, nil, wrongSetup(err)
 	}
 	switch {
 	case mode != "" && mode != "warn":

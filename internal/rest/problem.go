@@ -106,6 +106,16 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 	writeBody(w, status, "application/problem+json", encode(p))
 }
 
+// Authentication answers a request that the authentication of the root package stopped, as the problem of its status: 401 is
+// "unauthorized", 400 "invalid_header" (the Authorization header), 503 and 500 "internal_error". The caller sets WWW-Authenticate
+// and Cache-Control before.
+// ponytail: "unauthorized" is not in problemCodes yet: that list is the OpenAPI document's, which story 6.10 extends with the
+// security scheme; one more code there changes every golden.
+func Authentication(w http.ResponseWriter, status int, detail string) {
+	code := map[int]string{http.StatusUnauthorized: "unauthorized", http.StatusBadRequest: codeInvalidHeader}[status]
+	problem(w, status, cmp.Or(code, codeInternal), detail)
+}
+
 // problemFor is the answer an error of a write stands for; known is false for an
 // error that is the server's own.
 func problemFor(err error) (status int, code, detail string, known bool) {
