@@ -115,3 +115,48 @@ func TestEnforcerErrorRefuses(t *testing.T) {
 		t.Errorf("got %d, want 403", got)
 	}
 }
+
+// TestTheActionsAreTheActsOfAPolicyFile: the act of a Casbin line is the action string of the operation, spelled as
+// docs/stability.md promises: with get, list and one act granted, the operation of that act is allowed, so a change of the
+// spelling of an Action fails here. root may do every operation (it prepares the record).
+func TestTheActionsAreTheActsOfAPolicyFile(t *testing.T) {
+	for _, c := range []struct{ act, method, path, body string }{
+		{"create", "POST", "/docs", `{"title":"n"}`},
+		{"update", "PUT", "/docs/{id}", `{"title":"u"}`},
+		{"patch", "PATCH", "/docs/{id}", `{"title":"p"}`},
+		{"delete", "DELETE", "/docs/{id}", ""},
+		{"restore", "POST", "/docs/{id}/restore", ""},
+	} {
+		e := newEnforcer(t)
+		for _, act := range []string{"get", "list", "create", "update", "patch", "delete", "restore"} {
+			if _, err := e.AddPolicy("root", "doc", act); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, act := range []string{"get", "list", c.act} {
+			if _, err := e.AddPolicy("alice", "doc", act); err != nil {
+				t.Fatal(err)
+			}
+		}
+		enforcer = e
+		app, err := z0.New([]z0.Interface{Doc{}}, z0.InMemory())
+		if err != nil {
+			t.Fatal(err)
+		}
+		made := do(app, "root", "POST", "/docs", `{"title":"x"}`, "")
+		var rec struct{ ID string }
+		if err := json.Unmarshal(made.Body.Bytes(), &rec); err != nil || made.Code != 201 {
+			t.Fatalf("root creates: %d %s", made.Code, made.Body)
+		}
+		etag := made.Header().Get("ETag")
+		if c.act == "restore" {
+			do(app, "root", "DELETE", "/docs/"+rec.ID, "", etag)
+			etag = `"2"` // the version a delete leaves
+		}
+		path := strings.ReplaceAll(c.path, "{id}", rec.ID)
+		if got := do(app, "alice", c.method, path, c.body, etag).Code; got/100 != 2 {
+			t.Errorf("alice with get, list and %q: %s %s answers %d, want 2xx", c.act, c.method, path, got)
+		}
+		app.Close()
+	}
+}
