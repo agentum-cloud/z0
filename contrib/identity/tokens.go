@@ -1,0 +1,124 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The kind of a token is in its prefix; the rest is 32 random bytes in base64url.
+const (
+	prefixAccess  = "z0at_"
+	prefixRefresh = "z0rt_"
+	prefixKey     = "z0k_"
+	bodyLen       = 43 // 32 bytes, base64url, no padding
+)
+
+// Owns says token has the prefix of a token of this module (access, refresh or key), so an application that also accepts the tokens
+// of an identity provider can send each to its own verifier: if identity.Owns(t) { return m.Verify(ctx, t) }; return idp(ctx, t).
+// It looks at the prefix only: a refresh token is owned and [Module.Verify] refuses it.
+func Owns(token string) bool {
+	return strings.HasPrefix(token, prefixAccess) || strings.HasPrefix(token, prefixRefresh) || strings.HasPrefix(token, prefixKey)
+}
+
+// newToken makes a token of a prefix and its digest.
+func newToken(prefix string) (token string, digest []byte, err error) {
+	var b [32]byte
+	if _, err = rand.Read(b[:]); err != nil {
+		return "", nil, fmt.Errorf("identity: no randomness: %w", err)
+	}
+	token = prefix + base64.RawURLEncoding.EncodeToString(b[:])
+	return token, digestOf(token), nil
+}
+
+// digestOf is sha256 of the whole token, its prefix included, so a body under another prefix is another token.
+func digestOf(token string) []byte {
+	d := sha256.Sum256([]byte(token))
+	return d[:]
+}
+
+// shaped says token is prefix + 43 base64url characters.
+func shaped(token, prefix string) bool {
+	body, ok := strings.CutPrefix(token, prefix)
+	if !ok || len(body) != bodyLen {
+		return false
+	}
+	_, err := base64.RawURLEncoding.Strict().DecodeString(body)
+	return err == nil
+}
+
+func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken) }
+
+// Issuer is the address WithAuth takes as an issuer, next to the one of an identity provider: Resource + Prefix. The module serves no
+// RFC 8414 metadata there: a client that discovers the authorization server of the resource will find none until the OAuth server module exists.
+func (m *Module) Issuer() string { return m.cfg.Resource + m.cfg.Prefix }
+
+// The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
+// transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted.
+const (
+	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr
+		FROM identity.token t JOIN users u ON u.id = t.actor
+		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
+	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'
+		FROM identity.key_digest d JOIN api_keys k ON k.id = d.key_id JOIN users u ON u.id = k.actor::uuid
+		WHERE d.digest = $1 AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
+	// SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes.
+	touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id FROM api_keys
+		WHERE id = $1 AND deleted_at IS NULL AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute') FOR UPDATE SKIP LOCKED)`
+)
+
+// Verify is a z0.Verifier for the tokens of the module: an access token or a key. A refresh token, a token of another prefix, one
+// that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
+// before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
+// (z0 answers 503): never anonymous. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
+// ("access" or "key"), "token_id" and, for an access token, "auth_time" (Unix seconds) and "amr".
+func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
+	switch {
+	case shaped(token, prefixAccess):
+		var id, actor string
+		var scopes, aud, amr []string
+		var authTime time.Time
+		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return z0.Principal{}, invalidToken()
+		}
+		if err != nil {
+			return z0.Principal{}, err
+		}
+		return z0.Principal{Actor: actor, Scopes: scopes, Audience: aud, Claims: map[string]any{
+			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr}}, nil
+	case shaped(token, prefixKey):
+		var id, actor, scopes, aud string
+		var stale bool
+		err := m.pool.QueryRow(ctx, selKey, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &stale)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return z0.Principal{}, invalidToken()
+		}
+		if err != nil {
+			return z0.Principal{}, err
+		}
+		if stale { // at most one write a minute for a key: a hot row would abort every concurrent request on it
+			if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := tx.Exec(ctx, touchKey, id); return e }); err != nil {
+				slog.Warn("identity: last_used_at of a key was not written", "error", err)
+			}
+		}
+		return z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Claims: map[string]any{
+			"token_kind": "key", "token_id": id}}, nil
+	}
+	return z0.Principal{}, invalidToken() // a refresh token, or none of ours: before any query
+}

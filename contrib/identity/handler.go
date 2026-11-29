@@ -142,6 +142,16 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	if rehash {
 		m.rehash(r.Context(), acct.ID, stored, c.Password)
 	}
+	if m.cfg.Tokens == nil {
+		p, err := m.loginPair(r.Context(), acct.ID)
+		if err != nil {
+			slog.Error("identity: issuing a token failed", "error", err)
+			problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+			return
+		}
+		writeJSON(w, http.StatusOK, p.json())
+		return
+	}
 	token, exp, err := m.cfg.Tokens.Issue(r.Context(), acct.ID)
 	if err != nil {
 		slog.Error("identity: issuing a token failed", "error", err)
@@ -175,35 +185,54 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 // docs is the OpenAPI fragment of the two routes.
 func (m *Module) docs() []byte {
+	// form routes answer errors as RFC 6749 does ({"error"}), the others as problems
 	op := func(summary string, ok int, okDesc string, okSchema string, errs ...int) map[string]any {
-		resp := map[string]any{}
-		for _, e := range errs {
-			resp[strconv.Itoa(e)] = map[string]any{"description": http.StatusText(e), "content": map[string]any{"application/problem+json": map[string]any{"schema": ref("identity_error")}}}
-		}
-		resp[strconv.Itoa(ok)] = map[string]any{"description": okDesc, "content": map[string]any{"application/json": map[string]any{"schema": ref(okSchema)}}}
-		return map[string]any{"post": map[string]any{
-			"summary": summary, "tags": []string{"identity"}, "security": []any{},
-			"requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": ref("identity_credentials")}}},
-			"responses":   resp,
-		}}
+		return opOf(summary, "application/json", "identity_credentials", "application/problem+json", "identity_error", ok, okDesc, okSchema, errs...)
+	}
+	formOp := func(summary string, ok int, okDesc string, okSchema, reqSchema string, errs ...int) map[string]any {
+		return opOf(summary, "application/x-www-form-urlencoded", reqSchema, "application/json", "identity_oauth_error", ok, okDesc, okSchema, errs...)
 	}
 	str := map[string]any{"type": "string"}
 	b, _ := json.Marshal(map[string]any{
-		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password."}},
+		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, refresh and revoke tokens."}},
 		"paths": map[string]any{
 			m.cfg.Prefix + "/signup": op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 429, 503),
 			m.cfg.Prefix + "/login":  op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 429, 503),
+			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
+				"identity_token_request", 400, 503),
+			m.cfg.Prefix + "/revoke": formOp("Revoke the family of an access or a refresh token, or a key; the answer is 200 for any token", 200, "Done", "identity_empty",
+				"identity_revoke_request", 400, 503),
 		},
 		"components": map[string]any{"schemas": map[string]any{
 			"identity_credentials": map[string]any{"type": "object", "required": []string{"email", "password"}, "additionalProperties": false,
 				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "8 to 1024 bytes."}}},
 			"identity_challenge": map[string]any{"type": "object", "properties": map[string]any{"challenge": map[string]any{"type": "object"}}},
 			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
-				"properties": map[string]any{"access_token": str, "token_type": map[string]any{"type": "string", "enum": []string{"Bearer"}}, "expires_in": map[string]any{"type": "integer"}}},
-			"identity_error": map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "integer"}, "title": str, "code": str, "detail": str}},
+				"properties": map[string]any{"access_token": str, "token_type": map[string]any{"type": "string", "enum": []string{"Bearer"}}, "expires_in": map[string]any{"type": "integer"},
+					"refresh_token": str, "scope": map[string]any{"type": "string", "description": "The scopes, separated by spaces."}}},
+			"identity_token_request": map[string]any{"type": "object", "required": []string{"grant_type", "refresh_token"}, "properties": map[string]any{
+				"grant_type": map[string]any{"type": "string", "enum": []string{"refresh_token"}}, "refresh_token": str,
+				"resource": map[string]any{"type": "string", "description": "One of the audiences of the token (RFC 8707): the new access token names only it."}}},
+			"identity_revoke_request": map[string]any{"type": "object", "required": []string{"token"}, "properties": map[string]any{"token": str}},
+			"identity_empty":          map[string]any{"type": "object"},
+			"identity_oauth_error":    map[string]any{"type": "object", "properties": map[string]any{"error": str}},
+			"identity_error":          map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "integer"}, "title": str, "code": str, "detail": str}},
 		}},
 	})
 	return b
+}
+
+func opOf(summary, reqType, reqSchema, errType, errSchema string, ok int, okDesc, okSchema string, errs ...int) map[string]any {
+	resp := map[string]any{}
+	for _, e := range errs {
+		resp[strconv.Itoa(e)] = map[string]any{"description": http.StatusText(e), "content": map[string]any{errType: map[string]any{"schema": ref(errSchema)}}}
+	}
+	resp[strconv.Itoa(ok)] = map[string]any{"description": okDesc, "content": map[string]any{"application/json": map[string]any{"schema": ref(okSchema)}}}
+	return map[string]any{"post": map[string]any{
+		"summary": summary, "tags": []string{"identity"}, "security": []any{},
+		"requestBody": map[string]any{"required": true, "content": map[string]any{reqType: map[string]any{"schema": ref(reqSchema)}}},
+		"responses":   resp,
+	}}
 }
 
 func ref(name string) map[string]any { return map[string]any{"$ref": "#/components/schemas/" + name} }

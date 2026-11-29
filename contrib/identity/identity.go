@@ -38,6 +38,7 @@ func Migrations() fs.FS {
 type Module struct {
 	pool  *pgxpool.Pool
 	cfg   Config
+	opt   options
 	hash  *hasher
 	thr   *throttle
 	dummy string
@@ -48,11 +49,15 @@ type Module struct {
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
 // starts the module. pool must be the primary: the throttle counts its own commits.
-func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Module, error) {
+func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*Module, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
 	}
-	for _, t := range []string{"public.users", "identity.password", "identity.attempt"} {
+	opt, err := newOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range []string{"public.users", "public.api_keys", "identity.password", "identity.attempt", "identity.token", "identity.key_digest"} {
 		var ok bool
 		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, t).Scan(&ok); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
@@ -61,7 +66,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config) (*Module, error) {
 			return nil, fmt.Errorf("identity: the table %s does not exist: copy identity.Migrations() into the migration directory and apply it", t)
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, hash: newHasher()}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, hash: newHasher()}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -85,16 +90,19 @@ func (m *Module) Close() {
 
 // Resources are the schema types the module declares: add them to the list given to z0.New or z0.Run, or declare your own User
 // that embeds [User] instead.
-func (m *Module) Resources() []z0.Interface { return []z0.Interface{User{}} }
+func (m *Module) Resources() []z0.Interface { return []z0.Interface{User{}, APIKey{}} }
 
-// Options are what the application passes to z0.New or z0.Run for the routes: z0.WithPublic and z0.WithDocs.
+// Options are what the application passes to z0.New or z0.Run for the routes: z0.WithPublic and z0.WithDocs for the routes that need
+// no token, and z0.WithMiddleware for POST {Prefix}/keys, which needs one (so it is not in the OpenAPI document, which describes
+// public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs())}
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.keysRoute)}
 }
 
-// PublicPaths are the exact paths of the routes of the module.
+// PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
-	return []string{m.cfg.Prefix + "/signup", m.cfg.Prefix + "/login"}
+	p := m.cfg.Prefix
+	return []string{p + "/signup", p + "/login", p + "/token", p + "/revoke"}
 }
 
 // Public is the handler of those paths.
@@ -102,6 +110,8 @@ func (m *Module) Public() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/signup", m.signup)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/login", m.login)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.token)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.revoke)
 	return mux
 }
 
