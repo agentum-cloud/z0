@@ -22,14 +22,14 @@ func TestTheColumnTypePerFieldType(t *testing.T) {
 			str("a_string", model.String), {Name: "b_int", Type: model.Int}, {Name: "c_bool", Type: model.Bool}, {Name: "d_time", Type: model.Time},
 			str("e_email", model.Email), str("f_phone", model.Phone), str("g_url", model.URL), str("h_domain", model.Domain), {Name: "i_text", Type: model.Text},
 			{Name: "j_date", Type: model.Date}, {Name: "k_decimal", Type: model.Decimal, Precision: 12, Scale: 2}, {Name: "l_ip", Type: model.IP},
-			{Name: "m_cidr", Type: model.CIDR}, {Name: "customer_id", Type: model.Ref, Target: "customer"},
+			{Name: "m_cidr", Type: model.CIDR}, {Name: "n_enum", Type: model.String, MaxLength: 5, Enum: []string{"a", "b"}, Optional: true}, {Name: "customer_id", Type: model.Ref, Target: "customer"},
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cols, _, _ := shape(realm.Schemas[0], "things")
-	want := "a_string text NOT NULL|b_int bigint NOT NULL|c_bool boolean NOT NULL|d_time timestamptz NOT NULL|e_email text NOT NULL|f_phone text NOT NULL|g_url text NOT NULL|h_domain text NOT NULL|i_text text NOT NULL|j_date date NOT NULL|k_decimal numeric(12,2) NOT NULL|l_ip inet NOT NULL|m_cidr cidr NOT NULL|customer_id uuid NOT NULL"
+	want := "a_string text NOT NULL|b_int bigint NOT NULL|c_bool boolean NOT NULL|d_time timestamptz NOT NULL|e_email text NOT NULL|f_phone text NOT NULL|g_url text NOT NULL|h_domain text NOT NULL|i_text text NOT NULL|j_date date NOT NULL|k_decimal numeric(12,2) NOT NULL|l_ip inet NOT NULL|m_cidr cidr NOT NULL|n_enum text NULL|customer_id uuid NOT NULL"
 	if got := strings.Join(cols[8:], "|"); got != want {
 		t.Errorf("the columns of the field types:\n%s\nwant\n%s", got, want)
 	}

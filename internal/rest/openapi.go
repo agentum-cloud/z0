@@ -202,7 +202,7 @@ func specOperation(r model.Resource, op operation) obj {
 		responses["403"] = problemResp(textForbidden)
 	}
 	if op.Body != bodyNone {
-		responses["413"] = problemResp("the body is larger than 1 MiB")
+		responses["413"] = problemResp("the body is larger than 4,259,840 bytes")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
 	if op.Version {

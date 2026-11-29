@@ -734,7 +734,7 @@
                 }
               }
             },
-            "description": "the body is larger than 1 MiB"
+            "description": "the body is larger than 4,259,840 bytes"
           },
           "415": {
             "content": {
@@ -1188,7 +1188,7 @@
                 }
               }
             },
-            "description": "the body is larger than 1 MiB"
+            "description": "the body is larger than 4,259,840 bytes"
           },
           "415": {
             "content": {
@@ -1489,7 +1489,7 @@
                 }
               }
             },
-            "description": "the body is larger than 1 MiB"
+            "description": "the body is larger than 4,259,840 bytes"
           },
           "415": {
             "content": {
@@ -1622,7 +1622,7 @@
                 }
               }
             },
-            "description": "the body is larger than 1 MiB"
+            "description": "the body is larger than 4,259,840 bytes"
           },
           "415": {
             "content": {
