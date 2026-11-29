@@ -523,6 +523,7 @@ func TestTheSubject(t *testing.T) {
 	for _, body := range []string{"{\"iss\":\"" + p.srv.URL + "\",\"exp\":1800003600,\"sub\":\"a\xffb\"}", "{\"iss\":\"" + p.srv.URL + "\",\"exp\":1800003600,\"sub\":\"a\\ud800b\"}"} {
 		refuse(t, v, signPayload(t, "JWT", k.alg, k.kid, k.priv, []byte(body)))
 	}
+	refuse(t, v, signPayload(t, "JWT", k.alg, k.kid, k.priv, []byte("{\"iss\":\""+p.srv.URL+"\",\"exp\":1800003600,\"sub\":\"ab\",\"groups\":\"a\xffb\"}"))) // any claim
 	good := "{\"iss\":\"" + p.srv.URL + "\",\"exp\":1800003600,\"sub\":\"ab\"}"
 	accept(t, v, signPayload(t, "JWT", k.alg, k.kid, k.priv, []byte(good))) // the forged form is otherwise good
 }
