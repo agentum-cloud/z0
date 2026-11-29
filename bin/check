@@ -24,4 +24,6 @@ echo "go test";       go test -race -count=1 ./...
 for m in casbin oidc; do
 	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...)
 done
+# the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
+echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
 echo "bin/check: ok"

@@ -55,7 +55,7 @@ a `sub`, which becomes the actor (text without control characters or only white 
 `at+jwt` (RFC 9068) can have it required with `WithRequireTokenType`. `aud` is carried as `Principal.Audience` and z0 checks it; `scope` or `scp` become `Scopes`; `Claims` holds every claim, so a rule
 reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken` (401); a key set that does not answer, or holds no key to verify with, is not (503). The key set is asked for again at
 most once per 10 s. An opaque access token is refused: it needs introspection, which is not done. The options, the claim names of each provider and two issuers at once:
-`contrib/oidc/README.md`.
+`contrib/oidc/README.md`. `examples/oidc-keycloak` runs it against a real Keycloak (docker compose and a realm with scopes, audiences and a tenant claim) and checks every path of this document with `e2e.sh`.
 
 ## Scopes: a rule asks, the client steps up
 

@@ -13,6 +13,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 
 ### Added
 
+- `examples/oidc-keycloak`, a module of its own: a z0 app protected by a real Keycloak (docker compose, a realm with scopes, audiences and an `org_id` claim, and `e2e.sh`, which checks the 401, 403 step-up, tenant, audience, `/mcp` and key rotation paths against it).
 - `docs/relations.md` and `examples/relations`: how an app declares and uses relations (one-to-many, reading across, `expand`, a join resource, a parent with its children, the frozen record, tenancy through an edge); no new feature.
 - `contrib/oidc`, a module of its own: `oidc.New(ctx, issuer)` is a `z0.Verifier` for the JWT access tokens of an OpenID Connect provider (discovery or `WithJWKS`; signature with an allow-list of asymmetric algorithms, `iss`, `exp`, `nbf` with a clock skew, `sub`; the key set asked for at most once per interval; an unreachable or empty key set is a 503, not a 401; a token of another kind (`logout+jwt`, an ID token by its `nonce`) and a `sub` that is blank or has control characters are refused; `WithRequireTokenType`, `WithIDTokens`). `docs/auth.md`.
 - Policy: `z0.In("created_by", ...)` and `z0.In("updated_by", ...)` in a scope ("what they and their reports created"); the query string has no `created_by_in`.
