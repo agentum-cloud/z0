@@ -194,7 +194,7 @@ func conflict(err error) bool {
 // that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with another person's address), so
 // it is deleted and every token and key of the user revoked in the same transaction: the owner who proved the address sets a password of
 // their own. The one exception is signup: the proof made through the challenge the sign-up answered comes from the one who holds that
-// challenge, who set the password. It reports whether it changed a row; for a verified user it does nothing.
+// challenge, who set the password. The open challenges of the user go too, as for a reset. It reports whether it changed a row; for a verified user it does nothing.
 func markVerified(ctx context.Context, tx pgx.Tx, userID string, signup bool) (changed bool, err error) {
 	tag, err := tx.Exec(ctx, `UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
 		WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL`, userID)
@@ -207,7 +207,17 @@ func markVerified(ctx context.Context, tx pgx.Tx, userID string, signup bool) (c
 	if _, err = tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
 		return false, err
 	}
-	return true, revokeAllOf(ctx, tx, userID)
+	if err = revokeAllOf(ctx, tx, userID); err != nil {
+		return false, err
+	}
+	return true, deleteOpenCodes(ctx, tx, userID)
+}
+
+// deleteOpenCodes deletes the open challenges of a user, in tx: a reset, a change of password or of address, and the proof of an address
+// that was not verified, each end what a code of before could still do.
+func deleteOpenCodes(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, userID)
+	return err
 }
 
 func alnum(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }

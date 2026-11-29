@@ -168,7 +168,10 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, c.id, hash); e != nil {
 			return e
 		}
-		return revokeOthers(ctx, tx, c.id, fam)
+		if e = revokeOthers(ctx, tx, c.id, fam); e != nil {
+			return e
+		}
+		return deleteOpenCodes(ctx, tx, c.id)
 	})
 	switch {
 	case err != nil:
@@ -190,7 +193,7 @@ type emailBody struct {
 }
 
 // changeEmail is POST {Prefix}/email (a Bearer access token): the current password or a fresh login, and the new address. It sends a
-// verify code to the NEW address and answers 202 {challenge, expires_in} whether that address is free or taken (for a taken one the
+// verify code to the NEW address (the challenge keeps the family of the caller's session: it is judged only while that session lives) and answers 202 {challenge, expires_in} whether that address is free or taken (for a taken one the
 // challenge belongs to no user). The address changes when the code is verified at POST {Prefix}/otp/verify.
 func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := bearer(w, r)
@@ -221,7 +224,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	var sent bool
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		refused, sent = "", false
-		_, fresh, found, e := callerToken(ctx, tx, tokenID, c.id)
+		fam, fresh, found, e := callerToken(ctx, tx, tokenID, c.id)
 		switch {
 		case e != nil:
 			return e
@@ -232,10 +235,10 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 			refused = "stale"
 			return nil
 		}
-		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
-			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change',
+		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid,
 			  now() + $5::float8 * interval '1 second'
-			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, otpTTL.Seconds()).Scan(&sent)
+			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, otpTTL.Seconds(), fam).Scan(&sent)
 	})
 	switch {
 	case err != nil:

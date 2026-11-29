@@ -240,3 +240,30 @@ func TestEmailChangeSendsAreThrottled(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// A change of password ends the open challenges of the user; a change of address records the session that asked for it.
+func TestPasswordChangeEndsOpenChallenges(t *testing.T) {
+	r := newMailRig(t, nil)
+	id, tk := r.user(t, "fay@example.com")
+	access := s(tk, "access_token")
+	if c, _, _ := r.do(t, "POST", "/auth/otp", "", `{"email":"fay@example.com","purpose":"reset"}`); c != 202 {
+		t.Fatal(c)
+	}
+	if c, _, _ := r.do(t, "POST", "/auth/email", access, `{"email":"fay2@example.com"}`); c != 202 {
+		t.Fatal(c)
+	}
+	var fam, tokFam string
+	if err := r.pool.QueryRow(context.Background(), `SELECT o.family::text, t.family::text FROM identity.otp o, identity.token t
+		WHERE o.purpose = 'change' AND o.user_id = $1 AND t.actor = $1 AND t.kind = 'access'`, id).Scan(&fam, &tokFam); err != nil || fam != tokFam {
+		t.Errorf("the family of a change: %q, the session's %q: %v", fam, tokFam, err)
+	}
+	if r.count(t, `SELECT count(*) FROM identity.otp WHERE used_at IS NULL AND user_id IS NOT NULL`) != 3 {
+		t.Fatal("expected the signup, reset and change challenges")
+	}
+	if c, out, _ := r.do(t, "POST", "/auth/password", access, `{"new":"a brand new password"}`); c != 204 {
+		t.Fatal(c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE used_at IS NULL AND user_id IS NOT NULL`); n != 0 {
+		t.Errorf("%d open challenges after a change of password", n)
+	}
+}

@@ -431,3 +431,35 @@ func TestNewChallenge(t *testing.T) {
 		seen[c.text] = true
 	}
 }
+
+// The proof of an unverified address ends every open challenge of the user (a change that an attacker's session opened, a reset); the
+// sign-up's own proof leaves them.
+func TestProofDeletesOpenChallenges(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	ctx := context.Background()
+	open := func(id string) (n int) {
+		if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, signup := range []bool{false, true} {
+		email := fmt.Sprintf("u%v@example.com", signup)
+		id := signed(t, m, email, goodPassword, false)
+		post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(email, "reset"))
+		post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(email, "verify"))
+		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+			VALUES (sha256(('a' || $1::text)::bytea), sha256('b'), $1::uuid, 'x@example.com', 'change', gen_random_uuid(), now() + interval '10 minutes')`, id); err != nil {
+			t.Fatal(err)
+		}
+		if n := open(id); n != 3 {
+			t.Fatalf("open challenges %d", n)
+		}
+		if _, err := m.MarkVerified(ctx, id, signup); err != nil {
+			t.Fatal(err)
+		}
+		if n := open(id); (n == 0) == signup {
+			t.Errorf("signup=%v: %d open challenges after the proof", signup, n)
+		}
+	}
+}
