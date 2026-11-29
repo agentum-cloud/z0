@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -466,5 +467,54 @@ func TestAWriteTooLongToReturnSaysItWasDone(t *testing.T) {
 	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "big", "input": map[string]any{"title": "x"}})
 	if isErr || text != `{"status":201,"etag":"\"1.z0\"","location":"/svc/things/big/1"}` {
 		t.Errorf("%v %s", isErr, text)
+	}
+}
+
+// docs/stability.md: an agent hard-codes the tool names, the argument names and the members of the answer. They are spelt here by hand:
+// the schema of each input (members, required, closed) and the keys of the envelope of an open and of a run.
+func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
+	cs, _ := start(t)
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct{ props, required string }{"open": {"href", ""}, "run": {"control href input version", "control href"}}
+	for _, tl := range tools.Tools {
+		raw, _ := json.Marshal(tl.InputSchema)
+		var sc struct {
+			Properties           map[string]any
+			Required             []string
+			AdditionalProperties any
+		}
+		if err := json.Unmarshal(raw, &sc); err != nil {
+			t.Fatal(err)
+		}
+		props := slices.Sorted(maps.Keys(sc.Properties))
+		slices.Sort(sc.Required)
+		w, ok := want[tl.Name]
+		if !ok || strings.Join(props, " ") != w.props || strings.Join(sc.Required, " ") != w.required || sc.AdditionalProperties != false {
+			t.Errorf("the input of %s: %s", tl.Name, raw)
+		}
+	}
+	keys := func(text string) string {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(text), &m); err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		return strings.Join(slices.Sorted(maps.Keys(m)), " ")
+	}
+	opened, _ := call(t, cs, "open", map[string]any{"href": "/svc/things/1"})
+	ran, _ := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "input": map[string]any{"title": "new"}})
+	for what, text := range map[string]string{"open": opened, "run": ran} {
+		for _, k := range strings.Fields(keys(text)) {
+			if !slices.Contains([]string{"status", "etag", "location", "url", "document", "cut"}, k) {
+				t.Errorf("the answer of %s has the member %q: %s", what, k, text)
+			}
+		}
+		for _, k := range []string{"status", "etag", "url", "document"} {
+			if !strings.Contains(" "+keys(text)+" ", " "+k+" ") {
+				t.Errorf("the answer of %s lacks %q: %s", what, k, text)
+			}
+		}
 	}
 }
