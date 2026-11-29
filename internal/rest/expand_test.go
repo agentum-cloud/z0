@@ -354,3 +354,97 @@ func anyStrings(v any) (out []string) {
 	}
 	return out
 }
+
+// cutTx is a Tx whose lists stop at the record that takes the sum over model.PageBytes, as PostgreSQL's do, and add up the bytes of
+// the records of each resource it gave.
+type cutTx struct {
+	model.Tx
+	bytes map[string]*atomic.Int64
+}
+
+func (c cutTx) List(resource string, q model.Query) ([]model.Record, error) {
+	recs, err := c.Tx.List(resource, q)
+	size := 0
+	for i, rec := range recs {
+		if size += model.RecordSize(rec); size > model.PageBytes && i > 0 {
+			recs = recs[:i+1]
+			break
+		}
+	}
+	for _, rec := range recs {
+		c.bytes[resource].Add(int64(model.RecordSize(rec)))
+	}
+	return recs, err
+}
+
+type cutStore struct {
+	model.Store
+	bytes map[string]*atomic.Int64
+}
+
+func (s cutStore) View(ctx context.Context, fn func(model.Tx) error) error {
+	return s.Store.View(ctx, func(tx model.Tx) error { return fn(cutTx{tx, s.bytes}) })
+}
+
+// A page of large targets reads about one page of them, not all: the store cuts the read of the targets at 8 MiB, the page ends
+// before the first record whose target was not read, and the walk of the pages still returns every record once, in order.
+func TestExpandReadsAtMostAboutTwoPagesOfTargets(t *testing.T) {
+	big := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "bio", Type: model.Text, Optional: true}}}
+	rs := []model.Resource{big, purchase}
+	rs[1].Fields = []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}, {Name: "note", Type: model.String, MaxLength: 10, Optional: true}}
+	mem := memstore.New(rs...)
+	const n = 24
+	for _, sort := range []string{"created_at", "-created_at"} {
+		bytes := map[string]*atomic.Int64{"customer": {}, "purchase": {}}
+		h, err := Handler(rs, cutStore{mem, bytes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sort == "created_at" {
+			for i := range n {
+				w := do(h, "POST", "/customers", fmt.Sprintf(`{"bio":%q}`, strings.Repeat("x", 900_000)))
+				var c model.Record
+				unmarshal(t, w.Body.Bytes(), &c)
+				if w := do(h, "POST", "/purchases", fmt.Sprintf(`{"customer_id":%q,"note":"p%d"}`, c["id"], i)); w.Code != 201 {
+					t.Fatal(w.Body)
+				}
+			}
+		}
+		ids := func(path string) (out []string, next string, sent int) {
+			w := call(h, "GET", path, "", asHyper)
+			d := doc(t, w)
+			for _, it := range d["_items"].([]any) {
+				item := it.(map[string]any)
+				out = append(out, item["id"].(string))
+				if item["_embedded"] == nil {
+					t.Errorf("a record of %s has no target", path)
+				}
+			}
+			return out, hrefOf(d, "next"), w.Body.Len()
+		}
+		want, _, _ := func() (a []string, b string, c int) {
+			w := call(h, "GET", "/purchases?limit=200&sort="+sort, "", asHyper)
+			for _, it := range doc(t, w)["_items"].([]any) {
+				a = append(a, it.(map[string]any)["id"].(string))
+			}
+			return
+		}()
+		var walked []string
+		path := "/purchases?limit=200&expand=customer&sort=" + sort
+		for pages := 0; path != ""; pages++ {
+			bytes["customer"].Store(0)
+			page, next, _ := ids(path)
+			if got := bytes["customer"].Load(); got > 2*model.PageBytes+2_000_000 {
+				t.Errorf("sort %s: a page read %d bytes of targets, want about %d at most", sort, got, 2*model.PageBytes)
+			}
+			if len(page) == 0 || pages > n {
+				t.Fatalf("sort %s: a page of %d records after %d pages", sort, len(page), pages)
+			}
+			walked = append(walked, page...)
+			path = next
+		}
+		if !slices.Equal(walked, want) {
+			t.Errorf("sort %s: the walk returns %d records, want the %d of the list without expand, in order", sort, len(walked), len(want))
+		}
+	}
+}

@@ -11,55 +11,86 @@ import (
 )
 
 // Embedded is what ?expand= adds to a read: the target records of the expanded edges, by the name of the edge and then the id
-// of the target. A target that is not in it is left out: the actor cannot get it, it is deleted, or the edge is null.
-type Embedded map[string]map[string]model.Record
+// of the target. A target that is not in it is left out: the actor cannot get it, it is deleted, or the edge is null. Rows is how
+// many of the first records of the read have every target read: a store stops a read at 8 MiB, so the targets of a page of large
+// ones are not all read, and the page ends before the first record whose target is not (at least one record is kept).
+type Embedded struct {
+	Targets map[string]map[string]model.Record
+	Rows    int
+}
 
 // embed reads the targets of edges for recs (at most model.MaxLimit records), in the transaction tx of the read. Each edge
 // is asked as check A asks a target (canGet): the get scope of the TARGET's resource, once, never the source's scope or the
-// list scope. Its targets are read in one query: the distinct ids of recs, AND that scope; deleted records are not read. A
-// rule that refuses (a denial, an error, a panic, none while another resource has one) leaves the edge out, as does a
-// target the scope hides; only an error of the database is an error.
+// list scope. Its targets are read in one query: the distinct ids of recs, AND that scope; deleted records are not read. The
+// query is read once, whatever the store gave (it cuts at 8 MiB, as a list does): a record whose target is not among them is
+// not read at all, and the read costs about two pages, not the sum of the targets. A rule that refuses (a denial, an error, a
+// panic, none while another resource has one) leaves the edge out, as does a target the scope hides; only an error of the
+// database is an error.
 func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Record, edges []model.Field) (Embedded, error) {
 	if len(edges) == 0 {
-		return nil, nil
+		return Embedded{}, nil
 	}
-	out := Embedded{}
+	out := Embedded{Targets: map[string]map[string]model.Record{}, Rows: len(recs)}
 	for _, f := range edges {
 		t := r.Peers[f.Target]
 		t.Peers = r.Peers // a peer has none of its own
 		fs, can, err := canGet(ctx, tx, t)
 		if err != nil {
-			return nil, err
+			return Embedded{}, err
 		}
 		got := map[string]model.Record{}
-		out[model.EdgeName(f)] = got
+		out.Targets[model.EdgeName(f)] = got
+		if !can {
+			continue
+		}
 		var ids []string
 		for _, rec := range recs {
 			if id, _ := rec[f.Name].(string); id != "" && !slices.Contains(ids, id) {
 				ids = append(ids, id)
 			}
 		}
-		for can && len(ids) > 0 {
+		read := func(ids []string) ([]model.Record, error) {
 			vals := make([]any, len(ids))
 			for i, id := range ids {
 				vals[i] = id
 			}
-			found, err := tx.List(t.Name, model.Query{
+			return tx.List(t.Name, model.Query{
 				Filters:   slices.Concat([]model.Filter{{Field: "id", Type: model.Ref, Op: model.In, Value: vals}}, fs),
 				SortField: "created_at", SortType: model.Time, Limit: len(ids),
 			})
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		found, err := read(ids)
+		if err != nil {
+			return Embedded{}, err
+		}
+		for _, rec := range found {
+			id, _ := rec["id"].(string)
+			got[id] = rec
+		}
+		if len(found) == len(ids) || listSize(found) <= model.PageBytes { // all read, or the rest is hidden or deleted
+			continue
+		}
+		// the store cut the read: the first record keeps its target, read alone (at most one record), and a record whose
+		// target was not read ends the page
+		if first, _ := recs[0][f.Name].(string); first != "" && got[first] == nil {
+			one, err := read([]string{first})
 			if err != nil {
-				return nil, err
+				return Embedded{}, err
 			}
-			for _, rec := range found {
-				id, _ := rec["id"].(string)
-				got[id] = rec
-				ids = slices.DeleteFunc(ids, func(x string) bool { return x == id })
+			for _, rec := range one {
+				got[first] = rec
 			}
-			if listSize(found) <= model.PageBytes { // a store stops reading at 8 MiB: read the ids it left
+		}
+		for i, rec := range recs {
+			if id, _ := rec[f.Name].(string); i > 0 && id != "" && got[id] == nil {
+				out.Rows = min(out.Rows, i)
 				break
 			}
 		}
 	}
+	out.Rows = max(out.Rows, min(1, len(recs)))
 	return out, nil
 }

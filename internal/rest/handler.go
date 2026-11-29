@@ -198,8 +198,13 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	page := map[string]any{"items": recs}
 	next := ""
-	// what a record weighs in the cut includes the targets embedded in it: a page with expand is a prefix of the page without
-	if n := min(limit, model.PageLenOf(len(recs), func(i int) int { return model.RecordSize(recs[i]) + h.embeddedSize(recs[i], edges, emb) })); len(recs) > n {
+	// what a record weighs in the cut includes the targets embedded in it, and the page ends before a record whose target the
+	// store did not read: a page with expand is a prefix of the page without
+	n := min(limit, model.PageLenOf(len(recs), func(i int) int { return model.RecordSize(recs[i]) + h.embeddedSize(recs[i], edges, emb) }))
+	if edges != nil {
+		n = min(n, emb.Rows)
+	}
+	if len(recs) > n {
 		limit, recs = n, recs[:n]
 		page["items"] = recs
 		next = model.EncodeCursor(q.SortField, q.Desc, bound, recs[limit-1])

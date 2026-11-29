@@ -55,7 +55,7 @@ func (h resourceHandler) embedded(req *http.Request, rec model.Record, edges []m
 	var out map[string]any
 	for _, f := range edges {
 		id, _ := rec[f.Name].(string)
-		if t, ok := emb[model.EdgeName(f)][id]; ok {
+		if t, ok := emb.Targets[model.EdgeName(f)][id]; ok {
 			if out == nil {
 				out = map[string]any{}
 			}
@@ -69,7 +69,7 @@ func (h resourceHandler) embedded(req *http.Request, rec model.Record, edges []m
 func (h resourceHandler) embeddedSize(rec model.Record, edges []model.Field, emb engine.Embedded) (n int) {
 	for _, f := range edges {
 		id, _ := rec[f.Name].(string)
-		if t, ok := emb[model.EdgeName(f)][id]; ok {
+		if t, ok := emb.Targets[model.EdgeName(f)][id]; ok {
 			n += model.RecordSize(t)
 		}
 	}
