@@ -112,6 +112,29 @@ for a client that reads no document; the query keeps its parameters in alphabeti
 is a record (§3.2) without `_fields`, since the document has them once. An entry's `self` is authoritative: the entry
 is a copy made when the page was read.
 
+### 3.4 Expand
+
+`GET /orders?expand=customer` and `GET /orders/<id>?expand=customer,payer` embed the record at the other end of an
+edge (§3.2) in the document of each record they return, in `_embedded`, a member whose names are the edges asked for:
+
+```json
+{ "id": "…", "customer_id": "0e5e…", "_links": { "self": { … }, "customer": { "href": "/customers/0e5e…" } },
+  "_embedded": { "customer": { "id": "0e5e…", "name": "Ada", "_links": { … }, "_controls": { … } } } }
+```
+
+The embedded record is an entry of the list of its own resource (§3.3: its own `self`, links and controls, no `_fields`
+and no `_embedded`: one hop). The link stays. It is there only when the actor can **get** that record: the rule of the
+**target's resource** is asked once for each edge, as for a get, so a record of another resource is shown to nobody who could
+not open it at its `self`. The member of an edge is left out for the records whose edge is empty, whose target is deleted
+or hidden from the actor, and for all of them when the rule of the target refuses; the answer is then the one without
+`expand`, never an error. At most 4 edges, each once; a name that is no edge of the resource, a path (`customer.name`) and
+a repeated name are `400` `invalid_query`, as is `expand` with plain JSON, which has no `_embedded`. The targets of a page are read in
+one query for each edge, in the transaction of the page. They count in the 8 MiB of a page (§3.3): a page with `expand` holds
+the first records of the page without it, fewer when the targets are large, and `next` continues after the last. A record the
+actor cannot get is not in the list, and its own address answers as it does without `expand`.
+The `search` control lists `expand` (§6.1) for a resource that has an edge; the parameter of one record is the same, and a
+record carries no control for it.
+
 ## 4. System fields
 
 Every record has `id` (a UUID), `version` (an integer from 1, one more at every write), `created_at`, `updated_at`,
@@ -186,7 +209,8 @@ to choose, and is for a `POST` or a `PATCH`: a request sent again with the same 
 
 `search` has `fields`, one for each query parameter: a filter (`status`, `created_at_gte`…) with the type and `options`
 of its field, `sort` (its `options` are the sort keys and the same with `-` in front), `limit` (`minimum` 1, `maximum`
-200, `default` 50) and `include_deleted` (`default` false). A filter is there for each field the resource declares
+200, `default` 50), `include_deleted` (`default` false) and, for a resource that has an edge, `expand` (`options` are its edges,
+`list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
 filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`;
 the document lists exactly those. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list, `name_in=a,b,c`. The client builds the query string from the values it holds, each as
 `name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent

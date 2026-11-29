@@ -61,6 +61,10 @@ printable ASCII and no `\`; has no `.` or `..` segment and no `%2e`, `%2f`, `%5c
 against the entry URL, has its scheme, host and port, and a path equal to or under the path of the entry URL at a segment boundary.
 The request is made from the resolved URL, never from the agent's string. (Tested against 28 hostile addresses.)
 
+An `href` may carry a query: `open` of `/orders?expand=customer`, or `run` of the `search` control of `/orders` with the
+input `{"expand": "customer"}` (the control lists `expand` for a resource that has an edge), answers the orders with the
+customer of each in `_embedded.customer`: one call instead of one `open` for each link (docs/hypermedia.md §3.4).
+
 ## 4. Size and safety
 
 A record is about 400 tokens and a page of 25 about 7,000 as the service sends it (chars/3.2, measured). A line of stdio
