@@ -54,6 +54,8 @@ func Enum(name string) *FieldBuilder
 
 func Eq(field string, v any) Filter
 
+var ErrInvalidToken = errors.New("invalid token")
+
 type Event struct {
 	ID       string
 	Resource string
@@ -154,6 +156,15 @@ type Option func(*config)
 
 func Phone(name string) *FieldBuilder
 
+type Principal struct {
+	Actor    string
+	Scopes   []string
+	Audience []string
+	Claims   map[string]any
+}
+
+func PrincipalFrom(ctx context.Context) (Principal, bool)
+
 type Reader = model.Reader
 
 type Reader interface {
@@ -190,7 +201,11 @@ func URL(name string) *FieldBuilder
 
 func Unique(names ...string) Index
 
+type Verifier func(ctx context.Context, token string) (Principal, error)
+
 func WithActor(ctx context.Context, id string) context.Context
+
+func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
 func WithBasePath(path string) Option
 

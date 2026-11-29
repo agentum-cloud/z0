@@ -209,7 +209,7 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		}
 	}
 	if !c.noExplorer {
-		ropts = append(ropts, rest.WithPage("service-doc", "GET "+explorerPath, explorer.Page))
+		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))
 	}
 	spec, err := rest.OpenAPI(rs, rest.WithBasePath(c.basePath))
 	if err != nil {

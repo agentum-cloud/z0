@@ -17,6 +17,11 @@ rule). A call to the service takes at most 20 seconds, and
 stops when the host cancels. The process writes to stderr only (method, path without its query, status, time): never a
 body, a query string, an input or a header value, and nothing but protocol goes to stdout.
 
+With `WithAuth` ([auth.md](auth.md)) `/mcp` needs a bearer token for the audience `<resource>/mcp` (a token for the API is refused), and the in-process
+hop of a tool carries the caller's actor and `Principal` to the rules of the API, with no `Authorization` header and no second check. `/mcp` keeps no session, so
+every request is checked on its own token. The `mcp` command verifies `Z0_TOKEN` once at start. A client discovers the authorization server from the 401's
+`WWW-Authenticate` header and `/.well-known/oauth-protected-resource/mcp`.
+
 ## 2. Two tools
 
 The server's `instructions` (what an agent reads first) are the constant `Instructions` in `internal/mcp/server.go`.

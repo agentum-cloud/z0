@@ -20,6 +20,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 - `WithHandler`: every successful write goes to a function of yours as an `Event`, in the transaction of the write and delivered at least once; the handler gets the API to write back through.
 - `WithMiddleware` wraps every path inside the Host check and the deadline; `Z0_ACTOR` names the actor of the `mcp` command.
 - The actor reaches PostgreSQL as the setting `z0.actor` in the transaction of the request.
+- `WithAuth(resource, verify, issuers...)`: z0 as an OAuth resource server. Every path but `/healthz`, `/_explorer` and the two RFC 9728 metadata documents needs a bearer token that your `Verifier` accepts for the audience of the path (`resource`, or `resource/mcp` for `/mcp`); the actor and the `Principal` (`PrincipalFrom`) reach the rules, over REST and `/mcp`; the `mcp` command verifies `Z0_TOKEN` at start. A new problem code `unauthorized` (401). `docs/auth.md`.
 - `/healthz`; `migrate hash` for a migration written by hand.
 - `Immutable` and `Comment` on a field.
 - `contrib/casbin`: a Casbin enforcer as a z0 rule, a module of its own.

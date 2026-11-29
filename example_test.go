@@ -4,6 +4,8 @@
 package z0_test
 
 import (
+	"context"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -52,4 +54,43 @@ func ExampleNew() {
 	mux.ServeHTTP(w, r)
 	fmt.Println(w.Code, strings.Contains(w.Body.String(), `"created_by":"ann"`))
 	// Output: 201 true
+}
+
+// WithAuth makes z0 a resource server: every path but the public ones needs a bearer token that the verifier accepts. The verifier
+// here knows two static tokens (a small team); an organisation checks the JWT of its IdP instead.
+func ExampleWithAuth() {
+	const api = "https://api.example.com"
+	tokens := map[string]z0.Principal{
+		"ann-s3cret": {Actor: "ann", Scopes: []string{"read", "write"}, Audience: []string{api}},
+		"bob-s3cret": {Actor: "bob", Scopes: []string{"read"}, Audience: []string{api}},
+	}
+	verify := func(_ context.Context, token string) (z0.Principal, error) {
+		for t, p := range tokens {
+			if subtle.ConstantTimeCompare([]byte(t), []byte(token)) == 1 {
+				return p, nil
+			}
+		}
+		return z0.Principal{}, z0.ErrInvalidToken
+	}
+	app, err := z0.New([]z0.Interface{Invoice{}}, z0.InMemory(), z0.WithAuth(api, verify, "https://idp.example.com"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer app.Close()
+
+	for _, authorization := range []string{"", "Bearer wrong", "Bearer ann-s3cret"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "http://localhost/invoices", strings.NewReader(`{"number":"INV-1","total":120}`))
+		r.Header.Set("Content-Type", "application/json")
+		if authorization != "" {
+			r.Header.Set("Authorization", authorization)
+		}
+		app.ServeHTTP(w, r)
+		fmt.Println(w.Code, strings.Contains(w.Body.String(), `"created_by":"ann"`))
+	}
+	// Output:
+	// 401 false
+	// 401 false
+	// 201 true
 }

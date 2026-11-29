@@ -284,16 +284,17 @@ The environment says where the records are kept:
 | `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `serve` exits 2 |
 | `Z0_ALLOWED_HOSTS` | comma list of the names accepted as `Host` besides `localhost` and IP addresses (the public name of a deployment behind a proxy that forwards it); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`), never one with a port, which matches nothing |
 | `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
+| `Z0_TOKEN` | for the command `mcp`, and only with `WithAuth`: the bearer token of the process, verified once at start for the audience `<resource>/mcp`; a missing or refused one is exit 2, and `Z0_ACTOR` with it is exit 2 ([auth.md](auth.md)) |
 | `Z0_ACTOR` | for the command `mcp` only: the actor of every call (what `WithActor` sets for a request); unset, there is no actor and a policy refuses, as for a request with none; a value with a NUL byte or invalid UTF-8 is exit 2. It is safe because the program serves only the process that started it, over its stdin: the operating system user who starts it is the trust boundary, and one who could set the variable could run `serve` against the same database anyway |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on |
 
-There is no authentication yet. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record`. The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API (z0 has no setting of trusted origins). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
+Without `WithAuth` there is no authentication. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record` (not with `WithAuth`). The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API (z0 has no setting of trusted origins). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
 
 Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set; none or both is refused. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out
-the explorer; `WithoutMCP()` leaves out `/mcp`; `WithMiddleware(mw)` wraps every path (section below). What is served:
+the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below). What is served:
 
 | Address | What |
 |---|---|
@@ -303,7 +304,7 @@ the explorer; `WithoutMCP()` leaves out `/mcp`; `WithMiddleware(mw)` wraps every
 | `/mcp` | the MCP server, over HTTP |
 | `/healthz` | liveness: `200 {"status":"ok"}` (`GET` and `HEAD`, other methods 405), `Cache-Control: no-store` |
 
-There is no authentication yet; `/mcp` is as open as the API.
+Without `WithAuth` there is no authentication and `/mcp` is as open as the API; with it every path but `/healthz`, `/_explorer` and the two metadata documents needs a bearer token ([auth.md](auth.md)).
 
 `WithMiddleware(func(http.Handler) http.Handler)` is where authentication, a tenant, a request id or an access log go: z0 has none of them. The middleware runs after the 30 second deadline and the `Host` and `Origin` check (a request of a foreign `Host` never reaches it) and before every path: the API, `/openapi.json`, the explorer, `/mcp` and `/healthz`. Given several, the first given is the outermost. The call of `/mcp` to the API is inside the process and does not run it again, but the actor it set with `WithActor` arrives there. `Run` takes the option as `New` does and keeps its limits, graceful shutdown and commands. `nil` is refused (`New` returns an error; `serve` and `mcp` exit 2; `ddl` and `migrate` never open the store and do not check it). The command `mcp` does not run it: it has `Z0_ACTOR`.
 

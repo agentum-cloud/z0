@@ -32,6 +32,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `Z0_ALLOWED_HOSTS` | Promised | TestAllowedHosts | a comma list of host names; `*.` prefix and `*` allowed |
 | `Z0_SCHEMA_CHECK` | Promised | TestAChangedTypeBlocksUnlessTheCheckIsWarn | the one value `warn` |
 | `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase | the scratch database of the migrate commands |
+| `Z0_TOKEN` | Experimental | TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor | only with `WithAuth`, in the `mcp` command: verified once at start for the audience `<resource>/mcp`, no trimming; not decided yet: Promised is Calvin's call before the first tag |
 | `Z0_ACTOR` | Promised | TestTheMcpCommandActsAsZ0Actor | acts in the `mcp` command only |
 | `Z0_TEST_PG` | Not promised | none | test-only |
 | `Z0_TEST_PGBOUNCER` | Not promised | none | test-only |
@@ -62,6 +63,10 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `POST /batch` | Experimental | TestBatchDoesEveryOperationInOrder | up to 100 operations, all or none; an operation's `resource` is the plural; not decided yet: Promised is Calvin's call before the first tag |
 | `GET /{plural}` `POST /{plural}` `GET /{plural}/{id}` `PUT /{plural}/{id}` `PATCH /{plural}/{id}` `DELETE /{plural}/{id}` `POST /{plural}/{id}/restore` | Experimental | TestTheHandlerServesTheTable, TestOperationsTableIsConsistent | the routes of every resource, with the statuses of the OpenAPI document; a method the path does not take is 405 with `Allow`; not decided yet: Promised is Calvin's call before the first tag |
 | `/mcp` | Experimental | TestTheToolsAndWhatTheyTellAHost, TestMCPKeepsNoSessionSoAGetIs405 | the MCP endpoint: POST only, because it keeps no session (docs/mcp.md), so there is no stream for a GET to open and no message from the server; a GET answers 405, which the MCP Streamable HTTP transport allows; not decided yet: Promised is Calvin's call before the first tag |
+| `Authorization` | Experimental | TestAuthTheHeaderMatrix | with `WithAuth`: `Bearer` (any case) and a b64token of at most 8192 bytes, one header, never read from the URL or a cookie; not passed to a handler; not decided yet: Promised is Calvin's call before the first tag |
+| `WWW-Authenticate` | Experimental | TestAuthTheAnswersAreProblemsThatNoCacheKeeps | on a 401 and a 400: `Bearer resource_metadata="..."`, with `error="invalid_token"` or `error="invalid_request"` where it applies; not decided yet: Promised is Calvin's call before the first tag |
+| `Retry-After` | Experimental | TestAuthTheAnswersAreProblemsThatNoCacheKeeps | `1` on the 503 of a verifier that failed; not decided yet: Promised is Calvin's call before the first tag |
+| The metadata paths of RFC 9728 | Experimental | TestAuthTheMetadataComesFromTheResourceNotTheHost | with `WithAuth`, GET and HEAD, at `/.well-known/oauth-protected-resource` and its `/mcp` twin: RFC 9728 documents of the `resource` argument; with `/healthz` and `/_explorer` the only public paths, compared exactly (TestAuthPublicPathsAreExactAndAskNoOne); not decided yet: Promised is Calvin's call before the first tag |
 | `GET /_explorer` | Experimental | TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer | the path; the page is not promised |
 | `/` | Not promised | none | where `Run` mounts the API; `WithBasePath` moves it |
 | `ETag` | Experimental | TestETagAndIfMatch | the version of a record, opaque to a client; not decided yet: Promised is Calvin's call before the first tag |
@@ -105,6 +110,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | Event members | Experimental | TestOutboxDocIsTheExample, TestAHandlerGetsOneEventPerWriteAndNoActor, TestRunDeliversAndStops | `ID` is the same on every delivery; members may be added. Experimental with the handler that delivers them, which is Experimental |
 | Range filters Lt, Lte, Gt, Gte | Experimental | TestRangesAndTheOwnerInAScope, TestRangeAndOwnerScopes | the Go names that make a scope filter, as the `_gt`, `_gte`, `_lt` and `_lte` suffixes of the wire; a name of the Go API, so it would be promised before v1.0.0; not decided yet: Promised is Calvin's call before the first tag |
 | WithMiddleware | Experimental | TestWithMiddlewareRunsInsideTheGuardAndTheDeadline, TestTwoMiddlewaresTheFirstGivenIsOutermost | its place: after the deadline and the Host check, before every path, the first given outermost; nil is refused; not decided yet: Promised is Calvin's call before the first tag |
+| WithAuth Verifier Principal PrincipalFrom ErrInvalidToken | Experimental | TestAuthTheAudienceIsThePathsOwn, TestAuthTheVerifierCannotLetARequestThroughByFailing, TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules | the pipeline of docs/auth.md: its place (inside the Host check and the deadline, before every WithMiddleware), the audiences, the statuses; not decided yet: Promised is Calvin's call before the first tag |
 | WithHandler | Experimental | TestAHandlerGetsOneEventPerWriteAndNoActor | delivery at least once; the function type may change |
 | Hook | Experimental | TestAHookRunsInBatchAndMCP | a pure function of its arguments; its type may change |
 
@@ -132,7 +138,7 @@ None before the first tag: a thing is renamed. After it, a thing is marked depre
 
 ## Rows the test cannot see
 
-Plain-word rows, not checked against the code: the exit codes, the naming rule of the tables, the start check, the action strings, the `Request` and `Event` members, `WithMiddleware`, `WithHandler`, Hook, the control names (`search` and `batch` too), the OpenAPI names, the Go API, the log lines. A name built at run time, passed through a variable or declared in another package is not seen by the test (a header, a route or a flag given that way); an environment variable read by such a name is an error. The explorer's headers are found through a local `h := w.Header()`. The test lists what the code lets it find: the commands, flags, variables, routes, headers, query names and suffixes, codes, the control and action words of the operations table, the MCP tools, `z0_` and `z0.` names in string literals, the media type, `atlas.sum`.
+Plain-word rows, not checked against the code: the exit codes, the naming rule of the tables, the start check, the action strings, the `Request` and `Event` members, `WithMiddleware`, `WithAuth` and its four names, the metadata paths, `WithHandler`, Hook, the control names (`search` and `batch` too), the OpenAPI names, the Go API, the log lines. A name built at run time, passed through a variable or declared in another package is not seen by the test (a header, a route or a flag given that way); an environment variable read by such a name is an error. The explorer's headers are found through a local `h := w.Header()`. The test lists what the code lets it find: the commands, flags, variables, routes, headers, query names and suffixes, codes, the control and action words of the operations table, the MCP tools, `z0_` and `z0.` names in string literals, the media type, `atlas.sum`.
 
 ## Rows without a pinning test
 

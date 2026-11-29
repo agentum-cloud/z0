@@ -93,9 +93,8 @@ type authConfig struct {
 }
 
 const (
-	wellKnown    = "/.well-known/oauth-protected-resource"
-	explorerPath = "/_explorer"
-	maxToken     = 8192 // bytes: z0's limit against header abuse, below the 1 MiB of net/http
+	wellKnown = "/.well-known/oauth-protected-resource"
+	maxToken  = 8192 // bytes: z0's limit against header abuse, below the 1 MiB of net/http
 )
 
 // authErr is the declaration error of WithAuth, nil when it was not given or is right.
@@ -172,10 +171,8 @@ func b64token(t string) bool {
 	}) < 0
 }
 
-// panicked is what call returns for a verifier that panicked.
-type panicked struct{ value any }
-
-func (p panicked) Error() string { return fmt.Sprint("verifier panic: ", p.value) }
+// errPanic is what call wraps for a verifier that panicked.
+var errPanic = errors.New("verifier panic")
 
 // call runs the verifier on a goroutine of its own, so that a panic is caught and a verifier that does not look at ctx cannot hold
 // the request past its deadline.
@@ -189,7 +186,7 @@ func (a authConfig) call(ctx context.Context, token string) (Principal, error) {
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				done <- result{err: panicked{v}}
+				done <- result{err: fmt.Errorf("%w: %v", errPanic, v)}
 			}
 		}()
 		p, err := a.verify(ctx, token)
@@ -214,7 +211,7 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 		if !errors.Is(err, context.Canceled) { // the client went away, nothing to look into
 			slog.ErrorContext(ctx, "z0: verifier failed", "error", strings.ReplaceAll(err.Error(), token, "[token]"))
 		}
-		if _, ok := errors.AsType[panicked](err); ok {
+		if errors.Is(err, errPanic) {
 			return p, http.StatusInternalServerError
 		}
 		return p, http.StatusServiceUnavailable
@@ -265,7 +262,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			}
 		})
 	}
-	public := map[string]http.Handler{"/healthz": next, explorerPath: next, wellKnown: metadata("")}
+	public := map[string]http.Handler{"/healthz": next, "/_explorer": next, wellKnown: metadata("")}
 	if mcp {
 		public[wellKnown+"/mcp"] = metadata("/mcp")
 	} else {
