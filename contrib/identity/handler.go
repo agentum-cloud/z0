@@ -1,0 +1,209 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type credentials struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// read decodes the one JSON object of the body (at most 16 KiB: a password of 1024 bytes escaped as \uXXXX is 6 KiB) and checks
+// the password length. It answers the error itself and returns false.
+func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with email and password", 0)
+		return c, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with email and password", 0)
+		return c, false
+	}
+	if len(c.Password) < minPassword || len(c.Password) > maxPassword {
+		problem(w, http.StatusBadRequest, "invalid_request", "the password must be 8 to 1024 bytes", 0)
+		return c, false
+	}
+	return c, true
+}
+
+// gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.
+func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, account bool) bool {
+	ok, retry, err := m.thr.attempt(r.Context(), kind, key, m.addr(r), account)
+	switch {
+	case err != nil:
+		slog.Error("identity: the throttle could not decide", "error", err)
+		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+	case !ok:
+		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", retry)
+	default:
+		return true
+	}
+	return false
+}
+
+// hashFailed answers for a hash that could not run.
+func hashFailed(w http.ResponseWriter, err error) {
+	if !errors.Is(err, errBusy) {
+		slog.Error("identity: hashing failed", "error", err)
+	}
+	problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", time.Second)
+}
+
+// signup answers 202 with an empty challenge whether the address is new or taken: no second user, no sign of the first.
+func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
+	if !m.cfg.SignupOpen {
+		problem(w, http.StatusNotFound, "not_found", "no such route", 0)
+		return
+	}
+	c, ok := read(w, r)
+	if !ok {
+		return
+	}
+	key, err := EmailKey(c.Email)
+	if err != nil {
+		problem(w, http.StatusBadRequest, "invalid_request", "the email is not accepted", 0)
+		return
+	}
+	if !m.gate(w, r, "signup", key, false) {
+		return
+	}
+	hash, err := m.hash.make(r.Context(), c.Password) // before the transaction: it can run ten times
+	if err != nil {
+		hashFailed(w, err)
+		return
+	}
+	if _, _, err := m.insertUser(r.Context(), c.Email, key, hash); err != nil {
+		slog.Error("identity: signup failed", "error", err)
+		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"challenge": map[string]any{}})
+}
+
+// login checks a password. Every failure is the same 401: a wrong password, an unknown email, a user with no password, a disabled
+// user, an unverified one when Config.RequireVerified is set. The hash runs for all of them (an unknown email against a dummy).
+func (m *Module) login(w http.ResponseWriter, r *http.Request) {
+	c, ok := read(w, r)
+	if !ok {
+		return
+	}
+	key, err := EmailKey(c.Email)
+	valid := err == nil
+	if !valid {
+		key = strings.ToLower(c.Email)
+	}
+	if !m.gate(w, r, "login", key, true) {
+		return
+	}
+	var acct Account
+	var stored string
+	var found bool
+	if valid {
+		if acct, stored, found, err = m.account(r.Context(), key); err != nil {
+			slog.Error("identity: reading the account failed", "error", err)
+			problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+			return
+		}
+	}
+	real := found && stored != ""
+	if !real {
+		stored = m.dummy
+	}
+	match, rehash, err := m.hash.check(r.Context(), c.Password, stored)
+	if errors.Is(err, errBadHash) {
+		slog.Error("identity: a stored hash is refused", "user", acct.ID)
+		invalidCredentials(w)
+		return
+	}
+	if err != nil {
+		hashFailed(w, err)
+		return
+	}
+	if !real || !match || acct.DisabledAt != nil || (m.cfg.RequireVerified && acct.EmailVerifiedAt == nil) {
+		invalidCredentials(w)
+		return
+	}
+	if rehash {
+		m.rehash(r.Context(), acct.ID, stored, c.Password)
+	}
+	token, exp, err := m.cfg.Tokens.Issue(r.Context(), acct.ID)
+	if err != nil {
+		slog.Error("identity: issuing a token failed", "error", err)
+		problem(w, http.StatusInternalServerError, "server_error", "the token could not be issued", 0)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(exp / time.Second)})
+}
+
+// rehash replaces a hash made with other parameters, compare-and-swap: a password changed in between is left alone. The hash is made
+// before the transaction; a failure is logged and the login goes on, the next one tries again.
+func (m *Module) rehash(ctx context.Context, id, old, password string) {
+	fresh, err := m.hash.make(ctx, password)
+	if err == nil {
+		err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+			_, e := tx.Exec(ctx, `UPDATE identity.password SET hash = $1, changed_at = now() WHERE user_id = $2 AND hash = $3`, fresh, id, old)
+			return e
+		})
+	}
+	if err != nil {
+		slog.Warn("identity: the rehash failed", "user", id, "error", err)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// docs is the OpenAPI fragment of the two routes.
+func (m *Module) docs() []byte {
+	op := func(summary string, ok int, okDesc string, okSchema string, errs ...int) map[string]any {
+		resp := map[string]any{}
+		for _, e := range errs {
+			resp[strconv.Itoa(e)] = map[string]any{"description": http.StatusText(e), "content": map[string]any{"application/problem+json": map[string]any{"schema": ref("identity_error")}}}
+		}
+		resp[strconv.Itoa(ok)] = map[string]any{"description": okDesc, "content": map[string]any{"application/json": map[string]any{"schema": ref(okSchema)}}}
+		return map[string]any{"post": map[string]any{
+			"summary": summary, "tags": []string{"identity"}, "security": []any{},
+			"requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": ref("identity_credentials")}}},
+			"responses":   resp,
+		}}
+	}
+	str := map[string]any{"type": "string"}
+	b, _ := json.Marshal(map[string]any{
+		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password."}},
+		"paths": map[string]any{
+			m.cfg.Prefix + "/signup": op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 429, 503),
+			m.cfg.Prefix + "/login":  op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 429, 503),
+		},
+		"components": map[string]any{"schemas": map[string]any{
+			"identity_credentials": map[string]any{"type": "object", "required": []string{"email", "password"}, "additionalProperties": false,
+				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "8 to 1024 bytes."}}},
+			"identity_challenge": map[string]any{"type": "object", "properties": map[string]any{"challenge": map[string]any{"type": "object"}}},
+			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
+				"properties": map[string]any{"access_token": str, "token_type": map[string]any{"type": "string", "enum": []string{"Bearer"}}, "expires_in": map[string]any{"type": "integer"}}},
+			"identity_error": map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "integer"}, "title": str, "code": str, "detail": str}},
+		}},
+	})
+	return b
+}
+
+func ref(name string) map[string]any { return map[string]any{"$ref": "#/components/schemas/" + name} }

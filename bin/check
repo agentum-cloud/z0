@@ -21,7 +21,7 @@ echo "licenses";      bin/licenses -check
 echo "generate";      go run ./cmd/z0 generate -check ./examples/orders/z0/schema
 echo "go test";       go test -race -count=1 ./...
 # each module of contrib/ is a module of its own (z0 must not depend on Casbin or a JOSE library): ./... above does not reach them
-for m in casbin oidc; do
+for m in casbin oidc identity; do
 	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...)
 done
 # the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
