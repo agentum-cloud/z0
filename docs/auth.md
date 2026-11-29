@@ -35,7 +35,25 @@ Without `WithAuth`, `Z0_TOKEN` is not read.
 
 1. Stdio or development: `Z0_TOKEN` of the agent's host, or no `WithAuth` at all.
 2. A small team: static tokens, as `ExampleWithAuth` does (compare with `crypto/subtle.ConstantTimeCompare`).
-3. An organisation: the verifier checks the JWT of its IdP (`contrib/oidc` is to come).
+3. An organisation: the verifier checks the JWT of its IdP: `contrib/oidc` (next section).
+
+## With an OpenID Connect provider
+
+`contrib/oidc` (a module of its own, `github.com/agentum-cloud/z0/contrib/oidc`, so z0 depends on no JOSE library) is the `Verifier` for the JWT access tokens of
+Keycloak, Auth0, Entra, ZITADEL or any provider with a discovery document:
+
+```go
+issuer := "https://idp.example.com/realms/acme" // what the tokens hold in iss, to the last character
+verify, err := oidc.New(ctx, issuer)
+if err != nil { log.Fatal(err) }
+z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, issuer))
+```
+
+It checks the signature (RS256, ES256 and EdDSA; never `none` or HS256) against the key set of the provider, `iss` exactly, `exp` and `nbf` (30 s of skew) and
+a `sub`, which becomes the actor. `aud` is carried as `Principal.Audience` and z0 checks it; `scope` or `scp` become `Scopes`; `Claims` holds every claim, so a rule
+reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken` (401); a key set that does not answer is not (503). The key set is asked for again at
+most once per 10 s. An opaque access token is refused: it needs introspection, which is not done. The options, the claim names of each provider and two issuers at once:
+`contrib/oidc/README.md`.
 
 ## Scopes: a rule asks, the client steps up
 

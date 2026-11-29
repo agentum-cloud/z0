@@ -20,6 +20,8 @@ echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$ou
 echo "licenses";      bin/licenses -check
 echo "generate";      go run ./cmd/z0 generate -check ./examples/orders/z0/schema
 echo "go test";       go test -race -count=1 ./...
-# contrib/casbin is a module of its own (z0 must not depend on Casbin): ./... above does not reach it
-echo "contrib/casbin"; (cd contrib/casbin && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...)
+# each module of contrib/ is a module of its own (z0 must not depend on Casbin or a JOSE library): ./... above does not reach them
+for m in casbin oidc; do
+	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...)
+done
 echo "bin/check: ok"
