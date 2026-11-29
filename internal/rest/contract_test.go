@@ -6,8 +6,10 @@ package rest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -266,5 +268,82 @@ func TestAnIdempotencyKeyIsKeptForAtLeastADay(t *testing.T) {
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k-day")
 	if age := time.Since(since); age < 24*time.Hour || age > 24*time.Hour+time.Minute {
 		t.Errorf("a key is looked up %v back, want a day", age)
+	}
+}
+
+// The defaults of a list, which a client relies on without writing them: 50 records a page, at most 200 (more is refused, not cut), and
+// created_at then id ascending.
+func TestTheDefaultsOfAList(t *testing.T) {
+	h := newServer(t)
+	for i := range 51 {
+		create(t, h, fmt.Sprintf(`{"number":"N%d"}`, i))
+	}
+	var page struct {
+		Items []model.Record
+		Next  string
+	}
+	unmarshal(t, do(h, "GET", "/orders", "").Body.Bytes(), &page)
+	if len(page.Items) != 50 || page.Next == "" {
+		t.Fatalf("a list with no limit has %d records and next %q, want 50 and a next", len(page.Items), page.Next)
+	}
+	var prev time.Time
+	prevID := ""
+	for _, it := range page.Items {
+		at, err := time.Parse(time.RFC3339Nano, it["created_at"].(string))
+		id := it["id"].(string)
+		if err != nil || at.Before(prev) || at.Equal(prev) && id < prevID {
+			t.Fatalf("the order is not created_at then id ascending at %v %s after %v %s: %v", at, id, prev, prevID, err)
+		}
+		prev, prevID = at, id
+	}
+	if w := do(h, "GET", "/orders?limit=200", ""); w.Code != 200 {
+		t.Errorf("limit=200: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/orders?limit=201", ""); w.Code != 400 || codeOf(t, w) != "invalid_query" {
+		t.Errorf("limit=201: %d %s", w.Code, w.Body)
+	}
+}
+
+// What a write means on the wire, spelt by hand (docs/stability.md section 3): PATCH is RFC 7396 (null clears), PUT replaces (an optional
+// field left out is cleared, a Default is applied again), an id is a lower-case UUID v4 that a client may choose on create, a time is
+// RFC 3339 in UTC with 0 to 6 fraction digits, and a batch answers 200 with results of op, status and record.
+func TestTheMeaningOfAWriteOnTheWire(t *testing.T) {
+	h := ticketServer(t)
+	id4 := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	rfc := regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$`)
+	mine := "0f4db817-0715-4036-b7a8-f5335d0a73f4"
+	w := call(h, "POST", "/tickets", `{"id":"`+mine+`","title":"abc","status":"closed","priority":5,"reporter":"a@example.com","points":2}`, nil)
+	var rec map[string]any
+	unmarshal(t, w.Body.Bytes(), &rec)
+	if w.Code != 201 || rec["id"] != mine || !id4.MatchString(rec["id"].(string)) || !rfc.MatchString(rec["created_at"].(string)) || !rfc.MatchString(rec["updated_at"].(string)) {
+		t.Fatalf("a create with the id of the client: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "POST", "/tickets", `{"title":"abc"}`, nil); w.Code != 201 || !id4.MatchString(strings.Trim(strings.Split(w.Header().Get("Location"), "/")[2], " ")) {
+		t.Errorf("a create with no id: %d %s %s", w.Code, w.Header().Get("Location"), w.Body)
+	}
+	path := "/tickets/" + mine
+	w = call(h, "PATCH", path, `{"reporter":null,"points":3}`, map[string]string{"If-Match": `"1"`})
+	rec = nil
+	unmarshal(t, w.Body.Bytes(), &rec)
+	if w.Code != 200 || rec["reporter"] != nil || rec["points"] != 3.0 || rec["title"] != "abc" || rec["status"] != "closed" || rec["priority"] != 5.0 {
+		t.Errorf("a patch clears with null and keeps the rest: %d %s", w.Code, w.Body)
+	}
+	w = call(h, "PUT", path, `{"title":"abcd"}`, map[string]string{"If-Match": `"2"`})
+	rec = nil
+	unmarshal(t, w.Body.Bytes(), &rec)
+	if w.Code != 200 || rec["title"] != "abcd" || rec["status"] != "open" || rec["priority"] != 3.0 || rec["points"] != nil || rec["reporter"] != nil {
+		t.Errorf("a put replaces: the Defaults come back and the optional fields are cleared: %d %s", w.Code, w.Body)
+	}
+	w = call(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":{"title":"abc"}}]}`, nil)
+	var b struct {
+		Results []struct {
+			Op     string
+			Status int
+			Record model.Record
+		}
+	}
+	unmarshal(t, w.Body.Bytes(), &b)
+	if w.Code != 200 || len(b.Results) != 1 || b.Results[0].Op != "create" || b.Results[0].Status != 201 || b.Results[0].Record["title"] != "abc" {
+		t.Errorf("a batch: %d %s", w.Code, w.Body)
 	}
 }
