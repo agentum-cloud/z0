@@ -19,7 +19,7 @@ z0.Run(append(schema.All, id.Resources()...), id.Options()...) // or declare you
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
 `fs.FS` with the SQL: copy the files into your migration directory under names that sort **after** the migration that creates
-`users`, then run `migrate hash`:
+`users` (the shipped file is dated 2026-11-29: rename it when your `users` migration is newer), then run `migrate hash`:
 
 ```
 identity.password (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, hash text, changed_at)
@@ -76,12 +76,16 @@ Each attempt writes one row per key to `identity.attempt` in a transaction of it
 counts the rows of each key in the window (`at >= now() - window`, closed); the attempt is admitted iff the count is at most the limit, so
 under any interleaving at most the limit are judged. Keys: (email, address) 5 per 15 minutes; address 50 per 15 minutes (an IPv4 address as is,
 an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
-cannot use up the owner's budget. A refused attempt costs no hash; the success of a login writes and reads nothing of the table. The read-only
-transactions are `DEFERRABLE`, which keeps a flood from filling PostgreSQL's SSI conflict pool and failing the owner's request. Rows older than two
+cannot use up the owner's budget. A refused attempt costs no hash; the success of a login writes and reads nothing of the table. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
+`DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
+Every write is `SERIALIZABLE` and retried. Rows older than two
 hours are deleted by a goroutine every minute; `Close` stops it.
 
 The address is `RemoteAddr`. Behind a reverse proxy set `Config.TrustedProxies`: for a request that arrives from one of them the address is
 the first hop of `X-Forwarded-For`, from the right, that is not a proxy. Without it a header is never read.
+
+Known limits: a refused attempt still writes two rows (fsynced), so put an ordinary rate limiter in front of the two routes; a holder of a whole IPv6 /48
+can rotate its /64s past the address key (the pair and account keys still hold).
 
 ## Tests
 
