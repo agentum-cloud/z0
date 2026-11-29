@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/memstore"
@@ -234,5 +235,36 @@ func TestTheRemainingProblemCodesHaveTheirStatuses(t *testing.T) {
 	unmarshal(t, w.Body.Bytes(), &p)
 	if w.Code != 400 || len(p.Errors) != 1 || p.Errors[0].Code != "invalid_operation" {
 		t.Errorf("an operation of a batch at fault: %d %s", w.Code, w.Body)
+	}
+}
+
+// sinceSpy keeps the "since" that the handler asks LoadKey for.
+type sinceSpy struct {
+	model.Store
+	since *time.Time
+}
+
+func (s sinceSpy) Do(ctx context.Context, fn func(model.Tx) error) error {
+	return s.Store.Do(ctx, func(tx model.Tx) error { return fn(spyTx{tx, s.since}) })
+}
+
+type spyTx struct {
+	model.Tx
+	since *time.Time
+}
+
+func (t spyTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {
+	*t.since = since
+	return t.Tx.LoadKey(actor, key, since)
+}
+
+// docs/stability.md promises a retention of at least 24 hours: a key is looked up with a "since" a day back, so one kept 23 hours and
+// 59 minutes ago replays and only an older one is forgotten.
+func TestAnIdempotencyKeyIsKeptForAtLeastADay(t *testing.T) {
+	var since time.Time
+	h := mustHandler(t, sinceSpy{memstore.New(order), &since})
+	keyed(h, "POST", "/orders", `{"number":"A"}`, "k-day")
+	if age := time.Since(since); age < 24*time.Hour || age > 24*time.Hour+time.Minute {
+		t.Errorf("a key is looked up %v back, want a day", age)
 	}
 }

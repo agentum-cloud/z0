@@ -60,3 +60,10 @@ func TestASignalDrainsAndExitsZero(t *testing.T) {
 		}
 	}
 }
+
+// The purge forgets a key only when it is older than a day: docs/stability.md promises a retention of at least 24 hours.
+func TestTheKeysAreForgottenOnlyAfterADay(t *testing.T) {
+	if keyAge < 24*time.Hour {
+		t.Errorf("the purge forgets keys older than %v", keyAge)
+	}
+}
