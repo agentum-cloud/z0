@@ -65,8 +65,8 @@ so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origi
 write) and the 30 second deadline, outside `WithAuth` and every `WithMiddleware`; `h` gets the request without an `Authorization` header
 and with no actor or principal, as `/healthz` does, and checks what it needs itself. Without `WithAuth` it is a mounted route. `New` and
 `Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
-`mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. A route that needs the token goes in a
-`WithMiddleware`, which sees `PrincipalFrom`.
+`mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
+`http.MaxBytesReader`. A route that needs the token goes in a `WithMiddleware`, which sees `PrincipalFrom`.
 
 ## Scopes: a rule asks, the client steps up
 

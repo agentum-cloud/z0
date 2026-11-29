@@ -9,9 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -88,9 +91,10 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 // WithPublic serves h at each of paths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with no
 // token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
 // and Origin check and the 30 second deadline, outside [WithAuth] and the [WithMiddleware] functions, and h sees no Authorization header
-// and no [Principal] or actor, as /healthz does. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", and
-// must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer, .well-known); a path given twice,
-// a nil h or no path is refused by [New] and [Run] (exit 2).
+// and no [Principal] or actor, as /healthz does. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
+// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer,
+// .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
+// size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
 func WithPublic(h http.Handler, paths ...string) Option {
 	return func(c *config) {
 		if c.public == nil {
@@ -115,10 +119,10 @@ func (c config) publicFault(rs []model.Resource) error {
 		taken[r.Plural] = true
 	}
 	err := c.publicErr
-	for p := range c.public {
+	for _, p := range slices.Sorted(maps.Keys(c.public)) {
 		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
-		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] {
-			err = errors.Join(err, fmt.Errorf("WithPublic: %q is not a path a module may take: it must start with / and not be / or begin with a resource or a name of z0", p))
+		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
+			err = errors.Join(err, fmt.Errorf("WithPublic: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", p))
 		}
 	}
 	return err

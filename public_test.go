@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -93,14 +94,63 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 		"twice at once":  {WithPublic(ok, "/a", "/a")},
 		"nil":            {WithPublic(nil, "/a")},
 		"no path":        {WithPublic(ok)},
+		"query":          {WithPublic(ok, "/auth?x")},
+		"fragment":       {WithPublic(ok, "/auth#x")},
+		"escape":         {WithPublic(ok, "/auth/%74oken")},
+		"double slash":   {WithPublic(ok, "//healthz")},
+		"dot dot":        {WithPublic(ok, "/auth/../healthz")},
 	} {
 		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
 		if err == nil || !strings.Contains(err.Error(), "WithPublic") || exitCode(err) != 2 {
 			t.Errorf("%s: New: %v", name, err)
 		}
-		var e syncBuffer
-		if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, opts...); code != 2 {
-			t.Errorf("%s: Run exits %d: %s", name, code, e.String())
+		for _, cmd := range []string{"serve", "mcp"} {
+			var e syncBuffer
+			if code := run(context.Background(), []string{cmd}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, opts...); code != 2 {
+				t.Errorf("%s: %s exits %d: %s", name, cmd, code, e.String())
+			}
 		}
+	}
+}
+
+// The text of the refusal is the same on every run: the paths are read in order, not in the order of a map.
+func TestWithPublicRefusalTextIsStable(t *testing.T) {
+	ok := http.NotFoundHandler()
+	var first string
+	for i := 0; i < 20; i++ {
+		_, err := New([]Interface{Order{}}, InMemory(), WithPublic(ok, "/orders", "/mcp", "x", "/"))
+		if err == nil {
+			t.Fatal("accepted")
+		}
+		if i == 0 {
+			first = err.Error()
+		} else if err.Error() != first {
+			t.Fatalf("the text changed:\n%s\n%s", first, err)
+		}
+	}
+}
+
+// A public path has the 30 second deadline of every request and none of the WithMiddleware functions.
+func TestWithPublicHasTheDeadlineAndSkipsMiddleware(t *testing.T) {
+	var left time.Duration
+	var hasDeadline bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var d time.Time
+		d, hasDeadline = r.Context().Deadline()
+		left = time.Until(d)
+	})
+	ran := 0
+	mw := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ran++; next.ServeHTTP(w, r) })
+	})
+	_, ts := memoryApp(t, []Interface{Order{}}, mw, WithPublic(h, "/pub"))
+	if code, _ := send(t, "GET", ts.URL+"/pub", "", ""); code != 200 || !hasDeadline || left < 25*time.Second || left > 30*time.Second {
+		t.Errorf("status %d, deadline %v, %v left, want one of about 30 s", code, hasDeadline, left)
+	}
+	if ran != 0 {
+		t.Errorf("a WithMiddleware function ran on a public path")
+	}
+	if send(t, "GET", ts.URL+"/orders", "", ""); ran != 1 {
+		t.Errorf("the WithMiddleware function did not run on the API: %d", ran)
 	}
 }

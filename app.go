@@ -54,9 +54,6 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if err != nil {
 		return nil, wrongSetup(err)
 	}
-	if err := c.publicFault(rs); err != nil {
-		return nil, wrongSetup(err)
-	}
 	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return nil, err
