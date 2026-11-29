@@ -36,6 +36,20 @@ func (Note) Policy() z0.Rule {
 	}
 }
 
+func appOf(t *testing.T, p *provider) *z0.App {
+	t.Helper()
+	v, err := New(context.Background(), p.srv.URL) // the default refresh time: the gate is on the path
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := z0.New([]z0.Interface{Note{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	return app
+}
+
 func call(app *z0.App, method, path, body, token string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Host = "localhost"
@@ -52,15 +66,7 @@ func call(app *z0.App, method, path, body, token string) *httptest.ResponseRecor
 func TestThroughZ0(t *testing.T) {
 	a, b := newKey(t, "a", "RS256"), newKey(t, "b", "ES256")
 	p := newProvider(t, a)
-	v, err := New(context.Background(), p.srv.URL, WithKeyRefresh(0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New([]z0.Interface{Note{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
+	app := appOf(t, p)
 	exp := time.Now().Add(time.Hour).Unix()
 	tok := func(k key, kv ...any) string {
 		return k.sign(t, p.claims(append([]any{"exp", exp, "sub", "ann"}, kv...)...))
@@ -100,13 +106,17 @@ func TestThroughZ0(t *testing.T) {
 		t.Errorf("read scope on GET: %d", w.Code)
 	}
 
-	// the key set goes away: a key it holds still verifies, one it has not fetched is 503, never 401 and never anonymous
-	p.publish(b)
+	// the key set goes away: a key it holds still verifies
 	p.srv.Close()
 	if w := call(app, "GET", "/notes", "", tok(a)); w.Code != 200 {
 		t.Errorf("a cached key during the outage: %d", w.Code)
 	}
+
+	// a key set that was never had is 503, never 401 and never anonymous
+	down := newProvider(t, b)
+	app = appOf(t, down)
+	down.srv.Close()
 	if w := call(app, "GET", "/notes", "", tok(b)); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("an uncached key during the outage: %d, want 503: %s", w.Code, w.Body)
+		t.Errorf("no key set: %d, want 503: %s", w.Code, w.Body)
 	}
 }

@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/agentum-cloud/z0 v0.0.0
 	github.com/coreos/go-oidc/v3 v3.21.0
-	github.com/go-jose/go-jose/v4 v4.1.4
+	github.com/go-jose/go-jose/v4 v4.1.9
 )
 
 require (

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -360,4 +361,96 @@ func TestTheMappersAndOptions(t *testing.T) {
 	accept(t, v, tok)
 	v, _ = verifierOf(t, p, WithAudience("https://other.example.com"))
 	refuse(t, v, tok)
+}
+
+// A redirect is not followed, whatever the refresh time: the keys of the other address are not trusted, and it is an outage.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	for _, refresh := range []time.Duration{0, 10 * time.Second} {
+		other := newProvider(t, k) // it has the keys of the token
+		p := newProvider(t)
+		p.jwksURI, p.jwksTo = p.srv.URL+"/redirect", other.srv.URL+"/jwks"
+		v, _ := verifierOf(t, p, WithKeyRefresh(refresh))
+		outage(t, v, k.sign(t, p.claims()))
+		if n := other.jwksHits.Load(); n != 0 {
+			t.Errorf("refresh %v: the redirect was followed (%d requests)", refresh, n)
+		}
+	}
+	// the discovery document of another issuer that says the issuer asked for
+	p := newProvider(t, k)
+	other := newProvider(t, k)
+	other.issuer = p.srv.URL
+	p.discTo = other.srv.URL + "/.well-known/openid-configuration"
+	if _, err := New(context.Background(), p.srv.URL); err == nil || errors.Is(err, z0.ErrInvalidToken) {
+		t.Errorf("a redirecting discovery: %v", err)
+	}
+	if n := other.discHits.Load(); n != 0 {
+		t.Errorf("the discovery redirect was followed (%d requests)", n)
+	}
+}
+
+func TestTheTokenCap(t *testing.T) {
+	k := newKey(t, "k", "ES256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	accept(t, v, k.sign(t, p.claims("pad", strings.Repeat("x", 8<<10))))
+	refuse(t, v, k.sign(t, p.claims("pad", strings.Repeat("x", 16<<10))))
+}
+
+// fakeKeys is a key set that is throttled once, as the one of a request that asks again just after another one fetched the keys.
+type fakeKeys struct {
+	calls   int
+	payload []byte
+}
+
+func (f *fakeKeys) VerifySignature(context.Context, string) ([]byte, error) {
+	f.calls++
+	if f.calls == 1 {
+		return nil, fmt.Errorf("fetching keys %w", errThrottled)
+	}
+	return f.payload, nil
+}
+
+func TestAThrottledFetchLooksInTheCacheAgain(t *testing.T) {
+	k := newKey(t, "k", "ES256")
+	p := newProvider(t, k)
+	payload, _ := json.Marshal(p.claims())
+	f := &fakeKeys{payload: payload}
+	vv := &verifier{c: config{now: newClock().now, skew: time.Minute}, issuer: p.srv.URL, algs: []jose.SignatureAlgorithm{jose.ES256}, gate: &gate{}, keys: f}
+	if _, err := vv.verify(context.Background(), k.sign(t, p.claims())); err != nil || f.calls != 2 {
+		t.Errorf("err %v after %d calls, want none after 2", err, f.calls)
+	}
+}
+
+// The fetch of a request that has gone away fails on its own time: the failure is kept, so that the next tokens within the
+// interval are an outage and not "no key".
+func TestTheGateKeepsTheFailureOfAFetchNobodyWaitsFor(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	p.jwksStatus.Store(503)
+	p.jwksDelay.Store(int64(150 * time.Millisecond))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := v(ctx, k.sign(t, p.claims())); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want the deadline", err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	outage(t, v, k.sign(t, p.claims()))
+}
+
+// A Google ID token has the client id as aud: WithAudience asks for it and WithClaims names the audience z0 compares.
+func TestAnIDTokenWithTheClientIDAsAudience(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	const client = "1234987819200.apps.googleusercontent.com"
+	v, _ := verifierOf(t, p, WithAudience(client), WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
+		pr.Audience = []string{"https://api.example.com"}
+		return pr, nil
+	}))
+	got := accept(t, v, k.sign(t, p.claims("aud", client)))
+	if !slices.Equal(got.Audience, []string{"https://api.example.com"}) || got.Claims["aud"] != client {
+		t.Errorf("%+v", got)
+	}
+	refuse(t, v, k.sign(t, p.claims("aud", "another-client")))
 }

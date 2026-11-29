@@ -15,6 +15,9 @@ import (
 type capBody struct{ base http.RoundTripper }
 
 func (c capBody) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := secure(r.URL.String()); err != nil { // belt and braces: whatever the client is about to fetch obeys the rule
+		return nil, fmt.Errorf("oidc: %w", err)
+	}
 	resp, err := c.base.RoundTrip(r)
 	if err == nil {
 		resp.Body = http.MaxBytesReader(nil, resp.Body, maxBody)

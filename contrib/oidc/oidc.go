@@ -116,6 +116,9 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 	}
 	capped := capBody{base}
 	disc, keys := *hc, *hc
+	// A redirect would take the address out of the rule of secure (another scheme, another host) and the keys of there would be trusted.
+	disc.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("oidc: the discovery address redirects") }
+	keys.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("oidc: the key set address redirects") }
 	disc.Transport = capped
 	g := &gate{base: capped, every: c.refresh, now: c.now}
 	keys.Transport = g
@@ -158,7 +161,7 @@ type verifier struct {
 	issuer string
 	algs   []jose.SignatureAlgorithm
 	gate   *gate
-	keys   *goidc.RemoteKeySet
+	keys   goidc.KeySet
 }
 
 // bad is a token that is refused; reason is a fixed word, never a part of the token.
@@ -178,6 +181,9 @@ func (v *verifier) verify(ctx context.Context, raw string) (z0.Principal, error)
 	if errors.Is(err, errThrottled) { // the keys arrived between the cache and the fetch of a request: look again
 		payload, err = v.keys.VerifySignature(ctx, raw)
 	}
+	// go-oidc says "no key verifies" with a plain errors.New and wraps nothing else the same way, so the text is all there is to tell a
+	// bad signature from an outage. The version is pinned in go.mod and TestAnOutageIsNotAnInvalidToken and TestUnknownKeyRefreshIsLimited
+	// fail when a new text turns the one into the other.
 	switch {
 	case err == nil:
 	case errors.Is(err, errThrottled), err.Error() == "failed to verify id token signature":

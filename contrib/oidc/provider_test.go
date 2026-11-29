@@ -106,6 +106,7 @@ type provider struct {
 	srv                *httptest.Server
 	issuer             string // what the discovery document says
 	jwksURI            string // what it says of the key set, when not empty
+	discTo, jwksTo     string // where /.well-known/openid-configuration and /redirect redirect to, when not empty
 	discHits, jwksHits atomic.Int32
 	jwksStatus         atomic.Int32 // 0 is 200
 	jwksDelay          atomic.Int64 // ns
@@ -134,8 +135,14 @@ func (p *provider) publish(keys ...key) {
 
 func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/redirect":
+		http.Redirect(w, r, p.jwksTo, http.StatusFound)
 	case "/.well-known/openid-configuration":
 		p.discHits.Add(1)
+		if p.discTo != "" {
+			http.Redirect(w, r, p.discTo, http.StatusFound)
+			return
+		}
 		uri := p.srv.URL + "/jwks"
 		if p.jwksURI != "" {
 			uri = p.jwksURI
