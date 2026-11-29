@@ -127,10 +127,38 @@ func sameValue(f model.Field, a, b any) bool {
 	return reflect.DeepEqual(a, b)
 }
 
+// PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
+// back; OpUpdate keeps the stored value. A Secret sent as null is removed (refused when required).
+func PrepareReplace(r model.Resource, rec model.Record) error {
+	model.StripSystem(rec)
+	normalize(r, rec)
+	for _, f := range r.Fields {
+		if f.Default != nil && rec[f.Name] == nil {
+			rec[f.Name] = model.DefaultValue(f)
+		}
+	}
+	return check(r, rec, func(f model.Field) bool { _, sent := rec[f.Name]; return f.Secret && !sent })
+}
+
+// keepSecrets is rec with each Secret field it leaves out set as old has it.
+func keepSecrets(r model.Resource, old, rec model.Record) model.Record {
+	for _, f := range r.Fields {
+		if _, sent := rec[f.Name]; f.Secret && !sent {
+			if v, ok := old[f.Name]; ok {
+				rec[f.Name] = v
+			}
+		}
+	}
+	return rec
+}
+
 // Check holds rec to the declared fields: no unknown key, required present, types
 // match, the limits kept. Its error is an *Invalid that lists every fault, the
 // declared fields in their order and then the unknown members in theirs.
-func Check(r model.Resource, rec model.Record) error {
+func Check(r model.Resource, rec model.Record) error { return check(r, rec, nil) }
+
+// check is Check without the fields that skip says (when it is not nil) are left to another check: they still count as known.
+func check(r model.Resource, rec model.Record, skip func(model.Field) bool) error {
 	var errs []FieldError
 	add := func(name, code, format string, args ...any) {
 		errs = append(errs, FieldError{"/" + name, code, fmt.Sprintf(format, args...)})
@@ -138,6 +166,9 @@ func Check(r model.Resource, rec model.Record) error {
 	known := map[string]bool{}
 	for _, f := range r.Fields {
 		known[f.Name] = true
+		if skip != nil && skip(f) {
+			continue
+		}
 		v, present := rec[f.Name]
 		switch {
 		case !present || v == nil:

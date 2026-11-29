@@ -73,7 +73,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	if err != nil {
 		return nil, err
 	}
-	return rec, emit(tx, r, op, rec, by)
+	return model.Hide(r, rec), emit(tx, r, op, rec, by) // the answer holds no Secret; the hook, the rule and the store had it
 }
 
 // done is the answer of an operation on a record that exists: what its commit returned, and true when it returned the record
@@ -161,7 +161,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 // there is no live record the actor can see.
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	old, rec, ok, err := target(ctx, tx, r, model.ActionUpdate, id, func(old model.Record) (model.Record, error) {
-		return model.StampUpdate(old, rec, by), nil
+		return keepSecrets(r, old, model.StampUpdate(old, rec, by)), nil
 	})
 	if err != nil || !ok {
 		return nil, false, err
@@ -176,9 +176,9 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	old, rec, ok, err := target(ctx, tx, r, model.ActionPatch, id, func(old model.Record) (model.Record, error) {
-		merged := model.Record(MergePatch(old, patch, true)) // a copy: a stored record is never changed in place
-		model.StripSystem(merged)                            // the stamp sets them again
-		if err := Check(r, merged); err != nil {
+		merged := model.Record(MergePatch(old, patch, true))                                                                      // a copy: a stored record is never changed in place
+		model.StripSystem(merged)                                                                                                 // the stamp sets them again
+		if err := check(r, merged, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }); err != nil { // a stored Secret is not held to limits that changed since
 			return nil, err
 		}
 		for k, v := range merged {
@@ -224,7 +224,7 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 		return nil, false, err
 	}
 	if model.IsLive(old) {
-		return old, true, nil
+		return model.Hide(r, old), true, nil
 	}
 	return done(commit(ctx, tx, r, model.ActionRestore, model.StampRestore(old, by), by))
 }

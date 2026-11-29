@@ -36,7 +36,7 @@ func (tx *pgTx) Get(resource, id string) (model.Record, bool, error) {
 	if !ok {
 		return nil, false, nil
 	}
-	recs, err := t.rows(tx.ctx, tx.q, t.sel+` WHERE "id" = $1`, u)
+	recs, err := t.rows(tx.ctx, tx.q, false, t.sel+` WHERE "id" = $1`, u)
 	if err != nil || len(recs) == 0 {
 		return nil, false, err
 	}

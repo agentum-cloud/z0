@@ -30,6 +30,7 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 			return err
 		}
 		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges)
+		rec = model.Hide(r, rec) // after embed, which reads the edges of rec
 		return err
 	})
 	return
@@ -105,9 +106,11 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 			}
 			q.After = pos
 		}
+		q.Answer = true
 		if recs, err = tx.List(r.Name, q); err != nil {
 			return err
 		}
+		defer model.HideAll(r, recs) // after embed, which reads the edges of recs
 		if len(edges) > 0 {
 			emb, err = embed(ctx, tx, r, recs[:min(len(recs), q.Limit-1)], edges)
 		}

@@ -113,6 +113,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
 | `Immutable()` | a create sets the field and no later write changes it: a replace or a patch that ends with another value (a hook's change too) is a 400 `invalid_record` with the code `immutable` at the field; the same value, or a patch that leaves it out, is fine; a delete and a restore are not affected; the explorer, `_fields` (`immutable`) and the OpenAPI description say so; z0 adds no database rule, a trigger is yours |
+| `Secret()` | the client writes the field and no answer holds it: see Secret below |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
 z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, which a write sends back in `If-Match`), `created_at`, `updated_at`, `deleted_at` and
@@ -137,6 +138,15 @@ The plural rule is that of go-openapi/inflect, and only the words of `TestNamesA
 member of `Values`); an empty list, more than 200 values or a bad one (the answer names its position) is 400 `invalid_query`.
 A repeated value changes nothing. A cursor is opaque: it is valid only for the filters and the sort of the list it came from (used with other
 ones it is 400), and it is not promised across releases.
+
+### Secret
+
+`Secret()` is for what the client sets and only the app reads back: the hash of a password, a TOTP key, a PIN. The value is written by a create, a replace or a patch, kept by the store, and seen by a Hook and a Rule (`rec`, `Request.Old`, `Request.New`). It is in no answer: not of the write that set it, nor of its replay with the same `Idempotency-Key` (the kept answer is cut before it is stored), a get, a list, an embedded target (`?expand=` cuts with the target's own Secret fields), a `/batch` result, a hypermedia document, an event, or the MCP tools. OpenAPI and `_fields` mark it `writeOnly: true`; it is required in the create schema only, because no answer has it. The length of a page and its `next` do not depend on the size of a Secret.
+
+- A PUT that leaves a Secret out keeps the stored value, so the client that reads a record and sends it back loses nothing; `null` removes it, or is a 400 when the field is required. A patch checks only the Secret members it sends: a stored value is not held to a limit raised later.
+- A Secret cannot be `Filter`, `Sort`, `Unique` (alone or in an `Indexes()` tuple), `Immutable`, have a `Default` or `Values`, or be an edge: each would answer with its value, or say whether a guess is right. The schema is refused, exit 1, naming the field.
+- A rule whose scope names a Secret (`Allow(Eq("pin", ...))`) is refused with a 403: the cursor binds a digest of the filter values, so a list scoped on a PIN would be an oracle of it.
+- It is not encryption at rest: the column holds the value as sent, so hash a password in a Hook before it is stored. z0 scrubs no log: a Hook or a Rule that logs `rec` logs the value, and an error message of yours that holds it is shown. A write rule that decides on a Secret leaks one bit by its 403, and a rule that computes its scope from a Secret of a record it read, or a Hook that copies one into a public member, is the app's to avoid. The text of a database error (a `detail` that quotes the row) is a separate matter.
 
 ### Text
 

@@ -470,7 +470,7 @@ func (h resourceHandler) body(w http.ResponseWriter, req *http.Request, create b
 	if create { // a create may choose its id
 		err = engine.PrepareCreate(h.r, rec)
 	} else {
-		err = engine.Prepare(h.r, rec, false)
+		err = engine.PrepareReplace(h.r, rec)
 	}
 	if err != nil {
 		problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})

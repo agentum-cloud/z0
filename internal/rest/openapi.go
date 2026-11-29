@@ -290,7 +290,7 @@ func schema(r model.Resource) obj {
 	var required []string
 	for _, f := range r.Fields {
 		props[f.Name] = model.JSONSchema(f, false)
-		if !f.Optional {
+		if !f.Optional && !f.Secret { // an answer never holds a Secret, and a replace that leaves it out keeps it
 			required = append(required, f.Name)
 		}
 	}
@@ -314,6 +314,12 @@ func createSchema(r model.Resource) obj {
 	s := schema(r)
 	s["properties"].(obj)["id"] = obj{"type": "string", "format": "uuid", "pattern": model.ClientIDPattern,
 		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
+	for _, f := range r.Fields {
+		if f.Secret && !f.Optional { // a create must set it
+			req, _ := s["required"].([]string)
+			s["required"] = append(req, f.Name)
+		}
+	}
 	return s
 }
 

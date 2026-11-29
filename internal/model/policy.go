@@ -156,6 +156,9 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 		if !ok {
 			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
 		}
+		if f, _ := r.Field(c.field); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
+			return nil, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, c.field)
+		}
 		if !Ops[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, c.field)
 		}

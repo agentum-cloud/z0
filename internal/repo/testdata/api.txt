@@ -89,6 +89,8 @@ func (b *FieldBuilder) MinLen(n int) *FieldBuilder
 
 func (b *FieldBuilder) Optional() *FieldBuilder
 
+func (b *FieldBuilder) Secret() *FieldBuilder
+
 func (b *FieldBuilder) Sort() *FieldBuilder
 
 func (b *FieldBuilder) Unique() *FieldBuilder

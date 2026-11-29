@@ -56,7 +56,7 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 			}
 			return tx.List(t.Name, model.Query{
 				Filters:   slices.Concat([]model.Filter{{Field: "id", Type: model.Ref, Op: model.In, Value: vals}}, fs),
-				SortField: "created_at", SortType: model.Time, Limit: len(ids),
+				SortField: "created_at", SortType: model.Time, Limit: len(ids), Answer: true,
 			})
 		}
 		if len(ids) == 0 {
@@ -66,6 +66,7 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 		if err != nil {
 			return Embedded{}, err
 		}
+		model.HideAll(t, found) // the target's own Secret set, before the weight is taken: the weight decides the page
 		for _, rec := range found {
 			id, _ := rec["id"].(string)
 			got[id] = rec
@@ -81,7 +82,7 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 				return Embedded{}, err
 			}
 			for _, rec := range one {
-				got[first] = rec
+				got[first] = model.Hide(t, rec)
 			}
 		}
 		for i, rec := range recs {

@@ -234,6 +234,8 @@ func (r Resource) checkUniques() (ps []*Problem) {
 				fault("%q is named twice", n)
 			case Types[f.Type].Unindexed:
 				fault("%q cannot be unique: a %s has no index", n, f.Type)
+			case f.Secret:
+				fault("%q is Secret: a conflict would say its value is taken", n)
 			}
 			in[f.Name] = true
 		}

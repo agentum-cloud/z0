@@ -72,6 +72,9 @@ type Query struct {
 	After          *Position // nil for the first page
 	Limit          int
 	IncludeDeleted bool
+	// Answer says the rows make an answer of the API: a Store leaves the Secret fields out of them (Hide) before it weighs them
+	// for the page bound, so the length of a page never depends on a Secret. A read for a rule, or a write, does not set it.
+	Answer bool
 }
 
 // The cursor of a page is a token that holds where the page ended, which sort it

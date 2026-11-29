@@ -235,8 +235,10 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		var err error
 		if name == "create" {
 			err = engine.PrepareCreate(r, op.body)
+		} else if row.Body == bodyPatch {
+			err = engine.Prepare(r, op.body, true) // a patch is checked after it is merged
 		} else {
-			err = engine.Prepare(r, op.body, row.Body == bodyPatch) // a patch is checked after it is merged
+			err = engine.PrepareReplace(r, op.body)
 		}
 		if inv, ok := errors.AsType[*engine.Invalid](err); ok {
 			return op, "", inv
