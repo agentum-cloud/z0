@@ -1,0 +1,363 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package oidc
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+	jose "github.com/go-jose/go-jose/v4"
+)
+
+func TestValidTokenGivesThePrincipal(t *testing.T) {
+	for _, alg := range []string{"RS256", "ES256", "EdDSA"} {
+		k := newKey(t, "k-"+alg, alg)
+		p := newProvider(t, k)
+		v, _ := verifierOf(t, p)
+		got := accept(t, v, k.sign(t, p.claims("aud", []string{"https://api.example.com", "https://api.example.com/mcp"}, "groups", []string{"ops"})))
+		if got.Actor != "user-1" || !slices.Equal(got.Scopes, []string{"read", "write"}) ||
+			!slices.Equal(got.Audience, []string{"https://api.example.com", "https://api.example.com/mcp"}) {
+			t.Errorf("%s: %+v", alg, got)
+		}
+		if g, _ := got.Claims["groups"].([]any); len(g) != 1 || g[0] != "ops" || got.Claims["iss"] != p.srv.URL {
+			t.Errorf("%s: claims %v", alg, got.Claims)
+		}
+	}
+}
+
+func TestAudienceAndScopeShapes(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	for _, c := range []struct {
+		name   string
+		kv     []any
+		aud    []string
+		scopes []string
+	}{
+		{"aud is a string", []any{"aud", "https://api.example.com"}, []string{"https://api.example.com"}, []string{"read", "write"}},
+		{"scp is an array", []any{"scope", nil, "scp", []string{"a", "b"}}, []string{"https://api.example.com"}, []string{"a", "b"}},
+		{"scp is a string", []any{"scope", nil, "scp", "a  b"}, []string{"https://api.example.com"}, []string{"a", "b"}},
+		{"scope wins over scp", []any{"scp", []string{"x"}}, []string{"https://api.example.com"}, []string{"read", "write"}},
+		{"no scope", []any{"scope", nil}, []string{"https://api.example.com"}, nil},
+		{"no aud", []any{"aud", nil}, nil, []string{"read", "write"}},
+	} {
+		got := accept(t, v, k.sign(t, p.claims(c.kv...)))
+		if !slices.Equal(got.Audience, c.aud) || !slices.Equal(got.Scopes, c.scopes) {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+	}
+	for _, kv := range [][]any{{"aud", 7}, {"aud", []any{"a", 1}}, {"scope", 7}, {"scope", nil, "scp", map[string]any{}}, {"sub", 7}, {"sub", ""}, {"sub", "a\x00b"}, {"sub", strings.Repeat("a", 256)}, {"sub", nil}} {
+		refuse(t, v, k.sign(t, p.claims(kv...)))
+	}
+}
+
+func TestTime(t *testing.T) {
+	k := newKey(t, "k", "ES256")
+	p := newProvider(t, k)
+	v, c := verifierOf(t, p)
+	exp := func(late time.Duration) string { return k.sign(t, p.claims("exp", t0.Add(-late).Unix())) }
+	accept(t, v, exp(29*time.Second))
+	refuse(t, v, exp(31*time.Second))
+	refuse(t, v, k.sign(t, p.claims("exp", nil)))
+	refuse(t, v, k.sign(t, p.claims("exp", "soon")))
+	nbf := func(early time.Duration) string { return k.sign(t, p.claims("nbf", t0.Add(early).Unix())) }
+	accept(t, v, nbf(29*time.Second))
+	refuse(t, v, nbf(31*time.Second))
+	refuse(t, v, k.sign(t, p.claims("nbf", "later")))
+	c.advance(2 * time.Hour) // the token of t0 expires with the clock
+	refuse(t, v, k.sign(t, p.claims()))
+
+	v, _ = verifierOf(t, p, WithClockSkew(0))
+	accept(t, v, exp(0))
+	refuse(t, v, exp(time.Second))
+	v, _ = verifierOf(t, p, WithClockSkew(5*time.Minute))
+	accept(t, v, exp(299*time.Second))
+	for _, d := range []time.Duration{-1, 5*time.Minute + 1} {
+		if _, err := New(context.Background(), p.srv.URL, WithClockSkew(d)); err == nil {
+			t.Errorf("WithClockSkew(%v) was accepted", d)
+		}
+	}
+}
+
+func TestIssuerIsExact(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	accept(t, v, k.sign(t, p.claims()))
+	for _, iss := range []any{p.srv.URL + "/", "https://evil.example.com", strings.ToUpper(p.srv.URL), "", nil, 7} {
+		refuse(t, v, k.sign(t, p.claims("iss", iss)))
+	}
+}
+
+func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+func TestOnlyTheAllowedAlgorithms(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	body, _ := json.Marshal(p.claims())
+	for _, hdr := range []string{`{"alg":"none"}`, `{"alg":"none","kid":"k"}`, `{"alg":"None","kid":"k"}`, `{"alg":"","kid":"k"}`, `{"kid":"k"}`} {
+		refuse(t, v, b64(hdr)+"."+b64(string(body))+".")
+		refuse(t, v, b64(hdr)+"."+b64(string(body))+"."+b64("x"))
+	}
+	// the classic confusion: HS256 with the public key, which everybody has, as the secret
+	pub, err := x509.MarshalPKIXPublicKey(k.pub.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range [][]byte{pub, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})} {
+		refuse(t, v, sign(t, "HS256", "k", secret, p.claims()))
+		refuse(t, v, sign(t, "HS512", "k", secret, p.claims()))
+	}
+	// a key the provider does not publish, under the kid of one it does, and under another
+	stranger := newKey(t, "k", "ES256")
+	refuse(t, v, stranger.sign(t, p.claims()))
+	refuse(t, v, sign(t, "ES256", "other", stranger.priv, p.claims()))
+	// the right algorithm for the key is not enough: RS384 is not on the list
+	k384 := newKey(t, "k", "RS384")
+	refuse(t, v, k384.sign(t, p.claims()))
+	v, _ = verifierOf(t, p, WithAlgorithms("RS384"))
+	accept(t, v, k384.sign(t, p.claims()))
+	refuse(t, v, k.sign(t, p.claims()))
+	for _, algs := range [][]string{{"none"}, {"HS256"}, {"RS256", "HS256"}, {"rs256"}, {}} {
+		if _, err := New(context.Background(), p.srv.URL, WithAlgorithms(algs...)); err == nil {
+			t.Errorf("WithAlgorithms(%v) was accepted", algs)
+		}
+	}
+}
+
+func TestUnknownKeyRefreshIsLimited(t *testing.T) {
+	a, b, stranger := newKey(t, "a", "RS256"), newKey(t, "b", "ES256"), newKey(t, "x", "ES256")
+	p := newProvider(t, a)
+	v, c := verifierOf(t, p)
+	hits := func(want int32) {
+		t.Helper()
+		if got := p.jwksHits.Load(); got != want {
+			t.Fatalf("%d requests for the key set, want %d", got, want)
+		}
+	}
+	accept(t, v, a.sign(t, p.claims()))
+	hits(1)
+	accept(t, v, a.sign(t, p.claims()))
+	hits(1) // a known key is in the cache
+
+	p.publish(b) // b rotates in just after the fetch: it is found after the interval, not before
+	refuse(t, v, b.sign(t, p.claims()))
+	for i := range 100 { // a client that sends a random kid on every request
+		refuse(t, v, sign(t, "ES256", "r"+strconv.Itoa(i), stranger.priv, p.claims()))
+	}
+	refuse(t, v, sign(t, "ES256", "a", stranger.priv, p.claims())) // a known kid with a bad signature asks for keys as well
+	hits(1)
+
+	c.advance(11 * time.Second)
+	accept(t, v, b.sign(t, p.claims()))
+	hits(2)
+	refuse(t, v, stranger.sign(t, p.claims()))
+	hits(2)
+	c.advance(11 * time.Second)
+	refuse(t, v, stranger.sign(t, p.claims()))
+	hits(3) // one request per interval, not none
+
+	v, _ = verifierOf(t, p, WithKeyRefresh(0))
+	for range 3 {
+		refuse(t, v, stranger.sign(t, p.claims()))
+	}
+	hits(6)
+}
+
+func TestColdStartAsksOnce(t *testing.T) {
+	k := newKey(t, "k", "ES256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	tok := k.sign(t, p.claims())
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			if _, err := v(context.Background(), tok); err != nil {
+				t.Errorf("refused: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := p.jwksHits.Load(); n != 1 {
+		t.Errorf("%d requests for the key set, want 1", n)
+	}
+}
+
+func TestAnOutageIsNotAnInvalidToken(t *testing.T) {
+	a, b := newKey(t, "a", "RS256"), newKey(t, "b", "ES256")
+	p := newProvider(t, a)
+	v, c := verifierOf(t, p)
+	accept(t, v, a.sign(t, p.claims()))
+
+	p.jwksStatus.Store(503)
+	p.publish(b)
+	c.advance(11 * time.Second)
+	outage(t, v, b.sign(t, p.claims()))
+	outage(t, v, b.sign(t, p.claims())) // the same failure until the interval is over, with no request
+	if n := p.jwksHits.Load(); n != 2 {
+		t.Errorf("%d requests for the key set, want 2", n)
+	}
+	accept(t, v, a.sign(t, p.claims())) // the cache still serves a key it holds
+
+	p.jwksStatus.Store(0)
+	c.advance(11 * time.Second)
+	accept(t, v, b.sign(t, p.claims()))
+
+	// it never had the keys: a cold start in an outage
+	p.jwksStatus.Store(500)
+	v, _ = verifierOf(t, p)
+	outage(t, v, a.sign(t, p.claims()))
+	p.jwksStatus.Store(0)
+	v, _ = verifierOf(t, p)
+	p.srv.Close()
+	outage(t, v, a.sign(t, p.claims())) // refused connection
+}
+
+func TestAKeySetThatDoesNotAnswerInTimeOrIsTooBig(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p, WithHTTPClient(&http.Client{Timeout: 50 * time.Millisecond}))
+	p.jwksDelay.Store(int64(500 * time.Millisecond))
+	outage(t, v, k.sign(t, p.claims()))
+
+	p.jwksDelay.Store(0)
+	p.jwksPad.Store(2 << 20)
+	v, _ = verifierOf(t, p, WithJWKS(p.srv.URL+"/jwks"))
+	outage(t, v, k.sign(t, p.claims()))
+	if _, err := New(context.Background(), p.srv.URL); err == nil {
+		t.Error("a discovery document of 2 MiB was accepted")
+	}
+}
+
+func TestCancelledRequestsAreNotAVerdict(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	p.jwksDelay.Store(int64(200 * time.Millisecond))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := v(ctx, k.sign(t, p.claims())); err == nil || errors.Is(err, z0.ErrInvalidToken) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want the deadline", err)
+	}
+	time.Sleep(300 * time.Millisecond) // the fetch of the first request ends in its own time
+	accept(t, v, k.sign(t, p.claims()))
+}
+
+func TestDiscovery(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	for _, issuer := range []string{"https://other.example.com", "SELF/", "SELF/x"} {
+		p := newProvider(t, k)
+		p.issuer = strings.Replace(issuer, "SELF", p.srv.URL, 1)
+		if _, err := New(context.Background(), p.srv.URL); err == nil {
+			t.Errorf("a discovery document of issuer %s for %s was accepted", p.issuer, p.srv.URL)
+		}
+	}
+	empty := httptest.NewServer(http.NotFoundHandler())
+	defer empty.Close()
+	if _, err := New(context.Background(), empty.URL); err == nil {
+		t.Error("a provider with no discovery document was accepted")
+	}
+
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p, WithJWKS(p.srv.URL+"/jwks"))
+	accept(t, v, k.sign(t, p.claims()))
+	if n := p.discHits.Load(); n != 0 {
+		t.Errorf("WithJWKS made %d discovery requests", n)
+	}
+	for _, c := range []struct{ issuer, jwks string }{
+		{"http://idp.example.com", p.srv.URL + "/jwks"}, {"ftp://idp.example.com", ""}, {"idp.example.com", ""}, {"https://u:p@idp.example.com", ""},
+		{p.srv.URL, "http://idp.example.com/jwks"},
+	} {
+		if _, err := New(context.Background(), c.issuer, WithJWKS(c.jwks)); err == nil {
+			t.Errorf("issuer %q and key set %q were accepted", c.issuer, c.jwks)
+		}
+	}
+	p.jwksURI = "http://idp.example.com/jwks"
+	if _, err := New(context.Background(), p.srv.URL); err == nil {
+		t.Error("a discovery document with an http key set was accepted")
+	}
+}
+
+func TestWhatIsNotAJWT(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	good := k.sign(t, p.claims())
+	for _, tok := range []string{
+		"", " ", "garbage", "a.b.c", "!!!.@@@.###", "...", "a.b.", ".b.c", "a.b.c.d.e", b64("{}") + "." + b64("{}") + "." + b64("x"),
+		"0123456789abcdef0123456789abcdef01234567", // an opaque access token
+		strings.Repeat("a", 1<<20), strings.Repeat("a.", 1<<19), good + good, good + "x", "x" + good, good[:len(good)-4], good + "\x00",
+		strings.Repeat("a", 16<<10) + "." + b64("{}") + "." + b64("x"),
+	} {
+		refuse(t, v, tok)
+	}
+	// the payload is not a JSON object
+	for _, payload := range []string{"null", "[]", "7", `"s"`, "{", ""} {
+		s, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: k.priv, KeyID: "k"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jws, _ := s.Sign([]byte(payload))
+		tok, _ := jws.CompactSerialize()
+		refuse(t, v, tok)
+	}
+}
+
+func TestErrorsNeverHoldTheClaims(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, c := verifierOf(t, p)
+	for _, tok := range []string{
+		k.sign(t, p.claims("iss", "https://SECRET.example.com")), k.sign(t, p.claims("sub", nil, "aud", "SECRET")),
+		k.sign(t, p.claims("exp", t0.Add(-time.Hour).Unix(), "sub", "SECRET")), k.sign(t, p.claims("nbf", "SECRET")),
+	} {
+		refuse(t, v, tok) // refuse fails on a SECRET in the error
+	}
+	c.advance(0)
+}
+
+func TestTheMappersAndOptions(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	tok := k.sign(t, p.claims("realm_access", map[string]any{"roles": []any{"admin", "dev"}}))
+
+	v, _ := verifierOf(t, p, WithActorPrefix("google:"))
+	if got := accept(t, v, tok); got.Actor != "google:user-1" {
+		t.Errorf("actor %q", got.Actor)
+	}
+
+	v, _ = verifierOf(t, p, WithClaims(func(cl map[string]any, pr z0.Principal) (z0.Principal, error) {
+		ra, _ := cl["realm_access"].(map[string]any)
+		for _, r := range ra["roles"].([]any) {
+			pr.Scopes = append(pr.Scopes, "role:"+r.(string))
+		}
+		return pr, nil
+	}))
+	if got := accept(t, v, tok); !slices.Equal(got.Scopes, []string{"read", "write", "role:admin", "role:dev"}) {
+		t.Errorf("scopes %v", got.Scopes)
+	}
+
+	v, _ = verifierOf(t, p, WithClaims(func(map[string]any, z0.Principal) (z0.Principal, error) { return z0.Principal{}, errors.New("SECRET") }))
+	refuse(t, v, tok)
+
+	v, _ = verifierOf(t, p, WithAudience("https://api.example.com"))
+	accept(t, v, tok)
+	v, _ = verifierOf(t, p, WithAudience("https://other.example.com"))
+	refuse(t, v, tok)
+}
