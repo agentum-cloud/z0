@@ -58,7 +58,11 @@ CREATE FUNCTION postings_extra() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF NEW.amount = 777 THEN RAISE EXCEPTION 'seven is refused' USING DETAIL = NEW.pin, HINT = NEW.pin; END IF;
   IF NEW.amount = 666 THEN RAISE EXCEPTION 'broken' USING ERRCODE = 'XX000', DETAIL = NEW.pin; END IF;
   RETURN NEW; END $$;
-CREATE TRIGGER postings_extra BEFORE INSERT OR UPDATE ON postings FOR EACH ROW EXECUTE FUNCTION postings_extra();`} {
+CREATE TRIGGER postings_extra BEFORE INSERT OR UPDATE ON postings FOR EACH ROW EXECUTE FUNCTION postings_extra();
+CREATE FUNCTION postings_balanced() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  IF NEW.amount = 555 THEN RAISE EXCEPTION 'the ledger does not balance' USING DETAIL = NEW.pin; END IF;
+  RETURN NEW; END $$;
+CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION postings_balanced();`} {
 		if _, err := pool.Exec(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}
@@ -122,6 +126,8 @@ func TestADatabaseRefusalIsA422(t *testing.T) {
 	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 777))
 	refused("a message with a Detail and a Hint", c, b, "seven is refused")
 
+	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 555))
+	refused("a deferred constraint trigger, at COMMIT", c, b, "the ledger does not balance")
 	c, b = rawSend(t, "POST", url+"/postings", posting(2, 202601, 10))
 	if c != 201 {
 		t.Fatalf("a good entry: %d %s", c, b)
@@ -154,6 +160,12 @@ func TestADatabaseRefusalIsA422(t *testing.T) {
 	if err := json.Unmarshal([]byte(b), &bp); err != nil || c != 422 || bp.Code != "database_refused" || bp.Detail != "the period is closed" ||
 		len(bp.Errors) != 1 || bp.Errors[0].Index != 1 || bp.Errors[0].Code != "database_refused" {
 		t.Errorf("batch: %d %s, want 422 database_refused at index 1", c, b)
+	}
+
+	// a refusal at COMMIT names no operation: the same 422, with no index
+	c, b = rawSend(t, "POST", url+"/batch", `{"operations":[{"resource":"postings","op":"create","body":`+posting(6, 202601, 555)+`}]}`)
+	if refused("batch at commit", c, b, "the ledger does not balance"); strings.Contains(b, `"index"`) {
+		t.Errorf("a refusal at COMMIT names an operation: %s", b)
 	}
 
 	// MCP

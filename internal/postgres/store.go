@@ -195,7 +195,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 				continue
 			}
 		}
-		return err
+		return refusal(err)
 	}
 }
 

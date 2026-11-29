@@ -467,9 +467,9 @@ CREATE TRIGGER postings_apply BEFORE INSERT ON postings FOR EACH ROW EXECUTE FUN
 
 for a resource `Posting` with the `Int` fields `account`, `period` and `amount`. `POST /postings` with `period` 202512 answers `422 database_refused`, `detail` `the period is closed`; one that
 would take the balance of its account below 0 answers `422 database_refused`, `detail` `balance_not_negative`; both leave no row. A test of the repository runs this block on PostgreSQL 18,
-and `migrate check`, `diff` and `lint` stay clean with it.
+and `migrate check`, `diff` and `lint` stay clean with it. A rule that refuses at COMMIT, a deferred constraint trigger (`CREATE CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED`, the way to check that the rows of one transaction balance), answers the same 422; a `/batch` it refuses has no `index` in `errors`, since no operation did it.
 
-- **Write no data in the message of `RAISE`.** The message is sent to the client as it is: `RAISE EXCEPTION 'balance of %', NEW.account` tells every caller the account. A fixed sentence, or a name, is safe.
+- **Write no data in the message of `RAISE`, nor in its `USING CONSTRAINT`.** The message (and the constraint name) is sent to the client as it is: `RAISE EXCEPTION 'balance of %', NEW.account` tells every caller the account. A fixed sentence, or a name, is safe.
 - **A CHECK on a table z0 declares does not survive**: z0 owns the constraints of its tables, and the next `migrate diff` writes `DROP CONSTRAINT`. Put the rule in a trigger there, or the CHECK on a table of your own schema, as above.
 
 ### Operations: the timeouts of the role

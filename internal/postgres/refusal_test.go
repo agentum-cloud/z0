@@ -28,12 +28,20 @@ func refusalStore(t *testing.T) *postgres.Store {
 	for _, s := range []string{
 		`ALTER TABLE accts ADD CONSTRAINT n_positive CHECK (n > 0)`,
 		`CREATE SEQUENCE tries`,
+		`CREATE SEQUENCE commit_tries`,
 		`CREATE FUNCTION rules() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		   IF NEW.n = 7 THEN RAISE EXCEPTION 'seven is closed' USING DETAIL = NEW.pin, HINT = NEW.pin; END IF;
 		   IF NEW.n = 8 THEN RAISE EXCEPTION 'eight is broken' USING ERRCODE = 'XX000', DETAIL = NEW.pin; END IF;
+		   IF NEW.n = 10 THEN RAISE EXCEPTION 'overlap' USING ERRCODE = '23P01', DETAIL = NEW.pin; END IF;
+		   IF NEW.n = 11 THEN RAISE EXCEPTION 'no name' USING ERRCODE = '23514'; END IF;
 		   IF NEW.n = 5 AND nextval('tries') = 1 THEN RAISE EXCEPTION 'serialize' USING ERRCODE = '40001'; END IF;
 		   RETURN NEW; END $$`,
 		`CREATE TRIGGER rules BEFORE INSERT OR UPDATE ON accts FOR EACH ROW EXECUTE FUNCTION rules()`,
+		`CREATE FUNCTION balanced() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		   IF NEW.n = 9 THEN RAISE EXCEPTION 'the ledger does not balance' USING DETAIL = NEW.pin; END IF;
+		   IF NEW.n = 12 AND nextval('commit_tries') = 1 THEN RAISE EXCEPTION 'serialize at commit' USING ERRCODE = '40001'; END IF;
+		   RETURN NEW; END $$`,
+		`CREATE CONSTRAINT TRIGGER balanced AFTER INSERT ON accts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION balanced()`,
 	} {
 		if _, err := pool.Exec(t.Context(), s); err != nil {
 			t.Fatal(err)
@@ -106,5 +114,38 @@ func TestARetriedTransactionStillRetries(t *testing.T) {
 	}
 	if calls, err := insertAcct(t, store, 2, 0); err == nil || calls != 1 { // a refusal is not run again
 		t.Errorf("n=0: %d runs, %v, want one run and a refusal", calls, err)
+	}
+}
+
+// A rule that refuses at COMMIT (a deferred constraint trigger: a ledger that must balance over the rows of a transaction) is the same
+// refusal; a 40001 raised at COMMIT is still run again and not mapped.
+func TestARefusalAtCommitIsARefusal(t *testing.T) {
+	store := refusalStore(t)
+	calls, err := insertAcct(t, store, 1, 9)
+	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != "the ledger does not balance" || calls != 1 {
+		t.Errorf("deferred P0001: %d runs, %v, want one run and a refusal", calls, err)
+	} else if strings.Contains(dr.Error(), pinText) {
+		t.Errorf("the refusal holds the row: %v", dr)
+	}
+	calls, err = insertAcct(t, store, 2, 12) // the first COMMIT fails with 40001, the second passes
+	if err != nil || calls != 2 {
+		t.Errorf("40001 at commit: %d runs, %v, want 2 runs and no error", calls, err)
+	}
+}
+
+// A 23P01 that is still there on the second run is the database's error as before, not a refusal; a 23514 with no constraint name
+// says the message of its author.
+func TestAFinal23P01IsNotARefusal(t *testing.T) {
+	store := refusalStore(t)
+	calls, err := insertAcct(t, store, 1, 10)
+	if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Code != "23P01" || calls != 2 {
+		t.Errorf("23P01: %d runs, %v, want 2 runs and the PgError", calls, err)
+	}
+	if _, ok := errors.AsType[*model.DatabaseRefusal](err); ok {
+		t.Errorf("23P01 is a refusal: %v", err)
+	}
+	_, err = insertAcct(t, store, 2, 11)
+	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != "no name" {
+		t.Errorf("a 23514 with no constraint: %v, want a refusal with the message", err)
 	}
 }
