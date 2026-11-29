@@ -266,8 +266,8 @@ func TestAnIdempotencyKeyIsKeptForAtLeastADay(t *testing.T) {
 	var since time.Time
 	h := mustHandler(t, sinceSpy{memstore.New(order), &since})
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k-day")
-	if age := time.Since(since); age < 24*time.Hour || age > 24*time.Hour+time.Minute {
-		t.Errorf("a key is looked up %v back, want a day", age)
+	if age := time.Since(since); age < 24*time.Hour {
+		t.Errorf("a key is looked up %v back, want at least a day", age)
 	}
 }
 

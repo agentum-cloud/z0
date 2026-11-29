@@ -9,7 +9,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 ### Breaking
 
 - The Go side says update, not replace: `OpReplace` is `OpUpdate` and `ActionReplace` is `ActionUpdate`, so the action string a rule, an `Event` and the outbox `op` carry is `update`. The wire (`PUT`) is unchanged.
-- Operator and Go API (round table 15): `Z0_ALLOWED_HOSTS` refuses an entry with `*`, `:`, `/` or a space; `Z0_LISTEN` wins over `PORT` (both set was exit 2); `help`, `-h` and `--help` exit 0 on stdout; a malformed `Z0_DEV_DATABASE_URL` is exit 2; `Decision.Allowed` and `Decision.Conds` are gone; a field named `z0_...` is refused; `Event` is not comparable; `/mcp` answers carry `Vary: Accept`.
+- Operator and Go API: `Z0_ALLOWED_HOSTS` refuses an entry with `*`, `:`, `/` or a space; `Z0_LISTEN` wins over `PORT` (both set was exit 2); `help`, `-h` and `--help` exit 0 on stdout; a malformed `Z0_DEV_DATABASE_URL` is exit 2; `Decision.Allowed` and `Decision.Conds` are gone; a field named `z0_...` is refused; `Event` is not comparable; `/mcp` answers carry `Vary: Accept`.
 
 ### Added
 
@@ -35,7 +35,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 
 ### Changed
 
-- `docs/stability.md` lists the first Promised set (round table 15): the tier of each surface, the test that pins it, the additions rule per kind and the promise ladder. It stays a draft until the first tag.
+- `docs/stability.md` lists the first Promised set: the tier of each surface, the test that pins it, the additions rule per kind and the promise ladder. It stays a draft until the first tag.
 - One table of commands prints the usage, and a test holds the README and the doc of `Run` to it.
 - One version string for the OpenAPI `info.version` and the MCP server.
 - An Int is written as its number, so every store answers the same text.
