@@ -1,0 +1,171 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// FieldError is one fault of a record: Field is a JSON Pointer (RFC 6901) to the
+// member at fault, Code says which fault, Detail is a sentence for a person.
+type FieldError struct{ Field, Code, Detail string }
+
+// Invalid is a request the data cannot take, such as a record that fails its
+// checks. Errs say every fault at once, up to MaxFaults; Msg is the sentence of the
+// only fault, or the number of them; Total is the number of faults found. Code is the code of the problem, "" for the usual one.
+type Invalid struct {
+	Msg   string
+	Errs  []FieldError
+	Total int
+	Code  string
+}
+
+func (e *Invalid) Error() string { return e.Msg }
+
+// MaxFaults caps Errs: a body of a million unknown members is answered with the first 20 and the
+// count, not a megabyte of problem document.
+const MaxFaults = 20
+
+func newInvalid(errs []FieldError) *Invalid {
+	msg, total := errs[0].Detail, len(errs)
+	if n := len(errs); n > MaxFaults {
+		msg = fmt.Sprintf("%d fields are invalid; the first %d are in errors", n, MaxFaults)
+		errs = errs[:MaxFaults]
+	} else if n > 1 {
+		msg = fmt.Sprintf("%d fields are invalid; see errors", n)
+	}
+	return &Invalid{Msg: msg, Errs: errs, Total: total}
+}
+
+// Prepare turns a body into the record a write takes, in place: the system fields,
+// which the store sets, are dropped and the values put in their canonical form
+// (see model.Types). A whole record (patch false) then gets its defaults and is
+// held to its fields by Check; a patch is checked after it is merged.
+func Prepare(r model.Resource, rec model.Record, patch bool) error {
+	model.StripSystem(rec)
+	normalize(r, rec)
+	if patch {
+		return nil
+	}
+	for _, f := range r.Fields {
+		if f.Default != nil && rec[f.Name] == nil {
+			rec[f.Name] = model.DefaultValue(f)
+		}
+	}
+	return Check(r, rec)
+}
+
+// normalize puts the string values of rec, and the Int values, in their canonical form. An Int is written as its number:
+// -0 is 0 and +1 is 1, as PostgreSQL gives them back, so every store answers the same text. A number that is no Int
+// (1e0, a fraction, too large) is left for Check to refuse.
+func normalize(r model.Resource, rec model.Record) {
+	for _, f := range r.Fields {
+		switch v := rec[f.Name].(type) {
+		case string:
+			rec[f.Name] = model.NormalizeValue(f, v)
+		case json.Number:
+			if i, err := v.Int64(); err == nil && f.Type == model.Int {
+				rec[f.Name] = json.Number(strconv.FormatInt(i, 10))
+			}
+		}
+	}
+}
+
+// PrepareCreate is Prepare for a create, which may carry the id the client chose:
+// a UUID version 4 in lower case (model.ClientID), else the fault /id
+// invalid_id, listed with the other faults of the record. A good id stays in rec;
+// StampCreate uses it.
+func PrepareCreate(r model.Resource, rec model.Record) error {
+	chosen, has := rec["id"]
+	id, ok := model.ClientID(chosen)
+	err := Prepare(r, rec, false)
+	if !has {
+		return err
+	}
+	if ok {
+		rec["id"] = id
+		return err
+	}
+	faults := []FieldError{{"/id", model.CodeInvalidID, `field "id" must be a UUID version 4 in lower case`}}
+	if inv, isInv := errors.AsType[*Invalid](err); isInv {
+		faults = append(faults, inv.Errs...)
+	} else if err != nil {
+		return err
+	}
+	return newInvalid(faults)
+}
+
+// checkImmutable is the fault of a write that gives an Immutable field of r another value than old has (none is the same as none).
+// It runs on the record the engine ends with, after the hook, so a body, a merge and a hook are all held to it.
+func checkImmutable(r model.Resource, old, rec model.Record) error {
+	var errs []FieldError
+	for _, f := range r.Fields {
+		if f.Immutable && !sameValue(f, old[f.Name], rec[f.Name]) {
+			errs = append(errs, FieldError{"/" + f.Name, model.CodeImmutable, fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
+		}
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	return newInvalid(errs)
+}
+
+// sameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int
+// -0 is 0), else as they are. None is the same as none and nothing else.
+func sameValue(f model.Field, a, b any) bool {
+	if c := model.Types[f.Type].Compare; c != nil && a != nil && b != nil {
+		return c(a, b) == 0
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// Check holds rec to the declared fields: no unknown key, required present, types
+// match, the limits kept. Its error is an *Invalid that lists every fault, the
+// declared fields in their order and then the unknown members in theirs.
+func Check(r model.Resource, rec model.Record) error {
+	var errs []FieldError
+	add := func(name, code, format string, args ...any) {
+		errs = append(errs, FieldError{"/" + name, code, fmt.Sprintf(format, args...)})
+	}
+	known := map[string]bool{}
+	for _, f := range r.Fields {
+		known[f.Name] = true
+		v, present := rec[f.Name]
+		switch {
+		case !present || v == nil:
+			if !f.Optional {
+				add(f.Name, model.CodeRequired, "field %q is required", f.Name)
+			}
+		case model.Forbidden(f.Type, v) != "":
+			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
+		case !model.Types[f.Type].Check(v):
+			add(f.Name, model.CodeWrongType, "field %q must be %s", f.Name, model.Types[f.Type].Form)
+		default:
+			if code, why := model.Violation(f, v); code != "" {
+				add(f.Name, code, "field %q must %s", f.Name, why)
+			}
+		}
+	}
+	var unknown []string
+	for k := range rec {
+		if !known[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	slices.Sort(unknown)
+	for _, k := range unknown {
+		errs = append(errs, FieldError{"/" + k, model.CodeUnknownField, fmt.Sprintf("unknown field %q", k)})
+	}
+	if errs == nil {
+		return nil
+	}
+	return newInvalid(errs)
+}

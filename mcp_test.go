@@ -1,0 +1,302 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// mcpSession connects the SDK's client to url over streamable HTTP.
+func mcpSession(t *testing.T, url string) *mcp.ClientSession {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// tool calls a tool and returns the text of its result.
+func tool(t *testing.T, cs *mcp.ClientSession, name string, args map[string]any) (string, bool) {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s %v: %v", name, args, err)
+	}
+	return res.Content[0].(*mcp.TextContent).Text, res.IsError
+}
+
+// Note holds a text too long for an Order's number: a String that is not indexed may declare any MaxLen.
+type Note struct{ Schema }
+
+func (Note) Fields() []Field { return []Field{String("body").MaxLen(50000)} }
+
+// ordersHref reads the entry through open and returns the href of the orders.
+func ordersHref(t *testing.T, cs *mcp.ClientSession) string { return hrefOf(t, cs, "/orders") }
+
+// hrefOf reads the entry through open and returns the href of the collection ending in suffix.
+func hrefOf(t *testing.T, cs *mcp.ClientSession, suffix string) string {
+	t.Helper()
+	text, isErr := tool(t, cs, "open", nil)
+	if isErr {
+		t.Fatalf("the entry: %s", text)
+	}
+	var got struct {
+		Document struct {
+			Links map[string]json.RawMessage `json:"_links"`
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatal(err)
+	}
+	var orders struct{ Href string }
+	for _, raw := range got.Document.Links {
+		if json.Unmarshal(raw, &orders) == nil && strings.HasSuffix(orders.Href, suffix) {
+			return orders.Href
+		}
+		var many []struct{ Href string }
+		if json.Unmarshal(raw, &many) == nil {
+			for _, m := range many {
+				if strings.HasSuffix(m.Href, suffix) {
+					return m.Href
+				}
+			}
+		}
+	}
+	t.Fatalf("no %s link in the entry: %s", suffix, text)
+	return ""
+}
+
+// scenario opens the entry, creates an order through run, and reads it back through open.
+func scenario(t *testing.T, cs *mcp.ClientSession, wantPrefix string) {
+	t.Helper()
+	orders := ordersHref(t, cs)
+	if !strings.HasPrefix(orders, wantPrefix+"/orders") {
+		t.Fatalf("orders href %q, want it under %q", orders, wantPrefix)
+	}
+	text, isErr := tool(t, cs, "run", map[string]any{"href": orders, "control": "create", "input": map[string]any{"number": "A1", "total": 7}})
+	if isErr || !strings.Contains(text, `"status":201`) {
+		t.Fatalf("create: %v %s", isErr, text)
+	}
+	var created struct {
+		Document struct {
+			Links struct{ Self struct{ Href string } } `json:"_links"`
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &created); err != nil || created.Document.Links.Self.Href == "" {
+		t.Fatalf("the created record has no self link: %s", text)
+	}
+	if text, isErr = tool(t, cs, "open", map[string]any{"href": created.Document.Links.Self.Href}); isErr || !strings.Contains(text, `"number":"A1"`) {
+		t.Fatalf("read back: %v %s", isErr, text)
+	}
+}
+
+// The entry offers the batch as a control, and run does it like any other.
+func TestMCPRunsTheBatchOfTheEntry(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
+	t.Cleanup(ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	ops := []any{map[string]any{"resource": "orders", "op": "create", "body": map[string]any{"number": "B1"}}}
+	text, isErr := tool(t, cs, "run", map[string]any{"href": "", "control": "batch", "input": map[string]any{"operations": ops}})
+	if isErr || !strings.Contains(text, `"status":200`) || !strings.Contains(text, `B1`) {
+		t.Fatalf("batch: %v %s", isErr, text)
+	}
+}
+
+func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
+	t.Cleanup(ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	if tools, err := cs.ListTools(context.Background(), nil); err != nil || len(tools.Tools) != 2 {
+		t.Fatalf("tools: %v %v", tools, err)
+	}
+	scenario(t, cs, "")
+}
+
+// /mcp keeps no session, so a GET has no stream to open and no message to wait for: it answers 405 (docs/mcp.md).
+func TestMCPKeepsNoSessionSoAGetIs405(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
+	t.Cleanup(ts.Close)
+	if code, _ := send(t, "GET", ts.URL+"/mcp", "", "", "Accept", "text/event-stream"); code != 405 {
+		t.Errorf("GET /mcp answered %d, want 405", code)
+	}
+}
+
+func TestMCPUnderABasePathBehindAProxy(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []Interface{Order{}}, WithBasePath("/api"))))
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	scenario(t, mcpSession(t, ts.URL+"/api/mcp"), "/api")
+}
+
+func TestTheDocumentsDoNotListMCPAndWithoutMCPRemovesIt(t *testing.T) {
+	h := handlerFor(t, []Interface{Order{}})
+	if w := call(h, "GET", "/", ""); w.Code != 200 || strings.Contains(w.Body.String(), "mcp") {
+		t.Errorf("the entry names mcp: %d %s", w.Code, w.Body)
+	}
+	if w := call(h, "GET", "/openapi.json", ""); strings.Contains(w.Body.String(), "/mcp") {
+		t.Errorf("the OpenAPI document lists /mcp")
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	req := func(h http.Handler) int {
+		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if c := req(h); c != 200 {
+		t.Errorf("/mcp: %d", c)
+	}
+	if c := req(handlerFor(t, []Interface{Order{}}, WithoutMCP())); c != 404 {
+		t.Errorf("/mcp without MCP: %d", c)
+	}
+}
+
+func TestMCPRefusesAHostileHrefInTheProcess(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}, WithBasePath("/api")))
+	t.Cleanup(ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	for _, href := range []string{"http://evil.example/", "/api/../openapi.json", "/openapi.json", "/mcp"} {
+		if text, isErr := tool(t, cs, "open", map[string]any{"href": href}); !isErr || !strings.Contains(text, "refused") {
+			t.Errorf("%q: %v %s", href, isErr, text)
+		}
+	}
+}
+
+// mcpCommandRun runs the command mcp with in on its stdin, waits until stdout holds want lines (0: it waits for the end), then closes
+// stdin, which ends the command.
+func mcpCommandRun(t *testing.T, in string, want int, getenv func(string) string) (stdout, stderr string, code int) {
+	t.Helper()
+	var o, e syncBuffer
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pr, pw := io.Pipe()
+	done := make(chan int, 1)
+	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, []Interface{Order{}}) }()
+	go func() { _, _ = io.WriteString(pw, in) }() // run may end without reading
+	for deadline := time.Now().Add(10 * time.Second); want > 0 && strings.Count(o.String(), "\n") < want && time.Now().Before(deadline); {
+		select {
+		case code = <-done:
+			return o.String(), e.String(), code
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	_ = pw.Close()
+	code = <-done
+	return o.String(), e.String(), code
+}
+
+func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{}}}` + "\n"
+	out, errs, code := mcpCommandRun(t, in, 2, envOf("Z0_STORE", "memory"))
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	lines := bytes.Split(bytes.TrimSpace([]byte(out)), []byte("\n"))
+	if len(lines) != 2 {
+		t.Fatalf("stdout holds %d lines, want 2 answers: %s", len(lines), out)
+	}
+	for _, l := range lines {
+		var m struct{ JSONRPC string }
+		if json.Unmarshal(l, &m) != nil || m.JSONRPC != "2.0" {
+			t.Errorf("stdout holds more than the protocol: %s", l)
+		}
+	}
+	if !strings.Contains(out, `"name":"z0"`) || !strings.Contains(out, `/orders`) {
+		t.Errorf("no initialize or no entry in %s", out)
+	}
+}
+
+func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
+	for _, env := range [][]string{nil, {"Z0_STORE", "memory", "DATABASE_URL", "postgres://x"}} {
+		out, errs, code := mcpCommandRun(t, "", 0, envOf(env...))
+		if code != 2 || out != "" || !strings.Contains(errs, "z0:") {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", env, code, out, errs)
+		}
+	}
+	if code, _, _ := do(t, envOf("Z0_STORE", "memory"), []Interface{Order{}}, "mcp", "extra"); code != 2 {
+		t.Errorf("an argument: exit %d", code)
+	}
+	if _, _, errs := do(t, envOf(), nil, "bogus"); !strings.Contains(errs, "mcp") {
+		t.Errorf("the usage does not list mcp: %s", errs)
+	}
+}
+
+func TestMCPNumbersWritesAndSessions(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
+	t.Cleanup(ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	orders := ordersHref(t, cs)
+
+	// a number of a million reaches the API as 1000000, not 1e+06
+	if text, isErr := tool(t, cs, "run", map[string]any{"href": orders, "control": "create", "input": map[string]any{"number": "big", "total": 2000000}}); isErr {
+		t.Fatal(text)
+	}
+	text, isErr := tool(t, cs, "run", map[string]any{"href": orders, "control": "search", "input": map[string]any{"total_gte": 1000000}})
+	if isErr || !strings.Contains(text, `"number":"big"`) {
+		t.Errorf("search total_gte 1000000: %v %.300s", isErr, text)
+	}
+
+	// a create whose answer is too long to return is still reported as done
+	nts := httptest.NewServer(handlerFor(t, []Interface{Note{}}))
+	t.Cleanup(nts.Close)
+	notes := mcpSession(t, nts.URL+"/mcp")
+	text, isErr = tool(t, notes, "run", map[string]any{"href": hrefOf(t, notes, "/notes"), "control": "create", "input": map[string]any{"body": strings.Repeat("n", 39990)}})
+	if isErr || !strings.HasPrefix(text, `{"status":201,"etag":`) || !strings.Contains(text, `"location":`) || strings.Contains(text, "document") {
+		t.Errorf("a long create: %v %.300s", isErr, text)
+	}
+
+	// no session is kept: 10,000 initialize requests hold no memory, and no session id is given
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for range 10000 {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Mcp-Session-Id") != "" {
+			t.Fatalf("initialize: %d, session %q", res.StatusCode, res.Header.Get("Mcp-Session-Id"))
+		}
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	t.Logf("heap before %d, after %d", before.HeapAlloc, after.HeapAlloc)
+	if grew := int64(after.HeapAlloc) - int64(before.HeapAlloc); grew > 8<<20 {
+		t.Errorf("the heap grew by %d bytes over 10,000 initialize requests", grew)
+	}
+	res, err := http.Get(ts.URL + "/mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("GET /mcp: %d", res.StatusCode)
+	}
+}

@@ -1,0 +1,389 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type Resource struct {
+	Name   string // "order"
+	Plural string // "orders", used for URL
+	Fields []Field
+	// Uniques are the unique constraints over several fields: each is the names of one tuple, a field's or an edge's (the edge
+	// "tag" is the field tag_id), of which at most one live record holds a given value; a tuple with a null member holds
+	// nothing. A Unique field is a tuple of one and is not repeated here.
+	Uniques [][]string
+	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
+	Inbound []Inbound
+	// Policy is the rule of the resource, nil when it has none. AnyPolicy says some resource of the app has one (filled by
+	// Link): then a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
+	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
+	Policy    Rule
+	AnyPolicy bool
+	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
+	Hook  Hook
+	Peers map[string]Resource
+	// Outbox says the app has a handler for the messages of the outbox, so every write of this resource enqueues one in its
+	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
+	// table and pays nothing.
+	Outbox bool
+}
+
+// Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
+// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural.
+type Inbound struct{ Name, From, Plural, Field string }
+
+// reserved are the names of links every record has.
+var reserved = []string{"self", "collection"}
+
+// Link returns rs with the Inbound of each resource filled from the Ref fields of all of them. It leaves rs alone, and may be
+// called again on its own result. A Ref field whose target is not in rs is skipped: ValidateAll names it.
+func Link(rs []Resource) []Resource {
+	out := make([]Resource, len(rs))
+	at := map[string]int{}
+	peers := make(map[string]Resource, len(rs))
+	some := false
+	for i, r := range rs {
+		r.Inbound, r.Peers = nil, nil
+		out[i], at[r.Name], peers[r.Name] = r, i, r
+		some = some || r.Policy != nil
+	}
+	for i := range out {
+		out[i].AnyPolicy, out[i].Peers = some, peers
+	}
+	for n, r := range peers {
+		r.AnyPolicy = some
+		peers[n] = r
+	}
+	for _, r := range rs {
+		for _, f := range r.Fields {
+			if i, ok := at[f.Target]; ok && f.Type == Ref {
+				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name})
+			}
+		}
+	}
+	return out
+}
+
+// EnableOutbox returns rs, linked, with the outbox on for the resources a handler is registered for: those named in only, every
+// resource when only is empty. A name that is no resource is an error. It leaves rs alone.
+func EnableOutbox(rs []Resource, only []string) ([]Resource, error) {
+	out := slices.Clone(rs)
+	for _, n := range only {
+		if !slices.ContainsFunc(out, func(r Resource) bool { return r.Name == n }) {
+			return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+		}
+	}
+	for i := range out {
+		out[i].Outbox = len(only) == 0 || slices.Contains(only, out[i].Name)
+	}
+	return Link(out), nil
+}
+
+// EdgeName is the name of the edge a Ref field is: the field without its _id, and the name of the link to the target.
+func EdgeName(f Field) string { return strings.TrimSuffix(f.Name, "_id") }
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// ident is the one rule for every name that reaches a URL, a spec or a SQL
+// identifier; 40 bytes leave room under PostgreSQL's 63 for the suffixes z0 adds.
+var ident = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+// futureOps are the suffixes of filter operators z0 may add (in, not equal,
+// is null, prefix, contains). A filtered field may not end in one, so adding the
+// operator later cannot turn a field that exists into a clash.
+var futureOps = []string{"_in", "_ne", "_null", "_prefix", "_contains"}
+
+// Problem is one fault of a declaration. Resource and Field say where (Field is "" for a fault of the resource), and Error is
+// the whole text, which names both.
+type Problem struct {
+	Resource, Field string
+	Msg             string
+}
+
+func (p *Problem) Error() string { return p.Msg }
+
+// Problems returns the faults inside err, which Validate and ValidateAll return as an errors.Join of them, in order.
+func Problems(err error) (ps []*Problem) {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, x := range j.Unwrap() {
+			ps = append(ps, Problems(x)...)
+		}
+	} else if p, ok := errors.AsType[*Problem](err); ok {
+		ps = append(ps, p)
+	}
+	return ps
+}
+
+func bad(resource, field, format string, args ...any) *Problem {
+	return &Problem{Resource: resource, Field: field, Msg: fmt.Sprintf(format, args...)}
+}
+
+// Validate returns every problem found in r as an errors.Join of *Problem, or nil.
+func (r Resource) Validate() error {
+	ps := r.check()
+	errs := make([]error, len(ps))
+	for i, p := range ps {
+		errs[i] = p
+	}
+	return errors.Join(errs...)
+}
+
+// ReservedPrefix starts the names z0 keeps for its own tables, settings and columns; a field may not start with it.
+const ReservedPrefix = "z0_"
+
+func (r Resource) check() (ps []*Problem) {
+	if !ident.MatchString(r.Name) {
+		ps = append(ps, bad(r.Name, "", "resource name %q must match %s", r.Name, ident))
+	}
+	if !ident.MatchString(r.Plural) {
+		ps = append(ps, bad(r.Name, "", "resource %q: plural %q must match %s", r.Name, r.Plural, ident))
+	}
+	seen := map[string]bool{}
+	for _, sf := range SystemFields { // added by z0
+		seen[sf.Name] = true
+	}
+	var sound []Field // the fields with no problem
+	for _, f := range r.Fields {
+		n := len(ps)
+		switch {
+		case !ident.MatchString(f.Name):
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field name %q must match %s", r.Name, f.Name, ident))
+		case strings.HasPrefix(f.Name, ReservedPrefix):
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is reserved: the prefix %s is kept for the tables, settings and columns of z0", r.Name, f.Name, ReservedPrefix))
+		case seen[f.Name]:
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is duplicated or reserved", r.Name, f.Name))
+		default:
+			seen[f.Name] = true
+			if _, ok := Types[f.Type]; !ok {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q has unknown type %d", r.Name, f.Name, f.Type))
+			} else if err := f.validateRules(); err != nil {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q: %v", r.Name, f.Name, err))
+			} else {
+				if f.Sort && (!ordered(f.Type) || f.Optional) {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs an Int, Time, Date or Decimal field that is not Optional", r.Name, f.Name))
+				}
+				if f.Unique && Types[f.Type].Unindexed {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be Unique: a %s has no index", r.Name, f.Name, f.Type))
+				}
+				if f.indexedLong() {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is a String with Filter, Sort or Unique, so it needs MaxLen(%d) or less: an index entry holds 2,704 bytes and a character takes up to 4", r.Name, f.Name, MaxIndexed))
+				}
+				for _, suffix := range futureOps {
+					if f.Filter && strings.HasSuffix(f.Name, suffix) {
+						ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators z0 may add", r.Name, f.Name, suffix))
+						break
+					}
+				}
+			}
+		}
+		if len(ps) == n {
+			sound = append(sound, f)
+		}
+	}
+	ps = append(ps, r.checkUniques()...)
+	// the filter parameters are made from sound fields only
+	params := map[string]bool{}
+	for _, lp := range ListParams {
+		params[lp.Name] = true
+	}
+	for _, p := range FilterParams(Resource{Fields: sound}) {
+		if params[p.Name] {
+			ps = append(ps, bad(r.Name, p.Field, "resource %q: filter parameter %q is used twice or is reserved (rename a field)", r.Name, p.Name))
+		}
+		params[p.Name] = true
+	}
+	return ps
+}
+
+// MaxUniqueMembers is PostgreSQL's limit of columns of one index, 32.
+const MaxUniqueMembers = 32
+
+// checkUniques is the faults of the unique tuples: an empty one, a name that is no field or edge, a name twice, a field that
+// has no index, and too many members; and two different constraints that would make one index name (a field a_b with Unique() and
+// the tuple (a, b)), which is refused because the second would silently go.
+func (r Resource) checkUniques() (ps []*Problem) {
+	for _, t := range r.Uniques {
+		in := map[string]bool{}
+		fault := func(format string, args ...any) {
+			ps = append(ps, bad(r.Name, "", "resource %q: Unique(%s): "+format, append([]any{r.Name, strings.Join(t, ", ")}, args...)...))
+		}
+		if len(t) == 0 {
+			fault("a unique constraint needs at least one field or edge")
+		}
+		if len(t) > MaxUniqueMembers {
+			fault("at most %d members", MaxUniqueMembers)
+		}
+		for _, n := range t {
+			f, ok := r.Member(n)
+			switch {
+			case !ok:
+				fault("%q is neither a field nor an edge of the resource", n)
+			case in[f.Name]:
+				fault("%q is named twice", n)
+			case Types[f.Type].Unindexed:
+				fault("%q cannot be unique: a %s has no index", n, f.Type)
+			}
+			in[f.Name] = true
+		}
+	}
+	var names []string
+	for _, u := range r.UniqueIndexes() {
+		if slices.Contains(names, u.Name) {
+			ps = append(ps, bad(r.Name, "", "resource %q: two unique constraints would both be the index %q (a field named like the others joined by _): rename a field", r.Name, u.Name))
+		}
+		names = append(names, u.Name)
+	}
+	return ps
+}
+
+// Member is the field that a name of a unique tuple stands for: the field of that name, or else the edge of that name, which is its
+// field <name>_id.
+func (r Resource) Member(n string) (Field, bool) {
+	if f, ok := r.Field(n); ok {
+		return f, true
+	}
+	if f, ok := r.Field(n + "_id"); ok && f.Type == Ref {
+		return f, true
+	}
+	return Field{}, false
+}
+
+// Field is the declared field with the column name n.
+func (r Resource) Field(n string) (Field, bool) {
+	i := slices.IndexFunc(r.Fields, func(f Field) bool { return f.Name == n })
+	if i < 0 {
+		return Field{}, false
+	}
+	return r.Fields[i], true
+}
+
+// ValidateAll checks every resource and that names and plurals are unique. It returns every problem as an errors.Join of *Problem, in
+// the order of the declarations: a problem of one resource does not hide another's.
+func ValidateAll(rs []Resource) error {
+	var ps []*Problem
+	names, plurals := map[string]bool{}, map[string]bool{}
+	ok := make([]bool, len(rs))
+	for i, r := range rs {
+		own := r.check()
+		ps = append(ps, own...)
+		ok[i] = len(own) == 0
+		if strings.HasPrefix(r.Plural, "z0_") {
+			ps = append(ps, bad(r.Name, "", "resource %q: a plural may not start with z0_, which z0 keeps for its own tables", r.Name))
+			ok[i] = false
+		}
+		if r.Plural == "batch" || r.Plural == "mcp" || r.Plural == "healthz" {
+			ps = append(ps, bad(r.Name, "", "resource %q: the plural %q is a path of z0 itself (the batch of operations, the MCP endpoint, the liveness probe)", r.Name, r.Plural))
+			ok[i] = false
+		}
+		if names[r.Name] || plurals[r.Plural] {
+			ps = append(ps, bad(r.Name, "", "resource %q: name or plural %q already used", r.Name, r.Plural))
+			ok[i] = false
+		}
+		names[r.Name], plurals[r.Plural] = true, true
+	}
+	ps = append(ps, edgeProblems(rs)...)
+	ps = append(ps, schemaIDProblems(rs)...)
+	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
+	for _, r := range rs {
+		taken[r.Plural] = true
+	}
+	for i, r := range rs {
+		if !ok[i] { // the indexes come from sound fields only
+			continue
+		}
+		for _, ix := range r.Table().Indexes {
+			if taken[ix.Name] {
+				ps = append(ps, bad(r.Name, "", "resource %q: the index %q has the name of a table or another index (rename a field)", r.Name, ix.Name))
+			}
+			taken[ix.Name] = true
+		}
+	}
+	errs := make([]error, len(ps))
+	for i, p := range ps {
+		errs[i] = p
+	}
+	return errors.Join(errs...)
+}
+
+// schemaIDProblems finds the resources whose OpenAPI schemas would overwrite another's: every resource owns n, n_create and n_patch
+// in the one namespace of the document, with problem and z0_document, which are z0's own (the operationIds cannot clash: each starts
+// with a verb, and list_ is the only one that holds a plural). A name that is taken is refused where it is declared.
+func schemaIDProblems(rs []Resource) (ps []*Problem) {
+	owner := map[string]string{"problem": "", "z0_document": ""} // "" is z0
+	for _, r := range rs {
+		for _, id := range []string{r.Name, r.Name + "_create", r.Name + "_patch"} {
+			who, taken := owner[id]
+			switch {
+			case !taken:
+				owner[id] = r.Name
+			case who == "":
+				ps = append(ps, bad(r.Name, "", "resource %q: the OpenAPI schema %q is one of z0's own (the problem details and the hypermedia document): name the type another way", r.Name, id))
+			case who != r.Name: // the same name twice is told once, where the names are checked
+				ps = append(ps, bad(r.Name, "", "resource %q: the OpenAPI schema %q is also a schema of resource %q (a name that ends in _create or _patch collides with the schema of another): rename one", r.Name, id, who))
+			}
+		}
+	}
+	return ps
+}
+
+// edgeProblems finds what only the whole list shows about the Ref fields: a target that is no resource, and links that share a name
+// on one record (the links back of two edges, an edge of the target, or a name every record has).
+func edgeProblems(rs []Resource) (ps []*Problem) {
+	names := map[string]bool{}
+	for _, r := range rs {
+		names[r.Name] = true
+	}
+	used := map[string]map[string]string{} // by target: link name -> who has it
+	take := func(target, link, who string) string {
+		if used[target] == nil {
+			used[target] = map[string]string{}
+			for _, n := range reserved {
+				used[target][n] = "every record"
+			}
+		}
+		prev, taken := used[target][link]
+		if !taken {
+			used[target][link] = who
+		}
+		return prev
+	}
+	for _, r := range rs { // the edges of a record come first, so a link back that clashes with one is the one named
+		for _, f := range r.Fields {
+			if f.Type == Ref {
+				take(r.Name, EdgeName(f), "the edge "+f.Name+" of the target")
+			}
+		}
+	}
+	for _, r := range rs {
+		for _, f := range r.Fields {
+			if f.Type != Ref {
+				continue
+			}
+			edge := EdgeName(f)
+			link := cmpOr(f.Inverse, r.Plural)
+			switch {
+			case !names[f.Target]:
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the target %q is not a declared resource", r.Name, edge, f.Target))
+			case !ident.MatchString(link):
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the link back %q must match %s", r.Name, edge, link, ident))
+			default:
+				if prev := take(f.Target, link, r.Name+" "+f.Name); prev != "" {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the link %q on %q is already taken by %s; give this edge another name with Ref", r.Name, edge, link, f.Target, prev))
+				}
+			}
+		}
+	}
+	return ps
+}

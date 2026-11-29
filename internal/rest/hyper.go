@@ -1,0 +1,273 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package rest
+
+import (
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// root is where the service is, for the hrefs of a document: the path that
+// http.StripPrefix took off (the request as sent has it) and the one a proxy took
+// off (WithBasePath says it). It is a path, never a host.
+func (h resourceHandler) root(req *http.Request) string { return rootOf(h.base, req) }
+
+// collection is the URL of the resource's collection.
+func (h resourceHandler) collection(req *http.Request) string {
+	return h.root(req) + "/" + h.r.Plural
+}
+
+func rootOf(base string, req *http.Request) string {
+	uri, _, _ := strings.Cut(req.RequestURI, "?")
+	prefix := ""
+	if p := req.URL.EscapedPath(); strings.HasPrefix(uri, "/") && strings.HasSuffix(uri, p) {
+		prefix = strings.TrimSuffix(uri, p)
+	}
+	return base + prefix
+}
+
+func link(href string) map[string]any { return map[string]any{"href": href} }
+
+// bodyType is the media type of the body an operation takes, "" for none.
+func bodyType(b bodyKind) string {
+	switch b {
+	case bodyRecord:
+		return "application/json"
+	case bodyPatch:
+		return "application/merge-patch+json"
+	}
+	return ""
+}
+
+// fieldDocs is the _fields of a resource, in the order they were declared. What
+// each says is read from the schema of the field, so OpenAPI and this have one source.
+// An edge's field says where its choices are: options {href, value}, the href from the root of the service.
+func fieldDocs(r model.Resource, plurals map[string]string) []map[string]any {
+	out := make([]map[string]any, 0, len(r.Fields))
+	for _, f := range r.Fields {
+		s := model.JSONSchema(f, false)
+		d := map[string]any{"name": f.Name, "type": f.Type.String()}
+		if !f.Optional {
+			d["required"] = true
+		}
+		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
+			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum"} {
+			if v, ok := s[from]; ok {
+				d[to] = v
+			}
+		}
+		if f.Comment != "" { // not the schema's description: a type's own (an email, a decimal) stays in OpenAPI only, as before
+			d["description"] = f.Comment
+		}
+		if f.Immutable {
+			d["immutable"] = true
+		}
+		if f.Type == model.Ref {
+			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// fields is the _fields of the resource for the request: the same list, except that the href of an edge's options has the root in it.
+func (h resourceHandler) fields(req *http.Request) []map[string]any {
+	out := slices.Clone(h.fieldDocs)
+	for i, d := range out {
+		if o, ok := d["options"].(map[string]any); ok {
+			d, o = maps.Clone(d), maps.Clone(o)
+			o["href"] = h.root(req) + o["href"].(string)
+			d["options"] = o
+			out[i] = d
+		}
+	}
+	return out
+}
+
+// recordDoc is the document of a record: its members, its links, its fields and the
+// controls its state offers: a deleted record offers only the controls that need one.
+func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFields bool) map[string]any {
+	doc := make(map[string]any, len(rec)+3)
+	maps.Copy(doc, rec)
+	id, _ := rec["id"].(string)
+	collection := h.collection(req)
+	live := model.IsLive(rec)
+	links := map[string]any{"self": link(collection + "/" + id), "collection": link(collection)}
+	for _, f := range h.r.Fields { // an edge links to its target, a target to the records that name it
+		if t, _ := rec[f.Name].(string); f.Type == model.Ref && t != "" {
+			links[model.EdgeName(f)] = link(h.root(req) + "/" + h.plurals[f.Target] + "/" + t)
+		}
+	}
+	for _, in := range h.r.Inbound {
+		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
+	}
+	controls := map[string]any{}
+	for _, op := range operations(h.r) {
+		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live {
+			continue
+		}
+		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
+		if t := bodyType(op.Body); t != "" {
+			c["type"] = t
+		}
+		if op.Version {
+			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
+		}
+		controls[op.Name] = c
+	}
+	doc["_links"], doc["_controls"] = links, controls
+	if withFields {
+		doc["_fields"] = h.fields(req)
+	}
+	return doc
+}
+
+// controlName is the name of an operation's control: the row's own, but the list is a search.
+func controlName(op operation) string {
+	if op.Name == "list" {
+		return "search"
+	}
+	return op.Name
+}
+
+// searchDocs is the fields of the search control of r: one for each query parameter of
+// the list, read from the same lists the handler and OpenAPI read.
+func searchDocs(r model.Resource) []map[string]any {
+	var out []map[string]any
+	for _, p := range model.FilterParams(r) {
+		d := map[string]any{"name": p.Name, "type": p.Type.String()}
+		if p.Enum != nil {
+			d["options"] = p.Enum
+		}
+		if p.Op == model.In {
+			// a comma list: the client sends `name=a,b,c`
+			d["list"], d["minItems"], d["maxItems"] = true, 1, model.MaxLimit
+		}
+		out = append(out, d)
+	}
+	for _, p := range model.ListParams {
+		if p.Link || p.Edges && len(model.ExpandNames(r)) == 0 {
+			continue
+		}
+		d := map[string]any{"name": p.Name, "type": p.Type.String(), "default": p.Default}
+		if p.Edges { // a comma list of edge names, as an _in filter is of values
+			d["options"], d["list"], d["minItems"], d["maxItems"] = model.ExpandNames(r), true, 1, model.MaxExpand
+			delete(d, "default")
+		}
+		if p.Max != 0 {
+			d["minimum"], d["maximum"] = p.Min, p.Max
+		}
+		if p.Name == "sort" {
+			d["options"] = model.SortOptions(r)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// pageLinks are the hrefs of a page of the list: its own, the first, and the next ("" on the last
+// page). The query of the request is kept, except for the cursor, which is the page's own.
+func (h resourceHandler) pageLinks(req *http.Request, next string) (self, first, nextHref string) {
+	collection := h.collection(req)
+	vals, _ := url.ParseQuery(req.URL.RawQuery) // it parsed, or the list would have refused it
+	href := func(cursor string) string {
+		v := vals.Clone()
+		v.Del("cursor")
+		if cursor != "" {
+			v.Set("cursor", cursor)
+		}
+		if len(v) == 0 {
+			return collection
+		}
+		return collection + "?" + v.Encode()
+	}
+	if next != "" {
+		nextHref = href(next)
+	}
+	return href(vals.Get("cursor")), href(""), nextHref
+}
+
+// linkHeader is the Link header (RFC 8288) of a page: first and next, for a client that
+// reads no document.
+func linkHeader(first, next string) string {
+	s := "<" + first + `>; rel="first"`
+	if next != "" {
+		s += ", <" + next + `>; rel="next"`
+	}
+	return s
+}
+
+// collectionDoc is the document of a page of records: the links of the page, the fields
+// once, each record as a document without them, and the controls of the collection.
+func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, edges []model.Field, emb engine.Embedded, self, first, next string) map[string]any {
+	collection := h.collection(req)
+	links := map[string]any{"self": link(self), "first": link(first)}
+	if next != "" {
+		links["next"] = link(next)
+	}
+	items := make([]any, len(recs))
+	for i, rec := range recs {
+		doc := h.recordDoc(req, rec, false)
+		if e := h.embedded(req, rec, edges, emb); e != nil {
+			doc["_embedded"] = e
+		}
+		items[i] = doc
+	}
+	controls := map[string]any{}
+	for _, op := range operations(h.r) {
+		if op.On != onCollection {
+			continue
+		}
+		c := map[string]any{"method": op.Method, "href": collection + op.Path}
+		if t := bodyType(op.Body); t != "" {
+			c["type"] = t
+		}
+		if op.Name == "list" {
+			c["fields"] = h.searchDocs
+		}
+		controls[controlName(op)] = c
+	}
+	return map[string]any{"_links": links, "_fields": h.fields(req), "_items": items, "_controls": controls}
+}
+
+// entry answers the root of the service: a link to every resource and to every page (the explorer, the OpenAPI document).
+// A browser, which asks for text/html, is sent to the explorer when there is one.
+func entry(rs []model.Resource, base string, pages map[string]extra) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		root := rootOf(base, req)
+		links := map[string]any{"self": link(root + "/")}
+		hrefs := map[string]string{}
+		for pattern, p := range pages {
+			_, path, _ := strings.Cut(pattern, " ")
+			hrefs[p.rel] = root + path
+			links[p.rel] = link(hrefs[p.rel])
+		}
+		if href, ok := hrefs["service-doc"]; ok && wantsHTML(req) {
+			http.Redirect(w, req, href, http.StatusSeeOther)
+			return
+		}
+		if !acceptsHyper(req) {
+			problem(w, http.StatusNotAcceptable, codeNotAcceptable, "the entry of the service is only in "+mediaHyper)
+			return
+		}
+		items := make([]any, len(rs))
+		for i, r := range rs {
+			items[i] = map[string]any{"name": r.Name, "href": root + "/" + r.Plural}
+		}
+		links["item"] = items
+		controls := map[string]any{"batch": map[string]any{"method": http.MethodPost, "href": root + "/batch", "type": "application/json"}}
+		replyDoc(w, http.StatusOK, map[string]any{"_links": links, "_controls": controls})
+	}
+}
+
+// replyDoc answers with a z0 Hypermedia document.
+func replyDoc(w http.ResponseWriter, code int, d map[string]any) {
+	writeBody(w, code, mediaHyper, encode(d))
+}

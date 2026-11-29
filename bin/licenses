@@ -1,0 +1,56 @@
+#!/bin/sh
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# bin/licenses: writes THIRD_PARTY.md, the list of the modules linked into z0 and its programs with their versions and licenses.
+# The license is read from the LICENSE file of each module in the module cache and classified by its text.
+# bin/licenses -check writes nothing and exits 1 when THIRD_PARTY.md is out of date. A license it cannot classify stops it.
+set -eu
+cd "$(dirname "$0")/.."
+
+classify() { # $1: the text of a license file on one line
+	case "$1" in
+	*"Mozilla Public License"*"2.0"*) echo "MPL-2.0" ;;
+	*"licensing transition from the MIT License to the Apache License"*) echo "Apache-2.0 (files still MIT)" ;;
+	*"covered by two different licenses: MIT and Apache"*) echo "MIT and Apache-2.0" ;;
+	*"Permission is hereby granted"*"Unicode table generation programs are under a separate"*) echo "MIT (its table generators Apache-2.0)" ;;
+	*"Apache License"*"Version 2.0"*) echo "Apache-2.0" ;;
+	*"Redistribution and use in source and binary forms"*"Neither the name"*) echo "BSD-3-Clause" ;;
+	*"Permission is hereby granted, free of charge"*) echo "MIT" ;;
+	*) echo "UNKNOWN" ;;
+	esac
+}
+
+generate() {
+	cat <<'EOF'
+# Third-party software
+
+Every module linked into the z0 library and its programs, with the license of its LICENSE file.
+This file is written by `bin/licenses`; `bin/licenses -check` fails when it is out of date.
+
+- `github.com/hashicorp/hcl/v2` is MPL-2.0, a copyleft license that applies to its own files. z0 uses it unmodified, through Atlas.
+- `github.com/modelcontextprotocol/go-sdk` is Apache-2.0 for new contributions, and some files are still under MIT while the
+  project moves from one license to the other.
+- z0 itself is Apache-2.0 (see LICENSE and NOTICE).
+
+| Module | Version | License |
+|---|---|---|
+EOF
+	go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./... | sort -u |
+		while read -r path version dir; do
+			file=$(ls "$dir" | grep -iE '^(LICEN[CS]E|COPYING)' | head -1)
+			[ -n "$file" ] || { echo "bin/licenses: $path has no license file" >&2; exit 1; }
+			lic=$(classify "$(tr '\n' ' ' <"$dir/$file" | tr -s ' ')")
+			[ "$lic" != UNKNOWN ] || { echo "bin/licenses: cannot classify the license of $path ($dir/$file)" >&2; exit 1; }
+			echo "| $path | $version | $lic |"
+		done
+}
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+generate >"$tmp"
+if [ "${1:-}" = "-check" ]; then
+	cmp -s "$tmp" THIRD_PARTY.md || { echo "bin/licenses: THIRD_PARTY.md is out of date; run bin/licenses"; exit 1; }
+else
+	cp "$tmp" THIRD_PARTY.md
+fi

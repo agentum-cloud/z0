@@ -1,0 +1,180 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Text], [Date], [Decimal], [IP], [CIDR], [Email], [Phone], [URL], [Domain]
+// and [Enum] only.
+type Field interface {
+	build() (model.Field, pos, error)
+}
+
+// pos is a place in the user's source: where a builder was called, or where a Fields method begins.
+type pos struct {
+	file string
+	line int
+}
+
+// String is file:line, the path as the working directory sees it when the file is below it, else its base name; "" for no place.
+func (p pos) String() string {
+	if p.file == "" {
+		return ""
+	}
+	name := filepath.Base(p.file)
+	if wd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(wd, p.file); err == nil && !strings.HasPrefix(rel, "..") {
+			name = filepath.ToSlash(rel)
+		}
+	}
+	return name + ":" + strconv.Itoa(p.line)
+}
+
+// FieldBuilder is a field and what it allows; every method returns it. A field is required unless [FieldBuilder.Optional] says so.
+type FieldBuilder struct {
+	f    model.Field
+	enum bool
+	err  error
+	pos  pos // where the user called the builder
+}
+
+func (b *FieldBuilder) build() (model.Field, pos, error) {
+	switch {
+	case b == nil:
+		return model.Field{}, pos{}, errors.New("a nil field")
+	case b.err != nil:
+		return b.f, b.pos, b.err
+	case b.enum && len(b.f.Enum) == 0:
+		return b.f, b.pos, errors.New("an Enum needs its Values")
+	}
+	return b.f, b.pos, nil
+}
+
+// newField is called by a builder that the user called, so the user is two frames up.
+func newField(name string, t model.Type) *FieldBuilder {
+	b := &FieldBuilder{f: model.Field{Name: name, Type: t}}
+	if _, file, line, ok := runtime.Caller(2); ok {
+		b.pos = pos{file, line}
+	}
+	return b
+}
+
+// String is a text field.
+func String(name string) *FieldBuilder { return newField(name, model.String) }
+
+// Int is a whole number.
+func Int(name string) *FieldBuilder { return newField(name, model.Int) }
+
+// Bool is true or false.
+func Bool(name string) *FieldBuilder { return newField(name, model.Bool) }
+
+// Time is a point in time.
+func Time(name string) *FieldBuilder { return newField(name, model.Time) }
+
+// Text is a long text, up to 1,048,576 characters (counted as characters, not bytes: up to 4 MiB in UTF-8) unless MaxLen says less; String stays for short values.
+// It has no index: it cannot be Unique or Sort, and Filter lets a list match it exactly without one.
+func Text(name string) *FieldBuilder { return newField(name, model.Text) }
+
+// Date is a calendar day, written 2026-11-28; Time keeps an instant and Date a day with no hour or zone.
+func Date(name string) *FieldBuilder { return newField(name, model.Date) }
+
+// Decimal is an exact number of at most precision digits, scale of them after the point, held as numeric(precision, scale)
+// and written as a JSON string such as "12.50": never a float.
+func Decimal(name string, precision, scale int) *FieldBuilder {
+	b := newField(name, model.Decimal)
+	b.f.Precision, b.f.Scale = precision, scale
+	return b
+}
+
+// IP is an IPv4 or IPv6 address.
+func IP(name string) *FieldBuilder { return newField(name, model.IP) }
+
+// CIDR is an IP network such as 10.0.0.0/8, with no host bits set.
+func CIDR(name string) *FieldBuilder { return newField(name, model.CIDR) }
+
+// Email is an email address, kept in lower case.
+func Email(name string) *FieldBuilder { return newField(name, model.Email) }
+
+// Phone is a phone number.
+func Phone(name string) *FieldBuilder { return newField(name, model.Phone) }
+
+// URL is a web address.
+func URL(name string) *FieldBuilder { return newField(name, model.URL) }
+
+// Domain is a domain name.
+func Domain(name string) *FieldBuilder { return newField(name, model.Domain) }
+
+// Enum is a text field with a list of the only values it may have; [FieldBuilder.Values] gives the list.
+func Enum(name string) *FieldBuilder {
+	b := newField(name, model.String)
+	b.enum = true
+	return b
+}
+
+// Optional lets a write leave the field out or null.
+func (b *FieldBuilder) Optional() *FieldBuilder { b.f.Optional = true; return b }
+
+// Unique allows no two live records the same value; a write that would make one answers 409.
+func (b *FieldBuilder) Unique() *FieldBuilder { b.f.Unique = true; return b }
+
+// Filter lets a list be filtered by the field, and gives it an index.
+func (b *FieldBuilder) Filter() *FieldBuilder { b.f.Filter = true; return b }
+
+// Sort lets a list be sorted by the field, and gives it an index. Only a required Int, Time, Date or Decimal can be sorted.
+func (b *FieldBuilder) Sort() *FieldBuilder { b.f.Sort = true; return b }
+
+// Comment describes the field in words for people and agents: it is the description of the field in the OpenAPI document and in the
+// forms of the hypermedia API (so the explorer and the MCP tools show it). It is 1 to 500 characters.
+func (b *FieldBuilder) Comment(text string) *FieldBuilder {
+	if strings.TrimSpace(text) == "" {
+		b.err = errors.New("the Comment is empty")
+	} else if utf8.RuneCountInString(text) > model.MaxComment {
+		b.err = fmt.Errorf("the Comment has %d characters, at most %d", utf8.RuneCountInString(text), model.MaxComment)
+	}
+	b.f.Comment = text
+	return b
+}
+
+// Immutable lets a create set the field and no later write change it: a replace or a patch that ends with another value of it
+// (a hook's change counts) answers 400 invalid_record, and one that repeats the value or, in a patch, leaves it out is fine.
+func (b *FieldBuilder) Immutable() *FieldBuilder { b.f.Immutable = true; return b }
+
+// Default is the value a create or an update gives the field when the body has none.
+func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
+
+// MinLen sets the fewest characters (code points) a text field may hold; a shorter value answers 400.
+func (b *FieldBuilder) MinLen(n int) *FieldBuilder { b.f.MinLength = n; return b }
+
+// MaxLen sets the most characters (code points) a text field may hold; a longer value answers 400.
+func (b *FieldBuilder) MaxLen(n int) *FieldBuilder { b.f.MaxLength = n; return b }
+
+// Min sets the smallest value an Int field may hold; a smaller one answers 400.
+func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
+
+// Max sets the largest value an Int field may hold; a larger one answers 400.
+func (b *FieldBuilder) Max(n int64) *FieldBuilder { b.f.Max = &n; return b }
+
+// Values lists the values of an [Enum]; on any other field it is an error of the schema.
+func (b *FieldBuilder) Values(v ...string) *FieldBuilder {
+	if !b.enum {
+		b.err = errors.New("Values is only for an Enum")
+	}
+	b.f.Enum = slices.Clone(v)
+	for i := range b.f.Enum {
+		b.f.Enum[i] = model.Types[model.String].Normalize(b.f.Enum[i]) // the form a value is stored in
+	}
+	return b
+}

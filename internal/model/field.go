@@ -1,0 +1,279 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+type Field struct {
+	Name string
+	Type Type
+	// Optional lets a write leave the field out or null; the column then allows NULL.
+	// A field is required unless it says so.
+	Optional bool
+	// Filter lets a list be filtered by this field (?name=value, and for a type
+	// that is Ordered in Types also ?name_gt, _gte, _lt, _lte) and gives it an index.
+	Filter bool
+	// Sort lets a list be sorted by this field (?sort=name or ?sort=-name) and
+	// gives it an index. Only a required (not Optional) field of a type that is Ordered
+	// in Types can be sorted, so the column is never NULL.
+	Sort bool
+	// Unique means no two live records have the same value here; a write that
+	// would make one answers 409. A NULL is never equal to another.
+	Unique bool
+	// ponytail: Default, Enum, the length and the range are kept by the API and shown in
+	// the OpenAPI document; the DDL has no DEFAULT or CHECK for them, so a write that does
+	// not go through z0 can break them. Add the CHECKs when something else writes the table.
+	// Default is the value a create or an update gives the field when the body
+	// has none (or null). It is a Go value of the field's type: a string, a bool
+	// or an int. A patch does not use it; an absent field is kept as it is.
+	Default any
+	// Enum lists the only values a String field may have.
+	Enum []string
+	// MinLength and MaxLength bound a text field, in characters (zero is no
+	// bound); MaxLength never exceeds what the type itself allows.
+	MinLength, MaxLength int
+	// Min and Max bound an Int field; nil is no bound. Go 1.26 writes one as new(int64(0)).
+	Min, Max *int64
+	// Precision and Scale are the digits of a Decimal, in all and after the point: numeric(Precision, Scale).
+	Precision, Scale int
+	// Target is the name of the resource a Ref field names (an edge: the field is the edge's name and _id); it is "" for any other type.
+	Target string
+	// Comment is the description of the field for people and agents: 1 to MaxComment characters.
+	Comment string
+	// Immutable means a write may set the field when it creates the record and never change it after: the engine refuses a
+	// replace or a patch that ends with another value (CodeImmutable).
+	Immutable bool
+	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
+	Inverse string
+}
+
+// ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
+const ImmutableText = "Immutable: set on create, never changed."
+
+// MaxComment is the most characters a field's Comment may have.
+const MaxComment = 500
+
+// The most characters a String may have when its field sets no MaxLen, and the most an indexed String (Filter,
+// Sort or Unique) may have: at 4 bytes a character, 500 stay under the 2,704 bytes that a PostgreSQL btree entry
+// can hold, so a longer value answers 400 and never reaches the index to fail there with a 500.
+const (
+	MaxString  = 4000
+	MaxIndexed = 500
+)
+
+// textLimit is the most characters a value of the field may have: its MaxLength, else the Cap of its type (4,000 for a
+// String, 1,048,576 for a Text) when it is no Enum (its list bounds it), else 0 (the type gives its own bound, or none).
+func textLimit(f Field) int {
+	if f.MaxLength == 0 && f.Enum == nil {
+		return Types[f.Type].Cap
+	}
+	return f.MaxLength
+}
+
+// indexedLong says the field is a String that an index holds (Filter, Sort or Unique) and may be longer than MaxIndexed
+// characters; an Enum is as long as its longest value.
+func (f Field) indexedLong() bool {
+	if f.Type != String || (!f.Filter && !f.Sort && !f.Unique) {
+		return false
+	}
+	n := textLimit(f)
+	if f.Enum != nil {
+		n = 0
+		for _, v := range f.Enum {
+			n = max(n, utf8.RuneCountInString(v))
+		}
+	}
+	return n > MaxIndexed
+}
+
+// isOK is true for the answer of Violation that says there is none.
+func isOK(code, _ string) bool { return code == "" }
+
+// textual says the field holds a string, so it may have an Enum and a length.
+func (f Field) textual() bool { i := Types[f.Type]; return i.Schema["type"] == "string" && !i.Strict }
+
+// NormalizeValue is s in the one form a Record holds it for the field: the canonical form of its type, and for a
+// Decimal the form at the scale of the field.
+func NormalizeValue(f Field, s string) string {
+	i := Types[f.Type]
+	if i.Normalize != nil {
+		s = i.Normalize(s)
+	}
+	if i.Fit != nil {
+		s = i.Fit(f, s)
+	}
+	return s
+}
+
+// DefaultValue is Default in the form a Record holds.
+func DefaultValue(f Field) any {
+	switch d := f.Default.(type) {
+	case int:
+		return json.Number(strconv.Itoa(d))
+	case int64:
+		return json.Number(strconv.FormatInt(d, 10))
+	case string:
+		return NormalizeValue(f, d)
+	}
+	return f.Default
+}
+
+// Violation says how v, a value that has the type of the field, breaks what the
+// field declares, as a code and a phrase; the code is "" when it does not.
+func Violation(f Field, v any) (code, why string) {
+	switch x := v.(type) {
+	case string:
+		n, limit := utf8.RuneCountInString(x), textLimit(f)
+		if rule := Types[f.Type].Rule; rule != nil {
+			if code, why := rule(f, x); code != "" {
+				return code, why
+			}
+		}
+		switch {
+		case f.MinLength > 0 && n < f.MinLength:
+			return CodeTooShort, fmt.Sprintf("have at least %d characters", f.MinLength)
+		case limit > 0 && n > limit:
+			return codeTooLong, fmt.Sprintf("have at most %d characters", limit)
+		case f.Enum != nil && !slices.Contains(f.Enum, x):
+			return CodeNotInEnum, "be one of " + strings.Join(f.Enum, ", ")
+		}
+	case json.Number:
+		n, _ := x.Int64()
+		switch {
+		case f.Min != nil && n < *f.Min:
+			return CodeTooSmall, fmt.Sprintf("be at least %d", *f.Min)
+		case f.Max != nil && n > *f.Max:
+			return CodeTooLarge, fmt.Sprintf("be at most %d", *f.Max)
+		}
+	}
+	return "", ""
+}
+
+// validateRules returns the first fault in what the field declares beyond its type.
+func (f Field) validateRules() error {
+	if (f.Type == Ref) != (f.Target != "") || f.Inverse != "" && f.Type != Ref {
+		return fmt.Errorf("a Target is for a Ref field, and a Ref field needs one")
+	}
+	if (f.Enum != nil || f.MinLength != 0 || f.MaxLength != 0) && !f.textual() {
+		return fmt.Errorf("an Enum, MinLength or MaxLength is for text fields")
+	}
+	if (f.Precision != 0 || f.Scale != 0 || f.Type == Decimal) && (f.Type != Decimal || f.Precision < 1 || f.Precision > MaxDecimalDigits || f.Scale < 0 || f.Scale > f.Precision) {
+		return fmt.Errorf("the Precision and Scale are for a Decimal field, 1 to %d digits and a Scale from 0 to the Precision", MaxDecimalDigits)
+	}
+	if (f.Min != nil || f.Max != nil) && f.Type != Int {
+		return fmt.Errorf("a Min or Max is for an Int field")
+	}
+	switch {
+	case f.MinLength < 0 || f.MaxLength < 0:
+		return fmt.Errorf("a MinLength or MaxLength cannot be negative")
+	case f.MaxLength > 0 && f.MinLength > f.MaxLength:
+		return fmt.Errorf("the MinLength (%d) is more than the MaxLength (%d)", f.MinLength, f.MaxLength)
+	case f.MaxLength == 0 && textLimit(f) > 0 && f.MinLength > textLimit(f):
+		return fmt.Errorf("the MinLength (%d) is more than %d, the longest a %s without a MaxLength takes", f.MinLength, textLimit(f), f.Type)
+	case f.Min != nil && (*f.Min < -MaxSafeInt || *f.Min > MaxSafeInt) || f.Max != nil && (*f.Max < -MaxSafeInt || *f.Max > MaxSafeInt):
+		return fmt.Errorf("the Min and Max must be between -%d and %d", MaxSafeInt, MaxSafeInt)
+	case f.Min != nil && f.Max != nil && *f.Min > *f.Max:
+		return fmt.Errorf("the Min is more than the Max")
+	case f.Enum != nil && len(f.Enum) == 0:
+		return fmt.Errorf("the Enum is empty")
+	}
+	bare := f
+	bare.Enum = nil // each value of Enum is held to the type and the length, not to Enum itself
+	for i, v := range f.Enum {
+		if !Types[f.Type].Check(v) || !isOK(Violation(bare, v)) || slices.Contains(f.Enum[:i], v) {
+			return fmt.Errorf("the Enum value %q is repeated or not a valid value of the field", v)
+		}
+		if f.Filter && strings.Contains(v, ",") { // the _in parameter splits its value at commas
+			return fmt.Errorf("the Enum value %q has a comma, and a filterable Enum is asked for by a list separated by commas", v)
+		}
+	}
+	if f.Default != nil {
+		d := DefaultValue(f)
+		switch {
+		case !Types[f.Type].Check(d):
+			form := Types[f.Type].Form
+			if f.Type == Time {
+				form = "an RFC 3339 string with a zone, such as 2026-11-27T08:00:00Z (not a time.Time)"
+			}
+			return fmt.Errorf("the Default %#v is not a valid %s: it must be %s", f.Default, f.Type, form)
+		case !isOK(Violation(f, d)):
+			_, why := Violation(f, d)
+			return fmt.Errorf("the Default %#v must %s", f.Default, why)
+		case f.Unique:
+			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
+		}
+	}
+	return nil
+}
+
+// JSONSchema is the schema of the field: that of its type, with what the field
+// declares added. A patch schema leaves Default out, since a patch does not use it.
+func JSONSchema(f Field, patch bool) map[string]any {
+	c := map[string]any{}
+	maps.Copy(c, Types[f.Type].Schema)
+	if shape := Types[f.Type].Shape; shape != nil {
+		maps.Copy(c, shape(f))
+	}
+	if f.MinLength > 0 {
+		c["minLength"] = f.MinLength
+	}
+	if n := textLimit(f); n > 0 {
+		if m, ok := c["maxLength"].(int); !ok || n < m {
+			c["maxLength"] = n
+		}
+	}
+	if f.Enum != nil {
+		c["enum"] = f.Enum
+	}
+	if f.Min != nil {
+		c["minimum"] = *f.Min
+	}
+	if f.Max != nil {
+		c["maximum"] = *f.Max
+	}
+	if f.Comment != "" { // the author's words first; a type that describes its form keeps that in brackets
+		if d, ok := c["description"].(string); ok {
+			f.Comment += " (" + d + ")"
+		}
+		c["description"] = f.Comment
+	}
+	if f.Immutable {
+		d, _ := c["description"].(string)
+		c["description"] = strings.TrimSpace(d + " " + ImmutableText)
+	}
+	if !patch && f.Default != nil {
+		c["default"] = DefaultValue(f)
+	}
+	return c
+}
+
+// The codes of one field's fault, in the errors of a problem.
+const (
+	CodeRequired     = "required"            // a field that must be there is not
+	CodeWrongType    = "wrong_type"          // a value that is not of the type of its field
+	CodeUnknownField = "unknown_field"       // a member the resource does not declare
+	CodeTooShort     = "too_short"           // fewer characters than MinLength
+	codeTooLong      = "too_long"            // more characters than MaxLength
+	CodeNotInEnum    = "not_in_enum"         // a value that is not one of Enum
+	CodeTooSmall     = "too_small"           // a number below Min
+	CodeTooLarge     = "too_large"           // a number above Max
+	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
+	CodeInvalidID    = "invalid_id"          // an id a client chose that is not a UUID version 4
+	CodeImmutable    = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
+)
+
+// CodeUnknownReference is the code of an edge that names a record that is not there, or is deleted: the answer's own
+// code and that of the fault of the field, so it is listed with the codes of the problem (problemCodes), not FieldCodes.
+const CodeUnknownReference = "unknown_reference"
+
+// FieldCodes lists them, for the OpenAPI document.
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable}

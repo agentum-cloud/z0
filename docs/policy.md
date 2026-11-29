@@ -1,0 +1,326 @@
+# Policy: who may do what
+
+A policy answers one question for every request: which records may this actor see and change? z0 has no roles, no grants and
+no users. It has one mechanism: a resource declares a **rule**, a function that gets the actor and the operation, may read
+the database, and answers with a **scope**, a list of conditions the records must satisfy. What a team, a role or a grant
+is, is up to you: they are resources of your own that the rule reads.
+
+The actor is the id you give `z0.WithActor(ctx, id)` in a middleware of yours (`""` when you gave none). z0 does not
+authenticate anyone.
+
+## The API
+
+```text
+func (Doc) Policy() z0.Rule
+type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, error)
+```
+
+- `z0.Request` holds `Resource`, `Actor`, `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
+  and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
+  before and after it (see "What a rule sees of a write").
+- `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
+  The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
+- A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref`, an `Enum`, `created_by` and `updated_by` can be
+  in a list) or a range, `z0.Lt`, `z0.Lte`, `z0.Gt` and `z0.Gte(field, v)` (only an `Int`, a `Time`, a `Date` and a `Decimal` have an
+  order; a record with no value for the field is outside the scope). `field` is `id`, `created_at`, `updated_at`,
+  `created_by`, `updated_by` or any field of the resource, whether or not it is declared `Filter()`: a field without an
+  index is scanned. `created_by` and `updated_by` are stamped from the actor, so a client cannot forge them; a record made with no actor has neither, so it is outside `In("created_by", ...)`, `""` included. A value of the wrong type is an error, never a guess. A client cannot make a filter.
+- `z0.Reader` has `Get(resource, id)` and `List(resource, limit, filters...)` (limit 1 to 200, oldest first). It reads the
+  transaction of the request, **raw**: no rule applies to it, so a rule reads memberships and grants whatever their own
+  rules say. It sees live records only, not deleted ones.
+  A store stops reading at the record that takes the list over 8 MiB (the cap of a page), so a list that has fewer records than the
+  limit the rule asked for and weighs over 8 MiB may be cut there, and cannot be told from a complete one. It answers an error, as a
+  database that fails does (5xx), and never a list cut short: a rule that decides on the absence of a record could be fooled by one. Keep what a rule lists small (a
+  membership or grant record, a filter).
+
+A rule must be a **pure function** of its arguments and its reads: a serialization failure (PostgreSQL 40001) runs the
+transaction again, and the rule with it. Do not count, log to a ledger or call another service in it.
+
+The rule runs inside the transaction and the `Reader` takes no context, so a rule that blocks holds the transaction and the
+timeout of the request does not reach it: wait on nothing but the Reader. A rule that panics is recovered and counts as a rule that
+returns an error (next paragraph): the request is refused, nothing is written, and the panic is logged at error level with
+the resource, never shown. (An answer that depended on a panic would tell a record the actor cannot see from an absent id.)
+A get of a deleted record asks the
+rule twice, first as for a live one, then with `IncludeDeleted` set; a refusal of the second is a 404.
+
+An error the rule returns refuses the request: 403 (404 when the request is a write to a record the actor cannot get,
+below), logged at error level with the resource whichever it is, never shown to the client (the body says only that a policy
+refused it). The text of the error and the value of a panic go to the log as they are, so keep the data of a record out of
+them. An error of the Reader is the database's and is not a refusal: it is returned as it is, so a
+serialization failure is retried and a database that fails answers 5xx. Return the Reader's error, never `Deny()` for it.
+
+## Closed once any policy exists
+
+With no `Policy` anywhere, nothing changes: every resource is open. As soon as one resource declares a rule, a resource
+**without** one refuses every request (403 `forbidden`), and so does a rule that denies. An application opts in resource by
+resource, and a forgotten one is closed, not open.
+
+## What each operation does
+
+- **get, update, patch, delete, restore of an id**: the record is looked up and tested against the scope the rule gives for
+  that operation. A record outside the scope, one that is not there and, for update, patch and delete, one that is deleted
+  all answer 404 with the same body: nobody learns that an invisible record exists. A visible record whose operation the
+  rule denies answers 403. Restoring a live record that is visible says ok and changes nothing. A write to an id reads the
+  record first: an id with no record answers 404 and the rule is not asked.
+- **a refusal of a record the actor cannot get**: a write to an id that the rule refuses (it denies, it fails, the new
+  record is outside the scope, or the merged record is not valid) answers 404, like an absent id, when the actor cannot
+  *get* the record, which means that a GET of it would return it: the rule is asked once more for a live record
+  (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`), and the
+  scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
+  has no record to hide and is always 403 (or the 422 of its hook).
+- **a rule that asks for scopes** (`z0.InsufficientScope`, see [auth.md](auth.md)): a refusal like a denial, everywhere. Its reason
+  (403 `insufficient_scope`, the `scope` member, the `WWW-Authenticate` challenge) is shown only after the rule above: a write to a
+  record the actor cannot get answers 404 without it, so only a create shows it when the token lacks the read scope too. A get
+  and a list ask the rule before any row is read, so a get rule that asks for scopes answers 403 for every id. When the 404 hides
+  the refusal, the log says only that a rule asked for scopes for a record the actor cannot get: a rule may build its scopes from the record.
+- **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
+  it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
+  policy's: when a rule's answer changes, the cursors made before it stop working.
+- **create, update, patch**: the new record must satisfy the scope of the operation, else 403 and nothing is written. A
+  user cannot put a record out of their own reach, or into another team's. For an update and a patch the new record is
+  tested first, then the old one: a visible record that a patch would move out of the scope answers 403, one whose old
+  state is outside the scope answers 404.
+- **every id a write names** (check A): a `Ref` must name a record the actor can *get*, under the rule of the target's own
+  resource. One they cannot get, a closed resource or an absent one all answer 400 `unknown_reference`, as if absent. The
+  scope of the write itself does not decide this.
+
+## What a rule sees of a write
+
+A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the rule, so
+the rule and its scope see the record the hook left: a hook that fills the owner from the actor is tested by the scope as filled.
+A hook that returns an error refuses the write with a 422 `hook_refused` and its text, where the actor can get the record, and
+with the 404 of any refusal where not (the text is then not sent). The hook is not asked about an absent id, and not at all
+on a delete and a restore. A resource that is closed (a policy exists elsewhere, none here) still runs its hook on a create,
+and the answer to a create its hook refuses is a 422, not the 403 of the closed resource. A record that fails its fields after
+the hook is the 400 `invalid_record` of any record that fails them (a 404 where the actor cannot get it).
+
+`req.Old` is the record as it is stored, read raw (before any scope), and `req.New` the record the write would leave:
+
+| operation | `Old` | `New` |
+| --- | --- | --- |
+| get, list | nil | nil |
+| create | nil | the new record, as the hook left it |
+| update, patch | the live record | the new record: system fields stamped, a patch merged and checked, and left by the hook |
+| delete | the live record | nil |
+| restore | the record, deleted or not | nil |
+
+The rule is asked once for a write, after the record is found and the new one built, before any scope is tested. The
+records are copies: changing them changes nothing. Their values are in the form a client sees, not Go's: an `Int` is a
+`json.Number` (never an `int64`), a `Time` and a `Date` are strings, a `Ref` is the id as a string; `created_by` and
+`updated_by` are there as for any record. A value of `Old` or `New` goes into a filter as it is (`z0.Lte("amount", req.Old["amount"])`: an amount may not grow). A rule that does not look at them is as it was.
+
+Rules that the scope alone cannot say (pieces of a rule, not a program):
+
+```text
+// An invoice that is locked is not changed again, not even to unlock it; locking it is allowed.
+if req.Old != nil && req.Old["locked"] == true {
+	return z0.Deny(), nil
+}
+
+// The lines of a locked invoice are not changed: the rule reads the invoice through the Reader, from the old line and the
+// new one (a line may be moved from one invoice to another).
+for _, line := range []map[string]any{req.Old, req.New} {
+	if line == nil {
+		continue
+	}
+	id, _ := line["invoice_id"].(string)
+	inv, ok, err := r.Get("invoice", id)
+	if err != nil {
+		return z0.Deny(), err
+	}
+	if ok && inv["locked"] == true {
+		return z0.Deny(), nil
+	}
+}
+
+// An actor writes an amount of up to 100 (the new record must satisfy the scope); anyone reads.
+if req.Op == z0.OpGet || req.Op == z0.OpList {
+	return z0.Allow(), nil
+}
+return z0.Allow(z0.Lte("amount", 100)), nil
+
+// A user changes what they created.
+return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+```
+
+A rule that reads another record in a write conflicts with a concurrent write of that record (the transaction runs again):
+that is the invariant holding.
+
+POST /batch and the MCP `run` tool call the same code as the resource paths: a delete a rule refuses is refused in a
+batch item (403, and the batch is rolled back) and through MCP as it is on `DELETE`.
+
+## An example
+
+A document belongs to a team, a member puts a user in a team, and a user acts on the documents of their teams. The rule of
+`Doc` reads the members through the Reader. Only `"admin"` changes teams and members (an actor id is whatever your middleware
+says it is).
+
+```go
+// Package policy declares documents that belong to teams: a user reads and writes the documents of the teams they are a member of.
+package policy
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Team groups users. Anyone may read teams; only the actor "admin" changes them.
+type Team struct{ z0.Schema }
+
+// Fields lists the fields of a team.
+func (Team) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(100)} }
+
+// Policy is the rule of Team.
+func (Team) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "admin" || req.Op == z0.OpGet || req.Op == z0.OpList {
+			return z0.Allow(), nil
+		}
+		return z0.Deny(), nil
+	}
+}
+
+// Member puts a user in a team. A user reads their own memberships; only "admin" changes them.
+type Member struct{ z0.Schema }
+
+// Fields lists the fields of a member.
+func (Member) Fields() []z0.Field { return []z0.Field{z0.String("user").MaxLen(100).Filter()} }
+
+// Edges names the team of a member.
+func (Member) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
+
+// Policy is the rule of Member.
+func (Member) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		switch {
+		case req.Actor == "admin":
+			return z0.Allow(), nil
+		case req.Op == z0.OpGet || req.Op == z0.OpList:
+			return z0.Allow(z0.Eq("user", req.Actor)), nil
+		}
+		return z0.Deny(), nil
+	}
+}
+
+// Doc belongs to a team.
+type Doc struct{ z0.Schema }
+
+// Fields lists the fields of a doc.
+func (Doc) Fields() []z0.Field {
+	return []z0.Field{z0.String("title").MaxLen(200), z0.String("author").MaxLen(100).Optional()}
+}
+
+// Edges names the team of a doc.
+func (Doc) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
+
+// Policy is the rule of Doc: the actor acts on the docs of the teams that a member record puts them in. The rule reads the
+// members through the Reader, as they are, whatever the rule of Member says.
+func (Doc) Policy() z0.Rule {
+	return func(_ context.Context, r z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			return z0.Deny(), nil
+		}
+		members, err := r.List("member", 200, z0.Eq("user", req.Actor))
+		if err != nil || len(members) == 0 {
+			return z0.Deny(), err // an error of the Reader is not a refusal: it is returned as it is
+		}
+		teams := make([]any, len(members))
+		for i, m := range members {
+			teams[i] = m["team_id"]
+		}
+		return z0.Allow(z0.In("team_id", teams...)), nil
+	}
+}
+
+// Hook fills the author of a new doc from the actor and refuses a blank title (422). It runs before the rule, which sees the record
+// it leaves. A field a hook fills is Optional: the body is checked before the hook runs.
+func (Doc) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpCreate {
+			rec["author"] = req.Actor
+		}
+		if title, _ := rec["title"].(string); strings.TrimSpace(title) == "" {
+			return errors.New("the title is blank")
+		}
+		return nil
+	}
+}
+```
+
+With alice a member of team a and bob of team b, as `examples/policy` runs it:
+
+```text
+alice creates a doc of team a: 201
+alice creates a doc of team b: 403
+alice lists: 1
+bob lists: 0
+carol, in no team, lists: 403
+the hook set the author: true
+alice creates a doc with a blank title: 422
+```
+
+Bob's `GET /docs/<alice's doc>` answers 404, the answer for an id that does not exist; his `PUT` and `DELETE` of it do too.
+
+## Another engine
+
+The rule is the seam: it may call any engine that runs in your process and turn its answer into `Allow(filters...)` or
+`Deny()`. `contrib/casbin` (a module of its own, so that z0 does not depend on Casbin) does it for a Casbin enforcer. An
+engine that decides one record at a time cannot filter a list; it must give filters, or the rule must ask it for the
+attributes (the teams of the actor) and build them.
+
+## What a policy does not do
+
+- **The ceiling of the core: an AND of filters.** A scope has no OR and no per-grant attributes. "A user sees the documents of
+  their teams" is an `In` on the team; "a user sees what is shared with them or what they own" is two conditions that
+  cannot be one scope. Model it as a resource of your own (a `Share` that names the document and the user) and let
+  the rule read it; delegation and grants are such resources, not features.
+- **Accepted disclosures.** A delete counts every live record that names the one deleted, the ones the actor cannot see
+  too, so a 409 `referenced` can tell that an invisible record exists (check B). A create that carries an id of its own,
+  which exists outside the scope, answers 409 `unique_conflict`. Both stay until partition keys exist.
+  A `Unique()` field, a one-to-one edge or a unique tuple (`Indexes()`) tells an actor the same: a create, an update, a patch or a
+  restore with a value, or a pair, that a record they cannot see holds answers 409 `unique_conflict`, and any other value is
+  accepted. A unique value is global until partition keys exist.
+  A record whose edge names a target that has left the actor's scope can still be read and deleted, but a PATCH of any field and a PUT
+  answer 400 `unknown_reference` ([relations.md](relations.md#the-frozen-record)).
+- **A list that includes deleted records can disagree with a get.** A list with `include_deleted` asks the rule once, with
+  `IncludeDeleted` set, and shows a live record by that answer; a get of a live record asks it without. A rule that treats
+  the two differently lists a live record that a get refuses (403), or the reverse. For deleted records they agree. Answer
+  the same scope in both cases unless the rule must tell them apart.
+- **A write answers with the whole record.** A rule whose write scope is wider than its get scope lets the actor read what
+  they changed: a patch of a record they cannot get answers 200 with it. Keep the write scope inside the get scope:
+  otherwise the status of a write (200 or 400 against 404) gives the record away, not only the body it returns, and a
+  record the actor cannot get is no longer indistinguishable from an absent id.
+- **A closed resource answers GET 403 but a write to an id 404.** A resource with no rule while another has one, and a rule
+  that denies everything, refuse a get, a list and a create with 403; a patch, an update, a delete or a restore of an id
+  answers 404, since the actor can get nothing there (the same as an absent id).
+- **A restore asks the rule as a restore.** It is asked with `OpRestore` and `IncludeDeleted` false, `Old` the deleted record
+  and `New` nil; the record it makes live is not tested against the scope. If the rule refuses it, the answer is 403 when
+  a GET of the deleted record would return it (the get scope with `IncludeDeleted` shows it), else 404, as for an id that is
+  not there: a rule that refuses every read of deleted records makes a deleted record as absent for a restore, an update, a
+  patch and a delete. A restore that the rule allows on a record the actor cannot read still reveals it (200 against 404):
+  keep the write scope inside the get scope.
+- **A rule that reads can leak through its answer.** The Reader is raw: a rule that returns a different scope for a user
+  because of a record that user cannot see (a membership of someone else's) shows that record's existence by the answer.
+- **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong
+  type) is a 400 before any rule runs, also on a closed resource: the 403 is for a request that is valid.
+- **Hypermedia links are not filtered.** A record's `_links` and the explorer offer the controls of the resource; one the
+  rule would refuse answers 403 when it is run.
+- **An idempotent replay answers only what a GET would.** A POST or PATCH repeated with the same `Idempotency-Key` of the
+  same actor and the same request (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
+  GET of that record by the actor would be answered now: the rule is asked once as a get (once for each resource of a
+  `/batch`), a denial, an error, a panic, or no rule on the resource while another has one is `403 forbidden`, and a stored
+  record outside the scope the rule gives is `404`, the answer of a GET of an absent id. In a batch every record is tested by
+  the rule of its own resource and one refusal refuses the whole replay, without saying which item. A refusal keeps the key,
+  so the replay answers again once the actor may get the record. The stored snapshot is tested, no row is read: a record that
+  was deleted or moved since still replays its first answer, so that a client that lost the answer to a create does not create
+  twice. The rule asked is the get rule, so under a rule that allows the write and denies the get (a write-only resource)
+  the replay is `403` at once.
+  No hook, field check or write rule runs on a replay. With no policy in the app nothing is asked and the replay is
+  unchanged.
+- **The anonymous actor has one key space.** Every unauthenticated client is the actor `""`, so two of them that send the
+  same `Idempotency-Key` with the same request share one stored answer, if the rule's scope for `""` holds it.
+- **A policy is not authentication.** The actor is what `WithActor` put in the context. An application that does not call it
+  has the anonymous actor `""`, and its rules decide what that means.

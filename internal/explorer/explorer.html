@@ -1,0 +1,305 @@
+<!doctype html>
+<!-- Copyright 2026 Agentum Cloud, LLC
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>z0 explorer</title>
+<style>
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.4; }
+body { margin: 0 auto; max-width: 62rem; padding: 1rem; }
+header { display: flex; gap: .75rem; align-items: baseline; flex-wrap: wrap; }
+h1 { font-size: 1.2rem; margin: 0; }
+h2 { font-size: 1rem; margin: 1.2rem 0 .3rem; }
+form#go { flex: 1; display: flex; gap: .4rem; min-width: 16rem; }
+input, select, button { font: inherit; }
+input[type=text], input[type=number], input[type=email], input[type=tel], input[type=url], select { min-width: 8rem; }
+#addr { flex: 1; }
+#auth { display: flex; gap: .4rem; align-items: baseline; }
+#auth[hidden] { display: none; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid #8884; padding: .2rem .5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { font-weight: 600; }
+table.kv th { width: 30%; }
+code, pre { font-family: ui-monospace, monospace; font-size: .85rem; }
+code { overflow-wrap: anywhere; }
+pre { background: #8881; padding: .5rem; overflow: auto; margin: .3rem 0; }
+.card { border: 1px solid #8886; border-radius: .4rem; padding: .5rem .75rem; margin: .5rem 0; }
+.row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .25rem 0; }
+.row label { min-width: 9rem; }
+.badge { font-size: .75rem; border: 1px solid #8888; border-radius: .6rem; padding: 0 .4rem; }
+.err { color: #c00; }
+.ok { color: #080; }
+@media (prefers-color-scheme: dark) { .err { color: #f66; } .ok { color: #6c6; } }
+details > summary { cursor: pointer; }
+.muted { opacity: .7; }
+</style>
+</head>
+<body>
+<header>
+  <h1>z0 explorer</h1>
+  <form id="go"><input id="addr" type="text" aria-label="address" spellcheck="false"><button>Open</button></form>
+  <div id="auth" hidden><input id="token" type="password" aria-label="bearer token" placeholder="bearer token" autocomplete="new-password" spellcheck="false"><button id="signin" type="button">Use token</button><button id="signout" type="button">Sign out</button></div>
+</header>
+<p id="status" class="muted" role="status"></p>
+<main id="out"></main>
+<script>
+"use strict";
+// A reader of z0 Hypermedia (docs/hypermedia.md). It knows the entry URL, which is where
+// this page is, and nothing of any resource: everything it draws and does is read from a
+// document. Every value from the server is put on the page as text, never as markup, and
+// only addresses of this origin are fetched.
+const HYPER = "application/vnd.z0+json";
+const ENTRY = new URL("./", location.href); // this page is at <root>/_explorer
+const out = document.getElementById("out");
+const addr = document.getElementById("addr");
+const statusLine = document.getElementById("status");
+let here = ENTRY;
+
+// The server says it needs a bearer token by a meta tag it adds to this page. The token is kept in this variable only: never in
+// the URL, a cookie or any storage, so a reload or a closed tab forgets it.
+const authOn = document.querySelector('meta[name="z0-auth"]') !== null;
+let token = "";
+let ctl = new AbortController(); // a request started before a change of the token is dropped, its answer is not drawn
+const tokenInput = document.getElementById("token");
+document.getElementById("auth").hidden = !authOn;
+function setToken(t) {
+  token = t;
+  ctl.abort();
+  ctl = new AbortController();
+  tokenInput.value = "";
+  statusLine.textContent = t ? "token set" : "signed out";
+}
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) e.append(kid instanceof Node ? kid : String(kid));
+  return e;
+}
+
+// own makes a URL from an href the server gave, and refuses any that is not of this origin.
+function own(href) {
+  const u = new URL(href, here);
+  if (u.origin !== location.origin || (u.protocol !== "http:" && u.protocol !== "https:")) {
+    throw new Error("refused: " + u.href + " is not of this origin");
+  }
+  return u;
+}
+
+async function send(method, href, opts) {
+  const u = own(href);
+  const headers = new Headers({ Accept: HYPER, ...(opts && opts.headers) });
+  if (opts && opts.type) headers.set("Content-Type", opts.type);
+  if (token) headers.set("Authorization", "Bearer " + token); // replaces any value a control gave, whatever its case
+  const res = await fetch(u, { method, headers, body: opts && opts.body, credentials: "same-origin", redirect: "error", signal: ctl.signal });
+  const text = await res.text();
+  if (authOn && res.status === 401) tokenInput.focus(); // the problem is drawn by the caller, as text
+  let doc = null;
+  if ((res.headers.get("Content-Type") || "").startsWith(HYPER)) doc = JSON.parse(text);
+  return { res, text, doc, url: u };
+}
+
+function pretty(text) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+function problemView(r) {
+  const box = el("div", { class: "err" });
+  let p = null;
+  try { p = JSON.parse(r.text); } catch { /* not JSON */ }
+  if (p && p.code) {
+    box.append(el("div", {}, r.res.status + " " + p.code + ": " + (p.detail || "")));
+    for (const e of p.errors || []) {
+      box.append(el("div", {}, "  " + [e.field, e.code, e.detail].filter(Boolean).join("  ")));
+    }
+  } else {
+    box.append(el("pre", {}, pretty(r.text)));
+  }
+  return box;
+}
+
+async function visit(href, push) {
+  statusLine.textContent = "";
+  try {
+    const r = await send("GET", href);
+    if (!r.doc) { out.replaceChildren(problemView(r)); statusLine.textContent = "GET " + r.url.pathname + " " + r.res.status; return; }
+    show(r, push !== false);
+  } catch (e) {
+    if (e.name === "AbortError") return; // the token changed: this answer is not wanted
+    out.replaceChildren(el("div", { class: "err" }, String(e.message || e)));
+  }
+}
+
+function show(r, push) {
+  here = r.url;
+  addr.value = here.pathname + here.search;
+  if (push) history.pushState(null, "", "#" + encodeURIComponent(here.pathname + here.search));
+  const etag = r.res.headers.get("ETag");
+  statusLine.textContent = "GET " + here.pathname + here.search + "  " + r.res.status + (etag ? "  ETag " + etag : "");
+  out.replaceChildren(documentView(r.doc, null));
+}
+
+function table(rows) {
+  return el("table", { class: "kv" }, rows.map(([k, v]) => el("tr", {}, el("th", {}, k), el("td", {}, v))));
+}
+
+function valueText(v) { return v !== null && typeof v === "object" ? JSON.stringify(v) : String(v); }
+
+// documentView draws a document: its members, links, fields, controls and items. parentFields
+// are the fields of the collection that holds an item, which an item does not repeat.
+function documentView(doc, parentFields) {
+  const box = el("div", {});
+  const members = Object.entries(doc).filter(([k]) => !k.startsWith("_"));
+  if (members.length) box.append(el("h2", {}, "Record"), table(members.map(([k, v]) => [k, valueText(v)])));
+  const links = Object.entries(doc._links || {});
+  if (links.length) {
+    box.append(el("h2", {}, "Links"));
+    for (const [rel, l] of links) {
+      for (const link of [].concat(l)) {
+        box.append(el("div", { class: "row" }, el("span", { class: "badge" }, rel), link.name ? link.name + "  " : "",
+          el("code", {}, link.href), el("button", { onclick: () => visit(link.href) }, "open")));
+      }
+    }
+  }
+  const fields = doc._fields || parentFields;
+  if (doc._fields) {
+    box.append(el("h2", {}, "Fields"), el("table", {}, el("tr", {}, ["name", "type", "required", "immutable", "default", "options", "limits", "description"].map((h) => el("th", {}, h))),
+      doc._fields.map((f) => el("tr", {}, el("td", {}, f.name), el("td", {}, f.type), el("td", {}, f.required ? "yes" : ""), el("td", {}, f.immutable ? "yes" : ""),
+        el("td", {}, f.default === undefined ? "" : valueText(f.default)), el("td", {}, Array.isArray(f.options) ? f.options.join(", ") : f.options ? f.options.href : ""),
+        el("td", {}, ["minLength", "maxLength", "minimum", "maximum"].filter((k) => f[k] !== undefined).map((k) => k + " " + f[k]).join(", ")),
+        el("td", {}, f.description || "")))));
+  }
+  const controls = Object.entries(doc._controls || {});
+  if (controls.length) {
+    box.append(el("h2", {}, "Controls"));
+    for (const [name, c] of controls) box.append(controlView(name, c, doc, fields));
+  }
+  if (doc._items) {
+    box.append(el("h2", {}, "Items (" + doc._items.length + ")"));
+    for (const item of doc._items) {
+      const title = ["title", "name", "number"].map((k) => item[k]).find((v) => v !== undefined);
+      box.append(el("details", { class: "card" }, el("summary", {}, (title !== undefined ? title + "  " : "") + (item.id || "")),
+        documentView(item, fields)));
+    }
+  }
+  box.append(el("details", {}, el("summary", {}, "JSON"), el("pre", {}, JSON.stringify(doc, null, 2))));
+  return box;
+}
+
+// The input kind of each type of z0 (a test holds the table to model.Types); a bool is not here: inputFor draws it as a select.
+const KINDS = { string: "text", int: "number", time: "text", email: "email", phone: "tel", url: "url", domain: "text", text: "text", date: "date", decimal: "text", ip: "text", cidr: "text", ref: "text" };
+
+function inputFor(f, initial) {
+  const value = initial !== undefined ? initial : f.default;
+  let input;
+  if (f.type === "ref" && f.options && f.options.href) { // an edge: a select of the first page of the target, by its title or name
+    input = el("select", {}, el("option", { value: "" }, ""));
+    if (value) input.append(el("option", { value: String(value) }, String(value)));
+    send("GET", f.options.href).then((r) => {
+      for (const item of (r.doc && r.doc._items) || []) {
+        const id = item[f.options.value || "id"];
+        if (id === value) continue;
+        const title = ["title", "name", "number"].map((k) => item[k]).find((v) => v !== undefined);
+        input.append(el("option", { value: String(id) }, (title !== undefined ? title + "  " : "") + id));
+      }
+      if (value) input.value = String(value);
+      input.dataset.initial = input.value;
+    }, () => {});
+  } else if (Array.isArray(f.options)) {
+    input = el("select", {}, el("option", { value: "" }, ""), f.options.map((o) => el("option", { value: String(o) }, String(o))));
+    if (value !== undefined) input.value = String(value);
+  } else if (f.type === "bool") {
+    input = el("select", {}, ["", "true", "false"].map((o) => el("option", { value: o }, o)));
+    if (value !== undefined) input.value = String(value);
+  } else {
+    const kind = KINDS[f.type] || "text";
+    input = el("input", { type: kind });
+    if (kind === "number") input.step = "1";
+    if (f.minLength) input.minLength = f.minLength;
+    if (f.maxLength) input.maxLength = f.maxLength;
+    if (f.minimum !== undefined && kind === "number") input.min = f.minimum;
+    if (f.maximum !== undefined && kind === "number") input.max = f.maximum;
+    if (f.type === "time") input.placeholder = "2026-11-27T08:00:00Z";
+    if (f.type === "decimal") input.placeholder = "12.50";
+    if (value !== undefined && value !== null) input.value = String(value);
+  }
+  input.dataset.initial = input.value;
+  return input;
+}
+
+function typed(f, raw) {
+  if (f.type === "int") return Number(raw);
+  if (f.type === "bool") return raw === "true";
+  return raw;
+}
+
+const READ_ONLY_ON = ["PUT", "PATCH"]; // the controls where an immutable field is shown and cannot be edited (a create keeps it editable)
+
+function controlView(name, c, doc, fields) {
+  const card = el("div", { class: "card" });
+  card.append(el("div", { class: "row" }, el("strong", {}, name), el("span", { class: "badge" }, c.method), el("code", {}, c.href)));
+  if (c.headers) card.append(el("div", { class: "muted" }, "headers: " + Object.entries(c.headers).map(([k, v]) => k + ": " + v).join("; ")));
+  const asQuery = c.method === "GET";
+  const fs = asQuery ? c.fields || [] : c.type ? fields || [] : [];
+  const inputs = [];
+  const form = el("form", {});
+  for (const f of fs) {
+    const input = inputFor(f, asQuery ? undefined : doc[f.name]);
+    if (f.immutable && READ_ONLY_ON.includes(c.method)) input[input.tagName === "SELECT" ? "disabled" : "readOnly"] = true; // a create sets it, a select has no readonly
+    inputs.push([f, input]);
+    form.append(el("div", { class: "row" }, el("label", {}, f.name + (f.required ? " *" : "")), input, el("span", { class: "muted" }, f.type)));
+  }
+  const result = el("div", {});
+  form.append(el("button", {}, "Run " + name), result);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    result.replaceChildren();
+    try {
+      let href = c.href;
+      let body;
+      if (asQuery) {
+        const q = new URLSearchParams();
+        for (const [f, i] of inputs) if (i.value !== "") q.set(f.name, i.value);
+        if (q.size) href += "?" + q;
+      } else if (c.type) {
+        const o = {};
+        for (const [f, i] of inputs) {
+          if (i.value === "") continue;
+          if (c.method === "PATCH" && i.value === i.dataset.initial) continue; // a patch names what changed
+          o[f.name] = typed(f, i.value);
+        }
+        if (c.method === "PATCH" && Object.keys(o).length === 0) { result.append(el("div", { class: "muted" }, "nothing changed, nothing sent")); return; }
+        body = JSON.stringify(o);
+      }
+      const r = await send(c.method, href, { headers: c.headers, type: c.type, body });
+      if (r.doc && r.res.ok) {
+        show(r, true);
+        statusLine.textContent = c.method + " " + r.url.pathname + r.url.search + "  " + r.res.status + (r.res.headers.get("ETag") ? "  ETag " + r.res.headers.get("ETag") : "");
+      } else {
+        result.append(el("div", { class: r.res.ok ? "ok" : "err" }, c.method + " " + r.res.status), r.res.ok ? el("pre", {}, pretty(r.text)) : problemView(r));
+      }
+    } catch (e) {
+      if (e.name === "AbortError") return;
+      result.append(el("div", { class: "err" }, String(e.message || e)));
+    }
+  });
+  card.append(form);
+  return card;
+}
+
+document.getElementById("signin").addEventListener("click", () => { setToken(tokenInput.value); visit(here.pathname + here.search, false); });
+tokenInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") document.getElementById("signin").click(); });
+document.getElementById("signout").addEventListener("click", () => { setToken(""); out.replaceChildren(); });
+document.getElementById("go").addEventListener("submit", (ev) => { ev.preventDefault(); visit(addr.value || ENTRY.pathname); });
+window.addEventListener("popstate", () => { const h = decodeURIComponent(location.hash.slice(1)); visit(h || ENTRY.pathname, false); });
+visit(decodeURIComponent(location.hash.slice(1)) || ENTRY.pathname, false);
+</script>
+</body>
+</html>

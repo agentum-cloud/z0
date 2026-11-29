@@ -1,0 +1,164 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"strconv"
+	"time"
+	"uuid"
+)
+
+// systemField is a column z0 adds to every table. All but id take their schema,
+// column type and codec from the Type they hold, so Types is their only home.
+type systemField struct {
+	Name   string
+	Schema map[string]any
+	typ    string // the PostgreSQL type of the column
+	null   bool   // the column may be NULL
+	codec  codec
+}
+
+func systemOf(name string, t Type, null bool) systemField {
+	i := Types[t]
+	return systemField{name, i.Schema, i.SqlType, null, i.codec}
+}
+
+// withSchema is f with one more keyword in its schema (the schema of its type is shared, so it is copied).
+func withSchema(f systemField, key string, v any) systemField {
+	f.Schema = maps.Clone(f.Schema)
+	f.Schema[key] = v
+	return f
+}
+
+// SystemFields are added to every resource by z0. The Store sets them, the
+// client cannot write them, and a resource cannot declare a field of the same name.
+var SystemFields = []systemField{
+	{"id", map[string]any{"type": "string", "format": "uuid"}, "uuid", false, uuidCodec}, // the one with no Type: a uuid column
+	withSchema(systemOf("version", Int, false), "minimum", 1),                            // a record is created at version 1
+	systemOf("created_at", Time, false),
+	systemOf("updated_at", Time, false),
+	systemOf("created_by", String, true),
+	systemOf("updated_by", String, true),
+	systemOf("deleted_at", Time, true),
+	systemOf("deleted_by", String, true),
+}
+
+// StripSystem removes the system fields a client sent; they are read-only.
+func StripSystem(rec Record) {
+	for _, f := range SystemFields {
+		delete(rec, f.Name)
+	}
+}
+
+// Stamp says who changed a record and when; the Store writes it into the system fields.
+type Stamp struct {
+	At time.Time
+	By string // "" when the request has no actor
+}
+
+type actorKey struct{}
+
+// Actor is who is acting: the person or the program behind a request. It is a
+// value and not a string, so that more can be added to it (the rights, the
+// tenant) without changing what passes it on. ID is what created_by, updated_by
+// and deleted_by hold, and the owner of an Idempotency-Key.
+type Actor struct {
+	ID string
+}
+
+// WithActor returns a context that names who is acting. Authentication
+// middleware calls it.
+func WithActor(ctx context.Context, a Actor) context.Context {
+	return context.WithValue(ctx, actorKey{}, a)
+}
+
+// ActorFrom returns the actor named by ctx, and the zero Actor when none is.
+func ActorFrom(ctx context.Context) Actor {
+	a, _ := ctx.Value(actorKey{}).(Actor)
+	return a
+}
+
+// set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.
+func (s Stamp) set(rec Record, prefix string) {
+	rec[prefix+"_at"] = TimeText(s.At)
+	if s.By != "" {
+		rec[prefix+"_by"] = s.By
+	} else {
+		delete(rec, prefix+"_by")
+	}
+}
+
+// The stamp functions say what each change does to the system fields, once, for
+// every Store: create and update take rec over, the others return a new Record.
+
+// StampCreate sets id, created_* and updated_* on rec. An id already in rec is the
+// one the client chose (engine.PrepareCreate checked it); there is none otherwise.
+func StampCreate(rec Record, by Stamp) Record {
+	if rec["id"] == nil {
+		rec["id"] = NewID()
+	}
+	setVersion(rec, 1)
+	by.set(rec, "created")
+	by.set(rec, "updated")
+	return rec
+}
+
+// StampUpdate makes rec (the new user fields) the replacement of old: id and
+// created_* are kept, updated_* is set. It takes rec over.
+func StampUpdate(old, rec Record, by Stamp) Record {
+	rec["id"] = old["id"]
+	setVersion(rec, Version(old)+1)
+	rec["created_at"] = old["created_at"]
+	if v, ok := old["created_by"]; ok {
+		rec["created_by"] = v
+	}
+	by.set(rec, "updated")
+	return rec
+}
+
+// StampDelete returns old with deleted_* set.
+func StampDelete(old Record, by Stamp) Record {
+	rec := copyRecord(old)
+	setVersion(rec, Version(old)+1)
+	by.set(rec, "deleted")
+	return rec
+}
+
+// StampRestore returns old with deleted_* cleared and updated_* set.
+func StampRestore(old Record, by Stamp) Record {
+	rec := copyRecord(old)
+	setVersion(rec, Version(old)+1)
+	delete(rec, "deleted_at")
+	delete(rec, "deleted_by")
+	by.set(rec, "updated")
+	return rec
+}
+
+func copyRecord(r Record) Record {
+	c := make(Record, len(r))
+	maps.Copy(c, r)
+	return c
+}
+
+// Version is the version of rec: 1 when created, one more after every write.
+// It is the record's ETag.
+func Version(rec Record) int64 {
+	v, _ := rec["version"].(json.Number) // a record without one is version 0
+	n, _ := v.Int64()
+	return n
+}
+
+func setVersion(rec Record, v int64) { rec["version"] = json.Number(strconv.FormatInt(v, 10)) }
+
+// NewRecord returns rec as a new record: id, version, created_* and updated_*
+// set. It exists for the tests of a Store, which have to hand it complete records.
+func NewRecord(rec Record, by Stamp) Record { return StampCreate(rec, by) }
+
+// NewID returns a random UUID (version 4), never a time-ordered one (version 7): under SERIALIZABLE the page-level
+// SIREAD locks of a key that grows put every new row on the right-edge leaf of its index, and pairs of concurrent
+// writers then abort each other (200 of 200 pairs with a time-ordered id, 1 of 200 with a random one).
+func NewID() string { return uuid.NewV4().String() }

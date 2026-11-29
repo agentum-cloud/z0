@@ -1,0 +1,206 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package postgres is the PostgreSQL Store of z0. Its tables are the ones
+// migrate.DDL writes. Every write transaction runs at SERIALIZABLE and is run again
+// when PostgreSQL asks for it.
+package postgres
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// maxAttempts bounds the runs of a transaction that PostgreSQL could not serialize.
+const maxAttempts = 10
+
+// Store keeps the records of the resources it was built with.
+type Store struct {
+	pool   *pgxpool.Pool
+	tables map[string]*table // by resource name
+}
+
+// Config parses a connection URL for a pool that works behind a pooler in transaction mode: the session carries no state, and a request
+// whose context ends cancels its statement and keeps the connection, where pgx by default closes it. The deploy rules are in the README,
+// "Behind a pooler".
+func Config(url string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	cfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: time.Second}
+	}
+	return cfg, nil
+}
+
+// New returns a Store over pool for rs, whose tables and the extra ones (the outbox, when a handler is registered) must already exist (see migrate.DDL).
+func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...model.Table) (*Store, error) {
+	if err := model.ValidateAll(rs); err != nil {
+		return nil, err
+	}
+	s := &Store{pool: pool, tables: map[string]*table{}}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.needTable(ctx, keysTable, "Idempotency-Keys"); err != nil {
+		return nil, err
+	}
+	for _, t := range extra {
+		if err := s.needTable(ctx, t.Name, "the outbox of the handler"); err != nil {
+			return nil, err
+		}
+	}
+	for _, r := range rs {
+		if err := s.needTable(ctx, r.Plural, fmt.Sprintf("resource %q", r.Name)); err != nil {
+			return nil, err
+		}
+		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string][]string{}}
+		for _, u := range r.UniqueIndexes() {
+			t.unique[u.Name] = u.Columns
+		}
+		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
+		var cols, marks, sets []string
+		for i, c := range r.Columns() {
+			t.cols[c.Name] = true
+			q := `"` + c.Name + `"`
+			cols = append(cols, q)
+			marks = append(marks, fmt.Sprintf("$%d", i+1))
+			if i > 0 { // column 0 is id
+				sets = append(sets, fmt.Sprintf("%s = $%d", q, i+1))
+			}
+		}
+		t.sel = "SELECT " + strings.Join(cols, ", ") + " FROM " + t.name
+		t.insert = "INSERT INTO " + t.name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ")"
+		t.update = "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + ` WHERE "id" = $1`
+		s.tables[r.Name] = t
+	}
+	return s, nil
+}
+
+func (s *Store) needTable(ctx context.Context, name, what string) error {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", `"`+name+`"`).Scan(&exists); err != nil {
+		return fmt.Errorf("postgres: looking for the table of %s: %w", what, err)
+	}
+	if !exists {
+		return fmt.Errorf("postgres: the table %q of %s does not exist; run migrate.DDL first", name, what)
+	}
+	return nil
+}
+
+// db is what a pool and a transaction both do.
+type db interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// pgTx is the model.Tx of one transaction.
+type pgTx struct {
+	ctx   context.Context
+	s     *Store
+	q     db
+	write bool
+}
+
+// Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL
+// cannot serialize it (40001, 40P01, up to maxAttempts runs) and once when a
+// unique index says no (23505, 23P01), so a writer that lost a race to the same
+// value is told so by the second run.
+func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
+	return s.run(ctx, func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx, write: true}) })
+}
+
+// View runs fn in one read-only REPEATABLE READ transaction, so every read of fn sees the same snapshot and a
+// write fails in the database as well as in pgTx. It takes no SIREAD locks, so the read-only anomaly of
+// SERIALIZABLE writers stays possible; SERIALIZABLE READ ONLY DEFERRABLE would close it at the price of waiting.
+// Each read costs BEGIN, its statement and COMMIT. Only the memory Store is run twice by storetest.Rerun.
+func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
+	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	opts.BeginQuery = withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+	return pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
+		return fn(&pgTx{ctx: ctx, s: s, q: tx})
+	})
+}
+
+// withActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the
+// transaction (the third argument true), so it ends at COMMIT or ROLLBACK and is safe behind a pooler in transaction mode. It is context, not
+// a security boundary: any session can set it. The setting rides the BEGIN: pgx sends TxOptions.BeginQuery over the simple protocol, so
+// BEGIN and set_config are one round trip. A request with no actor gets the BEGIN as it is. A reader must write
+// NULLIF(current_setting('z0.actor', true), ”), because the setting reads ” and not NULL on a connection that held it before.
+func withActor(ctx context.Context, begin string) string {
+	id := model.ActorFrom(ctx).ID
+	if id == "" {
+		return ""
+	}
+	return begin + "; SELECT set_config('z0.actor', " + quoteLiteral(id) + ", true) IS NULL" // a boolean back, not the id: a client_encoding that cannot spell it would fail the request
+}
+
+// quoteLiteral writes s as an SQL expression that is the text s and nothing else: its bytes in hex, which the server turns back into
+// text. Any quoting of the text itself depends on client_encoding (in SJIS, GBK and BIG5 a valid UTF-8 id can end in a byte that
+// swallows the backslash after it, and the quote that follows closes the string: the rest of the id runs as SQL) and on
+// standard_conforming_strings; ASCII hex depends on neither. An id with a NUL byte or invalid UTF-8 is refused by the server.
+func quoteLiteral(s string) string {
+	return "convert_from(decode('" + hex.EncodeToString([]byte(s)) + "', 'hex'), 'UTF8')"
+}
+
+func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	serial, unique := 0, 0
+	for {
+		committing := false // fn is done: what fails next is COMMIT
+		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}, func(tx pgx.Tx) error {
+			if err := fn(tx); err != nil {
+				return err
+			}
+			committing = true
+			return nil
+		})
+		var pe *pgconn.PgError
+		isPg := errors.As(err, &pe)
+		if err != nil && committing && !errors.Is(err, pgx.ErrTxCommitRollback) && !pgconn.SafeToRetry(err) && (!isPg || lostConn(pe)) {
+			// No answer to COMMIT (the connection dropped, or the request ended), or the server or the pooler said the
+			// connection is gone (a FATAL, or class 08): the transaction may be written. Any other answer (a PgError,
+			// a COMMIT the server turned into a rollback, or a context that was done before COMMIT was sent) is final. Never run again: that could write twice.
+			return fmt.Errorf("%w: %w", model.ErrOutcomeUnknown, err)
+		}
+		if !isPg {
+			return err
+		}
+		switch pe.Code {
+		case "40001", "40P01":
+			if serial++; serial < maxAttempts {
+				// a short random pause, longer each time, so the writers that clashed do not clash again at once
+				pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+				select {
+				case <-time.After(pause):
+					continue
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return fmt.Errorf("%w: %w", model.ErrContention, err)
+		case "23505", "23P01":
+			if unique++; unique < 2 {
+				continue
+			}
+		}
+		return err
+	}
+}
+
+// lostConn is an error that says the connection died, not that the statement failed:
+// a backend that was killed (57P01), a pooler's "server conn crashed?" (08P01).
+func lostConn(pe *pgconn.PgError) bool {
+	return pe.Severity == "FATAL" || pe.SeverityUnlocalized == "FATAL" || strings.HasPrefix(pe.Code, "08")
+}

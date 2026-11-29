@@ -1,0 +1,273 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package memstore is a model.Store that lives in memory, for tests, demos and Z0_STORE=memory.
+package memstore
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+type memTable struct {
+	order []string // every id ever inserted, deleted ones included, so a restore keeps its place
+	rows  map[string]model.Record
+}
+
+// uniq is a unique index: its columns, and the type of each, which compares their values.
+type uniq struct {
+	cols  []string
+	types []model.Type
+}
+
+type memStore struct {
+	mu     sync.Mutex
+	tables map[string]*memTable
+	unique map[string][]uniq // the unique indexes of each resource
+	keys   map[[2]string]model.KeyRecord
+	outbox outbox
+}
+
+// New returns a Store that lives in memory, for tests and demos. It enforces
+// the Unique fields of rs and keeps a table for each of them.
+// ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
+func New(rs ...model.Resource) model.Store {
+	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]uniq{}, keys: map[[2]string]model.KeyRecord{}, outbox: outbox{rows: map[string]model.Message{}}}
+	for _, r := range rs {
+		s.tables[r.Name] = &memTable{rows: map[string]model.Record{}}
+		for _, u := range r.UniqueIndexes() {
+			x := uniq{cols: u.Columns}
+			for _, c := range u.Columns {
+				f, _ := r.Field(c)
+				x.types = append(x.types, f.Type)
+			}
+			s.unique[r.Name] = append(s.unique[r.Name], x)
+		}
+	}
+	return s
+}
+
+// table must be called with s.mu held. A resource New was not given has no table, as in the PostgreSQL Store.
+func (s *memStore) table(name string) (*memTable, error) {
+	t := s.tables[name]
+	if t == nil {
+		return nil, fmt.Errorf("memstore: unknown resource %q", name)
+	}
+	return t, nil
+}
+
+type memTx struct {
+	s     *memStore
+	write bool
+	undos []func() // take back the changes of the transaction, last first
+}
+
+func (s *memStore) Do(_ context.Context, fn func(tx model.Tx) error) (err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := &memTx{s: s, write: true}
+	defer func() {
+		if r := recover(); r != nil {
+			tx.rollback()
+			panic(r)
+		}
+	}()
+	if err = fn(tx); err != nil {
+		tx.rollback()
+	}
+	return err
+}
+
+func (s *memStore) View(_ context.Context, fn func(tx model.Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fn(&memTx{s: s})
+}
+
+func (tx *memTx) rollback() {
+	for _, v := range slices.Backward(tx.undos) {
+		v()
+	}
+	tx.undos = nil
+}
+
+// clash returns the ConflictError of rec against the other live records of t, or
+// nil. A deleted record clashes with nothing.
+func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
+	if !model.IsLive(rec) {
+		return nil
+	}
+	id := rec["id"]
+	for _, u := range tx.s.unique[resource] {
+		if slices.ContainsFunc(u.cols, func(c string) bool { return rec[c] == nil }) { // a tuple with a null member holds nothing
+			continue
+		}
+		for other, row := range t.rows {
+			if other == id || !model.IsLive(row) {
+				continue
+			}
+			same := true
+			for i, c := range u.cols {
+				same = same && row[c] != nil && model.Compare(u.types[i], row[c], rec[c]) == 0
+			}
+			if same {
+				return model.Conflict(u.cols, nil)
+			}
+		}
+	}
+	return nil
+}
+
+func (tx *memTx) Get(resource, id string) (model.Record, bool, error) {
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, false, err
+	}
+	rec, ok := t.rows[id]
+	return rec, ok, nil
+}
+
+func (tx *memTx) Insert(resource string, rec model.Record) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return err
+	}
+	id := rec["id"].(string)
+	if _, ok := t.rows[id]; ok {
+		return &model.ConflictError{Field: "id"} // taken, even by a deleted record
+	}
+	if err := tx.clash(resource, t, rec); err != nil {
+		return err
+	}
+	tx.undos = append(tx.undos, func() {
+		delete(t.rows, id)
+		t.order = t.order[:len(t.order)-1] // the undone inserts come last first
+	})
+	t.rows[id] = rec
+	t.order = append(t.order, id)
+	return nil
+}
+
+func (tx *memTx) Update(resource string, rec model.Record) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return err
+	}
+	id := rec["id"].(string)
+	prev, ok := t.rows[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	if err := tx.clash(resource, t, rec); err != nil {
+		return err
+	}
+	tx.undos = append(tx.undos, func() { t.rows[id] = prev })
+	t.rows[id] = rec
+	return nil
+}
+
+func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range q.Filters {
+		op, ok := model.Ops[f.Op]
+		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 || len(xs) > model.MaxLimit) { // an empty or long list is a mistake of the caller, as in every Store
+			return nil, fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Op)
+		}
+	}
+	var rows []model.Record
+	for _, id := range t.order {
+		rec := t.rows[id]
+		if !q.IncludeDeleted && !model.IsLive(rec) {
+			continue
+		}
+		if !model.Matches(q.Filters, rec) {
+			continue
+		}
+		rows = append(rows, rec)
+	}
+	// the order is (sort value, id), both up or both down
+	order := func(rec model.Record, pos model.Position) int {
+		c := model.Compare(q.SortType, rec[q.SortField], pos.Value)
+		if c == 0 {
+			c = strings.Compare(rec["id"].(string), pos.ID)
+		}
+		if q.Desc {
+			c = -c
+		}
+		return c
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		return order(rows[i], model.Position{Value: rows[j][q.SortField], ID: rows[j]["id"].(string)}) < 0
+	})
+	if q.After != nil {
+		i := sort.Search(len(rows), func(i int) bool { return order(rows[i], *q.After) > 0 })
+		rows = rows[i:]
+	}
+	if len(rows) > q.Limit {
+		rows = rows[:q.Limit]
+	}
+	if rows == nil {
+		rows = []model.Record{}
+	}
+	return rows, nil
+}
+
+func (tx *memTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {
+	k, ok := tx.s.keys[[2]string{actor, key}]
+	if !ok || k.At.Before(since) {
+		return model.KeyRecord{}, false, nil
+	}
+	return k, true, nil
+}
+
+func (tx *memTx) SaveKey(k model.KeyRecord, since time.Time) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	id := [2]string{k.Actor, k.Key}
+	prev, had := tx.s.keys[id]
+	if had && !prev.At.Before(since) {
+		return fmt.Errorf("z0: the key %q is already kept", k.Key)
+	}
+	tx.undos = append(tx.undos, func() {
+		if had {
+			tx.s.keys[id] = prev
+		} else {
+			delete(tx.s.keys, id)
+		}
+	})
+	tx.s.keys[id] = k
+	return nil
+}
+
+func (tx *memTx) PurgeKeys(before time.Time) (int, error) {
+	if !tx.write {
+		return 0, model.ErrReadOnly
+	}
+	n := 0
+	for id, k := range tx.s.keys {
+		if k.At.Before(before) {
+			prev := k
+			tx.undos = append(tx.undos, func() { tx.s.keys[id] = prev })
+			delete(tx.s.keys, id)
+			n++
+		}
+	}
+	return n, nil
+}

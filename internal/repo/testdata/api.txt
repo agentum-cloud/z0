@@ -1,0 +1,227 @@
+// The exported declarations of package z0, and the members of the types it aliases from internal/model. No comment, no body.
+
+func Allow(filters ...Filter) Decision
+
+type App struct {
+	// contains filtered or unexported fields
+}
+
+func (a *App) Close()
+
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
+
+func Bool(name string) *FieldBuilder
+
+func CIDR(name string) *FieldBuilder
+
+func Date(name string) *FieldBuilder
+
+func Decimal(name string, precision, scale int) *FieldBuilder
+
+type Decision = model.Decision
+
+type Decision struct {
+	// contains filtered or unexported fields
+}
+
+func Deny() Decision
+
+func Domain(name string) *FieldBuilder
+
+type Edge interface {
+	// contains filtered or unexported methods
+}
+
+type EdgeBuilder struct {
+	// contains filtered or unexported fields
+}
+
+func (b *EdgeBuilder) Immutable() *EdgeBuilder
+
+func (b *EdgeBuilder) Optional() *EdgeBuilder
+
+func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
+
+func (b *EdgeBuilder) Unique() *EdgeBuilder
+
+func Email(name string) *FieldBuilder
+
+func Enum(name string) *FieldBuilder
+
+func Eq(field string, v any) Filter
+
+var ErrInvalidToken = errors.New("invalid token")
+
+type Event struct {
+	ID       string
+	Resource string
+	RecordID string
+	Op       Op
+	Version  int64
+	Actor    string
+	At       time.Time
+	// contains filtered or unexported fields
+}
+
+type Field interface {
+	// contains filtered or unexported methods
+}
+
+type FieldBuilder struct {
+	// contains filtered or unexported fields
+}
+
+func (b *FieldBuilder) Comment(text string) *FieldBuilder
+
+func (b *FieldBuilder) Default(v any) *FieldBuilder
+
+func (b *FieldBuilder) Filter() *FieldBuilder
+
+func (b *FieldBuilder) Immutable() *FieldBuilder
+
+func (b *FieldBuilder) Max(n int64) *FieldBuilder
+
+func (b *FieldBuilder) MaxLen(n int) *FieldBuilder
+
+func (b *FieldBuilder) Min(n int64) *FieldBuilder
+
+func (b *FieldBuilder) MinLen(n int) *FieldBuilder
+
+func (b *FieldBuilder) Optional() *FieldBuilder
+
+func (b *FieldBuilder) Sort() *FieldBuilder
+
+func (b *FieldBuilder) Unique() *FieldBuilder
+
+func (b *FieldBuilder) Values(v ...string) *FieldBuilder
+
+type Filter = model.Cond
+
+type Filter struct {
+	Field string
+	Type  Type
+	Op    Op
+	Value any
+}
+
+func Gt(field string, v any) Filter
+
+func Gte(field string, v any) Filter
+
+type Hook = model.Hook
+
+type Hook func(ctx context.Context, req Request, rec map[string]any) error
+
+func IP(name string) *FieldBuilder
+
+func In(field string, vs ...any) Filter
+
+func InMemory() Option
+
+type Index struct {
+	// contains filtered or unexported fields
+}
+
+func InsufficientScope(scopes ...string) error
+
+func Int(name string) *FieldBuilder
+
+type Interface interface {
+	Fields() []Field
+	// contains filtered or unexported methods
+}
+
+func Lt(field string, v any) Filter
+
+func Lte(field string, v any) Filter
+
+func New(schemas []Interface, opts ...Option) (*App, error)
+
+type Op = model.Action
+
+type Op string
+
+const (
+	OpGet     = model.ActionGet
+	OpList    = model.ActionList
+	OpCreate  = model.ActionCreate
+	OpUpdate  = model.ActionUpdate
+	OpPatch   = model.ActionPatch
+	OpDelete  = model.ActionDelete
+	OpRestore = model.ActionRestore
+)
+
+type Option func(*config)
+
+func Phone(name string) *FieldBuilder
+
+type Principal struct {
+	Actor    string
+	Scopes   []string
+	Audience []string
+	Claims   map[string]any
+}
+
+func PrincipalFrom(ctx context.Context) (Principal, bool)
+
+type Reader = model.Reader
+
+type Reader interface {
+	Get(resource, id string) (map[string]any, bool, error)
+	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
+}
+
+type Request = model.Request
+
+type Request struct {
+	Resource, Actor string
+	Op              Action
+	IncludeDeleted  bool
+	Old, New        map[string]any
+}
+
+type Rule = model.Rule
+
+type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
+
+func Run(schemas []Interface, opts ...Option)
+
+type Schema struct{}
+
+func String(name string) *FieldBuilder
+
+func Text(name string) *FieldBuilder
+
+func Time(name string) *FieldBuilder
+
+func To(name string, target Interface) *EdgeBuilder
+
+func URL(name string) *FieldBuilder
+
+func Unique(names ...string) Index
+
+type Verifier func(ctx context.Context, token string) (Principal, error)
+
+func WithActor(ctx context.Context, id string) context.Context
+
+func WithAuth(resource string, verify Verifier, issuers ...string) Option
+
+func WithBasePath(path string) Option
+
+func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option
+
+func WithMiddleware(mw func(http.Handler) http.Handler) Option
+
+func WithPool(pool *pgxpool.Pool) Option
+
+func WithoutExplorer() Option
+
+func WithoutMCP() Option
+
+func (e *declError) Error() string
+
+func (nopWriteCloser) Close() error
+
+func (p pos) String() string
+
+func (e setupError) Unwrap() error

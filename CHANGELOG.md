@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed and Fixed, and a section with nothing in it is left out.
+
+## v0.1.0 - 2026-11-29
+
+The first tag: this is what the repository holds since it started. The Promised set is frozen in docs/stability.md.
+
+### Breaking
+
+- The Go side says update, not replace: `OpReplace` is `OpUpdate` and `ActionReplace` is `ActionUpdate`, so the action string a rule, an `Event` and the outbox `op` carry is `update`. The wire (`PUT`) is unchanged.
+- Operator and Go API: `Z0_ALLOWED_HOSTS` refuses an entry with `*`, `:`, `/` or a space; `Z0_LISTEN` wins over `PORT` (both set was exit 2); `help`, `-h` and `--help` exit 0 on stdout; a malformed `Z0_DEV_DATABASE_URL` is exit 2; `Decision.Allowed` and `Decision.Conds` are gone; a field named `z0_...` is refused; `Event` is not comparable; `/mcp` answers carry `Vary: Accept`.
+
+### Added
+
+- `examples/oidc-keycloak`, a module of its own: a z0 app protected by a real Keycloak (docker compose, a realm with scopes, audiences and an `org_id` claim, and `e2e.sh`, which checks the 401, 403 step-up, tenant, audience, `/mcp` and key rotation paths against it).
+- `docs/relations.md` and `examples/relations`: how an app declares and uses relations (one-to-many, reading across, `expand`, a join resource, a parent with its children, the frozen record, tenancy through an edge); no new feature.
+- `contrib/oidc`, a module of its own: `oidc.New(ctx, issuer)` is a `z0.Verifier` for the JWT access tokens of an OpenID Connect provider (discovery or `WithJWKS`; signature with an allow-list of asymmetric algorithms, `iss`, `exp`, `nbf` with a clock skew, `sub`; the key set asked for at most once per interval; an unreachable or empty key set is a 503, not a 401; a token of another kind (`logout+jwt`, an ID token by its `nonce`) and a `sub` that is blank or has control characters are refused; `WithRequireTokenType`, `WithIDTokens`). `docs/auth.md`.
+- Policy: `z0.In("created_by", ...)` and `z0.In("updated_by", ...)` in a scope ("what they and their reports created"); the query string has no `created_by_in`.
+- `Indexes()` on a resource and `z0.Unique(names...)`: a unique constraint over several fields or edges (a partial unique index over live rows; a null member never clashes). A resource may have edges and no field, so a join resource of two edges and a unique pair is many-to-many. `Immutable()` on an edge.
+- `?expand=customer,...` on a list and on one record embeds the target of each named to-one edge under `_embedded.<edge>` (z0 Hypermedia only), at most 4 edges, one hop; each target is tested with the get scope of its own resource, and one the actor cannot get is left out.
+- Policy: a rule sees the record before and after a write (`Request.Old`, `Request.New`), a scope takes the ranges `Lt`, `Lte`, `Gt`, `Gte` and the fields `created_by` and `updated_by`, and a refusal of a record the actor cannot get is 404.
+- An idempotent replay answers only what a GET of the kept record would answer.
+- `Hook()` on a resource: it fills or refuses the record of a create, an update and a patch (422, `hook_refused`).
+- `WithHandler`: every successful write goes to a function of yours as an `Event`, in the transaction of the write and delivered at least once; the handler gets the API to write back through.
+- `WithMiddleware` wraps every path inside the Host check and the deadline; `Z0_ACTOR` names the actor of the `mcp` command.
+- The actor reaches PostgreSQL as the setting `z0.actor` in the transaction of the request.
+- `WithAuth(resource, verify, issuers...)`: z0 as an OAuth resource server. Every path but `/healthz`, `/_explorer` and the two RFC 9728 metadata documents needs a bearer token that your `Verifier` accepts for the audience of the path (`resource`, or `resource/mcp` for `/mcp`); the actor and the `Principal` (`PrincipalFrom`) reach the rules, over REST and `/mcp`; the `mcp` command verifies `Z0_TOKEN` at start. A new problem code `unauthorized` (401). `docs/auth.md`.
+- With `WithAuth` the API describes its authentication: the OpenAPI document gets the bearer scheme, a top-level `security`, the response `401` on every operation and the code `unauthorized`; the explorer gets a token field (kept in memory only, sent as `Authorization: Bearer`). A service without `WithAuth` is unchanged. `docs/auth.md`.
+- `z0.InsufficientScope(scopes...)`: a rule returns it as its error when the token lacks the scopes named. It refuses like a denial; for a record the actor can get, a create, a get and a list the 403 has the code `insufficient_scope`, a `scope` member and, with `WithAuth`, the header `WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="..."` (the OpenAPI document says so). A record the actor cannot get answers 404 as an absent id does. `docs/auth.md`.
+- `/healthz`; `migrate hash` for a migration written by hand.
+- `Immutable` and `Comment` on a field.
+- `contrib/casbin`: a Casbin enforcer as a z0 rule, a module of its own.
+- `docs/stability.md`, the list of what z0 promises, with a test that keeps it complete.
+
+### Changed
+
+- `docs/stability.md` lists the first Promised set: the tier of each surface, the test that pins it, the additions rule per kind and the promise ladder. It was frozen with the first tag, v0.1.0.
+- One table of commands prints the usage, and a test holds the README and the doc of `Run` to it.
+- One version string for the OpenAPI `info.version` and the MCP server.
+- An Int is written as its number, so every store answers the same text.
+- A cursor's filter digest hashes the names of the type and of its keys, not Go constants.
+- The outbox claim is one indexed statement on `(due_at, id)`.
+- A type name with a run of three capitals or more and a single lower-case letter (`PDFs`, `SKUs`) is refused at declaration, with the spelling to write (`Pdfs`); a resource whose OpenAPI schema name (`n`, `n_create`, `n_patch`, `problem`, `z0_document`) is taken is refused too.
+- The start check finds a unique index by its columns and predicate, not by its name, and an invalid one (a failed `CREATE UNIQUE INDEX CONCURRENTLY`) is a missing one.
+- The start check refuses a table that the `search_path` hides, also with `Z0_SCHEMA_CHECK=warn` (`TableHidden`).
+- A key kept by a later version of the encoding (`v` above 1) answers 503 `outcome_unknown` and writes nothing, instead of a 500.
+
+### Fixed
+
+- A rule never decides on a list cut short: a `Reader.List` that reads over 8 MiB without filling its limit fails the request (5xx) on both stores.
+- A refused get says the same for a deleted, a live and an absent id; a get that asks for deleted records agrees with the list of them.
+- A rule that panics refuses, so the answer does not tell a record from an absent id.
+- A success of a handler is never lost, even when its lease ended.
+- A command of the table with no dispatch is refused with exit 2.

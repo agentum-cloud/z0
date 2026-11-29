@@ -1,0 +1,22 @@
+# The databases the tests of this repository use: PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer (transaction pooling) on 127.0.0.1:6432,
+# both user and password z0. Start them with: docker compose up -d
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: z0
+      POSTGRES_PASSWORD: z0
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:5464:5432"
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300"]
+  pgbouncer:
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:3164c7e929c05deef00175c0bb81f3446a59f7254715b43a865ec8cdb83f869e
+    command: ["/etc/pgbouncer/pgbouncer.ini"]
+    volumes:
+      - ./internal/testdb/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./internal/testdb/pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    ports:
+      - "127.0.0.1:6432:6432"
+    depends_on:
+      - postgres

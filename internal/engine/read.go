@@ -1,0 +1,117 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Get reads the record id of r in a read-only transaction of s. A deleted record is found only when withDeleted says so (a
+// hypermedia document offers its restore). The rule is asked about live records first; it is asked about deleted ones only
+// for a record found deleted, and a refusal then is not found. When it refuses the live get and withDeleted is set, the
+// record is read anyway: a live or missing one is refused as before, a deleted one is decided by the deleted scope alone,
+// as a list that includes deleted records decides it, and unless that scope allows it the answer is the same refusal as for
+// any other id, so that the refusal does not say whether a deleted record exists. A record outside the scope of the actor is not found, as one that is
+// not there.
+func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
+	rec, ok, _, err = GetExpand(ctx, s, r, id, withDeleted, nil)
+	return
+}
+
+// GetExpand is Get with the targets of the edges, read in the same transaction (see embed).
+func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool, edges []model.Field) (rec model.Record, ok bool, emb Embedded, err error) {
+	err = s.View(ctx, func(tx model.Tx) (err error) {
+		if rec, ok, err = get(ctx, tx, r, id, withDeleted); err != nil || !ok {
+			return err
+		}
+		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges)
+		return err
+	})
+	return
+}
+
+// get is Get in the transaction tx. It is also what "the actor can get this record" means to a write that is refused (see target).
+func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
+	sc, err := scope(ctx, tx, r, model.ActionGet, false, nil, nil)
+	var refusal error
+	if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
+		refusal, err = err, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if withDeleted {
+		rec, ok, err = tx.Get(r.Name, id)
+	} else {
+		rec, ok, err = GetLive(tx, r.Name, id)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if ok && !model.IsLive(rec) {
+		sc, err = scope(ctx, tx, r, model.ActionGet, true, nil, nil)
+		if _, refused := errors.AsType[*model.Refusal](err); refused {
+			if refusal != nil {
+				return nil, false, refusal
+			}
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if refusal != nil && !model.Matches(sc, rec) {
+			return nil, false, refusal
+		}
+	} else if refusal != nil {
+		return nil, false, refusal
+	}
+	if ok && !model.Matches(sc, rec) {
+		rec, ok = nil, false
+	}
+	return rec, ok, nil
+}
+
+// InvalidCursor is a cursor List cannot continue from.
+type InvalidCursor struct{ error }
+
+// List reads one page of r, as q says, in a read-only transaction of s, after the position the cursor holds (none when it
+// is ""). The scope of the actor is ANDed to the filters of q, and bound, with them, into the cursor: bound is what a
+// cursor made from the page is to be bound to with model.EncodeCursor. A cursor made for other filters, a policy that has
+// changed among them, is not valid.
+func List(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string) (recs []model.Record, bound []model.Filter, err error) {
+	recs, bound, _, err = ListExpand(ctx, s, r, q, cursor, nil)
+	return
+}
+
+// ListExpand is List with the targets of the edges of the records of the page, read in the same transaction (see embed). q.Limit
+// is one more than the page: the extra record only says there is a next page, so its targets are not read.
+func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string, edges []model.Field) (recs []model.Record, bound []model.Filter, emb Embedded, err error) {
+	err = s.View(ctx, func(tx model.Tx) (err error) {
+		sc, err := scope(ctx, tx, r, model.ActionList, q.IncludeDeleted, nil, nil)
+		if err != nil {
+			return err
+		}
+		q.Filters = slices.Concat(q.Filters, sc)
+		bound = q.Filters
+		if cursor != "" {
+			pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc, q.Filters)
+			if err != nil {
+				return &InvalidCursor{err}
+			}
+			q.After = pos
+		}
+		if recs, err = tx.List(r.Name, q); err != nil {
+			return err
+		}
+		if len(edges) > 0 {
+			emb, err = embed(ctx, tx, r, recs[:min(len(recs), q.Limit-1)], edges)
+		}
+		return err
+	})
+	return
+}

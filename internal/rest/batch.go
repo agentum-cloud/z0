@@ -1,0 +1,342 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package rest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+)
+
+// Batch: POST /batch makes up to maxBatch changes, to any resources, in one transaction,
+// all of them or none. The body is
+//
+//	{"operations": [{"resource": "customers", "op": "create", "body": {...}},
+//	                {"resource": "orders", "op": "update", "id": "...", "if_match": 3, "body": {...}},
+//	                {"resource": "orders", "op": "patch",  "id": "...", "if_match": 3, "body": {...}},
+//	                {"resource": "orders", "op": "delete", "id": "...", "if_match": 3},
+//	                {"resource": "orders", "op": "restore", "id": "...", "if_match": 3}]}
+//
+// resource is the plural of the URL. Each operation does what the request of the same name does, in order, so a
+// later one sees the earlier ones; if_match, needed by every operation but a create, is the version of the record. The
+// answer is {"results": [{"op", "status", "record"}]}, one per operation. If any
+// operation fails the whole batch is rolled back and the answer is one problem,
+// whose status is that of the failed operation and whose errors member says which.
+//
+// ponytail: atomic only; there is no mode in which the good operations stand and
+// the others fail. At most 100 operations.
+
+const maxBatch = 100
+
+// batchOp is one operation of a batch, after its checks.
+type batchOp struct {
+	r       model.Resource
+	op      string
+	id      string
+	ifMatch int64
+	body    model.Record
+	// versioned says the operation names the version it changes (its row takes If-Match)
+	versioned bool
+	// status is what the same operation alone answers with
+	status int
+}
+
+// itemError is the error of the operation at index of a batch.
+type itemError struct {
+	index int
+	err   error
+}
+
+func (e *itemError) Error() string { return fmt.Sprintf("operation %d: %v", e.index, e.err) }
+func (e *itemError) Unwrap() error { return e.err }
+
+// batchRows are the operations a batch may hold: every write of the table. What a
+// batch operation needs (id, if_match, body) and answers with is read from its row; only what it does
+// is written in runBatch, and TestBatchCoversWrites fails for a row it has no case for.
+func batchRows(r model.Resource) []operation {
+	return slices.DeleteFunc(operations(r), func(op operation) bool { return !op.Writes })
+}
+
+// batchRow is the row of the operation called name.
+func batchRow(r model.Resource, name string) (operation, bool) {
+	rows := batchRows(r)
+	i := slices.IndexFunc(rows, func(op operation) bool { return op.Name == name })
+	if i < 0 {
+		return operation{}, false
+	}
+	return rows[i], true
+}
+
+// batchNames are the names of batchRows.
+func batchNames(r model.Resource) []string {
+	var names []string
+	for _, op := range batchRows(r) {
+		names = append(names, op.Name)
+	}
+	return names
+}
+
+// errNoBatchCase is the error of a row of the table that runBatch has no case for.
+var errNoBatchCase = errors.New("z0: a write operation of the table has no case in the batch")
+
+// batchHandler serves POST /batch: its resourceHandler has the store and no resource of its own,
+// byPlural the resources an operation may name.
+type batchHandler struct {
+	resourceHandler
+	byPlural map[string]model.Resource
+}
+
+func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
+	raw, ok := readObject(w, req)
+	if !ok {
+		return
+	}
+	ops, bad, err := h.parseBatch(raw)
+	if err != nil {
+		problem(w, http.StatusBadRequest, codeInvalidBatch, err.Error())
+		return
+	}
+	if len(bad) > 0 {
+		faulty := map[any]bool{} // an operation with several faults is one operation
+		for _, b := range bad {
+			faulty[b["index"]] = true
+		}
+		msg := fmt.Sprintf("%d of the %d operations are not valid; nothing was done", len(faulty), len(ops))
+		if len(bad) > engine.MaxFaults {
+			msg += fmt.Sprintf("; the first %d are in errors", engine.MaxFaults)
+		}
+		problemWith(w, http.StatusBadRequest, codeInvalidBatch, msg, map[string]any{"errors": bad[:min(len(bad), engine.MaxFaults)]}) // like a record's
+		return
+	}
+	by := stampOf(req)
+	rh := h.resourceHandler
+	for _, op := range ops {
+		rh.batched = append(rh.batched, op.r)
+	}
+	rh.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
+}
+
+// parseBatch checks the whole request before anything is written, so that every
+// operation that is wrong is named at once. err is a fault of the request as a
+// whole; bad lists the operations at fault.
+func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[string]any, err error) {
+	for k := range raw {
+		if k != "operations" {
+			return nil, nil, fmt.Errorf("unknown member %q; a batch has only operations", k)
+		}
+	}
+	list, ok := raw["operations"].([]any)
+	if !ok || len(list) == 0 || len(list) > maxBatch {
+		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", maxBatch)
+	}
+	fault := func(i int, format string, args ...any) {
+		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": codeInvalidOperation, "detail": fmt.Sprintf(format, args...)})
+	}
+	for i, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			fault(i, "an operation must be an object")
+			ops = append(ops, batchOp{})
+			continue
+		}
+		op, problem, inv := h.parseOp(m)
+		if problem != "" {
+			fault(i, "%s", problem)
+		}
+		if _, has := m["if_match"]; !has && op.op != "" && op.versioned { // the write names the version it changes
+			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.op + " needs if_match, the version of the record"})
+		}
+		if inv != nil {
+			if inv.Total > len(inv.Errs) { // the body had more faults than Prepare lists: say how many, first, so that the cut of the batch keeps it
+				fault(i, "%s", inv.Msg)
+			}
+			for _, fe := range inv.Errs { // a fault of a field of the body is an item of its own
+				bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": fe.Code, "field": fe.Field, "detail": fe.Detail})
+			}
+		}
+		ops = append(ops, op)
+	}
+	return ops, bad, nil
+}
+
+// parseOp checks one operation; the second result is what is wrong with it, or "",
+// and the third the faults of the fields of its body.
+func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invalid) {
+	for k := range m {
+		if k != "resource" && k != "op" && k != "id" && k != "if_match" && k != "body" {
+			return batchOp{}, fmt.Sprintf("unknown member %q", k), nil
+		}
+	}
+	plural, _ := m["resource"].(string)
+	r, ok := h.byPlural[plural]
+	if !ok {
+		names := slices.Sorted(maps.Keys(h.byPlural))
+		for i, n := range names {
+			names[i] = strconv.Quote(n)
+		}
+		return batchOp{}, "resource must be " + strings.Join(names, ", ") + ", as the entry lists them", nil
+	}
+	name, _ := m["op"].(string)
+	row, ok := batchRow(r, name)
+	if !ok {
+		names := batchNames(r)
+		for i, n := range names {
+			names[i] = strconv.Quote(n)
+		}
+		return batchOp{}, "op must be " + strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1], nil
+	}
+	op := batchOp{r: r, op: name, versioned: row.Version, status: row.Success}
+	onRecord := row.On == onRecord
+	if _, has := m["id"]; has != onRecord {
+		if !onRecord {
+			return op, "a " + name + " has no id; the record gets one", nil
+		}
+		return op, name + " needs the id of the record", nil
+	}
+	if onRecord {
+		id, _ := m["id"].(string)
+		if op.id = model.CanonicalID(id); op.id == "" {
+			return op, "id must be a UUID", nil
+		}
+	}
+	if v, has := m["if_match"]; has {
+		n, ok := v.(json.Number)
+		version, err := n.Int64()
+		if !row.Version || !ok || err != nil || version < 1 {
+			return op, "if_match must be the version of the record, a whole number from 1, and a create has none", nil
+		}
+		op.ifMatch = version
+	}
+	body, hasBody := m["body"]
+	if needsBody := row.Body != bodyNone; hasBody != needsBody {
+		if needsBody {
+			return op, name + " needs a body", nil
+		}
+		return op, name + " has no body", nil
+	}
+	if hasBody {
+		rec, ok := body.(map[string]any)
+		if !ok {
+			return op, "body must be an object", nil
+		}
+		op.body = model.Record(rec)
+		var err error
+		if name == "create" {
+			err = engine.PrepareCreate(r, op.body)
+		} else {
+			err = engine.Prepare(r, op.body, row.Body == bodyPatch) // a patch is checked after it is merged
+		}
+		if inv, ok := errors.AsType[*engine.Invalid](err); ok {
+			return op, "", inv
+		}
+	}
+	return op, "", nil
+}
+
+// runBatch does the operations in order inside tx. It may run more than once,
+// like any function given to Do.
+func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (model.Record, bool, error) {
+	results := make([]any, 0, len(ops))
+	for i, op := range ops {
+		by := by
+		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
+		var rec model.Record
+		found := true
+		var err error
+		switch op.op {
+		case "create":
+			rec, err = engine.OpCreate(ctx, tx, op.r, op.body, by)
+		case "update":
+			rec, found, err = engine.OpUpdate(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
+		case "patch":
+			rec, found, err = engine.OpPatch(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
+		case "delete":
+			_, found, err = engine.OpDelete(ctx, tx, op.r, op.id, by, op.ifMatch)
+		case "restore":
+			rec, found, err = engine.OpRestore(ctx, tx, op.r, op.id, by, op.ifMatch)
+		default:
+			err = errNoBatchCase
+		}
+		if err == nil && !found {
+			err = model.ErrNotFound
+		}
+		if err != nil {
+			return nil, false, &itemError{i, err}
+		}
+		result := map[string]any{"op": op.op, "status": op.status}
+		if rec != nil {
+			result["record"] = rec
+		}
+		results = append(results, result)
+	}
+	return model.Record{"results": results}, true, nil
+}
+
+// batchRequestBody is the request body of the batch for OpenAPI: one variant for each operation of each resource.
+func batchRequestBody(rs []model.Resource) obj {
+	id := obj{"type": "string", "format": "uuid"}
+	ifMatch := obj{"type": "integer", "minimum": 1, "description": "the version of the record the operation expects; if it has changed the batch fails with 412"}
+	var ops []obj
+	for _, r := range rs {
+		for _, row := range batchRows(r) {
+			props, required := obj{"op": obj{"const": row.Name}, "resource": obj{"const": r.Plural}}, []string{"resource", "op"}
+			if row.On == onRecord {
+				props["id"] = id
+				required = append(required, "id")
+			}
+			if row.Version {
+				props["if_match"] = ifMatch
+				required = append(required, "if_match")
+			}
+			switch {
+			case row.Name == "create":
+				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
+			case row.Body == bodyRecord:
+				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name}
+			case row.Body == bodyPatch:
+				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
+			}
+			if row.Body != bodyNone {
+				required = append(required, "body")
+			}
+			ops = append(ops, obj{"type": "object", "properties": props, "required": required, "additionalProperties": false})
+		}
+	}
+	return obj{"required": true, "content": obj{"application/json": obj{"schema": obj{
+		"type": "object", "required": []string{"operations"}, "additionalProperties": false,
+		"properties": obj{"operations": obj{"type": "array", "minItems": 1, "maxItems": maxBatch, "items": obj{"oneOf": ops}}},
+	}}}}
+}
+
+// batchResult is the schema of what a batch answers with.
+func batchResult(rs []model.Resource) obj {
+	names := batchNames(model.Resource{})
+	slices.Sort(names)
+	var records []obj
+	for _, r := range rs {
+		records = append(records, obj{"$ref": "#/components/schemas/" + r.Name})
+	}
+	return obj{
+		"type": "object", "required": []string{"results"},
+		"properties": obj{"results": obj{"type": "array", "items": obj{
+			"type": "object", "required": []string{"op", "status"},
+			"properties": obj{
+				"op":     obj{"type": "string", "enum": names},
+				"status": obj{"type": "integer", "description": "the status the same operation alone would answer with"},
+				"record": obj{"anyOf": records},
+			},
+		}}},
+	}
+}
