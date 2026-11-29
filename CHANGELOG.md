@@ -21,6 +21,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 - `WithMiddleware` wraps every path inside the Host check and the deadline; `Z0_ACTOR` names the actor of the `mcp` command.
 - The actor reaches PostgreSQL as the setting `z0.actor` in the transaction of the request.
 - `WithAuth(resource, verify, issuers...)`: z0 as an OAuth resource server. Every path but `/healthz`, `/_explorer` and the two RFC 9728 metadata documents needs a bearer token that your `Verifier` accepts for the audience of the path (`resource`, or `resource/mcp` for `/mcp`); the actor and the `Principal` (`PrincipalFrom`) reach the rules, over REST and `/mcp`; the `mcp` command verifies `Z0_TOKEN` at start. A new problem code `unauthorized` (401). `docs/auth.md`.
+- With `WithAuth` the API describes its authentication: the OpenAPI document gets the bearer scheme, a top-level `security`, the response `401` on every operation and the code `unauthorized`; the explorer gets a token field (kept in memory only, sent as `Authorization: Bearer`). A service without `WithAuth` is unchanged. `docs/auth.md`.
 - `/healthz`; `migrate hash` for a migration written by hand.
 - `Immutable` and `Comment` on a field.
 - `contrib/casbin`: a Casbin enforcer as a z0 rule, a module of its own.

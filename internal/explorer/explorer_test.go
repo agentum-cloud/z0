@@ -121,3 +121,32 @@ func TestEveryTypeHasAnInputKind(t *testing.T) {
 		}
 	}
 }
+
+// TestTheTokenFieldIsOnlyForAServiceThatNeedsOne: the marker is in the page of WithAuth and in no other, the token field is a password
+// input, the token goes in an Authorization header and lives in a variable, and a problem is drawn as text.
+func TestTheTokenFieldIsOnlyForAServiceThatNeedsOne(t *testing.T) {
+	plain, auth := httptest.NewRecorder(), httptest.NewRecorder()
+	Page(plain, httptest.NewRequest("GET", "/_explorer", nil))
+	AuthPage(auth, httptest.NewRequest("GET", "/_explorer", nil))
+	const marker = `<meta name="z0-auth" content="bearer">`
+	if strings.Contains(plain.Body.String(), marker) || !strings.Contains(auth.Body.String(), marker) {
+		t.Error("the marker must be in the page of WithAuth only")
+	}
+	if plain.Body.String() != string(pageHTML) || auth.Body.String() != strings.Replace(string(pageHTML), "<head>\n", "<head>\n"+marker+"\n", 1) {
+		t.Error("the two pages differ by more than the marker")
+	}
+	if plain.Header().Get("Content-Security-Policy") != auth.Header().Get("Content-Security-Policy") {
+		t.Error("the marker changed the CSP")
+	}
+	page := string(pageHTML)
+	for _, want := range []string{`id="token" type="password"`, `headers.Authorization = "Bearer " + token`, `let token = ""`, `id="signout"`, "tokenInput.focus()"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"localStorage", "sessionStorage", "document.cookie", "indexedDB", "location.search", "cookieStore"} {
+		if strings.Contains(page, bad) {
+			t.Errorf("the page mentions %q: the token must live in memory only", bad)
+		}
+	}
+}

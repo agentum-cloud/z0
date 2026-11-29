@@ -38,6 +38,7 @@ const (
 	codeContention         = "contention"            // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
 	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
+	codeUnauthorized       = "unauthorized"          // a request with no token, or one the verifier refused: only with WithAuth
 	codeInvalidHost        = "invalid_host"          // a Host that is neither an IP address, nor localhost, nor a name of Z0_ALLOWED_HOSTS
 	codeInvalidOrigin      = "invalid_origin"        // a write a browser sent from another origin
 	codeHookRefused        = "hook_refused"          // the hook of the resource refused the record
@@ -47,7 +48,7 @@ const (
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
 	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codeForbidden, codePreconditionFailed, codePreconditionNeeded,
-	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeInvalidHost, codeInvalidOrigin, codeHookRefused, codeInternal, model.CodeUnknownReference}
+	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeUnauthorized, codeInvalidHost, codeInvalidOrigin, codeHookRefused, codeInternal, model.CodeUnknownReference}
 
 // errorItems is the errors member of the problem for err: one item for each fault of a
 // record and for a Unique field that is taken, with the index of the operation
@@ -109,10 +110,8 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 // Authentication answers a request that the authentication of the root package stopped, as the problem of its status: 401 is
 // "unauthorized", 400 "invalid_header" (the Authorization header), 405 "method_not_allowed" (a metadata path), 503 and 500 "internal_error". The caller sets WWW-Authenticate
 // and Cache-Control before.
-// ponytail: "unauthorized" is not in problemCodes yet: that list is the OpenAPI document's, which story 6.10 extends with the
-// security scheme; one more code there changes every golden.
 func Authentication(w http.ResponseWriter, status int, detail string) {
-	code := map[int]string{http.StatusUnauthorized: "unauthorized", http.StatusBadRequest: codeInvalidHeader, http.StatusMethodNotAllowed: codeMethodNotAllowed}[status]
+	code := map[int]string{http.StatusUnauthorized: codeUnauthorized, http.StatusBadRequest: codeInvalidHeader, http.StatusMethodNotAllowed: codeMethodNotAllowed}[status]
 	problem(w, status, cmp.Or(code, codeInternal), detail)
 }
 

@@ -15,6 +15,7 @@ type Option func(*options)
 
 type options struct {
 	basePath string
+	bearer   bool             // the service needs a bearer token: the OpenAPI document says so
 	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
 }
 
@@ -30,6 +31,10 @@ type extra struct {
 // since the handler reads the prefix from the request. A program that has the path
 // in its environment passes it here; the library reads no environment itself.
 func WithBasePath(path string) Option { return func(o *options) { o.basePath = path } }
+
+// WithBearer says every operation needs "Authorization: Bearer <token>", which the authentication of the root package checks before
+// the handler: OpenAPI then declares the scheme, the 401 answer and the code unauthorized. The handler itself checks nothing.
+func WithBearer() Option { return func(o *options) { o.bearer = true } }
 
 // WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources, and link it from the
 // entry of the service under the relation rel ("service-doc"). It is how what is not a resource, such as the explorer or the

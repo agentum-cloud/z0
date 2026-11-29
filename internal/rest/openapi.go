@@ -41,6 +41,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	if !policy {
 		omit = append(omit, codeForbidden)
 	}
+	if !cfg.bearer {
+		omit = append(omit, codeUnauthorized)
+	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
 		omit = append(omit, codeHookRefused)
 	}
@@ -102,14 +105,38 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
 		"required":   []string{"_links"}}
+	components := obj{"schemas": schemas}
 	doc := obj{
 		"openapi":    "3.1.0",
 		"servers":    []obj{{"url": cfg.basePath + "/"}}, // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
 		"info":       info(),
 		"paths":      paths,
-		"components": obj{"schemas": schemas},
+		"components": components,
+	}
+	if cfg.bearer {
+		bearerScheme(doc, paths)
 	}
 	return json.MarshalIndent(doc, "", "  ")
+}
+
+// bearerScheme makes the document say what the authentication of the root package does: every operation, the entry and /openapi.json
+// itself need a bearer token (one top-level security requirement covers them), and every operation of paths may answer 401. The
+// other statuses of the pipeline (400 invalid_header, 503, 500) are the default answer.
+func bearerScheme(doc, paths obj) {
+	doc["security"] = []obj{{"bearer": []string{}}}
+	c := doc["components"].(obj)
+	c["securitySchemes"] = obj{"bearer": obj{"type": "http", "scheme": "bearer",
+		"description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service"}}
+	c["responses"] = obj{"Unauthorized": obj{"description": "no token, or a token that is refused: the WWW-Authenticate challenge names where to learn which authorization server to ask",
+		"headers": obj{"WWW-Authenticate": obj{"description": `Bearer resource_metadata="<the address of the metadata document>"`, "schema": obj{"type": "string"}}},
+		"content": obj{"application/problem+json": obj{"schema": obj{"$ref": "#/components/schemas/problem"}}}}}
+	for _, item := range paths {
+		for _, v := range item.(obj) {
+			if op, ok := v.(obj); ok { // "parameters" is a list, the rest are operations
+				op["responses"].(obj)["401"] = obj{"$ref": "#/components/responses/Unauthorized"}
+			}
+		}
+	}
 }
 
 // codesOf is codes without those of omit: the codes of a feature the service does not use (edges, a policy), so that the

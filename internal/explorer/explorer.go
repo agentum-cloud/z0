@@ -5,6 +5,7 @@
 package explorer
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
@@ -38,13 +39,24 @@ var pageCSP = func() string {
 		"; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }()
 
+// authMarker tells the page that the service needs a bearer token (WithAuth): the page shows its token field only then. The server
+// adds it, outside the script and style blocks, so the hashes of the CSP stay right.
+const authMarker = "<meta name=\"z0-auth\" content=\"bearer\">\n"
+
+var authHTML = bytes.Replace(pageHTML, []byte("<head>\n"), []byte("<head>\n"+authMarker), 1)
+
 // Page serves the page; WithExplorer of the root mounts it.
-func Page(w http.ResponseWriter, _ *http.Request) {
+func Page(w http.ResponseWriter, _ *http.Request) { serve(w, pageHTML) }
+
+// AuthPage serves the page of a service with WithAuth: the same page and the marker that shows its token field.
+func AuthPage(w http.ResponseWriter, _ *http.Request) { serve(w, authHTML) }
+
+func serve(w http.ResponseWriter, page []byte) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", pageCSP)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-cache")
-	_, _ = w.Write(pageHTML)
+	_, _ = w.Write(page)
 }

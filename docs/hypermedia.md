@@ -256,7 +256,7 @@ a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON P
 
 Only the headers a document gives are sent, and the document comes from the server the client asked. A client MUST NOT
 follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
-server checks every request. A record's `href` holds its id, which is not a secret.
+server checks every request. A client learns that a service needs a token from the OpenAPI `securitySchemes` and from the `WWW-Authenticate` challenge of a 401. A record's `href` holds its id, which is not a secret.
 
 ## 9. Versioning
 

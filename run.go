@@ -210,9 +210,17 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		}
 	}
 	if !c.noExplorer {
-		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", explorer.Page))
+		page := explorer.Page
+		if c.auth != nil {
+			page = explorer.AuthPage
+		}
+		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", page))
 	}
-	spec, err := rest.OpenAPI(rs, rest.WithBasePath(c.basePath))
+	specOpts := []rest.Option{rest.WithBasePath(c.basePath)}
+	if c.auth != nil {
+		specOpts = append(specOpts, rest.WithBearer())
+	}
+	spec, err := rest.OpenAPI(rs, specOpts...)
 	if err != nil {
 		return nil, err
 	}

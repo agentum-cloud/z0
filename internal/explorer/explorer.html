@@ -16,6 +16,8 @@ form#go { flex: 1; display: flex; gap: .4rem; min-width: 16rem; }
 input, select, button { font: inherit; }
 input[type=text], input[type=number], input[type=email], input[type=tel], input[type=url], select { min-width: 8rem; }
 #addr { flex: 1; }
+#auth { display: flex; gap: .4rem; align-items: baseline; }
+#auth[hidden] { display: none; }
 table { border-collapse: collapse; width: 100%; }
 th, td { border-bottom: 1px solid #8884; padding: .2rem .5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 th { font-weight: 600; }
@@ -38,6 +40,7 @@ details > summary { cursor: pointer; }
 <header>
   <h1>z0 explorer</h1>
   <form id="go"><input id="addr" type="text" aria-label="address" spellcheck="false"><button>Open</button></form>
+  <div id="auth" hidden><input id="token" type="password" aria-label="bearer token" placeholder="bearer token" autocomplete="off" spellcheck="false"><button id="signin" type="button">Use token</button><button id="signout" type="button">Sign out</button></div>
 </header>
 <p id="status" class="muted" role="status"></p>
 <main id="out"></main>
@@ -53,6 +56,18 @@ const out = document.getElementById("out");
 const addr = document.getElementById("addr");
 const statusLine = document.getElementById("status");
 let here = ENTRY;
+
+// The server says it needs a bearer token by a meta tag it adds to this page. The token is kept in this variable only: never in
+// the URL, a cookie or any storage, so a reload or a closed tab forgets it.
+const authOn = document.querySelector('meta[name="z0-auth"]') !== null;
+let token = "";
+const tokenInput = document.getElementById("token");
+document.getElementById("auth").hidden = !authOn;
+function setToken(t) {
+  token = t;
+  tokenInput.value = "";
+  statusLine.textContent = t ? "token set" : "signed out";
+}
 
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -79,8 +94,10 @@ async function send(method, href, opts) {
   const u = own(href);
   const headers = { Accept: HYPER, ...(opts && opts.headers) };
   if (opts && opts.type) headers["Content-Type"] = opts.type;
+  if (token) headers.Authorization = "Bearer " + token; // after the spread: a control cannot replace it. own() keeps it to this origin
   const res = await fetch(u, { method, headers, body: opts && opts.body, credentials: "same-origin", redirect: "error" });
   const text = await res.text();
+  if (authOn && res.status === 401) tokenInput.focus(); // the problem is drawn by the caller, as text
   let doc = null;
   if ((res.headers.get("Content-Type") || "").startsWith(HYPER)) doc = JSON.parse(text);
   return { res, text, doc, url: u };
@@ -272,6 +289,9 @@ function controlView(name, c, doc, fields) {
   return card;
 }
 
+document.getElementById("signin").addEventListener("click", () => { setToken(tokenInput.value); visit(here.pathname + here.search, false); });
+tokenInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") document.getElementById("signin").click(); });
+document.getElementById("signout").addEventListener("click", () => { setToken(""); out.replaceChildren(); });
 document.getElementById("go").addEventListener("submit", (ev) => { ev.preventDefault(); visit(addr.value || ENTRY.pathname); });
 window.addEventListener("popstate", () => { const h = decodeURIComponent(location.hash.slice(1)); visit(h || ENTRY.pathname, false); });
 visit(decodeURIComponent(location.hash.slice(1)) || ENTRY.pathname, false);

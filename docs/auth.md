@@ -53,5 +53,17 @@ func (Order) Policy() z0.Rule {
 }
 ```
 
-With no policy at all, every holder of a token can read and delete every record: z0 warns at start. Not here yet: the OpenAPI
-security scheme and the explorer's token field, `InsufficientScope`.
+With no policy at all, every holder of a token can read and delete every record: z0 warns at start. Not here yet: `InsufficientScope`.
+
+## What the API tells a client
+
+Only with `WithAuth`; a service without it says nothing of this and its documents are what they were.
+
+- `/openapi.json` (which needs the token itself) declares `components.securitySchemes.bearer` (`type: http`, `scheme: bearer`), one top-level
+  `security` that covers every operation, the response `401` of each operation (a shared `components.responses.Unauthorized`: a problem with
+  the `WWW-Authenticate` header) and `unauthorized` in the code enum. The 400 `invalid_header` and the 503 are the `default` answer. There is no
+  `openIdConnect` or `oauth2` scheme: z0 does not know the IdP; the 401 challenge names the metadata document, and that names the issuers.
+- The 401 carries `WWW-Authenticate: Bearer resource_metadata="<address of the RFC 9728 document>"`; the document lists `resource` and `issuers`.
+- The explorer page stays public; the server adds `<meta name="z0-auth" content="bearer">` to it, which shows a token field (a password input).
+  The token is kept in a variable of the page, never in the URL, a cookie or a storage, so a reload forgets it; the page sends it as
+  `Authorization: Bearer` on every request, to its own origin only; a 401 shows the problem as text and focuses the field; "Sign out" drops the token.
