@@ -80,6 +80,7 @@ type response struct {
 	code     int
 	location string
 	rec      model.Record
+	embedded map[string]any // _embedded of a get with expand
 }
 
 // respond builds the answer for rec.

@@ -65,6 +65,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		plurals[r.Name] = r.Plural
 	}
 	mux := http.NewServeMux()
+	handlers := map[string]resourceHandler{}
 	byPlural := map[string]model.Resource{}
 	for _, r := range rs {
 		byPlural[r.Plural] = r
@@ -72,7 +73,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
 	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural}.batch)
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}}
+		h := resourceHandler{r: r, store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -80,6 +81,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			h.sorts[k.Name] = k
 			h.sortNames = append(h.sortNames, k.Name)
 		}
+		handlers[r.Name] = h
 		handle := map[string]http.HandlerFunc{"list": h.list, "create": h.create, "get": h.get, "update": h.update,
 			"patch": h.patch, "delete": h.delete, "restore": h.restore}
 		literal := map[string][]string{}   // a path that is no {id}, beside the {id} routes, and its methods
@@ -165,7 +167,8 @@ type resourceHandler struct {
 	params     map[string]model.Param   // filter parameters by name
 	sorts      map[string]model.SortKey // sort keys by name
 	sortNames  []string
-	batched    []model.Resource // for /batch: the resource of each operation, to test a replayed result
+	batched    []model.Resource           // for /batch: the resource of each operation, to test a replayed result
+	handlers   map[string]resourceHandler // every resource's handler by name, which draws the target an expand embeds
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -174,9 +177,14 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 		problem(w, http.StatusBadRequest, codeInvalidQuery, err.Error())
 		return
 	}
+	edges, err := h.expandEdges(req)
+	if err != nil {
+		problem(w, http.StatusBadRequest, codeInvalidQuery, err.Error())
+		return
+	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
-	recs, bound, err := engine.List(req.Context(), h.store, h.r, q, cursor)
+	recs, bound, emb, err := engine.ListExpand(req.Context(), h.store, h.r, q, cursor, edges)
 	if bad, ok := errors.AsType[*engine.InvalidCursor](err); ok {
 		problem(w, http.StatusBadRequest, codeInvalidQuery, bad.Error())
 		return
@@ -190,7 +198,8 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	page := map[string]any{"items": recs}
 	next := ""
-	if n := min(limit, model.PageLen(recs)); len(recs) > n {
+	// what a record weighs in the cut includes the targets embedded in it: a page with expand is a prefix of the page without
+	if n := min(limit, model.PageLenOf(len(recs), func(i int) int { return model.RecordSize(recs[i]) + h.embeddedSize(recs[i], edges, emb) })); len(recs) > n {
 		limit, recs = n, recs[:n]
 		page["items"] = recs
 		next = model.EncodeCursor(q.SortField, q.Desc, bound, recs[limit-1])
@@ -199,22 +208,27 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	self, first, nextHref := h.pageLinks(req, next)
 	w.Header().Set("Link", linkHeader(first, nextHref))
 	if wantsHyper(req) {
-		replyDoc(w, http.StatusOK, h.collectionDoc(req, recs, self, first, nextHref))
+		replyDoc(w, http.StatusOK, h.collectionDoc(req, recs, edges, emb, self, first, nextHref))
 		return
 	}
 	reply(w, http.StatusOK, page)
 }
 
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
+	edges, err := h.expandEdges(req)
+	if err != nil {
+		problem(w, http.StatusBadRequest, codeInvalidQuery, err.Error())
+		return
+	}
 	// a deleted record is a document too, which offers restore
-	rec, ok, err := engine.Get(req.Context(), h.store, h.r, h.id(req), wantsHyper(req))
+	rec, ok, emb, err := engine.GetExpand(req.Context(), h.store, h.r, h.id(req), wantsHyper(req), edges)
 	switch {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
 		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
-		h.send(w, req, response{code: http.StatusOK, rec: rec}, false)
+		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb)}, false)
 	}
 }
 

@@ -47,6 +47,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 			q.Limit = n
 		case "cursor":
 			cursor = v
+		case "expand": // expandEdges reads it: it is no filter
 		case "sort":
 			k, ok := h.sorts[strings.TrimPrefix(v, "-")]
 			if !ok {

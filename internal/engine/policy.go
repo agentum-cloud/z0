@@ -141,7 +141,10 @@ func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Fi
 // A refusal means the actor can get none of its records.
 func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Filter, bool, error) {
 	fs, err := scope(ctx, tx, t, model.ActionGet, false, nil, nil)
-	if _, ok := errors.AsType[*model.Refusal](err); ok {
+	if ref, ok := errors.AsType[*model.Refusal](err); ok {
+		if ref.Cause != nil { // the actor never learns of it: the log is where a broken rule shows
+			slog.ErrorContext(ctx, "z0: policy error", "resource", t.Name, "error", ref.Cause)
+		}
 		return nil, false, nil
 	}
 	return fs, err == nil, err

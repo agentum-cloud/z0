@@ -127,6 +127,9 @@ func specOperation(r model.Resource, op operation) obj {
 	if op.Result == resultPage {
 		params = listParams(r)
 	}
+	if q := expandParam(r); q != nil && op.Name == "get" {
+		params = append(params, q)
+	}
 	if op.Version {
 		params = append(params, obj{"name": "If-Match", "in": "header", "required": true, "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
 			"schema": obj{"type": "string"}})
@@ -300,11 +303,32 @@ func patchSchema(r model.Resource) obj {
 	return obj{"type": "object", "properties": props, "additionalProperties": false}
 }
 
+// expandParam is the parameter expand of a list or a get of r, nil when r has no edge: z0 Hypermedia only, the names of its edges.
+func expandParam(r model.Resource) obj {
+	names := model.ExpandNames(r)
+	if len(names) == 0 {
+		return nil
+	}
+	for _, p := range model.ListParams {
+		if p.Edges {
+			return obj{"name": p.Name, "in": "query", "description": p.Desc, "style": "form", "explode": false,
+				"schema": obj{"type": "array", "items": obj{"type": "string", "enum": names}, "minItems": 1, "maxItems": model.MaxExpand, "uniqueItems": true}}
+		}
+	}
+	return nil
+}
+
 // listParams are the query parameters of the list of r: paging, sort, deleted
 // and one per filter, all read from the same lists the handler uses.
 func listParams(r model.Resource) []obj {
 	var ps []obj
 	for _, p := range model.ListParams {
+		if p.Edges {
+			if q := expandParam(r); q != nil {
+				ps = append(ps, q)
+			}
+			continue
+		}
 		s := obj{}
 		maps.Copy(s, model.Types[p.Type].Schema)
 		delete(s, "format") // a list parameter is a plain integer, not an int64

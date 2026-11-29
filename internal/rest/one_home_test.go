@@ -55,13 +55,14 @@ func TestParseQueryCasesAreTheListParams(t *testing.T) {
 	}
 }
 
-// Every list parameter is in the OpenAPI document, and in the search control unless the client gets it from a link.
+// Every list parameter is in the OpenAPI document, and in the search control unless the client gets it from a link. The
+// resource has an edge: a resource with none has no expand.
 func TestListParamsAreInTheSpecAndTheSearchControl(t *testing.T) {
 	in := func(docs []map[string]any, name string) bool {
 		return slices.ContainsFunc(docs, func(d map[string]any) bool { return d["name"] == name })
 	}
 	var spec []map[string]any
-	raw, _ := json.Marshal(listParams(ticket))
+	raw, _ := json.Marshal(listParams(purchase))
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestListParamsAreInTheSpecAndTheSearchControl(t *testing.T) {
 		if !in(spec, p.Name) {
 			t.Errorf("OpenAPI lacks the list parameter %s", p.Name)
 		}
-		if !p.Link && !in(searchDocs(ticket), p.Name) {
+		if !p.Link && !in(searchDocs(purchase), p.Name) {
 			t.Errorf("the search control lacks the list parameter %s", p.Name)
 		}
 	}

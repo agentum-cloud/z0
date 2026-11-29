@@ -38,13 +38,19 @@ func RecordSize(rec Record) int {
 // fewer than one. A store may stop reading at the record that takes the sum over PageBytes (the
 // second one at the earliest): that record is the one that tells the page there is a next.
 func PageLen(recs []Record) int {
-	size := 0
-	for i, rec := range recs {
-		if size += RecordSize(rec); size > PageBytes && i > 0 {
+	return PageLenOf(len(recs), func(i int) int { return RecordSize(recs[i]) })
+}
+
+// PageLenOf is PageLen for n records of which size(i) says the weight of the i-th: a page that embeds the targets of its
+// records counts them in.
+func PageLenOf(n int, size func(i int) int) int {
+	total := 0
+	for i := range n {
+		if total += size(i); total > PageBytes && i > 0 {
 			return i
 		}
 	}
-	return len(recs)
+	return n
 }
 
 // ListParam is a query parameter every list has, besides its filters. The handler,
@@ -58,7 +64,11 @@ type ListParam struct {
 	Max     int
 	Desc    string
 	Link    bool // the client gets the value from a link, so the search control leaves it out
+	Edges   bool // only a resource that has an edge takes it: its values are the names of the edges
 }
+
+// MaxExpand is how many edges one request may expand.
+const MaxExpand = 4
 
 // ListParams are the parameters of every list, in the order OpenAPI shows them.
 var ListParams = []ListParam{
@@ -66,6 +76,7 @@ var ListParams = []ListParam{
 	{Name: "cursor", Type: String, Link: true, Desc: "the next value of the previous page; it belongs to the sort that made it"},
 	{Name: "sort", Type: String, Default: DefaultSort, Desc: "a - in front sorts downwards; the record id breaks ties"},
 	{Name: "include_deleted", Type: Bool, Default: false, Desc: "also list the deleted records"},
+	{Name: "expand", Type: String, Edges: true, Desc: "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it"},
 }
 
 var rangeOps = []Op{Gt, Gte, Lt, Lte}
@@ -106,6 +117,17 @@ func FilterParams(r Resource) []Param {
 		}
 	}
 	return ps
+}
+
+// ExpandNames are the names ?expand= may take on r: its to-one edges (a Ref field is one), in the order of the declaration.
+func ExpandNames(r Resource) []string {
+	var out []string
+	for _, f := range r.Fields {
+		if f.Type == Ref {
+			out = append(out, EdgeName(f))
+		}
+	}
+	return out
 }
 
 // SortOptions are the values of the sort parameter of r: each key, and each key with a - in front.

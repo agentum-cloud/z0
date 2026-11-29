@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -152,10 +153,14 @@ func searchDocs(r model.Resource) []map[string]any {
 		out = append(out, d)
 	}
 	for _, p := range model.ListParams {
-		if p.Link {
+		if p.Link || p.Edges && len(model.ExpandNames(r)) == 0 {
 			continue
 		}
 		d := map[string]any{"name": p.Name, "type": p.Type.String(), "default": p.Default}
+		if p.Edges { // a comma list of edge names, as an _in filter is of values
+			d["options"], d["list"], d["minItems"], d["maxItems"] = model.ExpandNames(r), true, 1, model.MaxExpand
+			delete(d, "default")
+		}
 		if p.Max != 0 {
 			d["minimum"], d["maximum"] = p.Min, p.Max
 		}
@@ -201,7 +206,7 @@ func linkHeader(first, next string) string {
 
 // collectionDoc is the document of a page of records: the links of the page, the fields
 // once, each record as a document without them, and the controls of the collection.
-func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, self, first, next string) map[string]any {
+func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, edges []model.Field, emb engine.Embedded, self, first, next string) map[string]any {
 	collection := h.collection(req)
 	links := map[string]any{"self": link(self), "first": link(first)}
 	if next != "" {
@@ -209,7 +214,11 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, s
 	}
 	items := make([]any, len(recs))
 	for i, rec := range recs {
-		items[i] = h.recordDoc(req, rec, false)
+		doc := h.recordDoc(req, rec, false)
+		if e := h.embedded(req, rec, edges, emb); e != nil {
+			doc["_embedded"] = e
+		}
+		items[i] = doc
 	}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
