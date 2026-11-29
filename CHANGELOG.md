@@ -2,9 +2,9 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed and Fixed, and a section with nothing in it is left out.
 
-## Unreleased
+## v0.1.0 - 2026-11-29
 
-Nothing is tagged yet: this is what the repository holds since it started.
+The first tag: this is what the repository holds since it started. The Promised set is frozen in docs/stability.md.
 
 ### Breaking
 
@@ -35,7 +35,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 
 ### Changed
 
-- `docs/stability.md` lists the first Promised set: the tier of each surface, the test that pins it, the additions rule per kind and the promise ladder. It stays a draft until the first tag.
+- `docs/stability.md` lists the first Promised set: the tier of each surface, the test that pins it, the additions rule per kind and the promise ladder. It was frozen with the first tag, v0.1.0.
 - One table of commands prints the usage, and a test holds the README and the doc of `Run` to it.
 - One version string for the OpenAPI `info.version` and the MCP server.
 - An Int is written as its number, so every store answers the same text.

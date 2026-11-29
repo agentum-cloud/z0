@@ -1,6 +1,6 @@
 # Stability of z0
 
-**DRAFT until the first tag (v0.1.0).** Proposed 2026-11-29. The file is "ready to freeze" only when the owner says so, and the first tag is the owner's call.
+**Frozen at v0.1.0 (2026-11-29).** The owner froze this file with the first tag. What it lists as Promised changes only as the rule below says.
 
 This file lists what z0 promises not to break, and how firmly. The rule: before v1.0.0 a Promised item changes only in a minor release, under Breaking in CHANGELOG.md, never in a patch; after v1.0.0 only in a major; an Experimental item may change in any minor with a line in the release notes and must be promoted or deleted within two minors; anything not listed is not promised. The Go API is not promised before v1.0.0, except the Go names this file lists as Promised. Each Breaking item goes into CHANGELOG.md.
 
@@ -173,7 +173,7 @@ None before the first tag: a thing is renamed. After it, a thing is marked depre
 
 ## The ladder
 
-- **v0.1.0**: this file, once the owner freezes it.
+- **v0.1.0** (2026-11-29): this file, frozen.
 - **v0.2.0**, the identity module (users, passwords, email OTP, social login): mounted by an option, under a path the app picks, token-only (an authorization server issuing bearer tokens); new tables and codes by the additions rule; `Via` opt-in; field hiding as "any member but `id` and `version` may be absent"; the auth block (`WithAuth`, `Z0_TOKEN`, `insufficient_scope`) is promoted or deleted.
 - **v1.0.0** checklist: no Experimental row left (the two-minor clock respected: a row Experimental at 0.1.0 is settled by 0.3.0); one stored-bytes test per persisted format (`z0_idempotency.value`, the outbox rows, the cursor excepted); a named subset of the Go API promised with `apidiff` in `bin/check`; the deprecation process used once; no Breaking for two minors.
 
