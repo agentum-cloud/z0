@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -115,6 +116,48 @@ func decodeKept(value []byte) (response, error) {
 		return response{}, err
 	}
 	return response{code: k.Status, location: k.Location, rec: rec}, nil
+}
+
+// replayable says whether the kept answer res may be sent again: only when a GET of the kept record by the actor would be
+// answered now. The rule of the record's resource is asked once with the op get (once for each resource of a batch) and the
+// snapshot in res, not the record as it is now, is tested against the scope it gives; no row is read, so a record that was
+// deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while
+// another resource has one) is an error; false is a record outside the scope. In a batch every record is tested against the
+// resource of its own operation, and one refusal refuses the whole replay, without saying which item. With no policy nothing
+// is asked, so the answer is the one kept.
+func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res response) (bool, error) {
+	type item struct {
+		r   model.Resource
+		rec model.Record
+	}
+	items := []item{{h.r, res.rec}}
+	if h.batched != nil {
+		items = items[:0]
+		results, _ := res.rec["results"].([]any)
+		if len(results) != len(h.batched) {
+			return false, &model.Refusal{} // the same body, so the same operations: closed if it ever differs
+		}
+		for i, v := range results {
+			m, _ := v.(map[string]any)
+			if rec, ok := m["record"].(map[string]any); ok { // a delete keeps no record
+				items = append(items, item{h.batched[i], rec})
+			}
+		}
+	}
+	scopes := map[string][]model.Filter{}
+	visible := true
+	for _, it := range items {
+		fs, asked := scopes[it.r.Name]
+		if !asked {
+			var err error
+			if fs, err = engine.ReplayScope(ctx, tx, it.r); err != nil {
+				return false, err
+			}
+			scopes[it.r.Name] = fs
+		}
+		visible = visible && model.Matches(fs, it.rec)
+	}
+	return visible, nil
 }
 
 // encodeKept is the Value of the KeyRecord that keeps res.

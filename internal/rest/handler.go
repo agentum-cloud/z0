@@ -165,6 +165,7 @@ type resourceHandler struct {
 	params     map[string]model.Param   // filter parameters by name
 	sorts      map[string]model.SortKey // sort keys by name
 	sortNames  []string
+	batched    []model.Resource // for /batch: the resource of each operation, to test a replayed result
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -320,6 +321,10 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
 				}
 				found, replayed = true, true
+				if visible, err := h.replayable(req.Context(), tx, res); err != nil || !visible {
+					found = false // not found, as a GET of an absent id; a refusal is err; the key stays either way
+					return err
+				}
 				return nil
 			}
 		}

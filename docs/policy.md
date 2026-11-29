@@ -296,7 +296,18 @@ attributes (the teams of the actor) and build them.
   type) is a 400 before any rule runs, also on a closed resource: the 403 is for a request that is valid.
 - **Hypermedia links are not filtered.** A record's `_links` and the explorer offer the controls of the resource; one the
   rule would refuse answers 403 when it is run.
-- **An idempotent replay is not re-evaluated.** A POST or PATCH repeated with the same `Idempotency-Key` of the same actor
-  returns the stored answer without asking the rule or the hook again.
+- **An idempotent replay answers only what a GET would.** A POST or PATCH repeated with the same `Idempotency-Key` of the
+  same actor and the same request (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
+  GET of that record by the actor would be answered now: the rule is asked once as a get (once for each resource of a
+  `/batch`), a denial, an error, a panic, or no rule on the resource while another has one is `403 forbidden`, and a stored
+  record outside the scope the rule gives is `404`, the answer of a GET of an absent id. In a batch every record is tested by
+  the rule of its own resource and one refusal refuses the whole replay, without saying which item. A refusal keeps the key,
+  so the replay answers again once the actor may get the record. The stored snapshot is tested, no row is read: a record that
+  was deleted or moved since still replays its first answer, so that a client that lost the answer to a create does not create
+  twice. Under a rule that allows the write and denies the get (a write-only resource) the replay is therefore `403` at once.
+  No hook, field check or write rule runs on a replay. With no policy in the app nothing is asked and the replay is
+  unchanged.
+- **The anonymous actor has one key space.** Every unauthenticated client is the actor `""`, so two of them that send the
+  same `Idempotency-Key` with the same request share one stored answer, if the rule's scope for `""` holds it.
 - **A policy is not authentication.** The actor is what `WithActor` put in the context. An application that does not call it
   has the anonymous actor `""`, and its rules decide what that means.

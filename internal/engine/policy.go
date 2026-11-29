@@ -115,6 +115,13 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	return out, nil
 }
 
+// ReplayScope is the scope a kept answer of r is tested with before it is sent again: the one a Get of r is answered with,
+// asked once (op get, deleted records not included, no Old or New). No rule is asked, and nothing read, when the app has
+// no policy. A *model.Refusal is a denial, an error of the rule, or no rule while another resource has one.
+func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Filter, error) {
+	return scope(ctx, tx, r, model.ActionGet, false, nil, nil)
+}
+
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
 // A refusal means the actor can get none of its records.
 func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Filter, bool, error) {

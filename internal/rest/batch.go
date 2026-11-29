@@ -121,7 +121,11 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	by := stampOf(req)
-	h.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
+	rh := h.resourceHandler
+	for _, op := range ops {
+		rh.batched = append(rh.batched, op.r)
+	}
+	rh.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
 }
 
 // parseBatch checks the whole request before anything is written, so that every
