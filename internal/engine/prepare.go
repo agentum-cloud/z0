@@ -4,10 +4,12 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -61,11 +63,18 @@ func Prepare(r model.Resource, rec model.Record, patch bool) error {
 	return Check(r, rec)
 }
 
-// normalize puts the string values of rec in their canonical form.
+// normalize puts the string values of rec, and the Int values, in their canonical form. An Int is written as its number:
+// -0 is 0 and +1 is 1, as PostgreSQL gives them back, so every store answers the same text. A number that is no Int
+// (1e0, a fraction, too large) is left for Check to refuse.
 func normalize(r model.Resource, rec model.Record) {
 	for _, f := range r.Fields {
-		if s, ok := rec[f.Name].(string); ok {
-			rec[f.Name] = model.NormalizeValue(f, s)
+		switch v := rec[f.Name].(type) {
+		case string:
+			rec[f.Name] = model.NormalizeValue(f, v)
+		case json.Number:
+			if i, err := v.Int64(); err == nil && f.Type == model.Int {
+				rec[f.Name] = json.Number(strconv.FormatInt(i, 10))
+			}
 		}
 	}
 }

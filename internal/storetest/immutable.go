@@ -5,6 +5,7 @@ package storetest
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -109,5 +110,11 @@ func runImmutableAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 	}
 	if r := tput(`{"n":1}`); r.code != 400 || !strings.Contains(r.body, `"/n"`) {
 		t.Errorf("PUT of 1 on a stored 0: %d %s, want 400", r.code, r.body)
+	}
+
+	// -0 and every other spelling of a whole number is stored as one text, on every store: "0", not "-0"
+	z := mustCreate(t, h, "tallies", `{"n":-0}`)
+	if g := call(h, "GET", "/tallies/"+z.rec["id"].(string), ""); fmt.Sprint(z.rec["n"]) != "0" || fmt.Sprint(g.rec["n"]) != "0" {
+		t.Errorf("create of -0: answered %v, read back %v, want 0 and 0", z.rec["n"], g.rec["n"])
 	}
 }

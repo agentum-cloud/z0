@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -89,5 +90,19 @@ func TestFaultsAreCappedAt20(t *testing.T) {
 	}
 	if len(inv.Errs) != 20 || !strings.HasPrefix(inv.Msg, "50000 fields are invalid") {
 		t.Errorf("%d errors, message %q", len(inv.Errs), inv.Msg)
+	}
+}
+
+// An Int is written as its number, so a memory store and PostgreSQL answer the same text; what is no Int stays, for Check to refuse.
+func TestPrepareWritesAnIntAsItsNumber(t *testing.T) {
+	for in, want := range map[string]string{"-0": "0", "+1": "1", "007": "7", "-7": "-7", "0": "0", "1e0": "1e0", "1.5": "1.5"} {
+		rec := model.Record{"name": "n", "count": json.Number(in)}
+		err := Prepare(item, rec, false)
+		if got := rec["count"].(json.Number); string(got) != want {
+			t.Errorf("count %s: kept as %s, want %s", in, got, want)
+		}
+		if bad := in == "1e0" || in == "1.5"; (err != nil) != bad {
+			t.Errorf("count %s: Prepare = %v, want refused: %v", in, err, bad)
+		}
 	}
 }
