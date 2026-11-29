@@ -21,7 +21,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 |---|---|---|---|
 | `serve` `mcp` `ddl` `migrate diff` `migrate lint` `migrate check` `migrate hash` | Promised | TestCommandListIsTheSameEverywhere | the commands of an app's binary; `serve` is the default; a command is added in a minor, never removed |
 | Exit codes 0, 1, 2 | Promised | TestTheExitCodes, TestRunExitCodes | 0 done, 1 could not do the work (a lint or check finding too), 2 the command line or the environment is wrong |
-| `-dir` | Promised | TestMigrateDiffThenCheckThenLint | the migrations directory of the four migrate commands, default `z0/migrations`, relative to the working directory |
+| `-dir` | Promised | TestMigrateDiffThenCheckThenLint, TestTheMigrateDirIsZ0MigrationsFromTheWorkingDirectory | the migrations directory of the four migrate commands, default `z0/migrations`, relative to the working directory |
 | `z0 init` `z0 generate` | Promised | TestInitExitCodes, TestFindsEmbeddedSchemaSorted | the commands of the binary `cmd/z0`, not of the app |
 | `-check` | Promised | TestGeneratedFileCompiles | of `z0 generate`: write nothing, exit 1 when `schemas_gen.go` is out of date |
 | `schemas_gen.go` | Promised | TestGeneratedFileCompiles | the file name and its `All`; its content is not promised |
@@ -31,7 +31,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `Z0_LISTEN` | Promised | TestTheBindAddress | the address to bind; refused together with `PORT` |
 | `Z0_ALLOWED_HOSTS` | Promised | TestAllowedHosts | a comma list of host names; `*.` prefix and `*` allowed |
 | `Z0_SCHEMA_CHECK` | Promised | TestAChangedTypeBlocksUnlessTheCheckIsWarn | the one value `warn` |
-| `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase | the scratch database of the migrate commands |
+| `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase, TestTheScratchDatabaseIsZ0DevDatabaseURLAlone | the scratch database of the migrate commands |
 | `Z0_TOKEN` | Experimental | TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor | only with `WithAuth`, in the `mcp` command: verified once at start for the audience `<resource>/mcp`, no trimming; not decided yet: Promised is Calvin's call before the first tag |
 | `Z0_ACTOR` | Promised | TestTheMcpCommandActsAsZ0Actor | acts in the `mcp` command only |
 | `Z0_TEST_PG` | Not promised | none | test-only |
@@ -48,7 +48,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | Start check | Experimental | TestDriftBlocks | the schema `public` only; the app refuses to start on a database that differs from the declarations, unless `Z0_SCHEMA_CHECK=warn`; not decided yet: Promised is Calvin's call before the first tag |
 | `atlas.sum` | Experimental | TestMigrateHashBlessesAHandWrittenFile, TestMigrateDiffThenCheckThenLint, TestDiffThenCheck | the migration directory is in Atlas's format, verified by `atlas.sum`: `migrate check` fails when the file does not match the migrations and `migrate hash` rewrites it; the bytes of what `migrate diff` writes and the lint rules are not promised; not decided yet: Promised is Calvin's call before the first tag |
 | `z0.actor` | Experimental | TestTheActorIsLocalToItsTransaction | the PostgreSQL setting that holds the actor: its name, set per transaction, empty when there is none; read it as `NULLIF(current_setting('z0.actor', true), '')`; not decided yet: Promised is Calvin's call before the first tag |
-| `z0_outbox` | Experimental | TestDriftOfTheOutbox, TestOutboxTableExistsOnlyWhenAskedFor | the table and the columns the documents tell an operator to update: `status`, `attempts`, `due_at`, `claimed_by`, `claimed_until`; `last_error` is a text and is Experimental; not decided yet: Promised is Calvin's call before the first tag |
+| `z0_outbox` | Experimental | TestDriftOfTheOutbox, TestOutboxTableExistsOnlyWhenAskedFor, TestRowsOfTheFirstReleaseBehaveAsDocumented | the table and the columns the documents tell an operator to update: `status`, `attempts`, `due_at`, `claimed_by`, `claimed_until`; `last_error` is a text and is Experimental; not decided yet: Promised is Calvin's call before the first tag |
 | `z0_outbox_due_idx` | Experimental | TestDriftOfTheOutbox | the index the documents tell an operator to rebuild: on `(due_at, id)` where the status is pending or claimed; not decided yet: Promised is Calvin's call before the first tag |
 | `z0_idempotency` | Experimental | TestRealmHasTheColumnsAndIndexesOfTheOldDDL | the table; what it stores and the retention (at least 24 hours) may change |
 | `z0_idempotency_created_at_idx` | Experimental | TestRealmHasTheColumnsAndIndexesOfTheOldDDL | the index of the purge |
@@ -71,7 +71,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `/` | Not promised | none | where `Run` mounts the API; `WithBasePath` moves it |
 | `ETag` | Experimental | TestETagAndIfMatch | the version of a record, opaque to a client; not decided yet: Promised is Calvin's call before the first tag |
 | `If-Match` | Experimental | TestETagAndIfMatch | either tag form takes; not decided yet: Promised is Calvin's call before the first tag |
-| `Idempotency-Key` | Experimental | TestIdempotentCreateReplays, TestIdempotencyKeyShape, TestIdempotencyKeysBelongToTheActor, TestTheKeyIsForPostAndPatch | on POST and PATCH; a replay answers the first answer, a different request under the same key is `key_reused`, the key belongs to the actor; not decided yet: Promised is Calvin's call before the first tag |
+| `Idempotency-Key` | Experimental | TestAKeptAnswerOfTheFirstReleaseIsStillRead, TestIdempotentCreateReplays, TestIdempotencyKeyShape, TestIdempotencyKeysBelongToTheActor, TestTheKeyIsForPostAndPatch | on POST and PATCH; a replay answers the first answer, a different request under the same key is `key_reused`, the key belongs to the actor; not decided yet: Promised is Calvin's call before the first tag |
 | `Idempotent-Replayed` | Experimental | TestIdempotentCreateReplays | set on a replayed answer; not decided yet: Promised is Calvin's call before the first tag |
 | `Location` | Experimental | TestLocationAndCacheControl | of a created record; not decided yet: Promised is Calvin's call before the first tag |
 | `Link` | Experimental | TestTheLinkHeaderOfAPage | the next page of a list; not decided yet: Promised is Calvin's call before the first tag |
@@ -83,7 +83,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `X-Content-Type-Options` | Not promised | none | set on what the explorer serves |
 | `Content-Security-Policy` | Not promised | none | set on what the explorer serves |
 | `Referrer-Policy` | Not promised | none | set on what the explorer serves |
-| `limit` `cursor` `sort` `include_deleted` `id_in` | Experimental | TestSpecParamsAreAccepted, TestParseQueryCasesAreTheListParams | the reserved query names; the set is closed; the filters are the field name, `_in` and the range suffixes; an unknown or repeated name is `invalid_query`; `cursor` and the sort tokens are opaque; not decided yet: Promised is Calvin's call before the first tag |
+| `limit` `cursor` `sort` `include_deleted` `id_in` | Experimental | TestSpecParamsAreAccepted, TestParseQueryCasesAreTheListParams, TestACursorOfAnotherShapeIsInvalidQuery | the reserved query names; the set is closed; the filters are the field name, `_in` and the range suffixes; an unknown or repeated name is `invalid_query`; `cursor` and the sort tokens are opaque; not decided yet: Promised is Calvin's call before the first tag |
 | `expand` | Experimental | TestExpandAsksTheTargetsGetScopeOncePerEdge, TestExpandIsAdvertised, TestExpandIsRefusedBeforeAnyRead | `?expand=` names to-one edges of a list or of one record, z0 Hypermedia only (plain JSON is `400 invalid_query`), at most 4, one hop; each target is embedded as `_embedded.<edge>` when the actor can get it by the get scope of the target's own resource, else left out; a field named `expand` cannot be a filter; not decided yet: Promised is Calvin's call before the first tag |
 | `_in` `_gt` `_gte` `_lt` `_lte` | Experimental | TestListParamsAreInTheSpecAndTheSearchControl, TestListFiltersAndSort | the suffixes of the filters: a field cannot end in one; not decided yet: Promised is Calvin's call before the first tag |
 | `_ne` `_null` `_prefix` `_contains` | Experimental | TestDuplicateReservedAndEnumDefaultTogether | reserved, not implemented: a field cannot end in one; not decided yet: Promised is Calvin's call before the first tag |
@@ -107,7 +107,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 
 | Surface | Tier | Pinned by | Note |
 |---|---|---|---|
-| Action strings | Experimental | TestTheTableSaysWhatEachOperationNeeds | `get`, `list`, `create`, `update`, `patch`, `delete`, `restore`: `Request.Op`, `Event.Op`, the outbox `op` and the `act` of a Casbin file; the set is closed and an unknown action is denied. Experimental because no test pins the spelling of the `Action` values and auth and edges may add actions; Promised once a test does (see "Rows without a pinning test") |
+| Action strings | Experimental | TestTheActionStringsAreFixed, TestTheTableSaysWhatEachOperationNeeds | `get`, `list`, `create`, `update`, `patch`, `delete`, `restore`: `Request.Op`, `Event.Op`, the outbox `op` (pinned on both stores by `WriteHasMessage` of storetest) and the `act` of a Casbin file (`TestTheActionsAreTheActsOfAPolicyFile` of contrib/casbin, a nested module); the set is closed and an unknown action is denied. Experimental because auth and edges may add actions; not decided yet: Promised is Calvin's call before the first tag |
 | Request members | Experimental | TestRuleSeesOldAndNew, TestPolicyDocIsTheExample | `Resource` (the singular name of the type), `Actor`, `Op`, `IncludeDeleted`, `Old`, `New` in the Record form. Experimental because auth and edges are still to come and may add members or change what a rule sees |
 | Event members | Experimental | TestOutboxDocIsTheExample, TestAHandlerGetsOneEventPerWriteAndNoActor, TestRunDeliversAndStops | `ID` is the same on every delivery; members may be added. Experimental with the handler that delivers them, which is Experimental |
 | Range filters Lt, Lte, Gt, Gte | Experimental | TestRangesAndTheOwnerInAScope, TestRangeAndOwnerScopes | the Go names that make a scope filter, as the `_gt`, `_gte`, `_lt` and `_lte` suffixes of the wire; a name of the Go API, so it would be promised before v1.0.0; not decided yet: Promised is Calvin's call before the first tag |
@@ -146,4 +146,4 @@ Plain-word rows, not checked against the code: the exit codes, the naming rule o
 
 ## Rows without a pinning test
 
-To write in story 6.3: the spelling of the action strings (a test that fails when a `model.Action` value changes); the stored bytes of a cursor, an idempotency record and an outbox row (no test holds bytes of a previous release); `Z0_DEV_DATABASE_URL` and `-dir` have pins that use them, not that fix their meaning alone.
+The bytes of a cursor: not promised across releases (docs/hypermedia.md), so no test holds them; a cursor of another shape answering 400 `invalid_query` is pinned (TestACursorOfAnotherShapeIsInvalidQuery). The stored bytes a new release must read are held as v0.1.0 fixtures and never regenerated: the kept answer of an Idempotency-Key (`internal/rest/testdata/kept`) and the rows of `z0_outbox` (`internal/postgres/testdata/outbox-v0.1.0.sql`).
