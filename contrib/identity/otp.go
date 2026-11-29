@@ -74,8 +74,8 @@ WITH u AS (
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u RETURNING 1)
-, o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
-        SELECT $4, $5, (SELECT id FROM u), $2, 'verify', now() + $6::float8 * interval '1 second' RETURNING 1)
+, o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup, expires_at)
+        SELECT $4, $5, (SELECT id FROM u), $2, 'verify', EXISTS (SELECT 1 FROM u), now() + $6::float8 * interval '1 second' RETURNING 1)
 SELECT (SELECT id::text FROM u), (SELECT email FROM users WHERE email_key = $2 AND deleted_at IS NULL)`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a

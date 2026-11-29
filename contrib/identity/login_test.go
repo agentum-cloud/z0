@@ -49,14 +49,14 @@ func TestSignupLeavesAnUnverifiedUser(t *testing.T) {
 	if c, _, _ := post(m, "/auth/login", "192.0.2.2:1", cr("new@example.com", goodPassword)); c != 401 {
 		t.Errorf("login before verification: %d", c)
 	}
-	if changed, err := m.MarkVerified(context.Background(), a.ID); err != nil || !changed {
+	if changed, err := m.MarkVerified(context.Background(), a.ID, false); err != nil || !changed {
 		t.Fatalf("markVerified: %v %v", changed, err)
 	}
 	// the password set before the proof may be a stranger's: it is gone, the owner sets one of their own
 	if c, _, _ := post(m, "/auth/login", "192.0.2.3:1", cr("new@example.com", goodPassword)); c != 401 {
 		t.Errorf("login with a password set before verification: %d", c)
 	}
-	if changed, err := m.MarkVerified(context.Background(), a.ID); err != nil || changed {
+	if changed, err := m.MarkVerified(context.Background(), a.ID, false); err != nil || changed {
 		t.Errorf("markVerified twice: %v %v", changed, err)
 	}
 	var version int

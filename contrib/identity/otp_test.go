@@ -333,7 +333,7 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 	if _, err := m.loginPair(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := m.MarkVerified(ctx, id); err != nil || !changed {
+	if changed, err := m.MarkVerified(ctx, id, false); err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}
 	var live, pw int
@@ -342,10 +342,80 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 	}
 	// a user who is verified already keeps what they have
 	id2 := signed(t, m, "owner@example.com", goodPassword, true)
-	if changed, err := m.MarkVerified(ctx, id2); err != nil || changed {
+	if changed, err := m.MarkVerified(ctx, id2, false); err != nil || changed {
 		t.Fatalf("%v %v", changed, err)
 	}
 	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.password WHERE user_id = $1`, id2).Scan(&pw); err != nil || pw != 1 {
 		t.Errorf("the password of a verified user: %d %v", pw, err)
+	}
+}
+
+// The proof through the challenge of the sign-up keeps the password it set, and the tokens; the sign-up of a new address makes exactly
+// one such challenge, a taken address none, and /otp and /email never do.
+func TestSignupChallengeKeepsThePassword(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	ctx := context.Background()
+	id := signed(t, m, "owner@example.com", goodPassword, false)
+	if _, err := m.loginPair(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := m.MarkVerified(ctx, id, true); err != nil || !changed {
+		t.Fatalf("%v %v", changed, err)
+	}
+	var live, pw int
+	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM identity.token WHERE actor = $1 AND revoked_at IS NULL), (SELECT count(*) FROM identity.password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 2 || pw != 1 {
+		t.Errorf("live tokens %d, passwords %d %v", live, pw, err)
+	}
+	post(m, "/auth/signup", "192.0.2.1:1", cr("new@example.com", goodPassword))
+	post(m, "/auth/signup", "192.0.2.2:1", cr("new@example.com", goodPassword)) // taken now
+	post(m, "/auth/otp", "192.0.2.3:1", otpBodyOf("new@example.com", "verify"))
+	var n, withUser int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*), count(user_id) FROM identity.otp WHERE signup`).Scan(&n, &withUser); err != nil || n != 1 || withUser != 1 {
+		t.Errorf("signup challenges %d, with a user %d %v", n, withUser, err)
+	}
+}
+
+// A disabled or deleted user gets no code, and the answer is the same; a long Accept-Language is cut.
+func TestOTPSkipsDisabledAndDeleted(t *testing.T) {
+	b := newBox()
+	m := newModule(t, newDB(t, nil), func(c *Config) { c.Sender = b.send })
+	ctx := context.Background()
+	signed(t, m, "off@example.com", goodPassword, true)
+	signed(t, m, "gone@example.com", goodPassword, true)
+	signed(t, m, "on@example.com", goodPassword, true)
+	if _, err := m.pool.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE email = 'off@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.pool.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE email = 'gone@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []string{"off@example.com", "gone@example.com"} {
+		if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(e, "reset")); c != 202 {
+			t.Errorf("%s: %d %s", e, c, body)
+		}
+		b.none(t, e)
+	}
+	post(m, "/auth/otp", "192.0.2.2:1", otpBodyOf("on@example.com", "reset"), "Accept-Language", strings.Repeat("x", 300))
+	if msg := b.next(t); len(msg.Locale) != 100 {
+		t.Errorf("locale of %d bytes", len(msg.Locale))
+	}
+}
+
+// One address may send 50 codes in 15 minutes to anyone; the budget of sends is shared by /signup and /otp for one pair.
+func TestOTPAddressBudgetAndSharedPair(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	for i := 0; i < 50; i++ {
+		if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(fmt.Sprintf("n%d@example.com", i), "reset")); c != 202 {
+			t.Fatalf("send %d: %d %s", i, c, body)
+		}
+	}
+	if c, _, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf("n50@example.com", "reset")); c != 429 {
+		t.Errorf("the 51st send of an address: %d", c)
+	}
+	for i := 0; i < 5; i++ {
+		post(m, "/auth/otp", "192.0.2.2:1", otpBodyOf("shared@example.com", "reset"))
+	}
+	if c, _, _ := post(m, "/auth/signup", "192.0.2.2:1", cr("shared@example.com", goodPassword)); c != 429 {
+		t.Errorf("a signup after five sends of the pair: %d", c)
 	}
 }

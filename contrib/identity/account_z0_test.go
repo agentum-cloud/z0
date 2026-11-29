@@ -226,3 +226,17 @@ func TestEmailChangeStarts(t *testing.T) {
 		t.Errorf("the address changed before the code: %s", email)
 	}
 }
+
+// The send of a code to one address is throttled whoever asks: six users from one address ask for a code to the same new address.
+func TestEmailChangeSendsAreThrottled(t *testing.T) {
+	r := newMailRig(t, nil)
+	var got []int
+	for i := 0; i < 6; i++ {
+		_, tk := r.user(t, "u"+string(rune('a'+i))+"@example.com")
+		c, _, _ := r.do(t, "POST", "/auth/email", s(tk, "access_token"), `{"email":"target@example.com"}`)
+		got = append(got, c)
+	}
+	if got[4] != 202 || got[5] != 429 {
+		t.Errorf("%v", got)
+	}
+}
