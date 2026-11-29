@@ -63,14 +63,12 @@ every path.
 
 # Stability
 
-Until v1, a minor release may break the Go API; these do not change without
-a major release: the commands serve, ddl, mcp, migrate diff|lint|check|hash
-and exit codes 0 (done), 1 (could not do the work), 2 (the command line or the
-environment is wrong); the variables DATABASE_URL, Z0_STORE, PORT, Z0_LISTEN,
-Z0_ALLOWED_HOSTS, Z0_SCHEMA_CHECK, Z0_DEV_DATABASE_URL, Z0_ACTOR; -dir default
-z0/migrations; z0 init, z0 generate [-check], the file schemas_gen.go and its
-All; the media type application/vnd.z0+json, its control names and problem
-codes; the MCP tools open and run.
+Before v1.0.0 a Promised item changes only in a minor release, under Breaking in
+the changelog, never in a patch; after v1.0.0 only in a major; an Experimental
+item may change in any minor release and must be promoted or deleted within
+two minors; what is not listed is not promised, and the Go API is not promised
+before v1.0.0. docs/stability.md is the list (a draft until the first tag),
+with the tier of each item and the test that pins it.
 
 CONSTANTS
 
