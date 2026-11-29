@@ -84,6 +84,8 @@ func policyOwnerIn(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 			return model.Allow(model.CondIn("created_by", "")), nil
 		case "upd":
 			return model.Allow(model.CondIn("updated_by", "bob", "zed")), nil
+		case "blankupd":
+			return model.Allow(model.CondIn("updated_by", "")), nil
 		}
 		return model.Allow(), nil // alice, bob, dave and the request with no actor
 	}}
@@ -92,7 +94,7 @@ func policyOwnerIn(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgr, blank, upd, bob := as(h, "mgr"), as(h, "blank"), as(h, "upd"), as(h, "bob")
+	mgr, blank, upd, blankupd, bob := as(h, "mgr"), as(h, "blank"), as(h, "upd"), as(h, "blankupd"), as(h, "bob")
 	a := mustCreate(t, as(h, "alice"), "orders", `{"amount":1}`)
 	b := mustCreate(t, bob, "orders", `{"amount":2}`)
 	d := mustCreate(t, as(h, "dave"), "orders", `{"amount":3}`)
@@ -141,5 +143,14 @@ func policyOwnerIn(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 	}
 	if r := call(upd, "GET", path(a), ""); r.code != 404 { // updated by mgr
 		t.Errorf("upd gets the order last updated by mgr: %d, want 404", r.code)
+	}
+	if r := call(upd, "GET", path(n), ""); r.code != 404 { // no actor: updated_by is NULL as well
+		t.Errorf("upd gets the order of no actor: %d, want 404", r.code)
+	}
+	if got := len(anyItems(call(blankupd, "GET", "/orders", "").rec)); got != 0 {
+		t.Errorf(`In("updated_by", "") lists %d orders, want 0: no actor is NULL, not ""`, got)
+	}
+	if r := call(blankupd, "GET", path(n), ""); r.code != 404 {
+		t.Errorf(`In("updated_by", "") gets the order of no actor: %d, want 404`, r.code)
 	}
 }

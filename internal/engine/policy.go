@@ -111,10 +111,12 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	// A store stops reading at the record that takes the sum over model.PageBytes (a page of the API needs no more), and only
 	// then: fewer than limit records of that weight may be a list cut short, and a rule that decides on the absence of a record
 	// (a block list, a revoked grant) must never decide on it. The read fails like the database does: 5xx, closed.
-	if size := listSize(recs); len(recs) < limit && size > model.PageBytes {
-		err := fmt.Errorf("the rule reads %d bytes of %s: more than a rule may read (%d); narrow the read with a filter or a smaller limit", size, resource, model.PageBytes)
-		rd.fail(err)
-		return nil, err
+	if len(recs) < limit {
+		if size := listSize(recs); size > model.PageBytes {
+			err := fmt.Errorf("the rule reads %d bytes of %s: more than a rule may read (%d); narrow the read with a filter or a smaller limit", size, resource, model.PageBytes)
+			rd.fail(err)
+			return nil, err
+		}
 	}
 	out := make([]map[string]any, len(recs))
 	for i, rec := range recs {

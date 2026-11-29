@@ -28,7 +28,7 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Reader` has `Get(resource, id)` and `List(resource, limit, filters...)` (limit 1 to 200, oldest first). It reads the
   transaction of the request, **raw**: no rule applies to it, so a rule reads memberships and grants whatever their own
   rules say. It sees live records only, not deleted ones.
-  A read whose records weigh over 8 MiB (the cap of a page) answers an error, as a database that fails does (5xx), and never a
+  A read that returns fewer than its limit and weighs over 8 MiB (the cap of a page) answers an error, as a database that fails does (5xx), and never a
   list cut short: a rule that decides on the absence of a record could be fooled by one. Keep what a rule lists small (a
   membership or grant record, a filter).
 
