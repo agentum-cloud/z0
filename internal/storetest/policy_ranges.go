@@ -153,4 +153,25 @@ func policyOwnerIn(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 	if r := call(blankupd, "GET", path(n), ""); r.code != 404 {
 		t.Errorf(`In("updated_by", "") gets the order of no actor: %d, want 404`, r.code)
 	}
+	// each stamp is its own: an update with no actor leaves updated_by NULL on a record that has a creator, and an update by an actor
+	// gives one to a record that had none
+	e := mustCreate(t, as(h, "alice"), "orders", `{"amount":6}`)
+	if r := call(as(h, ""), "PATCH", path(e), `{"amount":7}`, mp(e)...); r.code != 200 {
+		t.Fatalf("a request with no actor patches the order of alice: %d %s", r.code, r.body)
+	}
+	if r := call(upd, "GET", path(e), ""); r.code != 404 {
+		t.Errorf(`In("updated_by", ...) gets an order whose updated_by is NULL: %d, want 404`, r.code)
+	}
+	if r := call(mgr, "GET", path(e), ""); r.code != 200 {
+		t.Errorf(`In("created_by", "alice", ...) gets the order of alice that no actor updated: %d, want 200`, r.code)
+	}
+	if r := call(bob, "PATCH", path(n), `{"amount":8}`, mp(n)...); r.code != 200 {
+		t.Fatalf("bob patches the order of no actor: %d %s", r.code, r.body)
+	}
+	if r := call(upd, "GET", path(n), ""); r.code != 200 {
+		t.Errorf(`In("updated_by", "bob", ...) gets the order of no actor that bob updated: %d, want 200`, r.code)
+	}
+	if r := call(mgr, "GET", path(n), ""); r.code != 404 {
+		t.Errorf(`In("created_by", ...) gets the order whose created_by is NULL: %d, want 404`, r.code)
+	}
 }
