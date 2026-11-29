@@ -193,3 +193,46 @@ func TestTheDocumentGrammarOfZ0Hypermedia(t *testing.T) {
 		t.Errorf("the controls of the entry: %q", got)
 	}
 }
+
+// The codes that TestTheProblemCodesHaveTheirStatuses does not reach, each answered over HTTP: the status and the code spelt by hand.
+// invalid_host and invalid_origin are pinned in the root package (TestRebinding, TestACrossOriginWriteOfABrowserIsRefusedAndAnyOtherClientIsNot),
+// referenced and unknown_reference by TestTheReferenceRulesAnswerAsTheyShould.
+func TestTheRemainingProblemCodesHaveTheirStatuses(t *testing.T) {
+	h := productServer(t)
+	const product = `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"S9"}`
+	do(h, "POST", "/products", product)
+	huge := strings.Repeat("x", maxBody+1)
+	for _, c := range []struct {
+		what   string
+		w      *httptest.ResponseRecorder
+		status int
+		code   string
+	}{
+		{"an unknown path", do(h, "GET", "/nope", ""), 404, "no_such_path"},
+		{"an unknown query parameter", do(h, "GET", "/products?prise=1", ""), 400, "invalid_query"},
+		{"a body that is not JSON", withType(h, "POST", "/products", `{}`, "text/plain"), 415, "unsupported_media"},
+		{"a body over the limit", withType(h, "POST", "/products", `{"name":"`+huge+`"}`, "application/json"), 413, "body_too_large"},
+		{"an Accept the entry cannot answer", send(h, "GET", "/", "", "Accept", "application/json"), 406, "not_acceptable"},
+		{"a body that is not an object", do(h, "POST", "/products", `[1]`), 400, "invalid_body"},
+		{"a record that fails its check", do(h, "POST", "/products", `{"name":"x"}`), 400, "invalid_record"},
+		{"a batch that is not a batch", withType(h, "POST", "/batch", `{}`, "application/json"), 400, "invalid_batch"},
+		{"a Unique value in use", do(h, "POST", "/products", product), 409, "unique_conflict"},
+	} {
+		var p struct {
+			Status int
+			Code   string
+		}
+		unmarshal(t, c.w.Body.Bytes(), &p)
+		if c.w.Code != c.status || p.Status != c.status || p.Code != c.code {
+			t.Errorf("%s: %d %.200s, want %d %q", c.what, c.w.Code, c.w.Body, c.status, c.code)
+		}
+	}
+	w := send(h, "POST", "/batch", `{"operations":[{"resource":"products","op":"create","id":"x","body":{}}]}`, "", "")
+	var p struct {
+		Errors []struct{ Code string }
+	}
+	unmarshal(t, w.Body.Bytes(), &p)
+	if w.Code != 400 || len(p.Errors) != 1 || p.Errors[0].Code != "invalid_operation" {
+		t.Errorf("an operation of a batch at fault: %d %s", w.Code, w.Body)
+	}
+}
