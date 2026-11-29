@@ -128,6 +128,15 @@ func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
 	scenario(t, cs, "")
 }
 
+// /mcp keeps no session, so a GET has no stream to open and no message to wait for: it answers 405 (docs/mcp.md).
+func TestMCPKeepsNoSessionSoAGetIs405(t *testing.T) {
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
+	t.Cleanup(ts.Close)
+	if code, _ := send(t, "GET", ts.URL+"/mcp", "", "", "Accept", "text/event-stream"); code != 405 {
+		t.Errorf("GET /mcp answered %d, want 405", code)
+	}
+}
+
 func TestMCPUnderABasePathBehindAProxy(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []Interface{Order{}}, WithBasePath("/api"))))

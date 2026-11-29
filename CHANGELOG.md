@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed and Fixed, and a section with nothing in it is left out.
+
+## Unreleased
+
+Nothing is tagged yet: this is what the repository holds since it started.
+
+### Breaking
+
+- The Go side says update, not replace: `OpReplace` is `OpUpdate` and `ActionReplace` is `ActionUpdate`, so the action string a rule, an `Event` and the outbox `op` carry is `update`. The wire (`PUT`) is unchanged.
+
+### Added
+
+- Policy: a rule sees the record before and after a write (`Request.Old`, `Request.New`), a scope takes the ranges `Lt`, `Lte`, `Gt`, `Gte` and the fields `created_by` and `updated_by`, and a refusal of a record the actor cannot get is 404.
+- An idempotent replay answers only what a GET of the kept record would answer.
+- `Hook()` on a resource: it fills or refuses the record of a create, an update and a patch (422, `hook_refused`).
+- `WithHandler`: every successful write goes to a function of yours as an `Event`, in the transaction of the write and delivered at least once; the handler gets the API to write back through.
+- `WithMiddleware` wraps every path inside the Host check and the deadline; `Z0_ACTOR` names the actor of the `mcp` command.
+- The actor reaches PostgreSQL as the setting `z0.actor` in the transaction of the request.
+- `/healthz`; `migrate hash` for a migration written by hand.
+- `Immutable` and `Comment` on a field.
+- `contrib/casbin`: a Casbin enforcer as a z0 rule, a module of its own.
+- `docs/stability.md`, the list of what z0 promises, with a test that keeps it complete.
+
+### Changed
+
+- One table of commands prints the usage, and a test holds the README and the doc of `Run` to it.
+- One version string for the OpenAPI `info.version` and the MCP server.
+- An Int is written as its number, so every store answers the same text.
+- A cursor's filter digest hashes the names of the type and of its keys, not Go constants.
+- The outbox claim is one indexed statement on `(due_at, id)`.
+
+### Fixed
+
+- A refused get says the same for a deleted, a live and an absent id; a get that asks for deleted records agrees with the list of them.
+- A rule that panics refuses, so the answer does not tell a record from an absent id.
+- A success of a handler is never lost, even when its lease ended.
+- A command of the table with no dispatch is refused with exit 2.
