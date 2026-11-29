@@ -27,6 +27,32 @@ CREATE INDEX "users_updated_at_id_idx" ON "users" ("updated_at", "id") WHERE (de
 
 CREATE INDEX "users_email_created_at_id_idx" ON "users" ("email", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE TABLE "api_keys" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "actor" text NOT NULL,
+  "prefix" text NOT NULL,
+  "scopes" text NOT NULL,
+  "audience" text NOT NULL,
+  "expires_at" timestamptz NULL,
+  "last_used_at" timestamptz NULL,
+  "minted_by_family" text NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "api_keys_created_at_id_idx" ON "api_keys" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "api_keys_updated_at_id_idx" ON "api_keys" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "api_keys_actor_created_at_id_idx" ON "api_keys" ("actor", "created_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "z0_idempotency" (
   "actor" text NOT NULL,
   "key" text NOT NULL,

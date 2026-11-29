@@ -2,15 +2,16 @@
 
 A module of its own (`github.com/agentum-cloud/z0/contrib/identity`): z0 itself depends on no password library. It gives an
 application the table of its users, `POST /signup` and `POST /login` with an email and a password, and a throttle that stops
-guessing. Experimental until a tag. It renders no mail and issues no token: you give it a `Sender` and a `TokenIssuer`.
+guessing. Experimental until a tag. It renders no mail. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
 
 ```go
 id, err := identity.New(ctx, pool, identity.Config{
     Prefix:     "/auth",       // routes /auth/signup and /auth/login
-    Tokens:     myIssuer,      // turns a user id into an access token; the token's subject must be that id
+    Resource:   "https://api.example.com", // as given to z0.WithAuth: the audience of the tokens
     SignupOpen: true,          // off (the default): POST /signup answers 404
 })
-z0.Run(append(schema.All, id.Resources()...), id.Options()...) // or declare your own User, below
+z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
+    z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))...) // or declare your own User, below
 ```
 
 `pool` is a `*pgxpool.Pool` on the **primary**: the throttle counts its own commits, which a replica would not show yet.
@@ -22,9 +23,15 @@ The module keeps its tables in the schema `identity` (z0 compares the schema `pu
 `users` (the shipped file is dated 2026-11-29: rename it when your `users` migration is newer), then run `migrate hash`:
 
 ```
-identity.password (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, hash text, changed_at)
-identity.attempt  (id uuid PRIMARY KEY, key text, at timestamptz)   -- index (key, at)
+identity.password   (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, hash text, changed_at)
+identity.attempt    (id uuid PRIMARY KEY, key text, at timestamptz)   -- index (key, at)
+identity.token      (digest bytea PRIMARY KEY, id uuid UNIQUE, kind, family, actor uuid REFERENCES public.users ON DELETE CASCADE, scopes text[],
+                     audience text[], auth_time, amr text[], created_at, expires_at, used_at, revoked_at)   -- index (family), (actor)
+identity.key_digest (digest bytea PRIMARY KEY, key_id uuid UNIQUE REFERENCES public.api_keys ON DELETE CASCADE)
 ```
+
+The second file needs the table `api_keys`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
+of those migrations before the module's files.
 
 `New` checks that the tables exist and refuses to start when they do not.
 
@@ -56,9 +63,71 @@ parameters writes a new one (compare-and-swap, in a transaction of its own). A p
 The hash is made before any transaction (a retried transaction would repeat it), at most 8 at a time; a request that finds no free slot in a
 second answers 503. An unknown email, a user with no password and a disabled user verify a dummy hash: same answer, same time class.
 
+## Tokens and keys
+
+Three kinds, told apart by the prefix: `z0at_` access (1 hour), `z0rt_` refresh (30 days unused, 90 days from the login) and `z0k_` key (a
+token a user makes for a script or an MCP client), each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
+`POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
+and `Config.Resource/mcp` in its audience, and carries every scope of the module: `identity:keys` and the ones of `WithScopes(...)`. They
+become `Principal.Scopes` as they are, so a `Rule` reads them with `z0.PrincipalFrom` and z0 never checks them for you. The row also keeps
+`auth_time` (the login) and `amr` (`["pwd"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
+
+Set `Config.Tokens` instead to issue the login's token yourself (no refresh token then, and `Resource` is optional); the rest still works for
+the tokens of the module.
+
+**Verify** (`id.Verify`, a `z0.Verifier`) takes an access token or a key. A refresh token and a token with another prefix are refused before
+any query; otherwise one indexed `SELECT` by the digest, in the autocommit of the pool: no cache (a revoke stops a token at once), no wait for
+an open write transaction, and a pool or context error is returned as it is (z0 answers 503, never anonymous). A token is valid while its row
+is not revoked or expired and its user is not disabled or deleted (one statement: disabling a user stops all their tokens and keys).
+`Claims["token_kind"]` is `"access"` or `"key"`, `Claims["token_id"]` the id of the row. A key's `last_used_at` is written at most once a
+minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
+serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.
+Next to an identity provider (`contrib/oidc`), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other:
+
+```go
+verify := func(ctx context.Context, t string) (z0.Principal, error) {
+    if identity.Owns(t) { return id.Verify(ctx, t) }
+    return idp(ctx, t) // built with oidc.WithActorPrefix("idp:"): module actors are lower-case UUIDs, never "idp:..."
+}
+```
+
+`POST {Prefix}/token`, form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`; a
+refusal is 400 `{"error":"invalid_grant"}` (`invalid_target` for a `resource` that is not an audience of the token; the token is then not
+used up). One transaction, one conditional `UPDATE`: of eight clients that refresh one token at once, one wins. The new pair is in the same
+family with the parent's scopes and audiences, never more, and **copies `auth_time` and `amr`** (a refresh is not a login). A token presented
+again after it was used: inside the grace (`WithReuseGrace`, 10 s) it is only refused, so a client that lost the answer can retry; after
+it, the whole family is revoked (the signal of a stolen token). An access token or a key at `/token` is `invalid_grant`.
+
+`POST {Prefix}/revoke`, form body `token=...`: 200 `{}` for any token, known or not (RFC 7009). It revokes the family of an access or a
+refresh token, or deletes a key. It answers 503 when the write failed. Both routes are public (no `Authorization`), described in `/openapi.json`,
+and their bodies are at most 16 KiB; the query string is never read.
+
+`POST {Prefix}/keys` `{"name","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix",...}`; **the key is in this answer only**. It
+needs an **access** token with the scope `identity:keys` (a key, a refresh token or an IdP token cannot make one: 403). The token must also
+come from a **login within the last 10 minutes** (`auth_time`): an older session, **a refreshed one included** (a refresh copies `auth_time`
+and never makes it fresh), gets 403 `login_required` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, and
+the detail says to log in again, so a stolen session cannot mint a key that outlives it. The key's user is the
+caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
+422 for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default none: a key may never expire) caps the life: a key
+with no `expires_at` gets `now + d`, one that asks for later is a 422. The route reads the caller's token inside its own transaction, so a revoke or a reset
+that committed first stops it. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
+does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
+logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
+
+The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): a user reads, lists, renames (`name`) and deletes their **own**; the
+API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
+spaces. The key and its digest are in no column of it (the digest is in `identity.key_digest`).
+
+`Prune(ctx)` deletes, `1000` rows at a time, the rows of the families with no live refresh token and the expired keys. Nothing calls it for
+you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
+
+**Not here**: cookies, JWTs, a cache, `/introspect`, dynamic client registration, key lineage, Basic authentication. A password reset
+(`revokeAllOf`: access, refresh and keys) and a change (`revokeOthers`: every session but the caller's, keeps keys) are written and tested
+here and wired by the password reset and change flows.
+
 ## Login and signup
 
-`POST /login` `{"email","password"}`: 200 `{"access_token","token_type":"Bearer","expires_in"}`, or 401 `invalid_credentials` with the **same**
+`POST /login` `{"email","password"}`: 200 `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}` (only the first three with your own `Tokens`), or 401 `invalid_credentials` with the **same**
 body for a wrong password, an unknown email, a disabled user and an unverified one; 429 `too_many_attempts` with `Retry-After`; 503
 when a decision cannot be made (a database error: the module fails closed, it never admits what it could not count).
 

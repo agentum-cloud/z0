@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -82,15 +84,21 @@ func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
 		_ = admin.Close(ctx)
 	})
-	users, err := os.ReadFile("testdata/users.sql")
+	schema, err := os.ReadFile("testdata/schema.sql") // what "z0 ddl" prints for User and APIKey
 	if err != nil {
 		t.Fatal(err)
 	}
-	mig, err := os.ReadFile("migrations/20261129000000_identity.sql")
-	if err != nil {
-		t.Fatal(err)
+	sqls := []string{string(schema)}
+	files, _ := filepath.Glob("migrations/*.sql")
+	sort.Strings(files)
+	for _, f := range files {
+		mig, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqls = append(sqls, string(mig))
 	}
-	for _, sql := range []string{string(users), string(mig)} {
+	for _, sql := range sqls {
 		if _, err := pool.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
 		}

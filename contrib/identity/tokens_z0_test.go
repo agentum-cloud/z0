@@ -1,0 +1,456 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// Note is a resource whose Rule decides on Principal.Scopes as they are: z0 carries the scopes, the rule checks them.
+type Note struct{ z0.Schema }
+
+func (Note) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (Note) Policy() z0.Rule {
+	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		p, ok := z0.PrincipalFrom(ctx)
+		if !ok {
+			return z0.Deny(), nil
+		}
+		need := "notes:write"
+		if req.Op == z0.OpGet || req.Op == z0.OpList {
+			need = "notes:read"
+		}
+		if !slices.Contains(p.Scopes, need) {
+			return z0.Decision{}, z0.InsufficientScope(need)
+		}
+		return z0.Allow(), nil
+	}
+}
+
+type tokRig struct {
+	pool *pgxpool.Pool
+	m    *identity.Module
+	srv  *httptest.Server
+	hook atomic.Value // func(): runs after the Verifier accepted a token
+}
+
+func newTokRig(t *testing.T, opts ...identity.Option) *tokRig {
+	t.Helper()
+	pool := identity.NewDB(t, nil)
+	if _, err := pool.Exec(context.Background(), `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+		created_by text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}, append([]identity.Option{identity.WithScopes("notes:read", "notes:write")}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	r := &tokRig{pool: pool, m: m}
+	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
+		p, err := m.Verify(ctx, tok)
+		if h, _ := r.hook.Load().(func()); err == nil && h != nil {
+			h()
+		}
+		return p, err
+	}
+	app, err := z0.New(append(m.Resources(), Note{}), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer()))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	r.srv = httptest.NewServer(app)
+	t.Cleanup(r.srv.Close)
+	return r
+}
+
+func (r *tokRig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, map[string]any, http.Header) {
+	t.Helper()
+	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	if strings.HasPrefix(path, "/auth/token") || strings.HasPrefix(path, "/auth/revoke") {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, _ := io.ReadAll(res.Body)
+	var out map[string]any
+	_ = json.Unmarshal(b, &out)
+	if out == nil {
+		out = map[string]any{"_raw": string(b)}
+	}
+	return res.StatusCode, out, res.Header
+}
+
+// user makes a verified user with a password and returns its id and the answer of its login.
+func (r *tokRig) user(t *testing.T, email string) (string, map[string]any) {
+	t.Helper()
+	ctx := context.Background()
+	if c, b, _ := r.do(t, "POST", "/auth/signup", "", `{"email":"`+email+`","password":"correct horse battery"}`); c != 202 {
+		t.Fatal(c, b)
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE users SET email_verified_at = now() WHERE email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	if err := r.pool.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, email).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	c, tk, _ := r.do(t, "POST", "/auth/login", "", `{"email":"`+email+`","password":"correct horse battery"}`)
+	if c != 200 {
+		t.Fatal(c, tk)
+	}
+	return id, tk
+}
+
+func (r *tokRig) count(t *testing.T, q string) (n int) {
+	t.Helper()
+	if err := r.pool.QueryRow(context.Background(), q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func s(m map[string]any, k string) string { v, _ := m[k].(string); return v }
+
+func (r *tokRig) mint(t *testing.T, token, body string, want int) map[string]any {
+	t.Helper()
+	c, out, _ := r.do(t, "POST", "/auth/keys", token, body)
+	if c != want {
+		t.Fatalf("mint %s: %d %v, want %d", body, c, out, want)
+	}
+	return out
+}
+
+// A key as the Bearer token of a real app, end to end: the scopes of the key are the scopes a Rule reads, the audience decides /mcp,
+// and the key is listed without itself.
+func TestKeyAsBearerEndToEnd(t *testing.T) {
+	r := newTokRig(t)
+	ctx := context.Background()
+	id, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	if c, _, _ := r.do(t, "POST", "/notes", acc, `{"name":"a"}`); c != 201 {
+		t.Fatalf("the login token writes a note: %d", c)
+	}
+	api := r.mint(t, acc, `{"name":"reader","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
+	both := r.mint(t, acc, `{"name":"mcp","scopes":["notes:read"],"audience":["`+resource+`","`+resource+`/mcp"]}`, 201)
+	key := s(api, "key")
+	if !strings.HasPrefix(key, "z0k_") || len(key) != 47 || s(api, "prefix") != key[:10] || api["name"] != "reader" {
+		t.Fatalf("the answer: %v", api)
+	}
+	if c, out, _ := r.do(t, "GET", "/notes", key, ""); c != 200 {
+		t.Errorf("a key reads: %d %v", c, out)
+	}
+	c, out, hdr := r.do(t, "POST", "/notes", key, `{"name":"b"}`)
+	if c != 403 || out["code"] != "insufficient_scope" || !strings.Contains(hdr.Get("WWW-Authenticate"), `scope="notes:write"`) {
+		t.Errorf("a read key writes: %d %v %v", c, out, hdr)
+	}
+	if c, _, _ := r.do(t, "GET", "/mcp", key, ""); c != 401 {
+		t.Errorf("a key for the API on /mcp: %d", c)
+	}
+	// a key as the minter: refused; a refresh token as Bearer: refused
+	r.mint(t, key, `{"name":"x","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
+	// even a key that holds the scope identity:keys makes no key
+	powerful := s(r.mint(t, acc, `{"name":"p","scopes":["identity:keys","notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	r.mint(t, powerful, `{"name":"x","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
+	var n int
+	if _ = r.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE name = 'x'`).Scan(&n); n != 0 {
+		t.Errorf("a key made a key")
+	}
+	if c, _, _ := r.do(t, "GET", "/notes", s(tk, "refresh_token"), ""); c != 401 {
+		t.Errorf("a refresh token authenticated: %d", c)
+	}
+	// MCP with the key whose audience holds /mcp
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: r.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{s(both, "key")}}}, nil)
+	if err != nil {
+		t.Fatalf("MCP with a key: %v", err)
+	}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "open", Arguments: map[string]any{"href": "/notes"}})
+	if err != nil || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, `"status":200`) {
+		t.Errorf("open /notes over MCP: %v %v", res, err)
+	}
+	_ = cs.Close()
+
+	// the listing: own keys, never the key or a digest
+	c, list, _ := r.do(t, "GET", "/api_keys", acc, "")
+	raw, _ := json.Marshal(list)
+	if c != 200 || strings.Contains(string(raw), key) || strings.Contains(string(raw), "digest") || !strings.Contains(string(raw), s(api, "id")) || !strings.Contains(string(raw), id) {
+		t.Errorf("list: %d %s", c, raw)
+	}
+	// another user sees none of them and changes none
+	_, tk2 := r.user(t, "bob@example.com")
+	if c, out, _ := r.do(t, "GET", "/api_keys/"+s(api, "id"), s(tk2, "access_token"), ""); c != 404 {
+		t.Errorf("bob reads ann's key: %d %v", c, out)
+	}
+	for _, method := range []string{"DELETE", "PATCH"} {
+		if c, _, _ := r.do(t, method, "/api_keys/"+s(api, "id"), s(tk2, "access_token"), `{"name":"mine"}`, "If-Match", `"1"`); c != 404 {
+			t.Errorf("bob %ss ann's key: %d", method, c)
+		}
+	}
+	// the owner renames; nothing else changes; nobody creates; delete revokes for good; restore is refused
+	etag := func() string { _, _, h := r.do(t, "GET", "/api_keys/"+s(api, "id"), acc, ""); return h.Get("ETag") }
+	if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, `{"name":"renamed"}`, "If-Match", etag()); c != 200 || out["name"] != "renamed" {
+		t.Errorf("rename: %d %v", c, out)
+	}
+	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"someone"}`,
+		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "prefix": `{"prefix":"z0k_zzzzzz"}`, "last_used_at": `{"last_used_at":null}`, "minted_by_family": `{"minted_by_family":"x"}`} {
+		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 403 {
+			t.Errorf("patch of %s: %d %v", name, c, out)
+		}
+	}
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","prefix":"z0k_aaaaaa","scopes":"notes:write","audience":"`+resource+`"}`); c != 403 {
+		t.Errorf("a key made through the resource: %d", c)
+	}
+	if c, _, _ := r.do(t, "DELETE", "/api_keys/"+s(api, "id"), acc, "", "If-Match", etag()); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	if c, _, _ := r.do(t, "GET", "/notes", key, ""); c != 401 {
+		t.Errorf("a deleted key still works: %d", c)
+	}
+	_, _, dh := r.do(t, "GET", "/api_keys/"+s(api, "id"), acc, "", "Accept", "application/vnd.z0+json") // a deleted record is a document in z0 Hypermedia
+	if dh.Get("ETag") == "" {
+		t.Fatal("no ETag of the deleted key")
+	}
+	if c, out, _ := r.do(t, "POST", "/api_keys/"+s(api, "id")+"/restore", acc, "", "If-Match", dh.Get("ETag")); c != 403 {
+		t.Errorf("restore of a revoked key: %d %v", c, out)
+	}
+	if c, _, _ := r.do(t, "GET", "/notes", key, ""); c != 401 {
+		t.Errorf("a restored key works: %d", c)
+	}
+	// the other key is untouched
+	if c, _, _ := r.do(t, "GET", "/notes", s(both, "key"), ""); c != 200 {
+		t.Errorf("the other key: %d", c)
+	}
+}
+
+// The mint route: what a caller may not do.
+func TestMintEscalation(t *testing.T) {
+	r := newTokRig(t)
+	ctx := context.Background()
+	id, tk := r.user(t, "ann@example.com")
+	bid, _ := r.user(t, "bob@example.com")
+	acc := s(tk, "access_token")
+	keys := func() int {
+		var n int
+		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys`).Scan(&n)
+		return n
+	}
+	ok := `"name":"k","scopes":["notes:read"],"audience":["` + resource + `"]`
+	for name, c := range map[string]struct {
+		body string
+		want int
+	}{
+		"owner in the body":      {`{` + ok + `,"owner":"` + bid + `"}`, 400},
+		"user_id in the body":    {`{` + ok + `,"user_id":"` + bid + `"}`, 400},
+		"actor in the body":      {`{` + ok + `,"actor":"` + bid + `"}`, 400},
+		"two documents":          {`{` + ok + `}{}`, 400},
+		"not json":               {`name=x`, 400},
+		"unknown scope":          {`{"name":"k","scopes":["admin"],"audience":["` + resource + `"]}`, 422},
+		"scope with a space":     {`{"name":"k","scopes":["notes:read notes:write"],"audience":["` + resource + `"]}`, 422},
+		"no scope":               {`{"name":"k","scopes":[],"audience":["` + resource + `"]}`, 422},
+		"no audience":            {`{"name":"k","scopes":["notes:read"],"audience":[]}`, 422},
+		"no name":                {`{"name":"","scopes":["notes:read"],"audience":["` + resource + `"]}`, 422},
+		"expiry in the past":     {`{` + ok + `,"expires_at":"2020-01-01T00:00:00Z"}`, 422},
+		"another audience":       {`{"name":"k","scopes":["notes:read"],"audience":["https://evil.example"]}`, 403},
+		"all that the login has": {`{"name":"k","scopes":["notes:read","notes:write","identity:keys"],"audience":["` + resource + `","` + resource + `/mcp"]}`, 201},
+	} {
+		before := keys()
+		out := r.mint(t, acc, c.body, c.want)
+		if (c.want == 201) != (keys() == before+1) {
+			t.Errorf("%s: the number of keys %d -> %d", name, before, keys())
+		}
+		if c.want == 201 {
+			var actor string
+			_ = r.pool.QueryRow(ctx, `SELECT actor FROM api_keys WHERE id = $1`, s(out, "id")).Scan(&actor)
+			if actor != id {
+				t.Errorf("the actor of the key is %s, not the caller %s", actor, id)
+			}
+		}
+	}
+	// a caller with fewer scopes and audiences than the module has
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
+	n := keys()
+	r.mint(t, acc, `{"name":"k","scopes":["notes:write"],"audience":["`+resource+`"]}`, 403)
+	r.mint(t, acc, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 403)
+	r.mint(t, acc, `{"name":"k","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 403)
+	c, out, hdr := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","scopes":["notes:write"],"audience":["`+resource+`"]}`)
+	if c != 403 || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_scope") || out["code"] != "insufficient_scope" {
+		t.Errorf("%d %v %v", c, out, hdr)
+	}
+	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
+	// no identity:keys
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
+	r.mint(t, acc, `{`+ok+`}`, 403)
+	if keys() != n+1 {
+		t.Errorf("keys: %d, want %d", keys(), n+1)
+	}
+	// no token, a refresh token, a method
+	r.mint(t, "", `{`+ok+`}`, 401)
+	r.mint(t, s(tk, "refresh_token"), `{`+ok+`}`, 401)
+	if c, _, _ := r.do(t, "GET", "/auth/keys", acc, ""); c != 405 {
+		t.Errorf("GET /auth/keys: %d", c)
+	}
+	// at most 100 live keys
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, prefix, scopes, audience)
+		SELECT gen_random_uuid(), 1, now(), now(), 'f', $1, 'z0k_ffffff', 'notes:read', $2 FROM generate_series(1, 200)`, id, resource)
+	r.mint(t, acc, `{`+ok+`}`, 409)
+}
+
+// A token revoked after the Verifier accepted it and before the route wrote: the route reads the minter in its own transaction and
+// makes no key.
+func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	for name, kill := range map[string]string{
+		"revoked":  `UPDATE identity.token SET revoked_at = now()`,
+		"disabled": `UPDATE users SET disabled_at = now()`,
+		"expired":  `UPDATE identity.token SET expires_at = now() - interval '1 second'`,
+		"scope":    `UPDATE identity.token SET scopes = '{notes:read}'`,
+	} {
+		r.hook.Store(func() { _, _ = r.pool.Exec(context.Background(), kill) })
+		c, out, _ := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+		r.hook.Store(func() {})
+		if c != 401 && c != 403 {
+			t.Errorf("%s: %d %v", name, c, out)
+		}
+		var n int
+		_ = r.pool.QueryRow(context.Background(), `SELECT count(*) FROM api_keys`).Scan(&n)
+		if n != 0 {
+			t.Fatalf("%s: a key was made for a token that was revoked", name)
+		}
+		_, _ = r.pool.Exec(context.Background(), `UPDATE identity.token SET revoked_at = NULL, expires_at = now() + interval '1 hour', scopes = '{identity:keys,notes:read,notes:write}'; UPDATE users SET disabled_at = NULL`)
+	}
+}
+
+// A stopped pool is a 503 through the app, never anonymous and never a 401; /token and /revoke are in the OpenAPI document.
+func TestStoppedPoolAnd503AndDocs(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	c, doc, _ := r.do(t, "GET", "/openapi.json", s(tk, "access_token"), "")
+	if c != 200 {
+		t.Fatal(c)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	for _, p := range []string{"/auth/token", "/auth/revoke", "/auth/login", "/auth/signup"} {
+		op, _ := paths[p].(map[string]any)["post"].(map[string]any)
+		if sec, ok := op["security"].([]any); !ok || len(sec) != 0 {
+			t.Errorf("%s: %v", p, op)
+		}
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s(tk, "refresh_token")}}.Encode()
+	r.pool.Close()
+	if c, _, hdr := r.do(t, "GET", "/notes", s(tk, "access_token"), ""); c != 503 || hdr.Get("Retry-After") == "" {
+		t.Errorf("GET with a stopped pool: %d", c)
+	}
+	if c, out, _ := r.do(t, "POST", "/auth/token", "", form); c != 503 || out["error"] != "temporarily_unavailable" {
+		t.Errorf("/token with a stopped pool: %d %v", c, out)
+	}
+	if c, _, _ := r.do(t, "POST", "/auth/revoke", "", "token="+s(tk, "access_token")); c != 503 {
+		t.Errorf("/revoke with a stopped pool: %d", c)
+	}
+}
+
+// A key needs a login within 10 minutes: an old session, even one refreshed (a refresh copies auth_time), is told to log in again.
+func TestKeyNeedsAFreshLogin(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	body := `{"name":"k","scopes":["notes:read"],"audience":["` + resource + `"]}`
+	r.mint(t, s(tk, "access_token"), body, 201) // just logged in
+	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() - interval '11 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	c, out, hdr := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), body)
+	if c != 403 || !strings.Contains(s(out, "detail"), "log in again") || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+		t.Fatalf("an old login: %d %v %v", c, out, hdr)
+	}
+	_, tk2, _ := r.do(t, "POST", "/auth/token", s(tk, "refresh_token"), "grant_type=refresh_token&refresh_token="+url.QueryEscape(s(tk, "refresh_token")))
+	if s(tk2, "access_token") == "" {
+		t.Fatalf("refresh: %v", tk2)
+	}
+	r.mint(t, s(tk2, "access_token"), body, 403) // a refresh does not make the login fresh
+	_, tk3, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`)
+	r.mint(t, s(tk3, "access_token"), body, 201) // a new login does
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
+		t.Errorf("%d keys, want 2", n)
+	}
+}
+
+// A key records the family it came from, and outlives it: revoking the family (a logout) does not revoke the key.
+func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	var fam, want string
+	if err := r.pool.QueryRow(context.Background(), `SELECT k.minted_by_family, t.family::text FROM api_keys k, identity.token t WHERE t.kind = 'access'`).Scan(&fam, &want); err != nil || fam != want {
+		t.Fatalf("minted_by_family %q, family %q: %v", fam, want, err)
+	}
+	if c, _, _ := r.do(t, "POST", "/auth/revoke", "", "token="+url.QueryEscape(s(tk, "access_token"))); c != 200 {
+		t.Fatal(c)
+	}
+	if c, _, _ := r.do(t, "GET", "/notes", s(tk, "access_token"), ""); c != 401 {
+		t.Errorf("the revoked family still works: %d", c)
+	}
+	if c, out, _ := r.do(t, "GET", "/notes", key, ""); c != 200 {
+		t.Errorf("the key died with its family: %d %v", c, out)
+	}
+}
+
+// WithMaxKeyTTL: a key with no expires_at gets the longest life, a later one is refused, an earlier one is kept; without it a key may never end.
+func TestMaxKeyTTL(t *testing.T) {
+	r := newTokRig(t, identity.WithMaxKeyTTL(24*time.Hour))
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	pre := `{"name":"k","scopes":["notes:read"],"audience":["` + resource + `"]`
+	out := r.mint(t, acc, pre+`}`, 201)
+	if out["expires_at"] == nil {
+		t.Errorf("no expires_at in the answer: %v", out)
+	}
+	r.mint(t, acc, pre+`,"expires_at":"`+time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339)+`"}`, 422)
+	r.mint(t, acc, pre+`,"expires_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`, 201)
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at > now() + interval '23 hours' AND expires_at < now() + interval '25 hours'`); n != 1 {
+		t.Errorf("the default life: %d", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at > now() + interval '30 minutes' AND expires_at < now() + interval '90 minutes'`); n != 1 {
+		t.Errorf("the earlier expiry was not kept: %d", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
+		t.Errorf("%d keys, want 2 (the refused one made none)", n)
+	}
+
+	r2 := newTokRig(t)
+	_, tk2 := r2.user(t, "ann@example.com")
+	r2.mint(t, s(tk2, "access_token"), pre+`}`, 201)
+	if n := r2.count(t, `SELECT count(*) FROM api_keys WHERE expires_at IS NULL`); n != 1 {
+		t.Errorf("by default a key does not expire: %d", n)
+	}
+}
