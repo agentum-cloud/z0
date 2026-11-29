@@ -67,3 +67,13 @@ func TestHelpIsExitZeroOnStdout(t *testing.T) {
 		t.Errorf("an unknown command: exit %d, stdout %q, stderr %q", code, out, errs)
 	}
 }
+
+// A declaration error is exit 1 in every command that reads the declarations, migrate included: it is no mistake of the command line.
+func TestADeclarationErrorIsExitOneInEveryCommand(t *testing.T) {
+	env := envOf("Z0_STORE", "memory", "Z0_DEV_DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1")
+	for _, args := range [][]string{nil, {"ddl"}, {"migrate", "check"}, {"migrate", "lint"}, {"migrate", "diff", "x"}} {
+		if code, _, errs := do(t, env, []Interface{nilField{}}, args...); code != 1 || !strings.Contains(errs, `"nil_field"`) {
+			t.Errorf("%v: exit %d, stderr %q", args, code, errs)
+		}
+	}
+}
