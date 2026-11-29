@@ -169,7 +169,7 @@ type (
 	Quiz           struct{ Schema }
 	Person         struct{ Schema }
 	Child          struct{ Schema }
-	Index          struct{ Schema }
+	Vertex         struct{ Schema }
 	News           struct{ Schema }
 )
 
@@ -188,7 +188,7 @@ func (Analysis) Fields() []Field       { return []Field{String("a")} }
 func (Quiz) Fields() []Field           { return []Field{String("a")} }
 func (Person) Fields() []Field         { return []Field{String("a")} }
 func (Child) Fields() []Field          { return []Field{String("a")} }
-func (Index) Fields() []Field          { return []Field{String("a")} }
+func (Vertex) Fields() []Field         { return []Field{String("a")} }
 func (News) Fields() []Field           { return []Field{String("a")} }
 
 // A name or a plural is a table: a library upgrade must not rename one.
@@ -201,7 +201,7 @@ func TestNamesAndPluralsAreFixed(t *testing.T) {
 		{XMLHTTPRequest{}, "xmlhttp_request", "xmlhttp_requests"}, {PDFs{}, "pd_fs", "pd_fs"}, {OAuth2Token{}, "oauth2token", "oauth2tokens"},
 		{V2Order{}, "v2order", "v2orders"}, {Category{}, "category", "categories"}, {Address{}, "address", "addresses"},
 		{Status{}, "status", "statuses"}, {Box{}, "box", "boxes"}, {Analysis{}, "analysis", "analyses"}, {Quiz{}, "quiz", "quizzes"},
-		{Person{}, "person", "people"}, {Child{}, "child", "children"}, {Index{}, "index", "indices"}, {News{}, "news", "news"},
+		{Person{}, "person", "people"}, {Child{}, "child", "children"}, {Vertex{}, "vertex", "vertices"}, {News{}, "news", "news"},
 	} {
 		r, _, err := resourceOf(tc.schema)
 		if err != nil || r.Name != tc.name || r.Plural != tc.plural {

@@ -11,10 +11,10 @@ import (
 
 type table struct {
 	r      model.Resource
-	cols   map[string]bool   // column names
-	unique map[string]string // unique index name to its field
-	name   string            // quoted
-	sel    string            // SELECT <columns> FROM <table>
+	cols   map[string]bool     // column names
+	unique map[string][]string // unique index name to its columns
+	name   string              // quoted
+	sel    string              // SELECT <columns> FROM <table>
 	insert string
 	update string // UPDATE: every column but id, WHERE id = $1
 }

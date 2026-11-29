@@ -6,6 +6,7 @@ package model
 import (
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 )
 
@@ -110,7 +111,7 @@ func columnType(f Field) string {
 func (r Resource) Table() Table {
 	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
 	for _, u := range r.UniqueIndexes() {
-		t.Indexes = append(t.Indexes, Index{Name: u.Name, Columns: []string{u.Field}, Unique: true, Live: true})
+		t.Indexes = append(t.Indexes, Index{Name: u.Name, Columns: u.Columns, Unique: true, Live: true})
 	}
 	index := func(cols ...string) {
 		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + strings.Join(cols, "_") + "_idx"), Columns: cols, Live: true})
@@ -188,18 +189,29 @@ func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
 	return t.codec.enc(v), true
 }
 
-// UniqueIndex is the partial unique index of a field with Unique. The name is
-// the plural and the field, cut and hashed to fit PostgreSQL's 63 bytes, so it
-// does not change when fields are added or moved, and a Store finds the field of
-// a violated index by it.
-type UniqueIndex struct{ Name, Field string }
+// UniqueIndex is the partial unique index of a field with Unique, or of a tuple of Uniques. The name is the plural and the
+// columns, cut and hashed to fit PostgreSQL's 63 bytes, so it does not change when fields are added or moved, and a Store finds the
+// columns of a violated index by it.
+type UniqueIndex struct {
+	Name    string
+	Columns []string
+}
 
 func (r Resource) UniqueIndexes() []UniqueIndex {
 	var out []UniqueIndex
+	add := func(cols ...string) {
+		u := UniqueIndex{indexName(r.Plural + "_" + strings.Join(cols, "_") + "_key"), cols}
+		if !slices.ContainsFunc(out, func(o UniqueIndex) bool { return o.Name == u.Name }) { // a tuple twice, or of a Unique field
+			out = append(out, u)
+		}
+	}
 	for _, f := range r.Fields {
 		if f.Unique {
-			out = append(out, UniqueIndex{indexName(r.Plural + "_" + f.Name + "_key"), f.Name})
+			add(f.Name)
 		}
+	}
+	for _, t := range r.Uniques {
+		add(t...)
 	}
 	return out
 }

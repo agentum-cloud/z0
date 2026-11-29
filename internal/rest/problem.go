@@ -112,7 +112,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case errors.Is(err, errKeyReused):
 		return http.StatusUnprocessableEntity, codeKeyReused, "this Idempotency-Key was used with a different request", true
 	case errors.As(err, &ce):
-		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.Field), true
+		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
 	case errors.Is(err, model.ErrContention):
 		return http.StatusConflict, codeContention, textBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):

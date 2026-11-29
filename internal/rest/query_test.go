@@ -336,7 +336,7 @@ func TestUniqueRules(t *testing.T) {
 	// the DDL of the index is checked where SQL is (sql_test.go); here, the index the DDL comes from
 	var names []string
 	for _, u := range product.UniqueIndexes() {
-		names = append(names, u.Name+":"+u.Field)
+		names = append(names, u.Name+":"+u.Columns[0])
 	}
 	if want := []string{"products_sku_key:sku", "products_login_key:login"}; !slices.Equal(names, want) {
 		t.Errorf("unique indexes %v, want %v", names, want)

@@ -40,6 +40,8 @@ type EdgeBuilder struct {
 	// contains filtered or unexported fields
 }
 
+func (b *EdgeBuilder) Immutable() *EdgeBuilder
+
 func (b *EdgeBuilder) Optional() *EdgeBuilder
 
 func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
@@ -117,6 +119,10 @@ func In(field string, vs ...any) Filter
 
 func InMemory() Option
 
+type Index struct {
+	// contains filtered or unexported fields
+}
+
 func Int(name string) *FieldBuilder
 
 type Interface interface {
@@ -181,6 +187,8 @@ func Time(name string) *FieldBuilder
 func To(name string, target Interface) *EdgeBuilder
 
 func URL(name string) *FieldBuilder
+
+func Unique(names ...string) Index
 
 func WithActor(ctx context.Context, id string) context.Context
 

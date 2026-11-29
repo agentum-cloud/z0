@@ -15,6 +15,10 @@ type Resource struct {
 	Name   string // "order"
 	Plural string // "orders", used for URL
 	Fields []Field
+	// Uniques are the unique constraints over several fields: each is the column names of one tuple (an edge is its <name>_id),
+	// of which at most one live record holds a given value; a tuple with a null member holds nothing. A Unique field is a
+	// tuple of one and is not repeated here.
+	Uniques [][]string
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
 	// Policy is the rule of the resource, nil when it has none. AnyPolicy says some resource of the app has one (filled by
@@ -183,6 +187,7 @@ func (r Resource) check() (ps []*Problem) {
 			sound = append(sound, f)
 		}
 	}
+	ps = append(ps, r.checkUniques()...)
 	// the filter parameters are made from sound fields only
 	params := map[string]bool{}
 	for _, lp := range ListParams {
@@ -195,6 +200,48 @@ func (r Resource) check() (ps []*Problem) {
 		params[p.Name] = true
 	}
 	return ps
+}
+
+// MaxUniqueMembers is PostgreSQL's limit of columns of one index, 32.
+const MaxUniqueMembers = 32
+
+// checkUniques is the faults of the unique tuples: an empty one, a name that is no field or edge, a name twice, a field that
+// has no index, and too many members.
+func (r Resource) checkUniques() (ps []*Problem) {
+	for _, t := range r.Uniques {
+		in := map[string]bool{}
+		fault := func(format string, args ...any) {
+			ps = append(ps, bad(r.Name, "", "resource %q: Unique(%s): "+format, append([]any{r.Name, strings.Join(t, ", ")}, args...)...))
+		}
+		if len(t) == 0 {
+			fault("a unique constraint needs at least one field or edge")
+		}
+		if len(t) > MaxUniqueMembers {
+			fault("at most %d members", MaxUniqueMembers)
+		}
+		for _, n := range t {
+			f, ok := r.Field(n)
+			switch {
+			case !ok:
+				fault("%q is neither a field nor an edge of the resource", n)
+			case in[n]:
+				fault("%q is named twice", n)
+			case Types[f.Type].Unindexed:
+				fault("%q cannot be unique: a %s has no index", n, f.Type)
+			}
+			in[n] = true
+		}
+	}
+	return ps
+}
+
+// Field is the declared field with the column name n.
+func (r Resource) Field(n string) (Field, bool) {
+	i := slices.IndexFunc(r.Fields, func(f Field) bool { return f.Name == n })
+	if i < 0 {
+		return Field{}, false
+	}
+	return r.Fields[i], true
 }
 
 // ValidateAll checks every resource and that names and plurals are unique. It returns every problem as an errors.Join of *Problem, in

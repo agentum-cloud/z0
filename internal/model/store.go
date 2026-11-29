@@ -8,6 +8,7 @@ package model
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -19,15 +20,33 @@ type Record map[string]any
 // same value in a Unique field; the error itself is a *ConflictError.
 var ErrConflict = errors.New("z0: unique field conflict")
 
-// ConflictError names the Unique field that already has the value. Err, when
-// set, is the error of the database it was made from.
+// ConflictError names the Unique field that already has the value, or, for a tuple of fields, the first of them in Field and all
+// of them in Fields. Err, when set, is the error of the database it was made from.
 type ConflictError struct {
-	Field string
-	Err   error
+	Field  string
+	Fields []string // the tuple, when there are several
+	Err    error
+}
+
+// Conflict is the ConflictError of the unique columns cols.
+func Conflict(cols []string, err error) *ConflictError {
+	e := &ConflictError{Field: cols[0], Err: err}
+	if len(cols) > 1 {
+		e.Fields = cols
+	}
+	return e
 }
 
 func (e *ConflictError) Error() string {
-	return "z0: a record with this " + e.Field + " already exists"
+	return "z0: a record with this " + e.What() + " already exists"
+}
+
+// What names what is taken: the field, or "order_id and tag_id" for a tuple.
+func (e *ConflictError) What() string {
+	if len(e.Fields) < 2 {
+		return e.Field
+	}
+	return strings.Join(e.Fields[:len(e.Fields)-1], ", ") + " and " + e.Fields[len(e.Fields)-1]
 }
 func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
 func (e *ConflictError) Unwrap() error        { return e.Err }

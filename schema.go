@@ -135,9 +135,6 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		errs = append(errs, w.at("", msg))
 	}
 	fields := v.Fields()
-	if len(fields) == 0 {
-		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Fields() returned no field", r.Name)))
-	}
 	for i, f := range fields {
 		if f == nil {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: field %d is nil", r.Name, i)))
@@ -197,8 +194,47 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			r.Fields = append(r.Fields, mf)
 		}
 	}
+	if len(fields) == 0 && len(r.Fields) == 0 { // an edge is a field, so a join resource of edges has no Fields
+		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Fields() returned no field and Edges() no edge", r.Name)))
+	}
+	if _, ok := v.(interface{ Indexes() []Index }); !ok {
+		if msg := methodFault(v, r.Name, "Indexes", "Indexes() []z0.Index"); msg != "" {
+			errs = append(errs, w.at("", msg))
+		}
+	}
+	if ix, ok := v.(interface{ Indexes() []Index }); ok {
+		for _, x := range ix.Indexes() {
+			r.Uniques = append(r.Uniques, columns(r, x.names))
+		}
+	}
 	return r, w, errors.Join(errs...)
 }
+
+// columns are the column names of the members of a unique tuple: a field is its name, an edge the name and _id. A name that is
+// neither is kept, for Validate to refuse.
+func columns(r model.Resource, names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = n
+		if _, ok := r.Field(n); !ok {
+			if f, ok := r.Field(n + "_id"); ok && f.Type == model.Ref {
+				out[i] = f.Name
+			}
+		}
+	}
+	return out
+}
+
+// Index is a unique constraint over several fields, made by [Unique]. A schema declares its indexes with a method Indexes() []Index.
+type Index struct{ names []string }
+
+// Unique is a constraint: at most one live record of the resource holds a given value of all the named fields and edges together.
+// A name is a field's, or an edge's (the edge "tag" is the field tag_id). A record that leaves one of them null holds no value
+// and never clashes. A deleted record holds none. A resource that declares Unique("order", "tag") over two edges is a many-to-many
+// join: the same pair twice is 409.
+//
+//	func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }
+func Unique(names ...string) Index { return Index{names} }
 
 // methodFault says why the optional method of a schema type (v, a pointer to it) is not the one z0 wants: it has the
 // name with another signature, or two embedded types give it at the same depth so that Go selects none, and the resource

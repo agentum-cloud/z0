@@ -11,12 +11,12 @@ import (
 )
 
 // fail turns the violation of a unique index into the ConflictError of its
-// field. The error keeps the database's, so the retry rule in run still sees 23505.
+// field or fields. The error keeps the database's, so the retry rule in run still sees 23505.
 func (t *table) fail(err error) error {
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
-		if field, ok := t.unique[pe.ConstraintName]; ok {
-			return &model.ConflictError{Field: field, Err: err}
+		if cols, ok := t.unique[pe.ConstraintName]; ok {
+			return model.Conflict(cols, err)
 		}
 	}
 	return err

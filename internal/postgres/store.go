@@ -65,11 +65,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		if err := s.needTable(ctx, r.Plural, fmt.Sprintf("resource %q", r.Name)); err != nil {
 			return nil, err
 		}
-		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string]string{}}
+		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string][]string{}}
 		for _, u := range r.UniqueIndexes() {
-			t.unique[u.Name] = u.Field
+			t.unique[u.Name] = u.Columns
 		}
-		t.unique[r.Plural+"_pkey"] = "id" // a client-chosen id that is taken, even by a deleted record
+		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
 		var cols, marks, sets []string
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true

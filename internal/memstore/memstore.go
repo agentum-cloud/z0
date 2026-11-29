@@ -21,10 +21,16 @@ type memTable struct {
 	rows  map[string]model.Record
 }
 
+// uniq is a unique index: its columns, and the type of each, which compares their values.
+type uniq struct {
+	cols  []string
+	types []model.Type
+}
+
 type memStore struct {
 	mu     sync.Mutex
 	tables map[string]*memTable
-	unique map[string][]model.Field // the Unique fields of each resource
+	unique map[string][]uniq // the unique indexes of each resource
 	keys   map[[2]string]model.KeyRecord
 	outbox outbox
 }
@@ -33,13 +39,16 @@ type memStore struct {
 // the Unique fields of rs and keeps a table for each of them.
 // ponytail: a uniqueness check scans the table; the PostgreSQL Store uses an index.
 func New(rs ...model.Resource) model.Store {
-	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]model.Field{}, keys: map[[2]string]model.KeyRecord{}, outbox: outbox{rows: map[string]model.Message{}}}
+	s := &memStore{tables: map[string]*memTable{}, unique: map[string][]uniq{}, keys: map[[2]string]model.KeyRecord{}, outbox: outbox{rows: map[string]model.Message{}}}
 	for _, r := range rs {
 		s.tables[r.Name] = &memTable{rows: map[string]model.Record{}}
-		for _, f := range r.Fields {
-			if f.Unique {
-				s.unique[r.Name] = append(s.unique[r.Name], f)
+		for _, u := range r.UniqueIndexes() {
+			x := uniq{cols: u.Columns}
+			for _, c := range u.Columns {
+				f, _ := r.Field(c)
+				x.types = append(x.types, f.Type)
 			}
+			s.unique[r.Name] = append(s.unique[r.Name], x)
 		}
 	}
 	return s
@@ -96,14 +105,20 @@ func (tx *memTx) clash(resource string, t *memTable, rec model.Record) error {
 		return nil
 	}
 	id := rec["id"]
-	for _, f := range tx.s.unique[resource] {
-		v := rec[f.Name]
-		if v == nil {
+	for _, u := range tx.s.unique[resource] {
+		if slices.ContainsFunc(u.cols, func(c string) bool { return rec[c] == nil }) { // a tuple with a null member holds nothing
 			continue
 		}
 		for other, row := range t.rows {
-			if other != id && model.IsLive(row) && row[f.Name] != nil && model.Compare(f.Type, row[f.Name], v) == 0 {
-				return &model.ConflictError{Field: f.Name}
+			if other == id || !model.IsLive(row) {
+				continue
+			}
+			same := true
+			for i, c := range u.cols {
+				same = same && row[c] != nil && model.Compare(u.types[i], row[c], rec[c]) == 0
+			}
+			if same {
+				return model.Conflict(u.cols, nil)
 			}
 		}
 	}

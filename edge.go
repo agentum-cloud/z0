@@ -61,6 +61,9 @@ func (b *EdgeBuilder) Optional() *EdgeBuilder { b.f.Optional = true; return b }
 // Unique allows one live record of the resource for each record of the target: a one-to-one edge.
 func (b *EdgeBuilder) Unique() *EdgeBuilder { b.f.Unique = true; return b }
 
+// Immutable fixes the edge at the create: a PUT or a PATCH that moves it is refused with 400 immutable.
+func (b *EdgeBuilder) Immutable() *EdgeBuilder { b.f.Immutable = true; return b }
+
 // nameOf is the resource name of a schema type, as resourceOf makes it.
 func nameOf(s Interface) (string, bool) {
 	t := reflect.TypeOf(s)
