@@ -11,6 +11,9 @@ func WithHandler(h func(ctx context.Context, api http.Handler, e z0.Event) error
 type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time }
 ```
 
+Build an Event with keyed literals only (no positional ones), and do not compare Events with `==`: the struct is not comparable (a member that is a
+slice later is no breaking change); compare `Event.ID`.
+
 `Run` and `New` take the option. Nothing changes without it: no table, no message, no runner, and the output of `ddl` is the
 same as before. A name that is no resource of the app (use the name, `order`, not the plural) is refused: `New` returns an
 error and `Run` exits 2 (`serve` and `mcp` check it; `ddl` and `migrate` do not). The table `z0_outbox` is the same whatever the names: with a handler it exists, and a write of a

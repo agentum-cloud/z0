@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
@@ -60,11 +61,16 @@ func usage() string {
 		fmt.Fprintf(&b, "%s<app> %-24s%s\n", lead, c.use, c.does)
 	}
 	b.WriteString("migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.\n")
+	b.WriteString("help, -h and --help print this on stdout and exit 0.\n")
 	return b.String()
 }
 
 // migrateCommand runs migrate diff NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
 func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
+	if len(args) > 0 && isHelp(args[0]) {
+		_, _ = io.WriteString(stdout, usage())
+		return 0
+	}
 	if len(args) == 0 || !known("migrate", args[0]) {
 		return usageError(stderr)
 	}
@@ -75,8 +81,8 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	if sub == "diff" {
 		want = 1
 	}
-	if f.Parse(args[1:]) != nil || f.NArg() != want {
-		return usageError(stderr)
+	if code, done := parseFlags(f, args[1:], want, stdout, stderr); done {
+		return code
 	}
 	if sub == "hash" { // reads and writes the directory only: no declarations, no database
 		if err := migrate.Hash(*dir); err != nil {
@@ -94,6 +100,10 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	url := getenv("Z0_DEV_DATABASE_URL")
 	if url == "" {
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL is not set: migrate replays the migrations on a scratch database and wipes it, so it is never DATABASE_URL")
+		return 2
+	}
+	if _, err := pgx.ParseConfig(url); err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL:", err)
 		return 2
 	}
 	cfg := migrate.Config{Dir: *dir, DevURL: url}

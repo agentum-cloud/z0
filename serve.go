@@ -36,6 +36,9 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	if err != nil {
 		return fail(exitCode(err), err)
 	}
+	if getenv("Z0_LISTEN") != "" && getenv("PORT") != "" {
+		_, _ = fmt.Fprintln(stderr, "z0: Z0_LISTEN and PORT are both set: using Z0_LISTEN")
+	}
 	app, err := newApp(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return fail(exitCode(err), err)
@@ -52,12 +55,10 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 }
 
 // bindAddr is where serve listens: Z0_LISTEN as given (host:port; ":8080" is every interface), or localhost:PORT, or localhost:8080.
-// Both set is an error: they are two answers to one question.
+// Both set: Z0_LISTEN wins, because a PaaS presets PORT; serve says so on stderr.
 func bindAddr(getenv func(string) string) (string, error) {
 	listen, port := getenv("Z0_LISTEN"), getenv("PORT")
 	switch {
-	case listen != "" && port != "":
-		return "", wrongSetup(errors.New("Z0_LISTEN and PORT are both set: choose one"))
 	case listen != "":
 		if _, _, err := net.SplitHostPort(listen); err != nil {
 			return "", wrongSetup(fmt.Errorf("Z0_LISTEN=%q is not host:port: %w", listen, err))

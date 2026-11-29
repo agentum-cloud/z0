@@ -140,6 +140,9 @@ func (r Resource) Validate() error {
 	return errors.Join(errs...)
 }
 
+// ReservedPrefix starts the names z0 keeps for its own tables, settings and columns; a field may not start with it.
+const ReservedPrefix = "z0_"
+
 func (r Resource) check() (ps []*Problem) {
 	if !ident.MatchString(r.Name) {
 		ps = append(ps, bad(r.Name, "", "resource name %q must match %s", r.Name, ident))
@@ -157,6 +160,8 @@ func (r Resource) check() (ps []*Problem) {
 		switch {
 		case !ident.MatchString(f.Name):
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field name %q must match %s", r.Name, f.Name, ident))
+		case strings.HasPrefix(f.Name, ReservedPrefix):
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is reserved: the prefix %s is kept for the tables, settings and columns of z0", r.Name, f.Name, ReservedPrefix))
 		case seen[f.Name]:
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is duplicated or reserved", r.Name, f.Name))
 		default:

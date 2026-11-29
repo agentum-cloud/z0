@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -280,6 +281,16 @@ func TestWithHandlerTwiceOrNilIsRefused(t *testing.T) {
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
+		}
+	}
+}
+
+// Event, Request and Principal are not comparable, so adding a slice or a map member to one is no Breaking change: a test that
+// fails if one becomes comparable (docs/outbox.md, docs/stability.md).
+func TestTheValueTypesOfTheAPIAreNotComparable(t *testing.T) {
+	for _, v := range []any{Event{}, Request{}, Principal{}} {
+		if reflect.TypeOf(v).Comparable() {
+			t.Errorf("%T is comparable: a later slice or map member would be a Breaking change", v)
 		}
 	}
 }

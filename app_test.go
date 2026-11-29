@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -219,7 +221,7 @@ func TestNoHost(t *testing.T) {
 // The names of Z0_ALLOWED_HOSTS are accepted on every path; any other name is not. The list is read by New
 // (an embedder) and by Run.
 func TestAllowedHosts(t *testing.T) {
-	t.Setenv("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com ,*.example.com,*")
+	t.Setenv("Z0_ALLOWED_HOSTS", " API.Example.com, ,shop.example.com ")
 	_, ts := memoryApp(t, []Interface{Order{}})
 	for _, p := range []string{"/", "/orders", "/openapi.json", "/_explorer"} {
 		for _, h := range []string{"api.example.com", "Api.Example.COM:8443", "shop.example.com"} {
@@ -238,9 +240,27 @@ func TestAllowedHosts(t *testing.T) {
 			t.Errorf("Host %s: %d %.200s", h, c, b)
 		}
 	}
+	// A Docker or Compose service name has an underscore.
+	if got, err := allowedHosts("my_service, Api-2.example.com"); err != nil || !slices.Equal(got, []string{"my_service", "api-2.example.com"}) {
+		t.Errorf("my_service: %q %v", got, err)
+	}
 	// An empty list allows nothing.
-	if got := allowedHosts(" , "); len(got) != 0 {
-		t.Errorf("an empty list: %q", got)
+	if got, err := allowedHosts(" , "); len(got) != 0 || err != nil {
+		t.Errorf("an empty list: %q %v", got, err)
+	}
+}
+
+// An entry that looks like a pattern or an address with a port is refused at start, naming the entry: a name is exact.
+func TestAnAllowedHostThatIsNoExactNameIsRefused(t *testing.T) {
+	for _, bad := range []string{"*.example.com", "*", "api.example.com:8443", "https://api.example.com", "api.example.com/x", "a b.example.com", "user@x.com", "x.com?", "x.com#f", "100%", "a\nb.example.com", "[::1]", "bücher.example"} {
+		t.Setenv("Z0_ALLOWED_HOSTS", "ok.example.com,"+bad)
+		_, err := New([]Interface{Order{}}, InMemory())
+		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) || !strings.Contains(err.Error(), "exact") {
+			t.Errorf("%q: %v", bad, err)
+		}
+		if code, _, errs := do(t, envOf("Z0_STORE", "memory", "Z0_ALLOWED_HOSTS", bad), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "exact") {
+			t.Errorf("Run with %q: exit %d %q", bad, code, errs)
+		}
 	}
 }
 
@@ -319,7 +339,9 @@ func TestTheBindAddress(t *testing.T) {
 		{[]string{"PORT", "9000"}, "localhost:9000", false},
 		{[]string{"Z0_LISTEN", ":0"}, ":0", false},
 		{[]string{"Z0_LISTEN", "0.0.0.0:80"}, "0.0.0.0:80", false},
-		{[]string{"Z0_LISTEN", ":0", "PORT", "9000"}, "", true},
+		{[]string{"Z0_LISTEN", ":0", "PORT", "9000"}, ":0", false}, // both set: Z0_LISTEN wins (a PaaS presets PORT)
+		{[]string{"Z0_LISTEN", ":0", "PORT", "abc"}, ":0", false},  // the unused PORT is not read
+		{[]string{"Z0_LISTEN", "localhost"}, "", true},
 	} {
 		got, err := bindAddr(envOf(tc.env...))
 		if got != tc.want || (err != nil) != tc.err {
@@ -367,8 +389,8 @@ func TestListenOnEveryInterfaceWarnsAndALoopbackBindDoesNot(t *testing.T) {
 		t.Errorf("PORT=0: %d %q", code, errs)
 	}
 	code, _, errs = serveFor(t, envOf("Z0_STORE", "memory", "PORT", "0", "Z0_LISTEN", ":0"))
-	if code != 2 || !strings.Contains(errs, "choose one") {
-		t.Errorf("both: %d %q", code, errs)
+	if code != 0 || !strings.Contains(errs, "using Z0_LISTEN") || !strings.Contains(errs, "z0: warning: no authentication") {
+		t.Errorf("both (Z0_LISTEN wins, and the line says so): %d %q", code, errs)
 	}
 }
 

@@ -84,9 +84,10 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 }
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
-// types such as schema.All, and exits with 0 when it went well, 1 when it could not do the work (a database that does not
-// answer, a start check that failed; also when migrate lint or check found something), 2 when the command line or the
-// environment is wrong (an unknown command or flag, a variable with a bad value, two variables in conflict).
+// types such as schema.All, and exits with 0 when it went well (help, -h and --help print the usage on stdout and exit 0), 1 when it failed on
+// contact (a database that does not answer, a start check that failed), a declaration error, or found something (migrate lint or check), 2 when it was refused
+// before any contact because the command line or the environment is wrong (an unknown command or flag, a variable with a bad value,
+// two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
 // the same service, with the same environment), migrate diff NAME, migrate lint, migrate check and migrate hash.
@@ -94,7 +95,7 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
 // PORT says the port of localhost (localhost:8080 when it is not set); Z0_LISTEN=host:port binds as given (":8080" is every interface,
-// and says on stderr that nobody is authenticated; PORT with it is exit 2); Z0_SCHEMA_CHECK=warn lets serve start on a database that
+// and says on stderr that nobody is authenticated; with PORT too, Z0_LISTEN wins); Z0_SCHEMA_CHECK=warn lets serve start on a database that
 // differs from the declarations (but not on one that lacks a unique index); Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
 func Run(schemas []Interface, opts ...Option) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -108,6 +109,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if len(args) > 0 {
 		cmd, rest = args[0], args[1:]
 	}
+	if isHelp(cmd) {
+		_, _ = io.WriteString(stdout, usage())
+		return 0
+	}
 	if cmd == "migrate" {
 		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	}
@@ -115,8 +120,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
 		return usageError(stderr)
 	}
-	if f := flagSet(cmd, stderr); f.Parse(rest) != nil || f.NArg() != 0 {
-		return usageError(stderr)
+	if code, done := parseFlags(flagSet(cmd, stderr), rest, 0, stdout, stderr); done {
+		return code
 	}
 	rs, err := resources(schemas)
 	if err != nil {
@@ -163,6 +168,21 @@ func exitCode(err error) int {
 	return 1
 }
 
+func isHelp(w string) bool { return w == "help" || w == "-h" || w == "--help" }
+
+// parseFlags parses args, which must leave nargs words. done says the command ends here: 0 after -h (the usage on stdout), 2 for a wrong
+// command line (the usage on stderr).
+func parseFlags(f *flag.FlagSet, args []string, nargs int, stdout, stderr io.Writer) (code int, done bool) {
+	switch err := f.Parse(args); {
+	case errors.Is(err, flag.ErrHelp):
+		_, _ = io.WriteString(stdout, usage())
+		return 0, true
+	case err != nil || f.NArg() != nargs:
+		return usageError(stderr), true
+	}
+	return 0, false
+}
+
 func usageError(stderr io.Writer) int {
 	_, _ = io.WriteString(stderr, usage())
 	return 2
@@ -190,7 +210,14 @@ func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler,
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true}))
+	// Vary: the SDK answers 400 unless Accept lists both application/json and text/event-stream, so the answer of /mcp depends on Accept.
+	// The other answers outside the router do not: the refusals of the Host and Origin check (rest.Guard) and of the authentication
+	// pipeline, and the metadata documents, are the same whatever Accept says, so they carry no Vary (RFC 9110 12.5.5).
+	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
+	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Accept")
+		mcpHandler.ServeHTTP(w, r)
+	}))
 	mux.Handle("/", api)
 	return mux, nil
 }

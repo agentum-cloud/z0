@@ -67,9 +67,9 @@ func Allow(conds ...Cond) Decision { return Decision{true, slices.Clone(conds)} 
 // Deny is the decision to refuse.
 func Deny() Decision { return Decision{} }
 
-// Allowed says whether d allows anything; Conds are the conditions of the scope.
-func (d Decision) Allowed() bool { return d.allow }
-func (d Decision) Conds() []Cond { return d.conds }
+// ScopeOf is what the engine reads of d: whether it allows anything, and the conditions of the scope. It is a function, not two
+// methods, so that the public face of z0.Decision holds neither (a rule makes a Decision with Allow and Deny and never reads one).
+func ScopeOf(d Decision) (allowed bool, conds []Cond) { return d.allow, d.conds }
 
 // Reader reads the transaction of the request, as it is: no rule applies to it. Get returns a live record; List returns up
 // to limit (1 to MaxLimit) live records of resource that satisfy every cond, oldest first. An error that is the

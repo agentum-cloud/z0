@@ -24,10 +24,6 @@ type Decision struct {
 	// contains filtered or unexported fields
 }
 
-func (d Decision) Allowed() bool
-
-func (d Decision) Conds() []Cond
-
 func Deny() Decision
 
 func Domain(name string) *FieldBuilder
@@ -64,6 +60,7 @@ type Event struct {
 	Version  int64
 	Actor    string
 	At       time.Time
+	// contains filtered or unexported fields
 }
 
 type Field interface {

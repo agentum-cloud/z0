@@ -32,6 +32,8 @@ func TestResourceValidate(t *testing.T) {
 		{"reserved id", func(r *Resource) { r.Fields[0].Name = "id" }, true},
 		{"reserved created_at", func(r *Resource) { r.Fields[0].Name = "created_at" }, true},
 		{"reserved deleted_by", func(r *Resource) { r.Fields[0].Name = "deleted_by" }, true},
+		{"reserved prefix z0_", func(r *Resource) { r.Fields[0].Name = "z0_note" }, true},
+		{"z0 inside a name is free", func(r *Resource) { r.Fields[0].Name = "a_z0_note" }, false},
 		{"bad name chars", func(r *Resource) { r.Name = "my order" }, true},
 		{"trailing junk", func(r *Resource) { r.Name = "order!" }, true},
 		{"bad plural chars", func(r *Resource) { r.Plural = "orders/../x" }, true},
@@ -48,6 +50,13 @@ func TestResourceValidate(t *testing.T) {
 				t.Fatalf("Validate() = %v, wantErr %v", err, c.wantErr)
 			}
 		})
+	}
+}
+
+func TestAFieldWithTheReservedPrefixIsRefusedAndTheErrorSaysSo(t *testing.T) {
+	err := Resource{Name: "order", Plural: "orders", Fields: []Field{{Name: "z0_note", Type: String}}}.Validate()
+	if err == nil || !strings.Contains(err.Error(), `field "z0_note" is reserved: the prefix z0_ `) {
+		t.Errorf("%v", err)
 	}
 }
 

@@ -126,7 +126,7 @@ Names: a resource is named after its type in snake case (`Order` is `order`, `AP
 from ent's English rules (`orders`, `people`). A schema that needs another plural adds a method:
 `func (Order) Plural() string { return "orders_list" }` (`Plural()` exists because z0 puts the plural in URLs). Resource, plural and field names match `^[a-z][a-z0-9_]{0,39}$`. The
 query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a filtered field cannot end in `_in`, `_ne`,
-`_null`, `_prefix` or `_contains`.
+`_null`, `_prefix` or `_contains`. A field name never starts with `z0_`: the prefix is reserved for the tables, settings and columns of z0.
 
 The plural rule is that of go-openapi/inflect, and only the words of `TestNamesAndPluralsAreFixed` are pinned: the plural of any other word may change with the library, so declare `Plural()` to fix one. Two spellings of a resource exist: `Event.Resource`, `Request.Resource`, the Casbin object and the `resource` column of `z0_outbox` hold its NAME (`order`, as the `z0.Schema` type gives it), while a URL and the `resource` of an operation of `/batch` use the PLURAL (`orders`).
 
@@ -272,8 +272,9 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
 
-Exit codes: 0 done; 1 it could not do the work (a database that does not answer, `migrate lint` found something, `migrate check`
-found a difference, a start check failed); 2 the command line or the environment is wrong (an unknown command or flag, a
+Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
+not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something
+(`migrate lint` found a finding, `migrate check` found a difference); 2 it was refused before any contact, because the command line or the environment is wrong (an unknown command or flag, a
 variable with a bad value, two variables in conflict, no store named). Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
 
 The environment says where the records are kept:
@@ -283,12 +284,12 @@ The environment says where the records are kept:
 | `DATABASE_URL` | a PostgreSQL whose tables your team made from `ddl` or the migrations |
 | `Z0_STORE=memory` | keeps the records in memory, lost at exit |
 | `PORT` | binds `localhost:PORT` (`localhost:8080` when neither this nor `Z0_LISTEN` is set) |
-| `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `serve` exits 2 |
-| `Z0_ALLOWED_HOSTS` | comma list of the names accepted as `Host` besides `localhost` and IP addresses (the public name of a deployment behind a proxy that forwards it); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`), never one with a port, which matches nothing |
+| `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `Z0_LISTEN` wins (a PaaS presets `PORT`) and `serve` says so on stderr |
+| `Z0_ALLOWED_HOSTS` | comma list of the names accepted as `Host` besides `localhost` and IP addresses (the public name of a deployment behind a proxy that forwards it); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`); an entry that is not a plain name, only letters, digits, `-`, `_` and `.` (a wildcard, a port, a URL), is refused at start, exit 2, naming the entry |
 | `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
 | `Z0_TOKEN` | for the command `mcp`, and only with `WithAuth`: the bearer token of the process, verified once at start for the audience `<resource>/mcp`; a missing or refused one is exit 2, and `Z0_ACTOR` with it is exit 2 ([auth.md](auth.md)) |
 | `Z0_ACTOR` | for the command `mcp` only: the actor of every call (what `WithActor` sets for a request); unset, there is no actor and a policy refuses, as for a request with none; a value with a NUL byte or invalid UTF-8 is exit 2. It is safe because the program serves only the process that started it, over its stdin: the operating system user who starts it is the trust boundary, and one who could set the variable could run `serve` against the same database anyway |
-| `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on |
+| `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on; a malformed URL is exit 2 |
 
 Without `WithAuth` there is no authentication. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record` (not with `WithAuth`). The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API (z0 has no setting of trusted origins). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
 

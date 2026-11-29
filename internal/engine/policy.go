@@ -36,10 +36,11 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, 
 	if err != nil {
 		return nil, &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
 	}
-	if !d.Allowed() {
+	allowed, conds := model.ScopeOf(d)
+	if !allowed {
 		return nil, &model.Refusal{Resource: r.Name}
 	}
-	fs, err := r.Scope(d.Conds())
+	fs, err := r.Scope(conds)
 	if err != nil {
 		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}

@@ -20,18 +20,18 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | Surface | Tier | Pinned by | Note |
 |---|---|---|---|
 | `serve` `mcp` `ddl` `migrate diff` `migrate lint` `migrate check` `migrate hash` | Promised | TestCommandListIsTheSameEverywhere | the commands of an app's binary; `serve` is the default; a command is added in a minor, never removed |
-| Exit codes 0, 1, 2 | Promised | TestTheExitCodes, TestRunExitCodes | 0 done, 1 could not do the work (a lint or check finding too), 2 the command line or the environment is wrong |
+| Exit codes 0, 1, 2 | Promised | TestTheExitCodes, TestRunExitCodes | 0 done (`help`, `-h` and `--help` too: the usage on stdout), 1 failed on contact (the database, the files), a declaration error, or found something (a lint or check finding), 2 refused before any contact: the command line or the environment is wrong (a malformed `DATABASE_URL` or `Z0_DEV_DATABASE_URL` too) |
 | `-dir` | Promised | TestMigrateDiffThenCheckThenLint, TestTheMigrateDirIsZ0MigrationsFromTheWorkingDirectory | the migrations directory of the four migrate commands, default `z0/migrations`, relative to the working directory |
 | `z0 init` `z0 generate` | Promised | TestInitExitCodes, TestFindsEmbeddedSchemaSorted | the commands of the binary `cmd/z0`, not of the app |
 | `-check` | Promised | TestGeneratedFileCompiles | of `z0 generate`: write nothing, exit 1 when `schemas_gen.go` is out of date |
 | `schemas_gen.go` | Promised | TestGeneratedFileCompiles | the file name and its `All`; its content is not promised |
 | `DATABASE_URL` | Promised | TestRunExitCodes | the PostgreSQL to serve on; what pgx takes |
 | `Z0_STORE` | Promised | TestTheStoreOptionsAreRefusedTogetherAndAgainstTheEnvironment | the one value `memory` |
-| `PORT` | Promised | TestTheBindAddress | binds localhost only |
-| `Z0_LISTEN` | Promised | TestTheBindAddress | the address to bind; refused together with `PORT` |
-| `Z0_ALLOWED_HOSTS` | Promised | TestAllowedHosts | a comma list of host names; `*.` prefix and `*` allowed |
+| `PORT` | Promised | TestTheBindAddress | binds localhost only; `Z0_LISTEN` wins when both are set (a PaaS presets `PORT`) |
+| `Z0_LISTEN` | Promised | TestTheBindAddress | the address to bind; wins over `PORT`, and `serve` says so on stderr |
+| `Z0_ALLOWED_HOSTS` | Promised | TestAllowedHosts | a comma list of exact host names; an entry with anything but letters, digits, `-`, `_` and `.` is refused at start (exit 2): no wildcard, no port |
 | `Z0_SCHEMA_CHECK` | Promised | TestAChangedTypeBlocksUnlessTheCheckIsWarn | the one value `warn` |
-| `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase, TestMigrateDiffThenCheckThenLint, TestTheScratchDatabaseIsZ0DevDatabaseURLAlone | the scratch database of the migrate commands |
+| `Z0_DEV_DATABASE_URL` | Promised | TestMigrateNeedsTheDevelopmentDatabase, TestMigrateDiffThenCheckThenLint, TestTheScratchDatabaseIsZ0DevDatabaseURLAlone | the scratch database of the migrate commands; a malformed one is exit 2 |
 | `Z0_TOKEN` | Experimental | TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor | only with `WithAuth`, in the `mcp` command: verified once at start for the audience `<resource>/mcp`, no trimming; not decided yet: Promised is Calvin's call before the first tag |
 | `Z0_ACTOR` | Promised | TestTheMcpCommandActsAsZ0Actor | acts in the `mcp` command only |
 | `Z0_TEST_PG` | Not promised | none | test-only |
@@ -75,7 +75,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `Idempotent-Replayed` | Experimental | TestIdempotentCreateReplays | set on a replayed answer; not decided yet: Promised is Calvin's call before the first tag |
 | `Location` | Experimental | TestLocationAndCacheControl | of a created record; not decided yet: Promised is Calvin's call before the first tag |
 | `Link` | Experimental | TestTheLinkHeaderOfAPage | the next page of a list; not decided yet: Promised is Calvin's call before the first tag |
-| `Vary` | Experimental | TestEveryAnswerVariesOnAccept | `Accept`; not decided yet: Promised is Calvin's call before the first tag |
+| `Vary` | Experimental | TestEveryAnswerVariesOnAccept, TestVaryAcceptIsOnTheAnswersThatDependOnAccept | `Accept`, on the answers of the API and of `/mcp` (which refuses an `Accept` without both types); the refusals of the Host and Origin check and of the authentication, and the metadata documents, do not depend on `Accept` and carry none; not decided yet: Promised is Calvin's call before the first tag |
 | `Cache-Control` | Experimental | TestLocationAndCacheControl | what an answer may be cached as; not decided yet: Promised is Calvin's call before the first tag |
 | `Allow` | Experimental | TestTheHandlerServesTheTable | on a 405; not decided yet: Promised is Calvin's call before the first tag |
 | `Accept` | Experimental | TestAcceptDecidesTheRepresentation | plain JSON, or the media type below; not decided yet: Promised is Calvin's call before the first tag |
@@ -86,6 +86,7 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `limit` `cursor` `sort` `include_deleted` `id_in` | Experimental | TestSpecParamsAreAccepted, TestParseQueryCasesAreTheListParams, TestACursorOfAnotherShapeIsInvalidQuery | the reserved query names; the set is closed; the filters are the field name, `_in` and the range suffixes; an unknown or repeated name is `invalid_query`; `cursor` and the sort tokens are opaque; not decided yet: Promised is Calvin's call before the first tag |
 | `expand` | Experimental | TestExpandAsksTheTargetsGetScopeOncePerEdge, TestExpandIsAdvertised, TestExpandIsRefusedBeforeAnyRead | `?expand=` names to-one edges of a list or of one record, z0 Hypermedia only (plain JSON is `400 invalid_query`), at most 4, one hop; each target is embedded as `_embedded.<edge>` when the actor can get it by the get scope of the target's own resource, else left out; a field named `expand` cannot be a filter; not decided yet: Promised is Calvin's call before the first tag |
 | `_in` `_gt` `_gte` `_lt` `_lte` | Experimental | TestListParamsAreInTheSpecAndTheSearchControl, TestListFiltersAndSort | the suffixes of the filters: a field cannot end in one; not decided yet: Promised is Calvin's call before the first tag |
+| The reserved field prefix | Promised | TestAFieldWithTheReservedPrefixIsRefusedAndTheErrorSaysSo | the prefix `z0_` is reserved for the tables, settings and columns of z0: a field starting with it is refused at declaration |
 | `_ne` `_null` `_prefix` `_contains` | Experimental | TestDuplicateReservedAndEnumDefaultTogether | reserved, not implemented: a field cannot end in one; not decided yet: Promised is Calvin's call before the first tag |
 | `no_such_path` `method_not_allowed` `invalid_query` `invalid_header` `unsupported_media` `body_too_large` `not_acceptable` `invalid_body` `invalid_record` `invalid_batch` `invalid_operation` `not_found` `forbidden` `precondition_failed` `precondition_required` `unique_conflict` `referenced` `contention` `outcome_unknown` `key_reused` `invalid_host` `invalid_origin` `hook_refused` `internal_error` `unknown_reference` | Promised | TestTheCodesAreOneList, TestEveryFailureHasItsCode | the `code` of a problem: a new code only for a new situation, an existing situation keeps its code and status; a client treats an unknown code by its status; the `detail` is a sentence for a person and not promised |
 | `unauthorized` | Experimental | TestTheCodesAreOneList, TestAuthTheAnswersAreProblemsThatNoCacheKeeps | the `code` of a 401, only with `WithAuth`; listed in the OpenAPI code enum only then; not decided yet: Promised is Calvin's call before the first tag |
@@ -142,7 +143,7 @@ None before the first tag: a thing is renamed. After it, a thing is marked depre
 
 ## Rows the test cannot see
 
-Plain-word rows, not checked against the code: the exit codes, the naming rule of the tables, the start check, the action strings, the `Request` and `Event` members, `WithMiddleware`, `WithAuth` and its four names, the metadata paths, `WithHandler`, Hook, the control names (`search` and `batch` too), the OpenAPI names, the Go API, the log lines. A name built at run time, passed through a variable or declared in another package is not seen by the test (a header, a route or a flag given that way); an environment variable read by such a name is an error. The explorer's headers are found through a local `h := w.Header()`. The test lists what the code lets it find: the commands, flags, variables, routes, headers, query names and suffixes, codes, the control and action words of the operations table, the MCP tools, `z0_` and `z0.` names in string literals, the media type, `atlas.sum`.
+Plain-word rows, not checked against the code: the exit codes, the naming rule of the tables, the reserved field prefix, the start check, the action strings, the `Request` and `Event` members, `WithMiddleware`, `WithAuth` and its four names, the metadata paths, `WithHandler`, Hook, the control names (`search` and `batch` too), the OpenAPI names, the Go API, the log lines. A name built at run time, passed through a variable or declared in another package is not seen by the test (a header, a route or a flag given that way); an environment variable read by such a name is an error. The explorer's headers are found through a local `h := w.Header()`. The test lists what the code lets it find: the commands, flags, variables, routes, headers, query names and suffixes, codes, the control and action words of the operations table, the MCP tools, `z0_` and `z0.` names in string literals, the media type, `atlas.sum`.
 
 ## Rows without a pinning test
 

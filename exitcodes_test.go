@@ -8,8 +8,9 @@ import (
 	"testing"
 )
 
-// TestTheExitCodes holds every row of the exit-code rule of docs/schema.md: 0 done; 1 it could not do the work;
-// 2 the command line or the environment is wrong (an unknown command or flag, a bad variable, two in conflict).
+// TestTheExitCodes holds every row of the exit-code rule of docs/schema.md: 0 done; 1 it failed on contact (the database, the
+// files), a declaration error, or found something (migrate lint, migrate check); 2 it was refused before contact, because the command line or the
+// environment is wrong (an unknown command or flag, a bad variable, two in conflict).
 func TestTheExitCodes(t *testing.T) {
 	mem := []string{"Z0_STORE", "memory"}
 	with := func(kv ...string) []string { return append(append([]string{}, mem...), kv...) }
@@ -21,6 +22,7 @@ func TestTheExitCodes(t *testing.T) {
 	}{
 		{"ddl", mem, []string{"ddl"}, 0},
 		{"unknown command", mem, []string{"bogus"}, 2},
+		{"a Z0_DEV_DATABASE_URL that is no URL", append([]string{"Z0_DEV_DATABASE_URL", "%"}, mem...), []string{"migrate", "check"}, 2},
 		{"unknown flag of serve", mem, []string{"serve", "-bogus"}, 2},
 		{"a word after mcp", mem, []string{"mcp", "extra"}, 2},
 		{"migrate without a subcommand", mem, []string{"migrate"}, 2},
@@ -36,7 +38,6 @@ func TestTheExitCodes(t *testing.T) {
 		{"PORT=abc", with("PORT", "abc"), nil, 2},
 		{"PORT=70000", with("PORT", "70000"), nil, 2},
 		{"Z0_LISTEN without a port", with("Z0_LISTEN", "localhost"), nil, 2},
-		{"Z0_LISTEN with PORT", with("Z0_LISTEN", ":0", "PORT", "0"), nil, 2},
 		{"Z0_SCHEMA_CHECK=foo with Z0_STORE=memory", with("Z0_SCHEMA_CHECK", "foo"), nil, 2},
 		{"Z0_SCHEMA_CHECK=foo with a database", []string{"DATABASE_URL", "postgres://x", "Z0_SCHEMA_CHECK", "foo"}, nil, 2},
 		{"a database that does not answer", []string{"DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1"}, nil, 1},
@@ -50,5 +51,19 @@ func TestTheExitCodes(t *testing.T) {
 				t.Errorf("a wrong environment is one line on stderr: %q", errs)
 			}
 		})
+	}
+}
+
+// help, -h and --help are no mistake: the usage on stdout, exit 0; an unknown command is exit 2 with the usage on stderr.
+func TestHelpIsExitZeroOnStdout(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"-h"}, {"--help"}, {"serve", "-h"}, {"ddl", "--help"}, {"migrate", "-h"}, {"migrate", "lint", "-h"}} {
+		code, out, errs := do(t, envOf(), []Interface{Order{}}, args...)
+		if code != 0 || !strings.HasPrefix(out, "usage: <app> ") || errs != "" {
+			t.Errorf("%v: exit %d, stdout %.40q, stderr %q", args, code, out, errs)
+		}
+	}
+	code, out, errs := do(t, envOf(), []Interface{Order{}}, "bogus")
+	if code != 2 || out != "" || !strings.Contains(errs, "usage: <app> ") {
+		t.Errorf("an unknown command: exit %d, stdout %q, stderr %q", code, out, errs)
 	}
 }

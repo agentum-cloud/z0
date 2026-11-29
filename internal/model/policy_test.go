@@ -117,7 +117,8 @@ func TestMatches(t *testing.T) {
 }
 
 func TestADecisionIsADenialUntilAllowed(t *testing.T) {
-	if (Decision{}).Allowed() || Deny().Allowed() || !Allow().Allowed() {
+	allowed := func(d Decision) bool { ok, _ := ScopeOf(d); return ok }
+	if allowed(Decision{}) || allowed(Deny()) || !allowed(Allow()) {
 		t.Error("the zero Decision and Deny deny, Allow allows")
 	}
 }

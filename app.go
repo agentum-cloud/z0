@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -49,6 +50,10 @@ func New(schemas []Interface, opts ...Option) (*App, error) {
 }
 
 func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
+	hosts, err := allowedHosts(getenv("Z0_ALLOWED_HOSTS"))
+	if err != nil {
+		return nil, wrongSetup(err)
+	}
 	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return nil, err
@@ -67,21 +72,31 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		warnNoPolicy(rs, stderr)
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{timeout: requestTimeout, h: rest.Guard(h, allowedHosts(getenv("Z0_ALLOWED_HOSTS"))), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
+	a := &App{timeout: requestTimeout, h: rest.Guard(h, hosts), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
 	a.stopOutbox = startOutbox(store, api, c)
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
 	return a, nil
 }
 
-// allowedHosts splits the comma list of Z0_ALLOWED_HOSTS: trimmed, lower case, empty entries dropped. A name is not a pattern.
-func allowedHosts(list string) []string {
+// plainHost says h is made of ASCII letters, digits, - _ and . only (_ because a Docker or Compose service name has one): a host name as the Host header spells it (an IP address is allowed
+// without being listed).
+func plainHost(h string) bool {
+	return strings.Trim(h, "abcdefghijklmnopqrstuvwxyz0123456789-_.") == ""
+}
+
+// allowedHosts splits the comma list of Z0_ALLOWED_HOSTS: trimmed, lower case, empty entries dropped. A name is exact, not a pattern: an
+// entry that is not made of letters, digits, - _ and . (a wildcard, a port, a URL) is refused, so a list that looked like a pattern never silently allows less.
+func allowedHosts(list string) ([]string, error) {
 	var hosts []string
 	for _, h := range strings.Split(list, ",") {
-		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
-			hosts = append(hosts, h)
+		if h = strings.ToLower(strings.TrimSpace(h)); h == "" {
+			continue
+		} else if !plainHost(h) {
+			return nil, fmt.Errorf("Z0_ALLOWED_HOSTS entry %q: a name is exact, only letters, digits, - _ and . (list api.example.com, not *.example.com, api.example.com:8443 or a URL)", h)
 		}
+		hosts = append(hosts, h)
 	}
-	return hosts
+	return hosts, nil
 }
 
 // ServeHTTP serves every path of the service. A request whose Host is not an IP address, localhost or a name of Z0_ALLOWED_HOSTS (the
