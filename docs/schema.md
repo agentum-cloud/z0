@@ -187,6 +187,8 @@ What z0 does with it:
 - Adding an edge to a resource that has rows: a required column cannot be added to them (`go run . migrate lint` says so,
   MF103). Declare the edge `Optional()` first, fill the column with the ids of live customers, then drop `Optional()`.
 
+How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
+
 A resource may have edges and no field: its `Fields()` returns nothing. A resource with neither is refused.
 
 Many-to-many is a resource of two edges and a unique pair, a join resource (an `Order` has many `Tag`s and the other way round):
