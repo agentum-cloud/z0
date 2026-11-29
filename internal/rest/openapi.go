@@ -105,13 +105,12 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
 		"required":   []string{"_links"}}
-	components := obj{"schemas": schemas}
 	doc := obj{
 		"openapi":    "3.1.0",
 		"servers":    []obj{{"url": cfg.basePath + "/"}}, // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
 		"info":       info(),
 		"paths":      paths,
-		"components": components,
+		"components": obj{"schemas": schemas},
 	}
 	if cfg.bearer {
 		bearerScheme(doc, paths)

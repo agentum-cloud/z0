@@ -139,7 +139,7 @@ func TestTheTokenFieldIsOnlyForAServiceThatNeedsOne(t *testing.T) {
 		t.Error("the marker changed the CSP")
 	}
 	page := string(pageHTML)
-	for _, want := range []string{`id="token" type="password"`, `headers.Authorization = "Bearer " + token`, `let token = ""`, `id="signout"`, "tokenInput.focus()"} {
+	for _, want := range []string{`id="token" type="password"`, `headers.set("Authorization", "Bearer " + token)`, `u.origin !== location.origin`, `redirect: "error"`, `signal: ctl.signal`, `let token = ""`, `id="signout"`, "tokenInput.focus()"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}

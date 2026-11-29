@@ -40,7 +40,7 @@ details > summary { cursor: pointer; }
 <header>
   <h1>z0 explorer</h1>
   <form id="go"><input id="addr" type="text" aria-label="address" spellcheck="false"><button>Open</button></form>
-  <div id="auth" hidden><input id="token" type="password" aria-label="bearer token" placeholder="bearer token" autocomplete="off" spellcheck="false"><button id="signin" type="button">Use token</button><button id="signout" type="button">Sign out</button></div>
+  <div id="auth" hidden><input id="token" type="password" aria-label="bearer token" placeholder="bearer token" autocomplete="new-password" spellcheck="false"><button id="signin" type="button">Use token</button><button id="signout" type="button">Sign out</button></div>
 </header>
 <p id="status" class="muted" role="status"></p>
 <main id="out"></main>
@@ -61,10 +61,13 @@ let here = ENTRY;
 // the URL, a cookie or any storage, so a reload or a closed tab forgets it.
 const authOn = document.querySelector('meta[name="z0-auth"]') !== null;
 let token = "";
+let ctl = new AbortController(); // a request started before a change of the token is dropped, its answer is not drawn
 const tokenInput = document.getElementById("token");
 document.getElementById("auth").hidden = !authOn;
 function setToken(t) {
   token = t;
+  ctl.abort();
+  ctl = new AbortController();
   tokenInput.value = "";
   statusLine.textContent = t ? "token set" : "signed out";
 }
@@ -92,10 +95,10 @@ function own(href) {
 
 async function send(method, href, opts) {
   const u = own(href);
-  const headers = { Accept: HYPER, ...(opts && opts.headers) };
-  if (opts && opts.type) headers["Content-Type"] = opts.type;
-  if (token) headers.Authorization = "Bearer " + token; // after the spread: a control cannot replace it. own() keeps it to this origin
-  const res = await fetch(u, { method, headers, body: opts && opts.body, credentials: "same-origin", redirect: "error" });
+  const headers = new Headers({ Accept: HYPER, ...(opts && opts.headers) });
+  if (opts && opts.type) headers.set("Content-Type", opts.type);
+  if (token) headers.set("Authorization", "Bearer " + token); // replaces any value a control gave, whatever its case
+  const res = await fetch(u, { method, headers, body: opts && opts.body, credentials: "same-origin", redirect: "error", signal: ctl.signal });
   const text = await res.text();
   if (authOn && res.status === 401) tokenInput.focus(); // the problem is drawn by the caller, as text
   let doc = null;
@@ -129,6 +132,7 @@ async function visit(href, push) {
     if (!r.doc) { out.replaceChildren(problemView(r)); statusLine.textContent = "GET " + r.url.pathname + " " + r.res.status; return; }
     show(r, push !== false);
   } catch (e) {
+    if (e.name === "AbortError") return; // the token changed: this answer is not wanted
     out.replaceChildren(el("div", { class: "err" }, String(e.message || e)));
   }
 }
@@ -282,6 +286,7 @@ function controlView(name, c, doc, fields) {
         result.append(el("div", { class: r.res.ok ? "ok" : "err" }, c.method + " " + r.res.status), r.res.ok ? el("pre", {}, pretty(r.text)) : problemView(r));
       }
     } catch (e) {
+      if (e.name === "AbortError") return;
       result.append(el("div", { class: "err" }, String(e.message || e)));
     }
   });
