@@ -67,6 +67,10 @@ resource, and a forgotten one is closed, not open.
   (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`), and the
   scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
   has no record to hide and is always 403 (or the 422 of its hook).
+- **a rule that asks for scopes** (`z0.InsufficientScope`, see [auth.md](auth.md)): a refusal like a denial, everywhere. Its reason
+  (403 `insufficient_scope`, the `scope` member, the `WWW-Authenticate` challenge) is shown only after the rule above: a write to a
+  record the actor cannot get answers 404 without it, so only a create shows it when the token lacks the read scope too. A get
+  and a list ask the rule before any row is read, so a get rule that asks for scopes answers 403 for every id.
 - **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
   policy's: when a rule's answer changes, the cursors made before it stop working.

@@ -98,14 +98,15 @@ type operation struct {
 func (op operation) Key(r model.Resource) string { return r.Name + "." + op.Name }
 
 const (
-	textNotFound   = "not found"
-	textForbidden  = "a policy refused the request"
-	textInvalid    = "invalid"
-	textClash      = "a Unique field already has this value"
-	textTaken      = "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
-	textBusy       = "the record kept changing; try again"
-	textReferenced = "a live record still names it"
-	textBadHeader  = "the If-Match header cannot be used"
+	textNotFound          = "not found"
+	textForbidden         = "a policy refused the request"
+	textInsufficientScope = "the token lacks a scope this request needs: ask the authorization server for the scope member and try again"
+	textInvalid           = "invalid"
+	textClash             = "a Unique field already has this value"
+	textTaken             = "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+	textBusy              = "the record kept changing; try again"
+	textReferenced        = "a live record still names it"
+	textBadHeader         = "the If-Match header cannot be used"
 )
 
 // operations lists the operations of r, in a fixed order.

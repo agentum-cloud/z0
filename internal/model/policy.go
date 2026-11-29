@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -96,6 +97,7 @@ var ErrForbidden = errors.New("z0: forbidden")
 type Refusal struct {
 	Cause    error
 	Resource string
+	Scopes   []string // the scopes a rule asked for with z0.InsufficientScope (valid ones only): the 403 is a step-up challenge
 }
 
 func (e *Refusal) Error() string {
@@ -106,6 +108,30 @@ func (e *Refusal) Error() string {
 }
 func (e *Refusal) Is(target error) bool { return target == ErrForbidden }
 func (e *Refusal) Unwrap() error        { return e.Cause }
+
+// ScopeError is the error z0.InsufficientScope returns: the token lacks Scopes. It refuses like a denial; only the shape of the
+// 403 of a record the actor can get differs.
+type ScopeError struct{ Scopes []string }
+
+func (e *ScopeError) Error() string {
+	return "the token lacks the scopes " + strings.Join(e.Scopes, " ")
+}
+
+// ScopesOf returns the scopes of the *ScopeError inside err (found through wrapping), nil when there is none or when its
+// scopes cannot be sent in a challenge: none at all, or one that is empty or holds a space, a quote, a backslash, a control
+// character or a byte outside ASCII (the scope-token of RFC 6749 section 3.3). Such a refusal is a plain denial.
+func ScopesOf(err error) []string {
+	se, ok := errors.AsType[*ScopeError](err)
+	if !ok || len(se.Scopes) == 0 {
+		return nil
+	}
+	for _, s := range se.Scopes {
+		if s == "" || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '"' || r == '\\' }) {
+			return nil
+		}
+	}
+	return slices.Clone(se.Scopes)
+}
 
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither

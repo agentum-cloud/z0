@@ -82,3 +82,51 @@ func TestBearerOpenAPI(t *testing.T) {
 		}
 	}
 }
+
+// TestBearerOpenAPIDescribesTheScopeChallenge: with a bearer token and a policy the code insufficient_scope, the scope member and the
+// WWW-Authenticate header of every 403 are in the document; with no policy (nothing answers 403) or no bearer, none of them.
+func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
+	got, err := OpenAPI(policyApp(noDelete), WithBearer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				Problem struct {
+					Properties struct {
+						Code  struct{ Enum []string }
+						Scope map[string]any
+					}
+				}
+			}
+		}
+		Paths map[string]map[string]any
+	}
+	unmarshal(t, got, &doc)
+	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, codeInsufficientScope) || doc.Components.Schemas.Problem.Properties.Scope == nil {
+		t.Errorf("the problem schema has no insufficient_scope or no scope member")
+	}
+	n403 := 0
+	for path, item := range doc.Paths {
+		for method, v := range item {
+			op, _ := v.(map[string]any) // "parameters" is a list
+			rs, _ := op["responses"].(map[string]any)
+			if r, ok := rs["403"].(map[string]any); ok {
+				n403++
+				if hs, _ := r["headers"].(map[string]any); hs["WWW-Authenticate"] == nil {
+					t.Errorf("%s %s: the 403 does not document WWW-Authenticate: %v", method, path, r)
+				}
+			}
+		}
+	}
+	if n403 == 0 {
+		t.Error("no operation answers 403: the check proved nothing")
+	}
+	if g, _ := OpenAPI(policyApp(noDelete)); strings.Contains(string(g), codeInsufficientScope) || strings.Contains(string(g), `"scope"`) {
+		t.Error("a service with no WithAuth names the scope challenge")
+	}
+	if g, _ := OpenAPI([]model.Resource{order}, WithBearer()); strings.Contains(string(g), codeInsufficientScope) {
+		t.Error("a service with no policy names insufficient_scope")
+	}
+}

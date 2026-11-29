@@ -3,12 +3,16 @@
 
 package z0
 
-import "github.com/agentum-cloud/z0/internal/model"
+import (
+	"slices"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
 
 // A Rule decides what an actor may do with a resource. A schema type declares one with func (T) Policy() z0.Rule. The rule is
 // asked in the transaction of the request, for a get, a list and every write; it reads through the [Reader] and answers with a
 // [Decision]. It must be a pure function of its arguments and its reads: a serialization failure runs the transaction again,
-// and the rule with it. An error the rule returns refuses the request (403, logged, never shown to the client); an error of
+// and the rule with it. An error the rule returns refuses the request (403, logged, never shown to the client; [InsufficientScope] is the one error whose scopes are shown, see docs/auth.md); an error of
 // the Reader is the database's and is not a refusal.
 //
 // The rule runs inside the transaction and the [Reader] takes no context: a rule that blocks (a network call, a lock) holds
@@ -99,3 +103,22 @@ type Reader = model.Reader
 //
 // A field the hook fills must be optional or have a default: the body of a create or an update is checked before the engine.
 type Hook = model.Hook
+
+// InsufficientScope is the error a [Rule] returns when the token lacks the scopes named: with WithAuth, the client can then ask
+// the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is
+// written and nothing changes. Only the answer differs, and only for a record the actor can get, for a create, a get and a list:
+// 403 with the code insufficient_scope, a scope member (the scopes, separated by spaces) and the header WWW-Authenticate: Bearer
+// error="insufficient_scope", scope="...", resource_metadata="..." (the body only without WithAuth). Name every scope the
+// operation needs: one challenge carries them all. The rule may wrap the error with %w.
+//
+// A write to a record the actor cannot get answers 404 as an absent id does, whatever the rule said, so a token that lacks the read
+// scope too sees the reason only on a create. A get or a list that asks for scopes answers the same 403 for every id, absent ones
+// included. An item of a batch refused for scopes rolls the batch back, and the batch answers that item's 403 with its challenge.
+// A target of an expand whose rule asks for scopes is left out, with no header.
+//
+// With no scope, or a scope that is empty or holds a space, a quote, a backslash, a control character or a non-ASCII byte, it
+// refuses as an error of the rule does (403 forbidden, logged): the challenge is never invalid. A rule must deny when there is no
+// [Principal] ([PrincipalFrom] says so; the mcp command on stdio has none): it never allows because it found no scope to check.
+func InsufficientScope(scopes ...string) error {
+	return &model.ScopeError{Scopes: slices.Clone(scopes)}
+}

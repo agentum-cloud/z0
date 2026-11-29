@@ -125,6 +125,8 @@ type Index struct {
 	// contains filtered or unexported fields
 }
 
+func InsufficientScope(scopes ...string) error
+
 func Int(name string) *FieldBuilder
 
 type Interface interface {

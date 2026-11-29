@@ -327,7 +327,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		p, status := a.admit(r.Context(), token, aud)
 		switch status {
 		case 0:
-			next.ServeHTTP(w, stripped(r, into(r.Context(), p)))
+			next.ServeHTTP(w, stripped(r, into(rest.WithMetadata(r.Context(), meta), p)))
 		case http.StatusUnauthorized:
 			refuse(status, "invalid_token", "the access token is not accepted for this path")
 		case http.StatusServiceUnavailable:

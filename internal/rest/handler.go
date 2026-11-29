@@ -359,6 +359,10 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		return nil
 	})
 	if status, code, detail, known := problemFor(err); known {
+		if status == http.StatusForbidden {
+			h.forbidden(w, req, err)
+			return
+		}
 		h.logRefusal(req, err)
 		var extra map[string]any
 		if items := errorItems(err, status, code, detail); items != nil {
@@ -533,8 +537,7 @@ func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
 // ponytail: the logger is slog.Default; add a Handler option when a caller needs another.
 func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err error) {
 	if errors.Is(err, model.ErrForbidden) {
-		h.logRefusal(req, err)
-		problem(w, http.StatusForbidden, codeForbidden, textForbidden)
+		h.forbidden(w, req, err)
 		return
 	}
 	if !errors.Is(err, context.Canceled) { // the client went away, nothing to look into

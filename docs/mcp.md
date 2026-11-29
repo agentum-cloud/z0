@@ -82,7 +82,9 @@ passed §3 and is in no result, error or log. `run` is marked destructive so tha
 `describe` and `explain`; a tool of its own for the batch (`run` with the entry's `batch` control does it); a tool for each resource or operation; the `query` of `open` (a `search` does it);
 the cut of a page; the compact form of items (about 60% fewer tokens, to be done only if a real session shows the size
 to matter); the host's confirmation by elicitation; `idempotency_key` and `Z0_TIMEOUT` (with a test that replays a
-request, and when someone asks); MCP resources and prompts.
+request, and when someone asks); MCP resources and prompts; the `WWW-Authenticate` challenge of `insufficient_scope` on the HTTP response
+of `/mcp` itself (the hop returns the 403 to the tool, so the agent reads `code` and `scope` in the problem document of the tool
+result; lifting the challenge onto `/mcp` needs support of the SDK).
 
 ## 6. Tests
 

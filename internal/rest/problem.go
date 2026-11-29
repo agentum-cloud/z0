@@ -5,10 +5,12 @@ package rest
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -31,6 +33,7 @@ const (
 	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid
 	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
 	codeForbidden          = "forbidden"             // a request a policy refused
+	codeInsufficientScope  = "insufficient_scope"    // a request a rule refused because the token lacks scopes it names: only with WithAuth
 	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
 	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
 	codeUniqueConflict     = "unique_conflict"       // a value that a Unique field already has
@@ -47,7 +50,7 @@ const (
 
 // problemCodes lists the codes, for the OpenAPI document.
 var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
-	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codeForbidden, codePreconditionFailed, codePreconditionNeeded,
+	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codeForbidden, codeInsufficientScope, codePreconditionFailed, codePreconditionNeeded,
 	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeUnauthorized, codeInvalidHost, codeInvalidOrigin, codeHookRefused, codeInternal, model.CodeUnknownReference}
 
 // errorItems is the errors member of the problem for err: one item for each fault of a
@@ -146,4 +149,39 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusBadRequest, cmp.Or(inv.Code, codeInvalidRecord), inv.Msg, true
 	}
 	return 0, "", "", false
+}
+
+type metadataKey struct{}
+
+// WithMetadata is ctx with the address of the protected resource metadata document of the path (RFC 9728): the authentication of the
+// root package sets it, and a 403 for missing scopes then carries the challenge that names it. Without it (no WithAuth) there is
+// no token to step up and no header.
+func WithMetadata(ctx context.Context, url string) context.Context {
+	return context.WithValue(ctx, metadataKey{}, url)
+}
+
+// forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule returned
+// z0.InsufficientScope; model.Refusal.Scopes holds them valid) is the code insufficient_scope with the member scope, and, under
+// WithAuth, the challenge of RFC 6750 section 3.1 that lets a client ask for them. The engine has already turned a refusal of a
+// record the actor cannot get into a 404, so the reason shows only here, on a record the actor can see (or on a create, a get
+// and a list).
+func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err error) {
+	h.logRefusal(req, err)
+	status, code, detail := http.StatusForbidden, codeForbidden, textForbidden
+	var extra map[string]any
+	if ref, ok := errors.AsType[*model.Refusal](err); ok && len(ref.Scopes) > 0 {
+		scope := strings.Join(ref.Scopes, " ")
+		code, detail, extra = codeInsufficientScope, textInsufficientScope, map[string]any{"scope": scope}
+		if meta, ok := req.Context().Value(metadataKey{}).(string); ok {
+			w.Header().Set("WWW-Authenticate", `Bearer error="`+codeInsufficientScope+`", scope="`+scope+`", resource_metadata="`+meta+`"`)
+			w.Header().Set("Cache-Control", "no-store")
+		}
+	}
+	if items := errorItems(err, status, code, detail); items != nil {
+		if extra == nil {
+			extra = map[string]any{}
+		}
+		extra["errors"] = items
+	}
+	problemWith(w, status, code, detail, extra)
 }

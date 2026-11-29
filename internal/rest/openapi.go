@@ -42,7 +42,10 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		omit = append(omit, codeForbidden)
 	}
 	if !cfg.bearer {
-		omit = append(omit, codeUnauthorized)
+		omit = append(omit, codeUnauthorized, codeInsufficientScope)
+	}
+	if !policy {
+		omit = append(omit, codeInsufficientScope)
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
 		omit = append(omit, codeHookRefused)
@@ -102,6 +105,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		},
 		"required": []string{"status", "title", "code"},
 	}
+	if cfg.bearer && policy {
+		schemas["problem"].(obj)["properties"].(obj)["scope"] = obj{"type": "string", "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; the WWW-Authenticate header names them too"}
+	}
 	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
 		"required":   []string{"_links"}}
@@ -133,6 +139,9 @@ func bearerScheme(doc, paths obj) {
 		for _, v := range item.(obj) {
 			if op, ok := v.(obj); ok { // "parameters" is a list, the rest are operations
 				op["responses"].(obj)["401"] = obj{"$ref": "#/components/responses/Unauthorized"}
+				if r403, ok := op["responses"].(obj)["403"].(obj); ok { // a rule that asks for scopes
+					r403["headers"] = obj{"WWW-Authenticate": obj{"description": `with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>"`, "schema": obj{"type": "string"}}}
+				}
 			}
 		}
 	}

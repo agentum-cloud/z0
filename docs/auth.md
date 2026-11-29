@@ -37,23 +37,52 @@ Without `WithAuth`, `Z0_TOKEN` is not read.
 2. A small team: static tokens, as `ExampleWithAuth` does (compare with `crypto/subtle.ConstantTimeCompare`).
 3. An organisation: the verifier checks the JWT of its IdP (`contrib/oidc` is to come).
 
-## Scopes are the rule's
+## Scopes: a rule asks, the client steps up
 
-z0 carries `Principal.Scopes` and checks nothing: a rule reads them, and must deny when the scope is missing.
+z0 carries `Principal.Scopes` and checks nothing: a rule reads them. A rule that finds the token short of a scope returns
+`z0.InsufficientScope(scopes...)` as its error:
 
 ```go
-func (Order) Policy() z0.Rule {
+func (Ledger) Policy() z0.Rule {
 	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 		p, ok := z0.PrincipalFrom(ctx)
-		if !ok || !slices.Contains(p.Scopes, "orders:write") && req.Op != z0.OpGet && req.Op != z0.OpList {
+		if !ok { // stdio has no principal: deny, never allow because no scope was found to check
 			return z0.Deny(), nil
+		}
+		if req.Op != z0.OpGet && req.Op != z0.OpList && !slices.Contains(p.Scopes, "ledgers:write") {
+			return z0.Decision{}, z0.InsufficientScope("ledgers:write")
 		}
 		return z0.Allow(), nil
 	}
 }
 ```
 
-With no policy at all, every holder of a token can read and delete every record: z0 warns at start. Not here yet: `InsufficientScope`.
+(`Ledger` is tested as it stands: `auth_scope_test.go`.) A rule MUST deny when there is no principal: the `mcp` command on stdio has none.
+
+It refuses exactly like `z0.Deny()` everywhere: nothing is written and nothing changes. Only the shape of the 403 differs, for a
+record the actor can get, a create, a get and a list: the code `insufficient_scope`, a `scope` member (the scopes, separated by
+spaces) and, with `WithAuth`, `WWW-Authenticate: Bearer error="insufficient_scope", scope="ledgers:write",
+resource_metadata="<the metadata document of the path>"` and `Cache-Control: no-store`, so that an MCP client can ask the
+authorization server for the scope and try again. Name every scope the operation needs: one challenge carries them all. Without
+`WithAuth` the body only: there is no token to step up.
+
+- A write to a record the actor cannot get answers the 404 of an absent id, whatever the rule answered: the reason is shown only
+  after that. So a token that lacks the read scope too (the rule asks for scopes on a get as well) sees the challenge only on a
+  create; an update, a patch, a delete and a restore answer 404 until it has the read scope.
+- A get and a list ask the rule before any row is read: a get rule that asks for scopes answers the 403 for every id, absent
+  ones included, never a 404.
+- `/batch`: an item refused for scopes rolls everything back, and the answer is that item's 403 with its problem and its header.
+  An idempotent replay asks the get rule: a replay refused for scopes is the same 403.
+- `/mcp`: the hop to the API returns the 403 to the tool, so the agent reads the step-up in the problem document of the tool
+  result (`code`, `scope`). The challenge on the HTTP response of `/mcp` itself is later (see [mcp.md](mcp.md)).
+- The header never appears on a hook's 422, a 400, a refused reference or an expand: a target whose rule asks for scopes is left
+  out of the answer.
+- `InsufficientScope()` with no scope, or with one that is empty or holds a space, a quote, a backslash, a control character or a
+  non-ASCII byte, is not a scope refusal: it refuses as an error of the rule does (403 `forbidden`, logged). The rule may wrap
+  the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
+  which are the rule author's constants.
+
+With no policy at all, every holder of a token can read and delete every record: z0 warns at start.
 
 ## What the API tells a client
 
@@ -61,7 +90,7 @@ Only with `WithAuth`; a service without it says nothing of this and its document
 
 - `/openapi.json` (which needs the token itself) declares `components.securitySchemes.bearer` (`type: http`, `scheme: bearer`), one top-level
   `security` that covers every operation, the response `401` of each operation (a shared `components.responses.Unauthorized`: a problem with
-  the `WWW-Authenticate` header) and `unauthorized` in the code enum. The 400 `invalid_header` and the 503 are the `default` answer. There is no
+  the `WWW-Authenticate` header) and `unauthorized` in the code enum (with a policy also `insufficient_scope`, the `scope` member of the problem and the `WWW-Authenticate` header of each 403). The 400 `invalid_header` and the 503 are the `default` answer. There is no
   `openIdConnect` or `oauth2` scheme: z0 does not know the IdP; the 401 challenge names the metadata document, and that names the issuers.
 - The 401 carries `WWW-Authenticate: Bearer resource_metadata="<address of the RFC 9728 document>"`; the document lists `resource` and `issuers`.
 - The explorer page stays public; the server adds `<meta name="z0-auth" content="bearer">` to it, which shows a token field (a password input).
