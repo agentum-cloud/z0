@@ -78,7 +78,15 @@ func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
 }
 
 func newStore(t *testing.T, rs []model.Resource) model.Store {
-	s, err := postgres.New(context.Background(), newDB(t, rs), rs, model.OutboxTable)
+	return newStoreOver(t, newDB(t, rs), rs...)
+}
+
+// newStoreOver is the Store over a database that newDB made (the Resources of storetest when none are given).
+func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.Store {
+	if len(rs) == 0 {
+		rs = storetest.Resources()
+	}
+	s, err := postgres.New(context.Background(), db, rs, model.OutboxTable)
 	if err != nil {
 		t.Fatal(err)
 	}
