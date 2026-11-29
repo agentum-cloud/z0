@@ -54,6 +54,9 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if err != nil {
 		return nil, wrongSetup(err)
 	}
+	if err := c.publicFault(rs); err != nil {
+		return nil, wrongSetup(err)
+	}
 	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return nil, err
@@ -70,6 +73,16 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if c.auth != nil {
 		h = authenticate(h, *c.auth, !c.noMCP)
 		warnNoPolicy(rs, stderr)
+	}
+	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz
+		inner := h
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if ph, ok := c.public[r.URL.Path]; ok {
+				ph.ServeHTTP(w, stripped(r, r.Context()))
+				return
+			}
+			inner.ServeHTTP(w, r)
+		})
 	}
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: rest.Guard(h, hosts), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}

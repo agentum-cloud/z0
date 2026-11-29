@@ -214,6 +214,8 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
 func WithPool(pool *pgxpool.Pool) Option
 
+func WithPublic(h http.Handler, paths ...string) Option
+
 func WithoutExplorer() Option
 
 func WithoutMCP() Option

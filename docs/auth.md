@@ -57,6 +57,17 @@ reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken
 most once per 10 s. An opaque access token is refused: it needs introspection, which is not done. The options, the claim names of each provider and two issuers at once:
 `contrib/oidc/README.md`. `examples/oidc-keycloak` runs it against a real Keycloak (docker compose and a realm with scopes, audiences and a tenant claim) and checks every path of this document with `e2e.sh`.
 
+## Public routes of a module
+
+`z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are
+called before the client has one. The paths are exact (`/auth/token/`, `//auth/token`, a prefix and another case are paths like any other,
+so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser
+write) and the 30 second deadline, outside `WithAuth` and every `WithMiddleware`; `h` gets the request without an `Authorization` header
+and with no actor or principal, as `/healthz` does, and checks what it needs itself. Without `WithAuth` it is a mounted route. `New` and
+`Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
+`mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. A route that needs the token goes in a
+`WithMiddleware`, which sees `PrincipalFrom`.
+
 ## Scopes: a rule asks, the client steps up
 
 z0 carries `Principal.Scopes` and checks nothing: a rule reads them. A rule that finds the token short of a scope returns

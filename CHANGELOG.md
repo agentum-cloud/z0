@@ -2,6 +2,12 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed and Fixed, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Added
+
+- `WithPublic(h, paths...)`: serves `h` at exact paths with no token, for the routes of a module that are called before there is one (a login, a token endpoint). It runs inside the Host and Origin check, outside `WithAuth` and `WithMiddleware`; `h` sees no `Authorization` header and no actor. A path of z0's or of a resource, `/`, a path given twice and a nil handler are refused (exit 2). Experimental.
+
 ## v0.1.0 - 2026-11-29
 
 The first tag: this is what the repository holds since it started. The Promised set is frozen in docs/stability.md.

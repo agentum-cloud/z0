@@ -36,11 +36,13 @@ type config struct {
 	memory     bool
 	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
 	handler    func(context.Context, http.Handler, Event) error
-	handlerFor []string             // the resources the handler is for: every one when empty
-	handlers   int                  // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
-	tune       func(*outbox.Runner) // a test sets the lease and the clock of the runner
-	auth       *authConfig          // WithAuth; checked by openStore
-	auths      int                  // how many WithAuth options were given: more than one is refused
+	handlerFor []string                // the resources the handler is for: every one when empty
+	handlers   int                     // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
+	tune       func(*outbox.Runner)    // a test sets the lease and the clock of the runner
+	auth       *authConfig             // WithAuth; checked by openStore
+	auths      int                     // how many WithAuth options were given: more than one is refused
+	public     map[string]http.Handler // WithPublic: exact path to handler
+	publicErr  error                   // a WithPublic handler or path that is refused, reported by newApp
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.
@@ -81,6 +83,45 @@ func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, r
 // A Cache-Control it sets before the answer of a record is kept: z0 sets its own ("private, no-cache") only when there is none.
 func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 	return func(c *config) { c.mw = append(c.mw, mw) }
+}
+
+// WithPublic serves h at each of paths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with no
+// token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
+// and Origin check and the 30 second deadline, outside [WithAuth] and the [WithMiddleware] functions, and h sees no Authorization header
+// and no [Principal] or actor, as /healthz does. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", and
+// must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer, .well-known); a path given twice,
+// a nil h or no path is refused by [New] and [Run] (exit 2).
+func WithPublic(h http.Handler, paths ...string) Option {
+	return func(c *config) {
+		if c.public == nil {
+			c.public = map[string]http.Handler{}
+		}
+		if h == nil || len(paths) == 0 {
+			c.publicErr = errors.Join(c.publicErr, errors.New("WithPublic needs a handler and at least one path"))
+		}
+		for _, p := range paths {
+			if _, twice := c.public[p]; twice {
+				c.publicErr = errors.Join(c.publicErr, fmt.Errorf("WithPublic: %q is given twice", p))
+			}
+			c.public[p] = h
+		}
+	}
+}
+
+// publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
+func (c config) publicFault(rs []model.Resource) error {
+	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true}
+	for _, r := range rs {
+		taken[r.Plural] = true
+	}
+	err := c.publicErr
+	for p := range c.public {
+		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] {
+			err = errors.Join(err, fmt.Errorf("WithPublic: %q is not a path a module may take: it must start with / and not be / or begin with a resource or a name of z0", p))
+		}
+	}
+	return err
 }
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
