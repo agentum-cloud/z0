@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,9 +73,16 @@ var (
 	node     = model.Resource{Name: "node", Plural: "nodes", Fields: []model.Field{{Name: "parent_id", Type: model.Ref, Target: "node", Optional: true, Filter: true}}}
 )
 
+// link holds a customer and a parcel and is unique over the pair; a link with no parcel holds no pair.
+var link = model.Resource{Name: "link", Plural: "links", Uniques: [][]string{{"customer_id", "parcel_id"}}, Fields: []model.Field{
+	{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true},
+	{Name: "parcel_id", Type: model.Ref, Target: "parcel", Optional: true, Filter: true},
+	{Name: "kind", Type: model.String, MaxLength: 20, Optional: true},
+}}
+
 // Resources are the resources the tests use, linked; the Store under test must have their tables.
 func Resources() []model.Resource {
-	return model.Link([]model.Resource{order, product, ledger, specimen, customer, parcel, node})
+	return model.Link([]model.Resource{order, product, ledger, specimen, customer, parcel, node, link})
 }
 
 var (
@@ -169,6 +177,12 @@ func conflicts(err error, field string) bool {
 	return errors.As(err, &ce) && ce.Field == field && errors.Is(err, model.ErrConflict)
 }
 
+// conflictsOn says err is the conflict of the tuple cols.
+func conflictsOn(err error, cols ...string) bool {
+	var ce *model.ConflictError
+	return errors.As(err, &ce) && errors.Is(err, model.ErrConflict) && ce.Field == cols[0] && slices.Equal(ce.Fields, cols)
+}
+
 // Run runs the storage tests against the Store that mk returns.
 func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	for name, fn := range map[string]func(*testing.T, model.Store){
@@ -182,6 +196,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"ScopeMatches":  scopeMatchesStore,
 		"UnknownOp":     unknownOp,
 		"Unique":        unique,
+		"UniqueTuple":   uniqueTuple,
 		"Transactions":  transactions,
 		"ReadOnlyView":  readOnlyView,
 		"LostUpdates":   lostUpdates,
@@ -570,6 +585,91 @@ func unique(t *testing.T, s model.Store) {
 	wg.Wait()
 	if wins != 1 || clashes != 7 {
 		t.Errorf("%d writers won and %d clashed, want 1 and 7", wins, clashes)
+	}
+}
+
+// uniqueTuple: at most one live link holds a (customer, parcel) pair; a pair with a null member holds nothing, a deleted link holds
+// none, and a restore, an update and a patch are checked like a create.
+func uniqueTuple(t *testing.T, s model.Store) {
+	pair := []string{"customer_id", "parcel_id"}
+	c1 := insert(t, s, "customer", 0, model.Record{"name": "c1"})["id"].(string)
+	c2 := insert(t, s, "customer", 1, model.Record{"name": "c2"})["id"].(string)
+	p1 := insert(t, s, "parcel", 2, model.Record{"customer_id": c1})["id"].(string)
+	p2 := insert(t, s, "parcel", 3, model.Record{"customer_id": c1})["id"].(string)
+	n := 10
+	create := func(c string, p any) (model.Record, error) {
+		n++
+		body := model.Record{"customer_id": c}
+		if p != nil {
+			body["parcel_id"] = p
+		}
+		rec := model.NewRecord(body, at(n, ""))
+		return rec, s.Do(ctx, func(tx model.Tx) error { return tx.Insert("link", rec) })
+	}
+
+	a, err := create(c1, p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create(c1, p1); !conflictsOn(err, pair...) {
+		t.Errorf("the same pair twice: %v, want a conflict on %v", err, pair)
+	}
+	for _, other := range []struct{ c, p string }{{c1, p2}, {c2, p1}} { // one member differs
+		if _, err := create(other.c, other.p); err != nil {
+			t.Errorf("pair %v: %v", other, err)
+		}
+	}
+	for range 2 { // a null member never conflicts
+		if _, err := create(c1, nil); err != nil {
+			t.Errorf("a link without a parcel: %v", err)
+		}
+	}
+
+	// an update keeps its own pair, and a change outside the pair is no change of it
+	own := copyRec(a)
+	own["kind"] = "x"
+	if err := update(s, "link", own); err != nil {
+		t.Errorf("Update keeping its own pair: %v", err)
+	}
+	// but it may not take the pair of a live link, and a refused update changes nothing
+	take := copyRec(a)
+	take["parcel_id"] = p2
+	if err := update(s, "link", take); !conflictsOn(err, pair...) {
+		t.Errorf("Update onto a held pair: %v, want a conflict", err)
+	}
+	if got, _ := get(t, s, "link", a["id"].(string)); got["parcel_id"] != p1 {
+		t.Errorf("a refused Update changed the link: %v", got)
+	}
+
+	// a deleted link frees its pair; a restore needs the pair free again
+	if err := update(s, "link", deleted(own)); err != nil {
+		t.Fatal(err)
+	}
+	a2, err := create(c1, p1)
+	if err != nil {
+		t.Fatalf("the pair after its link was deleted: %v", err)
+	}
+	if err := update(s, "link", revived(deleted(own))); !conflictsOn(err, pair...) {
+		t.Errorf("restoring while the pair is held: %v, want a conflict", err)
+	}
+	// the pair of a deleted link is no obstacle to moving onto it
+	x, err := create(c2, p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := update(s, "link", deleted(x)); err != nil {
+		t.Fatal(err)
+	}
+	move := copyRec(a2)
+	move["customer_id"], move["parcel_id"] = c2, p2
+	if err := update(s, "link", move); err != nil {
+		t.Errorf("Update onto the pair of a deleted link: %v", err)
+	}
+	if err := update(s, "link", deleted(move)); err != nil {
+		t.Fatal(err)
+	}
+	if err := update(s, "link", revived(deleted(own))); err != nil {
+		t.Errorf("restoring once the pair is free: %v", err)
 	}
 }
 
