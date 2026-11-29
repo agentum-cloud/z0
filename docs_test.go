@@ -268,3 +268,12 @@ func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 		}
 	}
 }
+
+// A fault found twice is said once.
+func TestWithDocsSaysAFaultOnce(t *testing.T) {
+	_, err := New([]Interface{Order{}}, InMemory(), WithPublic(http.NotFoundHandler(), "/a"),
+		WithDocs([]byte(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/q"}, {"$ref": "#/components/schemas/q"}]}}}}`)))
+	if err == nil || strings.Count(err.Error(), `"#/components/schemas/q"`) != 1 {
+		t.Errorf("%v", err)
+	}
+}
