@@ -168,6 +168,9 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	if err := c.publicFault(rs); err != nil {
 		return nil, nil, wrongSetup(err)
 	}
+	if err := c.docsFault(rs); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
 	switch {
 	case mode != "" && mode != "warn":
 		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))

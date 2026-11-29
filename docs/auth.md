@@ -68,6 +68,15 @@ and with no actor or principal, as `/healthz` does, and checks what it needs its
 `mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
 `http.MaxBytesReader`. A route that needs the token goes in a `WithMiddleware`, which sees `PrincipalFrom`.
 
+`z0.WithDocs(fragment)` puts those routes in `/openapi.json`, so a client generated from the document and an AI agent see them. The fragment is
+OpenAPI 3.1 JSON, `{"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}`, every member optional, and z0 merges it into the document;
+without one the document does not change. Every path must be one given to `WithPublic` (a module describes its public routes, never a resource or
+a protected route). An operation says `security: []`, so it does not inherit the bearer requirement of the document: z0 adds it when absent and refuses
+any other requirement. A `$ref` may point only at `#/components/schemas/<name>`, of the fragment or of a schema z0 generates (such as `problem`).
+`New`, `Run` and the mcp command (exit 2) refuse bad JSON, another member, a path that is not public, a path or schema name of z0's or given
+twice, and a `$ref` to a schema that is nowhere; the text names each offender and does not depend on the order of the options. The entry document
+and `/mcp` do not change: agents follow the links of the resources, and a login belongs to the client.
+
 ## Scopes: a rule asks, the client steps up
 
 z0 carries `Principal.Scopes` and checks nothing: a rule reads them. A rule that finds the token short of a scope returns

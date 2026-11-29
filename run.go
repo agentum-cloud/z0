@@ -46,6 +46,8 @@ type config struct {
 	auths      int                     // how many WithAuth options were given: more than one is refused
 	public     map[string]http.Handler // WithPublic: exact path to handler
 	publicErr  error                   // a WithPublic handler or path that is refused, reported by newApp
+	docs       []rest.Docs             // WithDocs: fragments of the OpenAPI document
+	docsErrs   []error                 // a WithDocs fragment that is refused
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.
@@ -110,6 +112,65 @@ func WithPublic(h http.Handler, paths ...string) Option {
 			c.public[p] = h
 		}
 	}
+}
+
+// WithDocs describes in /openapi.json the routes a module serves with [WithPublic], so a client generated from the document and an AI
+// agent see them. fragment is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member
+// optional and no other allowed; z0 merges it into the document it makes, and the document without any fragment does not change. Only
+// public routes are described: every path must be exactly a path given to WithPublic, so a module cannot redefine a resource or invent a
+// protected route. An operation states security: [] (z0 adds it when absent, so the route does not inherit the bearer requirement of the
+// document; any other requirement is refused). The only $ref allowed are #/components/schemas/<name>, of a schema of the fragment or one
+// z0 generates. A path or a schema name that z0 generates or that is given twice, a fragment that is not valid JSON or has another
+// member, and a path that is no WithPublic path are refused by [New], [Run] and the mcp command (exit 2), with a text that does not
+// depend on the order of the options. The entry document and /mcp are not changed: an agent follows the links of the resources.
+func WithDocs(fragment []byte) Option {
+	return func(c *config) {
+		d, err := rest.ParseDocs(fragment)
+		if err != nil {
+			c.docsErrs = append(c.docsErrs, err)
+			return
+		}
+		c.docs = append(c.docs, d)
+	}
+}
+
+// docsFault is the declaration error of the WithDocs fragments against the WithPublic paths and the document of rs, nil when none.
+func (c config) docsFault(rs []model.Resource) error {
+	if len(c.docs) == 0 && len(c.docsErrs) == 0 {
+		return nil
+	}
+	errs := slices.Clone(c.docsErrs)
+	for _, d := range c.docs {
+		for p := range d.Paths {
+			if _, ok := c.public[p]; !ok {
+				errs = append(errs, fmt.Errorf("WithDocs: path %q is not a path given to WithPublic: only public routes are described", p))
+			}
+		}
+	}
+	if len(errs) == 0 {
+		var err error
+		if c.handler != nil {
+			if rs, err = model.EnableOutbox(rs, c.handlerFor); err != nil {
+				return err
+			}
+		}
+		_, err = rest.OpenAPI(rs, c.specOptions()...)
+		return err
+	}
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+	return errors.Join(errs...)
+}
+
+// specOptions are the options of the OpenAPI document of the service.
+func (c config) specOptions() []rest.Option {
+	o := []rest.Option{rest.WithBasePath(c.basePath)}
+	if c.auth != nil {
+		o = append(o, rest.WithBearer())
+	}
+	for _, d := range c.docs {
+		o = append(o, rest.WithDocs(d))
+	}
+	return o
 }
 
 // publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
@@ -288,11 +349,7 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		}
 		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", page))
 	}
-	specOpts := []rest.Option{rest.WithBasePath(c.basePath)}
-	if c.auth != nil {
-		specOpts = append(specOpts, rest.WithBearer())
-	}
-	spec, err := rest.OpenAPI(rs, specOpts...)
+	spec, err := rest.OpenAPI(rs, c.specOptions()...)
 	if err != nil {
 		return nil, err
 	}

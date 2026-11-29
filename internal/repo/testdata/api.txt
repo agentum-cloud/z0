@@ -210,6 +210,8 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
 func WithBasePath(path string) Option
 
+func WithDocs(fragment []byte) Option
+
 func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option

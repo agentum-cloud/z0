@@ -118,6 +118,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	if cfg.bearer {
 		bearerScheme(doc, paths)
 	}
+	if err := mergeDocs(doc, cfg.docs); err != nil {
+		return nil, err
+	}
 	return json.MarshalIndent(doc, "", "  ")
 }
 

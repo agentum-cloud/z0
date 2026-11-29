@@ -17,6 +17,7 @@ type options struct {
 	basePath string
 	bearer   bool             // the service needs a bearer token: the OpenAPI document says so
 	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
+	docs     []Docs           // WithDocs: fragments merged into the OpenAPI document
 }
 
 // extra is what is not a resource, served beside them and linked from the entry under rel.
@@ -35,6 +36,9 @@ func WithBasePath(path string) Option { return func(o *options) { o.basePath = p
 // WithBearer says every operation needs "Authorization: Bearer <token>", which the authentication of the root package checks before
 // the handler: OpenAPI then declares the scheme, the 401 answer and the code unauthorized. The handler itself checks nothing.
 func WithBearer() Option { return func(o *options) { o.bearer = true } }
+
+// WithDocs merges the fragment d, of the routes a module serves itself, into the document OpenAPI makes (the handler is not changed).
+func WithDocs(d Docs) Option { return func(o *options) { o.docs = append(o.docs, d) } }
 
 // WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources, and link it from the
 // entry of the service under the relation rel ("service-doc"). It is how what is not a resource, such as the explorer or the
