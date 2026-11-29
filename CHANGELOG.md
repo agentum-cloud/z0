@@ -33,6 +33,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 
 ### Fixed
 
+- A rule never decides on a list cut short: a `Reader.List` that reads over 8 MiB without filling its limit fails the request (5xx) on both stores.
 - A refused get says the same for a deleted, a live and an absent id; a get that asks for deleted records agrees with the list of them.
 - A rule that panics refuses, so the answer does not tell a record from an absent id.
 - A success of a handler is never lost, even when its lease ended.

@@ -108,11 +108,26 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 		rd.fail(err)
 		return nil, err
 	}
+	// A store stops reading at the record that takes the sum over model.PageBytes (a page of the API needs no more), and only
+	// then: fewer than limit records of that weight may be a list cut short, and a rule that decides on the absence of a record
+	// (a block list, a revoked grant) must never decide on it. The read fails like the database does: 5xx, closed.
+	if size := listSize(recs); len(recs) < limit && size > model.PageBytes {
+		err := fmt.Errorf("the rule reads %d bytes of %s: more than a rule may read (%d); narrow the read with a filter or a smaller limit", size, resource, model.PageBytes)
+		rd.fail(err)
+		return nil, err
+	}
 	out := make([]map[string]any, len(recs))
 	for i, rec := range recs {
 		out[i] = maps.Clone(rec)
 	}
 	return out, nil
+}
+
+func listSize(recs []model.Record) (n int) {
+	for _, rec := range recs {
+		n += model.RecordSize(rec)
+	}
+	return n
 }
 
 // ReplayScope is the scope a kept answer of r is tested with before it is sent again: the one a Get of r is answered with,
