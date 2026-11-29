@@ -19,7 +19,7 @@ import (
 
 // Schema is embedded in the struct that declares one resource; the struct's name is the resource's name. It declares fields with a
 // method Fields() []Field, may name its plural with Plural() string, and may declare references to other resources with
-// Edges() []Edge and a policy with Policy() Rule.
+// Edges() []Edge, unique constraints over several fields with Indexes() []Index, and a policy with Policy() Rule.
 //
 //	type Order struct{ z0.Schema }
 //

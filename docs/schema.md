@@ -105,7 +105,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | Method | Effect |
 |---|---|
 | `Optional()` | a write may leave the field out or null; the column allows NULL |
-| `Unique()` | no two live records have the same value; a write that would make one answers 409 |
+| `Unique()` | no two live records have the same value; a write that would make one answers 409. A record that leaves the field out or null holds no value, so two of them do not clash |
 | `Filter()` | a list can be filtered by `?name=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`; a Ref or an Enum also by `?name_in=a,b,c`); adds an index |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
 | `Default(v)` | the value a create or an update gives the field when the body has none |
@@ -168,6 +168,7 @@ its orders. The `Order` is the one that names, so an edge is one-to-many; `Uniqu
 | `Ref(name)` | the name of the link back on the target (else the plural of the resource that holds the key); needed when two edges of one resource name the same target |
 | `Optional()` | a write may leave `customer_id` out or null; the column allows NULL |
 | `Unique()` | no two live records name the same target; a write that would make one answers 409 |
+| `Immutable()` | a write sets the edge when it creates the record and never moves it: a PUT or a PATCH that changes it answers 400 `immutable` (404 where the actor cannot get the record); `_fields` and OpenAPI say so, as for any field |
 
 What z0 does with it:
 
@@ -185,6 +186,37 @@ What z0 does with it:
 - A declared field named `customer_id` next to the edge is refused, as is an edge whose target is not a resource of the list given to `z0.Run` (or `z0.New`).
 - Adding an edge to a resource that has rows: a required column cannot be added to them (`go run . migrate lint` says so,
   MF103). Declare the edge `Optional()` first, fill the column with the ids of live customers, then drop `Optional()`.
+
+A resource may have edges and no field: its `Fields()` returns nothing. A resource with neither is refused.
+
+Many-to-many is a resource of two edges and a unique pair, a join resource (an `Order` has many `Tag`s and the other way round):
+
+```text
+type OrderTag struct{ z0.Schema }
+
+func (OrderTag) Fields() []z0.Field { return nil }
+func (OrderTag) Edges() []z0.Edge   { return []z0.Edge{z0.To("order", Order{}), z0.To("tag", Tag{})} }
+func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }
+```
+
+Link is a create (`POST /order_tags {"order_id": ..., "tag_id": ...}`), unlink is a delete (`DELETE /order_tags/{id}`), and the same
+pair twice answers 409 `unique_conflict`. The join is a resource like any other: it has its URL, its policy, its version and its
+outbox events, and extra fields of the pair (a quantity, a note) are its fields.
+
+### Indexes
+
+A resource declares a unique constraint over several fields in an optional `Indexes` method:
+`func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }`. A name is a field's, or an edge's (the
+edge `tag` stands for its field `tag_id`). The single `Unique()` of a field is the constraint of one name.
+
+- At most one live record holds a given value of all the names together. A write that would make a second answers 409
+  `unique_conflict`, and its `detail` names the fields (`post_id and topic_id`). It checks a create, an update, a patch and a restore;
+  an update that keeps its own values, a patch of a field outside the tuple, and a write onto a value that only a deleted record holds are accepted.
+- A record that leaves any of the names out or null holds no value: two of them do not clash (PostgreSQL's `NULLS DISTINCT`).
+- A deleted record holds nothing. The index is partial (`WHERE deleted_at IS NULL`) and its name is generated, not promised.
+- At start an empty tuple, a name that is neither a field nor an edge, a name twice, a Text and more than 32 names are refused.
+- Adding a tuple to a resource that has rows: `go run . migrate diff` writes `CREATE UNIQUE INDEX CONCURRENTLY`, `migrate lint`
+  flags it (MF101) and the file fails with 23505 while two live rows hold the same values. Remove the duplicates first.
 
 ### Hooks
 

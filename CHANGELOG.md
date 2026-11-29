@@ -12,6 +12,7 @@ Nothing is tagged yet: this is what the repository holds since it started.
 
 ### Added
 
+- `Indexes()` on a resource and `z0.Unique(names...)`: a unique constraint over several fields or edges (a partial unique index over live rows; a null member never clashes). A resource may have edges and no field, so a join resource of two edges and a unique pair is many-to-many. `Immutable()` on an edge.
 - Policy: a rule sees the record before and after a write (`Request.Old`, `Request.New`), a scope takes the ranges `Lt`, `Lte`, `Gt`, `Gte` and the fields `created_by` and `updated_by`, and a refusal of a record the actor cannot get is 404.
 - An idempotent replay answers only what a GET of the kept record would answer.
 - `Hook()` on a resource: it fills or refuses the record of a create, an update and a patch (422, `hook_refused`).

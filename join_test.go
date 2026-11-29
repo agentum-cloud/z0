@@ -85,6 +85,18 @@ func TestAJoinResourceOfTwoEdgesAndAUniquePair(t *testing.T) {
 		t.Fatalf("unlink: %d %s", w.Code, w.Body)
 	}
 	id("/post_topics", pair(p1, t1))
+
+	// OpenAPI and the hypermedia fields say the edge is immutable, like any field
+	if w := call(h, "GET", "/openapi.json", ""); !strings.Contains(w.Body.String(), "Immutable: set on create") {
+		t.Errorf("OpenAPI does not say the edge is immutable: %d", w.Code)
+	}
+	req := httptest.NewRequest("GET", "/post_topics/"+id("/post_topics", pair(p2, t2)), nil)
+	req.Header.Set("Accept", "application/vnd.z0+json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !strings.Contains(strings.ReplaceAll(rec.Body.String(), " ", ""), `"immutable":true`) {
+		t.Errorf("_fields does not say the edge is immutable: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func TestTheJoinDDLGolden(t *testing.T) {
@@ -143,6 +155,13 @@ type wrongIndexes struct{ Schema }
 func (wrongIndexes) Fields() []Field     { return []Field{String("a").MaxLen(10)} }
 func (wrongIndexes) Indexes() [][]string { return nil }
 
+type manyMembers struct{ Schema }
+
+func (manyMembers) Fields() []Field { return []Field{String("a").MaxLen(10)} }
+func (manyMembers) Indexes() []Index {
+	return []Index{Unique(strings.Split(strings.Repeat("a,", 33), ",")[:33]...)}
+}
+
 func TestUniqueFaultsAreRefusedAtDeclaration(t *testing.T) {
 	for _, tc := range []struct {
 		s    Interface
@@ -154,6 +173,7 @@ func TestUniqueFaultsAreRefusedAtDeclaration(t *testing.T) {
 		{twiceMember{}, `"a" is named twice`},
 		{textMember{}, "cannot be unique"},
 		{wrongIndexes{}, "Indexes is "},
+		{manyMembers{}, "at most 32 members"},
 	} {
 		if _, err := resources([]Interface{tc.s}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%T: %v, want %q", tc.s, err, tc.want)
