@@ -78,7 +78,7 @@ authorization server for the scope and try again. Name every scope the operation
 - The header never appears on a hook's 422, a 400, a refused reference or an expand: a target whose rule asks for scopes is left
   out of the answer.
 - `InsufficientScope()` with no scope, or with one that is empty or holds a space, a quote, a backslash, a control character or a
-  non-ASCII byte, is not a scope refusal: it refuses as an error of the rule does (403 `forbidden`, logged). The rule may wrap
+  non-ASCII byte, or with more than 32 scopes (a scope named twice counts once, the first stays), is not a scope refusal: it refuses as an error of the rule does (403 `forbidden`, logged). The rule may wrap
   the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
   which are the rule author's constants.
 
@@ -90,7 +90,7 @@ Only with `WithAuth`; a service without it says nothing of this and its document
 
 - `/openapi.json` (which needs the token itself) declares `components.securitySchemes.bearer` (`type: http`, `scheme: bearer`), one top-level
   `security` that covers every operation, the response `401` of each operation (a shared `components.responses.Unauthorized`: a problem with
-  the `WWW-Authenticate` header) and `unauthorized` in the code enum (with a policy also `insufficient_scope`, the `scope` member of the problem and the `WWW-Authenticate` header of each 403). The 400 `invalid_header` and the 503 are the `default` answer. There is no
+  the `WWW-Authenticate` header) and `unauthorized` in the code enum (`insufficient_scope` and the `scope` member of the problem are listed with any policy, WithAuth or not; the `WWW-Authenticate` header of each 403 only with WithAuth). The 400 `invalid_header` and the 503 are the `default` answer. There is no
   `openIdConnect` or `oauth2` scheme: z0 does not know the IdP; the 401 challenge names the metadata document, and that names the issuers.
 - The 401 carries `WWW-Authenticate: Bearer resource_metadata="<address of the RFC 9728 document>"`; the document lists `resource` and `issuers`.
 - The explorer page stays public; the server adds `<meta name="z0-auth" content="bearer">` to it, which shows a token field (a password input).

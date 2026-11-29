@@ -4,10 +4,13 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -24,7 +27,10 @@ const scopeMeta = "https://api.example.com/.well-known/oauth-protected-resource"
 func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	var replayGetScope atomic.Bool // ivy's get asks for a scope
 	asks := func(s ...string) (model.Decision, error) { return model.Decision{}, &model.ScopeError{Scopes: s} }
-	badScopes := map[string][]string{"none": nil, "space": {"a b"}, "quote": {`a"b`}, "slash": {`a\b`}, "ctl": {"a\nb"}, "empty": {""}, "utf8": {"é"}}
+	badScopes := map[string][]string{"none": nil, "space": {"a b"}, "quote": {`a"b`}, "slash": {`a\b`}, "ctl": {"a\nb"}, "empty": {""}, "utf8": {"é"}, "many": nil}
+	for i := range model.MaxScopes + 1 {
+		badScopes["many"] = append(badScopes["many"], fmt.Sprintf("s%d", i)) // one over the cap
+	}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "kind", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
@@ -56,6 +62,10 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 				return model.Allow(), nil
 			}
 			return model.Allow(model.CondEq("kind", "open")), nil
+		case "dup": // a scope named twice counts once, in the author's order
+			if write {
+				return asks("x", "y", "x")
+			}
 		case "bob": // lacks the read scope too
 			if write {
 				return asks("doc:write")
@@ -144,6 +154,15 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 	})
 
 	t.Run("HiddenIsAbsent", func(t *testing.T) {
+		var logs bytes.Buffer // the log of a hidden refusal holds no scope: a rule may build it from the record
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer func() {
+			slog.SetDefault(prev)
+			if !strings.Contains(logs.String(), "asked for scopes for a record the actor cannot get") || strings.Contains(logs.String(), "doc:write") {
+				t.Errorf("the log of a hidden refusal:\n%s", logs.String())
+			}
+		}()
 		for _, actor := range []string{"ann", "ann2"} { // the rule asks for scopes on every write, or on the hidden record only
 			a := authed(actor)
 			for _, c := range []struct{ name, method, path, body string }{
@@ -191,6 +210,7 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 		plainForbidden(t, "an untyped error", call(authed("fay"), "POST", "/docs", `{"title":"n"}`))
 		plainForbidden(t, "a closed resource", call(admin, "POST", "/plains", `{"title":"n"}`))
 		plainForbidden(t, "an actor the rule denies", call(authed("zed"), "POST", "/docs", `{"title":"n"}`))
+		challenge(t, "a repeated scope", call(authed("dup"), "POST", "/docs", `{"title":"n"}`), "x y")
 		challenge(t, "a wrapped typed error", call(authed("cat"), "POST", "/docs", `{"title":"n"}`), "doc:write")
 	})
 

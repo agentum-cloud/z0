@@ -120,7 +120,11 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		}
 		if gerr != nil || !can {
 			if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Cause != nil && gerr == nil { // the 404 hides it: it is logged here, not by the API
-				slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", op, "error", ref.Cause)
+				cause := ref.Cause
+				if _, typed := errors.AsType[*model.ScopeError](cause); typed { // a rule may build its scopes from the hidden record: log none
+					cause = errors.New("a rule asked for scopes for a record the actor cannot get")
+				}
+				slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", op, "error", cause)
 			}
 			return nil, nil, false, gerr
 		}

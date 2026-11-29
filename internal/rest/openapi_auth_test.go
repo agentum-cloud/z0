@@ -83,8 +83,7 @@ func TestBearerOpenAPI(t *testing.T) {
 	}
 }
 
-// TestBearerOpenAPIDescribesTheScopeChallenge: with a bearer token and a policy the code insufficient_scope, the scope member and the
-// WWW-Authenticate header of every 403 are in the document; with no policy (nothing answers 403) or no bearer, none of them.
+// TestBearerOpenAPIDescribesTheScopeChallenge: with a bearer token and a policy the WWW-Authenticate header of every 403 is in the document too; a service with no policy lists neither the code nor the member.
 func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
 	got, err := OpenAPI(policyApp(noDelete), WithBearer())
 	if err != nil {
@@ -123,8 +122,10 @@ func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
 	if n403 == 0 {
 		t.Error("no operation answers 403: the check proved nothing")
 	}
-	if g, _ := OpenAPI(policyApp(noDelete)); strings.Contains(string(g), codeInsufficientScope) || strings.Contains(string(g), `"scope"`) {
-		t.Error("a service with no WithAuth names the scope challenge")
+	// a policy without a bearer token: the code and the member are the document's (the body says them), the header is not
+	g, _ := OpenAPI(policyApp(noDelete))
+	if !strings.Contains(string(g), `"`+codeInsufficientScope+`"`) || !strings.Contains(string(g), `"scope": {`) || strings.Contains(string(g), "WWW-Authenticate") {
+		t.Error("a policy without WithAuth must list insufficient_scope and the scope member, and no WWW-Authenticate")
 	}
 	if g, _ := OpenAPI([]model.Resource{order}, WithBearer()); strings.Contains(string(g), codeInsufficientScope) {
 		t.Error("a service with no policy names insufficient_scope")

@@ -39,13 +39,10 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		omit = append(omit, codeReferenced, model.CodeUnknownReference)
 	}
 	if !policy {
-		omit = append(omit, codeForbidden)
+		omit = append(omit, codeForbidden, codeInsufficientScope)
 	}
 	if !cfg.bearer {
-		omit = append(omit, codeUnauthorized, codeInsufficientScope)
-	}
-	if !policy {
-		omit = append(omit, codeInsufficientScope)
+		omit = append(omit, codeUnauthorized)
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
 		omit = append(omit, codeHookRefused)
@@ -105,8 +102,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		},
 		"required": []string{"status", "title", "code"},
 	}
-	if cfg.bearer && policy {
-		schemas["problem"].(obj)["properties"].(obj)["scope"] = obj{"type": "string", "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; the WWW-Authenticate header names them too"}
+	if policy {
+		schemas["problem"].(obj)["properties"].(obj)["scope"] = obj{"type": "string", "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service behind a bearer token also names them in its challenge header"}
 	}
 	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},

@@ -131,6 +131,7 @@
               "invalid_operation",
               "not_found",
               "forbidden",
+              "insufficient_scope",
               "precondition_failed",
               "precondition_required",
               "unique_conflict",
@@ -176,6 +177,7 @@
                     "invalid_operation",
                     "not_found",
                     "forbidden",
+                    "insufficient_scope",
                     "precondition_failed",
                     "precondition_required",
                     "unique_conflict",
@@ -211,6 +213,10 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "scope": {
+            "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service behind a bearer token also names them in its challenge header",
+            "type": "string"
           },
           "status": {
             "type": "integer"

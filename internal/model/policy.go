@@ -119,7 +119,8 @@ func (e *ScopeError) Error() string {
 
 // ScopesOf returns the scopes of the *ScopeError inside err (found through wrapping), nil when there is none or when its
 // scopes cannot be sent in a challenge: none at all, or one that is empty or holds a space, a quote, a backslash, a control
-// character or a byte outside ASCII (the scope-token of RFC 6749 section 3.3). Such a refusal is a plain denial.
+// character or a byte outside ASCII (the scope-token of RFC 6749 section 3.3), or more than [MaxScopes] of them once repeated ones
+// are dropped (the first of each stays, in the author's order). Such a refusal is a plain denial.
 func ScopesOf(err error) []string {
 	se, ok := errors.AsType[*ScopeError](err)
 	if !ok || len(se.Scopes) == 0 {
@@ -130,8 +131,20 @@ func ScopesOf(err error) []string {
 			return nil
 		}
 	}
-	return slices.Clone(se.Scopes)
+	var out []string // the author's order, each scope once
+	for _, s := range se.Scopes {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	if len(out) > MaxScopes {
+		return nil
+	}
+	return out
 }
+
+// MaxScopes is the most scopes one challenge names; a refusal that names more is a plain denial.
+const MaxScopes = 32
 
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
