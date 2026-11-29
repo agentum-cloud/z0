@@ -20,6 +20,7 @@ func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	t.Run("Immutable", func(t *testing.T) { runImmutableAPI(t, mk) })
 	t.Run("Replay", func(t *testing.T) { runReplayAPI(t, mk) })
 	t.Run("NoPartialList", func(t *testing.T) { runNoPartialList(t, mk) })
+	t.Run("Expand", func(t *testing.T) { runExpandAPI(t, mk) })
 }
 
 // policyPages: a list under a rule with a filter goes past its first page, to the last, and a cursor made for the scope of one

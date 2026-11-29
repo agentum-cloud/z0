@@ -186,7 +186,11 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	switch {
 	case hyper:
 		var buf bytes.Buffer
-		_ = json.NewEncoder(&buf).Encode(h.recordDoc(req, res.rec, true))
+		doc := h.recordDoc(req, res.rec, true)
+		if res.embedded != nil {
+			doc["_embedded"] = res.embedded
+		}
+		_ = json.NewEncoder(&buf).Encode(doc)
 		body, ctype, etag = buf.Bytes(), mediaHyper, etagOf(model.Version(res.rec), true)
 		if code == http.StatusNoContent {
 			code = http.StatusOK
