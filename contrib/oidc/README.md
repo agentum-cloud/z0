@@ -23,7 +23,7 @@ It is a module of its own (`github.com/agentum-cloud/z0/contrib/oidc`), so z0 it
 
 The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
 (`WithKeyRefresh`): a client that sends random `kid`s makes one request per interval, not one per request. The price is that a key that
-rotates in is found at the first token after the interval. The discovery document and the key set are read up to 1 MiB, with a client
+rotates in is found at the first token after the interval. The discovery document and the key set are read up to 1 MiB, never through a redirect (a redirect is an outage), with a client
 that has a timeout of 10 s (`WithHTTPClient` gives another; its `Transport` is wrapped, never changed). `issuer` and the key set are `https`,
 or `http` on `localhost`, `127.0.0.1` or `::1`.
 
@@ -46,10 +46,10 @@ What is specific to a provider is one function, `WithClaims(func(claims map[stri
 `Principal` made above and returns the one to use; an error refuses the token. `Example` in `example_test.go` builds the scopes from
 Keycloak's `realm_access.roles`.
 
-- Keycloak: the roles are in `realm_access.roles` and `resource_access.<client>.roles` ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)).
-- Entra ID: `scp` is a space separated string of delegated scopes and `roles` an array of application permissions ([access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)); a rule decides on those, not on `name` or `email`.
-- Auth0: `scope` is a string (RFC 9068 profile), the `permissions` claim comes with the `access_token_authz` dialect, and a custom claim must have a namespaced name ([token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles), [custom claims](https://auth0.com/docs/secure/tokens/json-web-tokens/create-custom-claims)).
-- Google: its ID token has `iss` `https://accounts.google.com` and the `aud` is the client id of the app, not the address of your service ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)): use `WithAudience(clientID)` and have `WithClaims` return the `Principal` with `Audience` set to your `resource`. Anything else of a provider: provider specific, use `WithClaims`.
+- Keycloak: the default client scope `roles` has mappers that add the realm roles and the client roles to the token ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)); in a default realm they are `realm_access.roles` and `resource_access.<client>.roles`, but the claim names are the mappers' own: check yours (and see the `Example`).
+- Entra ID: `scp` is a space separated string of delegated scopes and `roles` an array of application permissions, and in a v2.0 token `aud` is always the client ID of the API, not an address ([access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)): map `Audience` as for Google. A token is v2.0 only when the app manifest sets `requestedAccessTokenVersion` to 2 (null and 1 give v1.0 tokens, whose `iss` is `https://sts.windows.net/<tenant id>/`; [access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)). The `common` discovery document says the issuer `https://login.microsoftonline.com/{tenantid}/v2.0`, a template: `New` refuses it, because its `issuer` is not the address asked for; use the tenant's own address.
+- Auth0: `scope` is a string, the `permissions` claim comes with the `access_token_authz` dialect ([token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles)), and a custom claim is added with a namespaced key in an Action ([custom claims](https://auth0.com/docs/secure/tokens/json-web-tokens/create-custom-claims)).
+- Google: only its ID tokens can be verified, their `aud` is the client ID of the app, and their `iss` is `https://accounts.google.com` **or** `accounts.google.com` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)): the exact check of `iss` refuses the second form, so use the issuer `https://accounts.google.com` and accept that. Its access tokens are not documented as JWTs: check the page before you rely on them. For the audience, `WithAudience(clientID)` and a `WithClaims` that sets `Audience` to your `resource` (tested: `TestAnIDTokenWithTheClientIDAsAudience`). An ID token is not an access token for your API; use one only when that is what your clients send.
 
 ## Two issuers
 
@@ -63,5 +63,5 @@ lists them in its metadata document.
 No login and no redirect, no session, no token issuing, no introspection: an opaque access token (RFC 7662) is refused as not a JWT, and
 checking one with the introspection endpoint of the provider is for later. It does not read `typ` or `azp`, and it does not revoke.
 
-Third-party modules: `github.com/coreos/go-oidc/v3` v3.21.0 (Apache-2.0), `github.com/go-jose/go-jose/v4` v4.1.4 (Apache-2.0), and
+Third-party modules: `github.com/coreos/go-oidc/v3` v3.21.0 (Apache-2.0), `github.com/go-jose/go-jose/v4` v4.1.9 (Apache-2.0), and
 `golang.org/x/oauth2` (BSD-3-Clause), besides those of z0 (see `THIRD_PARTY.md` at the root).
