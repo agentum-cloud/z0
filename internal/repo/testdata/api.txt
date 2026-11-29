@@ -1,76 +1,138 @@
-package z0 // import "github.com/agentum-cloud/z0"
+// The exported declarations of package z0, and the members of the types it aliases from internal/model. No comment, no body.
 
-Package z0 serves a declaration of resources as an HTTP API with its OpenAPI 3.1
-description, hypermedia and an explorer.
+func Allow(filters ...Filter) Decision
 
-A resource is a struct that embeds Schema and lists its [Field]s:
+type App struct {
+	// contains filtered or unexported fields
+}
 
-    type Order struct{ z0.Schema }
+func (a *App) Close()
 
-    func (Order) Fields() []z0.Field {
-    	return []z0.Field{
-    		z0.String("number").MaxLen(100).Unique().Filter(),
-    		z0.Enum("status").Values("new", "paid").Default("new").Optional(),
-    		z0.Int("total").Optional().Min(0),
-    	}
-    }
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
-A new resource is a new file in the schema package, then go generate ./...:
-the tool of this module writes schemas_gen.go, the explicit list of every type
-that embeds Schema, from the directive in main.go:
+func Bool(name string) *FieldBuilder
 
-    //go:generate go tool z0 generate ./z0/schema
+func CIDR(name string) *FieldBuilder
 
-and the program runs the list (there is no registry):
+func Date(name string) *FieldBuilder
 
-    func main() { z0.Run(schema.All) }
+func Decimal(name string, precision, scale int) *FieldBuilder
 
-CI keeps the list current with go generate ./... && git diff --exit-code.
+type Decision = model.Decision
 
-The resource is named after the type (Order is order, its plural is orders);
-a schema that has a Plural() string method names its own plural. Z0_STORE=memory
-keeps the records in memory.
+type Decision struct {
+	// contains filtered or unexported fields
+}
 
-Every record has the system fields id (a UUID v4), version (its ETag),
-created_at, updated_at and deleted_at with the matching _by fields; a client
-cannot write them (but a create may carry its own id, a UUID v4) and a schema
-cannot declare a field of the same name. Delete hides a record and restore
-brings it back. A POST or PATCH sent with an Idempotency-Key is made once
-however often it is sent. POST /batch makes up to 100 changes, to any resources,
-in one transaction. Errors are RFC 9457 problems. A list takes filters
-(?total_gte=5), a sort (?sort=-total) and a cursor; which fields allow it is
-declared with Filter and Sort, and the indexes come from the same declaration.
+func (d Decision) Allowed() bool
 
-A resource may declare a Policy() Rule: who may see and change which records,
-decided inside the transaction of every request, REST, /batch and MCP alike;
-once one resource has a rule, a resource without one refuses everything
-(docs/policy.md).
+func (d Decision) Conds() []Cond
 
-A resource may also declare a Hook() Hook: it fills or refuses the record of a
-create, an update and a patch before the rule sees it (docs/schema.md).
+func Deny() Decision
 
-WithHandler hands every successful write of the resources you name (of every
-resource when you name none) to a function of yours as an Event, written in the
-transaction of the write and delivered at least once, retried with a back-off,
-so the function must do its effect once per Event.ID. The function gets the
-app's API and writes back through it as an actor it picks with WithActor,
-with the Idempotency-Key Event.ID; a policy decides what that actor may do
-(docs/outbox.md).
+func Domain(name string) *FieldBuilder
 
-WithMiddleware wraps every path in a handler of yours, such as authentication
-that calls WithActor; it runs inside the Host check and the deadline, around
-every path.
+type Edge interface {
+	// contains filtered or unexported methods
+}
 
-# Stability
+type EdgeBuilder struct {
+	// contains filtered or unexported fields
+}
 
-Before v1.0.0 a Promised item changes only in a minor release, under Breaking in
-the changelog, never in a patch; after v1.0.0 only in a major; an Experimental
-item may change in any minor release and must be promoted or deleted within
-two minors; what is not listed is not promised, and the Go API is not promised
-before v1.0.0. docs/stability.md is the list (a draft until the first tag),
-with the tier of each item and the test that pins it.
+func (b *EdgeBuilder) Optional() *EdgeBuilder
 
-CONSTANTS
+func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
+
+func (b *EdgeBuilder) Unique() *EdgeBuilder
+
+func Email(name string) *FieldBuilder
+
+func Enum(name string) *FieldBuilder
+
+func Eq(field string, v any) Filter
+
+type Event struct {
+	ID       string
+	Resource string
+	RecordID string
+	Op       Op
+	Version  int64
+	Actor    string
+	At       time.Time
+}
+
+type Field interface {
+	// contains filtered or unexported methods
+}
+
+type FieldBuilder struct {
+	// contains filtered or unexported fields
+}
+
+func (b *FieldBuilder) Comment(text string) *FieldBuilder
+
+func (b *FieldBuilder) Default(v any) *FieldBuilder
+
+func (b *FieldBuilder) Filter() *FieldBuilder
+
+func (b *FieldBuilder) Immutable() *FieldBuilder
+
+func (b *FieldBuilder) Max(n int64) *FieldBuilder
+
+func (b *FieldBuilder) MaxLen(n int) *FieldBuilder
+
+func (b *FieldBuilder) Min(n int64) *FieldBuilder
+
+func (b *FieldBuilder) MinLen(n int) *FieldBuilder
+
+func (b *FieldBuilder) Optional() *FieldBuilder
+
+func (b *FieldBuilder) Sort() *FieldBuilder
+
+func (b *FieldBuilder) Unique() *FieldBuilder
+
+func (b *FieldBuilder) Values(v ...string) *FieldBuilder
+
+type Filter = model.Cond
+
+type Filter struct {
+	Field string
+	Type  Type
+	Op    Op
+	Value any
+}
+
+func Gt(field string, v any) Filter
+
+func Gte(field string, v any) Filter
+
+type Hook = model.Hook
+
+type Hook func(ctx context.Context, req Request, rec map[string]any) error
+
+func IP(name string) *FieldBuilder
+
+func In(field string, vs ...any) Filter
+
+func InMemory() Option
+
+func Int(name string) *FieldBuilder
+
+type Interface interface {
+	Fields() []Field
+	// contains filtered or unexported methods
+}
+
+func Lt(field string, v any) Filter
+
+func Lte(field string, v any) Filter
+
+func New(schemas []Interface, opts ...Option) (*App, error)
+
+type Op = model.Action
+
+type Op string
 
 const (
 	OpGet     = model.ActionGet
@@ -81,514 +143,19 @@ const (
 	OpDelete  = model.ActionDelete
 	OpRestore = model.ActionRestore
 )
-    The operations a Rule is asked about.
-
-
-FUNCTIONS
-
-func New(schemas []Interface, opts ...Option) (*App, error)
-    New validates the schemas, opens the store and returns the service.
-    The schemas are the generated list (schema.All), or the types by hand. The
-    store is the one WithPool or InMemory names, else the one the environment
-    names: DATABASE_URL, or Z0_STORE=memory. New checks a database against the
-    declarations, as Run does at start, and listens on nothing.
-
-    A request has no actor unless a handler before the App gives its context
-    one with WithActor; the actor fills created_by and updated_by, and owns the
-    Idempotency-Keys of its requests. There is no authentication in z0 itself,
-    so whoever reaches the App can read and delete every record. A request
-    has 30 seconds to be answered: that is the deadline of its context, so a
-    statement that runs longer is cancelled on the server. Every request must
-    carry a Host that is an IP address, localhost or a name of Z0_ALLOWED_HOSTS
-    (a comma list; the public name of a deployment behind a proxy goes there),
-    else it is refused with 403 invalid_host.
-
-func Run(schemas []Interface, opts ...Option)
-    Run is the program of the application: it runs the command of os.Args over
-    schemas, the explicit list of the schema types such as schema.All, and
-    exits with 0 when it went well, 1 when it could not do the work (a database
-    that does not answer, a start check that failed; also when migrate lint or
-    check found something), 2 when the command line or the environment is wrong
-    (an unknown command or flag, a variable with a bad value, two variables in
-    conflict).
-
-    The commands are serve (the default; it answers until SIGINT or SIGTERM),
-    ddl, mcp (MCP on stdin and stdout against the same service, with the same
-    environment), migrate diff NAME, migrate lint, migrate check and migrate
-    hash.
-
-    The environment says where the records are kept: DATABASE_URL is
-    a PostgreSQL whose tables the team made from the output of ddl,
-    Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing;
-    both set is refused). PORT says the port of localhost (localhost:8080
-    when it is not set); Z0_LISTEN=host:port binds as given (":8080" is every
-    interface, and says on stderr that nobody is authenticated; PORT with
-    it is exit 2); Z0_SCHEMA_CHECK=warn lets serve start on a database that
-    differs from the declarations (but not on one that lacks a unique index);
-    Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations
-    on.
-
-func WithActor(ctx context.Context, id string) context.Context
-    WithActor returns a context that names who is acting. A handler in front
-    of the App that has authenticated the request calls it, and passes the
-    request on with the new context. An id that is not valid text (a NUL byte,
-    invalid UTF-8) is refused with 400 invalid_header before any rule runs;
-    the id is never changed.
-
-
-TYPES
-
-type App struct {
-	// Has unexported fields.
-}
-    App is the service of a set of schemas: the API, /openapi.json, the explorer
-    and /mcp (unless WithoutMCP) behind one http.Handler. Run makes one and
-    listens; an application that has its own server, router or authentication
-    makes one with New and mounts it. Call App.Close when done.
-
-func (a *App) Close()
-    Close stops what New started, the purge of old Idempotency-Keys and the
-    delivery of a WithHandler handler, and closes the connection pool New
-    opened; a pool given by WithPool stays open. It waits for the purge to stop
-    and for the handler in flight (up to 30 seconds, then the message stays
-    claimed until its lease ends), and may be called twice.
-
-func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
-    ServeHTTP serves every path of the service. A request whose Host is not an
-    IP address, localhost or a name of Z0_ALLOWED_HOSTS (the public name of
-    a deployment behind a proxy) is refused with 403 invalid_host (a page of
-    another site can make a browser reach this address under its own name),
-    and so is a cross-origin write of a browser (403 invalid_origin).
-
-type Decision = model.Decision
-    Decision is a rule's answer: Allow with a scope, or Deny. The zero Decision
-    denies.
-
-func Allow(filters ...Filter) Decision
-    Allow allows what satisfies every filter (they are ANDed; none allows every
-    record). For a get, a list and a delete the scope says which records the
-    actor can see or change; for a create, an update and a patch the new record
-    must satisfy it.
-
-func Deny() Decision
-    Deny refuses the request.
-
-type Edge interface {
-	// Has unexported methods.
-}
-    Edge is a reference from the resource that declares it to another. It is
-    made by To only.
-
-type EdgeBuilder struct {
-	// Has unexported fields.
-}
-    EdgeBuilder is an edge and what it allows; every method returns it. An edge
-    is required unless EdgeBuilder.Optional says so.
-
-func To(name string, target Interface) *EdgeBuilder
-    To is an edge from the resource that declares it, which holds the key,
-    to the resource target. The edge named "customer" gives the record a field
-    customer_id, the id of a live record of the target; the target gets the
-    link back, named for the plural of the resource that holds the key. A schema
-    declares its edges with a method Edges() []Edge.
-
-        func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
-
-func (b *EdgeBuilder) Optional() *EdgeBuilder
-    Optional lets a write leave the edge out or null.
-
-func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
-    Ref names the link back on the target; it is needed when two edges of one
-    resource name the same target.
-
-func (b *EdgeBuilder) Unique() *EdgeBuilder
-    Unique allows one live record of the resource for each record of the target:
-    a one-to-one edge.
-
-type Event struct {
-	ID       string    // the message's id, stable across redeliveries: deduplicate by it
-	Resource string    // the resource name
-	RecordID string    // the id of the record the write touched
-	Op       Op        // OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore
-	Version  int64     // the record's version after the write
-	Actor    string    // who wrote, "" when no actor
-	At       time.Time // when the write was made
-}
-    Event is what a write did, handed to the handler of WithHandler. It holds
-    ids and metadata, never the record's data: the handler reads the record if
-    it needs it. Delivery is at least once, so the handler does its effect once
-    per ID.
-
-type Field interface {
-	// Has unexported methods.
-}
-    Field is one field of a Schema. It is made by the builders String, Int,
-    Bool, Time, Text, Date, Decimal, IP, CIDR, Email, Phone, URL, Domain and
-    Enum only.
-
-type FieldBuilder struct {
-	// Has unexported fields.
-}
-    FieldBuilder is a field and what it allows; every method returns it. A field
-    is required unless FieldBuilder.Optional says so.
-
-func Bool(name string) *FieldBuilder
-    Bool is true or false.
-
-func CIDR(name string) *FieldBuilder
-    CIDR is an IP network such as 10.0.0.0/8, with no host bits set.
-
-func Date(name string) *FieldBuilder
-    Date is a calendar day, written 2026-11-28; Time keeps an instant and Date a
-    day with no hour or zone.
-
-func Decimal(name string, precision, scale int) *FieldBuilder
-    Decimal is an exact number of at most precision digits, scale of them after
-    the point, held as numeric(precision, scale) and written as a JSON string
-    such as "12.50": never a float.
-
-func Domain(name string) *FieldBuilder
-    Domain is a domain name.
-
-func Email(name string) *FieldBuilder
-    Email is an email address, kept in lower case.
-
-func Enum(name string) *FieldBuilder
-    Enum is a text field with a list of the only values it may have;
-    FieldBuilder.Values gives the list.
-
-func IP(name string) *FieldBuilder
-    IP is an IPv4 or IPv6 address.
-
-func Int(name string) *FieldBuilder
-    Int is a whole number.
-
-func Phone(name string) *FieldBuilder
-    Phone is a phone number.
-
-func String(name string) *FieldBuilder
-    String is a text field.
-
-func Text(name string) *FieldBuilder
-    Text is a long text, up to 1,048,576 characters (counted as characters,
-    not bytes: up to 4 MiB in UTF-8) unless MaxLen says less; String stays for
-    short values. It has no index: it cannot be Unique or Sort, and Filter lets
-    a list match it exactly without one.
-
-func Time(name string) *FieldBuilder
-    Time is a point in time.
-
-func URL(name string) *FieldBuilder
-    URL is a web address.
-
-func (b *FieldBuilder) Comment(text string) *FieldBuilder
-    Comment describes the field in words for people and agents: it is the
-    description of the field in the OpenAPI document and in the forms of the
-    hypermedia API (so the explorer and the MCP tools show it). It is 1 to 500
-    characters.
-
-func (b *FieldBuilder) Default(v any) *FieldBuilder
-    Default is the value a create or an update gives the field when the body has
-    none.
-
-func (b *FieldBuilder) Filter() *FieldBuilder
-    Filter lets a list be filtered by the field, and gives it an index.
-
-func (b *FieldBuilder) Immutable() *FieldBuilder
-    Immutable lets a create set the field and no later write change it:
-    a replace or a patch that ends with another value of it (a hook's change
-    counts) answers 400 invalid_record, and one that repeats the value or,
-    in a patch, leaves it out is fine.
-
-func (b *FieldBuilder) Max(n int64) *FieldBuilder
-    Max sets the largest value an Int field may hold; a larger one answers 400.
-
-func (b *FieldBuilder) MaxLen(n int) *FieldBuilder
-    MaxLen sets the most characters (code points) a text field may hold;
-    a longer value answers 400.
-
-func (b *FieldBuilder) Min(n int64) *FieldBuilder
-    Min sets the smallest value an Int field may hold; a smaller one answers
-    400.
-
-func (b *FieldBuilder) MinLen(n int) *FieldBuilder
-    MinLen sets the fewest characters (code points) a text field may hold;
-    a shorter value answers 400.
-
-func (b *FieldBuilder) Optional() *FieldBuilder
-    Optional lets a write leave the field out or null.
-
-func (b *FieldBuilder) Sort() *FieldBuilder
-    Sort lets a list be sorted by the field, and gives it an index. Only a
-    required Int, Time, Date or Decimal can be sorted.
-
-func (b *FieldBuilder) Unique() *FieldBuilder
-    Unique allows no two live records the same value; a write that would make
-    one answers 409.
-
-func (b *FieldBuilder) Values(v ...string) *FieldBuilder
-    Values lists the values of an Enum; on any other field it is an error of the
-    schema.
-
-type Filter = model.Cond
-    Filter is a condition of a scope, made by Eq, In, Lt, Lte, Gt or Gte.
-
-func Eq(field string, v any) Filter
-    Eq is the filter field = v.
-
-func Gt(field string, v any) Filter
-    Gt is the filter field > v; see Lt.
-
-func Gte(field string, v any) Filter
-    Gte is the filter field >= v; see Lt.
-
-func In(field string, vs ...any) Filter
-    In is the filter that field (id, a Ref or an Enum) is one of vs (1 to 200
-    values).
-
-func Lt(field string, v any) Filter
-    Lt is the filter field < v; Lte, Gt and Gte are field <= v, > v and >= v.
-    The field must have an order: an Int, a Time (also created_at and
-    updated_at), a Date or a Decimal; a scope that asks it of another type is an
-    error, and refuses the request. A record that has no value for the field is
-    outside the scope. On a list, a range on a field without an index scans.
-
-func Lte(field string, v any) Filter
-    Lte is the filter field <= v; see Lt.
-
-type Hook = model.Hook
-    A Hook completes or refuses the record of a create, an update and a patch.
-    A schema type declares one with func (T) Hook() z0.Hook. It runs in the
-    transaction of the write, after the record is stamped (a create) or merged
-    (an update, a patch) and before the rule is asked about it, so the rule and
-    the scope see the record the hook leaves.
-
-    req holds the Resource, the Actor, the Op and Old, the record as stored
-    (nil for a create); its New is nil, since rec is the new record:
-    a copy of it, with its system fields, in the Record form of a Request.
-    The hook changes rec, and the engine takes it back when the hook returns
-    nil; the hook changes nothing else, and it has no Reader. It must be pure:
-    a serialization failure runs the transaction again, and the hook with it.
-    The engine undoes a change of id, version and the other system fields,
-    removes the members the hook set to nil and holds the record to the declared
-    fields again, as a client's record is.
-
-    An error the hook returns refuses the write with a 422 (code hook_refused)
-    and its text, which is sent to the client: keep the data of records out of
-    it. A refusal of a record the actor cannot get is a 404, as any refusal is,
-    and the text is then not sent. A hook that panics refuses as an error does,
-    with the text "the hook failed"; the panic is logged at error level.
-    A delete and a restore, and an idempotent replay, run no hook.
-
-    A field the hook fills must be optional or have a default: the body of a
-    create or an update is checked before the engine.
-
-type Interface interface {
-	Fields() []Field
-	// Has unexported methods.
-}
-    Interface is what a list of schemas holds: a type that embeds Schema and
-    has a Fields method. It cannot be implemented without embedding Schema,
-    so a type that does not is refused when the program is compiled.
-
-type Op = model.Action
-    Op is what a request does to a resource.
 
 type Option func(*config)
-    Option changes what Run serves.
 
-func InMemory() Option
-    InMemory makes the App keep its records in memory, lost at exit: for tests
-    and trials. It cannot be used with WithPool.
-
-func WithBasePath(path string) Option
-    WithBasePath says the service is reached under path, such as "/api",
-    when a reverse proxy removes it before the request arrives.
-
-func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option
-    WithHandler makes every successful write of the named resources (of
-    every resource when none is named) leave an Event in the outbox, in the
-    transaction of the write, and delivers each to h from the running App (see
-    New, Run) at least once: h must do its effect once per Event.ID. A name
-    that is no resource of the app is refused, by New and by Run (exit 2).
-    Without it nothing changes: no table, no message, no runner. With it the
-    database needs the table z0_outbox, which the output of ddl and migrate diff
-    then hold (docs/outbox.md).
-
-    api is the handler of the App's own API, without the Host check,
-    the deadline and the WithMiddleware functions of requests from outside.
-    h writes back through it as a request like any other, as an actor it picks
-    with WithActor (the anonymous actor else), and the policy decides what
-    that actor may do; h has no standing of its own. Give the write-back the
-    Idempotency-Key Event.ID: then it is made once however often the event is
-    delivered.
-
-func WithMiddleware(mw func(http.Handler) http.Handler) Option
-    WithMiddleware wraps every path of the service (the API, /openapi.json,
-    the explorer, /mcp and /healthz) in mw, after the 30 second deadline and
-    the Host and Origin check, so a request of a foreign Host never reaches it.
-    Given several, the first given is the outermost. The in-process hop of /mcp
-    to the API does not run it again; the actor it set with WithActor still
-    arrives.
-
-func WithPool(pool *pgxpool.Pool) Option
-    WithPool makes the App use pool, which the caller opened and closes;
-    App.Close leaves it open. It cannot be used with InMemory or Z0_STORE.
-    A pool you build lacks the cancel-request watcher z0 sets on its own pool,
-    so a cancelled request closes its connection instead of keeping it.
-
-func WithoutExplorer() Option
-    WithoutExplorer leaves out the page at /_explorer, which draws the links,
-    fields and controls of what it opens.
-
-func WithoutMCP() Option
-    WithoutMCP leaves out /mcp, the MCP server that lets an AI agent open and
-    run what the API offers; it is on by default. There is no authentication
-    yet, so /mcp has the same exposure as the API.
+func Phone(name string) *FieldBuilder
 
 type Reader = model.Reader
-    Reader reads, in the transaction of the request, the live records of
-    any resource as they are: no policy applies to it, so a rule can read
-    memberships and grants as resources of their own. List returns up to limit
-    (1 to 200) records that satisfy every filter, oldest first.
-
-type Request = model.Request
-    Request is what a Rule is asked: Actor is the id given to WithActor ("" when
-    anonymous), Op what is done to Resource, and IncludeDeleted is set for a get
-    or a list that asks for deleted records too. A write to an id has Old, the
-    record as stored (a restore: deleted or not), and New, the record it leaves
-    (nil for a delete and a restore); a create has only New; a get and a list
-    have neither. The maps are copies, with the values of a record as a client
-    sees them: an Int is a json.Number, a Time a string. The rule is not asked
-    about an id that has no record. A write to an id that the rule refuses,
-    and whose record the actor cannot get, answers 404, as an absent id does.
-
-type Rule = model.Rule
-    A Rule decides what an actor may do with a resource. A schema type declares
-    one with func (T) Policy() z0.Rule. The rule is asked in the transaction of
-    the request, for a get, a list and every write; it reads through the Reader
-    and answers with a Decision. It must be a pure function of its arguments
-    and its reads: a serialization failure runs the transaction again, and the
-    rule with it. An error the rule returns refuses the request (403, logged,
-    never shown to the client); an error of the Reader is the database's and is
-    not a refusal.
-
-    The rule runs inside the transaction and the Reader takes no context: a rule
-    that blocks (a network call, a lock) holds the transaction, and the timeout
-    of the request does not reach it, so a rule waits on nothing but the Reader.
-    A rule that panics is recovered and refuses the request as an error of the
-    rule does; the panic is logged at error level with the resource and never
-    shown.
-
-    A get of a deleted record asks the rule twice: first as for a live one,
-    then with IncludeDeleted set; a refusal of the second is a 404.
-
-    Once any resource declares a policy, a resource with none refuses
-    everything.
-
-type Schema struct{}
-    Schema is embedded in the struct that declares one resource; the struct's
-    name is the resource's name. It declares fields with a method Fields()
-    []Field, may name its plural with Plural() string, and may declare
-    references to other resources with Edges() []Edge and a policy with Policy()
-    Rule.
-
-        type Order struct{ z0.Schema }
-
-        func (Order) Fields() []z0.Field {
-        	return []z0.Field{z0.String("number").MaxLen(100).Unique(), z0.Int("total").Optional()}
-        }
-
-
-// ---- the members of Decision, defined in internal/model ----
-
-package model // import "github.com/agentum-cloud/z0/internal/model"
-
-type Decision struct {
-	// Has unexported fields.
-}
-    Decision is a rule's answer: a scope or a denial. The zero Decision is a
-    denial, so a rule that returns it by mistake refuses.
-
-func Allow(conds ...Cond) Decision
-    Allow is the decision to allow what satisfies every cond; none allows every
-    record.
-
-func Deny() Decision
-    Deny is the decision to refuse.
-
-func (d Decision) Allowed() bool
-    Allowed says whether d allows anything; Conds are the conditions of the
-    scope.
-
-func (d Decision) Conds() []Cond
-
-
-// ---- the members of Filter, defined in internal/model ----
-
-package model // import "github.com/agentum-cloud/z0/internal/model"
-
-type Filter struct {
-	Field string
-	Type  Type
-	Op    Op
-	Value any
-}
-    Filter is one condition of a list: the field, a comparison and a value in
-    its Record form (a string, a json.Number or a bool). A NULL never matches.
-
-
-// ---- the members of Hook, defined in internal/model ----
-
-package model // import "github.com/agentum-cloud/z0/internal/model"
-
-type Hook func(ctx context.Context, req Request, rec map[string]any) error
-    A Hook completes or refuses the record of a create, an update and a patch,
-    before the rule is asked about it: req has the Resource, the Actor, the Op
-    and Old (the stored record; nil for a create), and rec is a copy of the new
-    record, with its system fields, in the Record form. The hook changes rec
-    (the engine takes it back when the hook returns nil); an error refuses the
-    write. It must be pure: the transaction may run again, and the hook with it.
-    It has no Reader.
-
-
-// ---- the members of Op, defined in internal/model ----
-
-package model // import "github.com/agentum-cloud/z0/internal/model"
-
-type Op string
-    Op is the comparison of a Filter. Ops is its one table: a Store,
-    the filter parameters and OpenAPI all read it, so a new Op is a row there
-    and a constant here. A Store given an Op that is not a row fails; it never
-    guesses.
-
-const (
-	Eq  Op = "eq"
-	Gt  Op = "gt"
-	Gte Op = "gte"
-	Lt  Op = "lt"
-	Lte Op = "lte"
-	In  Op = "in" // the value of its Filter is a []any of one to MaxLimit values of the field
-)
-
-// ---- the members of Reader, defined in internal/model ----
-
-package model // import "github.com/agentum-cloud/z0/internal/model"
 
 type Reader interface {
 	Get(resource, id string) (map[string]any, bool, error)
 	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
 }
-    Reader reads the transaction of the request, as it is: no rule applies to
-    it. Get returns a live record; List returns up to limit (1 to MaxLimit)
-    live records of resource that satisfy every cond, oldest first. An error
-    that is the database's is returned as it is, so that the Store can run the
-    transaction again.
 
-
-// ---- the members of Request, defined in internal/model ----
-
-package model // import "github.com/agentum-cloud/z0/internal/model"
+type Request = model.Request
 
 type Request struct {
 	Resource, Actor string
@@ -596,19 +163,43 @@ type Request struct {
 	IncludeDeleted  bool
 	Old, New        map[string]any
 }
-    Request is what a Rule is asked: who (Actor is "" when anonymous), what
-    and on which resource. IncludeDeleted is set for a get or a list that asks
-    for deleted records too. A write has the record before it (Old, as stored;
-    nil for a create) and after it (New; nil for a delete and a restore);
-    both are nil for a get and a list. Values are in the Record form.
 
-
-// ---- the members of Rule, defined in internal/model ----
-
-package model // import "github.com/agentum-cloud/z0/internal/model"
+type Rule = model.Rule
 
 type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
-    A Rule decides what an actor may do with a resource. It must be a pure
-    function of its arguments and its reads: the transaction may run again,
-    and so the rule.
 
+func Run(schemas []Interface, opts ...Option)
+
+type Schema struct{}
+
+func String(name string) *FieldBuilder
+
+func Text(name string) *FieldBuilder
+
+func Time(name string) *FieldBuilder
+
+func To(name string, target Interface) *EdgeBuilder
+
+func URL(name string) *FieldBuilder
+
+func WithActor(ctx context.Context, id string) context.Context
+
+func WithBasePath(path string) Option
+
+func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option
+
+func WithMiddleware(mw func(http.Handler) http.Handler) Option
+
+func WithPool(pool *pgxpool.Pool) Option
+
+func WithoutExplorer() Option
+
+func WithoutMCP() Option
+
+func (e *declError) Error() string
+
+func (nopWriteCloser) Close() error
+
+func (p pos) String() string
+
+func (e setupError) Unwrap() error

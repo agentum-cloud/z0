@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -25,12 +26,12 @@ import (
 type goFile struct {
 	path string
 	test bool
+	fset *token.FileSet
 	f    *ast.File
 }
 
-// goFiles parses every Go file of the module (not the examples, the testdata and the nested module).
-func goFiles(t *testing.T) []goFile {
-	t.Helper()
+// goFiles parses, once, every Go file of the module (not the examples, the testdata and the nested module).
+var goFiles = sync.OnceValues(func() ([]goFile, error) {
 	var out []goFile
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -42,15 +43,13 @@ func goFiles(t *testing.T) []goFile {
 		if d.IsDir() || !strings.HasSuffix(path, ".go") {
 			return nil
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		out = append(out, goFile{filepath.ToSlash(path), strings.HasSuffix(path, "_test.go"), f})
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		out = append(out, goFile{filepath.ToSlash(path), strings.HasSuffix(path, "_test.go"), fset, f})
 		return err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
+	return out, err
+})
 
 func str(e ast.Expr) string {
 	if l, ok := e.(*ast.BasicLit); ok && l.Kind == token.STRING {
@@ -70,12 +69,24 @@ func typeName(e ast.Expr) string {
 	return ""
 }
 
+// files is goFiles, or the end of the test.
+func files(t *testing.T) []goFile {
+	t.Helper()
+	fs, err := goFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fs
+}
+
 var (
-	inLiteral = regexp.MustCompile(`\bz0_[a-z][a-z_]*|\bz0\.[a-z]+|application/vnd\.z0\+json|schemas_gen\.go`)
-	codeName  = regexp.MustCompile(`^[cC]ode[A-Z]`)
+	headerCall = regexp.MustCompile(`Header(\(\))?\.(Set|Get|Add|Values|Del)$`)
+	inLiteral  = regexp.MustCompile(`\bz0_[a-z][a-z_]*|\bz0\.[a-z]+|application/vnd\.z0\+json|schemas_gen\.go|atlas\.sum`)
+	codeName   = regexp.MustCompile(`^[cC]ode[A-Z]`)
 )
 
-// surfaces enumerates from the code what the file must list: token -> kind.
+// surfaces enumerates from the code what the file must list: token -> kind. What it cannot see is a name built at run time, passed
+// through a variable or declared in another package; an environment variable read by such a name is an error.
 func surfaces(t *testing.T) map[string]string {
 	t.Helper()
 	found := map[string]string{}
@@ -86,8 +97,9 @@ func surfaces(t *testing.T) map[string]string {
 			}
 		}
 	}
-	for _, g := range goFiles(t) {
+	for _, g := range files(t) {
 		in := func(suffix string) bool { return strings.HasSuffix(g.path, suffix) }
+		held := map[string]bool{} // the variables that hold a Header() of the file: h := w.Header()
 		ast.Inspect(g.f, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.BasicLit:
@@ -98,13 +110,20 @@ func surfaces(t *testing.T) map[string]string {
 						}
 					}
 				}
+			case *ast.AssignStmt:
+				if c, ok := n.Rhs[0].(*ast.CallExpr); ok && strings.HasSuffix(types.ExprString(c.Fun), "Header") {
+					held[types.ExprString(n.Lhs[0])] = true
+				}
 			case *ast.CallExpr:
 				name, arg := typeName(n.Fun), func(i int) string { return "" }
 				if len(n.Args) > 0 {
 					arg = func(i int) string { return str(n.Args[min(i, len(n.Args)-1)]) }
 				}
-				switch {
+				switch call := types.ExprString(n.Fun); {
 				case strings.EqualFold(name, "getenv") || strings.EqualFold(name, "lookupenv"):
+					if arg(0) == "" && !g.test {
+						t.Errorf("%s reads an environment variable by a name that is not a literal: docs/stability.md cannot list it", g.path)
+					}
 					add("env", arg(0))
 				case g.test:
 				case name == "HandleFunc" || name == "Handle":
@@ -112,14 +131,13 @@ func surfaces(t *testing.T) map[string]string {
 				case name == "WithPage" && len(n.Args) > 1:
 					add("route", arg(1))
 				case name == "op" && in("rest/operations.go"): // op(name, id, method, path, ...): a route and a control
-					m := strings.ToUpper(strings.TrimPrefix(typeName(n.Args[2]), "Method"))
-					add("route", m+" /{plural}"+str(n.Args[3]))
+					add("route", strings.ToUpper(strings.TrimPrefix(typeName(n.Args[2]), "Method"))+" /{plural}"+str(n.Args[3]))
 					add("control", arg(0))
-				case slices.Contains([]string{"String", "Bool"}, name) && slices.Contains([]string{"f.", "fs."}, recvOf(n.Fun)):
+				case (name == "String" || name == "Bool") && (strings.HasPrefix(call, "f.") || strings.HasPrefix(call, "fs.")):
 					if arg(0) != "" {
 						add("flag", "-"+arg(0))
 					}
-				case slices.Contains([]string{"Set", "Get", "Add", "Values", "Del"}, name) && strings.Contains(types.ExprString(n.Fun), "eader"):
+				case headerCall.MatchString(call) || held[strings.TrimSuffix(call, "."+name)] && slices.Contains([]string{"Set", "Get", "Add", "Values", "Del"}, name):
 					add("header", arg(0))
 				}
 			case *ast.CompositeLit:
@@ -135,8 +153,8 @@ func surfaces(t *testing.T) map[string]string {
 					add("query", str(n.Value))
 				}
 			case *ast.BinaryExpr: // z0 init, z0 generate
-				if in("cmd/z0/main.go") && !g.test && (n.Op == token.EQL || n.Op == token.NEQ) {
-					add("command", "z0 "+str(n.Y))
+				if v := str(n.Y); in("cmd/z0/main.go") && !g.test && v != "" && (n.Op == token.EQL || n.Op == token.NEQ) {
+					add("command", "z0 "+v)
 				}
 			case *ast.ValueSpec:
 				if g.test {
@@ -160,8 +178,13 @@ func surfaces(t *testing.T) map[string]string {
 						}
 					case id.Name == "commands" && in("commands.go"):
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
-							use := str(e.(*ast.CompositeLit).Elts[0])
-							add("command", strings.Join(words(use), " "))
+							var cmd []string // "migrate diff NAME" is migrate diff: NAME is an argument
+							for _, w := range strings.Fields(strings.Trim(str(e.(*ast.CompositeLit).Elts[0]), "[]")) {
+								if w != strings.ToUpper(w) {
+									cmd = append(cmd, w)
+								}
+							}
+							add("command", strings.Join(cmd, " "))
 						}
 					}
 				}
@@ -169,22 +192,8 @@ func surfaces(t *testing.T) map[string]string {
 			return true
 		})
 	}
-	delete(found, "z0 ") // the BinaryExpr rule meets the other comparisons of main.go too
 	return found
 }
-
-func words(use string) []string {
-	var w []string
-	for _, x := range strings.Fields(strings.Trim(use, "[]")) {
-		if x != strings.ToUpper(x) { // NAME is an argument
-			w = append(w, x)
-		}
-	}
-	return w
-}
-
-// recvOf is the receiver of a method call, with its dot: "f." for f.String.
-func recvOf(fun ast.Expr) string { r, _, _ := strings.Cut(types.ExprString(fun), "."); return r + "." }
 
 var (
 	backticked = regexp.MustCompile("`([^`]+)`")
@@ -192,26 +201,41 @@ var (
 )
 
 // TestStabilityIsComplete: every surface of the code has a row of docs/stability.md and every backticked surface of a row is in the
-// code; a row has a tier, and a Promised or Experimental row names tests that exist ("no test, no promise").
+// code; a row has a tier and four cells, and a Promised or Experimental row names tests that exist ("no test, no promise").
 func TestStabilityIsComplete(t *testing.T) {
-	found, rowTokens, funcs := surfaces(t), map[string]bool{}, testFuncs(t)
-	for _, row := range strings.Split(read(t, "docs/stability.md"), "\n") {
+	found, rowTokens := surfaces(t), map[string]bool{}
+	funcs := map[string]bool{}
+	for _, g := range files(t) {
+		for _, d := range g.f.Decls {
+			if f, ok := d.(*ast.FuncDecl); ok && g.test && f.Recv == nil && strings.HasPrefix(f.Name.Name, "Test") {
+				funcs[f.Name.Name] = true
+			}
+		}
+	}
+	for i, row := range strings.Split(read(t, "docs/stability.md"), "\n") {
+		if !strings.HasPrefix(row, "| ") {
+			continue
+		}
 		cells := strings.Split(strings.Trim(row, "| "), " | ")
-		if !strings.HasPrefix(row, "| ") || len(cells) != 4 || cells[0] == "Surface" || strings.HasPrefix(cells[0], "---") {
+		if cells[0] == "Surface" {
+			continue
+		}
+		if len(cells) != 4 {
+			t.Errorf("docs/stability.md:%d has %d cells, not 4 (a | in a note?): %.60s", i+1, len(cells), row)
 			continue
 		}
 		for _, m := range backticked.FindAllStringSubmatch(cells[0], -1) {
 			rowTokens[m[1]] = true
 		}
 		pins := testName.FindAllString(cells[2], -1)
-		switch tier := cells[1]; {
+		switch tier, pinned := cells[1], strings.Join(pins, ", ") == cells[2] && len(pins) > 0; {
 		case !slices.Contains([]string{"Promised", "Experimental", "Not promised"}, tier):
 			t.Errorf("row %q: the tier %q is none of Promised, Experimental, Not promised", cells[0], tier)
-		case (tier == "Not promised") != (cells[2] == "none") || (cells[2] != "none") != (len(pins) > 0):
-			t.Errorf("row %q: a Not promised row says none, any other row names the tests that pin it (got %q)", cells[0], cells[2])
+		case tier == "Not promised" && cells[2] != "none", tier != "Not promised" && !pinned:
+			t.Errorf("row %q: a Not promised row says none, any other row names the tests that pin it, separated by commas (got %q)", cells[0], cells[2])
 		}
 		for _, p := range pins {
-			if !slices.Contains(funcs, p) {
+			if !funcs[p] {
 				t.Errorf("row %q: the pin %s is not a test of the module", cells[0], p)
 			}
 		}
@@ -226,17 +250,4 @@ func TestStabilityIsComplete(t *testing.T) {
 			t.Errorf("the row `%s` of docs/stability.md names no surface of the code any more (a name in plain words is not checked)", tok)
 		}
 	}
-}
-
-// testFuncs lists the Test functions of the module.
-func testFuncs(t *testing.T) []string {
-	var names []string
-	for _, g := range goFiles(t) {
-		for _, d := range g.f.Decls {
-			if f, ok := d.(*ast.FuncDecl); ok && g.test && f.Recv == nil && strings.HasPrefix(f.Name.Name, "Test") {
-				names = append(names, f.Name.Name)
-			}
-		}
-	}
-	return names
 }
