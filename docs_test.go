@@ -102,7 +102,7 @@ func TestWithDocsMergesTheRoutes(t *testing.T) {
 		}
 	}
 	walk(doc)
-	// The entry and the MCP tools are not changed by it: the same document of them with and without.
+	// The entry is not changed by it (the MCP server is not given the fragment at all).
 	_, ts := memoryApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"), WithDocs([]byte(authFragment)))
 	_, plain := memoryApp(t, []Interface{Order{}}, WithPublic(h, "/auth/login", "/auth/token"))
 	if _, a := sendAccept(t, ts.URL+"/", "application/vnd.z0+json"); true {
@@ -127,11 +127,13 @@ func sendAccept(t *testing.T, url, accept string) (int, string) {
 
 // Without bearer or without a fragment nothing else moves, and a route that omits security gets the empty one.
 func TestWithDocsDefaultsSecurity(t *testing.T) {
-	frag := `{"paths": {"/hello": {"get": {"responses": {"200": {"description": "hi"}}}}}}`
+	frag := `{"paths": {"/hello": {"summary": "s", "description": "d", "x-a": 1, "parameters": [], "servers": [], "get": {"responses": {"200": {"description": "hi"}}}, "delete": {"responses": {"204": {"description": "gone"}}}}}}`
 	doc := docsOf(t, WithPublic(http.NotFoundHandler(), "/hello"), WithDocs([]byte(frag)))
-	op := doc["paths"].(map[string]any)["/hello"].(map[string]any)["get"].(map[string]any)
-	if sec, ok := op["security"].([]any); !ok || len(sec) != 0 {
-		t.Errorf("security %v", op["security"])
+	for _, m := range []string{"get", "delete"} {
+		op := doc["paths"].(map[string]any)["/hello"].(map[string]any)[m].(map[string]any)
+		if sec, ok := op["security"].([]any); !ok || len(sec) != 0 {
+			t.Errorf("%s: security %v", m, op["security"])
+		}
 	}
 	if _, ok := doc["tags"]; ok {
 		t.Error("tags with no fragment tags")
@@ -164,6 +166,14 @@ func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
 		"security":         {[]Option{pub, frag(`{"paths": {"/other": {"post": {"security": [{"bearer": []}], "responses": {"200": {"description": "x"}}}}}}`)}, `states a security requirement`},
 		"tag twice":        {[]Option{pub, frag(`{"tags": [{"name": "a"}, {"name": "a"}]}`)}, `tag "a" is given twice`},
 		"tag no name":      {[]Option{pub, frag(`{"tags": [{}]}`)}, "a tag has no name"},
+		"ref in an array":  {[]Option{pub, frag(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/nope"}]}}}}`)}, `$ref "#/components/schemas/nope"`},
+		"external ref":     {[]Option{pub, frag(`{"components": {"schemas": {"t": {"$ref": "http://x/y.json"}}}}`)}, `$ref "http://x/y.json"`},
+		"ref not a string": {[]Option{pub, frag(`{"components": {"schemas": {"t": {"$ref": 5}}}}`)}, "a $ref is not a string"},
+		"escaped ref":      {[]Option{pub, frag(`{"components": {"schemas": {"a~1b": {}, "t": {"$ref": "#/components/schemas/a~1b"}}}}`)}, `schema name "a~1b"`},
+		"upper case GET":   {[]Option{pub, frag(`{"paths": {"/other": {"GET": {"responses": {}}}}}`)}, `member "GET"`},
+		"query member":     {[]Option{pub, frag(`{"paths": {"/other": {"query": {"responses": {}}}}}`)}, `member "query"`},
+		"path item ref":    {[]Option{pub, frag(`{"paths": {"/other": {"$ref": "#/components/schemas/problem"}}}`)}, `member "$ref"`},
+		"too deep":         {[]Option{pub, frag(strings.Repeat(`{"a":`, 20000) + "1" + strings.Repeat("}", 20000))}, "too deeply nested"},
 		"operation is not": {[]Option{pub, frag(`{"paths": {"/other": {"post": 3}}}`)}, `post "/other" is not an operation`},
 	} {
 		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, c.opts...)...)
@@ -232,6 +242,23 @@ func TestWithDocsDocumentFaultTextIsStable(t *testing.T) {
 		}
 		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
 		if err == nil || !strings.Contains(err.Error(), `schema "problem"`) {
+			t.Fatalf("%v", err)
+		}
+		if first == "" {
+			first = err.Error()
+		} else if err.Error() != first {
+			t.Fatalf("the text changed:\n%s\n%s", first, err)
+		}
+	}
+}
+
+// Two or more foreign members of components are named in one text, in the same order on every run.
+func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
+	f := WithDocs([]byte(`{"components": {"responses": {}, "parameters": {}, "securitySchemes": {}, "headers": {}, "examples": {}}}`))
+	var first string
+	for i := 0; i < 40; i++ {
+		_, err := New([]Interface{Order{}}, InMemory(), WithPublic(http.NotFoundHandler(), "/a"), f)
+		if err == nil || !strings.Contains(err.Error(), "components.examples") {
 			t.Fatalf("%v", err)
 		}
 		if first == "" {

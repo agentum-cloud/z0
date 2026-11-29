@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -21,12 +22,19 @@ type Docs struct {
 
 var httpMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
+var pathItemMembers = []string{"summary", "description", "parameters", "servers"}
+
+// schemaName is what OpenAPI allows as the key of a component.
+var schemaName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+
 const schemaRef = "#/components/schemas/"
 
 // ParseDocs reads a fragment {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member optional and no other.
 func ParseDocs(raw []byte) (Docs, error) {
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil || top == nil {
+	if err := json.Unmarshal(raw, &top); err != nil && strings.Contains(err.Error(), "max depth") {
+		return Docs{}, errors.New("WithDocs: the fragment is too deeply nested")
+	} else if err != nil || top == nil {
 		return Docs{}, errors.New("WithDocs: the fragment is not a JSON object")
 	}
 	var d Docs
@@ -43,7 +51,7 @@ func ParseDocs(raw []byte) (Docs, error) {
 			if err = json.Unmarshal(top[k], &c); err != nil {
 				break
 			}
-			for ck := range c {
+			for _, ck := range slices.Sorted(maps.Keys(c)) {
 				if ck != "schemas" {
 					errs = append(errs, fmt.Errorf("WithDocs: components.%s: only components.schemas may be given", ck))
 				}
@@ -83,6 +91,9 @@ func mergeDocs(doc obj, docs []Docs) error {
 			}
 			for _, m := range slices.Sorted(maps.Keys(item)) {
 				if !slices.Contains(httpMethods, m) {
+					if !slices.Contains(pathItemMembers, m) && !strings.HasPrefix(m, "x-") {
+						errs = append(errs, fmt.Errorf("WithDocs: path %q: member %q is no operation (a lower case method) and no summary, description, parameters, servers or x- member of a path item", p, m))
+					}
 					continue
 				}
 				op, ok := item[m].(obj)
@@ -98,6 +109,10 @@ func mergeDocs(doc obj, docs []Docs) error {
 			paths[p] = item
 		}
 		for name, s := range d.Schemas {
+			if !schemaName.MatchString(name) {
+				errs = append(errs, fmt.Errorf("WithDocs: schema name %q is not made of letters, digits, . - and _", name))
+				continue
+			}
 			if _, taken := schemas[name]; taken {
 				errs = append(errs, fmt.Errorf("WithDocs: schema %q is a schema of z0 or is given twice", name))
 				continue
@@ -143,7 +158,12 @@ func refs(v any, where string, schemas obj) []error {
 	switch v := v.(type) {
 	case obj:
 		for _, k := range slices.Sorted(maps.Keys(v)) {
-			if s, ok := v[k].(string); ok && k == "$ref" {
+			if _, isObj := v[k].(obj); k == "$ref" && !isObj {
+				s, ok := v[k].(string)
+				if !ok {
+					errs = append(errs, fmt.Errorf("WithDocs: %s: a $ref is not a string", where))
+					continue
+				}
 				if name, ok := strings.CutPrefix(s, schemaRef); !ok || !has(schemas, name) {
 					errs = append(errs, fmt.Errorf("WithDocs: %s: $ref %q is no schema of the document (give it, or use one z0 generates)", where, s))
 				}
