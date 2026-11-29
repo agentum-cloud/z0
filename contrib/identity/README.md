@@ -110,16 +110,19 @@ the detail says to log in again, so a stolen session cannot mint a key that outl
 caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
 422 for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default none: a key may never expire) caps the life: a key
 with no `expires_at` gets `now + d`, one that asks for later is a 422. The route reads the caller's token inside its own transaction, so a revoke or a reset
-that committed first stops it. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
+that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
+Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
 does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
 logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
 
-The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): a user reads, lists, renames (`name`) and deletes their **own**; the
+The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): a user reads and lists their **own**, and renames (`name`) and deletes them with a token that has the scope `identity:keys` (a key with only `notes:read` cannot change its owner's keys: 403); the
 API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
 spaces. The key and its digest are in no column of it (the digest is in `identity.key_digest`).
 
 `Prune(ctx)` deletes, `1000` rows at a time, the rows of the families with no live refresh token and the expired keys. Nothing calls it for
 you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
+
+**For flows that ask for a recent login** (a password change, a mail change): a key's Principal has no `auth_time` and no `amr`, so treat a missing `auth_time` as stale and refuse `Claims["token_kind"] == "key"`.
 
 **Not here**: cookies, JWTs, a cache, `/introspect`, dynamic client registration, key lineage, Basic authentication. A password reset
 (`revokeAllOf`: access, refresh and keys) and a change (`revokeOthers`: every session but the caller's, keeps keys) are written and tested
@@ -147,7 +150,7 @@ under any interleaving at most the limit are judged. Keys: (email, address) 5 pe
 an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
 cannot use up the owner's budget. A refused attempt costs no hash; the success of a login writes and reads nothing of the table. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
 `DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
-Every write is `SERIALIZABLE` and retried. Rows older than two
+Every write is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. Rows older than two
 hours are deleted by a goroutine every minute; `Close` stops it.
 
 The address is `RemoteAddr`. Behind a reverse proxy set `Config.TrustedProxies`: for a request that arrives from one of them the address is

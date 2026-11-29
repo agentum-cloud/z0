@@ -116,13 +116,15 @@ func (m *Module) Public() http.Handler {
 }
 
 // serializable runs fn in a transaction at SERIALIZABLE, again after a serialization failure or a deadlock (at most 10 times, with
-// a short random wait), and commits it. fn must not hash, sleep or call out: it can run ten times.
+// a short random wait) and once after a unique or exclusion violation (23505, 23P01: the other writer that made it abort has
+// committed, so the run sees it), and commits it. fn must not hash, sleep or call out: it can run ten times.
 func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
 	mode := pgx.ReadWrite
 	if readOnly {
 		mode = pgx.ReadOnly
 	}
 	var err error
+	conflicted := false
 	for i := 0; i < 10; i++ {
 		if i > 0 {
 			select {
@@ -132,7 +134,10 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 			}
 		}
 		if err = m.once(ctx, mode, fn); !retryable(err) {
-			return err
+			if conflicted || !conflict(err) {
+				return err
+			}
+			conflicted = true
 		}
 	}
 	return err

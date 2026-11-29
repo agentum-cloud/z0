@@ -206,7 +206,7 @@ func mintDirect(t *testing.T, m *Module, acc string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, ref, err := m.mintKey(context.Background(), p.Claims["token_id"].(string), mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: []string{tokResource}})
+	res, ref, err := m.mintKey(context.Background(), p.Claims["token_id"].(string), p.Actor, mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: []string{tokResource}})
 	if err != nil || ref != nil {
 		t.Fatalf("mint: %v %+v", err, ref)
 	}
@@ -454,6 +454,12 @@ func TestLastUsedIsNotAHotRow(t *testing.T) {
 	_, tk := loginAs(t, m, "ann@example.com")
 	key := mintDirect(t, m, str(tk, "access_token"))
 	rec.take()
+	// a trigger counts the rows that were really updated (the statements the recorder sees may change no row)
+	if _, err := pool.Exec(ctx, `CREATE TABLE key_updates (n int);
+		CREATE FUNCTION count_key_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO key_updates VALUES (1); RETURN NEW; END $$;
+		CREATE TRIGGER count_key_update BEFORE UPDATE ON api_keys FOR EACH ROW EXECUTE FUNCTION count_key_update()`); err != nil {
+		t.Fatal(err)
+	}
 	var wg sync.WaitGroup
 	var errs atomic.Int32
 	for g := 0; g < 32; g++ {
@@ -484,6 +490,9 @@ func TestLastUsedIsNotAHotRow(t *testing.T) {
 	if writes > 32*2 {
 		t.Errorf("%d writes for 640 requests", writes)
 	}
+	if n := count(t, pool, `SELECT count(*) FROM key_updates`); n > 2 {
+		t.Errorf("%d row updates for 640 requests: last_used_at is written more than once a minute", n)
+	}
 	// inside the minute: no write at all
 	for i := 0; i < 50; i++ {
 		_, _ = m.Verify(ctx, key)
@@ -492,6 +501,12 @@ func TestLastUsedIsNotAHotRow(t *testing.T) {
 		if strings.HasPrefix(s, "UPDATE") {
 			t.Fatalf("a write inside the minute: %s", s)
 		}
+	}
+	// the write itself refuses to touch a row used inside the minute: a reader that saw it stale before another writer committed does not write twice
+	var keyID string
+	_ = pool.QueryRow(ctx, `SELECT id::text FROM api_keys`).Scan(&keyID)
+	if tag, err := pool.Exec(ctx, touchKey, keyID); err != nil || tag.RowsAffected() != 0 {
+		t.Errorf("touchKey wrote a row used a moment ago: %v %v", tag, err)
 	}
 	// a minute later it is written again
 	_, _ = pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() - interval '2 minutes'`)

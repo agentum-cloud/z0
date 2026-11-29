@@ -152,7 +152,7 @@ func TestInvalidEmailIsThrottled(t *testing.T) {
 	}
 }
 
-// serializable runs again after 40001 and 40P01 (not after anything else), at most ten times, and returns the last error.
+// serializable runs again after 40001 and 40P01 (at most ten times) and once after 23505 and 23P01, not after anything else, and returns the last error.
 func TestSerializableRetries(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	pgErr := func(code string) error { return &pgconn.PgError{Code: code} }
@@ -165,7 +165,10 @@ func TestSerializableRetries(t *testing.T) {
 	}{
 		{"serialization failure", "40001", 3, 4, false},
 		{"deadlock", "40P01", 3, 4, false},
-		{"no retry for a unique violation", "23505", 1, 1, true},
+		{"a unique violation once", "23505", 1, 2, false},
+		{"an exclusion violation once", "23P01", 1, 2, false},
+		{"a unique violation that stays: one retry only", "23505", 100, 2, true},
+		{"no retry for a foreign key violation", "23503", 1, 1, true},
 		{"no retry for a refusal", "23514", 1, 1, true},
 		{"gives up after ten", "40001", 100, 10, true},
 	} {

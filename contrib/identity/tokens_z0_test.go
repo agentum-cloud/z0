@@ -454,3 +454,81 @@ func TestMaxKeyTTL(t *testing.T) {
 		t.Errorf("by default a key does not expire: %d", n)
 	}
 }
+
+// A Principal another verifier made (an identity provider copies every claim of its JWT) with token_kind and token_id of a user's access
+// token is not that user: the module trusts the claims only when the row they name has the actor of the Principal.
+func TestMintRefusesForeignClaims(t *testing.T) {
+	r := newTokRig(t)
+	ctx := context.Background()
+	_, _ = r.user(t, "ann@example.com")
+	var tokID string
+	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE kind = 'access'`).Scan(&tokID); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
+		if identity.Owns(tok) {
+			return r.m.Verify(ctx, tok)
+		}
+		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource},
+			Claims: map[string]any{"token_kind": "access", "token_id": tokID}}, nil
+	}
+	app, err := z0.New(append(r.m.Resources(), Note{}), append(r.m.Options(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example"))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	r.srv = srv
+	c, out, _ := r.do(t, "POST", "/auth/keys", "idp-jwt", `{"name":"pwn","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	if c != 401 || out["code"] != "invalid_token" {
+		t.Errorf("a foreign principal with the claims of ann's token: %d %v", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
+		t.Errorf("%d keys were made", n)
+	}
+}
+
+// Rename and delete of a key need the scope identity:keys: a key with only notes:read lists and reads its owner's keys and changes none.
+func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	target := r.mint(t, acc, `{"name":"target","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
+	weak := s(r.mint(t, acc, `{"name":"weak","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	strong := s(r.mint(t, acc, `{"name":"strong","scopes":["identity:keys"],"audience":["`+resource+`"]}`, 201), "key")
+	url := "/api_keys/" + s(target, "id")
+	etag := func(tok string) string { _, _, h := r.do(t, "GET", url, tok, ""); return h.Get("ETag") }
+	if c, _, _ := r.do(t, "GET", "/api_keys", weak, ""); c != 200 {
+		t.Errorf("a weak key lists: %d", c)
+	}
+	if c, _, _ := r.do(t, "GET", url, weak, ""); c != 200 {
+		t.Errorf("a weak key reads: %d", c)
+	}
+	c, out, hdr := r.do(t, "PATCH", url, weak, `{"name":"renamed"}`, "If-Match", etag(weak))
+	if c != 403 || out["code"] != "insufficient_scope" || !strings.Contains(hdr.Get("WWW-Authenticate"), `scope="identity:keys"`) {
+		t.Errorf("a weak key renames: %d %v %v", c, out, hdr)
+	}
+	if c, _, _ := r.do(t, "DELETE", url, weak, "", "If-Match", etag(weak)); c != 403 {
+		t.Errorf("a weak key deletes: %d", c)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE name = 'target' AND deleted_at IS NULL`); n != 1 {
+		t.Errorf("a weak key changed a key: %d", n)
+	}
+	if c, _, _ := r.do(t, "PATCH", url, strong, `{"name":"renamed"}`, "If-Match", etag(strong)); c != 200 {
+		t.Errorf("a key with identity:keys renames: %d", c)
+	}
+	if c, _, _ := r.do(t, "DELETE", url, strong, "", "If-Match", etag(strong)); c != 204 {
+		t.Errorf("a key with identity:keys deletes: %d", c)
+	}
+}
+
+// POST /keys reads at most 16 KiB.
+func TestMintBodyCap(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	c, out, _ := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	if c != 400 {
+		t.Errorf("a 1 MiB body: %d %v", c, out)
+	}
+}

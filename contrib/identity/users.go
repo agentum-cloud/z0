@@ -184,6 +184,12 @@ func retryable(err error) bool {
 	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
 }
 
+// conflict says a unique or an exclusion constraint refused the write: the transaction runs once more and then sees the row that did.
+func conflict(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23P01")
+}
+
 // markVerified sets email_verified_at of a user whose address is not verified yet, and bumps the version like any write. The email OTP
 // of a later story calls it when a code proves the address. It reports whether it changed a row.
 func (m *Module) markVerified(ctx context.Context, userID string) (changed bool, err error) {

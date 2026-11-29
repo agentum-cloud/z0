@@ -45,17 +45,24 @@ func (APIKey) Fields() []z0.Field {
 // frozen are the members only the module writes.
 var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "last_used_at", "minted_by_family"}
 
-// Policy lets an actor get, list and delete their own keys and change the name of one; everything else is refused.
+// Policy lets an actor get and list their own keys, and (holding the scope identity:keys) rename or delete one of them; everything
+// else is refused. A key that has only notes:read cannot change its owner's other keys.
 func (APIKey) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 		if req.Actor == "" {
 			return z0.Deny(), nil
 		}
 		own := z0.Eq("actor", req.Actor)
 		switch req.Op {
-		case z0.OpGet, z0.OpList, z0.OpDelete:
+		case z0.OpGet, z0.OpList:
 			return z0.Allow(own), nil
-		case z0.OpUpdate, z0.OpPatch:
+		case z0.OpUpdate, z0.OpPatch, z0.OpDelete:
+			if p, ok := z0.PrincipalFrom(ctx); !ok || !slices.Contains(p.Scopes, keysScope) {
+				return z0.Decision{}, z0.InsufficientScope(keysScope)
+			}
+			if req.Op == z0.OpDelete {
+				return z0.Allow(own), nil
+			}
 			for _, f := range frozen {
 				if req.Old[f] != req.New[f] {
 					return z0.Deny(), nil
@@ -140,7 +147,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 		end := time.Now().Add(m.opt.maxKey)
 		b.ExpiresAt = &end
 	}
-	res, ref, err := m.mintKey(r.Context(), tokenID, b)
+	res, ref, err := m.mintKey(r.Context(), tokenID, p.Actor, b)
 	switch {
 	case err != nil:
 		slog.Error("identity: a key could not be made", "error", err)
@@ -171,9 +178,10 @@ type refusal struct {
 	scope        string
 }
 
-// mintKey makes the key in ONE transaction that also reads the minter (the access token with id tokenID): a revoke, a reset or a
+// mintKey makes the key in ONE transaction that also reads the minter (the access token with id tokenID, which must be the caller's own:
+// a claim of a Principal another verifier made is trusted only when the row it names has the same actor): a revoke, a reset or a
 // disabling that commits first is seen, and one that commits after it makes this transaction run again and see it.
-func (m *Module) mintKey(ctx context.Context, tokenID string, b mintBody) (out minted, ref *refusal, err error) {
+func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (out minted, ref *refusal, err error) {
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		out, ref = minted{}, nil
 		var actor, family string
@@ -181,8 +189,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID string, b mintBody) (out m
 		var scopes, aud []string
 		e := tx.QueryRow(ctx, `SELECT t.actor::text, t.scopes, t.audience, t.family::text, t.auth_time > now() - $2::float8 * interval '1 second'
 			FROM identity.token t JOIN users u ON u.id = t.actor
-			WHERE t.id = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
-			tokenID, keyLogin.Seconds()).Scan(&actor, &scopes, &aud, &family, &fresh)
+			WHERE t.id = $1 AND t.kind = 'access' AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+			tokenID, keyLogin.Seconds(), caller).Scan(&actor, &scopes, &aud, &family, &fresh)
 		if errors.Is(e, pgx.ErrNoRows) {
 			ref = &refusal{status: http.StatusUnauthorized, code: "invalid_token", detail: "the token is no longer valid"}
 			return nil
