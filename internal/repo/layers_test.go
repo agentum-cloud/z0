@@ -21,9 +21,9 @@ import (
 // facade that a user names). A package of the module that is not here fails the test; one that is here may import only a package of
 // a lower layer. cmd/z0 and the example are above the facade, and this package (it reads the whole module) above all.
 var pkgLayer = map[string]int{
-	"internal/generate": 0, "internal/model": 0, "internal/engine": 1,
+	"internal/generate": 0, "internal/version": 0, "internal/model": 0, "internal/engine": 1,
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
-	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 0,
+	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 1,
 	"internal/storetest": 4, ".": 5,
 	"cmd/z0": 6, "examples/orders/z0/schema": 6, "examples/orders": 7, "examples/policy": 6, "examples/outbox": 6, "internal/repo": 8,
 }

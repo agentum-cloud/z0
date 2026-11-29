@@ -264,7 +264,7 @@ the explorer; `WithoutMCP()` leaves out `/mcp`; `WithMiddleware(mw)` wraps every
 | Address | What |
 |---|---|
 | `/` and each plural, such as `/orders` | the API, in JSON and in z0 Hypermedia |
-| `/openapi.json` | the OpenAPI 3.1 document; its `info` has the last element of your module path as the title (a trailing `/v2` is skipped) and the module version as the version: `go run` gives `0.0.0`, `go build` a pseudo-version per commit (`v0.0.0-<time>-<commit>`), and a tree with uncommitted changes adds `+dirty` |
+| `/openapi.json` | the OpenAPI 3.1 document; its `info` has the last element of your module path as the title (a trailing `/v2` is skipped) and the module version as the version: `go run` gives `0.0.0-dev` (the MCP server says the same version), `go build` a pseudo-version per commit (`v0.0.0-<time>-<commit>`), and a tree with uncommitted changes adds `+dirty` |
 | `/_explorer` | a page that draws what it opens |
 | `/mcp` | the MCP server, over HTTP |
 | `/healthz` | liveness: `200 {"status":"ok"}` (`GET` and `HEAD`, other methods 405), `Cache-Control: no-store` |

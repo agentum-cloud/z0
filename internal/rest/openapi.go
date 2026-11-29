@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/version"
 )
 
 type obj = map[string]any
@@ -350,19 +351,17 @@ func isMajor(e string) bool {
 }
 
 // info is the info object of the document: the title is the last element of the main module's
-// path of the program that serves it, the version the module's, or 0.0.0 when it is (devel) or unknown.
+// path of the program that serves it, the version version.Of's.
 func info() obj {
-	title, version := "API", "0.0.0"
-	if bi, ok := readBuildInfo(); ok {
+	title := "API"
+	bi, ok := readBuildInfo()
+	if ok {
 		if p := bi.Main.Path; p != "" {
 			title = path.Base(p)
 			if isMajor(title) && strings.Contains(p, "/") { // example.com/orders/v2 is "orders"
 				title = path.Base(path.Dir(p))
 			}
 		}
-		if v := bi.Main.Version; v != "" && v != "(devel)" {
-			version = v
-		}
 	}
-	return obj{"title": title, "version": version}
+	return obj{"title": title, "version": version.Of(bi, ok)}
 }
