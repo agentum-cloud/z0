@@ -95,6 +95,9 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", "/svc/things/big/1")
 		doc(201, `"1.z0"`, map[string]any{"title": strings.Repeat("x", 50000)})
 	case strings.HasPrefix(r.URL.Path, "/svc/things") && r.Method != "GET":
+		if r.Method == "POST" && r.URL.Path == "/svc/things" {
+			w.Header().Set("Location", "/svc/things/2")
+		}
 		record["version"] = 2
 		doc(200, `"2.z0"`, record)
 	case r.URL.Path == "/svc/redirect":
@@ -505,10 +508,14 @@ func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
 	}
 	opened, _ := call(t, cs, "open", map[string]any{"href": "/svc/things/1"})
 	ran, _ := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "input": map[string]any{"title": "new"}})
-	cut, _ := call(t, cs, "open", map[string]any{"href": "/svc/long"})                                                            // a document with a string cut
-	made, _ := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "big", "input": map[string]any{"title": "x"}}) // a create that has a Location
+	cut, _ := call(t, cs, "open", map[string]any{"href": "/svc/long"})                                                                  // a document with a string cut
+	made, _ := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "big", "input": map[string]any{"title": "x"}})       // a create that has a Location
+	created, _ := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "create", "input": map[string]any{"title": "x"}}) // an ordinary create
+	if !strings.Contains(created, `"location":"/svc/things/2"`) {
+		t.Errorf("an ordinary create has no location: %s", created)
+	}
 	seen := map[string]bool{}
-	for _, text := range []string{opened, ran, cut, made} {
+	for _, text := range []string{opened, ran, cut, made, created} {
 		for _, k := range strings.Fields(keys(text)) {
 			seen[k] = true
 		}

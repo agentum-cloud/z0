@@ -74,7 +74,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: rest.Guard(h, hosts), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
 	a.stopOutbox = startOutbox(store, api, c)
-	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, keyAge, stderr) }()
+	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, stderr) }()
 	return a, nil
 }
 

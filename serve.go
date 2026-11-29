@@ -135,8 +135,8 @@ func limits(h http.Handler, streams context.Context) http.Handler {
 	})
 }
 
-// purgeKeys forgets the Idempotency-Keys older than age every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
-func purgeKeys(ctx context.Context, s model.Store, period, age time.Duration, stderr io.Writer) {
+// purgeKeys forgets the Idempotency-Keys older than keyAge every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
+func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr io.Writer) {
 	t := time.NewTicker(period)
 	defer t.Stop()
 	for {
@@ -144,7 +144,7 @@ func purgeKeys(ctx context.Context, s model.Store, period, age time.Duration, st
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := rest.PurgeKeys(ctx, s, time.Now().Add(-age)); err != nil && ctx.Err() == nil {
+			if _, err := rest.PurgeKeys(ctx, s, time.Now().Add(-keyAge)); err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
 			}
 		}

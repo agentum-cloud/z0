@@ -5,8 +5,10 @@ package z0_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -51,18 +53,22 @@ var (
 // dslThing declares every optional method of a schema, each with its exact signature.
 type dslThing struct{ z0.Schema }
 
-func (dslThing) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
-func (dslThing) Edges() []z0.Edge   { return []z0.Edge{z0.To("owner", dslOwner{}).Optional()} }
-func (dslThing) Indexes() []z0.Index {
-	return []z0.Index{z0.Unique("name", "owner_id")}
+func (dslThing) Fields() []z0.Field  { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (dslThing) Edges() []z0.Edge    { return []z0.Edge{z0.To("owner", dslOwner{}).Optional()} }
+func (dslThing) Indexes() []z0.Index { return []z0.Index{z0.Unique("name")} }
+func (dslThing) Plural() string      { return "stuff" }
+func (dslThing) Policy() z0.Rule { // everything but a delete
+	return func(_ context.Context, _ z0.Reader, r z0.Request) (z0.Decision, error) {
+		if r.Op == z0.OpDelete {
+			return z0.Deny(), nil
+		}
+		return z0.Allow(), nil
+	}
 }
-func (dslThing) Plural() string { return "stuff" }
-func (dslThing) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
-func (dslThing) Hook() z0.Hook {
-	return func(context.Context, z0.Request, map[string]any) error { return nil }
-}
+
+// Hook is looked up by name; its function type is Experimental, so the method returns nil and freezes only the name z0.Hook. The lookup
+// is pinned by TestAHookRunsInBatchAndMCP.
+func (dslThing) Hook() z0.Hook { return nil }
 
 type dslOwner struct{ z0.Schema }
 
@@ -72,18 +78,39 @@ func (dslOwner) Policy() z0.Rule {
 }
 
 // TestTheSchemaDSLIsFrozen: the table above compiles (that is its test), and a schema with every optional method, looked up by name, is
-// accepted by New and served under the plural it names.
+// accepted by New and served under the plural it names; the Unique index of Indexes answers a second name with 409 and the Policy denies
+// a delete (a lookup that stops finding either changes these answers).
 func TestTheSchemaDSLIsFrozen(t *testing.T) {
 	app, err := z0.New([]z0.Interface{dslThing{}, dslOwner{}}, z0.InMemory())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	for path, want := range map[string]int{"/stuff": 200, "/dsl_things": 404, "/dsl_owners": 200} {
+	send := func(method, path, body string, hdr ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		for i := 0; i+1 < len(hdr); i += 2 {
+			r.Header.Set(hdr[i], hdr[i+1])
+		}
 		w := httptest.NewRecorder()
-		app.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
-		if w.Code != want {
+		app.ServeHTTP(w, r)
+		return w
+	}
+	for path, want := range map[string]int{"/stuff": 200, "/dsl_things": 404, "/dsl_owners": 200} {
+		if w := send(http.MethodGet, path, ""); w.Code != want {
 			t.Errorf("GET %s: %d, want %d: %s", path, w.Code, want, w.Body)
 		}
+	}
+	w := send(http.MethodPost, "/stuff", `{"name":"a"}`)
+	var rec struct{ ID string }
+	_ = json.Unmarshal(w.Body.Bytes(), &rec)
+	if w.Code != 201 {
+		t.Fatalf("a create: %d %s", w.Code, w.Body)
+	}
+	if w := send(http.MethodPost, "/stuff", `{"name":"a"}`); w.Code != 409 {
+		t.Errorf("a second record of the same name (Indexes): %d %s", w.Code, w.Body)
+	}
+	if w := send(http.MethodDelete, "/stuff/"+rec.ID, "", "If-Match", `"1"`); w.Code != 403 {
+		t.Errorf("a delete (Policy): %d %s", w.Code, w.Body)
 	}
 }
