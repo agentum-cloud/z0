@@ -61,7 +61,8 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 // resource is the public address of the service, such as https://api.example.com: no trailing slash, https (http only on a loopback
 // host, for local development). A token must name it in Principal.Audience, or <resource>/mcp for the path /mcp exactly (RFC 8707:
 // a token for the API is refused on /mcp and the reverse; the compare is equality, once a trailing slash is cut from each side).
-// New and Run refuse (exit 2) an empty or malformed resource, a nil verify, no issuer and a second WithAuth.
+// New and Run refuse (exit 2) an empty resource, one that is not in canonical form (as an IdP writes it in an audience: lower-case
+// scheme and host, no :443), an issuer that is not, a nil verify, no issuer and a second WithAuth.
 //
 // The pipeline runs inside the Host and Origin check and the 30 second deadline, before every [WithMiddleware] function (which
 // sees the [Principal], and may call [WithActor] again: then its actor wins). The public paths, compared to the path of the request
@@ -103,7 +104,6 @@ func (c config) authErr() error {
 		return nil
 	}
 	a := c.auth
-	u, err := url.Parse(a.resource)
 	switch {
 	case c.auths > 1:
 		return errors.New("WithAuth is given twice")
@@ -111,16 +111,37 @@ func (c config) authErr() error {
 		return errors.New("WithAuth is given an empty resource: give the public address of the service, such as https://api.example.com")
 	case strings.HasSuffix(a.resource, "/"):
 		return fmt.Errorf("WithAuth: the resource %q ends in a slash: the audience of /mcp would be %q", a.resource, a.resource+"/mcp")
-	case err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(a.resource, "?#") ||
-		strings.IndexFunc(a.resource, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '"' || r == '\\' }) >= 0 ||
-		u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())):
-		return fmt.Errorf("WithAuth: the resource %q is not an absolute https URL (http is allowed for localhost, 127.0.0.1 and ::1) with no query or fragment", a.resource)
+	case !canonicalURL(a.resource):
+		return fmt.Errorf("WithAuth: the resource %q is not an absolute https URL in canonical form: lower-case scheme and host, no default port (:443), no query or fragment (http is allowed for localhost, 127.0.0.1 and ::1)", a.resource)
 	case a.verify == nil:
 		return errors.New("WithAuth is given a nil verifier")
-	case len(a.issuers) == 0 || slices.Contains(a.issuers, ""):
+	case len(a.issuers) == 0:
 		return errors.New("WithAuth needs at least one issuer, the address of the authorization server that issues the tokens")
 	}
+	for _, i := range a.issuers {
+		if !canonicalURL(i) {
+			return fmt.Errorf("WithAuth: the issuer %q is not an absolute https URL in canonical form: lower-case scheme and host, no default port, no query or fragment (http is allowed for localhost, 127.0.0.1 and ::1)", i)
+		}
+	}
 	return nil
+}
+
+// canonicalURL says s is an absolute https URL (http on a loopback host) written as an IdP writes it in an audience or an issuer:
+// scheme and host in lower case, no default port, no userinfo, query or fragment, only printable ASCII without a quote or backslash.
+func canonicalURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(s, "?#") || u.Host != strings.ToLower(u.Host) ||
+		strings.IndexFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '"' || r == '\\' }) >= 0 ||
+		!strings.HasPrefix(s, u.Scheme+"://") {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return u.Port() != "443"
+	case "http":
+		return loopback(u.Hostname()) && u.Port() != "80"
+	}
+	return false
 }
 
 func loopback(host string) bool { return host == "localhost" || net.ParseIP(host).IsLoopback() }
@@ -258,15 +279,17 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 				get.Method = http.MethodGet
 				h.ServeHTTP(w, get)
 			default:
-				next.ServeHTTP(w, r)
+				w.Header().Set("Allow", "GET, HEAD, OPTIONS")
+				rest.Authentication(w, http.StatusMethodNotAllowed, "this path takes GET, HEAD and OPTIONS")
 			}
 		})
 	}
-	public := map[string]http.Handler{"/healthz": next, "/_explorer": next, wellKnown: metadata("")}
+	// The metadata paths follow the path of the resource (RFC 9728 §3.1), which is what metaURL advertises.
+	public := map[string]http.Handler{"/healthz": next, "/_explorer": next, wellKnown + u.Path: metadata("")}
 	if mcp {
-		public[wellKnown+"/mcp"] = metadata("/mcp")
+		public[wellKnown+u.Path+"/mcp"] = metadata("/mcp")
 	} else {
-		public[wellKnown+"/mcp"] = next
+		public[wellKnown+u.Path+"/mcp"] = next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, ok := public[r.URL.Path]; ok {

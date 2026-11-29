@@ -134,11 +134,18 @@ type authFixture struct {
 
 func newAuth(t *testing.T, v Verifier, schemas []Interface, opts ...Option) *authFixture {
 	t.Helper()
+	return newAuthAt(t, authRes, v, schemas, opts...)
+}
+
+// newAuthAt is newAuth for a resource at another address. The start warning goes nowhere.
+func newAuthAt(t *testing.T, resource string, v Verifier, schemas []Interface, opts ...Option) *authFixture {
+	t.Helper()
 	f := &authFixture{calls: &atomic.Int32{}, seen: &seen{}}
 	if v == nil {
 		v = verifier(f.calls)
 	}
-	a, err := New(schemas, append([]Option{InMemory(), WithAuth(authRes, v, "https://idp.example.com"), f.seen.inner()}, opts...)...)
+	c := newConfig(append([]Option{InMemory(), WithAuth(resource, v, "https://idp.example.com"), f.seen.inner()}, opts...))
+	a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), io.Discard, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,29 +421,56 @@ func TestAuthTheHandlerSeesTheActorThePrincipalAndNoAuthorization(t *testing.T) 
 }
 
 func TestAuthTheMetadataComesFromTheResourceNotTheHost(t *testing.T) {
-	f := newAuth(t, nil, []Interface{Order{}})
-	for path, want := range map[string]string{"": authRes, "/mcp": authRes + "/mcp"} {
-		req := httptest.NewRequest("GET", "/.well-known/oauth-protected-resource"+path, nil)
-		req.Host = "evil.example.net"
-		w := httptest.NewRecorder()
-		f.app.ServeHTTP(w, req)
-		if w.Code != 403 {
-			t.Errorf("a foreign Host: %d", w.Code) // the Host check is outside the pipeline
+	for _, c := range []struct{ resource, base string }{{authRes, ""}, {authRes + "/api", "/api"}} {
+		f := newAuthAt(t, c.resource, nil, []Interface{Order{}})
+		for suffix, want := range map[string]string{"": c.resource, "/mcp": c.resource + "/mcp"} {
+			path := "/.well-known/oauth-protected-resource" + c.base + suffix
+			req := httptest.NewRequest("GET", path, nil)
+			req.Host = "evil.example.net"
+			w := httptest.NewRecorder()
+			f.app.ServeHTTP(w, req)
+			if w.Code != 403 {
+				t.Errorf("a foreign Host: %d", w.Code) // the Host check is outside the pipeline
+			}
+			// The URL the 401 advertises is the public document, and its resource is the address it describes.
+			aud := "/orders"
+			if suffix != "" {
+				aud = "/mcp"
+			}
+			adv := f.do("GET", aud).Header().Get("WWW-Authenticate")
+			if !strings.HasSuffix(adv, `resource_metadata="`+authRes+path+`"`) {
+				t.Errorf("%s: the 401 advertises %q, want %s", path, adv, authRes+path)
+			}
+			for _, method := range []string{"GET", "HEAD"} {
+				w = f.do(method, path)
+				var md struct {
+					Resource             string
+					AuthorizationServers []string `json:"authorization_servers"`
+				}
+				if method == "HEAD" && w.Code == 200 && w.Body.Len() == 0 {
+					continue
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &md); err != nil || w.Code != 200 || md.Resource != want || len(md.AuthorizationServers) != 1 || md.AuthorizationServers[0] != "https://idp.example.com" {
+					t.Errorf("%s %s: %d %s", method, path, w.Code, w.Body)
+				}
+			}
+			if w := f.do("POST", path); w.Code != 405 || w.Header().Get("Allow") != "GET, HEAD, OPTIONS" {
+				t.Errorf("POST %s: %d %v", path, w.Code, w.Header())
+			}
+			for _, near := range []string{path + "/", path + "/x", strings.ToUpper(path)} { // exact: the others need a token
+				if w := f.do("GET", near); w.Code != 401 {
+					t.Errorf("%s: %d", near, w.Code)
+				}
+			}
 		}
-		w = f.do("GET", "/.well-known/oauth-protected-resource"+path)
-		var md struct {
-			Resource             string
-			AuthorizationServers []string `json:"authorization_servers"`
+		if c.base != "" { // the path-less documents are no longer public
+			if w := f.do("GET", "/.well-known/oauth-protected-resource"); w.Code != 401 {
+				t.Errorf("the root document of a resource with a path: %d", w.Code)
+			}
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &md); err != nil || md.Resource != want || len(md.AuthorizationServers) != 1 || md.AuthorizationServers[0] != "https://idp.example.com" {
-			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		if f.calls.Load() != 0 {
+			t.Error("the verifier was asked about a public document")
 		}
-		if w := f.do("POST", "/.well-known/oauth-protected-resource"+path); w.Code < 400 {
-			t.Errorf("POST: %d", w.Code)
-		}
-	}
-	if f.calls.Load() != 0 {
-		t.Error("the verifier was asked about a public document")
 	}
 	g := newAuth(t, nil, []Interface{Order{}}, WithoutMCP())
 	if w := g.do("GET", "/.well-known/oauth-protected-resource/mcp"); w.Code != 404 {
@@ -467,6 +501,13 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 		{"nil verifier", []Option{WithAuth(authRes, nil, idp)}, "nil verifier"},
 		{"no issuer", []Option{WithAuth(authRes, ok)}, "issuer"},
 		{"empty issuer", []Option{WithAuth(authRes, ok, "")}, "issuer"},
+		{"issuer http", []Option{WithAuth(authRes, ok, "http://idp.example.com")}, "issuer"},
+		{"issuer relative", []Option{WithAuth(authRes, ok, "idp.example.com")}, "issuer"},
+		{"second issuer bad", []Option{WithAuth(authRes, ok, idp, "HTTPS://idp.example.com")}, "issuer"},
+		{"upper-case scheme", []Option{WithAuth("HTTPS://api.example.com", ok, idp)}, "canonical"},
+		{"upper-case host", []Option{WithAuth("https://API.example.com", ok, idp)}, "canonical"},
+		{"port 443", []Option{WithAuth("https://api.example.com:443", ok, idp)}, "canonical"},
+		{"http port 80", []Option{WithAuth("http://localhost:80", ok, idp)}, "canonical"},
 		{"twice", []Option{WithAuth(authRes, ok, idp), WithAuth(authRes, ok, idp)}, "twice"},
 	} {
 		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, c.opts...)...)
@@ -478,8 +519,8 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 			t.Errorf("%s: Run exits %d: %s", c.name, code, e.String())
 		}
 	}
-	for _, good := range []string{authRes, "https://api.example.com/base", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
-		a, err := New([]Interface{Order{}}, InMemory(), WithAuth(good, ok, idp))
+	for _, good := range []string{authRes, "https://api.example.com/base", "https://api.example.com:8443", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{InMemory(), WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000")}))
 		if err != nil {
 			t.Errorf("%s: %v", good, err)
 			continue

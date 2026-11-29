@@ -78,6 +78,7 @@ func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, r
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
 // deadline and the Host and Origin check, so a request of a foreign Host never reaches it. Given several, the first given is the
 // outermost. The in-process hop of /mcp to the API does not run it again; the actor it set with [WithActor] still arrives.
+// A Cache-Control it sets before the answer of a record is kept: z0 sets its own ("private, no-cache") only when there is none.
 func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 	return func(c *config) { c.mw = append(c.mw, mw) }
 }

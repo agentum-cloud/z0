@@ -7,8 +7,8 @@ no token issuing: an authorization server (an IdP) issues the tokens, and your `
 z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, "https://idp.example.com"))
 ```
 
-`resource` is the public address of the service: https, no trailing slash (http only on `localhost`, `127.0.0.1` or `::1`). `issuers` are
-the authorization servers that issue the tokens (at least one). `New` and `Run` (exit 2) refuse anything else, a nil verifier included.
+`resource` is the public address of the service in canonical form, as an IdP writes it in an audience: lower-case `https://host` (http only on `localhost`,
+`127.0.0.1` or `::1`), no `:443`, no trailing slash. `issuers` are the authorization servers that issue the tokens (at least one, in the same form). `New` and `Run` (exit 2) refuse anything else, a nil verifier included.
 
 ## The pipeline
 
@@ -17,8 +17,9 @@ It runs inside the `Host` and `Origin` check and the 30 second deadline, before 
 
 - Public, with no verifier call and no `Authorization` header passed on (a token sent there is ignored): the paths `/healthz`,
   `/_explorer` (the page only: what it fetches, `/openapi.json` and the API, needs the token) and the metadata documents
-  `/.well-known/oauth-protected-resource` and `.../mcp`. They are compared to the path exactly: `//healthz`, `/healthz/` or `/HEALTHZ` are not public.
-  Behind a base path, RFC 9728 puts the document at the host root, outside the proxied prefix: route it to z0.
+  `/.well-known/oauth-protected-resource` and `.../mcp`, followed by the path of `resource` when it has one (RFC 9728 §3.1: for
+  `https://h.example/api` they are `/.well-known/oauth-protected-resource/api` and `.../api/mcp`, which is what the 401 advertises). They are compared
+  to the path exactly: `//healthz`, `/healthz/` or `/HEALTHZ` are not public. The proxy that strips `/api` must also pass those host-root URLs to z0, unchanged.
 - The token is read from one `Authorization: Bearer <token>` header only, never from the URL or a cookie. No header, or another scheme:
   401 with `WWW-Authenticate: Bearer resource_metadata="..."`. Not one well-formed token (two headers, a space or comma inside, over 8192
   bytes): 400. The verifier refuses (`ErrInvalidToken`, wrapped or not) or the audience is wrong: 401 `invalid_token`. The verifier fails, or
