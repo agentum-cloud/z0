@@ -682,9 +682,10 @@ func TestAuthConcurrentRequests(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			tok, want := "rest", 200
-			if i%3 == 1 {
+			switch i % 3 {
+			case 1:
 				tok, want = "nope", 401
-			} else if i%3 == 2 {
+			case 2:
 				tok, want = "down", 503
 			}
 			if w := f.do("GET", "/orders", bearerOf(tok)...); w.Code != want {

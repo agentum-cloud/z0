@@ -113,7 +113,7 @@ func (c config) authErr() error {
 		return fmt.Errorf("WithAuth: the resource %q ends in a slash: the audience of /mcp would be %q", a.resource, a.resource+"/mcp")
 	case err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(a.resource, "?#") ||
 		strings.IndexFunc(a.resource, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '"' || r == '\\' }) >= 0 ||
-		!(u.Scheme == "https" || u.Scheme == "http" && loopback(u.Hostname())):
+		u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())):
 		return fmt.Errorf("WithAuth: the resource %q is not an absolute https URL (http is allowed for localhost, 127.0.0.1 and ::1) with no query or fragment", a.resource)
 	case a.verify == nil:
 		return errors.New("WithAuth is given a nil verifier")
@@ -167,7 +167,7 @@ func readHeader(values []string) (string, header) {
 func b64token(t string) bool {
 	body := strings.TrimRight(t, "=")
 	return len(t) <= maxToken && body != "" && strings.IndexFunc(body, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-._~+/", r))
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-._~+/", r)
 	}) < 0
 }
 
