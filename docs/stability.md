@@ -173,7 +173,7 @@ None before the first tag: a thing is renamed. After it, a thing is marked depre
 
 ## The ladder
 
-- **v0.1.0**: this file, once Calvin freezes it.
+- **v0.1.0**: this file, once the owner freezes it.
 - **v0.2.0**, the identity module (users, passwords, email OTP, social login): mounted by an option, under a path the app picks, token-only (an authorization server issuing bearer tokens); new tables and codes by the additions rule; `Via` opt-in; field hiding as "any member but `id` and `version` may be absent"; the auth block (`WithAuth`, `Z0_TOKEN`, `insufficient_scope`) is promoted or deleted.
 - **v1.0.0** checklist: no Experimental row left (the two-minor clock respected: a row Experimental at 0.1.0 is settled by 0.3.0); one stored-bytes test per persisted format (`z0_idempotency.value`, the outbox rows, the cursor excepted); a named subset of the Go API promised with `apidiff` in `bin/check`; the deprecation process used once; no Breaking for two minors.
 
