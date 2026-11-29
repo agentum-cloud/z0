@@ -294,6 +294,7 @@ func ValidateAll(rs []Resource) error {
 		names[r.Name], plurals[r.Plural] = true, true
 	}
 	ps = append(ps, edgeProblems(rs)...)
+	ps = append(ps, schemaIDProblems(rs)...)
 	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {
 		taken[r.Plural] = true
@@ -314,6 +315,27 @@ func ValidateAll(rs []Resource) error {
 		errs[i] = p
 	}
 	return errors.Join(errs...)
+}
+
+// schemaIDProblems finds the resources whose OpenAPI schemas would overwrite another's: every resource owns n, n_create and n_patch
+// in the one namespace of the document, with problem and z0_document, which are z0's own (the operationIds cannot clash: each starts
+// with a verb, and list_ is the only one that holds a plural). A name that is taken is refused where it is declared.
+func schemaIDProblems(rs []Resource) (ps []*Problem) {
+	owner := map[string]string{"problem": "", "z0_document": ""} // "" is z0
+	for _, r := range rs {
+		for _, id := range []string{r.Name, r.Name + "_create", r.Name + "_patch"} {
+			who, taken := owner[id]
+			switch {
+			case !taken:
+				owner[id] = r.Name
+			case who == "":
+				ps = append(ps, bad(r.Name, "", "resource %q: the OpenAPI schema %q is one of z0's own (the problem details and the hypermedia document): name the type another way", r.Name, id))
+			case who != r.Name: // the same name twice is told once, where the names are checked
+				ps = append(ps, bad(r.Name, "", "resource %q: the OpenAPI schema %q is also a schema of resource %q (a name that ends in _create or _patch collides with the schema of another): rename one", r.Name, id, who))
+			}
+		}
+	}
+	return ps
 }
 
 // edgeProblems finds what only the whole list shows about the Ref fields: a target that is no resource, and links that share a name

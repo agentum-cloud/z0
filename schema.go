@@ -129,6 +129,9 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	r := model.Resource{Name: snake(name), Plural: rules.Pluralize(snake(name))}
 	w := where{fields: fieldsPos(t), field: map[string]pos{}}
 	var errs []error
+	if fix := nameFix(name); fix != name {
+		errs = append(errs, w.at("", fmt.Sprintf("resource %q: the type name %s cannot be turned into a table name without a guess; write %s (%s)", r.Name, name, fix, snake(fix))))
+	}
 	if p, ok := v.(interface{ Plural() string }); ok {
 		r.Plural = p.Plural()
 	} else if msg := methodFault(v, r.Name, "Plural", "Plural() string"); msg != "" {
@@ -297,6 +300,32 @@ func snake(s string) string {
 		b.WriteRune(unicode.ToLower(r))
 	}
 	return b.String()
+}
+
+// nameFix is the spelling of a type name that snake reads without a guess: name itself when it already is one. The one guess is a
+// run of three capitals or more followed by a single lower-case letter (PDFs: pd_fs, or pdfs?), where the last capital goes to the
+// word after it. The fix writes the acronym with one capital (Pdfs). APIKey, HTTPServer, S3Bucket and OAuth2Token are not guesses.
+func nameFix(name string) string {
+	up := func(i int) bool { return i < len(name) && 'A' <= name[i] && name[i] <= 'Z' }
+	low := func(i int) bool { return i < len(name) && 'a' <= name[i] && name[i] <= 'z' }
+	fix := []byte(name)
+	for i := 0; i < len(name); {
+		if !up(i) {
+			i++
+			continue
+		}
+		j := i
+		for up(j) {
+			j++
+		}
+		if j-i >= 3 && low(j) && !low(j+1) {
+			for k := i + 1; k < j; k++ {
+				fix[k] = byte(unicode.ToLower(rune(name[k])))
+			}
+		}
+		i = j
+	}
+	return string(fix)
 }
 
 // rules is ent's ruleset (person is people, child is children). Its rules match lower case only, so it pluralizes the snake name.

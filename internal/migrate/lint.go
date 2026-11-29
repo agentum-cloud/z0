@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"ariga.io/atlas/schemahcl"
 	"ariga.io/atlas/sql/migrate"
@@ -145,6 +146,7 @@ const (
 	ForeignKeyExtra     Kind = "foreign key is not declared"
 	DifferenceOther     Kind = "differs"
 	Encoding            Kind = "database encoding is not UTF8"
+	TableHidden         Kind = "table is not the one the search_path finds"
 )
 
 // Blocking says the difference makes the application unsafe to start: the
@@ -155,15 +157,15 @@ const (
 // value fails at write time). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden:
 		return true
 	}
 	return false
 }
 
 // Unwaivable says the difference blocks the start even when the caller chose to go on: without the unique index two
-// records may share a value that the API promises is unique.
-func (k Kind) Unwaivable() bool { return k == UniqueMissing }
+// records may share a value that the API promises is unique; a table that the search_path hides answers every request 500.
+func (k Kind) Unwaivable() bool { return k == UniqueMissing || k == TableHidden }
 
 // Difference is one finding of Drift. Name is the column or the index, empty
 // for a table; Text says it in words.
@@ -196,11 +198,19 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 	if err != nil {
 		return nil, err
 	}
+	hidden, err := hiddenTables(ctx, db, have, names)
+	if err != nil {
+		return nil, err
+	}
+	if err := dropInvalid(ctx, db, have); err != nil {
+		return nil, err
+	}
+	matchUniques(have, want)
 	changes, err := drv.SchemaDiff(have, want)
 	if err != nil {
 		return nil, err
 	}
-	var out []Difference
+	out := hidden
 	var enc string
 	if err := db.QueryRowContext(ctx, "SHOW server_encoding").Scan(&enc); err != nil {
 		return nil, err
@@ -252,6 +262,111 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		}
 	}
 	return out, nil
+}
+
+// hiddenTables finds the tables of "public" that the connection does not reach by their bare name: the store writes SQL
+// with no schema, so a table of that name earlier in the search_path (or no "public" in it) is the one every request uses,
+// while the check above has read "public".
+func hiddenTables(ctx context.Context, db *sql.DB, have *schema.Schema, names []string) ([]Difference, error) {
+	var out []Difference
+	for _, name := range names {
+		if _, ok := have.Table(name); !ok {
+			continue
+		}
+		var nsp sql.NullString
+		var path string
+		err := db.QueryRowContext(ctx, `SELECT (SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.oid = to_regclass(quote_ident($1))), current_setting('search_path')`, name).Scan(&nsp, &path)
+		if err != nil {
+			return nil, err
+		}
+		if nsp.String == "public" {
+			continue
+		}
+		where := "is not on the search_path"
+		if nsp.Valid {
+			where = fmt.Sprintf("resolves to the schema %q", nsp.String)
+		}
+		out = append(out, Difference{Table: name, Kind: TableHidden, Text: fmt.Sprintf("table %q %s (search_path is %q), while z0 uses the one in \"public\": every request would fail (drop the other table, or put public first: ALTER ROLE ... SET search_path = public)", name, where, path)})
+	}
+	return out, nil
+}
+
+// dropInvalid takes from have the indexes that PostgreSQL keeps but does not enforce: a CREATE UNIQUE INDEX CONCURRENTLY that failed
+// leaves one (indisvalid or indisready false). They are no index of the table, so the declared one shows as missing.
+func dropInvalid(ctx context.Context, db *sql.DB, have *schema.Schema) error {
+	rows, err := db.QueryContext(ctx, `SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+		WHERE c.relnamespace = 'public'::regnamespace AND NOT (i.indisvalid AND i.indisready)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	invalid := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		invalid[n] = true
+	}
+	for _, t := range have.Tables {
+		t.Indexes = slices.DeleteFunc(t.Indexes, func(i *schema.Index) bool { return invalid[i.Name] })
+	}
+	return rows.Err()
+}
+
+// matchUniques makes the unique indexes of have meet those of want by what they enforce, not by name: a unique index over
+// the declared columns (in any order, as the constraint is a set) with the declared predicate (the live one) is the declared one,
+// whatever it is called, and gets the declared name here so the diff sees it; one of the declared name wins over another that
+// enforces the same, which then shows as not declared. An index of the declared name that enforces something else (no predicate,
+// other columns) is dropped from have, so the declared one shows as missing, which blocks.
+func matchUniques(have, want *schema.Schema) {
+	for _, wt := range want.Tables {
+		ht, ok := have.Table(wt.Name)
+		if !ok {
+			continue
+		}
+		for _, wi := range wt.Indexes {
+			if !wi.Unique {
+				continue
+			}
+			ht.Indexes = slices.DeleteFunc(ht.Indexes, func(hi *schema.Index) bool { return hi.Name == wi.Name && !sameUnique(hi, wi) })
+			if _, named := ht.Index(wi.Name); named {
+				continue
+			}
+			for _, hi := range ht.Indexes {
+				if sameUnique(hi, wi) {
+					hi.Name = wi.Name
+					break
+				}
+			}
+		}
+	}
+}
+
+// sameUnique says a and b are unique indexes over the same columns, whatever their order, with the same predicate.
+func sameUnique(a, b *schema.Index) bool {
+	pred := func(i *schema.Index) (p string) {
+		for _, at := range i.Attrs {
+			if ip, ok := at.(*postgres.IndexPredicate); ok {
+				p = ip.P
+			}
+		}
+		return p
+	}
+	cols := func(i *schema.Index) []string {
+		var out []string
+		for _, p := range i.Parts {
+			if p.C == nil { // an expression
+				return nil
+			}
+			out = append(out, p.C.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	ca, cb := cols(a), cols(b)
+	return a.Unique && b.Unique && pred(a) == pred(b) && ca != nil && slices.Equal(ca, cb)
 }
 
 // fillsItself reports a column whose value the database supplies: serial (Atlas shows the sequence

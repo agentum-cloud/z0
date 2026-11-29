@@ -38,6 +38,10 @@ Nothing is tagged yet: this is what the repository holds since it started.
 - An Int is written as its number, so every store answers the same text.
 - A cursor's filter digest hashes the names of the type and of its keys, not Go constants.
 - The outbox claim is one indexed statement on `(due_at, id)`.
+- A type name with a run of three capitals or more and a single lower-case letter (`PDFs`, `SKUs`) is refused at declaration, with the spelling to write (`Pdfs`); a resource whose OpenAPI schema name (`n`, `n_create`, `n_patch`, `problem`, `z0_document`) is taken is refused too.
+- The start check finds a unique index by its columns and predicate, not by its name, and an invalid one (a failed `CREATE UNIQUE INDEX CONCURRENTLY`) is a missing one.
+- The start check refuses a table that the `search_path` hides, also with `Z0_SCHEMA_CHECK=warn` (`TableHidden`).
+- A key kept by a later version of the encoding (`v` above 1) answers 503 `outcome_unknown` and writes nothing, instead of a 500.
 
 ### Fixed
 

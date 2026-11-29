@@ -131,6 +131,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusPreconditionFailed, codePreconditionFailed, "the record changed since the If-Match version; fetch it again", true
 	case errors.Is(err, errKeyReused):
 		return http.StatusUnprocessableEntity, codeKeyReused, "this Idempotency-Key was used with a different request", true
+	case errors.Is(err, errKeptLater):
+		return http.StatusServiceUnavailable, codeOutcomeUnknown, "an earlier request with this Idempotency-Key was kept by a newer version of z0, whose answer this version cannot read, so it may have been done: read the record; a new key sends the request again", true
 	case errors.As(err, &ce):
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
 	case errors.Is(err, model.ErrContention):

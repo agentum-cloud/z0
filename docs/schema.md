@@ -122,8 +122,10 @@ record never changes, and one sent with an update is ignored. `POST /batch` make
 transaction, each operation naming its `resource` (`orders`), so a customer with its own `id` and the order that names it
 are made both or neither.
 
+A deleted record is not found in plain JSON: its address answers 404, also with `include_deleted=true`. The z0 Hypermedia type shows it at the same address (200, with `deleted_at` and a `restore` control), so a client that opens a record learns it is deleted and can bring it back. This difference is deliberate (`TestADeletedRecordIsADocumentAtItsSelf`).
+
 Names: a resource is named after its type in snake case (`Order` is `order`, `APIKey` is `api_key`), and its plural comes
-from ent's English rules (`orders`, `people`). A schema that needs another plural adds a method:
+from ent's English rules (`orders`, `people`). The OpenAPI document gives a resource the schemas `order`, `order_create` and `order_patch`, so a resource named `problem` or `z0_document`, or one whose name is another's `_create` or `_patch` (`Order` beside `OrderCreate`), is refused when the schema is declared. A type name with a run of three capitals or more followed by a single lower-case letter is refused when the schema is declared, because the last capital could end the acronym or start the next word (`PDFs` would be `pd_fs`): write the acronym with one capital (`Pdfs` is `pdfs`, `URLsMap` is refused, write `UrlsMap`: `urls_map`). Digits join: `S3Bucket` is `s3bucket`, `EC2Instance` `ec2instance`, `Order2Line` `order2line`, `B2BCustomer` `b2b_customer`, `OAuth2Token` `oauth2token`, `V2Order` `v2order`; an acronym is one word to the next capital: `XMLHTTPRequest` is `xmlhttp_request`, `AWSIAMRole` `awsiam_role`, `APIKey` `api_key`, `HTTPServer` `http_server`, `UserIDs` `user_ids`. A field name is written as a string (the pattern above) and is never converted, so it has no such case. A schema that needs another plural adds a method:
 `func (Order) Plural() string { return "orders_list" }` (`Plural()` exists because z0 puts the plural in URLs). Resource, plural and field names match `^[a-z][a-z0-9_]{0,39}$`. The
 query names `limit`, `cursor`, `sort` and `include_deleted` are taken, and a filtered field cannot end in `_in`, `_ne`,
 `_null`, `_prefix` or `_contains`. A field name never starts with `z0_`: the prefix is reserved for the tables, settings and columns of z0.
@@ -362,14 +364,14 @@ answers `cannot run inside a transaction block`): give each concurrent index a f
 The file's other statements then run without a transaction too. A failed concurrent build leaves an INVALID index: drop it
 before a rerun. Checked on PostgreSQL: the transaction error, the multi-statement string and the invalid index. The settings
 of the four tools are from each tool's documentation.
-The order of the tables in the output of `migrate diff` and `ddl`, and the bytes of the DDL, are not promised; the naming RULE is: a table is the plural snake name of its resource, a field is a column of that name, an edge is the column `<edge>_id`. The names of indexes and constraints are generated and not promised: they may change.
+The order of the tables in the output of `migrate diff` and `ddl`, and the bytes of the DDL, are not promised; the naming RULE is: a table is the plural snake name of its resource, a field is a column of that name, an edge is the column `<edge>_id`. The names of indexes and constraints are generated and not promised: they may change. The start check finds a unique index by its columns and its predicate (`WHERE deleted_at IS NULL`), not by its name, so renaming one is harmless; a unique index that is not partial counts as missing.
 `migrate check` also fails when `atlas.sum` does not match the files, and `migrate lint` runs Atlas's checks for
 destructive, data-dependent and incompatible changes.
 
 When `serve` or `mcp` starts on `DATABASE_URL`, it reads the tables of the declarations (and the table of idempotency
 keys) in the schema `public` and compares them. These stop the start, and the message says what to run: a table or column
 that is missing, a column of another type, a column that is NOT NULL although the field is optional, a missing unique
-index, a column z0 does not declare that is NOT NULL without a default (every create would fail), a column of a required
+index, a table of `public` that the connection's `search_path` does not reach by its bare name (z0 writes no schema: a table of the same name in an earlier schema would answer every request, so `public` goes first; this stops the start even with `warn`), a column z0 does not declare that is NOT NULL without a default (every create would fail), a column of a required
 field that already holds a null. These only print a warning: an undeclared column that allows null or has a default, an
 undeclared index, a missing plain index, a nullable column of a required field with no null in it. `Z0_SCHEMA_CHECK=warn`
 turns the first group into warnings too, except a missing unique index: without it two records may share a value the API

@@ -299,6 +299,49 @@ func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
 	}
 }
 
+// A unique index is found by its columns and its predicate: a renamed one starts the app, a not partial one blocks even with warn.
+func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
+	u := scratch(t)
+	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
+	exec(t, u, ddl, `ALTER INDEX skus_code_key RENAME TO skus_code_unique`)
+	a := start(t, envOf("DATABASE_URL", u), []Interface{Sku{}})
+	if errs := a.stderr.String(); strings.Contains(errs, "skus") {
+		t.Errorf("a renamed index is a difference:\n%s", errs)
+	}
+	exec(t, u, `DROP INDEX skus_code_unique`, `CREATE UNIQUE INDEX skus_code_unique ON skus (code)`)
+	for _, env := range [][]string{{"DATABASE_URL", u}, {"DATABASE_URL", u, "Z0_SCHEMA_CHECK", "warn"}} {
+		code, _, errs := do(t, envOf(env...), []Interface{Sku{}})
+		if code != 1 || !strings.Contains(errs, `unique index "skus_code_key" of table "skus" is missing`) {
+			t.Errorf("%v: %d %s", env, code, errs)
+		}
+	}
+}
+
+// The store writes its SQL with no schema, so the start check must read the table the store will use: a table of the same name
+// in a schema earlier in the search_path, or no "public" in it, is refused, with warn too, and the schema is named.
+func TestASearchPathThatHidesATableIsRefused(t *testing.T) {
+	u := scratch(t)
+	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
+	exec(t, u, ddl, `CREATE SCHEMA decoy`, `CREATE TABLE decoy.skus (LIKE public.skus INCLUDING ALL)`, `CREATE SCHEMA elsewhere`)
+	with := func(path string) string {
+		return u + map[bool]string{true: "&", false: "?"}[strings.Contains(u, "?")] + "search_path=" + path
+	}
+	if a := start(t, envOf("DATABASE_URL", with("public,decoy")), []Interface{Sku{}}); strings.Contains(a.stderr.String(), "search_path") {
+		t.Errorf("public first is the rule:\n%s", a.stderr)
+	}
+	for path, want := range map[string]string{
+		"decoy,public": `table "skus" resolves to the schema "decoy"`,
+		"elsewhere":    `table "skus" is not on the search_path`,
+	} {
+		for _, env := range [][]string{{"DATABASE_URL", with(path)}, {"DATABASE_URL", with(path), "Z0_SCHEMA_CHECK", "warn"}} {
+			code, _, errs := do(t, envOf(append(env, "Z0_LISTEN", "127.0.0.1:0")...), []Interface{Sku{}}) // a free port: no other reason to exit 1
+			if code != 1 || !strings.Contains(errs, "the database does not match the declarations") || !strings.Contains(errs, want) {
+				t.Errorf("%s %v: %d %s", path, env, code, errs)
+			}
+		}
+	}
+}
+
 func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 	u := scratchWith(t, "WITH ENCODING 'LATIN1' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'")
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})

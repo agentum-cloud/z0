@@ -198,6 +198,44 @@ func TestKeysAreForgottenAfterAPurge(t *testing.T) {
 	}
 }
 
+// A key kept in an encoding this binary does not know (a later version wrote it) means the first request may have happened: the
+// replay cannot be sent and the write must not be done twice, so the request is refused as outcome_unknown (503), the same until
+// the key is forgotten, and nothing is written. The version this binary writes is still read.
+func TestAKeptAnswerOfALaterVersionRefusesTheRequestAndWritesNothing(t *testing.T) {
+	store := memstore.New(order)
+	h, _ := Handler([]model.Resource{order}, store)
+	first := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
+	var kr model.KeyRecord
+	ctx := context.Background()
+	if err := store.Do(ctx, func(tx model.Tx) (err error) {
+		kr, _, err = tx.LoadKey("", "k", time.Now().Add(-time.Hour))
+		return
+	}); err != nil || !strings.Contains(string(kr.Value), `"v":1`) {
+		t.Fatalf("%v %s", err, kr.Value)
+	}
+	if again := keyed(h, "POST", "/orders", `{"number":"A"}`, "k"); again.Code != 201 || again.Body.String() != first.Body.String() {
+		t.Fatalf("v:1 is not read: %d %s", again.Code, again.Body)
+	}
+	kr.Value = []byte(strings.Replace(string(kr.Value), `"v":1`, `"v":2`, 1))
+	if _, err := PurgeKeys(ctx, store, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Do(ctx, func(tx model.Tx) error { return tx.SaveKey(kr, time.Now().Add(-keyTTL)) }); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
+		var p map[string]any
+		unmarshal(t, w.Body.Bytes(), &p)
+		if w.Code != 503 || p["code"] != "outcome_unknown" || !strings.Contains(w.Body.String(), "newer version") {
+			t.Errorf("%d %s", w.Code, w.Body)
+		}
+	}
+	if n := countOrders(t, h); n != 1 {
+		t.Errorf("%d records, want the 1 of the first request", n)
+	}
+}
+
 func TestOneKeyAtTheSameTimeWritesOnce(t *testing.T) {
 	h := newServer(t)
 	var wg sync.WaitGroup

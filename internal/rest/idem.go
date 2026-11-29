@@ -33,6 +33,10 @@ import (
 // make it an option when someone needs another, and call PurgeKeys on a schedule.
 const keyTTL = 24 * time.Hour
 
+// errKeptLater is a kept answer in an encoding of a later version of z0 (a rollback, or two versions on one database): the
+// first request may have been done, and its answer cannot be read.
+var errKeptLater = errors.New("z0: the answer kept under the Idempotency-Key was written by a newer version")
+
 var errKeyReused = errors.New("z0: the Idempotency-Key was used with a different request")
 
 // maxKey is the longest Idempotency-Key; the text of the 400 and the OpenAPI document read it.
@@ -108,6 +112,9 @@ func decodeKept(value []byte) (response, error) {
 	var k kept
 	if err := json.Unmarshal(value, &k); err != nil {
 		return response{}, err
+	}
+	if k.V > keptVersion {
+		return response{}, errKeptLater
 	}
 	if k.V != keptVersion {
 		return response{}, errors.New("version " + strconv.Itoa(k.V) + " of the encoding is not known")

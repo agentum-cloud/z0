@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +162,24 @@ type (
 	PDFs           struct{ Schema }
 	OAuth2Token    struct{ Schema }
 	V2Order        struct{ Schema }
+	URLs           struct{ Schema }
+	Pdfs           struct{ Schema }
+	HTTPSServer    struct{ Schema }
+	UserIDs        struct{ Schema }
+	IDs            struct{ Schema }
+	S3Bucket       struct{ Schema }
+	EC2Instance    struct{ Schema }
+	Order2Line     struct{ Schema }
+	B2BCustomer    struct{ Schema }
+	SHA256Sum      struct{ Schema }
+	AWSIAMRole     struct{ Schema }
+	GPUs           struct{ Schema }
+	SKUs           struct{ Schema }
+	FAQs           struct{ Schema }
+	MyAPIs         struct{ Schema }
+	URLsMap        struct{ Schema }
+	UUIDv4Record   struct{ Schema }
+	ABCd           struct{ Schema }
 	Category       struct{ Schema }
 	Address        struct{ Schema }
 	Status         struct{ Schema }
@@ -180,6 +199,24 @@ func (XMLHTTPRequest) Fields() []Field { return []Field{String("a")} }
 func (PDFs) Fields() []Field           { return []Field{String("a")} }
 func (OAuth2Token) Fields() []Field    { return []Field{String("a")} }
 func (V2Order) Fields() []Field        { return []Field{String("a")} }
+func (URLs) Fields() []Field           { return []Field{String("a")} }
+func (Pdfs) Fields() []Field           { return []Field{String("a")} }
+func (HTTPSServer) Fields() []Field    { return []Field{String("a")} }
+func (UserIDs) Fields() []Field        { return []Field{String("a")} }
+func (IDs) Fields() []Field            { return []Field{String("a")} }
+func (S3Bucket) Fields() []Field       { return []Field{String("a")} }
+func (EC2Instance) Fields() []Field    { return []Field{String("a")} }
+func (Order2Line) Fields() []Field     { return []Field{String("a")} }
+func (B2BCustomer) Fields() []Field    { return []Field{String("a")} }
+func (SHA256Sum) Fields() []Field      { return []Field{String("a")} }
+func (AWSIAMRole) Fields() []Field     { return []Field{String("a")} }
+func (GPUs) Fields() []Field           { return []Field{String("a")} }
+func (SKUs) Fields() []Field           { return []Field{String("a")} }
+func (FAQs) Fields() []Field           { return []Field{String("a")} }
+func (MyAPIs) Fields() []Field         { return []Field{String("a")} }
+func (URLsMap) Fields() []Field        { return []Field{String("a")} }
+func (UUIDv4Record) Fields() []Field   { return []Field{String("a")} }
+func (ABCd) Fields() []Field           { return []Field{String("a")} }
 func (Category) Fields() []Field       { return []Field{String("a")} }
 func (Address) Fields() []Field        { return []Field{String("a")} }
 func (Status) Fields() []Field         { return []Field{String("a")} }
@@ -198,14 +235,45 @@ func TestNamesAndPluralsAreFixed(t *testing.T) {
 		name, plural string
 	}{
 		{APIKey{}, "api_key", "api_keys"}, {HTTPServer{}, "http_server", "http_servers"}, {UserID{}, "user_id", "user_ids"},
-		{XMLHTTPRequest{}, "xmlhttp_request", "xmlhttp_requests"}, {PDFs{}, "pd_fs", "pd_fs"}, {OAuth2Token{}, "oauth2token", "oauth2tokens"},
-		{V2Order{}, "v2order", "v2orders"}, {Category{}, "category", "categories"}, {Address{}, "address", "addresses"},
+		{HTTPSServer{}, "https_server", "https_servers"}, {UserIDs{}, "user_ids", "user_ids"}, {IDs{}, "ids", "ids"},
+		{Pdfs{}, "pdfs", "pdfs"}, {OAuth2Token{}, "oauth2token", "oauth2tokens"}, {XMLHTTPRequest{}, "xmlhttp_request", "xmlhttp_requests"},
+		{V2Order{}, "v2order", "v2orders"}, {S3Bucket{}, "s3bucket", "s3buckets"}, {EC2Instance{}, "ec2instance", "ec2instances"},
+		{Order2Line{}, "order2line", "order2lines"}, {B2BCustomer{}, "b2b_customer", "b2b_customers"}, {SHA256Sum{}, "sha256sum", "sha256sums"},
+		{AWSIAMRole{}, "awsiam_role", "awsiam_roles"}, {Category{}, "category", "categories"}, {Address{}, "address", "addresses"},
 		{Status{}, "status", "statuses"}, {Box{}, "box", "boxes"}, {Analysis{}, "analysis", "analyses"}, {Quiz{}, "quiz", "quizzes"},
 		{Person{}, "person", "people"}, {Child{}, "child", "children"}, {Vertex{}, "vertex", "vertices"}, {News{}, "news", "news"},
 	} {
 		r, _, err := resourceOf(tc.schema)
 		if err != nil || r.Name != tc.name || r.Plural != tc.plural {
 			t.Errorf("%T: %q %q %v, want %q %q", tc.schema, r.Name, r.Plural, err, tc.name, tc.plural)
+		}
+	}
+}
+
+// A type name that snake reads only by a guess (a run of three capitals or more and one lower-case letter) is refused, with the
+// spelling that reads without one (and the table it gives).
+func TestAnAmbiguousTypeNameIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		schema Interface
+		want   string
+	}{
+		{PDFs{}, "write Pdfs (pdfs)"}, {URLs{}, "write Urls (urls)"}, {GPUs{}, "write Gpus (gpus)"}, {SKUs{}, "write Skus (skus)"},
+		{FAQs{}, "write Faqs (faqs)"}, {MyAPIs{}, "write MyApis (my_apis)"}, {URLsMap{}, "write UrlsMap (urls_map)"},
+		{UUIDv4Record{}, "write Uuidv4Record (uuidv4record)"}, {ABCd{}, "write Abcd (abcd)"},
+	} {
+		_, _, err := resourceOf(tc.schema)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%T: %v, want a refusal that says %q", tc.schema, err, tc.want)
+		}
+		fix := nameFix(reflect.TypeOf(tc.schema).Name())
+		if nameFix(fix) != fix {
+			t.Errorf("%T: the fix %s is refused in turn", tc.schema, fix)
+		}
+	}
+	for _, s := range []Interface{APIKey{}, HTTPServer{}, UserID{}, HTTPSServer{}, UserIDs{}, IDs{}, Pdfs{}, OAuth2Token{}, V2Order{}, XMLHTTPRequest{},
+		S3Bucket{}, EC2Instance{}, B2BCustomer{}, AWSIAMRole{}} {
+		if _, _, err := resourceOf(s); err != nil {
+			t.Errorf("%T: %v", s, err)
 		}
 	}
 }

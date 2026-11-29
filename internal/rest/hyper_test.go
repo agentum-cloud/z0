@@ -548,6 +548,13 @@ func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}
+	// the difference is deliberate, with the parameter too: plain JSON does not find a deleted record, hypermedia shows it
+	for _, q := range []string{"", "?include_deleted=true"} {
+		p, hy := call(h, "GET", "/tickets/"+id+q, "", nil), call(h, "GET", "/tickets/"+id+q, "", asHyper)
+		if p.Code != 404 || codeOf(t, p) != codeNotFound || hy.Code != 200 || doc(t, hy)["deleted_at"] == nil {
+			t.Errorf("%q: plain JSON %d, hypermedia %d, want 404 and 200", q, p.Code, hy.Code)
+		}
+	}
 	// the control of that document brings it back, and the same address answers the live record
 	hdr := map[string]string{"Accept": mediaHyper}
 	c := controlsOf(d)["restore"]

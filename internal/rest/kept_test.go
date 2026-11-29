@@ -63,13 +63,13 @@ func TestAKeptAnswerOfTheFirstReleaseIsStillRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res, err := decodeKept(b); err == nil || !strings.Contains(err.Error(), "version 2") {
+	if res, err := decodeKept(b); err == nil || !strings.Contains(err.Error(), "newer version") {
 		t.Errorf("a version no release writes: %v, %v; it must be refused", res, err)
 	}
 }
 
-// A stored answer of a version this release does not know is never replayed. Today the request answers 500 internal_error on
-// every repeat until the key expires; story 6.13 may change this answer to a refusal code.
+// A stored answer of a version this release does not know is never replayed and the request is not written again (the first
+// one may have been done): it answers 503 outcome_unknown on every repeat until the key expires or the newer version reads it.
 func TestAKeptAnswerOfAnUnknownVersionIsRefusedOverHTTP(t *testing.T) {
 	st := memstore.New(order)
 	h, err := Handler([]model.Resource{order}, st)
@@ -94,8 +94,8 @@ func TestAKeptAnswerOfAnUnknownVersionIsRefusedOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k2"); w.Code != 500 || strings.Contains(w.Body.String(), `"number":"A"`) || countOrders(t, h) != 1 {
-			t.Errorf("a version 2 answer: %d %s, want a 500 and no replay", w.Code, w.Body)
+		if w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k2"); w.Code != 503 || !strings.Contains(w.Body.String(), `"code":"outcome_unknown"`) || strings.Contains(w.Body.String(), `"number":"A"`) || countOrders(t, h) != 1 {
+			t.Errorf("a version 2 answer: %d %s, want a 503 outcome_unknown and no replay", w.Code, w.Body)
 		}
 	}
 }
