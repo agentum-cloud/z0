@@ -74,7 +74,7 @@ without one the document does not change. Every path must be one given to `WithP
 a protected route). An operation says `security: []`, so it does not inherit the bearer requirement of the document: z0 adds it when absent and refuses
 any other requirement. A `$ref` may point only at `#/components/schemas/<name>`, of the fragment or of a schema z0 generates (such as `problem`).
 `New`, `Run` and the mcp command (exit 2) refuse bad JSON, another member, a path that is not public, a path or schema name of z0's or given
-twice, and a `$ref` to a schema that is nowhere; the text names each offender and does not depend on the order of the options. The entry document
+twice, and a `$ref` to a schema that is nowhere or that is not a string, a schema name outside letters, digits, `.`, `-` and `_`, a path item member that is no lower case method, `summary`, `description`, `parameters`, `servers` or `x-` member; the text names each offender and does not depend on the order of the options. The entry document
 and `/mcp` do not change: agents follow the links of the resources, and a login belongs to the client.
 
 ## Scopes: a rule asks, the client steps up
