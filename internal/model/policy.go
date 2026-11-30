@@ -27,6 +27,10 @@ const (
 	ActionRestore Action = "restore"
 )
 
+// Actions lists every Action: a move may not take any of these names (ReservedMoves), and TestEveryActionIsReservedForMoves fails when
+// a constant above is added and not listed here.
+var Actions = []Action{ActionGet, ActionList, ActionCreate, ActionUpdate, ActionPatch, ActionDelete, ActionRestore}
+
 // Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and
 // after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form. At is the

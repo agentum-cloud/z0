@@ -292,6 +292,13 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 			t.Errorf("moves %v: want an error with %q, got %v", ms, want, err)
 		}
 	}
+	// every action string and every route word is refused as a move's name
+	for _, name := range []string{"get", "list", "create", "update", "patch", "delete", "restore", "search", "batch", "mcp", "healthz"} {
+		wrongMoves = []Move{MoveTo(name, "s", "b").From("a")}
+		if _, err := New([]Interface{Wrong{}}, InMemory()); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
+			t.Errorf("a move named %q: %v", name, err)
+		}
+	}
 	wrongMoves = []Move{MoveTo("x", "s", "b").From("a"), MoveAny("y", "s").Input("n")}
 	if a, err := New([]Interface{Wrong{}}, InMemory()); err != nil {
 		t.Errorf("good moves: %v", err)
