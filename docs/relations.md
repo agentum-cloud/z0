@@ -164,6 +164,8 @@ The order is a hot row: every writer of one of its lines updates it, and under S
 conflict and one is run again. The retry of the store absorbs it (a write fails with 503 only after its time budget). When lines of one order are
 written by many clients at once, measure it with `go test -run TestConcurrentLineWritersOfOneFolio -v`.
 
+A part is a resource with its own rule, and a client who may write lines but only read the order can bump the order without limit (every If-Match of the order goes stale) and enters its writers: the rule of the part should ask for the right to write the whole too.
+
 An order that also keeps its writers (`Writers() bool`, [schema.md](schema.md#writers)) records the actor of each line write in the same UPDATE.
 
 ## Deleting

@@ -222,7 +222,7 @@ A method `Writers() bool` that returns true makes the table of the resource keep
 in the order of their first write. A writer is an `actor`, the person or program the write was made for (what `created_by` holds), and a `via`, the agent that made it for them (absent when the actor acted themselves): a person and their agent are two writers, so a rule can count the person who only instructed an agent, or not. z0 takes the `via` from `Principal.Claims["via"]` (a string) of the verifier of `WithAuth`, and records nothing else about a principal: its kind (person, agent, service) is a later seam. It is written in the same UPDATE as the write, never reset, never in an answer and never set by a
 client, and a rule or a hook reads it as `Request.Writers`
 ([policy.md](policy.md#separation-of-duties-the-writers-of-a-record), as `[]z0.Writer`). A resource that does not ask has no column and pays nothing. An
-existing table that asks later gets the column from `migrate diff` (nullable, so the rows keep their NULL, the empty set). Experimental.
+existing table that asks later gets the column from `migrate diff` (nullable). Its old rows keep NULL, the empty set: the set holds the writers from the opt-in on, so a rule that needs the history of old records must not rely on it; [policy.md](policy.md#separation-of-duties-the-writers-of-a-record) gives the statement that seeds it from `created_by` and `updated_by`. Experimental.
 
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 

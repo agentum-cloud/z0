@@ -379,9 +379,6 @@ func edgeProblems(rs []Resource) (ps []*Problem) {
 	}
 	for _, r := range rs {
 		for _, f := range r.Fields {
-			if f.Part && f.Target == r.Name {
-				ps = append(ps, bad(r.Name, f.Name, "resource %q: the edge %q is Part of the resource itself: a write would bump the record it writes", r.Name, EdgeName(f)))
-			}
 			if f.Type != Ref {
 				continue
 			}

@@ -345,30 +345,60 @@ cursor of a page binds the shape of the scope, so a grant given to one reader ne
 
 A resource whose schema has `Writers() bool` returning true keeps the distinct writers (`z0.Writer{Actor, Via}`) that created or changed the record, or a part of it
 (an edge with `Part()`: the lines of an order, the options of a line), and a rule reads them as `req.Writers` on an update, a patch, a delete and a restore (nil on a
-create, a get and a list; the hook gets it too). So "the approver differs from everyone who wrote the order or a line of it" is a rule:
+create, a get and a list; the hook gets it too). When an AI agent acts for a person, the write is recorded as `{Actor: person, Via: agent}`, apart from the
+person's own writes (`{Actor: person}`). So "the approver is none of the writers of the order or of a line of it" is a rule, with one
+exemption: the person who only instructed an agent is not blocked by the agent's draft, but only when EVERY writer of the record is an agent of that person. Were the
+exemption per write, an edit routed through one's own agent would pass (Carol creates, Ana's agent raises the amount, Carol submits, Ana approves):
 
 ```text
 func (Order) Writers() bool { return true }
 
 func (Order) Policy() z0.Rule {
 	return func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Op == z0.OpPatch && req.New["status"] == "approved" && req.Old["status"] != "approved" &&
-			slices.ContainsFunc(req.Writers, func(w z0.Writer) bool { return w.Actor == req.Actor }) {
-			return z0.Deny(), nil // 403: whoever wrote the order or a line of it, an agent for them included, may not approve it
+		if req.Op != z0.OpPatch || req.New["status"] != "approved" || req.Old["status"] == "approved" {
+			return z0.Allow(), nil
+		}
+		me := []string{req.Actor} // the approver, and the agent they act through
+		if p, ok := z0.PrincipalFrom(ctx); ok {
+			if via, _ := p.Claims["via"].(string); via != "" {
+				me = append(me, via)
+			}
+		}
+		wrote := func(w z0.Writer) bool { return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via)) }
+		// solo: the approver is a person and every write was made by an agent of theirs
+		solo := len(me) == 1 && len(req.Writers) > 0 &&
+			!slices.ContainsFunc(req.Writers, func(w z0.Writer) bool { return w.Actor != req.Actor || w.Via == "" })
+		if slices.ContainsFunc(req.Writers, wrote) && !solo {
+			return z0.Deny(), nil // 403
 		}
 		return z0.Allow(), nil
 	}
 }
 ```
 
-Carol creates the order, Alice edits a line, Carol submits: Alice and Carol are refused, Dan is not. When an AI agent acts for a person, the
-write is recorded as `{Actor: person, Via: agent}`, apart from the person's own writes (`{Actor: person}`), so the rule above counts the person
-who only instructed the agent. A company that does not want an agent's draft to block the person behind it skips the elements that have a `Via`:
-`w.Actor == req.Actor && w.Via == ""`. z0 takes the `Via` from `Principal.Claims["via"]`; it records no other fact of a principal, and the
-principal's kind (person, agent, service) is a seam for later: a rule that wants only a person to approve reads its own claims for now.
-An anonymous write (no actor) adds nobody. The ceiling is switchable: a resource
-that may let a writer approve uses another rule, and the set is still kept. The set is the record of who wrote, not a promise that the
+The four cases (`TestTheOversightRuleOfTheExample` runs them): Ana's agent drafts and submits, Ana approves: accepted. Carol creates, Ana's agent
+edits a line, Carol submits, Ana approves: refused. Ana edits herself: refused. Ana's agent drafts, Carol submits, Ana approves: refused. The agent that wrote
+may not approve for Ana or for anyone, and an approver acting through an agent (`Claims["via"]`) is also refused when that agent wrote. The switch off is another rule: a
+company of one person that lets a writer approve returns `z0.Allow()` for the approval, and the set is still kept.
+
+z0 takes the `Via` from `Principal.Claims["via"]` (a string) and records no other fact of a principal. The principal's kind (person, agent,
+service) is a seam for later: `Request` has no field for the approver's agent, so a rule reads it from `PrincipalFrom(ctx)` as above, and nothing here makes
+only a person approve. An anonymous write (no actor) adds nobody. The set is the record of who wrote, not a promise that the
 approval is bound to the lines: that is the version (`Part()`, [relations.md](relations.md#a-part-of-a-whole)), which an approval carries as its If-Match.
+
+**Records written before the resource kept writers.** The set holds the writers from the moment the resource opted in (or a `Part()` edge
+was added): an older row has NULL, the empty set, so a rule like the one above lets its creator and editors approve it. A rule that needs the whole
+history must not rely on the set for old records. Seed it once with the `created_by` and `updated_by` the row already has (it cannot know an agent, nor
+the writers of lines written before `Part()`, who stay unknown):
+
+```sql
+UPDATE orders SET z0_writers = w.set
+FROM (SELECT id, (SELECT jsonb_agg(jsonb_build_object('actor', a) ORDER BY o)
+                  FROM (SELECT a, min(o) AS o FROM (VALUES (created_by, 1), (updated_by, 2)) v(a, o)
+                        WHERE a IS NOT NULL GROUP BY a) d) AS set
+      FROM orders) w
+WHERE orders.id = w.id AND orders.z0_writers IS NULL;
+```
 
 ## Another engine
 
