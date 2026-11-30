@@ -45,7 +45,7 @@ func (Memoir) Policy() Rule {
 
 func anonBlog(t *testing.T, opts ...Option) *authFixture {
 	t.Helper()
-	return newAuth(t, nil, []Interface{Article{}, Memoir{}}, append([]Option{WithAnonymous()}, opts...)...)
+	return newAuth(t, nil, []Interface{Article{}, Memoir{}, Sealed{}}, append([]Option{WithAnonymous()}, opts...)...)
 }
 
 func (f *authFixture) send(t *testing.T, path, body string, hdr ...string) *httptest.ResponseRecorder {
@@ -114,6 +114,10 @@ func TestAVisitorIsNeverMoreThanTheTwoKeysSay(t *testing.T) {
 		{"no Public", "GET", "/memoirs", nil, 401},
 		{"unknown path", "GET", "/nothing", nil, 401},
 		{"mcp", "GET", "/mcp", nil, 401},
+		{"extra segment", "GET", "/articles/a/b", nil, 401},
+		{"trailing slash", "GET", "/articles/", nil, 401},
+		{"head of a write route", "HEAD", "/batch", nil, 401},
+		{"denied by the rule", "GET", "/sealeds", nil, 401},
 		{"openapi", "GET", "/openapi.json", nil, 401},
 		{"include_deleted", "GET", "/articles?include_deleted=true", nil, 400},
 		{"idempotency key", "GET", "/articles", []string{"Idempotency-Key", "k"}, 400},
@@ -168,7 +172,7 @@ func TestAnonymousIsRefusedAtStartWhenItDoesNothing(t *testing.T) {
 			t.Errorf("%s: started", name)
 		}
 	}
-	for name, s := range map[string]Interface{"Public with no rule": PublicNoRule{}, "Public names a write": PublicWrite{}} {
+	for name, s := range map[string]Interface{"Public with no rule": PublicNoRule{}, "Public names a write": PublicWrite{}, "Public names nothing": PublicEmpty{}, "Public of the wrong type": PublicWrong{}, "Public names a get and a delete": PublicMixed{}} {
 		if _, err := resources([]Interface{s}); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
@@ -183,6 +187,32 @@ func (PublicNoRule) Public() []Op    { return []Op{OpGet} }
 type PublicWrite struct{ Memoir }
 
 func (PublicWrite) Public() []Op { return []Op{OpCreate} }
+
+// Sealed is Public but its rule refuses a visitor: the answer is the 401 of a request without a token, not a 403.
+type Sealed struct{ Schema }
+
+func (Sealed) Fields() []Field { return []Field{String("a").MaxLen(5)} }
+func (Sealed) Public() []Op    { return []Op{OpList} }
+func (Sealed) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		if req.Anonymous {
+			return Deny(), nil
+		}
+		return Allow(), nil
+	}
+}
+
+type PublicEmpty struct{ Memoir }
+
+func (PublicEmpty) Public() []Op { return nil }
+
+type PublicWrong struct{ Memoir }
+
+func (PublicWrong) Public() []string { return []string{"get"} }
+
+type PublicMixed struct{ Memoir }
+
+func (PublicMixed) Public() []Op { return []Op{OpGet, OpDelete} }
 
 func TestTheCacheWriterAddsVaryOnFlushAndKeepsNoStore(t *testing.T) {
 	rec := httptest.NewRecorder()
@@ -257,6 +287,17 @@ func TestTheExplorerAndTheDiscoveryStayOpenToAVisitor(t *testing.T) {
 	}
 	if f.calls.Load() != 0 {
 		t.Errorf("the verifier was asked %d times", f.calls.Load())
+	}
+}
+
+func TestTheCacheWriterFixesTheHeadersOnce(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := &cacheWriter{ResponseWriter: rec, private: true}
+	w.WriteHeader(200)
+	_, _ = w.Write([]byte("a"))
+	_, _ = w.Write([]byte("b"))
+	if v := rec.Header().Values("Vary"); len(v) != 1 {
+		t.Errorf("Vary %v, want one value", v)
 	}
 }
 
