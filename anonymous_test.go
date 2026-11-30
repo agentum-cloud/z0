@@ -197,6 +197,69 @@ func TestTheCacheWriterAddsVaryOnFlushAndKeepsNoStore(t *testing.T) {
 	}
 }
 
+// Chest holds a Secret and is read by a visitor: the secret is never in an answer and no filter, sort or search can probe it.
+type Chest struct{ Schema }
+
+func (Chest) Fields() []Field { return []Field{String("name").MaxLen(20), String("pin").Secret()} }
+func (Chest) Public() []Op    { return []Op{OpGet, OpList} }
+func (Chest) Policy() Rule {
+	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
+		if _, ok := PrincipalFrom(ctx); req.Anonymous || ok {
+			return Allow(), nil
+		}
+		return Deny(), nil
+	}
+}
+
+func TestAVisitorCannotReadOrProbeASecret(t *testing.T) {
+	f := newAuth(t, nil, []Interface{Chest{}}, WithAnonymous())
+	w := f.send(t, "/chests", `{"name":"v","pin":"s3cr3t-PIN-42"}`, bearerOf("rest")...)
+	var rec struct{ ID string }
+	_ = json.Unmarshal(w.Body.Bytes(), &rec)
+	if w.Code != 201 || rec.ID == "" {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	for _, path := range []string{"/chests", "/chests/" + rec.ID, "/chests?pin=s3cr3t-PIN-42", "/chests?q=s3cr3t", "/chests?sort=pin", "/chests?sort=-pin", "/chests?pin[gte]=a"} {
+		w := f.do("GET", path)
+		if strings.Contains(w.Body.String(), "s3cr3t") || (w.Code == 200 && strings.Contains(w.Body.String(), `"pin"`)) {
+			t.Errorf("%s: %d leaks the secret: %s", path, w.Code, w.Body)
+		}
+	}
+	hit, miss := f.do("GET", "/chests?pin=s3cr3t-PIN-42"), f.do("GET", "/chests?pin=nope")
+	if hit.Code != miss.Code || strings.ReplaceAll(hit.Body.String(), "s3cr3t-PIN-42", "nope") != miss.Body.String() {
+		t.Errorf("a filter on the secret tells a match from a miss: %d %s / %d %s", hit.Code, hit.Body, miss.Code, miss.Body)
+	}
+}
+
+// A visitor is shown the read controls its rule allows and no write control.
+func TestAVisitorIsShownOnlyTheReadControls(t *testing.T) {
+	f := anonBlog(t)
+	id := f.newArticle(t, "published")
+	for _, path := range []string{"/articles", "/articles/" + id} {
+		w := f.do("GET", path, "Accept", "application/vnd.z0+json")
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+		for _, bad := range []string{`"PATCH"`, `"PUT"`, `"DELETE"`, `"POST"`, `"update"`, `"delete"`, `"create"`} {
+			if strings.Contains(w.Body.String(), bad) {
+				t.Errorf("%s: a visitor is offered %s: %s", path, bad, w.Body)
+			}
+		}
+	}
+}
+
+func TestTheExplorerAndTheDiscoveryStayOpenToAVisitor(t *testing.T) {
+	f := anonBlog(t)
+	for _, p := range []string{"/_explorer", "/healthz", "/.well-known/oauth-protected-resource"} {
+		if w := f.do("GET", p); w.Code != 200 {
+			t.Errorf("%s: %d", p, w.Code)
+		}
+	}
+	if f.calls.Load() != 0 {
+		t.Errorf("the verifier was asked %d times", f.calls.Load())
+	}
+}
+
 func TestAVisitorAnswerOfAnErrorHasVaryToo(t *testing.T) {
 	f := anonBlog(t)
 	for _, p := range []string{"/articles/0b7b2c3a-0000-4000-8000-000000000001", "/memoirs", "/nothing"} {
