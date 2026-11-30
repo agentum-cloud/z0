@@ -116,6 +116,8 @@ func (b *FieldBuilder) Secret() *FieldBuilder
 
 func (b *FieldBuilder) Sort() *FieldBuilder
 
+func (b *FieldBuilder) Strict() *FieldBuilder
+
 func (b *FieldBuilder) Unique() *FieldBuilder
 
 func (b *FieldBuilder) Values(v ...string) *FieldBuilder

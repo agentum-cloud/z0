@@ -83,6 +83,33 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	return "", err
 }
 
+// StrictFault says where, and why, a write of old to rec (old nil for a create) breaks a Strict field: it must start at the Default,
+// and then change only by a legal step: the value kept, an edge of a declared move, or, from a value that is no longer in Values, the
+// Default. field is "" when the write is fine.
+func (r Resource) StrictFault(old, rec map[string]any) (field, why string) {
+	for _, f := range r.Fields {
+		if !f.Strict {
+			continue
+		}
+		n, _ := rec[f.Name].(string)
+		d, _ := DefaultValue(f).(string)
+		if old == nil {
+			if n != d {
+				return f.Name, fmt.Sprintf("a new record starts at %q, the Default, and goes on by the moves", d)
+			}
+			continue
+		}
+		o, _ := old[f.Name].(string)
+		switch {
+		case n == o, n == d && !slices.Contains(f.Enum, o):
+		case slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name && m.Makes(o, n) }):
+		default:
+			return f.Name, fmt.Sprintf("%q cannot become %q: no move of %s leads there", o, n, f.Name)
+		}
+	}
+	return "", ""
+}
+
 // MoveByName is the move of that name, if r declares one.
 func (r Resource) MoveByName(name string) (Move, bool) {
 	i := slices.IndexFunc(r.Moves, func(m Move) bool { return m.Name == name })
@@ -95,6 +122,11 @@ func (r Resource) MoveByName(name string) (Move, bool) {
 // checkMoves is the faults of the moves of r: a name that is reserved or repeated, a field that is no Enum, a value outside the
 // Enum, a self-loop, two moves with one (field, from, to), and an Input that is not a mutable field of the record.
 func (r Resource) checkMoves() (ps []*Problem) {
+	for _, f := range r.Fields {
+		if f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name }) {
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict but no move changes it: nothing could ever leave the Default", r.Name, f.Name))
+		}
+	}
 	seen := map[string]bool{}
 	edges := map[string]bool{}
 	for _, m := range r.Moves {
@@ -113,6 +145,10 @@ func (r Resource) checkMoves() (ps []*Problem) {
 		f, ok := r.Field(m.Field)
 		if !ok || f.Type != String || len(f.Enum) == 0 {
 			fault("%q is no Enum field", m.Field)
+			continue
+		}
+		if f.Immutable || f.Generated {
+			fault("%q is Immutable or Generated: no write changes it after the create", m.Field)
 			continue
 		}
 		in := func(v string) bool { return slices.Contains(f.Enum, v) }

@@ -29,15 +29,21 @@ func derived(ctx context.Context, r model.Resource, old, rec model.Record) strin
 	return name
 }
 
-// checkMoves is the fault of a write that is not a legal step of the declared moves: it makes the moves of two fields, or it is not
-// the move the route names.
+// checkMoves is the fault of a write that is not a legal step of the declared moves: it makes the moves of two fields, it is not
+// the move the route names, or it breaks a Strict field (it starts a record away from the Default, or changes the field by no edge).
+// old is nil for a create.
 func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) error {
-	if _, err := r.Derive(old, rec, wantFrom(ctx)); err != nil {
-		field := ""
-		if m, ok := r.MoveByName(wantFrom(ctx)); ok {
-			field = m.Field
+	if old != nil {
+		if _, err := r.Derive(old, rec, wantFrom(ctx)); err != nil {
+			field := ""
+			if m, ok := r.MoveByName(wantFrom(ctx)); ok {
+				field = m.Field
+			}
+			return newInvalid([]FieldError{{"/" + field, model.CodeMoveRefused, err.Error()}})
 		}
-		return newInvalid([]FieldError{{"/" + field, model.CodeMoveRefused, err.Error()}})
+	}
+	if field, why := r.StrictFault(old, rec); field != "" {
+		return newInvalid([]FieldError{{"/" + field, model.CodeMoveRefused, why}})
 	}
 	return nil
 }

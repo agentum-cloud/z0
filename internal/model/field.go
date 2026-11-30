@@ -64,6 +64,9 @@ type Field struct {
 	// Part, on a Ref field (an edge), says the record is a part of the record the edge names: every write of it (create, update,
 	// patch, delete, restore) bumps the version of that record, in the same transaction.
 	Part bool
+	// Strict, on an Enum with a Default and a move, says the value changes only by a declared edge or, for a value that is no longer
+	// one of Enum, back to the Default; a record starts at the Default.
+	Strict bool
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
@@ -210,6 +213,16 @@ func (f Field) validateRules() error {
 		}
 		if f.Filter && strings.Contains(v, ",") { // the _in parameter splits its value at commas
 			return fmt.Errorf("the Enum value %q has a comma, and a filterable Enum is asked for by a list separated by commas", v)
+		}
+	}
+	if f.Strict {
+		switch {
+		case len(f.Enum) == 0:
+			return fmt.Errorf("a Strict field must be an Enum")
+		case f.Default == nil:
+			return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
+		case f.Optional || f.Immutable || f.Generated:
+			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its moves")
 		}
 	}
 	if f.Generated && f.Default != nil {

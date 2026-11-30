@@ -38,6 +38,8 @@ var orderSeen struct {
 	sync.Mutex
 	asked []string // "op/move" of every write the rule was asked about
 	deny  string   // the move the rule refuses
+	// denyReason makes the rule refuse a cancel whose new record holds a cancel_reason: what the probe, which leaves the input out, cannot see
+	denyReason bool
 }
 
 func (Purchase) Policy() Rule {
@@ -46,6 +48,9 @@ func (Purchase) Policy() Rule {
 		defer orderSeen.Unlock()
 		if req.Op != OpGet && req.Op != OpList {
 			orderSeen.asked = append(orderSeen.asked, string(req.Op)+"/"+req.Move)
+		}
+		if orderSeen.denyReason && req.Move == "cancel" && req.New["cancel_reason"] != nil {
+			return Deny(), nil
 		}
 		if orderSeen.deny != "" && req.Move == orderSeen.deny {
 			return Deny(), nil
@@ -95,90 +100,92 @@ func orderStatus(t *testing.T, body string) (status string, version string) {
 // TestTheOrderLifecycleIsMoves: the moves over REST, a raw PATCH on an edge as the move for the rule and the outbox, the batch, the
 // controls, the request id, and the refusals of a move from the wrong state.
 func TestTheOrderLifecycleIsMoves(t *testing.T) {
-	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Purchase{}}, WithHandler(s.handle), quick)
-	url := ts.URL + "/purchases"
-	c, _, b := hdo(t, "POST", url, `{}`)
-	var o struct{ ID string }
-	_ = json.Unmarshal([]byte(b), &o)
-	one := url + "/" + o.ID
-	if c != 201 {
-		t.Fatalf("create: %d %s", c, b)
-	}
-	askedSince()
-
-	// a new order offers pay, cancel and reopen, not ship
-	if got := controlNamesOf(t, one); strings.Join(got, " ") != "cancel delete patch pay reopen update" {
-		t.Errorf("the controls of a new order: %v", got)
-	}
-	askedSince()
-	// If-Match is required
-	if c, _, b := hdo(t, "POST", one+"/pay", ""); c != 428 {
-		t.Errorf("pay without If-Match: %d %s", c, b)
-	}
-	c, h, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`)
-	if st, v := orderStatus(t, b); c != 200 || st != "paid" || v != "2" || h.Get("X-Request-Id") == "" {
-		t.Fatalf("pay: %d %v %s", c, h, b)
-	}
-	if got := askedSince(); got[len(got)-1] != "patch/pay" {
-		t.Errorf("the rule was asked %v for POST pay", got)
-	}
-	// a stale version is 412; the wrong state is a 400 move_refused, not offered either
-	if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != 412 {
-		t.Errorf("a stale pay: %d %s", c, b)
-	}
-	c, _, b = hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`)
-	if c != 400 || !strings.Contains(b, "move_refused") {
-		t.Errorf("pay from paid: %d %s", c, b)
-	}
-	if got := controlNamesOf(t, one); strings.Contains(strings.Join(got, " "), "pay") && !strings.Contains(strings.Join(got, " "), "ship") {
-		t.Errorf("the controls of a paid order: %v", got)
-	}
-	// a body member that is no input is refused
-	if c, _, b := hdo(t, "POST", one+"/cancel", `{"note":"x"}`, "If-Match", `"2"`); c != 400 || !strings.Contains(b, "unknown_field") {
-		t.Errorf("cancel with a field that is no input: %d %s", c, b)
-	}
-	// a raw PATCH that makes the edge is the move: for the rule, and for the outbox
-	askedSince()
-	if c, _, b := hdo(t, "PATCH", one, `{"status":"shipped"}`, "If-Match", `"2"`, "Content-Type", "application/merge-patch+json"); c != 200 {
-		t.Fatalf("patch: %d %s", c, b)
-	}
-	if got := askedSince(); strings.Join(got, " ") != "patch/ship" {
-		t.Errorf("the rule was asked %v for a PATCH that ships", got)
-	}
-	// a PATCH that is no declared edge is no move, and a field that is a field stays one
-	if c, _, b := hdo(t, "PATCH", one, `{"note":"x"}`, "If-Match", `"3"`, "Content-Type", "application/merge-patch+json"); c != 200 {
-		t.Errorf("a patch of a plain field: %d %s", c, b)
-	}
-	if got := askedSince(); strings.Join(got, " ") != "patch/" {
-		t.Errorf("the rule was asked %v for a plain patch", got)
-	}
-	// cancel from shipped is refused with its input named; reopen takes any state
-	if c, _, b := hdo(t, "POST", one+"/cancel", `{"cancel_reason":"late"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
-		t.Errorf("cancel from shipped: %d %s", c, b)
-	}
-	if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"shipped"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
-		t.Errorf("reopen to the same value: %d %s", c, b)
-	}
-	if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"new"}`, "If-Match", `"4"`); c != 200 {
-		t.Errorf("reopen: %d %s", c, b)
-	}
-	// the batch takes a move by name
-	if c, _, b := send2(t, ts.URL+"/batch", `{"operations":[{"resource":"purchases","op":"cancel","id":"`+o.ID+`","if_match":5,"body":{"cancel_reason":"changed my mind"}}]}`); c != 200 || !strings.Contains(b, `"cancelled"`) {
-		t.Errorf("batch cancel: %d %s", c, b)
-	}
-	// the outbox says the move and the request id
-	ev := waitEvents(t, s, 6)
-	var actions []string
-	for _, e := range ev {
-		actions = append(actions, e.Action)
-		if e.RequestID == "" && e.Op != OpCreate {
-			t.Errorf("an event with no request id: %+v", e)
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		s := &sink{}
+		_, ts := mk(t, []Interface{Purchase{}}, WithHandler(s.handle), quick)
+		url := ts.URL + "/purchases"
+		c, _, b := hdo(t, "POST", url, `{}`)
+		var o struct{ ID string }
+		_ = json.Unmarshal([]byte(b), &o)
+		one := url + "/" + o.ID
+		if c != 201 {
+			t.Fatalf("create: %d %s", c, b)
 		}
-	}
-	if got := strings.Join(actions, ","); got != ",pay,ship,,reopen,cancel" {
-		t.Errorf("the actions of the events: %q", got)
-	}
+		askedSince()
+
+		// a new order offers pay, cancel and reopen, not ship
+		if got := controlNamesOf(t, one); strings.Join(got, " ") != "cancel delete patch pay reopen update" {
+			t.Errorf("the controls of a new order: %v", got)
+		}
+		askedSince()
+		// If-Match is required
+		if c, _, b := hdo(t, "POST", one+"/pay", ""); c != 428 {
+			t.Errorf("pay without If-Match: %d %s", c, b)
+		}
+		c, h, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`)
+		if st, v := orderStatus(t, b); c != 200 || st != "paid" || v != "2" || h.Get("X-Request-Id") == "" {
+			t.Fatalf("pay: %d %v %s", c, h, b)
+		}
+		if got := askedSince(); got[len(got)-1] != "patch/pay" {
+			t.Errorf("the rule was asked %v for POST pay", got)
+		}
+		// a stale version is 412; the wrong state is a 400 move_refused, not offered either
+		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != 412 {
+			t.Errorf("a stale pay: %d %s", c, b)
+		}
+		c, _, b = hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`)
+		if c != 400 || !strings.Contains(b, "move_refused") {
+			t.Errorf("pay from paid: %d %s", c, b)
+		}
+		if got := controlNamesOf(t, one); strings.Contains(strings.Join(got, " "), "pay") && !strings.Contains(strings.Join(got, " "), "ship") {
+			t.Errorf("the controls of a paid order: %v", got)
+		}
+		// a body member that is no input is refused
+		if c, _, b := hdo(t, "POST", one+"/cancel", `{"note":"x"}`, "If-Match", `"2"`); c != 400 || !strings.Contains(b, "unknown_field") {
+			t.Errorf("cancel with a field that is no input: %d %s", c, b)
+		}
+		// a raw PATCH that makes the edge is the move: for the rule, and for the outbox
+		askedSince()
+		if c, _, b := hdo(t, "PATCH", one, `{"status":"shipped"}`, "If-Match", `"2"`, "Content-Type", "application/merge-patch+json"); c != 200 {
+			t.Fatalf("patch: %d %s", c, b)
+		}
+		if got := askedSince(); strings.Join(got, " ") != "patch/ship" {
+			t.Errorf("the rule was asked %v for a PATCH that ships", got)
+		}
+		// a PATCH that is no declared edge is no move, and a field that is a field stays one
+		if c, _, b := hdo(t, "PATCH", one, `{"note":"x"}`, "If-Match", `"3"`, "Content-Type", "application/merge-patch+json"); c != 200 {
+			t.Errorf("a patch of a plain field: %d %s", c, b)
+		}
+		if got := askedSince(); strings.Join(got, " ") != "patch/" {
+			t.Errorf("the rule was asked %v for a plain patch", got)
+		}
+		// cancel from shipped is refused with its input named; reopen takes any state
+		if c, _, b := hdo(t, "POST", one+"/cancel", `{"cancel_reason":"late"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
+			t.Errorf("cancel from shipped: %d %s", c, b)
+		}
+		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"shipped"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
+			t.Errorf("reopen to the same value: %d %s", c, b)
+		}
+		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"new"}`, "If-Match", `"4"`); c != 200 {
+			t.Errorf("reopen: %d %s", c, b)
+		}
+		// the batch takes a move by name
+		if c, _, b := send2(t, ts.URL+"/batch", `{"operations":[{"resource":"purchases","op":"cancel","id":"`+o.ID+`","if_match":5,"body":{"cancel_reason":"changed my mind"}}]}`); c != 200 || !strings.Contains(b, `"cancelled"`) {
+			t.Errorf("batch cancel: %d %s", c, b)
+		}
+		// the outbox says the move and the request id
+		ev := waitEvents(t, s, 6)
+		var actions []string
+		for _, e := range ev {
+			actions = append(actions, e.Action)
+			if e.RequestID == "" && e.Op != OpCreate {
+				t.Errorf("an event with no request id: %+v", e)
+			}
+		}
+		if got := strings.Join(actions, ","); got != ",pay,ship,,reopen,cancel" {
+			t.Errorf("the actions of the events: %q", got)
+		}
+	})
 }
 
 func send2(t *testing.T, url, body string) (int, http.Header, string) {
@@ -237,25 +244,27 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 
 // TestTwoRacingMovesHaveOneWinner: two pays with one version: one 200 and one 412.
 func TestTwoRacingMovesHaveOneWinner(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
-	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
-	var o struct{ ID string }
-	_ = json.Unmarshal([]byte(b), &o)
-	codes := make(chan int, 2)
-	for range 2 {
-		go func() { c, _, _ := hdo(t, "POST", ts.URL+"/purchases/"+o.ID+"/pay", "", "If-Match", `"1"`); codes <- c }()
-	}
-	a, b2 := <-codes, <-codes
-	if (a != 200 || b2 != 412) && (a != 412 || b2 != 200) {
-		t.Errorf("two racing pays answered %d and %d", a, b2)
-	}
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		_, ts := mk(t, []Interface{Purchase{}})
+		_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
+		var o struct{ ID string }
+		_ = json.Unmarshal([]byte(b), &o)
+		codes := make(chan int, 2)
+		for range 2 {
+			go func() { c, _, _ := hdo(t, "POST", ts.URL+"/purchases/"+o.ID+"/pay", "", "If-Match", `"1"`); codes <- c }()
+		}
+		a, b2 := <-codes, <-codes
+		if (a != 200 || b2 != 412) && (a != 412 || b2 != 200) {
+			t.Errorf("two racing pays answered %d and %d", a, b2)
+		}
+	})
 }
 
 // Wrong declares moves that must be refused at start.
 type Wrong struct{ Schema }
 
 func (Wrong) Fields() []Field {
-	return []Field{Enum("s").Values("a", "b").Default("a"), String("n").MaxLen(5).Optional(), String("free").MaxLen(5).Optional().Immutable()}
+	return []Field{Enum("s").Values("a", "b").Default("a"), String("n").MaxLen(5).Optional(), String("free").MaxLen(5).Optional().Immutable(), String("gen").MaxLen(5).Generated(), Enum("fixed").Values("a", "b").Default("a").Immutable()}
 }
 
 var wrongMoves []Move
@@ -273,6 +282,8 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"needs From":                         {MoveTo("x", "s", "b")},
 		"is the field the move changes":      {MoveTo("x", "s", "b").From("a").Input("s")},
 		"cannot be written after the record": {MoveTo("x", "s", "b").From("a").Input("free")},
+		"is Immutable or Generated":          {MoveTo("x", "fixed", "b").From("a")},
+		"Input \"gen\" cannot be written":    {MoveTo("x", "s", "b").From("a").Input("gen")},
 		"is no field of the resource":        {MoveTo("x", "s", "b").From("a").Input("nope")},
 	} {
 		wrongMoves = ms

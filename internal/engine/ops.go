@@ -158,6 +158,9 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		}
 		return nil, &model.Refusal{Resource: r.Name}
 	}
+	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
+		return nil, err
+	}
 	return commit(ctx, tx, r, model.ActionCreate, nil, rec, by)
 }
 
