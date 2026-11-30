@@ -66,7 +66,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		closeStore()
 		return nil, err
 	}
-	var h http.Handler = api
+	h := api
 	if len(c.public) > 0 { // only a request marked below reaches a public handler, whatever path a middleware sets
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Context().Value(publicMark{}) == nil {
