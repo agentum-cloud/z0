@@ -12,7 +12,7 @@ z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, "https://idp.e
 
 ## The pipeline
 
-It runs inside the `Host` and `Origin` check and the 30 second deadline, before every `WithMiddleware` function (which sees the
+It runs inside the `Host` and `Origin` check and the 30 second deadline, before every `WithMiddleware` function of the API (which sees the
 `Principal`; one that calls `WithActor` again replaces the actor, which is its own choice).
 
 - Public, with no verifier call and no `Authorization` header passed on (a token sent there is ignored): the paths `/healthz`,
@@ -67,11 +67,20 @@ password from it, with opaque tokens it issues itself. [identity.md](identity.md
 `z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are
 called before the client has one. The paths are exact (`/auth/token/`, `//auth/token`, a prefix and another case are paths like any other,
 so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser
-write) and the 30 second deadline, outside `WithAuth` and every `WithMiddleware`; `h` gets the request without an `Authorization` header
-and with no actor or principal, as `/healthz` does, and checks what it needs itself. Without `WithAuth` it is a mounted route. `New` and
+write) and the 30 second deadline, outside `WithAuth` and inside every `WithMiddleware` (the first given is the outermost, as for the
+other paths): a rate limiter, an access log or a request id covers the login too. A middleware sees the request with no `Authorization`
+header and no principal or actor, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
+header is not heard, z0 removes it before `h`, which gets no actor or principal either, as `/healthz` does, and checks what it needs itself.
+A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. z0 calls each middleware function a second time for the
+public routes, so a state made inside the function is not shared with the one of the API; keep a shared state outside it. Without `WithAuth` it is a mounted route. `New` and
 `Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
 `mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
 `http.MaxBytesReader`. A route that needs the token goes in a `WithMiddleware`, which sees `PrincipalFrom`.
+A middleware that requires a principal lets the public paths through, as it lets `/healthz` through:
+
+```go
+if _, ok := z0.PrincipalFrom(r.Context()); !ok && r.URL.Path != "/auth/login" && r.URL.Path != "/auth/token" { /* refuse */ }
+```
 
 `z0.WithDocs(fragment)` puts those routes in `/openapi.json`, so a client generated from the document and an AI agent see them. The fragment is
 OpenAPI 3.1 JSON, `{"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}`, every member optional, and z0 merges it into the document;

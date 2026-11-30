@@ -84,7 +84,9 @@ func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, r
 
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
 // deadline and the Host and Origin check, so a request of a foreign Host never reaches it. Given several, the first given is the
-// outermost. The in-process hop of /mcp to the API does not run it again; the actor it set with [WithActor] still arrives.
+// outermost. The routes of [WithPublic] are wrapped too, by a second call of each function (a state made inside mw is not shared with
+// the one of the API), and a middleware there sees no Authorization header and no [Principal]. The in-process hop of /mcp to the API does
+// not run it again; the actor it set with [WithActor] still arrives.
 // A Cache-Control it sets before the answer of a record is kept: z0 sets its own ("private, no-cache") only when there is none.
 func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 	return func(c *config) { c.mw = append(c.mw, mw) }
@@ -92,8 +94,8 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 
 // WithPublic serves h at each of paths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with no
 // token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
-// and Origin check and the 30 second deadline, outside [WithAuth] and the [WithMiddleware] functions, and h sees no Authorization header
-// and no [Principal] or actor, as /healthz does. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
+// and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
+// see no Authorization header (one a middleware adds is removed) and no [Principal] or actor, as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
 // so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer,
 // .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
 // size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].

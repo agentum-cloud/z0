@@ -63,19 +63,30 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		closeStore()
 		return nil, err
 	}
-	h := api
-	for i := len(c.mw) - 1; i >= 0; i-- {
-		h = c.mw[i](h)
+	wrap := func(h http.Handler) http.Handler {
+		for i := len(c.mw) - 1; i >= 0; i-- {
+			h = c.mw[i](h)
+		}
+		return h
 	}
+	h := wrap(api)
 	if c.auth != nil {
 		h = authenticate(h, *c.auth, !c.noMCP)
 		warnNoPolicy(rs, stderr)
 	}
-	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz
+	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the middleware functions, which are called a second time for it
 		inner := h
+		public := wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ph, ok := c.public[r.URL.Path] // a middleware may have rewritten the path: only a public path is served, never the API
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			ph.ServeHTTP(w, stripped(r, r.Context())) // stripped again: a middleware may have added a token
+		}))
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if ph, ok := c.public[r.URL.Path]; ok {
-				ph.ServeHTTP(w, stripped(r, r.Context()))
+			if _, ok := c.public[r.URL.Path]; ok {
+				public.ServeHTTP(w, stripped(r, r.Context()))
 				return
 			}
 			inner.ServeHTTP(w, r)
