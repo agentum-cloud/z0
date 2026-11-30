@@ -178,31 +178,35 @@ func TestChangeOfAddress(t *testing.T) {
 	<-mails
 	access := s(tk, "access_token")
 	oldReset, oldCode := r.ask(t, mails, "ann@example.com", "reset")
-	c, out, _ := r.do(t, "POST", "/auth/email", access, `{"email":"new@example.com"}`)
+	c, out, _ := r.do(t, "POST", "/auth/email", access, `{"email":"New.Typed@Example.com"}`)
 	if c != 202 {
 		t.Fatal(c, out)
 	}
 	ch, code := s(out, "challenge"), mails.next(t).Code
-	if c, _ := r.prove(t, ch, "new@example.com", "verify", code, ""); c != 401 {
+	if c, _ := r.prove(t, ch, "new.typed@example.com", "verify", code, ""); c != 401 {
 		t.Errorf("a change code as a verify: %d", c)
 	}
 	if c, _ := r.prove(t, ch, "ann@example.com", "change", code, ""); c != 401 {
 		t.Errorf("a change code for the old address: %d", c)
 	}
-	c, out = r.prove(t, ch, "new@example.com", "change", code, "")
+	c, out = r.prove(t, ch, "new.typed@example.com", "change", code, "")
 	if c != 204 || out["_raw"] != "" {
 		t.Fatalf("change: %d %v", c, out)
 	}
 	if m := mails.next(t); m.Purpose != identity.PurposeEmailChanged || m.To != "ann@example.com" || m.Code != "" {
 		t.Errorf("the old address is told: %+v", m)
 	}
-	if got := r.userID(t, "new@example.com"); got != id {
+	var typed, key string
+	if err := r.pool.QueryRow(context.Background(), `SELECT email, email_key FROM users WHERE id = $1`, id).Scan(&typed, &key); err != nil || typed != "New.Typed@Example.com" || key != "new.typed@example.com" {
+		t.Errorf("the address as typed %q, its key %q %v", typed, key, err)
+	}
+	if got := r.userID(t, "new.typed@example.com"); got != id {
 		t.Errorf("the address of another user changed: %s", got)
 	}
 	if c, _ := r.login(t, "ann@example.com", "correct horse battery"); c != 401 {
 		t.Errorf("login at the old address: %d", c)
 	}
-	if c, _ := r.login(t, "new@example.com", "correct horse battery"); c != 200 {
+	if c, _ := r.login(t, "new.typed@example.com", "correct horse battery"); c != 200 {
 		t.Errorf("login at the new address: %d", c)
 	}
 	if !r.alive(t, id, access) {
@@ -211,7 +215,7 @@ func TestChangeOfAddress(t *testing.T) {
 	if c, _ := r.prove(t, oldReset, "ann@example.com", "reset", oldCode, "a brand new password"); c != 401 {
 		t.Errorf("a reset code of the old address after the change: %d", c)
 	}
-	if c, _ := r.prove(t, ch, "new@example.com", "change", code, ""); c != 401 {
+	if c, _ := r.prove(t, ch, "new.typed@example.com", "change", code, ""); c != 401 {
 		t.Errorf("a used change code: %d", c)
 	}
 }
@@ -302,27 +306,34 @@ func TestChangeNeedsItsSession(t *testing.T) {
 	}
 }
 
-// The proof of a change by a user whose address was not verified is a proof of an address like any other: the password and the tokens
-// set before it are cleared.
-func TestChangeOnAnUnverifiedUserClears(t *testing.T) {
+// A change clears nothing, even for a user whose address was not verified: the one who asks is logged in and proves the NEW mailbox, so
+// the password and the session stay; only the other open codes end.
+func TestChangeOnAnUnverifiedUserClearsNothing(t *testing.T) {
 	mails := make(inbox, 20)
 	r := newCfgRig(t, func(c *identity.Config) { c.AllowUnverifiedLogin = true }, mails.send)
 	r.signup(t, mails, "bob@example.com", "the strangers password")
 	_, tk := r.login(t, "bob@example.com", "the strangers password")
 	id := r.userID(t, "bob@example.com")
-	c, out, _ := r.do(t, "POST", "/auth/email", s(tk, "access_token"), `{"email":"mine@example.com"}`)
-	ch, code := s(out, "challenge"), mails.next(t).Code
-	if c != 202 {
-		t.Fatal(c, out)
+	ask := func(email string) (string, string) {
+		c, out, _ := r.do(t, "POST", "/auth/email", s(tk, "access_token"), `{"email":"`+email+`"}`)
+		if c != 202 {
+			t.Fatal(c, out)
+		}
+		return s(out, "challenge"), mails.next(t).Code
 	}
+	ch, code := ask("mine@example.com")
+	ch2, code2 := ask("other@example.com")
 	if c, _ := r.prove(t, ch, "mine@example.com", "change", code, ""); c != 204 {
 		t.Fatalf("change: %d", c)
 	}
-	if c, _ := r.login(t, "mine@example.com", "the strangers password"); c != 401 {
-		t.Errorf("the old password after the proof of the new address: %d", c)
+	if c, _ := r.login(t, "mine@example.com", "the strangers password"); c != 200 {
+		t.Errorf("the password after a change of address: %d", c)
 	}
-	if r.alive(t, id, s(tk, "access_token")) {
-		t.Error("a token of before the proof lives")
+	if !r.alive(t, id, s(tk, "access_token")) {
+		t.Error("a change of address ended the session")
+	}
+	if c, _ := r.prove(t, ch2, "other@example.com", "change", code2, ""); c != 401 {
+		t.Errorf("the other open change after the first: %d", c)
 	}
 }
 

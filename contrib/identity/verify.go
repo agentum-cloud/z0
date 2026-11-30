@@ -17,12 +17,12 @@ import (
 // is of this address and of EXACTLY this purpose, and, for a change, is of a session that still lives (the family has a row that is neither
 // revoked nor expired), has its attempts counted and is spent when the code is right. Of any number of guesses at once at most 3 are judged
 // and at most one succeeds: they all update the one row. It returns whether the code was right, the user the challenge is for (NULL: none,
-// the row is dead) and the sign-up flag.
+// the row is dead), the sign-up flag and, for a change, the new address as typed.
 const judgeSQL = `
 UPDATE identity.otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $2 THEN now() END
 WHERE id_digest = $1 AND email = $3 AND purpose = $4 AND used_at IS NULL AND expires_at > now() AND attempts < 3
   AND (purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND t.revoked_at IS NULL AND t.expires_at > now()))
-RETURNING used_at IS NOT NULL, user_id::text, signup`
+RETURNING used_at IS NOT NULL, user_id::text, signup, address`
 
 type verifyBody struct {
 	Challenge string  `json:"challenge"`
@@ -47,7 +47,7 @@ const (
 
 // otpVerify is POST {Prefix}/otp/verify: {challenge, email, purpose, code} and, for a reset, {password}. The code of one purpose never completes
 // another. verify makes the address verified and answers a login; reset sets the password, verifies the address, revokes every token and key
-// and answers a login; change swaps the address of the user who asked for it, answers 204 and starts no session. Every refusal of a code
+// and answers a login; change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
 // is the same 401 invalid_code.
 func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	var b verifyBody
@@ -87,8 +87,8 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		out, userID, old, right = refusedCode, "", "", false
 		var signup bool
-		var uid *string
-		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), codeDigest(b.Challenge, b.Code), key, b.Purpose).Scan(&right, &uid, &signup)
+		var uid, typed *string
+		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), codeDigest(b.Challenge, b.Code), key, b.Purpose).Scan(&right, &uid, &signup, &typed)
 		if errors.Is(e, pgx.ErrNoRows) {
 			right = false
 			return nil
@@ -97,7 +97,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 			return e
 		}
 		userID = *uid
-		out, old, e = m.win(r.Context(), tx, b.Purpose, key, userID, signup, hash)
+		out, old, e = m.win(r.Context(), tx, b.Purpose, key, userID, signup, hash, typed)
 		return e
 	})
 	switch {
@@ -119,7 +119,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 const purposeChange = "change"
 
 // win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored.
-func (m *Module) win(ctx context.Context, tx pgx.Tx, purpose, key, userID string, signup bool, hash string) (out outcome, old string, err error) {
+func (m *Module) win(ctx context.Context, tx pgx.Tx, purpose, key, userID string, signup bool, hash string, typed *string) (out outcome, old string, err error) {
 	var emailKey string
 	var v, d *time.Time
 	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, disabled_at FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &d)
@@ -151,20 +151,16 @@ func (m *Module) win(ctx context.Context, tx pgx.Tx, purpose, key, userID string
 		}
 		err = deleteOpenCodes(ctx, tx, userID)
 	case purposeChange:
+		address := key // a row of this module always has the address as typed
+		if typed != nil {
+			address = *typed
+		}
 		var exists bool
 		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
 			return taken, "", err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE users SET email = $2, email_key = $2, email_verified_at = now(), version = version + 1, updated_at = now() WHERE id = $1`, userID, key); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE users SET email = $3, email_key = $2, email_verified_at = now(), version = version + 1, updated_at = now() WHERE id = $1`, userID, key, address); err != nil {
 			return refusedCode, "", err
-		}
-		if v == nil { // the proof of an address that was not verified: what was set before it may be a stranger's
-			if _, err = tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
-				return refusedCode, "", err
-			}
-			if err = revokeAllOf(ctx, tx, userID); err != nil {
-				return refusedCode, "", err
-			}
 		}
 		err = deleteOpenCodes(ctx, tx, userID)
 	}

@@ -154,7 +154,8 @@ The module renders no mail. It hands a `Message{To, Purpose, Code, ExpiresIn, Lo
 Sender: func(ctx context.Context, m identity.Message) error {
 	switch m.Purpose {
 	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits, valid for m.ExpiresIn (10 minutes)
-		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code))
+		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
+		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
 	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged: // no code
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
 	}
@@ -162,7 +163,7 @@ Sender: func(ctx context.Context, m identity.Message) error {
 },
 ```
 
-The `Sender` runs in a goroutine of the module **after** the commit that made the challenge, with a context that `Close` cancels and a
+**The text of a verify and of a reset mail must say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The `Sender` runs in a goroutine of the module **after** the commit that made the challenge, with a context that `Close` cancels and a
 time limit of a minute. The answer to the client never waits for it and never depends on it. A returned error and a panic are logged
 (the purpose and the error text, never the code or the address); there is no outbox and no queue (an outbox row would hold the plaintext
 code): a crash loses one mail and the user asks again. An application that wants more queues inside its `Sender`. At most 64 calls run
@@ -181,7 +182,7 @@ and `/email`, and the same for an address that has no user. A later send never c
   refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
   `verify` marks the address verified and answers a login (200 with a pair of tokens, method `otp`); `reset` sets the password, verifies
   the address, revokes **every** token and key, ends every other open code and answers a login; `change` swaps the address of the user who
-  asked for it (204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
+  asked for it (stored as typed, its match key in lower case; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
   the proof, and the code is spent.
 - `POST /password` (Bearer, an access token of the module: a key or a refresh token is refused) `{"current"?,"new"}`: needs the current
   password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 403
@@ -192,7 +193,7 @@ and `/email`, and the same for an address that has no user. A later send never c
   with purpose `change` completes it, but only while the session that asked for it is alive.
 
 **The pre-hijack.** Whoever signs up with someone else's address and a password of their own must not keep an account the owner then
-proves. So the proof of an address that was not verified, by any code except the one the sign-up answered, deletes the password set before
+proves. So the proof of an address that was not verified, by any code except the one the sign-up answered and except a change of address (the one who asks for it is logged in and proves the NEW address, so a change clears nothing and ends only the other open codes), deletes the password set before
 it, revokes every token and key and ends the open codes. The sign-up's own challenge (held only by whoever signed up, who set the
 password) keeps the password: that is the honest path. A reset replaces the password anyway.
 

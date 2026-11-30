@@ -373,3 +373,71 @@ func TestVerifyDeadRowNeverCompletes(t *testing.T) {
 		t.Errorf("a user appeared: %d %v", n, err)
 	}
 }
+
+// A code of one purpose never completes another, in every direction, and the refused presentation does not spend the challenge nor count
+// a guess.
+func TestVerifyPurposesAreNeverInterchangeable(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	ctx := context.Background()
+	uid := signed(t, m, "ann@example.com", goodPassword, false)
+	var before string
+	_ = m.pool.QueryRow(ctx, `SELECT hash FROM identity.password WHERE user_id = $1`, uid).Scan(&before)
+	type row struct {
+		ch   challenge
+		kind string
+	}
+	var rows []row
+	for _, kind := range []string{"verify", "reset", "change"} {
+		ch, _ := newChallenge()
+		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+			VALUES ($1, $2, $3, 'ann@example.com', $4, gen_random_uuid(), now() + interval '10 minutes')`, ch.id, ch.digest, uid, kind); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row{ch, kind})
+	}
+	n := 0
+	for _, r := range rows {
+		for _, as := range []string{"verify", "reset", "change"} {
+			if as == r.kind {
+				continue
+			}
+			n++
+			var pw []string
+			if as == "reset" {
+				pw = []string{"a brand new password"}
+			}
+			if c, body := prove(m, fmt.Sprintf("10.7.0.%d:1", n), r.ch.text, "ann@example.com", as, r.ch.code, pw...); c != 401 || !strings.Contains(body, invalidCodeBody) {
+				t.Errorf("a %s code as %s: %d %s", r.kind, as, c, body)
+			}
+		}
+	}
+	var spent, attempts int
+	var after string
+	_ = m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE used_at IS NOT NULL), coalesce(sum(attempts), 0) FROM identity.otp`).Scan(&spent, &attempts)
+	_ = m.pool.QueryRow(ctx, `SELECT hash FROM identity.password WHERE user_id = $1`, uid).Scan(&after)
+	var verified bool
+	_ = m.pool.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM users WHERE id = $1`, uid).Scan(&verified)
+	if spent != 0 || attempts != 0 || after != before || verified {
+		t.Errorf("spent %d, judged %d, password changed %v, verified %v", spent, attempts, after != before, verified)
+	}
+}
+
+// The guesses are limited per pair (email, address) and per address, not per challenge: guesses spread over several challenges of one
+// email from one address meet the limit all the same.
+func TestVerifyGuessThrottleIsPerEmail(t *testing.T) {
+	m, b := mailedModule(t, nil)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	var chs [3]string
+	var codes [3]string
+	for i := range chs {
+		chs[i], codes[i] = ask(t, m, b, fmt.Sprintf("192.0.2.%d:1", i+1), "ann@example.com", "reset")
+	}
+	var got []int
+	for i := 0; i < 6; i++ {
+		c, _ := prove(m, "192.0.2.99:1", chs[i%3], "ann@example.com", "reset", wrongCode(codes[i%3]), "a brand new password")
+		got = append(got, c)
+	}
+	if fmt.Sprint(got) != "[401 401 401 401 401 429]" {
+		t.Errorf("%v", got)
+	}
+}

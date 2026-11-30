@@ -12,6 +12,7 @@ CREATE TABLE identity.otp (
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   expires_at timestamptz NOT NULL,
   used_at timestamptz,
+  address text, -- of a change: the new address as the user typed it (email is its match key)
   family uuid, -- of a change: the session (token family) that asked for it; the code is judged only while that session is not revoked
   signup boolean NOT NULL DEFAULT false, -- made in the transaction that set the password of the user: its success keeps that password
   created_at timestamptz NOT NULL DEFAULT now());
