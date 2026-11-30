@@ -99,7 +99,7 @@ func errorItems(err error, status int, code, detail string) []map[string]any {
 
 // problem answers with a problem document: the status, its title, the code of the
 // failure and a sentence for a person.
-// ponytail: no type or instance members; the code is what a client branches on.
+// ponytail: no type or instance members, the code is what a client branches on; add them when a client needs a link per problem.
 func problem(w http.ResponseWriter, status int, code, detail string) {
 	problemWith(w, status, code, detail, nil)
 }

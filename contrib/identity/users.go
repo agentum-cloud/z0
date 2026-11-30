@@ -59,7 +59,8 @@ type Account struct {
 // least two labels, at most 254 characters in all; the key is that address in ASCII lower case. So an address with a bidirectional
 // control, a default-ignorable, zero-width or fullwidth character, a lookalike letter or any other non-ASCII rune is refused
 // by construction, and two spellings of one key can differ in ASCII case only. Addresses with non-ASCII characters (internationalized
-// email) are refused: ponytail: accept them when an application asks, with NFC and the classes above refused by the unicode tables.
+// email) are refused.
+// ponytail: accept them when an application asks, with NFC and the classes above refused by the unicode tables.
 func EmailKey(email string) (string, error) {
 	if len(email) > 254 {
 		return "", ErrInvalidEmail

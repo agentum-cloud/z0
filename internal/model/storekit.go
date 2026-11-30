@@ -107,7 +107,7 @@ func columnType(f Field) string {
 // its columns and "_idx", or for a unique index the table, the field and "_key"
 // (as PostgreSQL would name them), cut and hashed to 63 bytes.
 //
-// ponytail: a list with include_deleted does not use these indexes.
+// ponytail: a list with include_deleted does not use these indexes; add partial indexes for it when such a list is slow in a service.
 func (r Resource) Table() Table {
 	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
 	for _, u := range r.UniqueIndexes() {

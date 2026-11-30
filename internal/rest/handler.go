@@ -34,8 +34,8 @@ func stampOf(req *http.Request) model.Stamp {
 }
 
 // maxBody is the largest request body: a Text of its MaxText characters takes 4 bytes each in UTF-8 (4 MiB), and the rest of the
-// record 64 KiB. ponytail: one limit for every resource; a limit per resource when a service with no Text must stop
-// a body of 1 MiB.
+// record 64 KiB.
+// ponytail: one limit for every resource; a limit per resource when a service with no Text must stop a body of 1 MiB.
 const maxBody = 4*model.MaxText + 64<<10
 
 // Handler serves the CRUD routes of rs over store, matching OpenAPI(rs).
@@ -46,11 +46,9 @@ const maxBody = 4*model.MaxText + 64<<10
 // filters, a sort and a cursor (see Query); include_deleted shows deleted
 // records too. Every error is an RFC 9457 problem, the router's own included.
 //
-// ponytail: include_deleted is open to every caller until there is
-// authorization; text fields cannot be sorted, and there is no in, contains or null filter; no auth, no
-// If-None-Match (304; never for a request with expand, whose ETag is the source record's version and does not cover _embedded), and no way to erase a
-// record for good (personal-data erasure needs one); each is added when a
-// module needs it.
+// ponytail: text fields cannot be sorted; there is no If-None-Match (304; never for a request with expand, whose ETag is the
+// source record's version and does not cover _embedded), and no way to erase a record for good (personal-data erasure needs
+// one); each is added when a module needs it.
 func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handler, error) {
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
@@ -325,7 +323,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	var found, replayed bool
 	err := h.store.Do(req.Context(), func(tx model.Tx) error {
 		found, replayed = false, false
-		since := time.Now().Add(-keyTTL)
+		since := time.Now().Add(-KeyTTL)
 		if key != "" {
 			k, kept, err := tx.LoadKey(by, key, since)
 			if err != nil {
@@ -483,7 +481,7 @@ func (h resourceHandler) body(w http.ResponseWriter, req *http.Request, create b
 // never match (a weak one, or one z0 did not issue) is -1. It answers 428 itself
 // when there is none or it is * (a write must name the version it changes), and
 // 400 when the header cannot be used.
-// ponytail: one entity-tag only; a list of them is refused.
+// ponytail: one entity-tag only, a list of them is refused; accept a list when a client sends one.
 func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 	if !oneHeader(w, req, "If-Match") {
 		return 0, false

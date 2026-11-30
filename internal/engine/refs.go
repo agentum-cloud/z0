@@ -27,7 +27,8 @@ func (e *Referenced) Error() string {
 // its own resource hides (it is refused as if absent). A record that names itself is skipped (it counts as live), so one that
 // does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
 // the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
-// catches a row a migration left without a live target (ponytail: a patch of one field reads every Ref of the record).
+// catches a row a migration left without a live target.
+// ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
 	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
