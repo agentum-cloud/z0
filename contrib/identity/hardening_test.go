@@ -240,6 +240,18 @@ func TestSerializableEndsInContentionAtTheBudget(t *testing.T) {
 		t.Errorf("gave up after %v; the deadline is 300ms and the budget 2s", took)
 	}
 
+	// A deadline that is over before the first run is the deadline's own error, and no run starts.
+	calls = 0
+	past, cancelPast := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelPast()
+	err = m.serializable(past, false, func(pgx.Tx) error {
+		calls++
+		return &pgconn.PgError{Code: "40P01"}
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errContention) || calls != 0 {
+		t.Errorf("a deadline already past: %d calls, err %v; want none and the deadline's error", calls, err)
+	}
+
 	// A cancelled request is its own error.
 	calls = 0
 	ctx, cancel = context.WithCancel(context.Background())

@@ -110,7 +110,7 @@ func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
 	runs = 0
 	past, cancelPast := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancelPast()
-	if err := s.RunForTest(past, alwaysSerialization(&runs)); !errors.Is(err, context.DeadlineExceeded) || runs != 0 {
+	if err := s.RunForTest(past, alwaysSerialization(&runs)); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, model.ErrContention) || runs != 0 {
 		t.Errorf("a deadline already past: %d runs, err %v; want none and the deadline's error", runs, err)
 	}
 
