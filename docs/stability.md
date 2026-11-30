@@ -159,6 +159,19 @@ Error `detail` texts, the wording of logs and of usage, the limits no row states
 
 z0 promises nothing that its dependencies decide: the Atlas version and its lint rules, pgx, the MCP SDK (the protocol revisions are the SDK's, an unknown one is answered with its latest), the plural rule of go-openapi/inflect (its result for the words in `TestNamesAndPluralsAreFixed` is promised, the others may change with the library: declare `Plural()`). Two versions are promised as rules: z0 needs the Go version of the `go` line of its go.mod and raises it only in a minor; z0 is tested on PostgreSQL 18 and drops a version only in a minor. The `contrib/*` modules (`contrib/oidc`, `contrib/casbin`) have a go.mod and a version of their own, Experimental until each has a tag; `contrib/casbin` calls `Enforce(actor, resource, op)`, and a new argument (`Via`) is Breaking: it comes opt-in per model file.
 
+## 9 Modules (contrib/identity)
+
+A module has its own `go.mod` and its tests run in its own module, so this file cannot pin them: its rows say Not promised with the tests that hold them in the note. Experimental until v0.3.0 (docs/identity.md): the names below may change in a minor release; the two-minor clock of the ladder runs from v0.2.0.
+
+| Surface | Tier | Pinned by | Note |
+|---|---|---|---|
+| The Go names of contrib/identity | Not promised | none | `New`, `Config` and its members, the methods of `Module`, `User`, `APIKey`, `Message`, `Sender`, `TokenIssuer`, the options `WithScopes WithAccessTTL WithRefreshTTL WithReuseGrace WithMaxKeyTTL`, `Migrations`, `Owns`, `EmailKey`, `ErrEmailTaken`, the purposes |
+| The routes of the module under its prefix | Not promised | none | `POST` `/signup /login /otp /otp/verify /token /revoke /keys /password /email`; bodies and statuses as docs/identity.md; held by TestKeyAsBearerEndToEnd, TestVerifyEffects, TestLifecycle and the end-to-end test of examples/identity; the best candidates to promote at v0.3.0: `/login`, `/token`, `/revoke`, `/otp/verify` |
+| The error codes of the module | Not promised | none | `invalid_credentials invalid_code too_many_attempts login_required email_taken` (problems), `invalid_grant invalid_target` (OAuth shape on `/token`); promote with the routes |
+| The token formats and the scope | Not promised | none | the prefixes `z0at_ z0rt_ z0k_` (the module's `Owns` and clients dispatch on them), the scope `identity:keys`, the claims `token_kind token_id auth_time amr`; held by TestKindSeparation |
+| The tables of the module | Not promised | none | the schema `identity` and the order of the files of `Migrations()` are what an app copies; the columns are not promised (internal tables); the resources `users` and `api_keys` are in the app's own migrations |
+| Numbers and texts of the module | Not promised | none | the throttle limits, the lifetimes, the argon2id parameters and the texts of the problems |
+
 ## How additions are treated
 
 Additions are minor releases; a client ignores what it does not know.
