@@ -220,30 +220,37 @@ func TestSerializableEndsInContentionAtTheBudget(t *testing.T) {
 		t.Errorf("gave up after %v and %d calls; the budget is 2s", took, calls)
 	}
 
-	contention := 0
-	for range 10 { // a run that the deadline falls inside of ends in the deadline's own error: most of ten tries are contention
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		start := time.Now()
-		err = m.serializable(ctx, false, never(&calls))
-		took = time.Since(start)
-		cancel()
-		if errors.Is(err, errContention) {
-			contention++
-		} else if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("at the deadline: %v", err)
+	// The deadline of the request, put inside the transaction so that the answer does not depend on timing (a deadline that falls inside
+	// BEGIN or inside the pause is the deadline's own error): the third run waits for it and clashes after it. Two clashes before are run again.
+	calls = 0
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start = time.Now()
+	err = m.serializable(ctx, false, func(pgx.Tx) error {
+		if calls++; calls == 3 {
+			<-ctx.Done()
 		}
-		if took < 30*time.Millisecond || took > 500*time.Millisecond {
-			t.Errorf("gave up after %v; the deadline is 100ms", took)
-		}
+		return &pgconn.PgError{Code: "40P01"}
+	})
+	took = time.Since(start)
+	if !errors.Is(err, errContention) || errors.Is(err, context.DeadlineExceeded) || calls != 3 {
+		t.Errorf("at the deadline: %d calls, err %v; want 3 calls and errContention, not the deadline's error", calls, err)
 	}
-	if contention < 8 {
-		t.Errorf("%d of 10 ended in errContention at the deadline", contention)
+	if took < 300*time.Millisecond || took > time.Second {
+		t.Errorf("gave up after %v; the deadline is 300ms and the budget 2s", took)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-	if err := m.serializable(ctx, false, never(&calls)); !errors.Is(err, context.Canceled) || errors.Is(err, errContention) {
-		t.Errorf("a cancelled request: %v, want context.Canceled", err)
+	// A cancelled request is its own error.
+	calls = 0
+	ctx, cancel = context.WithCancel(context.Background())
+	err = m.serializable(ctx, false, func(pgx.Tx) error {
+		if calls++; calls == 3 {
+			cancel()
+		}
+		return &pgconn.PgError{Code: "40P01"}
+	})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, errContention) || calls != 3 {
+		t.Errorf("a cancelled request: %d calls, err %v; want 3 calls and context.Canceled", calls, err)
 	}
 }
 
