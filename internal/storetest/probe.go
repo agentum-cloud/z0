@@ -243,6 +243,10 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 				t.Errorf("the instants of one call differ: %+v", first)
 			}
 		}
+		stamped, err := time.Parse(time.RFC3339Nano, r.rec["updated_at"].(string)) // the stamp of the write is the instant the rule saw
+		if err != nil || !stamped.Truncate(time.Microsecond).Equal(first[0].at.Truncate(time.Microsecond)) {
+			t.Errorf("the write is stamped %v (%v), the rule saw At %v", r.rec["updated_at"], err, first[0].at)
+		}
 		call(as(h, "stamp"), "GET", "/docs", "", "Accept", hyperType)
 		mu.Lock()
 		defer mu.Unlock()
@@ -279,6 +283,21 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 			t.Errorf("a batch whose third rule must see the lock the second took: %d %s", r.code, r.body)
 		}
 	})
+
+	t.Run("MemoLivesForOneCall", func(t *testing.T) { // what a read memoized is gone with its View: the next call reads the lock again
+		const lockID = "00000000-0000-4000-8000-000000000001"
+		lk := as(h, "lock")
+		if got := controlsOf(call(lk, "GET", "/docs/"+d1, "", "Accept", hyperType).rec); got != "delete patch update" {
+			t.Fatalf("the lock is free: the doc offers %q", got)
+		}
+		g := call(admin, "GET", "/locks/"+lockID, "")
+		if r := call(admin, "PATCH", "/locks/"+lockID, `{"held":true}`, "If-Match", `"`+strconv.Itoa(int(g.rec["version"].(float64)))+`"`); r.code != 200 {
+			t.Fatalf("take the lock: %d %s", r.code, r.body)
+		}
+		if got := controlsOf(call(lk, "GET", "/docs/"+d1, "", "Accept", hyperType).rec); got != "" {
+			t.Errorf("the lock is held: the doc offers %q, want none (a memo shared by two calls answers with the lock of the first)", got)
+		}
+	})
 }
 
 // versionOf is the version of record id of docs, by a get.
@@ -302,25 +321,30 @@ func nextVersion(t *testing.T, h http.Handler, id string) string {
 // countingStore counts the Lists of a peer resource that rules make, to tell a memoized read from a repeated one.
 type countingStore struct {
 	model.Store
-	n *atomic.Int64
+	n    *atomic.Int64
+	fail *atomic.Bool // the Lists of the peer fail, as a database does
 }
 
 type countingTx struct {
 	model.Tx
-	n *atomic.Int64
+	n    *atomic.Int64
+	fail *atomic.Bool
 }
 
 func (c countingStore) Do(ctx context.Context, fn func(model.Tx) error) error {
-	return c.Store.Do(ctx, func(tx model.Tx) error { return fn(countingTx{tx, c.n}) })
+	return c.Store.Do(ctx, func(tx model.Tx) error { return fn(countingTx{tx, c.n, c.fail}) })
 }
 
 func (c countingStore) View(ctx context.Context, fn func(model.Tx) error) error {
-	return c.Store.View(ctx, func(tx model.Tx) error { return fn(countingTx{tx, c.n}) })
+	return c.Store.View(ctx, func(tx model.Tx) error { return fn(countingTx{tx, c.n, c.fail}) })
 }
 
 func (c countingTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if resource == "peer" {
 		c.n.Add(1)
+		if c.fail.Load() {
+			return nil, errors.New("the database failed")
+		}
 	}
 	return c.Tx.List(resource, q)
 }
@@ -337,18 +361,32 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 			if req.Op == model.ActionGet || req.Op == model.ActionList {
 				return model.Allow(), nil
 			}
-			if _, err := rd.List("peer", 1); err != nil {
+			ps, err := rd.List("peer", 1)
+			if err != nil {
 				return model.Decision{}, err
+			}
+			if len(ps) != 1 || ps[0]["n"] != "orig" { // an earlier ask of the call changed what it got: the memo hands out its own copy
+				return model.Deny(), nil
+			}
+			ps[0]["n"] = "mutated"
+			if req.Op == model.ActionDelete { // two limits are two reads: the memo keys on the limit
+				if ps, err = rd.List("peer", 2); err != nil || len(ps) != 2 {
+					return model.Deny(), err
+				}
 			}
 			return model.Allow(), nil
 		}}
 	rs := model.Link([]model.Resource{peer, row})
 	var reads atomic.Int64
-	h, err := rest.Handler(rs, countingStore{mk(t, rs), &reads})
+	var fail atomic.Bool
+	h, err := rest.Handler(rs, countingStore{mk(t, rs), &reads, &fail})
 	if err != nil {
 		t.Fatal(err)
 	}
 	admin := as(h, "admin")
+	for _, n := range []string{"orig", "orig"} {
+		mustCreate(t, admin, "peers", `{"n":"`+n+`"}`)
+	}
 	var ids []string
 	for i := range 5 {
 		ids = append(ids, mustCreate(t, admin, "rows", `{"title":"`+strconv.Itoa(i)+`"}`).rec["id"].(string))
@@ -358,9 +396,19 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	if r.code != 200 || len(r.rec["_items"].([]any)) != 5 {
 		t.Fatalf("list: %d %s", r.code, r.body)
 	}
-	if n := reads.Load(); n != 1 {
-		t.Errorf("a list of 5 records and their controls read the peer %d times, want 1", n)
+	for _, it := range r.rec["_items"].([]any) {
+		if got := controlsOf(it.(map[string]any)); got != "delete patch update" {
+			t.Errorf("a record of the list offers %q, want every control (a rule that changes what it read must not change what the next ask reads)", got)
+		}
 	}
+	if n := reads.Load(); n != 2 {
+		t.Errorf("a list of 5 records and their controls read the peer %d times, want 2 (one for each limit asked)", n)
+	}
+	fail.Store(true)
+	if r := call(admin, "GET", "/rows", "", "Accept", hyperType); r.code != 500 {
+		t.Errorf("a list whose probe meets a database error: %d, want 500 (an error of the database is the read's error)", r.code)
+	}
+	fail.Store(false)
 	reads.Store(0)
 	if r := call(admin, "PATCH", "/rows/"+ids[0], `{"title":"w"}`, "If-Match", `"`+versionOfRow(t, h, ids[0])+`"`); r.code != 200 {
 		t.Fatalf("patch: %d %s", r.code, r.body)
@@ -433,7 +481,7 @@ func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	vault := model.Resource{Name: "vault", Plural: "vaults", Fields: []model.Field{{Name: "pin", Type: model.String, MaxLength: 20, Optional: true, Secret: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			if req.Op == model.ActionDelete && req.Old["pin"] == "locked" {
+			if req.Op == model.ActionDelete && req.Old["pin"] == "locked" || req.Op == model.ActionRestore && req.Old["pin"] == "nore" {
 				return model.Deny(), nil
 			}
 			return model.Allow(), nil
@@ -446,16 +494,22 @@ func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 	admin := as(h, "admin")
 	locked := mustCreate(t, admin, "vaults", `{"pin":"locked"}`).rec["id"].(string)
 	open := mustCreate(t, admin, "vaults", `{"pin":"open"}`).rec["id"].(string)
-	for id, want := range map[string]string{locked: "patch update", open: "delete patch update"} {
+	locked2 := mustCreate(t, admin, "vaults", `{"pin":"locked"}`).rec["id"].(string) // the newest: a read that drops the last record misses it
+	nore := mustCreate(t, admin, "vaults", `{"pin":"nore"}`).rec["id"].(string)
+	if r := call(admin, "DELETE", "/vaults/"+nore, "", "If-Match", `"1.z0"`); r.code != 200 && r.code != 204 {
+		t.Fatalf("delete: %d %s", r.code, r.body)
+	}
+	for id, want := range map[string]string{locked: "patch update", open: "delete patch update", locked2: "patch update", nore: ""} {
 		if got := controlsOf(call(admin, "GET", "/vaults/"+id, "", "Accept", hyperType).rec); got != want {
 			t.Errorf("get of vault %s offers %q, want %q", id, got, want)
 		}
 	}
-	for _, it := range anyItems2(call(admin, "GET", "/vaults", "", "Accept", hyperType).rec) {
-		want := "delete patch update"
-		if it["id"] == locked {
-			want = "patch update"
-		}
+	items := anyItems2(call(admin, "GET", "/vaults?include_deleted=true", "", "Accept", hyperType).rec)
+	if len(items) != 4 {
+		t.Fatalf("the list has %d vaults, want 4", len(items))
+	}
+	for _, it := range items { // the list is the get, for a deleted record too
+		want := map[any]string{locked: "patch update", locked2: "patch update", open: "delete patch update", nore: ""}[it["id"]]
 		if got := controlsOf(it); got != want {
 			t.Errorf("list of vaults offers %q for %v, want %q", got, it["id"], want)
 		}

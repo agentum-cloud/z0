@@ -30,7 +30,7 @@ import (
 
 // stampOf is the time and the actor that a write of req is stamped with.
 func stampOf(req *http.Request) model.Stamp {
-	return model.Stamp{At: time.Now(), By: model.ActorFrom(req.Context()).ID}
+	return model.Stamp{At: model.AtFrom(req.Context()), By: model.ActorFrom(req.Context()).ID}
 }
 
 // maxBody is the largest request body: a Text of its MaxText characters takes 4 bytes each in UTF-8 (4 MiB), and the rest of the
