@@ -288,12 +288,14 @@ func batchRequestBody(rs []model.Resource) obj {
 
 // batchResult is the schema of what a batch answers with.
 func batchResult(rs []model.Resource) obj {
-	names := batchNames(operations(model.Resource{}))
-	slices.Sort(names)
+	var names []string
 	var records []obj
 	for _, r := range rs {
+		names = append(names, batchNames(operations(r))...)
 		records = append(records, obj{"$ref": "#/components/schemas/" + r.Name})
 	}
+	slices.Sort(names)
+	names = slices.Compact(names)
 	return obj{
 		"type": "object", "required": []string{"results"},
 		"properties": obj{"results": obj{"type": "array", "items": obj{
