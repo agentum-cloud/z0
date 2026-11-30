@@ -74,13 +74,13 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 
 func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
 
-// loginPair issues the first pair of a family: every scope the module has, both audiences, the password as the way in.
-func (m *Module) loginPair(ctx context.Context, actor string) (p pair, err error) {
+// loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "otp") as the way in.
+func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
 	fam, err := newUUID()
 	if err != nil {
 		return p, err
 	}
-	g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}}
+	g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { p, e = m.insertPair(ctx, tx, g, g.aud); return e })
 	return p, err
 }

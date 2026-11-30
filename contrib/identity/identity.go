@@ -106,7 +106,7 @@ func (m *Module) Options() []z0.Option {
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	return []string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp"}
+	return []string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}
 }
 
 // Public is the handler of those paths.
@@ -117,6 +117,7 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.token)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.revoke)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
 	return mux
 }
 

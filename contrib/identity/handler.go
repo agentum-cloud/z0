@@ -174,8 +174,14 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	if rehash {
 		m.rehash(r.Context(), acct.ID, stored, c.Password)
 	}
+	m.session(w, r, acct.ID, "pwd")
+}
+
+// session answers 200 with the tokens of a login of the user, made with the method amr ("pwd", "otp"): the module's own pair, or what
+// Config.Tokens issues.
+func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string) {
 	if m.cfg.Tokens == nil {
-		p, err := m.loginPair(r.Context(), acct.ID)
+		p, err := m.loginPair(r.Context(), userID, amr)
 		if err != nil {
 			slog.Error("identity: issuing a token failed", "error", err)
 			problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
@@ -184,7 +190,7 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, p.json())
 		return
 	}
-	token, exp, err := m.cfg.Tokens.Issue(r.Context(), acct.ID)
+	token, exp, err := m.cfg.Tokens.Issue(r.Context(), userID)
 	if err != nil {
 		slog.Error("identity: issuing a token failed", "error", err)
 		problem(w, http.StatusInternalServerError, "server_error", "the token could not be issued", 0)
@@ -228,9 +234,10 @@ func (m *Module) docs() []byte {
 	b, _ := json.Marshal(map[string]any{
 		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
 		"paths": map[string]any{
-			m.cfg.Prefix + "/signup": op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 429, 503),
-			m.cfg.Prefix + "/otp":    opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 429, 503),
-			m.cfg.Prefix + "/login":  op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 429, 503),
+			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 429, 503),
+			m.cfg.Prefix + "/otp":        opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 429, 503),
+			m.cfg.Prefix + "/otp/verify": verifyOp(),
+			m.cfg.Prefix + "/login":      op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 429, 503),
 			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
 				"identity_token_request", 400, 503),
 			m.cfg.Prefix + "/revoke": formOp("Revoke the family of an access or a refresh token, or a key; the answer is 200 for any token", 200, "Done", "identity_empty",
@@ -241,6 +248,10 @@ func (m *Module) docs() []byte {
 				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "8 to 1024 bytes."}}},
 			"identity_challenge": map[string]any{"type": "object", "required": []string{"challenge", "expires_in"}, "properties": map[string]any{
 				"challenge": map[string]any{"type": "string", "description": "256 random bits, base64url: send it back with the code."}, "expires_in": map[string]any{"type": "integer", "description": "Seconds."}}},
+			"identity_otp_verify_request": map[string]any{"type": "object", "required": []string{"challenge", "email", "purpose", "code"}, "additionalProperties": false,
+				"properties": map[string]any{"challenge": str, "email": map[string]any{"type": "string", "maxLength": 254},
+					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": "^[0-9]{8}$"},
+					"password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "Required for a reset, refused for the others."}}},
 			"identity_otp_request": map[string]any{"type": "object", "required": []string{"email", "purpose"}, "additionalProperties": false,
 				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset"}}}},
 			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
@@ -256,6 +267,14 @@ func (m *Module) docs() []byte {
 		}},
 	})
 	return b
+}
+
+// verifyOp is POST {Prefix}/otp/verify: 200 for a verify and a reset, 204 for a change.
+func verifyOp() map[string]any {
+	op := opOf("Prove an address with the code of a mail: verify an address, reset a password (with a new one) or complete a change of address", "application/json",
+		"identity_otp_verify_request", "application/problem+json", "identity_error", 200, "A login (verify, reset)", "identity_token", 400, 401, 409, 429, 503)
+	op["post"].(map[string]any)["responses"].(map[string]any)["204"] = map[string]any{"description": "The address was changed; no session is started"}
+	return op
 }
 
 func opOf(summary, reqType, reqSchema, errType, errSchema string, ok int, okDesc, okSchema string, errs ...int) map[string]any {

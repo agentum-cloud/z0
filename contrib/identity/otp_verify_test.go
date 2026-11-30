@@ -1,0 +1,348 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+// ask makes a challenge for an address and returns it with its code, read from the mail.
+func ask(t *testing.T, m *Module, b *box, remote, email, purpose string) (challenge, code string) {
+	t.Helper()
+	c, body, _ := post(m, "/auth/otp", remote, otpBodyOf(email, purpose))
+	if c != 202 {
+		t.Fatalf("otp: %d %s", c, body)
+	}
+	return challengeOf(t, body), b.next(t).Code
+}
+
+func prove(m *Module, remote, ch, email, purpose, code string, pw ...string) (int, string) {
+	body := creds{"challenge": ch, "email": email, "purpose": purpose, "code": code}
+	if len(pw) > 0 {
+		body["password"] = pw[0]
+	}
+	c, out, _ := post(m, "/auth/otp/verify", remote, body)
+	return c, out
+}
+
+func wrongCode(code string) string {
+	if code == "00000000" {
+		return "00000001"
+	}
+	return "00000000"
+}
+
+const invalidCodeBody = `"code":"invalid_code"`
+
+func mailedModule(t *testing.T, edit func(*Config)) (*Module, *box) {
+	b := newBox()
+	m := newModule(t, newDB(t, nil), func(c *Config) {
+		c.Sender = b.send
+		if edit != nil {
+			edit(c)
+		}
+	})
+	return m, b
+}
+
+// One right code succeeds once; the code, the address, the purpose and the challenge are all bound; a used, an expired and a
+// third-guessed challenge answer like any other wrong code; a body that is not a body is a 400.
+func TestVerifyBindsEverything(t *testing.T) {
+	m, b := mailedModule(t, nil)
+	ctx := context.Background()
+	signed(t, m, "ann@example.com", goodPassword, true)
+	ch, code := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	ch2, _ := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	other := "an other password 1"
+	var failures []string
+	for i, f := range []func() (int, string){
+		func() (int, string) {
+			return prove(m, "192.0.2.10:1", ch, "ann@example.com", "reset", wrongCode(code), other)
+		},
+		func() (int, string) { return prove(m, "192.0.2.11:1", ch, "bob@example.com", "reset", code, other) },
+		func() (int, string) { return prove(m, "192.0.2.12:1", ch, "ANN@example.com ", "reset", code, other) },
+		func() (int, string) { return prove(m, "192.0.2.13:1", ch2, "ann@example.com", "reset", code, other) }, // the code of another challenge
+		func() (int, string) {
+			return prove(m, "192.0.2.14:1", strings.Repeat("A", 43), "ann@example.com", "reset", code, other)
+		},
+	} {
+		c, body := f()
+		if c != 401 || !strings.Contains(body, invalidCodeBody) {
+			t.Errorf("wrong %d: %d %s", i, c, body)
+		}
+		failures = append(failures, body)
+	}
+	for _, f := range failures[1:] {
+		if f != failures[0] {
+			t.Errorf("answers differ: %s / %s", f, failures[0])
+		}
+	}
+	// the purpose: a reset code does not verify, and does not change (and counts no guess: no row of that purpose)
+	for _, p := range []string{"verify", "change"} {
+		if c, body := prove(m, "192.0.2.20:1", ch, "ann@example.com", p, code); c != 401 {
+			t.Errorf("%s with a reset code: %d %s", p, c, body)
+		}
+	}
+	var attempts int
+	_ = m.pool.QueryRow(ctx, `SELECT attempts FROM identity.otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
+	if attempts != 1 { // only the first wrong code was judged: the others were another address or a challenge
+		t.Errorf("judged guesses: %d", attempts)
+	}
+	if c, body := prove(m, "192.0.2.21:1", ch, "ann@example.com", "reset", code, other); c != 200 {
+		t.Fatalf("the right code: %d %s", c, body)
+	}
+	if c, _ := prove(m, "192.0.2.22:1", ch, "ann@example.com", "reset", code, other); c != 401 {
+		t.Errorf("a used code: %d", c)
+	}
+	// expiry
+	ch3, code3 := ask(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
+	if _, err := m.pool.Exec(ctx, `UPDATE identity.otp SET expires_at = now() - interval '1 second' WHERE id_digest = $1`, idDigest(ch3)); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := prove(m, "192.0.2.23:1", ch3, "ann@example.com", "reset", code3, other); c != 401 {
+		t.Errorf("an expired code: %d", c)
+	}
+	// the third wrong guess spends the challenge: the right code after it is refused
+	ch4, code4 := ask(t, m, b, "192.0.2.3:1", "ann@example.com", "reset")
+	for i := 0; i < 3; i++ {
+		prove(m, fmt.Sprintf("192.0.2.%d:1", 30+i), ch4, "ann@example.com", "reset", wrongCode(code4), other)
+	}
+	if c, _ := prove(m, "192.0.2.40:1", ch4, "ann@example.com", "reset", code4, other); c != 401 {
+		t.Errorf("the right code after 3 wrong ones: %d", c)
+	}
+	// shape: 400, whatever the data
+	for _, bad := range []creds{
+		{"challenge": ch, "email": "ann@example.com", "purpose": "reset", "code": code},                            // a reset with no password
+		{"challenge": ch, "email": "ann@example.com", "purpose": "verify", "code": code, "password": goodPassword}, // a password for a verify
+		{"challenge": ch, "email": "ann@example.com", "purpose": "login", "code": code},
+		{"challenge": ch, "email": "ann@example.com", "purpose": "", "code": code},
+		{"challenge": ch, "email": "ann@example.com", "purpose": "verify", "code": "123"},
+		{"challenge": ch, "email": "ann@example.com", "purpose": "verify", "code": "1234567a"},
+		{"challenge": "short", "email": "ann@example.com", "purpose": "verify", "code": code},
+		{"challenge": ch, "email": "ann@example.com", "purpose": "reset", "code": code, "password": "short"},
+	} {
+		if c, body, _ := post(m, "/auth/otp/verify", "192.0.2.50:1", bad); c != 400 {
+			t.Errorf("%v: %d %s", bad, c, body)
+		}
+	}
+	if c, body, _ := post(m, "/auth/otp/verify", "192.0.2.51:1", creds{"challenge": ch, "email": "not an email", "purpose": "verify", "code": code}); c != 401 {
+		t.Errorf("an address that is none: %d %s", c, body)
+	}
+}
+
+// A challenge judges at most 3 guesses and one success, however many arrive at once.
+func TestVerifyConcurrentGuesses(t *testing.T) {
+	m, b := mailedModule(t, nil)
+	ctx := context.Background()
+	signed(t, m, "ann@example.com", goodPassword, true)
+	for round, rightAt := range []int{0, 17, 39} {
+		ch, code := ask(t, m, b, fmt.Sprintf("192.0.2.%d:1", round+1), "ann@example.com", "reset")
+		var wins, others atomic.Int32
+		var wg sync.WaitGroup
+		for i := 0; i < 40; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				guess := wrongCode(code)
+				if i == rightAt {
+					guess = code
+				}
+				c, _ := prove(m, fmt.Sprintf("10.%d.0.%d:1", round, i), ch, "ann@example.com", "reset", guess, "a brand new password")
+				switch c {
+				case 200:
+					wins.Add(1)
+				case 401:
+				default:
+					others.Add(1)
+				}
+			}()
+		}
+		wg.Wait()
+		var attempts int
+		_ = m.pool.QueryRow(ctx, `SELECT attempts FROM identity.otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
+		if wins.Load() > 1 || attempts > 3 || others.Load() != 0 {
+			t.Errorf("round %d: %d successes, %d judged, %d other answers", round, wins.Load(), attempts, others.Load())
+		}
+		if wins.Load() == 0 && attempts != 3 {
+			t.Errorf("round %d: no success and %d judged guesses", round, attempts)
+		}
+	}
+}
+
+// A verify makes the address verified, answers a login with the method otp, and the password of the sign-up still works; a verify of a user
+// who is verified, disabled or deleted by now gets nothing; a reset for the old address after the address changed gets nothing.
+func TestVerifyEffects(t *testing.T) {
+	m, b := mailedModule(t, func(c *Config) { c.Tokens = nil; c.Resource = "https://api.example.com" })
+	ctx := context.Background()
+	c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr("new@example.com", goodPassword))
+	if c != 202 {
+		t.Fatal(c, body)
+	}
+	ch, code := challengeOf(t, body), b.next(t).Code
+	if c, _, _ := post(m, "/auth/login", "192.0.2.2:1", cr("new@example.com", goodPassword)); c != 401 {
+		t.Errorf("login before the proof: %d", c)
+	}
+	c, body = prove(m, "192.0.2.3:1", ch, "new@example.com", "verify", code)
+	if c != 200 || !strings.Contains(body, "access_token") || !strings.Contains(body, "refresh_token") {
+		t.Fatalf("verify: %d %s", c, body)
+	}
+	var amr string
+	if err := m.pool.QueryRow(ctx, `SELECT amr[1] FROM identity.token WHERE kind = 'access'`).Scan(&amr); err != nil || amr != "otp" {
+		t.Errorf("amr %q %v", amr, err)
+	}
+	if c, _, _ := post(m, "/auth/login", "192.0.2.4:1", cr("new@example.com", goodPassword)); c != 200 {
+		t.Errorf("the password of the sign-up after its own proof: %d", c)
+	}
+	var uid string
+	_ = m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email_key = 'new@example.com'`).Scan(&uid)
+
+	// a verify row of a user who is verified by now: the code is right and refused
+	rows := func(purpose, email string) (string, string) { // a challenge inserted as /otp would have, for a user at any state
+		ch, _ := newChallenge()
+		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
+			VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`, ch.id, ch.digest, uid, email, purpose); err != nil {
+			t.Fatal(err)
+		}
+		return ch.text, ch.code
+	}
+	vch, vcode := rows("verify", "new@example.com")
+	if c, body := prove(m, "192.0.2.5:1", vch, "new@example.com", "verify", vcode); c != 401 {
+		t.Errorf("a verify code logs a verified user in: %d %s", c, body)
+	}
+	// the address of an unverified user that is another by now: a verify code of the old one is refused
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, uid)
+	vch, vcode = rows("verify", "new@example.com")
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'there@example.com', email_key = 'there@example.com' WHERE id = $1`, uid)
+	if c, _ := prove(m, "192.0.2.9:1", vch, "new@example.com", "verify", vcode); c != 401 {
+		t.Errorf("a verify for the old address: %d", c)
+	}
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'new@example.com', email_key = 'new@example.com', email_verified_at = now() WHERE id = $1`, uid)
+	// a disabled user
+	rch, rcode := rows("reset", "new@example.com")
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
+	if c, _ := prove(m, "192.0.2.6:1", rch, "new@example.com", "reset", rcode, "a brand new password"); c != 401 {
+		t.Errorf("a reset of a disabled user: %d", c)
+	}
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET disabled_at = NULL WHERE id = $1`, uid)
+	// a reset challenge of the old address, after the address changed (no deletion in between: the binding alone)
+	rch, rcode = rows("reset", "new@example.com")
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'moved@example.com', email_key = 'moved@example.com' WHERE id = $1`, uid)
+	if c, _ := prove(m, "192.0.2.7:1", rch, "new@example.com", "reset", rcode, "a brand new password"); c != 401 {
+		t.Errorf("a reset for the old address: %d", c)
+	}
+	if c, _, _ := post(m, "/auth/login", "192.0.2.8:1", cr("moved@example.com", goodPassword)); c != 200 {
+		t.Errorf("the password after a refused reset: %d", c)
+	}
+}
+
+// A refused code of a known and of an unknown address run the same statements and answer the same.
+func TestVerifyRefusalDoesNotTellWhoIsKnown(t *testing.T) {
+	rec := &recorder{}
+	b := newBox()
+	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
+	signed(t, m, "known@example.com", goodPassword, true)
+	ch, code := ask(t, m, b, "192.0.2.1:1", "known@example.com", "reset")
+	post(m, "/auth/otp/verify", "192.0.2.99:1", creds{"challenge": ch, "email": "warm@example.com", "purpose": "verify", "code": "00000000"})
+	var stmts [2][]string
+	var bodies [2]string
+	for i, email := range []string{"known@example.com", "unknown@example.com"} {
+		rec.take()
+		var c int
+		c, bodies[i], _ = post(m, "/auth/otp/verify", "192.0.2.2:1", creds{"challenge": ch, "email": email, "purpose": "verify", "code": wrongCode(code)})
+		if c != 401 {
+			t.Fatal(c)
+		}
+		stmts[i] = rec.take()
+	}
+	if bodies[0] != bodies[1] || strings.Join(stmts[0], "\n") != strings.Join(stmts[1], "\n") {
+		t.Errorf("%s / %s\n%v\n%v", bodies[0], bodies[1], stmts[0], stmts[1])
+	}
+}
+
+// Two codes of one user that succeed at once: exactly one reset wins and it ends the other's challenge; two users changing to one address:
+// one swaps, the other gets a conflict after the proof; the address stays unique.
+func TestVerifyParallelSuccesses(t *testing.T) {
+	m, b := mailedModule(t, nil)
+	ctx := context.Background()
+	signed(t, m, "ann@example.com", goodPassword, true)
+	ch1, c1 := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	ch2, c2 := ask(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
+	var wg sync.WaitGroup
+	var codes [2]int
+	for i, a := range [][3]string{{ch1, c1, "first new password"}, {ch2, c2, "second new password"}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _ = prove(m, fmt.Sprintf("10.9.0.%d:1", i), a[0], "ann@example.com", "reset", a[1], a[2])
+		}()
+	}
+	wg.Wait()
+	if !(codes[0] == 200 && codes[1] == 401 || codes[0] == 401 && codes[1] == 200) {
+		t.Errorf("two resets: %v", codes)
+	}
+	// changes
+	id1 := signed(t, m, "u1@example.com", goodPassword, true)
+	id2 := signed(t, m, "u2@example.com", goodPassword, true)
+	fam1, _ := newUUID()
+	fam2, _ := newUUID()
+	var chs [2]challenge
+	for i, a := range [][2]string{{id1, fam1}, {id2, fam2}} {
+		chs[i], _ = newChallenge()
+		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
+			VALUES (sha256($1::text::bytea), gen_random_uuid(), 'refresh', $2, $3, '{}', '{}', now(), '{pwd}', now() + interval '1 hour')`, "t"+a[0], a[1], a[0]); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+			VALUES ($1, $2, $3, 'target@example.com', 'change', $4, now() + interval '10 minutes')`, chs[i].id, chs[i].digest, a[0], a[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range chs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _ = prove(m, fmt.Sprintf("10.8.0.%d:1", i), chs[i].text, "target@example.com", "change", chs[i].code)
+		}()
+	}
+	wg.Wait()
+	if !(codes[0] == 204 && codes[1] == 409 || codes[0] == 409 && codes[1] == 204) {
+		t.Errorf("two changes to one address: %v", codes)
+	}
+	var n int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email_key = 'target@example.com'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("users with the address: %d %v", n, err)
+	}
+}
+
+// A stopped pool is a 503, a blocked guess costs nothing.
+func TestVerifyStoppedPool(t *testing.T) {
+	pool := newDB(t, nil)
+	m := newModule(t, pool, nil)
+	ch, _ := newChallenge()
+	pool.Close()
+	if c, body := prove(m, "192.0.2.1:1", ch.text, "ann@example.com", "verify", ch.code); c != 503 {
+		t.Errorf("%d %s", c, body)
+	}
+}
+
+// Five guesses from one address at one address' email, then the sixth waits, even with the right code.
+func TestVerifyGuessThrottle(t *testing.T) {
+	m, b := mailedModule(t, nil)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	ch, code := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	var got []int
+	for i := 0; i < 5; i++ {
+		c, _ := prove(m, "192.0.2.9:1", ch, "ann@example.com", "reset", wrongCode(code), "a brand new password")
+		got = append(got, c)
+	}
+	c, body, h := post(m, "/auth/otp/verify", "192.0.2.9:1", creds{"challenge": ch, "email": "ann@example.com", "purpose": "reset", "code": code, "password": "a brand new password"})
+	if fmt.Sprint(got) != "[401 401 401 401 401]" || c != 429 || h.Get("Retry-After") == "" {
+		t.Errorf("%v then %d %s", got, c, body)
+	}
+}

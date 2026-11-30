@@ -55,13 +55,22 @@ func newTokRig(t *testing.T, opts ...identity.Option) *tokRig { return newMailRi
 
 // newMailRig is newTokRig with a Sender.
 func newMailRig(t *testing.T, send identity.Sender, opts ...identity.Option) *tokRig {
+	return newCfgRig(t, nil, send, opts...)
+}
+
+// newCfgRig is newMailRig with a change of the Config.
+func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, opts ...identity.Option) *tokRig {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
 	if _, err := pool.Exec(context.Background(), `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 		created_by text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Sender: send}, append([]identity.Option{identity.WithScopes("notes:read", "notes:write")}, opts...)...)
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Sender: send}
+	if edit != nil {
+		edit(&cfg)
+	}
+	m, err := identity.New(context.Background(), pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:write")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
