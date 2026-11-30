@@ -76,6 +76,10 @@ Give `WithHandler` several times and each handler gets each event; the message i
 `Event.ID:<handler>:<step>`, send that key to the provider, and keep the key and the answer in your own table. Not `Event.ID`
 alone: a second step with the same key looks like a replay of the first. See [outbox.md](outbox.md) "One key for each step".
 
+Something that must happen **in the same commit** is not a message but a write: a hook may write other records through
+`z0.WriterFrom(ctx)` (submitting an invoice writes its ledger lines, or neither exists). Those writes go through the rule, the
+scope and the moves of the record they touch, as the same actor, and one refusal undoes the whole write. See [schema.md](schema.md) "Hooks".
+
 ## I want... use...
 
 | I want | Use | Page |
@@ -89,6 +93,7 @@ alone: a second step with the same key looks like a replay of the first. See [ou
 | a retry of a lost request that never repeats | `Idempotency-Key` | [hypermedia.md](hypermedia.md) |
 | to charge a card, send mail, call a provider | `WithHandler` and a key per step | [outbox.md](outbox.md) |
 | two modules to react to one write | `WithHandler` twice | [outbox.md](outbox.md) |
+| a second record written in the same commit | `z0.WriterFrom(ctx)` in a Hook | [schema.md](schema.md) |
 | to write back the answer of the provider | `api` with the actor and the step's key | [outbox.md](outbox.md) |
 
 A runnable order with all of it (moves, rule, controls by actor, a visitor, two handlers with a key for each step) is `examples/flow`.
