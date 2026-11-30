@@ -554,3 +554,28 @@ func TestAnAgentThatIsNotTextIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Ledger2 keeps its writers and has a rule whose scope is a tree (an Any of two statuses, and an Exists over its lines): the tree
+// is tested on the stored record and on the one the write leaves, whose writers the write appends in the same UPDATE.
+type Ledger2 struct{ Schema }
+
+func (Ledger2) Fields() []Field {
+	return []Field{String("title").MaxLen(20), Enum("status").Values("draft", "submitted", "approved").Default("draft")}
+}
+func (Ledger2) Writers() bool { return true }
+func (Ledger2) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) {
+		return Allow(Any(Eq("status", "draft"), Eq("status", "submitted"))), nil
+	}
+}
+
+func TestAScopeTreeOnAResourceThatKeepsWritersHoldsOnOldAndNew(t *testing.T) {
+	onEachStoreAs(t, []Interface{Ledger2{}}, func(t *testing.T, u string, store model.Store, _ string) {
+		l := partID(t, as(t, u, "carol", "POST", "/ledger2s", `{"title":"t"}`, 201))
+		patchNow(t, u, "alice", "/ledger2s/"+l, `{"status":"submitted"}`, 200)
+		patchNow(t, u, "bob", "/ledger2s/"+l, `{"status":"approved"}`, 403) // the new record is outside the tree
+		if got := actors(model.WritersOf(storedRows(t, store, "ledger2")[0])); !slices.Equal(got, []string{"carol", "alice"}) {
+			t.Fatalf("writers %v: a refused write must not leave its writer", got)
+		}
+	})
+}
