@@ -266,12 +266,12 @@ func batchRequestBody(rs []model.Resource) obj {
 				props["if_match"] = ifMatch
 				required = append(required, "if_match")
 			}
-			switch {
-			case row.Body == bodyCreate:
+			switch row.Body {
+			case bodyCreate:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
-			case row.Body == bodyRecord:
+			case bodyRecord:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name}
-			case row.Body == bodyPatch:
+			case bodyPatch:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
 			}
 			if row.Body != bodyNone {
