@@ -221,7 +221,7 @@ A method `Writers() bool` that returns true makes the table of the resource keep
 (a nullable `jsonb`: an array of `{"actor", "via"}`), holds the distinct writers that created, changed, deleted or restored the record, or a record that is a `Part` of it (at any depth of the chain),
 in the order of their first write. A writer is an `actor`, the person or program the write was made for (what `created_by` holds), and a `via`, the agent that made it for them (absent when the actor acted themselves): a person and their agent are two writers, so a rule can count the person who only instructed an agent, or not. z0 takes the `via` from `Principal.Claims["via"]` (a string) of the verifier of `WithAuth`, and records nothing else about a principal: its kind (person, agent, service) is a later seam. It is written in the same UPDATE as the write, never reset, never in an answer and never set by a
 client, and a rule or a hook reads it as `Request.Writers`
-([policy.md](policy.md#separation-of-duties-the-writers-of-a-record), as `[]z0.Writer`). A resource that does not ask has no column and pays nothing. An
+([policy.md](policy.md#separation-of-duties-the-writers-of-a-record), as `[]z0.Author`). A resource that does not ask has no column and pays nothing. An
 existing table that asks later gets the column from `migrate diff` (nullable). Its old rows keep NULL, the empty set: the set holds the writers from the opt-in on, so a rule that needs the history of old records must not rely on it; [policy.md](policy.md#separation-of-duties-the-writers-of-a-record) gives the statement that seeds it from `created_by` and `updated_by`. Experimental.
 
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
@@ -280,7 +280,7 @@ The same hook is in `examples/policy`, and runs there. The contract:
 
 - `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
   it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
-  for a create). The hook changes nothing else.
+  for a create). The hook changes nothing else but through the `Writer` below.
 - It can read: `z0.ReaderFrom(ctx)` is the `Reader` a rule gets (`Get`, `List`; raw, no policy applies), in the transaction of the write,
   so a record the write or the item before it in a `/batch` changed is read as changed (there is no memo). It is valid only inside
   the hook call: a `Reader` the hook keeps answers an error afterwards. Return an error of the `Reader` as it is, so that a
@@ -291,8 +291,48 @@ The same hook is in `examples/policy`, and runs there. The contract:
   	err = errors.New("an order with no lines cannot be submitted") // 422 hook_refused, with this text
   }
   ```
-- The hook is not a pure function of its arguments, but it has **no side effect**: a serialization failure runs it again, and what it
-  read may then differ. Side effects belong in the outbox.
+- The hook of a create, an update or a patch (a named move is a patch) may **write other records**: `z0.WriterFrom(ctx)` is a `Writer` with
+  `Create(resource, rec) (id, err)`, `Update(resource, id, rec)`, `Patch(resource, id, patch)`, `Delete(resource, id)` and
+  `Restore(resource, id)`, the resource by its name as the `Reader` takes it. An invoice that is submitted writes its ledger lines:
+  ```text
+  func (Invoice) Hook() z0.Hook {
+  	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+  		if req.Move != "submit" {
+  			return nil
+  		}
+  		_, err := z0.WriterFrom(ctx).Create("ledger_line", map[string]any{"invoice_id": rec["id"], "amount": rec["total"]})
+  		return err
+  	}
+  }
+  ```
+  - *When.* A call checks what it can at once (the resource exists, the body is valid, the caps below) and **queues** the write. The queue
+    runs after the write of the hook is stored, in the order of the calls, in the same transaction and as the same actor (and the same
+    agent, instant and request id). A `Create` answers the id the record gets: the one in `rec`, else a new UUID version 4.
+    A `Patch` of an edge is a move, as a client's patch is: `req.Move` of the hook of the inner resource names it, as it does for a raw
+    `PATCH` of a client; there is no `Move` method and no bulk one (a loop). A body may hold Go numbers (`int`, `int64`, `float64`...): they
+    are read as a JSON body would carry them. The Writer may be used from goroutines of the hook: its calls are serialized.
+  - *What it runs through.* Each write goes through the code a client's write does: the Hook of its resource (which may write in
+    turn), its Rule and scope (the actor needs the right to the ledger line, not only to the invoice, and a token needs the scope
+    of `ledger_line:create`), its moves and `Strict`, the `Part` bump of its parents, its writers set and its outbox message.
+    Nothing is skipped. The Rule sees the write that asked for it as `Request.Outer`
+    ([policy.md](policy.md#a-write-only-through-another-write)). There is no `If-Match` and no `Idempotency-Key` on an inner write.
+  - *What it sees.* The queue runs after the write is stored, so an inner write sees the record of the hook (a `Ref` to it resolves) and a Rule reads it.
+    The answer of the client's write is the record read again after the queue ran: a `Part` line that bumped the invoice is in its
+    `version` and `ETag`, equal to a `GET` right after.
+  - *Caps (tuning, not promised).* The writes nest at most 4 deep below the client's write, a client's write asks for at most 1,000 in all, and a
+    write to a record (resource, id) that the write already made, or an inner write already made, is refused. Each is a 422
+    `hook_refused` with a fixed text, logged once at error level.
+  - *Errors.* The first fault of an inner write fails the **whole** write, whatever the hook does with the error it gets (swallowing it
+    changes nothing), and nothing is committed: not the record, not the lines, not an outbox message. The answer is what that write would answer
+    alone: 403 (a Rule, or `insufficient_scope` with its challenge), 404, 409, or the 422 `hook_refused` of the hook of the
+    inner resource with its text. A body the hook built that is not valid, or a move the moves or `Strict` refuse, is a 422 `hook_refused`
+    "the hook wrote an invalid <resource>", not a 400: the client never sent it. A serialization failure runs the whole write again, and the lines are written once.
+  - *Where it is valid.* Only inside the call of such a hook. The `Writer` of the hook of a delete or a restore, of a Rule, of any other
+    context and one the hook kept after it returned answers `z0.ErrNoWriter` on every call. A replay of an `Idempotency-Key` runs no hook, so no line is written twice.
+  - *The outbox.* Each inner write leaves its own message in the same commit, with the `RequestID` of the write that asked for it
+    ([outbox.md](outbox.md)).
+- Besides those writes the hook has **no side effect**: it is not a pure function of its arguments, a serialization failure runs it again and what it
+  read may then differ. Other effects belong in the outbox.
 - Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
   other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
   that record must be in the scope of the rule.

@@ -24,7 +24,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
 - **Written with the write.** A create, update, patch, delete or restore that commits leaves exactly one message; one that
   is refused (a 4xx, a policy refusal, a conflict) or rolled back leaves none. A transaction that PostgreSQL asks to run again
   (40001) leaves one. `POST /batch` of n changes leaves n messages in its one transaction. A request repeated with the same
-  `Idempotency-Key` writes nothing, so it leaves nothing. A delete is the op `delete` and its undoing is `restore`.
+  `Idempotency-Key` writes nothing, so it leaves nothing. A write a Hook makes through its `Writer` leaves its own message in the same commit, with the `RequestID` of the write that asked for it. A delete is the op `delete` and its undoing is `restore`.
 - **At least once.** A message is delivered until `h` returns nil. `h` may be called twice for one message (it finished but
   the app died before the message was marked, or it ran longer than its lease), so **`h` must do its effect once per
   `Event.ID`**: keep the id in your own database, or send it as the idempotency key of the provider. z0 cannot give exactly

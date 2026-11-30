@@ -30,7 +30,24 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 // Old on it once, gives it to its hook, then sets New and gives it to the rule.
 func request(ctx context.Context, r model.Resource, op model.Action) model.Request {
 	a := model.ActorFrom(ctx)
-	return model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx)}
+	return model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx), Outer: outerFrom(ctx)}
+}
+
+// outerFrom is the request of the write a hook is making this one for, nil for a client's write.
+func outerFrom(ctx context.Context) *model.Request {
+	o, _ := ctx.Value(outerKey{}).(*model.Request)
+	return o
+}
+
+// copyOuter is o with its Old and New (and those of the requests above it) copied, as asked copies its own: a rule may change them.
+func copyOuter(o *model.Request) *model.Request {
+	if o == nil {
+		return nil
+	}
+	c := *o
+	c.Old, c.New, c.Writers = maps.Clone(o.Old), maps.Clone(o.New), slices.Clone(o.Writers)
+	c.Outer = copyOuter(o.Outer)
+	return &c
 }
 
 // asked is req as a rule or a hook gets it: copies of Old and New, which they may keep or change, with the set of writers cut out
@@ -40,6 +57,7 @@ func asked(req model.Request) model.Request {
 	req.Writers = slices.Clone(model.WritersOf(req.Old))
 	delete(req.Old, model.WritersField)
 	delete(req.New, model.WritersField)
+	req.Outer = copyOuter(req.Outer)
 	return req
 }
 

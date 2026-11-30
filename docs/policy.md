@@ -18,8 +18,10 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Request` holds `Resource`, `Actor`, `Anonymous` (a visitor, [below](#the-visitor-in-a-rule)), `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
   and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
   before and after it (see "What a rule sees of a write").
-  `Writers` is the set of `z0.Writer{Actor, Via}` that wrote the record of `Old`, or a part of it, for a resource that keeps one
+  `Writers` is the set of `z0.Author{Actor, Via}` that wrote the record of `Old`, or a part of it, for a resource that keeps one
   ([below](#separation-of-duties-the-writers-of-a-record)).
+  `Outer` is nil for a client's write, and for a write a Hook made through its `Writer` the request of the write that hook belongs to
+  ([below](#a-write-only-through-another-write)).
   `At` is the time of the request, one instant for every ask of the call. A rule may use it, and a control that a document offers
   may then be refused by the write (a grant that ends in between). Everything bound to the request reads it (the stamp of a write, the window of an Idempotency-Key), and a `/batch` item i is
   stamped `At` plus i microseconds (item 0 is `At`), so the stamps order the items inside one batch.
@@ -389,7 +391,7 @@ cursor of a page binds the shape of the scope, so a grant given to one reader ne
 
 ## Separation of duties: the writers of a record
 
-A resource whose schema has `Writers() bool` returning true keeps the distinct writers (`z0.Writer{Actor, Via}`) that created or changed the record, or a part of it
+A resource whose schema has `Writers() bool` returning true keeps the distinct writers (`z0.Author{Actor, Via}`) that created or changed the record, or a part of it
 (an edge with `Part()`: the lines of an order, the options of a line), and a rule reads them as `req.Writers` on an update, a patch, a delete and a restore (nil on a
 create, a get and a list; the hook gets it too). When an AI agent acts for a person, the write is recorded as `{Actor: person, Via: agent}`, apart from the
 person's own writes (`{Actor: person}`): the person is responsible and the agent is the instrument.
@@ -411,7 +413,7 @@ func (Order) Policy() z0.Rule {
 				me = append(me, via)
 			}
 		}
-		wrote := func(w z0.Writer) bool { return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via)) }
+		wrote := func(w z0.Author) bool { return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via)) }
 		if slices.ContainsFunc(req.Writers, wrote) {
 			return z0.Deny(), nil // 403
 		}
@@ -430,7 +432,7 @@ approves). The approver must be a person, not one acting through an agent. Repla
 ```text
 		// solo: the approver is a person and every write was made by an agent of theirs
 		solo := len(me) == 1 &&
-			!slices.ContainsFunc(req.Writers, func(w z0.Writer) bool { return w.Actor != req.Actor || w.Via == "" })
+			!slices.ContainsFunc(req.Writers, func(w z0.Author) bool { return w.Actor != req.Actor || w.Via == "" })
 		if slices.ContainsFunc(req.Writers, wrote) && !solo {
 			return z0.Deny(), nil // 403
 		}
@@ -460,6 +462,34 @@ FROM (SELECT id, (SELECT jsonb_agg(jsonb_build_object('actor', a) ORDER BY o)
       FROM orders) w
 WHERE orders.id = w.id AND orders.z0_writers IS NULL;
 ```
+
+## A write only through another write
+
+A Hook of a create, an update or a patch may write other records through `z0.WriterFrom(ctx)` ([schema.md](schema.md#hooks)). Each such write
+asks its own Rule, as the actor of the write that asked for it, and the Rule sees that write as `req.Outer`: a `*z0.Request`, nil for a client's
+write, else the outer request as its own Rule saw it (`Resource`, `Op`, `Move`, `Old`, `New`, and its own `Outer` up the chain, copies a Rule may
+change without effect).
+A ledger line may then be read by anyone the rest of the policy lets in, and written only through a submit: a direct `POST`, `PUT`,
+`PATCH` or `DELETE` of `/ledger_lines` is refused:
+
+```text
+func (LedgerLine) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Op == z0.OpGet || req.Op == z0.OpList {
+			return z0.Allow(), nil
+		}
+		if req.Outer != nil && req.Outer.Resource == "invoice" && req.Outer.Move == "submit" {
+			return z0.Allow(), nil
+		}
+		return z0.Deny(), nil // 403: a write by a client, or by the hook of any other write
+	}
+}
+```
+
+The outer write was stored before its inner writes run, so the Rule can read it with its `Reader`. The actor needs the right to each
+resource the hook writes: a person who may submit an invoice and may not write the ledger gets the 403 of the line, and the submit
+writes nothing. A write of the hook is judged as a write of its own: it is not the move of the outer (`req.Move` is empty unless it is
+itself a move).
 
 ## Another engine
 

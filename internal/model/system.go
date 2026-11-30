@@ -53,10 +53,10 @@ var SystemFields = []systemField{
 // it (see Hide).
 const WritersField = "z0_writers"
 
-// Writer is one of the writers of a record: Actor is the person or program the write is made for (what created_by holds), and Via
+// Author is one of the writers of a record: Actor is the person or program the write is made for (what created_by holds), and Via
 // the agent that made it for them, "" when the actor made it themselves. Two writers are the same when both are equal, so a person
 // who wrote and an agent that wrote for the person are two elements, and a rule may count them or not.
-type Writer struct {
+type Author struct {
 	Actor string `json:"actor"`
 	Via   string `json:"via,omitempty"`
 }
@@ -74,7 +74,7 @@ var writersCodec = codec{
 }
 
 // writersValue is the Record form of a set.
-func writersValue(set []Writer) []any {
+func writersValue(set []Author) []any {
 	out := make([]any, len(set))
 	for i, w := range set {
 		m := map[string]any{"actor": w.Actor}
@@ -87,17 +87,17 @@ func writersValue(set []Writer) []any {
 }
 
 // WritersOf is the set of writers rec holds, nil when it holds none.
-func WritersOf(rec Record) []Writer {
+func WritersOf(rec Record) []Author {
 	switch v := rec[WritersField].(type) {
-	case []Writer:
+	case []Author:
 		return v
 	case []any:
-		out := make([]Writer, 0, len(v))
+		out := make([]Author, 0, len(v))
 		for _, a := range v {
 			if m, ok := a.(map[string]any); ok {
 				actor, _ := m["actor"].(string)
 				via, _ := m["via"].(string)
-				out = append(out, Writer{actor, via})
+				out = append(out, Author{actor, via})
 			}
 		}
 		return out
@@ -107,7 +107,7 @@ func WritersOf(rec Record) []Writer {
 
 // WithWriter sets in rec the writers of old and w, kept once and in the order of the first write; an anonymous write (an Actor of "")
 // adds none. It never changes the slice old holds.
-func WithWriter(rec, old Record, w Writer) {
+func WithWriter(rec, old Record, w Author) {
 	set := WritersOf(old)
 	if w.Actor != "" && !slices.Contains(set, w) {
 		set = append(slices.Clone(set), w)

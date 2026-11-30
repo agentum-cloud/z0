@@ -16,6 +16,13 @@ func (a *App) Close()
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
+type Author = model.Author
+
+type Author struct {
+	Actor string `json:"actor"`
+	Via   string `json:"via,omitempty"`
+}
+
 func Bool(name string) *FieldBuilder
 
 func CIDR(name string) *FieldBuilder
@@ -63,6 +70,8 @@ func Enum(name string) *FieldBuilder
 func Eq(field string, v any) Filter
 
 var ErrInvalidToken = errors.New("invalid token")
+
+var ErrNoWriter = model.ErrNoWriter
 
 type Event struct {
 	ID       string
@@ -226,7 +235,8 @@ type Request struct {
 	IncludeDeleted bool
 	Old, New       map[string]any
 	At             time.Time
-	Writers        []Writer
+	Writers        []Author
+	Outer          *Request
 }
 
 type Rule = model.Rule
@@ -281,10 +291,15 @@ func WithoutMCP() Option
 
 type Writer = model.Writer
 
-type Writer struct {
-	Actor string `json:"actor"`
-	Via   string `json:"via,omitempty"`
+type Writer interface {
+	Create(resource string, rec map[string]any) (id string, err error)
+	Update(resource, id string, rec map[string]any) error
+	Patch(resource, id string, patch map[string]any) error
+	Delete(resource, id string) error
+	Restore(resource, id string) error
 }
+
+func WriterFrom(ctx context.Context) Writer
 
 func (c *cacheWriter) Flush()
 

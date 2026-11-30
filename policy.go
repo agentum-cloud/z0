@@ -30,16 +30,16 @@ type Rule = model.Rule
 // Request is what a [Rule] is asked: Actor is the id given to [WithActor] ("" when anonymous), Op what is done to Resource,
 // and IncludeDeleted is set for a get or a list that asks for deleted records too. A write to an id has Old, the record as
 // stored (a restore: deleted or not), and New, the record it leaves (nil for a delete and a restore); a create has only New;
-// a get and a list have neither. Writers is the stored set of the [Writer]s of the record of Old, or of a part of it (an edge
+// a get and a list have neither. Writers is the stored set of the [Author]s of the record of Old, or of a part of it (an edge
 // with Part: a line of an order), in the order of their first write; it is there for a resource whose schema has a method
 // Writers() bool that returns true, and is nil for a create, a get, a list and any other resource. The maps are copies, with the values of a record as a client sees them: an Int is a
 // json.Number, a Time a string. The rule is not asked about an id that has no record. A write to an id that the rule refuses,
 // and whose record the actor cannot get, answers 404, as an absent id does.
 type Request = model.Request
 
-// Writer is one writer of a record, as [Request.Writers] lists them: Actor is who the write was made for (what created_by holds), and
+// Author is one writer of a record, as [Request.Writers] lists them: Actor is who the write was made for (what created_by holds), and
 // Via the agent that made it for them, "" when Actor made it themselves. A person and an agent acting for that person are two writers.
-type Writer = model.Writer
+type Author = model.Author
 
 // Op is what a request does to a resource.
 type Op = model.Action
@@ -117,15 +117,15 @@ type Reader = model.Reader
 //
 // req holds the Resource, the Actor, the Op and Old, the record as stored (nil for a create); its New is nil, since rec is the new
 // record: a copy of it, with its system fields, in the Record form of a [Request]. The hook changes rec, and the engine takes it
-// back when the hook returns nil; the hook changes nothing else. It may read: [ReaderFrom] gives it the [Reader] a Rule gets, in the
-// transaction of the write. It is not a pure function of its arguments, but it has no side effect: a serialization failure runs
-// the transaction again, and the hook with it. The engine undoes a change of id, version and the other system fields,
+// back when the hook returns nil; the hook changes nothing else but through its [Writer]. It may read: [ReaderFrom] gives it the [Reader] a Rule gets, in the
+// transaction of the write. It is not a pure function of its arguments: a serialization failure runs the transaction again, and the hook
+// with it, so its only effects are the writes it asks of [WriterFrom], which run after its write is stored. The engine undoes a change of id, version and the other system fields,
 // removes the members the hook set to nil and holds the record to the declared fields again, as a client's record is.
 //
 // An error the hook returns refuses the write with a 422 (code hook_refused) and its text, which is sent to the client: keep
 // the data of records out of it. A refusal of a record the actor cannot get is a 404, as any refusal is, and the text is
 // then not sent. A hook that panics refuses as an error does, with the text "the hook failed"; the panic is logged at error
-// level. A delete and a restore, and an idempotent replay, run no hook.
+// level. A delete and a restore run the hook to refuse only; an idempotent replay runs none.
 //
 // A field the hook fills must be optional or have a default: the body of a create or an update is checked before the engine.
 type Hook = model.Hook
@@ -136,6 +136,22 @@ type Hook = model.Hook
 // context answers an error. An error of the Reader is the database's: return it as it is, so that a serialization failure is
 // retried.
 func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
+
+// Writer is what a [Hook] of a create, an update or a patch writes other records through, as the actor of its own write:
+// [Writer.Create], Update, Patch, Delete and Restore take the resource by name, as the [Reader] does. A call checks what it can at
+// once (the resource, the body, the caps) and queues the write; the queue runs, in order, after the write of the hook is stored and
+// in its transaction, each through the operation a client's write goes through, with its own Hook, [Rule] (which sees the outer write
+// as [Request].Outer), scopes, moves, outbox message and writers. The first fault of any of them fails the whole write, whatever the
+// hook did with the error, and nothing is committed.
+type Writer = model.Writer
+
+// WriterFrom returns the [Writer] of the hook whose context ctx is. It is valid only inside the hook call of a create, an update or a
+// patch: the Writer of the hook of a delete or a restore, of a Rule, of any other context and one kept after the hook returned answers
+// [ErrNoWriter] on every call.
+func WriterFrom(ctx context.Context) Writer { return model.WriterFrom(ctx) }
+
+// ErrNoWriter is what a [Writer] answers outside the hook call it is valid in.
+var ErrNoWriter = model.ErrNoWriter
 
 // InsufficientScope is the error a [Rule] returns when the token lacks the scopes named: with WithAuth, the client can then ask
 // the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is

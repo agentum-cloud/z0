@@ -98,6 +98,7 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 	if r.Hook == nil {
 		return nil
 	}
+	ctx = context.WithValue(ctx, queueKey{}, (*queue)(nil)) // a delete and a restore write nothing: their Writer answers ErrNoWriter
 	req.Old = old
 	old = maps.Clone(old) // without the writers, which the hook sees as req.Writers
 	delete(old, model.WritersField)
@@ -118,16 +119,29 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	req = asked(req)
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)
+	hctx := model.WithReader(ctx, hr)
+	var hw *hookWriter
+	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
+		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}
+		id, _ := rec["id"].(string)
+		q.chain.seen[[2]string{r.Name, model.CanonicalID(id)}] = true
+		hctx = model.WithHookWriter(hctx, hw)
+	}
 	defer func() {
+		if hw != nil {
+			hw.close()
+		}
 		if p := recover(); p != nil {
 			slog.ErrorContext(ctx, "z0: the hook panicked", "resource", r.Name, "op", req.Op, "panic", p)
 			err = &HookRefusal{Msg: "the hook failed"}
 		}
 		if hr.rd.dbErr != nil {
 			err = hr.rd.dbErr
+		} else if hw != nil && hw.fault != nil { // the hook may swallow the error of its Writer: the write fails all the same
+			err = hw.fault
 		}
 	}()
-	if err := r.Hook(model.WithReader(ctx, hr), req, rec); err != nil {
+	if err := r.Hook(hctx, req, rec); err != nil {
 		return &HookRefusal{Msg: err.Error()}
 	}
 	return nil

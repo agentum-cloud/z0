@@ -19,7 +19,7 @@ import (
 // resource that keeps writers sees them as req.Writers and finds no member of that name in the record, on every write.
 func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 	var asked, hooked int
-	var hookWriters [][]model.Writer
+	var hookWriters [][]model.Author
 	var leaked []string
 	whole := model.Resource{Name: "whole", Plural: "wholes", Writers: true, Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20, Optional: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
@@ -154,7 +154,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 }
 
 // actors is the actors of a set of writers, in order.
-func actors(ws []model.Writer) []string {
+func actors(ws []model.Author) []string {
 	out := make([]string, len(ws))
 	for i, w := range ws {
 		out[i] = w.Actor
@@ -211,7 +211,7 @@ func TestAChainOfPartsIsBumpedOnceAndACycleEnds(t *testing.T) {
 	if model.Version(ln) != 2 || model.Version(or) != 3 || or["updated_by"] != "alice" {
 		t.Fatalf("an option reached the line at version %d and the order at %d", model.Version(ln), model.Version(or))
 	}
-	want := []model.Writer{{Actor: "carol"}, {Actor: "alice", Via: "bot"}}
+	want := []model.Author{{Actor: "carol"}, {Actor: "alice", Via: "bot"}}
 	if !slices.Equal(model.WritersOf(ln), want) || !slices.Equal(model.WritersOf(or), want) {
 		t.Fatalf("writers of the line %v and of the order %v, want %v in both", model.WritersOf(ln), model.WritersOf(or), want)
 	}

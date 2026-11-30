@@ -39,6 +39,8 @@ var Actions = []Action{ActionGet, ActionList, ActionCreate, ActionUpdate, Action
 // that keeps one (a method Writers() bool that returns true); nil for a create, a get, a list and a resource that keeps none.
 // Move is the name of the declared move the write is ("" for none): the one a route names, or else the edge the final Old and New
 // make, whichever route the write came by. ID is the id of the request, set once by the caller of the engine ("" when none is set).
+// Outer is nil for a client's write; for a write a Hook made through its Writer it is the request of the write that hook belongs to,
+// as its Rule saw it (its own Outer goes up the chain), so a Rule can allow a write only through another one.
 type Request struct {
 	Resource, Actor string
 	// Anonymous is true for a visitor: a request with no Authorization header, let in by WithAnonymous and by the resource's Public.
@@ -50,7 +52,8 @@ type Request struct {
 	IncludeDeleted bool
 	Old, New       map[string]any
 	At             time.Time
-	Writers        []Writer
+	Writers        []Author
+	Outer          *Request
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
@@ -388,4 +391,41 @@ func ReaderFrom(ctx context.Context) Reader {
 		return rd
 	}
 	return noReader{}
+}
+
+// Writer is what a Hook writes through: the writes it asks for are queued and run after the write of the hook is stored, in the
+// transaction of the write, as the actor of the write.
+type Writer interface {
+	Create(resource string, rec map[string]any) (id string, err error)
+	Update(resource, id string, rec map[string]any) error
+	Patch(resource, id string, patch map[string]any) error
+	Delete(resource, id string) error
+	Restore(resource, id string) error
+}
+
+type writerKey struct{}
+
+// WithHookWriter returns a context that carries w, the Writer of the hook being called.
+func WithHookWriter(ctx context.Context, w Writer) context.Context {
+	return context.WithValue(ctx, writerKey{}, w)
+}
+
+// ErrNoWriter is what the Writer of a context that carries none answers: WriterFrom was called outside the hook of a create, an
+// update or a patch, or after the hook returned.
+var ErrNoWriter = errors.New("z0: WriterFrom is valid only inside the hook call of a create, an update or a patch")
+
+type noWriter struct{}
+
+func (noWriter) Create(string, map[string]any) (string, error) { return "", ErrNoWriter }
+func (noWriter) Update(string, string, map[string]any) error   { return ErrNoWriter }
+func (noWriter) Patch(string, string, map[string]any) error    { return ErrNoWriter }
+func (noWriter) Delete(string, string) error                   { return ErrNoWriter }
+func (noWriter) Restore(string, string) error                  { return ErrNoWriter }
+
+// WriterFrom returns the Writer the context of a hook carries; the context of anything else gets a Writer that answers ErrNoWriter.
+func WriterFrom(ctx context.Context) Writer {
+	if w, ok := ctx.Value(writerKey{}).(Writer); ok {
+		return w
+	}
+	return noWriter{}
 }

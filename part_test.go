@@ -64,7 +64,7 @@ func folioRule(ctx context.Context, _ Reader, req Request) (Decision, error) {
 			me = append(me, via)
 		}
 	}
-	wrote := func(w Writer) bool {
+	wrote := func(w Author) bool {
 		return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via))
 	}
 	if !folioSolo.Load() {
@@ -74,7 +74,7 @@ func folioRule(ctx context.Context, _ Reader, req Request) (Decision, error) {
 		return Allow(), nil
 	}
 	// solo: the approver is a person and every write was made by an agent of theirs
-	solo := len(me) == 1 && !slices.ContainsFunc(req.Writers, func(w Writer) bool { return w.Actor != req.Actor || w.Via == "" })
+	solo := len(me) == 1 && !slices.ContainsFunc(req.Writers, func(w Author) bool { return w.Actor != req.Actor || w.Via == "" })
 	if slices.ContainsFunc(req.Writers, wrote) && !solo {
 		return Deny(), nil
 	}
@@ -151,7 +151,7 @@ func patchNow(t *testing.T, u, actor, path, body string, want int) {
 }
 
 // actors is the actors of a set of writers, in order, and nothing of the agents they acted through.
-func actors(ws []model.Writer) []string {
+func actors(ws []model.Author) []string {
 	out := make([]string, len(ws))
 	for i, w := range ws {
 		out[i] = w.Actor
@@ -522,8 +522,8 @@ func TestAnAgentActingForAPersonIsRecordedApartFromThem(t *testing.T) {
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, store model.Store, _ string) {
 		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
 		l := partID(t, as(t, u, "alice", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":1}`, 201, "X-Via", "bot"))
-		writers := func() []model.Writer { return model.WritersOf(storedRows(t, store, "folio")[0]) }
-		want := []model.Writer{{Actor: "carol"}, {Actor: "alice", Via: "bot"}}
+		writers := func() []model.Author { return model.WritersOf(storedRows(t, store, "folio")[0]) }
+		want := []model.Author{{Actor: "carol"}, {Actor: "alice", Via: "bot"}}
 		if got := writers(); !slices.Equal(got, want) {
 			t.Fatalf("writers %v, want %v", got, want)
 		}
@@ -532,7 +532,7 @@ func TestAnAgentActingForAPersonIsRecordedApartFromThem(t *testing.T) {
 			t.Fatalf("the same agent for the same person is one writer: %v", got)
 		}
 		as(t, u, "alice", "PATCH", "/folio_lines/"+l, `{"price":3}`, 200, "If-Match", etag(2))
-		want = append(want, model.Writer{Actor: "alice"})
+		want = append(want, model.Author{Actor: "alice"})
 		if got := writers(); !slices.Equal(got, want) {
 			t.Fatalf("alice herself is a third writer with no via: %v, want %v", got, want)
 		}
@@ -576,7 +576,7 @@ func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 	call("person", "PATCH", "/folios/"+f, `{"title":"u"}`, 200, "If-Match", etag(3), "Content-Type", "application/merge-patch+json")
 	folioSeenMu.Lock()
 	defer folioSeenMu.Unlock()
-	want := []model.Writer{{Actor: "alice"}, {Actor: "alice", Via: "bot"}}
+	want := []model.Author{{Actor: "alice"}, {Actor: "alice", Via: "bot"}}
 	if last := folioSeen[len(folioSeen)-1]; !slices.Equal(last.Writers, want) {
 		t.Errorf("the rule saw %v, want %v", last.Writers, want)
 	}
