@@ -42,17 +42,17 @@ type Request = model.Request
 type Author = model.Author
 
 // Op is what a request does to a resource.
-type Op = model.Action
+type Op = model.Op
 
 // The operations a [Rule] is asked about.
 const (
-	OpGet     = model.ActionGet
-	OpList    = model.ActionList
-	OpCreate  = model.ActionCreate
-	OpUpdate  = model.ActionUpdate
-	OpPatch   = model.ActionPatch
-	OpDelete  = model.ActionDelete
-	OpRestore = model.ActionRestore
+	OpGet     = model.OpGet
+	OpList    = model.OpList
+	OpCreate  = model.OpCreate
+	OpUpdate  = model.OpUpdate
+	OpPatch   = model.OpPatch
+	OpDelete  = model.OpDelete
+	OpRestore = model.OpRestore
 )
 
 // Decision is a rule's answer: [Allow] with a scope, or [Deny]. The zero Decision denies.

@@ -111,7 +111,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Action(op.Name)) {
+		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
@@ -227,7 +227,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	denied := emb.Denied
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != onCollection || denied.Has(h.r.Name, "", model.Action(op.Name)) {
+		if op.On != onCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
@@ -297,12 +297,12 @@ func offerKind(rec model.Record) int {
 
 // controlOps reads the table of operations: the write operations of r that a live record, a deleted one and the collection
 // offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change.
-func controlOps(ops []operation) (out [3][]model.Action) {
+func controlOps(ops []operation) (out [3][]model.Op) {
 	for _, op := range ops {
 		if !op.Writes {
 			continue
 		}
-		a := model.Action(op.Name)
+		a := model.Op(op.Name)
 		switch {
 		case op.On == onCollection:
 			out[forCollection] = append(out[forCollection], a)

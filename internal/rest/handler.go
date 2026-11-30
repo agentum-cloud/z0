@@ -63,7 +63,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	}
 	mux := http.NewServeMux()
 	handlers := map[string]resourceHandler{}
-	offers := func(resource string, rec model.Record) []model.Action {
+	offers := func(resource string, rec model.Record) []model.Op {
 		return handlers[resource].controlOps[offerKind(rec)] // recordDoc keeps the move a record cannot take out of the controls
 	}
 	byPlural := map[string]resourceHandler{}
@@ -108,7 +108,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		mux.HandleFunc(pattern, p.h)
 	}
 	router := problemRouter(mux)
-	reads := map[string][]model.Action{} // by plural: what a visitor may do
+	reads := map[string][]model.Op{} // by plural: what a visitor may do
 	for _, r := range rs {
 		reads[r.Plural] = r.Public
 	}
@@ -196,7 +196,7 @@ type resourceHandler struct {
 	handlers   map[string]resourceHandler // every resource's handler by name, which draws the target an expand embeds
 	offers     engine.Offers              // the write controls of a document, by the table of operations: what the probe asks the rule about
 	ops        []operation                // the table of the resource, made once
-	controlOps [3][]model.Action          // the write operations of the table that a live record, a deleted one and the collection offer
+	controlOps [3][]model.Op          // the write operations of the table that a live record, a deleted one and the collection offer
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -543,11 +543,11 @@ func healthz(w http.ResponseWriter, _ *http.Request) {
 // resource that declares it in Public passes. Everything else, a path that no resource has too, answers 401, so a visitor learns
 // nothing from the difference. A visitor's include_deleted and Idempotency-Key are refused with 400. It answers and returns false
 // when the request does not pass.
-func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]model.Action) bool {
+func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]model.Op) bool {
 	plural, id, more := strings.Cut(strings.TrimPrefix(req.URL.Path, "/"), "/")
-	op := model.ActionList
+	op := model.OpList
 	if more {
-		op = model.ActionGet
+		op = model.OpGet
 	}
 	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || strings.Contains(id, "/") || (more && id == "") ||
 		!slices.Contains(reads[plural], op) {

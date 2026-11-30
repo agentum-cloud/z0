@@ -24,7 +24,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "team", Type: model.String, MaxLength: 20, Filter: true},
 	}, Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if req.Op == model.ActionGet {
+		if req.Op == model.OpGet {
 			noteGets.Add(1)
 			if panicNoteGet.Load() {
 				panic("boom")
@@ -48,7 +48,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	}}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			if req.Op == model.ActionGet && denyDocGet.Load() {
+			if req.Op == model.OpGet && denyDocGet.Load() {
 				return model.Deny(), nil
 			}
 			return model.Allow(), nil

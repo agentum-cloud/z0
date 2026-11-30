@@ -16,7 +16,7 @@ import (
 // runAnonymousAPI: a visitor (no token) reads what Public lists and what the rule allows, on both stores: the published articles, not
 // a draft (a 404, as an absent id), and nothing of a resource with no Public even when its rule allows everyone; a write is a 401.
 func runAnonymousAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	article := model.Resource{Name: "article", Plural: "articles", Public: []model.Action{model.ActionGet, model.ActionList}, Fields: []model.Field{
+	article := model.Resource{Name: "article", Plural: "articles", Public: []model.Op{model.OpGet, model.OpList}, Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "status", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
 		{Name: "author", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
@@ -24,7 +24,7 @@ func runAnonymousAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 		switch {
 		case req.Anonymous:
 			return model.Allow(model.CondEq("status", "published")), nil
-		case req.Op == model.ActionGet || req.Op == model.ActionList:
+		case req.Op == model.OpGet || req.Op == model.OpList:
 			return model.Allow(model.CondAny(model.CondEq("status", "published"), model.CondEq("author", req.Actor))), nil
 		}
 		return model.Allow(), nil

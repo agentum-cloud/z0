@@ -16,7 +16,7 @@ const CodeMoveRefused = "move_refused"
 // so a move called "list" would be granted by the grant of the list), "read" (the scope "<plural>:read" is the read every
 // scope implies, not a move's), the route words "search" and "batch", and the names "mcp" and "healthz" that a resource may not be called either.
 var ReservedMoves = append(func() (out []string) {
-	for _, a := range Actions {
+	for _, a := range Ops {
 		out = append(out, string(a))
 	}
 	return out

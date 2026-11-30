@@ -43,7 +43,7 @@ func TestAMoveIsOneMoreRow(t *testing.T) {
 
 	denyPatch := false
 	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-		if denyPatch && req.Op == model.ActionPatch { // what the row's run does
+		if denyPatch && req.Op == model.OpPatch { // what the row's run does
 			return model.Deny(), nil
 		}
 		return model.Allow(), nil

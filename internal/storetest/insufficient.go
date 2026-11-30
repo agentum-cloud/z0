@@ -41,7 +41,7 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 		}
 		return nil
 	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-		write := req.Op != model.ActionGet && req.Op != model.ActionList
+		write := req.Op != model.OpGet && req.Op != model.OpList
 		if scopes, bad := badScopes[req.Actor]; bad {
 			if write {
 				return asks(scopes...)
@@ -84,7 +84,7 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 				return asks("s1", "s2")
 			}
 		case "ivy":
-			if req.Op == model.ActionGet && replayGetScope.Load() {
+			if req.Op == model.OpGet && replayGetScope.Load() {
 				return asks("doc:read")
 			}
 		case "stepup", "admin":
@@ -95,7 +95,7 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 	}}
 	cust := model.Resource{Name: "cust", Plural: "custs", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 50, Optional: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			if req.Actor == "stepup" && req.Op == model.ActionGet {
+			if req.Actor == "stepup" && req.Op == model.OpGet {
 				return asks("cust:read")
 			}
 			return model.Allow(), nil

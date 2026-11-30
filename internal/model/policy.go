@@ -14,22 +14,22 @@ import (
 	"time"
 )
 
-// Action is what a request does to a resource: the operation a Rule is asked about.
-type Action string
+// Op is what a request does to a resource: the operation a Rule is asked about.
+type Op string
 
 const (
-	ActionGet     Action = "get"
-	ActionList    Action = "list"
-	ActionCreate  Action = "create"
-	ActionUpdate  Action = "update"
-	ActionPatch   Action = "patch"
-	ActionDelete  Action = "delete"
-	ActionRestore Action = "restore"
+	OpGet     Op = "get"
+	OpList    Op = "list"
+	OpCreate  Op = "create"
+	OpUpdate  Op = "update"
+	OpPatch   Op = "patch"
+	OpDelete  Op = "delete"
+	OpRestore Op = "restore"
 )
 
-// Actions lists every Action: a move may not take any of these names (ReservedMoves), and TestEveryActionIsReservedForMoves fails when
+// Ops lists every Op: a move may not take any of these names (ReservedMoves), and TestEveryOpIsReservedForMoves fails when
 // a constant above is added and not listed here.
-var Actions = []Action{ActionGet, ActionList, ActionCreate, ActionUpdate, ActionPatch, ActionDelete, ActionRestore}
+var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}
 
 // Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and
@@ -46,7 +46,7 @@ type Request struct {
 	// Anonymous is true for a visitor: a request with no Authorization header, let in by WithAnonymous and by the resource's Public.
 	// Actor is "" then, and there is no Principal.
 	Anonymous      bool
-	Op             Action
+	Op             Op
 	Move           string
 	ID             string
 	IncludeDeleted bool

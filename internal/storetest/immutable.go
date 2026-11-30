@@ -22,7 +22,7 @@ func runImmutableAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 		{Name: "label", Type: model.String, MaxLength: 50, Optional: true, Immutable: true},
 		{Name: "tag", Type: model.String, MaxLength: 50, Optional: true},
 	}, Hook: func(_ context.Context, req model.Request, rec map[string]any) error {
-		if req.Op != model.ActionCreate && rec["tag"] == "hook" {
+		if req.Op != model.OpCreate && rec["tag"] == "hook" {
 			rec["title"] = "changed by the hook"
 		}
 		return nil

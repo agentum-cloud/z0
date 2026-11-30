@@ -28,9 +28,9 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 			return model.Deny(), nil
 		}
 		switch req.Op {
-		case model.ActionCreate:
+		case model.OpCreate:
 			return model.Allow(model.CondEq("owner", me)), nil
-		case model.ActionUpdate, model.ActionPatch, model.ActionDelete:
+		case model.OpUpdate, model.OpPatch, model.OpDelete:
 			return model.Allow(model.CondAny(model.CondEq("owner", me),
 				model.CondExists("grant", "doc_id", model.CondEq("grantee", me), model.CondEq("write", true)))), nil
 		}
@@ -66,7 +66,7 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 
 // the grants are written but never read: their rule denies a get and a list, and an Exists reads them raw all the same
 func treeGrantRule(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-	if req.Actor == "" || req.Op == model.ActionGet || req.Op == model.ActionList {
+	if req.Actor == "" || req.Op == model.OpGet || req.Op == model.OpList {
 		return model.Deny(), nil
 	}
 	return model.Allow(), nil

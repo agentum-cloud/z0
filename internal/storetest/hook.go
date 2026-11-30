@@ -54,13 +54,13 @@ func runHookAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.S
 		case title == "evil": // the system fields are the engine's
 			rec["owner"] = req.Actor
 			rec["id"], rec["version"], rec["deleted_at"] = "0b7b2c3a-0000-4000-8000-000000000000", json.Number("99"), "2020-01-01T00:00:00Z"
-		case title == "nodelete" && req.Op == model.ActionDelete: // rec and req.Old are the stored record
+		case title == "nodelete" && req.Op == model.OpDelete: // rec and req.Old are the stored record
 			return errors.New("cannot delete " + title + "/" + req.Old["title"].(string))
-		case title == "norestore" && req.Op == model.ActionRestore:
+		case title == "norestore" && req.Op == model.OpRestore:
 			return errors.New("cannot restore " + title + "/" + req.Old["title"].(string))
-		case title == "touch" && (req.Op == model.ActionDelete || req.Op == model.ActionRestore): // a hook may only refuse here
+		case title == "touch" && (req.Op == model.OpDelete || req.Op == model.OpRestore): // a hook may only refuse here
 			rec["note"] = "changed"
-		case req.Op == model.ActionCreate:
+		case req.Op == model.OpCreate:
 			rec["owner"] = req.Actor
 		}
 		return nil

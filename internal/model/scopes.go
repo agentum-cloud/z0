@@ -41,16 +41,16 @@ func HoldsScope(held []string, want string) bool {
 func (r Resource) scopeOf(req Request) string {
 	p := r.Plural + ":"
 	switch req.Op {
-	case ActionCreate:
+	case OpCreate:
 		return p + "create"
-	case ActionUpdate, ActionPatch:
+	case OpUpdate, OpPatch:
 		if _, ok := r.MoveByName(req.Move); ok {
 			return p + req.Move
 		}
 		return p + "update"
-	case ActionDelete:
+	case OpDelete:
 		return p + "delete"
-	case ActionRestore:
+	case OpRestore:
 		return p + "restore"
 	}
 	return p + "read"

@@ -23,7 +23,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 	var leaked []string
 	whole := model.Resource{Name: "whole", Plural: "wholes", Writers: true, Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20, Optional: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			if req.Op != model.ActionGet { // the part's create reads the whole through its get scope: that is no write of it
+			if req.Op != model.OpGet { // the part's create reads the whole through its get scope: that is no write of it
 				asked++
 			}
 			return model.Allow(), nil

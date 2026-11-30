@@ -33,7 +33,7 @@ func controlsOf(doc map[string]any) string {
 func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	var mu sync.Mutex
 	type ask struct {
-		op model.Action
+		op model.Op
 		at time.Time
 	}
 	var asks []ask // the writes and probes of "stamp", with the time each was given
@@ -48,7 +48,7 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		{Name: "status", Type: model.String, MaxLength: 20, Optional: true},
 		{Name: "owner", Type: model.String, MaxLength: 20, Optional: true, Filter: true},
 	}, Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if req.Op == model.ActionGet || req.Op == model.ActionList {
+		if req.Op == model.OpGet || req.Op == model.OpList {
 			return model.Allow(), nil
 		}
 		switch req.Actor {
@@ -63,7 +63,7 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		case "ledger": // a step-up on every write
 			return model.Decision{}, &model.ScopeError{Scopes: []string{"doc:write"}}
 		case "start": // a create must be draft: its New is nil in the probe, so it is hidden
-			if req.Op == model.ActionCreate && req.New["status"] != "draft" {
+			if req.Op == model.OpCreate && req.New["status"] != "draft" {
 				return model.Deny(), nil
 			}
 		case "viewer":
@@ -235,7 +235,7 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		first := slices.Clone(asks)
 		asks = nil
 		mu.Unlock()
-		if len(first) < 2 || first[0].op != model.ActionPatch || first[0].at.IsZero() { // the write, then the probe of its answer
+		if len(first) < 2 || first[0].op != model.OpPatch || first[0].at.IsZero() { // the write, then the probe of its answer
 			t.Fatalf("asks of one call: %+v", first)
 		}
 		for _, a := range first {
@@ -359,7 +359,7 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	var peerID string // the record that the rule reads by id
 	row := model.Resource{Name: "row", Plural: "rows", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 20, Optional: true}},
 		Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-			if req.Op == model.ActionGet || req.Op == model.ActionList {
+			if req.Op == model.OpGet || req.Op == model.OpList {
 				return model.Allow(), nil
 			}
 			ps, err := rd.List("peer", 1)
@@ -375,7 +375,7 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 				return model.Decision{}, err
 			}
 			g["n"] = "mutated"
-			if req.Op == model.ActionDelete { // two limits are two reads: the memo keys on the limit
+			if req.Op == model.OpDelete { // two limits are two reads: the memo keys on the limit
 				if ps, err = rd.List("peer", 2); err != nil || len(ps) != 2 {
 					return model.Deny(), err
 				}
@@ -503,7 +503,7 @@ func versionOfRow(t *testing.T, h http.Handler, id string) string {
 func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	customer := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "bio", Type: model.Text, Optional: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			if req.Actor == "viewer" && req.Op != model.ActionGet && req.Op != model.ActionList {
+			if req.Actor == "viewer" && req.Op != model.OpGet && req.Op != model.OpList {
 				return model.Deny(), nil
 			}
 			return model.Allow(), nil
@@ -539,7 +539,7 @@ func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	vault := model.Resource{Name: "vault", Plural: "vaults", Fields: []model.Field{{Name: "pin", Type: model.String, MaxLength: 20, Optional: true, Secret: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			if req.Op == model.ActionDelete && req.Old["pin"] == "locked" || req.Op == model.ActionRestore && req.Old["pin"] == "nore" {
+			if req.Op == model.OpDelete && req.Old["pin"] == "locked" || req.Op == model.OpRestore && req.Old["pin"] == "nore" {
 				return model.Deny(), nil
 			}
 			return model.Allow(), nil

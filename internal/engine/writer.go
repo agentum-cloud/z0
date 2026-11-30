@@ -208,7 +208,7 @@ func (w *hookWriter) Restore(resource, id string) error {
 // runQueue runs the writes the hook of the stored write (op of r, old to rec) asked for, in order, one level deeper, as the same
 // actor, each through its own hook, rule, scope and outbox message. The first fault ends it: the transaction is then undone by the
 // caller. It reports whether any ran.
-func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, old, rec model.Record) (bool, error) {
+func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record) (bool, error) {
 	q, _ := ctx.Value(queueKey{}).(*queue)
 	if q == nil || len(q.runs) == 0 {
 		return false, nil

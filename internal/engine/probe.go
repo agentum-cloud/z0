@@ -20,15 +20,15 @@ import (
 // Offers names the write operations a document offers for rec of the resource: the controls of the table of operations that its
 // state needs. With rec nil it names those of the collection (create). nil Offers: nothing is probed (a plain JSON read draws no
 // controls).
-type Offers func(resource string, rec model.Record) []model.Action
+type Offers func(resource string, rec model.Record) []model.Op
 
 type deniedKey struct{ resource, id string } // id "" is the collection
 
 // Denied holds the operations the rule denies now, among those a document offers.
-type Denied map[deniedKey]map[model.Action]bool
+type Denied map[deniedKey]map[model.Op]bool
 
 // Has says whether op of record id of resource (id "": the collection) is left out of the document.
-func (d Denied) Has(resource, id string, op model.Action) bool { return d[deniedKey{resource, id}][op] }
+func (d Denied) Has(resource, id string, op model.Op) bool { return d[deniedKey{resource, id}][op] }
 
 // prober is the probe of one read: its memo and its single panic log live as long as the read's View, never longer, and never
 // in a write (a /batch item must see the writes before it).
@@ -110,7 +110,7 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 		if denied {
 			k := deniedKey{r.Name, id}
 			if p.denied[k] == nil {
-				p.denied[k] = map[model.Action]bool{}
+				p.denied[k] = map[model.Op]bool{}
 			}
 			p.denied[k][op] = true
 		}
@@ -123,9 +123,9 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 // a Deny, or a scope that leaves the record out, says yes. An error of the rule, a panic, an InsufficientScope and a token that lacks the scope (the check of WithScopeCheck) say no: the
 // control stays, so that a client that sends the request gets the 403 that carries the step-up. An error of the database is the
 // read's error.
-func (p *prober) denies(ctx context.Context, r model.Resource, op model.Action, old model.Record) (bool, error) {
+func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (bool, error) {
 	var rec model.Record
-	if op == model.ActionUpdate || op == model.ActionPatch {
+	if op == model.OpUpdate || op == model.OpPatch {
 		rec = old
 	}
 	rd := &reader{tx: p.tx, peers: r.Peers, memo: p.memo, panicked: &p.panicked}
@@ -133,7 +133,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Action, 
 	// judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)
 	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
-		req.Op, req.Move = model.ActionPatch, m.Name
+		req.Op, req.Move = model.OpPatch, m.Name
 		rec = maps.Clone(old)
 		if !m.Any {
 			rec[m.Field] = m.To

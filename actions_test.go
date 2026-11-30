@@ -48,9 +48,9 @@ func seenSince() []string {
 // these seven) and a batch with an unknown op answers 400 invalid_operation before any rule.
 func TestTheActionStringsAreFixed(t *testing.T) {
 	seven := []string{"get", "list", "create", "update", "patch", "delete", "restore"}
-	for i, a := range []model.Action{model.ActionGet, model.ActionList, model.ActionCreate, model.ActionUpdate, model.ActionPatch, model.ActionDelete, model.ActionRestore} {
+	for i, a := range []model.Op{model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {
 		if string(a) != seven[i] {
-			t.Errorf("model.Action %d is %q, want %q", i, a, seven[i])
+			t.Errorf("model.Op %d is %q, want %q", i, a, seven[i])
 		}
 	}
 	for i, a := range []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore} {

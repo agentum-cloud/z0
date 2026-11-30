@@ -28,7 +28,7 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 
 // request is the model.Request of op on r for the actor and the instant of ctx: the one place a Request is made. A write sets
 // Old on it once, gives it to its hook, then sets New and gives it to the rule.
-func request(ctx context.Context, r model.Resource, op model.Action) model.Request {
+func request(ctx context.Context, r model.Resource, op model.Op) model.Request {
 	a := model.ActorFrom(ctx)
 	return model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx), Outer: outerFrom(ctx)}
 }
@@ -348,13 +348,13 @@ func listSize(recs []model.Record) (n int) {
 // asked once (op get, deleted records not included, no Old or New). No rule is asked, and nothing read, when the app has
 // no policy. A *model.Refusal is a denial, an error of the rule, or no rule while another resource has one.
 func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Where, error) {
-	return scope(ctx, tx, r, request(ctx, r, model.ActionGet))
+	return scope(ctx, tx, r, request(ctx, r, model.OpGet))
 }
 
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
 // A refusal means the actor can get none of its records.
 func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Where, bool, error) {
-	fs, err := scope(ctx, tx, t, request(ctx, t, model.ActionGet))
+	fs, err := scope(ctx, tx, t, request(ctx, t, model.OpGet))
 	if ref, ok := errors.AsType[*model.Refusal](err); ok {
 		if ref.Cause != nil { // the actor never learns of it: the log is where a broken rule shows
 			slog.ErrorContext(ctx, "z0: policy error", "resource", t.Name, "error", ref.Cause)

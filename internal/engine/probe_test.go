@@ -17,8 +17,8 @@ func TestTheProbeLeavesOutEveryControlOfAClosedResource(t *testing.T) {
 	if err := a.store.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("tag", tag) }); err != nil {
 		t.Fatal(err)
 	}
-	ops := []model.Action{model.ActionUpdate, model.ActionPatch, model.ActionDelete}
-	d, err := engine.Probe(as(t, "alice"), a.store, a.tag, tag["id"].(string), func(string, model.Record) []model.Action { return ops })
+	ops := []model.Op{model.OpUpdate, model.OpPatch, model.OpDelete}
+	d, err := engine.Probe(as(t, "alice"), a.store, a.tag, tag["id"].(string), func(string, model.Record) []model.Op { return ops })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,18 +24,18 @@ import (
 func BenchmarkProbe(b *testing.B) {
 	open := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
 	byParent := func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if pid, ok := req.Old["parent_id"].(string); ok && req.Op != model.ActionGet && req.Op != model.ActionList {
+		if pid, ok := req.Old["parent_id"].(string); ok && req.Op != model.OpGet && req.Op != model.OpList {
 			if _, _, err := rd.Get("parent", pid); err != nil {
 				return model.Decision{}, err
 			}
 		}
 		return model.Allow(), nil
 	}
-	offers := func(_ string, rec model.Record) []model.Action {
+	offers := func(_ string, rec model.Record) []model.Op {
 		if rec == nil {
-			return []model.Action{model.ActionCreate}
+			return []model.Op{model.OpCreate}
 		}
-		return []model.Action{model.ActionUpdate, model.ActionPatch, model.ActionDelete}
+		return []model.Op{model.OpUpdate, model.OpPatch, model.OpDelete}
 	}
 	for _, c := range []struct {
 		name string

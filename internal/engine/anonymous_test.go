@@ -17,7 +17,7 @@ import (
 // everyone; the rule sees Anonymous, and a signed-in actor is not held by Public.
 func TestAVisitorStopsAtPublicBeforeTheRule(t *testing.T) {
 	var seen []model.Request
-	post := model.Resource{Name: "post", Plural: "posts", Public: []model.Action{model.ActionGet}, Fields: []model.Field{{Name: "t", Type: model.String, Optional: true}},
+	post := model.Resource{Name: "post", Plural: "posts", Public: []model.Op{model.OpGet}, Fields: []model.Field{{Name: "t", Type: model.String, Optional: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 			seen = append(seen, req)
 			return model.Allow(), nil
