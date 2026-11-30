@@ -146,6 +146,7 @@ ones it is 400), and it is not promised across releases.
 - A PUT that leaves a Secret out keeps the stored value, so the client that reads a record and sends it back loses nothing; `null` removes it, or is a 400 when the field is required. A patch checks only the Secret members it sends: a stored value is not held to a limit raised later.
 - A Secret cannot be `Filter`, `Sort`, `Unique` (alone or in an `Indexes()` tuple), `Immutable`, have a `Default` or `Values`, or be an edge: each would answer with its value, or say whether a guess is right. The schema is refused, exit 1, naming the field.
 - A rule whose scope names a Secret (`Allow(Eq("pin", ...))`) is refused with a 403: the cursor binds a digest of the filter values, so a list scoped on a PIN would be an oracle of it.
+- A module that copies the columns of a record (an audit trigger) asks each field `f.Info()`: `FieldInfo{Name, Kind, Secret}` (Experimental), and leaves a Secret one out.
 - It is not encryption at rest: the column holds the value as sent, so hash a password in a Hook before it is stored. z0 scrubs no log: a Hook or a Rule that logs `rec` logs the value, and an error message of yours that holds it is shown. A write rule that decides on a Secret leaks one bit by its 403, and a rule that computes its scope from a Secret of a record it read, or a Hook that copies one into a public member, is the app's to avoid. The text of a database error (a `detail` that quotes the row) is a separate matter.
 
 ### Generated

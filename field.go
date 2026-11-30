@@ -21,6 +21,25 @@ import (
 // and [Enum] only.
 type Field interface {
 	build() (model.Field, pos, error)
+	// Info says what a module may ask of a field: its name, its kind and whether it is Secret, so that code that copies the columns
+	// of a record (an audit trigger) leaves a Secret one out.
+	Info() FieldInfo
+}
+
+// FieldInfo is what [Field.Info] says of a field. Kind is the name of its type as the hypermedia API gives it: "string", "int",
+// "bool", "time", "text", "date", "decimal", "ip", "cidr", "email", "phone", "url", "domain" (an [Enum] is a "string").
+type FieldInfo struct {
+	Name   string
+	Kind   string
+	Secret bool
+}
+
+// Info is the [FieldInfo] of the field; a nil builder has the zero one.
+func (b *FieldBuilder) Info() FieldInfo {
+	if b == nil {
+		return FieldInfo{}
+	}
+	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret}
 }
 
 // pos is a place in the user's source: where a builder was called, or where a Fields method begins.
