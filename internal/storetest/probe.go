@@ -356,6 +356,7 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		return model.Allow(), nil
 	}
 	peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, MaxLength: 5, Optional: true}}, Policy: open}
+	var peerID string // the record that the rule reads by id
 	row := model.Resource{Name: "row", Plural: "rows", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 20, Optional: true}},
 		Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 			if req.Op == model.ActionGet || req.Op == model.ActionList {
@@ -369,6 +370,11 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 				return model.Deny(), nil
 			}
 			ps[0]["n"] = "mutated"
+			g, ok, err := rd.Get("peer", peerID)
+			if err != nil || !ok || g["n"] != "orig" {
+				return model.Decision{}, err
+			}
+			g["n"] = "mutated"
 			if req.Op == model.ActionDelete { // two limits are two reads: the memo keys on the limit
 				if ps, err = rd.List("peer", 2); err != nil || len(ps) != 2 {
 					return model.Deny(), err
@@ -384,8 +390,8 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		t.Fatal(err)
 	}
 	admin := as(h, "admin")
-	for _, n := range []string{"orig", "orig"} {
-		mustCreate(t, admin, "peers", `{"n":"`+n+`"}`)
+	for range 2 {
+		peerID = mustCreate(t, admin, "peers", `{"n":"orig"}`).rec["id"].(string)
 	}
 	var ids []string
 	for i := range 5 {
