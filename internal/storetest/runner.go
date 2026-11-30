@@ -323,7 +323,7 @@ func runnerTerminates(t *testing.T, s model.Store) {
 
 // runnerRace: eight runners take 200 messages, and a handler that counts the ids it gets sees every id once (each message
 // is held by one runner), as a handler that deduplicates by id would under repeated delivery. A claim that PostgreSQL could not
-// serialize in 10 tries answers model.ErrContention with the message still pending: Runner.Run logs it and asks again, and so does
+// serialize in 10 tries answers model.ErrContention with worked false and the message still pending: Runner.Run logs it and asks again, and so does
 // this test (8 runners at one index head clash often enough to use all 10 tries in one run of five). Any other error fails it.
 func runnerRace(t *testing.T, s model.Store) {
 	const total = 200
@@ -350,7 +350,7 @@ func runnerRace(t *testing.T, s model.Store) {
 		wg.Go(func() {
 			for {
 				worked, err := r.Step(t.Context())
-				if errors.Is(err, model.ErrContention) {
+				if errors.Is(err, model.ErrContention) && !worked { // a Done that ran out of tries has delivered and left the message claimed: a failure
 					continue
 				}
 				if err != nil {

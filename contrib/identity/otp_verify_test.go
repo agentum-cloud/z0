@@ -143,8 +143,8 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
-	for round, right := range []func(int) bool{ // how many send the right code: half, a fifth, the last one only; however many, only one may win
-		func(i int) bool { return i%2 == 0 }, func(i int) bool { return i%5 == 0 }, func(i int) bool { return i == 39 }} {
+	for round, right := range []func(int) bool{ // how many send the right code: half, a fifth, the last one only, all; however many, only one may win
+		func(i int) bool { return i%2 == 0 }, func(i int) bool { return i%5 == 0 }, func(i int) bool { return i == 39 }, func(int) bool { return true }} {
 		ch, code := ask(t, m, b, fmt.Sprintf("192.0.2.%d:1", round+1), "ann@example.com", "reset")
 		var wins, refused, hashBusy, others atomic.Int32
 		var wg sync.WaitGroup
@@ -178,6 +178,12 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 		_ = m.pool.QueryRow(ctx, `SELECT attempts FROM identity.otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
 		if wins.Load() > 1 || attempts > 3 || others.Load() != 0 {
 			t.Errorf("round %d: %d successes, %d judged, %d other answers", round, wins.Load(), attempts, others.Load())
+		}
+		if wins.Load()+refused.Load() == 0 {
+			t.Errorf("round %d: no guess was judged (%d answered 503 for want of a hash slot)", round, hashBusy.Load())
+		}
+		if round == 3 && wins.Load() != 1 && wins.Load()+refused.Load() > 0 { // every judged guess is right: the first spends the challenge
+			t.Errorf("round %d: %d successes of a code that is right every time", round, wins.Load())
 		}
 		// a 401 is a wrong guess judged or a guess after the third: with no success and 3 of them, the challenge is spent
 		if wins.Load() == 0 && refused.Load() >= 3 && attempts != 3 {
