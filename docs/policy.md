@@ -346,9 +346,10 @@ cursor of a page binds the shape of the scope, so a grant given to one reader ne
 A resource whose schema has `Writers() bool` returning true keeps the distinct writers (`z0.Writer{Actor, Via}`) that created or changed the record, or a part of it
 (an edge with `Part()`: the lines of an order, the options of a line), and a rule reads them as `req.Writers` on an update, a patch, a delete and a restore (nil on a
 create, a get and a list; the hook gets it too). When an AI agent acts for a person, the write is recorded as `{Actor: person, Via: agent}`, apart from the
-person's own writes (`{Actor: person}`). So "the approver is none of the writers of the order or of a line of it" is a rule, with one
-exemption: the person who only instructed an agent is not blocked by the agent's draft, but only when EVERY writer of the record is an agent of that person. Were the
-exemption per write, an edit routed through one's own agent would pass (Carol creates, Ana's agent raises the amount, Carol submits, Ana approves):
+person's own writes (`{Actor: person}`): the person is responsible and the agent is the instrument.
+
+**The default, strict.** An AI write counts as the write of the person it acts for. With the ceiling on, the approver is none of the writers: the person who had an agent
+write is a writer, and another person approves. The agent that wrote is a writer too, and so is the agent the approver acts through:
 
 ```text
 func (Order) Writers() bool { return true }
@@ -365,10 +366,7 @@ func (Order) Policy() z0.Rule {
 			}
 		}
 		wrote := func(w z0.Writer) bool { return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via)) }
-		// solo: the approver is a person and every write was made by an agent of theirs
-		solo := len(me) == 1 && len(req.Writers) > 0 &&
-			!slices.ContainsFunc(req.Writers, func(w z0.Writer) bool { return w.Actor != req.Actor || w.Via == "" })
-		if slices.ContainsFunc(req.Writers, wrote) && !solo {
+		if slices.ContainsFunc(req.Writers, wrote) {
 			return z0.Deny(), nil // 403
 		}
 		return z0.Allow(), nil
@@ -376,10 +374,27 @@ func (Order) Policy() z0.Rule {
 }
 ```
 
-The four cases (`TestTheOversightRuleOfTheExample` runs them): Ana's agent drafts and submits, Ana approves: accepted. Carol creates, Ana's agent
-edits a line, Carol submits, Ana approves: refused. Ana edits herself: refused. Ana's agent drafts, Carol submits, Ana approves: refused. The agent that wrote
-may not approve for Ana or for anyone, and an approver acting through an agent (`Claims["via"]`) is also refused when that agent wrote. The switch off is another rule: a
-company of one person that lets a writer approve returns `z0.Allow()` for the approval, and the set is still kept.
+`TestTheStrictRuleOfTheExample` runs it: Ana's agent drafts and submits, and Ana is refused, the agent is refused, Carol approves; Carol creates, Ana's
+agent edits a line, Carol submits, Ana is refused and Dan approves. `TestTheApproversOwnAgentIsCountedByTheExample` runs the agent of the approver.
+
+**A relaxation a rule may pick: solo.** A company that does not want an agent's draft to block the person who instructed it can exempt that person, but only when EVERY writer of the record is
+an agent of that person. Were the exemption per write, an edit routed through one's own agent would pass (Carol creates, Ana's agent raises the amount, Carol submits, Ana
+approves). The approver must be a person, not one acting through an agent. Replace the last lines of the rule above by:
+
+```text
+		// solo: the approver is a person and every write was made by an agent of theirs
+		solo := len(me) == 1 &&
+			!slices.ContainsFunc(req.Writers, func(w z0.Writer) bool { return w.Actor != req.Actor || w.Via == "" })
+		if slices.ContainsFunc(req.Writers, wrote) && !solo {
+			return z0.Deny(), nil // 403
+		}
+		return z0.Allow(), nil
+```
+
+`TestTheOversightRuleOfTheExample` runs its cases: Ana's agent drafts and submits, Ana approves: accepted. Carol creates, Ana's agent
+edits a line, Carol submits, Ana approves: refused. Ana edits herself: refused. Ana's agent drafts, Carol submits, Ana approves: refused. Dan's agent creates, Ana's agent
+adds a line, Dan's agent submits, Ana approves: refused (every write is an agent's, but not all of Ana's). `TestAnApproverActingThroughAnAgentIsNotExempt`: Ana through her agent is refused even on her agent's own draft.
+The switch off is another rule: a company of one person that lets a writer approve returns `z0.Allow()` for the approval, and the set is still kept.
 
 z0 takes the `Via` from `Principal.Claims["via"]` (a string) and records no other fact of a principal. The principal's kind (person, agent,
 service) is a seam for later: `Request` has no field for the approver's agent, so a rule reads it from `PrincipalFrom(ctx)` as above, and nothing here makes
