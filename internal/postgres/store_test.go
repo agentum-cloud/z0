@@ -34,7 +34,7 @@ func testDSN() string {
 
 // newDB makes a database of its own for one test and drops it afterwards.
 // The tests are skipped when no PostgreSQL answers.
-func newDB(t *testing.T, rs []model.Resource) *pgxpool.Pool {
+func newDB(t testing.TB, rs []model.Resource) *pgxpool.Pool {
 	t.Helper()
 	dsn := testDSN()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

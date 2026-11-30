@@ -148,6 +148,12 @@ func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
 	if !strings.Contains(text, "not offered now") { // the document of the record no longer offers a delete the rule denies
 		t.Errorf("mcp delete: %s", text)
 	}
+	if text, isErr := tool(t, cs, "open", map[string]any{"href": href}); isErr || strings.Contains(text, `"delete"`) || !strings.Contains(text, `"patch"`) {
+		t.Errorf("mcp open lists the control the rule denies: %v %s", isErr, text)
+	}
+	if text, isErr := tool(t, cs, "run", map[string]any{"href": href, "control": "patch", "version": 1, "input": map[string]any{"title": "kept"}}); isErr || !strings.Contains(text, `"title":"kept"`) {
+		t.Errorf("mcp patch of a record whose delete is denied: %v %s", isErr, text)
+	}
 	if c, b := post("GET", "/note2s/"+rec.ID, ""); c != 200 {
 		t.Errorf("the record is gone: %d %s", c, b)
 	}

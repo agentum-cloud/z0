@@ -24,6 +24,7 @@ func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	t.Run("Expand", func(t *testing.T) { runExpandAPI(t, mk) })
 	t.Run("InsufficientScope", func(t *testing.T) { runInsufficientScopeAPI(t, mk) })
 	t.Run("Probe", func(t *testing.T) { runProbeAPI(t, mk) })
+	t.Run("ProbeMemo", func(t *testing.T) { runProbeMemo(t, mk) })
 }
 
 // policyPages: a list under a rule with a filter goes past its first page, to the last, and a cursor made for the scope of one

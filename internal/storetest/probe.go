@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -296,4 +297,98 @@ func nextVersion(t *testing.T, h http.Handler, id string) string {
 	t.Helper()
 	v, _ := strconv.Atoi(versionOf(t, h, id))
 	return strconv.Itoa(v + 1)
+}
+
+// countingStore counts the Lists of a peer resource that rules make, to tell a memoized read from a repeated one.
+type countingStore struct {
+	model.Store
+	n *atomic.Int64
+}
+
+type countingTx struct {
+	model.Tx
+	n *atomic.Int64
+}
+
+func (c countingStore) Do(ctx context.Context, fn func(model.Tx) error) error {
+	return c.Store.Do(ctx, func(tx model.Tx) error { return fn(countingTx{tx, c.n}) })
+}
+
+func (c countingStore) View(ctx context.Context, fn func(model.Tx) error) error {
+	return c.Store.View(ctx, func(tx model.Tx) error { return fn(countingTx{tx, c.n}) })
+}
+
+func (c countingTx) List(resource string, q model.Query) ([]model.Record, error) {
+	if resource == "peer" {
+		c.n.Add(1)
+	}
+	return c.Tx.List(resource, q)
+}
+
+// runProbeMemo: the reads of the rules that the probe makes are shared inside one read's View, so a list of five records whose
+// rule reads a peer reads it once; a write, and each item of a batch, reads it for itself.
+func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	open := func(_ context.Context, _ model.Reader, _ model.Request) (model.Decision, error) {
+		return model.Allow(), nil
+	}
+	peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, MaxLength: 5, Optional: true}}, Policy: open}
+	row := model.Resource{Name: "row", Plural: "rows", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 20, Optional: true}},
+		Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			if req.Op == model.ActionGet || req.Op == model.ActionList {
+				return model.Allow(), nil
+			}
+			if _, err := rd.List("peer", 1); err != nil {
+				return model.Decision{}, err
+			}
+			return model.Allow(), nil
+		}}
+	rs := model.Link([]model.Resource{peer, row})
+	var reads atomic.Int64
+	h, err := rest.Handler(rs, countingStore{mk(t, rs), &reads})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := as(h, "admin")
+	var ids []string
+	for i := range 5 {
+		ids = append(ids, mustCreate(t, admin, "rows", `{"title":"`+strconv.Itoa(i)+`"}`).rec["id"].(string))
+	}
+	reads.Store(0)
+	r := call(admin, "GET", "/rows", "", "Accept", hyperType)
+	if r.code != 200 || len(r.rec["_items"].([]any)) != 5 {
+		t.Fatalf("list: %d %s", r.code, r.body)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("a list of 5 records and their controls read the peer %d times, want 1", n)
+	}
+	reads.Store(0)
+	if r := call(admin, "PATCH", "/rows/"+ids[0], `{"title":"w"}`, "If-Match", `"`+versionOfRow(t, h, ids[0])+`"`); r.code != 200 {
+		t.Fatalf("patch: %d %s", r.code, r.body)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("a write read the peer %d times, want 1", n)
+	}
+	reads.Store(0)
+	var ops []string
+	for _, id := range ids[1:3] {
+		ops = append(ops, `{"resource":"rows","op":"patch","id":"`+id+`","if_match":`+versionOfRow(t, h, id)+`,"body":{"title":"b"}}`)
+	}
+	reads.Store(0)
+	if r := call(admin, "POST", "/batch", `{"operations":[`+strings.Join(ops, ",")+`]}`); r.code != 200 {
+		t.Fatalf("batch: %d %s", r.code, r.body)
+	}
+	if n := reads.Load(); n != 2 {
+		t.Errorf("a batch of two items read the peer %d times, want 2 (one per item, never shared)", n)
+	}
+}
+
+// versionOfRow is the version of record id of rows, by a get.
+func versionOfRow(t *testing.T, h http.Handler, id string) string {
+	t.Helper()
+	r := call(as(h, "admin"), "GET", "/rows/"+id, "")
+	v, _ := r.rec["version"].(float64)
+	if r.code != 200 || v < 1 {
+		t.Fatalf("version of %s: %d %s", id, r.code, r.body)
+	}
+	return strconv.Itoa(int(v))
 }
