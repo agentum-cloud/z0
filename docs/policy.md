@@ -19,7 +19,8 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
   and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
   before and after it (see "What a rule sees of a write").
   `At` is the time of the request, one instant for every ask of the call. A rule may use it, and a control that a document offers
-  may then be refused by the write (a grant that ends in between).
+  may then be refused by the write (a grant that ends in between). Everything bound to the request reads it (the stamp of a write, the window of an Idempotency-Key), and a `/batch` item i is
+  stamped `At` plus i microseconds (item 0 is `At`), so the stamps order the items inside one batch.
 - `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
   The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
 - A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref`, an `Enum`, `created_by` and `updated_by` can be

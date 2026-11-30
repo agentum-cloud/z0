@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -323,13 +322,13 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	if !ok {
 		return
 	}
-	by := stampOf(req).By
+	st := stampOf(req) // the instant of the request: a rerun after 40001 has the same window and the same At
+	by, since := st.By, st.At.Add(-KeyTTL)
 	fp := fingerprint(req, payload)
 	var res response
 	var found, replayed bool
 	err := h.store.Do(req.Context(), func(tx model.Tx) error {
 		found, replayed = false, false
-		since := time.Now().Add(-KeyTTL)
 		if key != "" {
 			k, kept, err := tx.LoadKey(by, key, since)
 			if err != nil {
@@ -358,7 +357,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 		found = true
 		res = h.respond(req, code, rec)
 		if key != "" {
-			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res), At: time.Now()}, since)
+			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res), At: st.At}, since)
 		}
 		return nil
 	})
