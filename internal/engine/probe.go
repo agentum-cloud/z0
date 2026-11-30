@@ -128,7 +128,9 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Action, 
 		rec = old
 	}
 	rd := &reader{tx: p.tx, peers: r.Peers, memo: p.memo, panicked: &p.panicked}
-	fs, err := scopeWith(ctx, rd, r, op, false, old, rec)
+	req := request(ctx, r, op)
+	req.Old, req.New = old, rec
+	fs, err := scopeWith(ctx, rd, r, req)
 	if ref, refused := errors.AsType[*model.Refusal](err); refused {
 		return ref.Cause == nil, nil // a denial; a rule that failed has a cause
 	}

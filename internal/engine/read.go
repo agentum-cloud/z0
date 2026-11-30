@@ -44,7 +44,8 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 
 // get is Get in the transaction tx. It is also what "the actor can get this record" means to a write that is refused (see target).
 func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
-	sc, err := scope(ctx, tx, r, model.ActionGet, false, nil, nil)
+	req := request(ctx, r, model.ActionGet)
+	sc, err := scope(ctx, tx, r, req)
 	var refusal error
 	if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
 		refusal, err = err, nil
@@ -61,7 +62,8 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 		return nil, false, err
 	}
 	if ok && !model.IsLive(rec) {
-		sc, err = scope(ctx, tx, r, model.ActionGet, true, nil, nil)
+		req.IncludeDeleted = true
+		sc, err = scope(ctx, tx, r, req)
 		if _, refused := errors.AsType[*model.Refusal](err); refused {
 			if refusal != nil {
 				return nil, false, refusal
@@ -99,7 +101,9 @@ func List(ctx context.Context, s model.Store, r model.Resource, q model.Query, c
 // is one more than the page: the extra record only says there is a next page, so its targets are not read, nor is it probed.
 func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string, edges []model.Field, offers Offers) (recs []model.Record, bound []model.Filter, emb Embedded, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		sc, err := scope(ctx, tx, r, model.ActionList, q.IncludeDeleted, nil, nil)
+		req := request(ctx, r, model.ActionList)
+		req.IncludeDeleted = q.IncludeDeleted
+		sc, err := scope(ctx, tx, r, req)
 		if err != nil {
 			return err
 		}
