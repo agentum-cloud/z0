@@ -25,7 +25,7 @@ func TestTheGoAPIGolden(t *testing.T) {
 	for _, g := range files(t) {
 		ast.Inspect(g.f, func(n ast.Node) bool {
 			if ts, ok := n.(*ast.TypeSpec); ok && !g.test && filepath.Dir(g.path) == "../.." && ts.Assign.IsValid() && ts.Name.IsExported() && strings.HasPrefix(types.ExprString(ts.Type), "model.") {
-				aliased[ts.Name.Name] = true
+				aliased[strings.TrimPrefix(types.ExprString(ts.Type), "model.")] = true // by the type it names: z0.Filter is model.Cond
 			}
 			return true
 		})

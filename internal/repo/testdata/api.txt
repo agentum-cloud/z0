@@ -1,5 +1,7 @@
 // The exported declarations of package z0, and the members of the types it aliases from internal/model. No comment, no body.
 
+type Action string
+
 func Allow(filters ...Filter) Decision
 
 type App struct {
@@ -13,6 +15,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 func Bool(name string) *FieldBuilder
 
 func CIDR(name string) *FieldBuilder
+
+type Cond struct {
+	// contains filtered or unexported fields
+}
 
 func Date(name string) *FieldBuilder
 
@@ -99,13 +105,6 @@ func (b *FieldBuilder) Values(v ...string) *FieldBuilder
 
 type Filter = model.Cond
 
-type Filter struct {
-	Field string
-	Type  Type
-	Op    Op
-	Value any
-}
-
 func Gt(field string, v any) Filter
 
 func Gte(field string, v any) Filter
@@ -140,8 +139,6 @@ func Lte(field string, v any) Filter
 func New(schemas []Interface, opts ...Option) (*App, error)
 
 type Op = model.Action
-
-type Op string
 
 const (
 	OpGet     = model.ActionGet

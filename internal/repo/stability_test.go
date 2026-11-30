@@ -170,7 +170,7 @@ func surfaces(t *testing.T) map[string]string {
 						add("code", v)
 					case typeName(n.Type) == "Action":
 						add("action", v)
-					case typeName(n.Type) == "Op" && v != "eq":
+					case typeName(n.Type) == "Cmp" && v != "eq":
 						add("suffix", "_"+v)
 					case id.Name == "futureOps": // reserved, not yet in use
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
