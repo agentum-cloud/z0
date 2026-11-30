@@ -37,6 +37,14 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 			return model.Allow(), nil
 		}
 		switch kind {
+		case "patchonly": // a move is a patch
+			if req.Move != "" && req.Op != model.ActionPatch {
+				return model.Deny(), nil
+			}
+		case "edit": // a plain edit must set the note to "ok"; a move alone is let through
+			if req.Move == "" {
+				return model.Allow(model.CondEq("note", "ok")), nil
+			}
 		case "newdeny": // the record the write leaves must not be in the list
 			if isIn(req.New) {
 				return model.Deny(), nil
@@ -66,7 +74,7 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 		}
 		rules = append(rules, kind+":draft,review", kind+":review,published", kind+":draft,published")
 	}
-	rules = append(rules, "none")
+	rules = append(rules, "patchonly:x", "none")
 	writes := []struct{ control, method, path, body string }{
 		{"publish", "POST", "/publish", `{}`},
 		{"submit", "POST", "/submit", `{"note":"n"}`},
@@ -90,5 +98,16 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 	id := mustCreate(t, as(h, "admin"), "docs", `{"status":"draft"}`).rec["id"].(string)
 	if r := call(as(h, "scope:review"), "POST", "/docs/"+id+"/publish", `{}`, "If-Match", `"1"`); r.code != 403 {
 		t.Errorf("a move out of the scope from a record out of it: %d %s, want 403", r.code, r.body)
+	}
+	// a move and another edit asks the rule for the edits as well, and the record must be in both scopes
+	patch := func(body string) reply {
+		id := mustCreate(t, as(h, "admin"), "docs", `{"status":"draft","note":"ok"}`).rec["id"].(string)
+		return call(as(h, "edit:x"), "PATCH", "/docs/"+id, body, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
+	}
+	if r := patch(`{"status":"published"}`); r.code != 200 {
+		t.Errorf("a move alone: %d %s, want 200", r.code, r.body)
+	}
+	if r := patch(`{"status":"published","note":"no"}`); r.code != 403 {
+		t.Errorf("a move and an edit the rule refuses: %d %s, want 403", r.code, r.body)
 	}
 }
