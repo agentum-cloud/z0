@@ -91,8 +91,6 @@ func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]ma
 	return h.rd.List(resource, limit, conds...)
 }
 
-// callHook calls the hook of r with rec. An error of the Reader the hook read through is the database's: it is returned as it is
-// (the Store may run the transaction again), whatever the hook did with it.
 // refuseHook gives the hook of r the stored record old of a delete or a restore. The hook may only refuse: an error it returns is a
 // *HookRefusal, and a change it makes to its copy of the record is refused too (a fixed text, one log line at error level, never a
 // 500), so its author learns at once that a change is not kept. A resource with no hook refuses nothing.
@@ -112,6 +110,8 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 	return nil
 }
 
+// callHook calls the hook of r with rec. An error of the Reader the hook read through is the database's: it is returned as it is
+// (the Store may run the transaction again), whatever the hook did with it.
 func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)

@@ -137,20 +137,31 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		}
 		return nil, nil, false, err
 	}
+	// fault is hide for what the record or the hook caused (a refusal, an invalid record) and nothing else: any other error is the
+	// database's (a 40001 the Reader of the hook met), and the transaction it aborted could not answer hide's get, which would put
+	// 25P02 in its place and make the write unretryable.
+	fault := func(err error) (model.Record, model.Record, bool, error) {
+		if _, refused := errors.AsType[*HookRefusal](err); !refused {
+			if _, invalid := errors.AsType[*Invalid](err); !invalid {
+				return nil, nil, false, err
+			}
+		}
+		return hide(err)
+	}
 	if mk == nil && (op != model.ActionRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse
 		if err := refuseHook(ctx, tx, r, req, old); err != nil {
-			return hide(err)
+			return fault(err)
 		}
 	}
 	if mk != nil {
 		if rec, err = mk(old); err != nil {
-			return hide(err)
+			return fault(err)
 		}
 		if rec, err = runHook(ctx, tx, r, req, rec); err != nil {
-			return hide(err)
+			return fault(err)
 		}
 		if err := checkImmutable(r, old, rec); err != nil {
-			return hide(err)
+			return fault(err)
 		}
 	}
 	req.New = rec

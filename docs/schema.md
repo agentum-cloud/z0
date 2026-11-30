@@ -159,7 +159,8 @@ ones it is 400), and it is not promised across releases.
 - It cannot be `Secret()` or have a `Default`: the schema is refused, exit 1, naming the field.
 - The memory store (`Z0_STORE=memory`, `InMemory()`) runs no trigger, so the field stays empty there.
 - A trigger that changes a declared column of a stored row without bumping `version` (an `AFTER` trigger, a trigger of another table, SQL run around z0) gives two bodies the same strong `ETag`. A `BEFORE` trigger on the row being written is safe: z0 sets `version` in the same write.
-- Use a trigger, not a PostgreSQL generated column (`GENERATED ALWAYS AS`): z0 declares a plain column, so `migrate diff` writes `ALTER COLUMN ... DROP EXPRESSION` for it.
+- What the author gives the column survives the migrations: a trigger, a column default and a PostgreSQL generated column (`GENERATED ALWAYS AS`, with the column type z0 declares) in a hand-written file. `migrate check`, `diff` and the start check ignore the default and the generated expression of the column of a `Generated` field, so no `DROP DEFAULT` or `DROP EXPRESSION` is written. A field that is not `Generated` is still held to its declaration.
+- A Rule and a Hook see the record z0 builds, before the database changes it: a scope on a `Generated` field (`Eq("region", "eu")`) never allows a create, and a trigger that changes a column the scope names can move the row out of the actor's scope after the check, although the answer shows it. Scope on fields the client writes.
 - There is no `ReadOnly()`. A field the client cannot write and the database does not provide is kept by a Hook or a Rule, and `Generated()` is the one case z0 itself must know.
 
 ### Text

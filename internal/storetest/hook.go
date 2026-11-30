@@ -209,16 +209,13 @@ func runHookRefusesDeleteAndRestore(t *testing.T, alice, bob http.Handler, calls
 		t.Errorf("a restore of a live record: %d, %d hook calls, want 200 and none", r.code, calls.Load()-before)
 	}
 
-	// an idempotent replay runs no hook
+	// an idempotent replay runs no hook: this one is a patch, since the replay of a delete or a restore lands on a state that asks none
 	ik := mustCreate(t, alice, "notes", `{"title":"idem"}`).rec["id"].(string)
-	if r := call(alice, "DELETE", "/notes/"+ik, "", "If-Match", `"1"`); r.code != 204 {
-		t.Fatalf("delete: %d %s", r.code, r.body)
-	}
-	if r := call(alice, "POST", "/notes/"+ik+"/restore", "", "If-Match", `"2"`, "Idempotency-Key", "k1"); r.code != 200 {
-		t.Fatalf("restore: %d %s", r.code, r.body)
+	if r := call(alice, "PATCH", "/notes/"+ik, `{"note":"a"}`, "If-Match", `"1"`, "Idempotency-Key", "k1"); r.code != 200 {
+		t.Fatalf("patch: %d %s", r.code, r.body)
 	}
 	before = calls.Load()
-	if r := call(alice, "POST", "/notes/"+ik+"/restore", "", "If-Match", `"2"`, "Idempotency-Key", "k1"); r.code != 200 || calls.Load() != before {
-		t.Errorf("the replay of a restore: %d, %d hook calls, want 200 and none", r.code, calls.Load()-before)
+	if r := call(alice, "PATCH", "/notes/"+ik, `{"note":"a"}`, "If-Match", `"1"`, "Idempotency-Key", "k1"); r.code != 200 || r.hdr.Get("Idempotent-Replayed") != "true" || calls.Load() != before {
+		t.Errorf("the replay of a patch: %d, replayed %q, %d hook calls, want 200, true and none", r.code, r.hdr.Get("Idempotent-Replayed"), calls.Load()-before)
 	}
 }
