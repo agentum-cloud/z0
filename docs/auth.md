@@ -57,6 +57,11 @@ reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken
 most once per 10 s. An opaque access token is refused: it needs introspection, which is not done. The options, the claim names of each provider and two issuers at once:
 `contrib/oidc/README.md`. `examples/oidc-keycloak` runs it against a real Keycloak (docker compose and a realm with scopes, audiences and a tenant claim) and checks every path of this document with `e2e.sh`.
 
+## Users, passwords and API keys
+
+`contrib/identity` is the other `Verifier`: an application that has no identity provider gets sign-up, login, refresh, API keys (for a script, and for an AI agent on `/mcp`) and a forgotten
+password from it, with opaque tokens it issues itself. [identity.md](identity.md) is its document and `examples/identity` runs it end to end.
+
 ## Public routes of a module
 
 `z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are

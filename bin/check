@@ -26,4 +26,6 @@ for m in casbin oidc identity; do
 done
 # the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
 echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
+# the identity example likewise; its end-to-end test (build tag e2e) is compiled and vetted here and run by hand: go test -tags e2e -count=1 -v .
+echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
 echo "bin/check: ok"

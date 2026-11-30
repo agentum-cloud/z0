@@ -2,7 +2,7 @@
 
 A module of its own (`github.com/agentum-cloud/z0/contrib/identity`): z0 itself depends on no password library. It gives an
 application the table of its users, `POST /signup` and `POST /login` with an email and a password, and a throttle that stops
-guessing. Experimental until a tag. It renders no mail. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
+guessing. Experimental until a tag. [docs/identity.md](../../docs/identity.md) is the guide (install, the flows and their answers, security, operations) and `examples/identity` runs it end to end; this file holds the details. It renders no mail. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
 
 ```go
 id, err := identity.New(ctx, pool, identity.Config{
@@ -205,7 +205,7 @@ Each attempt writes one row per key to `identity.attempt` in a transaction of it
 counts the rows of each key in the window (`at >= now() - window`, closed); the attempt is admitted iff the count is at most the limit, so
 under any interleaving at most the limit are judged. Keys: (email, address) 5 per 15 minutes; address 50 per 15 minutes (an IPv4 address as is,
 an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
-cannot use up the owner's budget. A refused attempt costs no hash; the success of a login writes and reads nothing of the table. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
+cannot use up the owner's budget. A refused attempt costs no hash; a good login is counted like a bad one (the row is written before the password is known: 5 logins per 15 minutes for one email and address, a sixth is a 429), and after it the success writes and reads nothing more here. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
 `DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
 Every write is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. Rows older than two
 hours are deleted by a goroutine every minute; `Close` stops it.
