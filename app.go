@@ -49,6 +49,9 @@ func New(schemas []Interface, opts ...Option) (*App, error) {
 	return newApp(context.Background(), rs, os.Getenv, os.Stderr, newConfig(opts))
 }
 
+// publicMark is in the context of a request to a WithPublic path while it runs through the middleware functions.
+type publicMark struct{}
+
 func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
 	hosts, err := allowedHosts(getenv("Z0_ALLOWED_HOSTS"))
 	if err != nil {
@@ -63,30 +66,31 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		closeStore()
 		return nil, err
 	}
-	wrap := func(h http.Handler) http.Handler {
-		for i := len(c.mw) - 1; i >= 0; i-- {
-			h = c.mw[i](h)
-		}
-		return h
+	var h http.Handler = api
+	if len(c.public) > 0 { // only a request marked below reaches a public handler, whatever path a middleware sets
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Context().Value(publicMark{}) == nil {
+				api.ServeHTTP(w, r)
+			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
+				ph.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{})))
+			} else {
+				http.NotFound(w, r)
+			}
+		})
 	}
-	h := wrap(api)
+	for i := len(c.mw) - 1; i >= 0; i-- {
+		h = c.mw[i](h)
+	}
+	mw := h
 	if c.auth != nil {
 		h = authenticate(h, *c.auth, !c.noMCP)
 		warnNoPolicy(rs, stderr)
 	}
-	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the middleware functions, which are called a second time for it
+	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
 		inner := h
-		public := wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ph, ok := c.public[r.URL.Path] // a middleware may have rewritten the path: only a public path is served, never the API
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			ph.ServeHTTP(w, stripped(r, r.Context())) // stripped again: a middleware may have added a token
-		}))
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, ok := c.public[r.URL.Path]; ok {
-				public.ServeHTTP(w, stripped(r, r.Context()))
+				mw.ServeHTTP(w, stripped(r, context.WithValue(r.Context(), publicMark{}, true)))
 				return
 			}
 			inner.ServeHTTP(w, r)

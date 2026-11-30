@@ -7,6 +7,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,5 +244,78 @@ func TestWithPublicMiddlewareCannotRewriteToTheAPI(t *testing.T) {
 	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), rewrite, WithPublic(h, "/pub"))
 	if code, _ := send(t, "GET", ts.URL+"/pub", "", ""); code != 404 {
 		t.Errorf("status %d, want 404", code)
+	}
+}
+
+// The constructor of a middleware runs once, whatever the number of public routes, and an actor it sets does not reach the handler.
+func TestWithPublicMiddlewareConstructorRunsOnceAndSetsNoActor(t *testing.T) {
+	var built atomic.Int32
+	var actor atomic.Value
+	actor.Store("unset")
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { actor.Store(model.ActorFrom(r.Context()).ID) })
+	setActor := WithMiddleware(func(next http.Handler) http.Handler {
+		built.Add(1)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "mw-actor")))
+		})
+	})
+	_, ts := memoryApp(t, []Interface{Order{}}, setActor, WithPublic(h, "/pub", "/pub2"))
+	if built.Load() != 1 {
+		t.Errorf("the constructor ran %d times, want 1", built.Load())
+	}
+	send(t, "GET", ts.URL+"/pub2", "", "")
+	if got := actor.Load(); got != "" {
+		t.Errorf("the handler saw the actor %q of a middleware, want none", got)
+	}
+}
+
+// The one-line example of docs/auth.md: a middleware that requires a Principal and lets the paths that carry none through.
+func TestWithPublicPrincipalMiddlewareExampleOfTheDocs(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	requirePrincipal := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := PrincipalFrom(r.Context()); !ok && !slices.Contains([]string{"/healthz", "/_explorer", "/auth/login", "/auth/token"}, r.URL.Path) {
+				http.Error(w, "no principal", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		if tok == "good" {
+			return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
+		}
+		return Principal{}, ErrInvalidToken
+	}
+	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), requirePrincipal, WithPublic(h, "/auth/login", "/auth/token", "/auth/other"))
+	for path, want := range map[string]int{"/auth/login": 204, "/auth/token": 204, "/healthz": 200, "/_explorer": 200, "/auth/other": 403} {
+		if code, body := send(t, "GET", ts.URL+path, "", ""); code != want {
+			t.Errorf("%s: %d, want %d: %s", path, code, want, body)
+		}
+	}
+	if code, body := send(t, "GET", ts.URL+"/orders", "", "", "Authorization", "Bearer good"); code != 200 {
+		t.Errorf("/orders with a token: %d: %s", code, body)
+	}
+}
+
+// A middleware that panics on a public path: the panic goes to net/http (which drops the connection, as on the API), the handler is not reached.
+func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
+	var reached atomic.Bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) })
+	boom := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic("boom") })
+	})
+	a, err := New([]Interface{Order{}}, InMemory(), boom, WithPublic(h, "/pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		a.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1/pub", nil))
+	}()
+	if got != "boom" || reached.Load() {
+		t.Errorf("recovered %v, handler reached %v, want the panic to reach net/http and no handler", got, reached.Load())
 	}
 }

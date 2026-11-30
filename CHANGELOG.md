@@ -7,7 +7,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - `contrib/identity` (a module of its own, Experimental): users, login and API keys for an application with no identity provider. `POST /signup`, `/login`, `/otp`, `/otp/verify`, `/token`, `/revoke`, `/keys`, `/password` and `/email`; the resources `users` and `api_keys`; opaque tokens (`z0at_` access, `z0rt_` refresh with rotation and reuse detection, `z0k_` key) that `WithAuth` verifies for the API and for `/mcp`; email codes through a `Sender` you give it (it renders and sends no mail); a forgotten password that ends every token and key; a login throttle that fails closed. `docs/identity.md`, `contrib/identity/README.md`, `examples/identity` (a module of its own, with an end-to-end test against a real PostgreSQL and `/mcp`).
-- `WithPublic(h, paths...)`: serves `h` at exact paths with no token, for the routes of a module that are called before there is one (a login, a token endpoint). It runs inside the Host and Origin check, the deadline and every `WithMiddleware` function, outside `WithAuth`; the middleware and `h` see no `Authorization` header and no actor. A path of z0's or of a resource, `/`, a path given twice and a nil handler are refused (exit 2). Experimental.
+- `WithPublic(h, paths...)`: serves `h` at exact paths with no token, for the routes of a module that are called before there is one (a login, a token endpoint). It runs inside the Host and Origin check, the deadline and every `WithMiddleware` function, outside `WithAuth`; the middleware and `h` see no `Authorization` header, and `h` no actor. A path of z0's or of a resource, `/`, a path given twice and a nil handler are refused (exit 2). Experimental.
 - `WithDocs(fragment)`: merges an OpenAPI 3.1 fragment (`paths`, `components.schemas`, `tags`) into `/openapi.json`, so the routes of `WithPublic` are described. Only public paths; each operation gets `security: []`; a path or schema of z0's or given twice, a dangling `$ref`, a bad fragment are refused (exit 2). The document without a fragment is unchanged. Experimental.
 - docs/schema.md: a module ships its tables in a schema of its own (a hand-written file beside the migrations; `migrate check`, `diff` and `lint` leave the schema alone, a foreign key to a resource included), with a test.
 - `Secret()` on a field: written by the client, kept by the store, seen by a Hook and a Rule, and in no answer (a write, a replay, a get, a list, an expanded target, a batch result, MCP); OpenAPI and `_fields` mark it `writeOnly`. A PUT that leaves it out keeps the stored value; a patch checks only the Secret members it sends; the page of a list does not depend on its size. A Secret with Filter, Sort, Unique, Immutable, Default or Values is refused when the schema is read, and a rule scope that names one is a 403. `docs/schema.md`.
@@ -15,7 +15,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
-- `WithMiddleware` wraps the routes of `WithPublic` too (a rate limiter or an access log covers a login), and calls each function a second time for them. A middleware that requires a `Principal` must let the public paths through. `WithPublic` is not in a release yet, so this is not a break.
+- `WithMiddleware` wraps the routes of `WithPublic` too (a rate limiter or an access log covers a login). A middleware that requires a `Principal` must let the public paths through. `WithPublic` is not in a release yet, so this is not a break.
 
 ### Database
 
