@@ -48,11 +48,20 @@ var SystemFields = []systemField{
 	systemOf("deleted_by", String, true),
 }
 
-// WritersField is the column of a resource that keeps its writers (Resource.Writers): a text[] that may be NULL, which is the empty
-// set. It is not a system field of every table: only a resource that asks has it, and no answer holds it (see Hide).
+// WritersField is the column of a resource that keeps its writers (Resource.Writers): a jsonb that may be NULL, which is the empty
+// set, holding an array of Writer. It is not a system field of every table: only a resource that asks has it, and no answer holds
+// it (see Hide).
 const WritersField = "z0_writers"
 
-// writersCodec holds the set as a text[]: a []any of strings in the Record, a []string for the driver.
+// Writer is one of the writers of a record: Actor is the person or program the write is made for (what created_by holds), and Via
+// the agent that made it for them, "" when the actor made it themselves. Two writers are the same when both are equal, so a person
+// who wrote and an agent that wrote for the person are two elements, and a rule may count them or not.
+type Writer struct {
+	Actor string `json:"actor"`
+	Via   string `json:"via,omitempty"`
+}
+
+// writersCodec holds the set as a jsonb: a []any of {"actor", "via"} maps in the Record, a []Writer for the driver.
 var writersCodec = codec{
 	enc: func(v any) any { return WritersOf(Record{WritersField: v}) },
 	dec: func(v any) any {
@@ -60,24 +69,35 @@ var writersCodec = codec{
 		if set == nil {
 			return nil
 		}
-		out := make([]any, len(set))
-		for i, a := range set {
-			out[i] = a
-		}
-		return out
+		return writersValue(set)
 	},
 }
 
+// writersValue is the Record form of a set.
+func writersValue(set []Writer) []any {
+	out := make([]any, len(set))
+	for i, w := range set {
+		m := map[string]any{"actor": w.Actor}
+		if w.Via != "" {
+			m["via"] = w.Via
+		}
+		out[i] = m
+	}
+	return out
+}
+
 // WritersOf is the set of writers rec holds, nil when it holds none.
-func WritersOf(rec Record) []string {
+func WritersOf(rec Record) []Writer {
 	switch v := rec[WritersField].(type) {
-	case []string:
+	case []Writer:
 		return v
 	case []any:
-		out := make([]string, 0, len(v))
+		out := make([]Writer, 0, len(v))
 		for _, a := range v {
-			if s, ok := a.(string); ok {
-				out = append(out, s)
+			if m, ok := a.(map[string]any); ok {
+				actor, _ := m["actor"].(string)
+				via, _ := m["via"].(string)
+				out = append(out, Writer{actor, via})
 			}
 		}
 		return out
@@ -85,22 +105,18 @@ func WritersOf(rec Record) []string {
 	return nil
 }
 
-// WithWriter sets in rec the writers of old and the actor by, kept once and in the order of the first write; an anonymous write
-// (by "") adds none. It never changes the slice old holds.
-func WithWriter(rec, old Record, by string) {
+// WithWriter sets in rec the writers of old and w, kept once and in the order of the first write; an anonymous write (an Actor of "")
+// adds none. It never changes the slice old holds.
+func WithWriter(rec, old Record, w Writer) {
 	set := WritersOf(old)
-	if by != "" && !slices.Contains(set, by) {
-		set = append(slices.Clone(set), by)
+	if w.Actor != "" && !slices.Contains(set, w) {
+		set = append(slices.Clone(set), w)
 	}
 	if set == nil {
 		delete(rec, WritersField)
 		return
 	}
-	out := make([]any, len(set))
-	for i, a := range set {
-		out[i] = a
-	}
-	rec[WritersField] = out
+	rec[WritersField] = writersValue(set)
 }
 
 // StripSystem removes the system fields a client sent; they are read-only. The set of writers goes with them.
@@ -133,6 +149,9 @@ type actorKey struct{}
 // and deleted_by hold, and the owner of an Idempotency-Key.
 type Actor struct {
 	ID string
+	// Via is the agent that acts for ID, "" when ID acts themselves. z0 reads it from Principal.Claims["via"]; it is kept in the
+	// set of the writers of a record (Writers) and nowhere else.
+	Via string
 }
 
 // WithActor returns a context that names who is acting. Authentication

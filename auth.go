@@ -24,7 +24,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. Scopes are the scopes
+// Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
+// a person, Actor is the person and Claims["via"], a string, names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
 // of the token, which z0 carries and never checks: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs
 // is missing. Audience is what the token was issued for; z0 requires its own address in it. Claims is what else the verifier keeps.
 type Principal struct {
@@ -247,7 +248,8 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 
 // into is ctx with the principal and its actor.
 func into(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(WithActor(ctx, p.Actor), principalKey{}, p)
+	via, _ := p.Claims["via"].(string) // the agent that acts for p.Actor, when the verifier says so (Experimental)
+	return context.WithValue(model.WithActor(ctx, model.Actor{ID: p.Actor, Via: via}), principalKey{}, p)
 }
 
 // stdio verifies the Z0_TOKEN of the mcp command, once: the same shape and the same admission as the header of a request, for the

@@ -111,7 +111,8 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
 		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit.
-		if id := model.ActorFrom(req.Context()).ID; !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
+		a := model.ActorFrom(req.Context())
+		if bad := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsRune(s, 0) }; bad(a.ID) || bad(a.Via) {
 			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
 			return
 		}

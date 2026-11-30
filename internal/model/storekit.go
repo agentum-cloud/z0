@@ -88,7 +88,7 @@ func (r Resource) Columns() []Column {
 		cs = append(cs, Column{sf.Name, sf.typ, sf.null})
 	}
 	if r.Writers {
-		cs = append(cs, Column{WritersField, "text[]", true})
+		cs = append(cs, Column{WritersField, "jsonb", true})
 	}
 	for _, f := range r.Fields {
 		cs = append(cs, Column{f.Name, columnType(f), f.Optional})

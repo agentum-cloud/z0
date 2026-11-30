@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -47,7 +48,7 @@ func folioRule(_ context.Context, _ Reader, req Request) (Decision, error) {
 	folioSeenMu.Lock()
 	folioSeen = append(folioSeen, req)
 	folioSeenMu.Unlock()
-	if req.Op == OpPatch && req.New["status"] == "approved" && req.Old["status"] != "approved" && slices.Contains(req.Writers, req.Actor) {
+	if req.Op == OpPatch && req.New["status"] == "approved" && req.Old["status"] != "approved" && slices.ContainsFunc(req.Writers, func(w Writer) bool { return w.Actor == req.Actor }) {
 		return Deny(), nil
 	}
 	return Allow(), nil
@@ -63,11 +64,11 @@ type DraftLine struct{ Schema }
 func (DraftLine) Fields() []Field { return []Field{Int("price")} }
 func (DraftLine) Edges() []Edge   { return []Edge{To("draft", Draft{}).Part()} }
 
-// asActor makes the actor of a request the header X-Actor.
+// asActor makes the actor of a request the header X-Actor, and the agent it acts through the header X-Via.
 func asActor(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a := r.Header.Get("X-Actor"); a != "" {
-			r = r.WithContext(WithActor(r.Context(), a))
+			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: a, Via: r.Header.Get("X-Via")}))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -120,6 +121,15 @@ func versionOf(t *testing.T, body string) int {
 func patchNow(t *testing.T, u, actor, path, body string, want int) {
 	t.Helper()
 	as(t, u, actor, "PATCH", path, body, want, "If-Match", etag(getVersion(t, u, path)))
+}
+
+// actors is the actors of a set of writers, in order, and nothing of the agents they acted through.
+func actors(ws []model.Writer) []string {
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		out[i] = w.Actor
+	}
+	return out
 }
 
 func etag(v int) string { return fmt.Sprintf(`"%d"`, v) }
@@ -199,7 +209,7 @@ func TestABatchOfLinesBumpsOncePerWrite(t *testing.T) {
 		if v := getVersion(t, u, "/folios/"+f); v != 4 {
 			t.Fatalf("the folio is version %d after a batch of three lines, want 4", v)
 		}
-		if w := model.WritersOf(storedRows(t, store, "folio")[0]); !slices.Equal(w, []string{"carol", "alice"}) {
+		if w := actors(model.WritersOf(storedRows(t, store, "folio")[0])); !slices.Equal(w, []string{"carol", "alice"}) {
 			t.Fatalf("writers %v", w)
 		}
 		as(t, u, "alice", "POST", "/batch", `{"operations":[`+fmt.Sprintf(line, 4)+`,{"resource":"folio_lines","op":"create","body":{"folio_id":"`+f+`"}}]}`, 400)
@@ -217,7 +227,7 @@ func TestTheWritersOfAFolioAndItsLinesAreWhatTheRuleSees(t *testing.T) {
 		l := partID(t, as(t, u, "carol", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":900}`, 201))
 		patchNow(t, u, "alice", "/folio_lines/"+l, `{"price":1}`, 200)
 		patchNow(t, u, "carol", "/folios/"+f, `{"status":"submitted"}`, 200)
-		writers := func() []string { return model.WritersOf(storedRows(t, store, "folio")[0]) }
+		writers := func() []string { return actors(model.WritersOf(storedRows(t, store, "folio")[0])) }
 		if got := writers(); !slices.Equal(got, []string{"carol", "alice"}) {
 			t.Fatalf("writers %v, want carol and alice, once each and in order", got)
 		}
@@ -234,7 +244,7 @@ func TestTheWritersOfAFolioAndItsLinesAreWhatTheRuleSees(t *testing.T) {
 		hyper := as(t, u, "dan", "GET", "/folios/"+f, "", 200, "Accept", "application/vnd.z0+json")
 		folioSeenMu.Lock()
 		probed := slices.ContainsFunc(folioSeen, func(r Request) bool {
-			return r.Op == OpPatch && r.Actor == "dan" && slices.Equal(r.Writers, []string{"carol", "alice"}) && r.Old["z0_writers"] == nil
+			return r.Op == OpPatch && r.Actor == "dan" && slices.Equal(actors(r.Writers), []string{"carol", "alice"}) && r.Old["z0_writers"] == nil
 		})
 		folioSeenMu.Unlock()
 		if !probed {
@@ -273,7 +283,7 @@ func TestTheWritersOfAFolioAndItsLinesAreWhatTheRuleSees(t *testing.T) {
 				want = []string{"carol", "alice", "dan", "eve", "fay", "mallory"}
 			}
 			if r["id"] == g || r["id"] == f {
-				if got := model.WritersOf(r); !slices.Equal(got, want) {
+				if got := actors(model.WritersOf(r)); !slices.Equal(got, want) {
 					t.Errorf("writers %v, want %v", got, want)
 				}
 			}
@@ -295,8 +305,8 @@ func TestAResourceThatKeepsNoWritersHasNoColumnAndStillBumps(t *testing.T) {
 		t.Fatalf("a resource that keeps no writers has the column:\n%s", ddl)
 	}
 	rs, _ = resources(folioSchemas)
-	if ddl, _ = migrate.DDL(rs); !strings.Contains(ddl, `"z0_writers" text[]`) || strings.Contains(ddl, `"z0_writers" text[] NOT NULL`) {
-		t.Fatalf("the folio has a nullable text[] column z0_writers:\n%s", ddl)
+	if ddl, _ = migrate.DDL(rs); !strings.Contains(ddl, `"z0_writers" jsonb`) || strings.Contains(ddl, `"z0_writers" jsonb NOT NULL`) {
+		t.Fatalf("the folio has a nullable jsonb column z0_writers:\n%s", ddl)
 	}
 	onEachStoreAs(t, []Interface{Draft{}, DraftLine{}}, func(t *testing.T, u string, store model.Store, _ string) {
 		d := partID(t, as(t, u, "carol", "POST", "/drafts", `{"title":"t"}`, 201))
@@ -410,4 +420,137 @@ func rollbacks(t *testing.T, pool *pgxpool.Pool) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// Variant is a part of a line, which is a part of a folio: a chain of three.
+type Variant struct{ Schema }
+
+func (Variant) Fields() []Field { return []Field{String("name").MaxLen(20)} }
+func (Variant) Edges() []Edge   { return []Edge{To("folio_line", FolioLine{}).Part()} }
+func (Variant) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+
+// A write of a part of a part reaches the whole at the top: the line and the folio are bumped, once, and the actor is among the
+// writers of both when both keep them. A line that keeps them too is checked below.
+func TestAWriteOfAPartOfAPartBumpsTheWholeChain(t *testing.T) {
+	onEachStoreAs(t, []Interface{Folio{}, FolioLine{}, Variant{}}, func(t *testing.T, u string, store model.Store, _ string) {
+		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
+		l := partID(t, as(t, u, "carol", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":900}`, 201))
+		if v := getVersion(t, u, "/folios/"+f); v != 2 {
+			t.Fatalf("folio %d", v)
+		}
+		o := partID(t, as(t, u, "alice", "POST", "/variants", `{"folio_line_id":"`+l+`","name":"red"}`, 201))
+		op := "/variants/" + o
+		check := func(what string, folio, line int) {
+			t.Helper()
+			if v := getVersion(t, u, "/folios/"+f); v != folio {
+				t.Fatalf("after %s the folio is version %d, want %d", what, v, folio)
+			}
+			if v := getVersion(t, u, "/folio_lines/"+l); v != line {
+				t.Fatalf("after %s the line is version %d, want %d", what, v, line)
+			}
+		}
+		check("a create of a variant", 3, 2)
+		as(t, u, "alice", "PATCH", op, `{"name":"blue"}`, 200, "If-Match", etag(1))
+		check("a patch", 4, 3)
+		as(t, u, "alice", "DELETE", op, "", 204, "If-Match", etag(2))
+		check("a delete", 5, 4)
+		as(t, u, "bob", "POST", op+"/restore", "", 200, "If-Match", etag(3))
+		check("a restore", 6, 5)
+		// the order's If-Match from before an option changed is stale: an approval cannot pass over it
+		as(t, u, "dan", "PATCH", "/folios/"+f, `{"status":"approved"}`, 412, "If-Match", etag(2))
+		for _, r := range storedRows(t, store, "folio") {
+			if got := actors(model.WritersOf(r)); !slices.Equal(got, []string{"carol", "alice", "bob"}) {
+				t.Errorf("the folio's writers %v: the writes of its variants are not in it", got)
+			}
+		}
+	})
+}
+
+// An agent acting for a person is recorded apart from the person: the actor is the person, via is the agent; the person writing
+// themselves is another element with no via. The rule of the folio sees both through Request.Writers, so it may count the
+// person who only instructed the agent, or not.
+func TestAnAgentActingForAPersonIsRecordedApartFromThem(t *testing.T) {
+	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, store model.Store, _ string) {
+		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
+		l := partID(t, as(t, u, "alice", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":1}`, 201, "X-Via", "bot"))
+		writers := func() []model.Writer { return model.WritersOf(storedRows(t, store, "folio")[0]) }
+		want := []model.Writer{{Actor: "carol"}, {Actor: "alice", Via: "bot"}}
+		if got := writers(); !slices.Equal(got, want) {
+			t.Fatalf("writers %v, want %v", got, want)
+		}
+		as(t, u, "alice", "PATCH", "/folio_lines/"+l, `{"price":2}`, 200, "If-Match", etag(1), "X-Via", "bot") // again, the same pair
+		if got := writers(); !slices.Equal(got, want) {
+			t.Fatalf("the same agent for the same person is one writer: %v", got)
+		}
+		as(t, u, "alice", "PATCH", "/folio_lines/"+l, `{"price":3}`, 200, "If-Match", etag(2))
+		want = append(want, model.Writer{Actor: "alice"})
+		if got := writers(); !slices.Equal(got, want) {
+			t.Fatalf("alice herself is a third writer with no via: %v, want %v", got, want)
+		}
+		// the rule gets the pair, and a rule that does not count what the person's agent wrote reads the via
+		folioSeenMu.Lock()
+		folioSeen = nil
+		folioSeenMu.Unlock()
+		patchNow(t, u, "carol", "/folios/"+f, `{"title":"u"}`, 200)
+		folioSeenMu.Lock()
+		defer folioSeenMu.Unlock()
+		if last := folioSeen[len(folioSeen)-1]; !slices.Equal(last.Writers, want) {
+			t.Errorf("the rule saw %v, want %v", last.Writers, want)
+		}
+	})
+}
+
+// The verifier of WithAuth says the agent in Claims["via"]: the actor stays the person, and a write records both.
+func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
+	verify := func(_ context.Context, token string) (Principal, error) {
+		p := Principal{Actor: "alice", Audience: []string{"http://127.0.0.1"}}
+		if token == "agent" {
+			p.Claims = map[string]any{"via": "bot"}
+		}
+		return p, nil
+	}
+	_, ts := memoryApp(t, folioSchemas, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"))
+	call := func(token, method, path, body string, want int, h ...string) string {
+		t.Helper()
+		c, b := send(t, method, ts.URL+path, body, "", append([]string{"Authorization", "Bearer " + token}, h...)...)
+		if c != want {
+			t.Fatalf("%s %s: %d, want %d: %s", method, path, c, want, b)
+		}
+		return b
+	}
+	f := partID(t, call("person", "POST", "/folios", `{"title":"t"}`, 201))
+	folioSeenMu.Lock()
+	folioSeen = nil
+	folioSeenMu.Unlock()
+	call("agent", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":1}`, 201)
+	call("person", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":2}`, 201)
+	call("person", "PATCH", "/folios/"+f, `{"title":"u"}`, 200, "If-Match", etag(3), "Content-Type", "application/merge-patch+json")
+	folioSeenMu.Lock()
+	defer folioSeenMu.Unlock()
+	want := []model.Writer{{Actor: "alice"}, {Actor: "alice", Via: "bot"}}
+	if last := folioSeen[len(folioSeen)-1]; !slices.Equal(last.Writers, want) {
+		t.Errorf("the rule saw %v, want %v", last.Writers, want)
+	}
+}
+
+// An agent name that is not text is refused like an actor that is not: it would fail the statement that stores the writers.
+func TestAnAgentThatIsNotTextIsRefused(t *testing.T) {
+	a, err := New(folioSchemas, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, via := range []string{"a\x00b", "\xff"} {
+		req := httptest.NewRequest("GET", "/folios", nil)
+		req.Host = "localhost"
+		req.Header.Set("X-Actor", "alice")
+		req.Header.Set("X-Via", via)
+		w := httptest.NewRecorder()
+		asActor(a).ServeHTTP(w, req)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "invalid_header") {
+			t.Errorf("via %q: %d %s", via, w.Code, w.Body.String())
+		}
+	}
 }

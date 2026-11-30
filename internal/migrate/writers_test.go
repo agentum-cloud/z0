@@ -45,7 +45,7 @@ func TestAResourceThatOptsInLaterGetsOneNullableColumn(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(cfg.Dir, file))
 	sql := string(b)
-	if !strings.Contains(sql, `ADD COLUMN "z0_writers" text[]`) || strings.Contains(sql, "NOT NULL") || strings.Count(sql, "ALTER TABLE") != 1 {
+	if !strings.Contains(sql, `ADD COLUMN "z0_writers" jsonb`) || strings.Contains(sql, "NOT NULL") || strings.Count(sql, "ALTER TABLE") != 1 {
 		t.Fatalf("the migration is one nullable column:\n%s", sql)
 	}
 	if err := migrate.Check(ctx, cfg, folios(true)); err != nil {

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 )
 
 import "github.com/agentum-cloud/z0/internal/model"
@@ -56,39 +55,46 @@ func emit(tx model.Tx, r model.Resource, op model.Action, rec model.Record, by m
 	return tx.Enqueue(model.Message{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: string(op), Version: model.Version(rec), Actor: by.By, At: by.At})
 }
 
-// bump is the write of a Part child on one record it is part of: one version more, updated_* set, the actor among the writers
+// bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers
 // when the parent keeps them. It is a write of the parent in the transaction of the child, and nothing else: no hook, no rule
-// and no outbox message (the message of the child says what was written), and it does not look at deleted_at.
-func bump(tx model.Tx, parent model.Resource, id string, by model.Stamp) error {
+// and no outbox message (the message of the child says what was written), and it does not look at deleted_at. It returns the
+// parent as stored.
+func bump(tx model.Tx, parent model.Resource, id string, w model.Writer, by model.Stamp) (model.Record, error) {
 	old, ok, err := tx.Get(parent.Name, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !ok {
-		return fmt.Errorf("engine: the %s record that a part of it names is gone", parent.Name)
+		return nil, fmt.Errorf("engine: the %s record that a part of it names is gone", parent.Name)
 	}
 	rec := model.StampBump(old, by)
 	if parent.Writers {
-		model.WithWriter(rec, old, by.By)
+		model.WithWriter(rec, old, w)
 	}
-	return update(tx, parent.Name, rec)
+	return rec, update(tx, parent.Name, rec)
 }
 
-// bumpParents bumps, once each, the records that the Part edges of r name in old or in rec (a write that moves the edge bumps the
-// record it leaves and the record it joins). A /batch of three lines of one order bumps the order three times: one write, one version.
-func bumpParents(tx model.Tx, r model.Resource, old, rec model.Record, by model.Stamp) error {
+// bumpParents bumps the records that the Part edges of r name in old or in rec (a write that moves the edge bumps the record it
+// leaves and the record it joins), and then, the same way, the records that those are a part of, and so on up: an order, its lines and
+// the options of a line are one chain, and a write of an option reaches the order. seen holds the records bumped by this write,
+// the written one first, so each is bumped once (a /batch of three lines of one order bumps the order three times: one write, one
+// version) and a chain that comes back to a record, through other resources or by two edges, ends there.
+func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource, old, rec model.Record, w model.Writer, by model.Stamp, seen map[[2]string]bool) error {
 	for _, f := range r.Fields {
 		if !f.Part {
 			continue
 		}
-		var done []string
 		for _, side := range []model.Record{old, rec} {
 			id, _ := side[f.Name].(string)
-			if id == "" || slices.Contains(done, id) {
+			if id == "" || seen[[2]string{f.Target, id}] {
 				continue
 			}
-			done = append(done, id)
-			if err := bump(tx, r.Peers[f.Target], id, by); err != nil {
+			seen[[2]string{f.Target, id}] = true
+			parent, err := bump(tx, peers[f.Target], id, w, by)
+			if err != nil {
+				return err
+			}
+			if err := bumpParents(tx, peers, peers[f.Target], parent, parent, w, by, seen); err != nil {
 				return err
 			}
 		}
@@ -105,8 +111,9 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 			return nil, err
 		}
 	}
+	w := model.Writer{Actor: by.By, Via: model.ActorFrom(ctx).Via}
 	if r.Writers {
-		model.WithWriter(rec, old, by.By)
+		model.WithWriter(rec, old, w)
 	}
 	var err error
 	if op == model.ActionCreate {
@@ -115,7 +122,8 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		err = update(tx, r.Name, rec)
 	}
 	if err == nil {
-		err = bumpParents(tx, r, old, rec, by)
+		id, _ := rec["id"].(string)
+		err = bumpParents(tx, r.Peers, r, old, rec, w, by, map[[2]string]bool{{r.Name, id}: true})
 	}
 	if err != nil {
 		return nil, err

@@ -199,7 +199,7 @@ type Request struct {
 	IncludeDeleted  bool
 	Old, New        map[string]any
 	At              time.Time
-	Writers         []string
+	Writers         []Writer
 }
 
 type Rule = model.Rule
@@ -243,6 +243,13 @@ func WithPublic(h http.Handler, paths ...string) Option
 func WithoutExplorer() Option
 
 func WithoutMCP() Option
+
+type Writer = model.Writer
+
+type Writer struct {
+	Actor string `json:"actor"`
+	Via   string `json:"via,omitempty"`
+}
 
 func (e *declError) Error() string
 

@@ -39,7 +39,7 @@ type Request struct {
 	IncludeDeleted  bool
 	Old, New        map[string]any
 	At              time.Time
-	Writers         []string
+	Writers         []Writer
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the

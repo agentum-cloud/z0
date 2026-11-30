@@ -158,7 +158,7 @@ order's If-Match would pass after a line went from 900 to 1. `z0.To("order", Ord
 - a write that is refused, or rolled back with its batch, bumps nothing;
 - there is no cascade: the order is not deleted with its lines (the key stays `ON DELETE NO ACTION`, and a delete of an order that live
   lines name is 409 `referenced`). An opt-in cascade is for later;
-- only the record the edge names is bumped, not the one that record is a part of: a part of a part does not reach the whole of the whole.
+- the chain is followed: an order, its lines and the options of a line are a chain of `Part()` edges, and a write of an option bumps the line and the order, each once for the write (a record that two edges name, or that a cycle of resources comes back to, is bumped once, and the record written is not bumped by its own write). The Lean law `part_bumps_parent` is proved for one level, so the promise for a chain is that same bump at each level, held by tests, not by the proof.
 
 The order is a hot row: every writer of one of its lines updates it, and under SERIALIZABLE two concurrent writers of lines of one order
 conflict and one is run again. The retry of the store absorbs it (a write fails with 503 only after its time budget). When lines of one order are
