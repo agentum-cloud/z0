@@ -155,3 +155,24 @@ func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
 func InsufficientScope(scopes ...string) error {
 	return &model.ScopeError{Scopes: slices.Clone(scopes)}
 }
+
+// Scopes lists the scope names the schemas derive, in the order of the schemas: for each resource "<plural>:read", ":create",
+// ":update", ":delete", ":restore" and ":<name>" of every move it declares. They are the only names [WithScopeCheck] checks, and a
+// module that mints tokens (a login, a key) takes its allowed scopes from this list instead of typing them twice. It errors as [New]
+// does for a schema that is refused (Experimental).
+func Scopes(schemas []Interface) ([]string, error) {
+	rs, err := resources(schemas)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, r := range rs {
+		out = append(out, r.ScopeNames()...)
+	}
+	return out, nil
+}
+
+// HoldsScope says the scopes held give want: want itself or, when want is "<plural>:read", any other scope of that resource but its
+// create (a create reads only the records its actor created). A module that checks that a key's scopes lie within its minter's counts
+// the implied read with it (Experimental).
+func HoldsScope(held []string, want string) bool { return model.HoldsScope(held, want) }

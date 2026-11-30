@@ -122,7 +122,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"components": obj{"schemas": schemas},
 	}
 	if cfg.bearer {
-		bearerScheme(doc, paths)
+		bearerScheme(doc, paths, rs)
 	}
 	if err := mergeDocs(doc, cfg.docs); err != nil {
 		return nil, err
@@ -133,11 +133,16 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 // bearerScheme makes the document say what the authentication of the root package does: every operation, the entry and /openapi.json
 // itself need a bearer token (one top-level security requirement covers them), and every operation of paths may answer 401. The
 // other statuses of the pipeline (400 invalid_header, 503, 500) are the default answer.
-func bearerScheme(doc, paths obj) {
+func bearerScheme(doc, paths obj, rs []model.Resource) {
+	var scopes []string
+	for _, r := range rs {
+		scopes = append(scopes, r.ScopeNames()...)
+	}
 	doc["security"] = []obj{{"bearer": []string{}}}
 	c := doc["components"].(obj)
 	c["securitySchemes"] = obj{"bearer": obj{"type": "http", "scheme": "bearer",
-		"description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service"}}
+		"description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. " +
+			"The scope names the schema derives, which the service checks when it is started with WithScopeCheck or the token asks for it (any scope of a resource gives its read, a create only the records its holder created): " + strings.Join(scopes, " ")}}
 	c["responses"] = obj{"Unauthorized": obj{"description": "no token, or a token that is refused: the WWW-Authenticate challenge names where to learn which authorization server to ask",
 		"headers": obj{"WWW-Authenticate": obj{"description": `Bearer resource_metadata="<the address of the metadata document>"`, "schema": obj{"type": "string"}}},
 		"content": obj{"application/problem+json": obj{"schema": obj{"$ref": "#/components/schemas/problem"}}}}}

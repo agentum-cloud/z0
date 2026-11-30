@@ -26,13 +26,17 @@ import (
 
 // Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
 // a person, Actor is the person and Claims["via"], a string, names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
-// of the token, which z0 carries and never checks: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs
-// is missing. Audience is what the token was issued for; z0 requires its own address in it. Claims is what else the verifier keeps.
+// of the token, which z0 carries: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs is missing, and z0
+// checks them itself against the names of the schema ([Scopes]) only when [WithScopeCheck] is on or CheckScopes is true (Experimental).
+// CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity module's do; a token of an outside IdP
+// leaves it false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
+// address in it. Claims is what else the verifier keeps.
 type Principal struct {
-	Actor    string
-	Scopes   []string
-	Audience []string
-	Claims   map[string]any
+	Actor       string
+	Scopes      []string
+	Audience    []string
+	Claims      map[string]any
+	CheckScopes bool
 }
 
 // A Verifier says who holds token, which is only its text (the request is not given). It returns an error that wraps
@@ -85,13 +89,16 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 //
 // With no [Rule] declared, every holder of a token can read and delete every record: Run warns on stderr.
 func WithAuth(resource string, verify Verifier, issuers ...string) Option {
-	return func(c *config) { c.auth, c.auths = &authConfig{resource, verify, issuers}, c.auths+1 }
+	return func(c *config) {
+		c.auth, c.auths = &authConfig{resource: resource, verify: verify, issuers: issuers}, c.auths+1
+	}
 }
 
 type authConfig struct {
 	resource string
 	verify   Verifier
 	issuers  []string
+	check    bool // WithScopeCheck: every token is checked, not only those whose Principal.CheckScopes is true
 }
 
 const (
@@ -246,10 +253,14 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 	return p, 0
 }
 
-// into is ctx with the principal and its actor.
-func into(ctx context.Context, p Principal) context.Context {
+// into is ctx with the principal and its actor, and the scopes to check when the token is to be checked.
+func (a authConfig) into(ctx context.Context, p Principal) context.Context {
 	via, _ := p.Claims["via"].(string) // the agent that acts for p.Actor, when the verifier says so (Experimental)
-	return context.WithValue(model.WithActor(ctx, model.Actor{ID: p.Actor, Via: via}), principalKey{}, p)
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: via})
+	if a.check || p.CheckScopes {
+		ctx = model.WithScopeCheck(ctx, p.Scopes)
+	}
+	return context.WithValue(ctx, principalKey{}, p)
 }
 
 // stdio verifies the Z0_TOKEN of the mcp command, once: the same shape and the same admission as the header of a request, for the
@@ -329,7 +340,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		p, status := a.admit(r.Context(), token, aud)
 		switch status {
 		case 0:
-			next.ServeHTTP(w, stripped(r, into(rest.WithMetadata(r.Context(), meta), p)))
+			next.ServeHTTP(w, stripped(r, a.into(rest.WithMetadata(r.Context(), meta), p)))
 		case http.StatusUnauthorized:
 			refuse(status, "invalid_token", "the access token is not accepted for this path")
 		case http.StatusServiceUnavailable:

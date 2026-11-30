@@ -134,6 +134,8 @@ func Gt(field string, v any) Filter
 
 func Gte(field string, v any) Filter
 
+func HoldsScope(held []string, want string) bool
+
 type Hook = model.Hook
 
 type Hook func(ctx context.Context, req Request, rec map[string]any) error
@@ -194,10 +196,11 @@ type Option func(*config)
 func Phone(name string) *FieldBuilder
 
 type Principal struct {
-	Actor    string
-	Scopes   []string
-	Audience []string
-	Claims   map[string]any
+	Actor       string
+	Scopes      []string
+	Audience    []string
+	Claims      map[string]any
+	CheckScopes bool
 }
 
 func PrincipalFrom(ctx context.Context) (Principal, bool)
@@ -232,6 +235,8 @@ func Run(schemas []Interface, opts ...Option)
 
 type Schema struct{}
 
+func Scopes(schemas []Interface) ([]string, error)
+
 func String(name string) *FieldBuilder
 
 func Text(name string) *FieldBuilder
@@ -263,6 +268,8 @@ func WithPool(pool *pgxpool.Pool) Option
 func WithPublic(h http.Handler, paths ...string) Option
 
 func WithRequestIDHeader() Option
+
+func WithScopeCheck() Option
 
 func WithoutExplorer() Option
 

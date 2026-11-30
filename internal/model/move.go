@@ -13,14 +13,14 @@ import (
 const CodeMoveRefused = "move_refused"
 
 // ReservedMoves are the names a move may not take: every Action (a Rule and a Casbin policy name a move and an action by one string,
-// so a move called "list" would be granted by the grant of the list), the route words "search" and "batch", and the names "mcp" and
-// "healthz" that a resource may not be called either.
+// so a move called "list" would be granted by the grant of the list), "read" (the scope "<plural>:read" is the read every
+// scope implies, not a move's), the route words "search" and "batch", and the names "mcp" and "healthz" that a resource may not be called either.
 var ReservedMoves = append(func() (out []string) {
 	for _, a := range Actions {
 		out = append(out, string(a))
 	}
 	return out
-}(), "search", "batch", "mcp", "healthz")
+}(), "read", "search", "batch", "mcp", "healthz")
 
 // Move is a named step of an Enum field: the write that sets Field to To on a record whose value is one of From (any value but To
 // when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag a move

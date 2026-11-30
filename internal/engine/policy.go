@@ -44,6 +44,38 @@ func asked(req model.Request) model.Request {
 
 // scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes).
 func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
+	fs, err := ruleScope(ctx, rd, r, req)
+	if err != nil {
+		return nil, err
+	}
+	return checkToken(ctx, r, req, fs)
+}
+
+// checkToken is the automatic check of the scopes of the token, run AFTER the rule and only when the rule allowed (a denial stays a
+// denial, so a probe never offers a control to a token whose user the rule refuses). A request with no token, or whose token is not
+// checked, is let through. A token that lacks the scope the request needs is refused with it, which answers 403 insufficient_scope
+// for a record the actor can get; a token that holds only the create of a resource reads only the records its actor created.
+func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []model.Where) ([]model.Where, error) {
+	held, ok := model.ScopeCheckFrom(ctx)
+	if !ok {
+		return fs, nil
+	}
+	need, own := r.CheckScopes(held, req)
+	if len(need) > 0 {
+		return nil, &model.Refusal{Resource: r.Name, Scopes: need}
+	}
+	if own {
+		mine, err := r.Scope([]model.Cond{model.CondEq("created_by", model.ActorFrom(ctx).ID)})
+		if err != nil {
+			return nil, &model.Refusal{Cause: err, Resource: r.Name}
+		}
+		fs = append(slices.Clone(fs), mine...)
+	}
+	return fs, nil
+}
+
+// ruleScope is scopeWith without the check of the token: what the rule of r allows.
+func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
 	if r.Policy == nil {
 		if r.AnyPolicy {
 			return nil, &model.Refusal{Resource: r.Name}

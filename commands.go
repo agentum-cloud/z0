@@ -172,7 +172,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		warnNoPolicy(rs, stderr)
 		inner := api
 		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			inner.ServeHTTP(w, r.WithContext(into(r.Context(), p)))
+			inner.ServeHTTP(w, r.WithContext(c.auth.into(r.Context(), p)))
 		})
 	} else if id := getenv("Z0_ACTOR"); id != "" {
 		if !utf8.ValidString(id) || strings.ContainsRune(id, 0) {

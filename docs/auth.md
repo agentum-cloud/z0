@@ -93,7 +93,7 @@ and `/mcp` do not change: agents follow the links of the resources, and a login 
 
 ## Scopes: a rule asks, the client steps up
 
-z0 carries `Principal.Scopes` and checks nothing: a rule reads them. A rule that finds the token short of a scope returns
+z0 carries `Principal.Scopes` and, unless `WithScopeCheck()` or `Principal.CheckScopes` asks it to (see [policy.md](policy.md) "Scopes"), checks nothing: a rule reads them. A rule that finds the token short of a scope returns
 `z0.InsufficientScope(scopes...)` as its error:
 
 ```go
