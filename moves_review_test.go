@@ -56,7 +56,7 @@ func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 		}
 		var actions []string
 		for _, e := range waitEvents(t, s, 5) {
-			actions = append(actions, e.Action)
+			actions = append(actions, e.Move)
 		}
 		if got := strings.Join(actions, ","); got != ",pay,,pay,reopen" {
 			t.Errorf("the actions of the events: %q", got)
@@ -130,7 +130,7 @@ func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 		}
 		var actions []string
 		for _, e := range waitEvents(t, s, 4) {
-			actions = append(actions, e.Action)
+			actions = append(actions, e.Move)
 		}
 		if got := strings.Join(actions, ","); got != ",,ship,ship" {
 			t.Errorf("the actions of the events: %q", got)

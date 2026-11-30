@@ -177,7 +177,7 @@ func TestTheOrderLifecycleIsMoves(t *testing.T) {
 		ev := waitEvents(t, s, 6)
 		var actions []string
 		for _, e := range ev {
-			actions = append(actions, e.Action)
+			actions = append(actions, e.Move)
 			if e.RequestID == "" && e.Op != OpCreate {
 				t.Errorf("an event with no request id: %+v", e)
 			}

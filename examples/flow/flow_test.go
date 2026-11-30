@@ -462,7 +462,7 @@ func TestAConflictOnTheReceiptIsARetry(t *testing.T) {
 func TestAnEventDeliveredAgainWritesBackOnce(t *testing.T) {
 	eachStore(t, nil, func(t *testing.T, e *env) {
 		id := e.create(t, flow.Clerk, 450)
-		ev := z0.Event{ID: "ev-1", Resource: "order", RecordID: id, Op: z0.OpPatch, Actor: flow.Manager, Action: "pay"}
+		ev := z0.Event{ID: "ev-1", Resource: "order", RecordID: id, Op: z0.OpPatch, Actor: flow.Manager, Move: "pay"}
 		for i := 0; i < 2; i++ {
 			if err := e.fx.Charge(context.Background(), e.internal(t), ev); err != nil {
 				t.Fatalf("delivery %d: %v", i+1, err)

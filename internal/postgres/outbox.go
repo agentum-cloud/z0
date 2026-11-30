@@ -39,7 +39,7 @@ func scanMessage(row pgx.Row) (model.Message, error) {
 		m.ClaimedBy = *by
 	}
 	if action != nil {
-		m.Action = *action
+		m.Move = *action
 	}
 	if rid != nil {
 		m.RequestID = *rid
@@ -65,7 +65,7 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 		return model.ErrReadOnly
 	}
 	_, err := tx.q.Exec(tx.ctx, outboxIns,
-		m.ID, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Action), nullable(m.RequestID))
+		m.ID, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Move), nullable(m.RequestID))
 	return err
 }
 

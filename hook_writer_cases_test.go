@@ -436,8 +436,8 @@ func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 		}
 	})
 	es := s.ops(t, "create", "patch", "create", "create")
-	if es[1].Action != "submit" || es[2].Action != "" || es[3].Action != "" {
-		t.Errorf("actions %q %q %q", es[1].Action, es[2].Action, es[3].Action)
+	if es[1].Move != "submit" || es[2].Move != "" || es[3].Move != "" {
+		t.Errorf("actions %q %q %q", es[1].Move, es[2].Move, es[3].Move)
 	}
 }
 

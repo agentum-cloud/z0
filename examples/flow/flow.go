@@ -189,7 +189,7 @@ func (f *Effects) Step(key string, do func() (string, error)) (string, error) {
 // clerk ships it) while the provider is down and the event waits. If it moves after the read, the write is a 412, and a conflict is a
 // retry, never "done": the error brings the event again, which reads the order again and keeps the receipt (the step is finished).
 func (f *Effects) Charge(ctx context.Context, api http.Handler, e z0.Event) error {
-	if e.Action != "pay" || e.Actor == Bot {
+	if e.Move != "pay" || e.Actor == Bot {
 		return nil
 	}
 	o, err := readOrder(ctx, api, e.RecordID)
@@ -223,7 +223,7 @@ func readOrder(ctx context.Context, api http.Handler, id string) (o orderNow, er
 
 // Notify is the second handler of the move "pay": one step (key Event.ID:notify:1) that counts a notice.
 func (f *Effects) Notify(_ context.Context, _ http.Handler, e z0.Event) error {
-	if e.Action != "pay" {
+	if e.Move != "pay" {
 		return nil
 	}
 	_, err := f.Step(e.ID+":notify:1", func() (string, error) {

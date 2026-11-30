@@ -96,7 +96,7 @@ func emissionOfTheOps(t *testing.T, s model.Store) {
 	if len(got) != 5 {
 		t.Fatalf("%d messages after five writes, want 5", len(got))
 	}
-	for i, op := range []string{"create", "update", "patch", "delete", "restore"} {
+	for i, op := range []model.Op{model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {
 		m := got[i]
 		if m.Op != op || m.Version != int64(i+1) || m.RecordID != id || m.Resource != "order" || m.Actor != "alice" || m.Attempts != 1 {
 			t.Errorf("message %d = %+v, want op %s version %d of %s", i, m, op, i+1, id)

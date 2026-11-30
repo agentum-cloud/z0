@@ -52,7 +52,7 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 		return nil
 	}
 	id, _ := rec["id"].(string)
-	return tx.Enqueue(model.Message{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: string(op), Action: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At})
+	return tx.Enqueue(model.Message{Event: model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}})
 }
 
 // bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers
