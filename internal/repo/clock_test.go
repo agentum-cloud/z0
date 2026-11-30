@@ -19,7 +19,8 @@ var clockDirs = []string{"internal/engine", "internal/rest", "internal/model"}
 
 // clockAllowed lists the only reads of the clock in the non-test code of clockDirs, as "file: function", with the reason. Code that
 // measures a duration or sets a deadline, and the background loops (the purge of keys in serve.go, the outbox runner, the latency
-// of internal/mcp), are outside clockDirs and keep their own clocks.
+// of internal/mcp), are outside clockDirs and keep their own clocks. time.Since and time.Until are not matched: they measure a
+// duration, and none is bound to a request.
 var clockAllowed = map[string]string{
 	"internal/model/system.go: WithAt": "the one place that takes the instant of a request, once, in the handler",
 	"internal/model/system.go: AtFrom": "the fallback for code that runs outside a request, which carries no instant",
@@ -43,15 +44,21 @@ func clockReads(t *testing.T, root string) []string {
 				t.Fatal(err)
 			}
 			rel, _ := filepath.Rel(root, file)
-			for _, d := range f.Decls {
-				fn, ok := d.(*ast.FuncDecl)
-				if !ok {
-					continue
+			rel = filepath.ToSlash(rel)
+			for _, imp := range f.Imports { // an alias or a dot import would hide time.Now from the match below
+				if imp.Path.Value == `"time"` && imp.Name != nil && imp.Name.Name != "_" {
+					reads = append(reads, rel+": import time as "+imp.Name.Name)
 				}
-				ast.Inspect(fn, func(n ast.Node) bool {
+			}
+			for _, d := range f.Decls { // a package-level var (var now = time.Now) is a read too
+				where := "(package)"
+				if fn, ok := d.(*ast.FuncDecl); ok {
+					where = fn.Name.Name
+				}
+				ast.Inspect(d, func(n ast.Node) bool {
 					if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Now" {
 						if id, ok := sel.X.(*ast.Ident); ok && id.Name == "time" {
-							reads = append(reads, filepath.ToSlash(rel)+": "+fn.Name.Name)
+							reads = append(reads, rel+": "+where)
 						}
 					}
 					return true
