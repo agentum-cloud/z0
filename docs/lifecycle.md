@@ -88,3 +88,5 @@ alone: a second step with the same key looks like a replay of the first. See [ou
 | to charge a card, send mail, call a provider | `WithHandler` and a key per step | [outbox.md](outbox.md) |
 | two modules to react to one write | `WithHandler` twice | [outbox.md](outbox.md) |
 | to write back the answer of the provider | `api` with the actor and the step's key | [outbox.md](outbox.md) |
+
+A runnable order with all of it (moves, rule, controls by actor, a visitor, two handlers with a key for each step) is `examples/flow`.

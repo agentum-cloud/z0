@@ -113,6 +113,9 @@ uses the answer if the row is there; else it calls the provider with the key, th
 - **Two handlers.** When one fails, both get the message again. Each finds its own keys, so the one that succeeded does not run its
   effect again.
 
+`examples/flow` runs these cases on the memory store and on PostgreSQL: the provider that fails twice, the handler that stops after
+the provider answered, and two handlers of which one fails.
+
 ## The table
 
 With a handler the database needs the table `z0_outbox` (id, resource, record_id, op, version, actor, created_at, status,
