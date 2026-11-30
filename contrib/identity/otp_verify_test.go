@@ -136,41 +136,52 @@ func TestVerifyBindsEverything(t *testing.T) {
 	}
 }
 
-// A challenge judges at most 3 guesses and one success, however many arrive at once.
+// A challenge judges at most 3 guesses and one success, however many arrive at once. A reset hashes its new password before it is judged,
+// and 8 hashes run at once (a slot not free in a second is a 503 with Retry-After 1, by design, not judged and nothing spent): that answer is
+// allowed here; any other 503 (the database) is not.
 func TestVerifyConcurrentGuesses(t *testing.T) {
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
-	for round, rightAt := range []int{0, 17, 39} {
+	for round, right := range []func(int) bool{ // how many send the right code: half, a fifth, the last one only; however many, only one may win
+		func(i int) bool { return i%2 == 0 }, func(i int) bool { return i%5 == 0 }, func(i int) bool { return i == 39 }} {
 		ch, code := ask(t, m, b, fmt.Sprintf("192.0.2.%d:1", round+1), "ann@example.com", "reset")
-		var wins, others atomic.Int32
+		var wins, refused, hashBusy, others atomic.Int32
 		var wg sync.WaitGroup
+		start := make(chan struct{})
 		for i := 0; i < 40; i++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				guess := wrongCode(code)
-				if i == rightAt {
+				<-start
+				if right(i) {
 					guess = code
 				}
-				c, _ := prove(m, fmt.Sprintf("10.%d.0.%d:1", round, i), ch, "ann@example.com", "reset", guess, "a brand new password")
-				switch c {
-				case 200:
+				body := creds{"challenge": ch, "email": "ann@example.com", "purpose": "reset", "code": guess, "password": "a brand new password"}
+				c, out, h := post(m, "/auth/otp/verify", fmt.Sprintf("10.%d.0.%d:1", round, i), body)
+				switch {
+				case c == 200:
 					wins.Add(1)
-				case 401:
+				case c == 401:
+					refused.Add(1)
+				case c == 503 && h.Get("Retry-After") == "1" && strings.Contains(out, `"code":"unavailable"`):
+					hashBusy.Add(1)
 				default:
 					others.Add(1)
 				}
 			}()
 		}
+		close(start)
 		wg.Wait()
 		var attempts int
 		_ = m.pool.QueryRow(ctx, `SELECT attempts FROM identity.otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
 		if wins.Load() > 1 || attempts > 3 || others.Load() != 0 {
 			t.Errorf("round %d: %d successes, %d judged, %d other answers", round, wins.Load(), attempts, others.Load())
 		}
-		if wins.Load() == 0 && attempts != 3 {
-			t.Errorf("round %d: no success and %d judged guesses", round, attempts)
+		// a 401 is a wrong guess judged or a guess after the third: with no success and 3 of them, the challenge is spent
+		if wins.Load() == 0 && refused.Load() >= 3 && attempts != 3 {
+			t.Errorf("round %d: no success, %d refused and %d judged guesses (%d answered 503 for want of a hash slot)", round, refused.Load(), attempts, hashBusy.Load())
 		}
 	}
 }
