@@ -172,6 +172,8 @@ type Reader interface {
 	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
 }
 
+func ReaderFrom(ctx context.Context) Reader
+
 type Request = model.Request
 
 type Request struct {

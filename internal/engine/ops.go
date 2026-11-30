@@ -88,7 +88,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err := checkGenerated(r, nil, rec); err != nil {
 		return nil, err
 	}
-	rec, err := runHook(ctx, r, req, model.StampCreate(rec, by))
+	rec, err := runHook(ctx, tx, r, req, model.StampCreate(rec, by))
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		if rec, err = mk(old); err != nil {
 			return hide(err)
 		}
-		if rec, err = runHook(ctx, r, req, rec); err != nil {
+		if rec, err = runHook(ctx, tx, r, req, rec); err != nil {
 			return hide(err)
 		}
 		if err := checkImmutable(r, old, rec); err != nil {

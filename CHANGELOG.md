@@ -12,6 +12,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - `Generated()` on a field (Experimental): the database provides the value (a `BEFORE INSERT` trigger that numbers a record, a total, a column default). A client cannot write it (400 `invalid_record`, field code `generated`, unless it repeats the stored value); z0 leaves it out of its INSERT and UPDATE; a replace or a patch keeps it; it is `Optional()`, and cannot be `Secret()` or have a `Default`. OpenAPI and `_fields` mark it `readOnly`. docs/schema.md "Generated".
 - A write answers the row the database stored. The PostgreSQL store reads the row back (`RETURNING`), so a value that a trigger or a generated column set is in the `201` or `200`, in its `ETag` and in the outbox message, as a get shows it (before, a trigger's number was `null` in the answer of the create and set in the get of the same version). The memory store answers the record it stored.
+- `ReaderFrom(ctx)` (Experimental): a Hook reads through the `Reader` a Rule gets, in the transaction of the write, with no memo (a `/batch` item sees the item before it); valid only inside the hook call. The Hook is no longer a pure function of its arguments but still has no side effect. docs/schema.md "Hooks".
 - `Request.At` (Experimental): the time of the request, set once by z0 and the same for the probe and the write of one call; a rule may use it, and a control a document offers may then be refused by the write (a grant that ends in between).
 
 ## v0.2.0 - 2026-11-30

@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -92,8 +93,9 @@ type Reader = model.Reader
 //
 // req holds the Resource, the Actor, the Op and Old, the record as stored (nil for a create); its New is nil, since rec is the new
 // record: a copy of it, with its system fields, in the Record form of a [Request]. The hook changes rec, and the engine takes it
-// back when the hook returns nil; the hook changes nothing else, and it has no [Reader]. It must be pure: a serialization failure
-// runs the transaction again, and the hook with it. The engine undoes a change of id, version and the other system fields,
+// back when the hook returns nil; the hook changes nothing else. It may read: [ReaderFrom] gives it the [Reader] a Rule gets, in the
+// transaction of the write. It is not a pure function of its arguments, but it has no side effect: a serialization failure runs
+// the transaction again, and the hook with it. The engine undoes a change of id, version and the other system fields,
 // removes the members the hook set to nil and holds the record to the declared fields again, as a client's record is.
 //
 // An error the hook returns refuses the write with a 422 (code hook_refused) and its text, which is sent to the client: keep
@@ -103,6 +105,13 @@ type Reader = model.Reader
 //
 // A field the hook fills must be optional or have a default: the body of a create or an update is checked before the engine.
 type Hook = model.Hook
+
+// ReaderFrom returns the [Reader] of the hook whose context ctx is: the live records of any resource, raw (no policy applies),
+// in the transaction of the write, so a record the write or an earlier item of a /batch changed is read as changed. It is valid
+// only inside the hook call: a Reader the hook keeps answers an error once the hook has returned, and the Reader of any other
+// context answers an error. An error of the Reader is the database's: return it as it is, so that a serialization failure is
+// retried.
+func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
 
 // InsufficientScope is the error a [Rule] returns when the token lacks the scopes named: with WithAuth, the client can then ask
 // the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is

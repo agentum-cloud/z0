@@ -89,7 +89,7 @@ type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
 // A Hook completes or refuses the record of a create, an update and a patch, before the rule is asked about it: req has the
 // Resource, the Actor, the Op and Old (the stored record; nil for a create), and rec is a copy of the new record, with its system
 // fields, in the Record form. The hook changes rec (the engine takes it back when the hook returns nil); an error refuses the write.
-// It must be pure: the transaction may run again, and the hook with it. It has no Reader.
+// It reads through ReaderFrom(ctx) and has no side effect: the transaction may run again, and the hook with it.
 type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
 // ErrForbidden matches the error of a request a policy refused; the error itself is a *Refusal.
@@ -265,4 +265,29 @@ func Matches(fs []Where, rec Record) bool {
 		}
 	}
 	return true
+}
+
+type readerKey struct{}
+
+// WithReader returns a context that carries rd, the Reader of the hook being called.
+func WithReader(ctx context.Context, rd Reader) context.Context {
+	return context.WithValue(ctx, readerKey{}, rd)
+}
+
+// ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.
+var ErrNoReader = errors.New("z0: ReaderFrom is valid only inside a hook call")
+
+type noReader struct{}
+
+func (noReader) Get(string, string) (map[string]any, bool, error) { return nil, false, ErrNoReader }
+func (noReader) List(string, int, ...Cond) ([]map[string]any, error) {
+	return nil, ErrNoReader
+}
+
+// ReaderFrom returns the Reader the context of a hook carries; the context of anything else gets a Reader that answers ErrNoReader.
+func ReaderFrom(ctx context.Context) Reader {
+	if rd, ok := ctx.Value(readerKey{}).(Reader); ok {
+		return rd
+	}
+	return noReader{}
 }

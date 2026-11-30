@@ -268,8 +268,19 @@ The same hook is in `examples/policy`, and runs there. The contract:
 
 - `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
   it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
-  for a create). The hook has no `Reader` and changes nothing else.
-- It runs in the transaction, so it must be **pure**: a serialization failure runs it again. Side effects belong in the outbox.
+  for a create). The hook changes nothing else.
+- It can read: `z0.ReaderFrom(ctx)` is the `Reader` a rule gets (`Get`, `List`; raw, no policy applies), in the transaction of the write,
+  so a record the write or the item before it in a `/batch` changed is read as changed (there is no memo). It is valid only inside
+  the hook call: a `Reader` the hook keeps answers an error afterwards. Return an error of the `Reader` as it is, so that a
+  serialization failure is retried (z0 returns it so, whatever the hook does with it).
+  ```text
+  lines, err := z0.ReaderFrom(ctx).List("order_line", 1, z0.Eq("order_id", rec["id"]))
+  if err == nil && len(lines) == 0 {
+  	err = errors.New("an order with no lines cannot be submitted") // 422 hook_refused, with this text
+  }
+  ```
+- The hook is not a pure function of its arguments, but it has **no side effect**: a serialization failure runs it again, and what it
+  read may then differ. Side effects belong in the outbox.
 - Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
   other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
   that record must be in the scope of the rule.

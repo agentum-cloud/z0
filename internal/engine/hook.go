@@ -5,8 +5,10 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
+	"sync/atomic"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -21,7 +23,7 @@ func (e *HookRefusal) Error() string { return e.Msg }
 // record it leaves, or an error: a *Refused when the hook refused (or panicked: logged, never shown, as a rule that panics is),
 // an *Invalid when the record fails its Check after the hook. The system fields are the engine's: the hook's change to any of
 // them is undone, so a hook cannot move a write to another id or version. A resource with no hook returns rec as it is.
-func runHook(ctx context.Context, r model.Resource, req model.Request, rec model.Record) (model.Record, error) {
+func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (model.Record, error) {
 	if r.Hook == nil {
 		return rec, nil
 	}
@@ -29,7 +31,7 @@ func runHook(ctx context.Context, r model.Resource, req model.Request, rec model
 	// nested value (a deep copy comes when a JSON or an array type exists).
 	next := maps.Clone(rec)
 	req.Old = maps.Clone(req.Old)
-	if err := callHook(ctx, r, req, next); err != nil {
+	if err := callHook(ctx, tx, r, req, next); err != nil {
 		return nil, err
 	}
 	for _, f := range model.SystemFields {
@@ -64,14 +66,45 @@ func runHook(ctx context.Context, r model.Resource, req model.Request, rec model
 	return maps.Clone(next), nil // the hook may still hold next: the record the engine stores is another map
 }
 
-func callHook(ctx context.Context, r model.Resource, req model.Request, rec model.Record) (err error) {
+// hookReader is the Reader a hook reads through: the transaction of the write, raw, with no memo (a record the write or an earlier
+// item of a /batch changed is read as changed). It is valid until the hook returns.
+type hookReader struct {
+	rd   *reader
+	done atomic.Bool
+}
+
+// errReaderClosed is what a Reader a hook kept answers once the hook has returned.
+var errReaderClosed = errors.New("the Reader of a hook is valid only inside the hook call")
+
+func (h *hookReader) Get(resource, id string) (map[string]any, bool, error) {
+	if h.done.Load() {
+		return nil, false, errReaderClosed
+	}
+	return h.rd.Get(resource, id)
+}
+
+func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]map[string]any, error) {
+	if h.done.Load() {
+		return nil, errReaderClosed
+	}
+	return h.rd.List(resource, limit, conds...)
+}
+
+// callHook calls the hook of r with rec. An error of the Reader the hook read through is the database's: it is returned as it is
+// (the Store may run the transaction again), whatever the hook did with it.
+func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
+	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
+	defer hr.done.Store(true)
 	defer func() {
 		if p := recover(); p != nil {
 			slog.ErrorContext(ctx, "z0: the hook panicked", "resource", r.Name, "op", req.Op, "panic", p)
 			err = &HookRefusal{Msg: "the hook failed"}
 		}
+		if hr.rd.dbErr != nil {
+			err = hr.rd.dbErr
+		}
 	}()
-	if err := r.Hook(ctx, req, rec); err != nil {
+	if err := r.Hook(model.WithReader(ctx, hr), req, rec); err != nil {
 		return &HookRefusal{Msg: err.Error()}
 	}
 	return nil
