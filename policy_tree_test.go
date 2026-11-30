@@ -181,3 +181,49 @@ func TestAScopeBeyondTheBoundOrOffTheAppIsADenialThatLogsOnce(t *testing.T) {
 		}
 	}
 }
+
+// Lister is a resource whose rule reads folders through the Reader with a scope that holds an Exists.
+type Lister struct{ Schema }
+
+func (Lister) Fields() []Field { return []Field{String("name").MaxLen(30)} }
+func (Lister) Policy() Rule {
+	return func(_ context.Context, rd Reader, req Request) (Decision, error) {
+		fs, err := rd.List("folder", 5, Any(Eq("owner", "bob"), Exists("share", "folder_id", Eq("user", req.Actor)), In("id")))
+		if err != nil {
+			return Deny(), err
+		}
+		return Allow(Eq("name", string(rune('a'+len(fs))))), nil
+	}
+}
+
+func TestAnExistsInAReaderListWorks(t *testing.T) {
+	a, err := New([]Interface{Folder{}, Share{}, Lister{}}, InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	post := func(user, path, body string) (int, string) {
+		req, _ := http.NewRequest("POST", ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User", user)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	c, b := post("bob", "/folders", `{"name":"f","owner":"bob"}`)
+	if c != 201 {
+		t.Fatalf("folder: %d %s", c, b)
+	}
+	// the rule counts bob's folders (one, an empty In inside the Any being false) and allows the name of that count: "b"
+	if c, b := post("carol", "/listers", `{"name":"b"}`); c != 201 {
+		t.Errorf("a rule that lists with an Exists: %d %s, want 201", c, b)
+	}
+	if c, b := post("carol", "/listers", `{"name":"a"}`); c != 403 {
+		t.Errorf("the name of another count: %d %s, want 403", c, b)
+	}
+}

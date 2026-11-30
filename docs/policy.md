@@ -39,7 +39,10 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Any(filters...)` is an OR and `z0.All(filters...)` an AND of filters, which may be `Any`, `All` and `Exists` themselves;
   `z0.Any()` allows no record and `z0.All()` every record. `z0.Exists(resource, refField, filters...)` is "a live record of
   `resource` whose `refField` (a Ref to this resource) holds this record's id and which satisfies the filters (of that resource)".
-  See "Own, shared or covered by a grant".
+  Inside an `Any`, an `All` or an `Exists` an `In` with no value is false (the Lean law of the compiled list: an empty `IN` is
+  false even for NULL), so `Any(In("id", ids...), Eq("owner", me))` with no ids is the owner's own records; at the top of a scope an `In`
+  with no value is still an error. The bound of the tree (below) counts the conditions inside an `Any`, `All` or `Exists`; the filters
+  of the top-level AND, as before, are not counted. See "Own, shared or covered by a grant".
 
 A rule must be a **pure function** of its arguments and its reads: a serialization failure (PostgreSQL 40001) runs the
 transaction again, and the rule with it. Do not count, log to a ledger or call another service in it.
@@ -320,7 +323,12 @@ cursor of a page binds the shape of the scope, so a grant given to one reader ne
 - **A write.** The scope of a create, an update and a patch is tested on the new record, and one of a get, an update, a patch and a delete on the
   stored one (Old). Without an `Exists` that is a comparison in Go with no read; each `Exists` of the tree costs one read of the
   transaction (`List` of one record, indexed by the Ref), in the order of the tree and stopping at the first condition that
-  decides it, so keep the `Exists` of a write rule few and put the cheap conditions first. There is no memo in a write: an item of
+  decides it, so keep the `Exists` of a write rule few and put the cheap conditions first. The same holds for the controls of a
+  document: the probe asks the rule for each record of the page and each write control it would draw, so a page of 200 records with 4
+  controls and a write scope of 8 `Exists` is up to 6,400 reads in one GET (a page of 50 with 3 controls and one `Exists`, 150). The
+  memo of a probe shares only equal reads, and the reads of an `Exists` are of other records each time. Keep the write scope of a
+  resource that is drawn in lists to one `Exists`, or answer the question with one `List` of the actor's grants (limit 200) in the
+  rule and an `In` of the result. There is no memo in a write: an item of
   `/batch` sees the grants the item before it wrote.
 - **Raw.** The records of `resource` are read as the `Reader` reads them: its own `Rule` does not apply, so a `Grant` the actor may not
   list still counts, and a `Grant` whose rule hides it is not a hole.

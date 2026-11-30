@@ -70,6 +70,9 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 			if op := ops[rng.IntN(len(ops))]; op != model.In {
 				return flt(name, ty, op, pick(name))
 			}
+			if depth > 0 && rng.IntN(6) == 0 { // an empty In is false inside a tree
+				return flt(name, ty, model.In, []any{})
+			}
 			return flt(name, ty, model.In, []any{pick(name), pick(name)})
 		case k < 7:
 			return model.Where{Cmp: model.Any, Sub: genList(rng, depth+1, gen, 4)}
@@ -130,13 +133,31 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 			t.Fatalf("scope %d %+v, deleted %v:\nthe Store lists   %v\nMatches accepts   %v\nthe reference has %v", n, fs, withDeleted, got, viaMatches, want)
 		}
 	}
-	// an empty In is a mistake of the caller, in a tree as at the top
-	bad := []model.Where{{Cmp: model.Any, Sub: []model.Where{flt("v_string", model.String, model.In, []any{})}}}
-	if err := s.View(ctx, func(tx model.Tx) error {
-		_, err := tx.List("specimen", model.Query{Filters: bad, SortField: "created_at", SortType: model.Time, Limit: 5})
-		return err
-	}); err == nil {
-		t.Error("an empty In inside an Any is listed: want an error")
+	// an empty In is a mistake of the caller at the top and false inside a tree: Any(In(x, []), Eq(y)) is Eq(y)
+	empty, eq := flt("v_string", model.String, model.In, []any{}), flt("v_string", model.String, model.Eq, "apple")
+	ask := func(fs ...model.Where) (ids []string, err error) {
+		err = s.View(ctx, func(tx model.Tx) error {
+			recs, err := tx.List("specimen", model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: 100})
+			for _, rec := range recs {
+				ids = append(ids, rec["id"].(string))
+			}
+			return err
+		})
+		return
+	}
+	if _, err := ask(empty); err == nil {
+		t.Error("an empty In at the top is listed: want an error")
+	}
+	want, err := ask(eq)
+	got, err2 := ask(model.Where{Cmp: model.Any, Sub: []model.Where{empty, eq}})
+	if err != nil || err2 != nil || len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("Any(empty In, Eq) lists %v (%v), Eq lists %v (%v)", got, err2, want, err)
+	}
+	if none, err := ask(model.Where{Cmp: model.All, Sub: []model.Where{empty, eq}}); err != nil || len(none) != 0 {
+		t.Errorf("All(empty In, Eq) lists %v (%v), want none", none, err)
+	}
+	if none, err := ask(model.Where{Field: "v_ref", Type: model.Ref, Cmp: model.Exists, Resource: "specimen", Sub: []model.Where{empty}}); err != nil || len(none) != 0 {
+		t.Errorf("Exists(empty In) lists %v (%v), want none", none, err)
 	}
 }
 

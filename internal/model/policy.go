@@ -174,10 +174,13 @@ type scopeSize struct{ nodes, exists int }
 func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
 	var fs []Where
 	for _, c := range conds {
-		if size.nodes++; size.nodes > MaxScopeNodes {
-			return nil, fmt.Errorf("the scope of %s has more than %d conditions", r.Name, MaxScopeNodes)
+		node := c.op == Any || c.op == All || c.op == Exists
+		if node || depth > 0 { // the conditions of a tree are counted; the filters of a flat AND, as before, are not
+			if size.nodes++; size.nodes > MaxScopeNodes {
+				return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
+			}
 		}
-		if c.op == Any || c.op == All || c.op == Exists {
+		if node {
 			f, err := r.node(c, depth, size)
 			if err != nil {
 				return nil, err
@@ -198,7 +201,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 		if slices.Contains(rangeOps, c.op) && !ordered(t) {
 			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Cmps[c.op].Words)
 		}
-		if c.op == In && (len(c.vals) == 0 || len(c.vals) > MaxLimit) {
+		if c.op == In && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxLimit) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxLimit)
 		}
 		vals := make([]any, len(c.vals))
@@ -332,7 +335,7 @@ func holds(tx Tx, f Where, rec Record) (bool, error) {
 			return false, errors.New("an Exists needs the transaction")
 		}
 		recs, err := tx.List(f.Resource, Query{
-			Filters:   slices.Concat([]Where{{Field: f.Field, Type: Ref, Cmp: Eq, Value: id}}, f.Sub),
+			Filters:   []Where{{Field: f.Field, Type: Ref, Cmp: Eq, Value: id}, {Cmp: All, Sub: f.Sub}},
 			SortField: "created_at", SortType: Time, Limit: 1,
 		})
 		return len(recs) > 0, err

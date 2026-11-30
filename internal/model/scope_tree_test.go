@@ -49,9 +49,10 @@ func TestScopeOfATreeIsBoundedInDepthSizeAndExists(t *testing.T) {
 	}{
 		"depth at the bound":        {[]Cond{nest(MaxScopeDepth)}, ""},
 		"depth over the bound":      {[]Cond{nest(MaxScopeDepth + 1)}, "deeper"},
-		"nodes at the bound":        {many(MaxScopeNodes), ""},
-		"nodes over the bound":      {many(MaxScopeNodes + 1), "more than"},
-		"nodes of a tree counted":   {[]Cond{CondAny(many(MaxScopeNodes)...)}, "more than"}, // the Any is one more
+		"a flat AND is not counted": {many(100), ""}, // as before nodes existed (a Promised behaviour)
+		"nodes at the bound":        {[]Cond{CondAny(many(MaxScopeNodes - 1)...)}, ""},
+		"nodes over the bound":      {[]Cond{CondAny(many(MaxScopeNodes)...)}, "more than"}, // the Any is one more
+		"a flat AND beside a tree":  {append(many(100), CondAny(many(MaxScopeNodes-1)...)), ""},
 		"exists at the bound":       {[]Cond{CondAny(slicesOf(MaxScopeExists, CondExists("share", "doc_id"))...)}, ""},
 		"exists over the bound":     {[]Cond{CondAny(slicesOf(MaxScopeExists+1, CondExists("share", "doc_id"))...)}, "Exists"},
 		"exists in an exists":       {[]Cond{CondExists("share", "doc_id", CondEq("level", 1))}, ""},
@@ -61,7 +62,9 @@ func TestScopeOfATreeIsBoundedInDepthSizeAndExists(t *testing.T) {
 		"ref to another":            {[]Cond{CondExists("share", "user_id")}, "not a Ref to doc"},
 		"sub names a wrong field":   {[]Cond{CondExists("share", "doc_id", CondEq("team", "a"))}, "not a field of share"},
 		"leaf in a tree is checked": {[]Cond{CondAny(CondEq("nope", 1))}, "not a field"},
-		"an empty In in a tree":     {[]Cond{CondAny(CondIn("team"))}, "list of 0"},
+		"an empty In at the top":    {[]Cond{CondIn("team")}, "list of 0"},
+		"an empty In in a tree":     {[]Cond{CondAny(CondIn("team"), CondEq("team", "a"))}, ""}, // false there
+		"an empty In in an exists":  {[]Cond{CondExists("share", "doc_id", CondIn("user_id"))}, ""},
 	} {
 		_, err := d.Scope(c.conds)
 		if c.fails == "" && err != nil || c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)) {

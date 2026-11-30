@@ -41,12 +41,12 @@ func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...a
 // Exists ("" for the table of the list itself, whose columns are unqualified); n numbers the aliases of the query. A leaf names
 // a column of t; an Any is (a OR b) and FALSE for none, an All is (a AND b) and TRUE for none; an Exists is
 // EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters.
-func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) string, n *int) ([]string, error) {
+func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) string, n *int, inTree bool) ([]string, error) {
 	var out []string
 	for _, f := range fs {
 		switch f.Cmp {
 		case model.Any, model.All:
-			parts, err := s.conds(t, alias, f.Sub, arg, n)
+			parts, err := s.conds(t, alias, f.Sub, arg, n, true)
 			if err != nil {
 				return nil, err
 			}
@@ -74,7 +74,7 @@ func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) st
 			}
 			*n++
 			ea := fmt.Sprintf("e%d", *n)
-			parts, err := s.conds(e, ea, f.Sub, arg, n)
+			parts, err := s.conds(e, ea, f.Sub, arg, n, true)
 			if err != nil {
 				return nil, err
 			}
@@ -86,6 +86,10 @@ func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) st
 		vals := []any{f.Value}
 		if op.List {
 			vals, _ = f.Value.([]any)
+		}
+		if ok && op.List && len(vals) == 0 && inTree && t.cols[f.Field] { // an empty In is FALSE inside a tree (at the top it is a mistake of the caller)
+			out = append(out, "FALSE")
+			continue
 		}
 		if !ok || len(vals) == 0 || len(vals) > model.MaxLimit || !t.cols[f.Field] {
 			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
@@ -126,7 +130,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		where = append(where, model.LiveSQL)
 	}
 	n := 0
-	parts, err := tx.s.conds(t, "", q.Filters, arg, &n)
+	parts, err := tx.s.conds(t, "", q.Filters, arg, &n, false)
 	if err != nil {
 		return nil, err
 	}
