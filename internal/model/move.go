@@ -1,0 +1,176 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// CodeMoveRefused is the field code of a write that is not a legal step of the moves a resource declares (the 400 invalid_record).
+const CodeMoveRefused = "move_refused"
+
+// ReservedMoves are the names of the operations every resource has: a move may not take one.
+var ReservedMoves = []string{"create", "get", "update", "patch", "delete", "restore", "search", "batch"}
+
+// Move is a named step of an Enum field: the write that sets Field to To on a record whose value is one of From (any value but To
+// when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag a move
+// that pays, deletes or sends outside carries, for the code that activates and approves (the catalogue's hi).
+type Move struct {
+	Name, Field, To string
+	From            []string
+	Any             bool
+	Input           []string
+	HighImpact      bool
+}
+
+// ID is the operationId of the move on r: "approve_order".
+func (m Move) ID(r Resource) string { return m.Name + "_" + r.Name }
+
+// Offered says whether a record in this state can take the move: its value of Field is one of From (any, for MoveAny).
+func (m Move) Offered(rec map[string]any) bool {
+	v, _ := rec[m.Field].(string)
+	return m.Any || slices.Contains(m.From, v)
+}
+
+// Makes says whether a record that holds old in the field and ends with new is this move's edge.
+func (m Move) Makes(old, new any) bool {
+	o, _ := old.(string)
+	n, ok := new.(string)
+	if !ok || n == o {
+		return false
+	}
+	if m.Any {
+		return true
+	}
+	return n == m.To && slices.Contains(m.From, o)
+}
+
+// Derive is the move a write of old to new is, for the rule and the outbox: want when the route names one, else the first
+// declared edge it makes (a MoveTo before a MoveAny), "" when it makes none. The error is the fault of a write that makes the
+// moves of two fields, or that is not the move want names; the engine holds it until the rule has answered.
+func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
+	var made []Move
+	for _, m := range r.Moves {
+		if m.Makes(old[m.Field], new[m.Field]) {
+			made = append(made, m)
+		}
+	}
+	var fields []string
+	for _, m := range made {
+		if !slices.Contains(fields, m.Field) {
+			fields = append(fields, m.Field)
+		}
+	}
+	var err error
+	switch {
+	case len(fields) > 1:
+		err = fmt.Errorf("the write makes moves of %s together: one move at a time", strings.Join(fields, " and "))
+	case want != "" && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }):
+		err = fmt.Errorf("the record cannot %s from where it is to what the body says", want)
+	}
+	if want != "" {
+		return want, err
+	}
+	if i := slices.IndexFunc(made, func(m Move) bool { return !m.Any }); i >= 0 {
+		return made[i].Name, err
+	}
+	if len(made) > 0 {
+		return made[0].Name, err
+	}
+	return "", err
+}
+
+// MoveByName is the move of that name, if r declares one.
+func (r Resource) MoveByName(name string) (Move, bool) {
+	i := slices.IndexFunc(r.Moves, func(m Move) bool { return m.Name == name })
+	if i < 0 {
+		return Move{}, false
+	}
+	return r.Moves[i], true
+}
+
+// checkMoves is the faults of the moves of r: a name that is reserved or repeated, a field that is no Enum, a value outside the
+// Enum, a self-loop, two moves with one (field, from, to), and an Input that is not a mutable field of the record.
+func (r Resource) checkMoves() (ps []*Problem) {
+	seen := map[string]bool{}
+	edges := map[string]bool{}
+	for _, m := range r.Moves {
+		fault := func(format string, args ...any) {
+			ps = append(ps, bad(r.Name, m.Field, "resource %q: move %q: "+format, append([]any{r.Name, m.Name}, args...)...))
+		}
+		switch {
+		case !ident.MatchString(m.Name):
+			fault("the name must match %s", ident)
+		case slices.Contains(ReservedMoves, m.Name):
+			fault("the name is one of the operations every resource has (%s)", strings.Join(ReservedMoves, " "))
+		case seen[m.Name]:
+			fault("the name is used by another move of the resource")
+		}
+		seen[m.Name] = true
+		f, ok := r.Field(m.Field)
+		if !ok || f.Type != String || len(f.Enum) == 0 {
+			fault("%q is no Enum field", m.Field)
+			continue
+		}
+		in := func(v string) bool { return slices.Contains(f.Enum, v) }
+		if !m.Any {
+			if !in(m.To) {
+				fault("To %q is not a value of the Enum of %s", m.To, m.Field)
+			}
+			if len(m.From) == 0 {
+				fault("a MoveTo needs From(...): the states it leaves (MoveAny leaves any)")
+			}
+			for _, v := range m.From {
+				switch {
+				case !in(v):
+					fault("From %q is not a value of the Enum of %s", v, m.Field)
+				case v == m.To:
+					fault("From and To are both %q: a move that goes nowhere", v)
+				default:
+					key := m.Field + "\x00" + v + "\x00" + m.To
+					if edges[key] {
+						fault("%s to %s of %s is also the edge of another move", v, m.To, m.Field)
+					}
+					edges[key] = true
+				}
+			}
+		}
+		for _, name := range m.Input {
+			switch g, ok := r.Field(name); {
+			case !ok:
+				fault("Input %q is no field of the resource", name)
+			case name == m.Field:
+				fault("Input %q is the field the move changes", name)
+			case g.Immutable || g.Generated:
+				fault("Input %q cannot be written after the record is created", name)
+			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Field == name }):
+				fault("Input %q is the field of another move", name)
+			}
+		}
+	}
+	return ps
+}
+
+// moveIDProblems finds the move whose operationId is another operation's: the six every resource has, "batch", "entry", or another
+// move's (resource "order_line" with the move "x" and resource "order" with the move "line_x" make one id).
+func moveIDProblems(rs []Resource) (ps []*Problem) {
+	taken := map[string]bool{"batch": true, "entry": true}
+	for _, r := range rs {
+		for _, p := range []string{"create_", "get_", "update_", "patch_", "delete_", "restore_"} {
+			taken[p+r.Name] = true
+		}
+		taken["list_"+r.Plural] = true
+	}
+	for _, r := range rs {
+		for _, m := range r.Moves {
+			if taken[m.ID(r)] {
+				ps = append(ps, bad(r.Name, m.Field, "resource %q: move %q: the operationId %q is another operation's", r.Name, m.Name, m.ID(r)))
+			}
+			taken[m.ID(r)] = true
+		}
+	}
+	return ps
+}

@@ -64,7 +64,11 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	mux := http.NewServeMux()
 	handlers := map[string]resourceHandler{}
 	offers := func(resource string, rec model.Record) []model.Action {
-		return handlers[resource].controlOps[offerKind(rec)]
+		h := handlers[resource]
+		return slices.DeleteFunc(slices.Clone(h.controlOps[offerKind(rec)]), func(a model.Action) bool { // a move is offered to a record that can take it
+			m, ok := h.r.MoveByName(string(a))
+			return ok && rec != nil && !m.Offered(rec)
+		})
 	}
 	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
@@ -116,7 +120,13 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
 			return
 		}
-		router.ServeHTTP(w, req.WithContext(model.WithAt(req.Context()))) // one instant for every rule and hook of the request
+		id := model.NewID()
+		if given, ok := model.ClientID(req.Header.Get(headerRequestID)); ok && o.trustID {
+			id = given
+		}
+		w.Header().Set(headerRequestID, id)
+		ctx := model.WithRequestID(model.WithAt(req.Context()), id) // one instant and one id for every rule and hook of the request
+		router.ServeHTTP(w, req.WithContext(ctx))
 	}), nil
 }
 
@@ -260,7 +270,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				return
 			}
 			if err := op.prepare(h.r, body); err != nil {
-				if op.Body == bodyPatch { // a patch is not checked here: what Prepare says is the server's to classify
+				if op.Body == bodyPatch || op.Body == bodyMove { // a patch is not checked here: what Prepare says is the server's to classify
 					h.fail(w, req, err)
 				} else {
 					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})

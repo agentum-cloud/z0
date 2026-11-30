@@ -33,9 +33,13 @@ const (
 // time of the request, set once by the handler: the rules and hooks of one request, and of the probe that draws a document, see
 // one instant. Writers is the stored set of the actors that wrote the record of Old, or a part of it (an edge with Part), for a resource
 // that keeps one (a method Writers() bool that returns true); nil for a create, a get, a list and a resource that keeps none.
+// Move is the name of the declared move the write is ("" for none): the one a route names, or else the edge the final Old and New
+// make, whichever route the write came by. ID is the id of the request, set once by the caller of the engine ("" when none is set).
 type Request struct {
 	Resource, Actor string
 	Op              Action
+	Move            string
+	ID              string
 	IncludeDeleted  bool
 	Old, New        map[string]any
 	At              time.Time

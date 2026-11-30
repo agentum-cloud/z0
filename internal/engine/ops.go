@@ -47,12 +47,12 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 // emit enqueues the message of a write that succeeded, in the transaction of the write: it is the one place the outbox is
 // written, so every Op below ends with it and a refused write (which returns before) leaves nothing. The message holds
 // ids and metadata, never the record's data. It does nothing when no handler is registered (the resource says so).
-func emit(tx model.Tx, r model.Resource, op model.Action, rec model.Record, by model.Stamp) error {
+func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, move string, rec model.Record, by model.Stamp) error {
 	if !r.Outbox {
 		return nil
 	}
 	id, _ := rec["id"].(string)
-	return tx.Enqueue(model.Message{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: string(op), Version: model.Version(rec), Actor: by.By, At: by.At})
+	return tx.Enqueue(model.Message{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: string(op), Action: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At})
 }
 
 // bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers
@@ -128,7 +128,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	if err != nil {
 		return nil, err
 	}
-	return model.Hide(r, rec), emit(tx, r, op, rec, by) // the answer holds no Secret; the hook, the rule and the store had it
+	return model.Hide(r, rec), emit(ctx, tx, r, op, derived(ctx, r, old, rec), rec, by) // the answer holds no Secret; the hook, the rule and the store had it
 }
 
 // done is the answer of an operation on a record that exists: what its commit returned, and true when it returned the record
@@ -177,7 +177,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		return nil, nil, false, err
 	}
 	req := request(ctx, r, op)
-	req.Old = old
+	req.Old, req.Move = old, wantFrom(ctx)                              // the route's move for the hook; the rule is asked the derived one, which a route's wins
 	hide := func(err error) (model.Record, model.Record, bool, error) { // the answer to a refusal of this record
 		_, can, gerr := get(ctx, tx, r, id, !model.IsLive(old)) // what a GET of this record would return
 		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
@@ -221,9 +221,19 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		if err := checkImmutable(r, old, rec); err != nil {
 			return fault(err)
 		}
+		req.Move = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
 	}
 	req.New = rec
 	sc, err := scope(ctx, tx, r, req)
+	if m, ok := r.MoveByName(req.Move); ok && err == nil && rec != nil && len(edits(r, m, old, rec)) > 0 {
+		// the move and another edit: the rule is asked for the edits as well, and the record must be in both scopes
+		plain := req
+		plain.Move = ""
+		var more []model.Where
+		if more, err = scope(ctx, tx, r, plain); err == nil {
+			sc = append(sc, more...)
+		}
+	}
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
 		return hide(err)
 	}
@@ -254,6 +264,11 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	}
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
+	}
+	if rec != nil {
+		if err := checkMoves(ctx, r, old, rec); err != nil {
+			return nil, false, err
+		}
 	}
 	return end(old, rec)
 }

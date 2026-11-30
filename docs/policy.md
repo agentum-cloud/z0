@@ -162,6 +162,10 @@ that is the invariant holding.
 POST /batch and the MCP `run` tool call the same code as the resource paths: a delete a rule refuses is refused in a
 batch item (403, and the batch is rolled back) and through MCP as it is on `DELETE`.
 
+## The move and the request id
+
+`Request.Move` is the name of the declared move (`z0.MoveTo`, `z0.MoveAny`) the write is, "" for none: the route `POST /orders/{id}/pay` sets it, and so does a PATCH that makes the same edge, so a Rule that gates `pay` cannot be skipped by `PATCH {"status":"paid"}`. It is set after the Hook, before the Rule. The control of a move in a document is asked with the same `Move`, `New` equal to `Old` with the field set to where the move goes and the input fields left out (an absent input is unknown: allow when some value would pass); only a denial, or a scope that leaves the record out, hides the control. A write that is a move and edits another field asks the Rule twice, with `Move` set and then with it empty, and the record must be in both scopes. `Request.ID` is the id of the request (a UUID version 4), the same for every item of a `/batch`, in `Event.RequestID` and the `X-Request-Id` header of the answer: one id from the request to the approval and the outbox event.
+
 ## An example
 
 A document belongs to a team, a member puts a user in a team, and a user acts on the documents of their teams. The rule of

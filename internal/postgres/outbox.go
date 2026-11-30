@@ -19,24 +19,30 @@ var (
 	outboxSel  = selectList(model.OutboxTable)
 	// a message is written pending, with no attempt and due when it was written; the claim columns and the error stay NULL
 	outboxIns = insertStmt(model.OutboxTable, map[string]string{"id": "$1", "resource": "$2", "record_id": "$3", "op": "$4", "version": "$5",
-		"actor": "$6", "created_at": "$7", "status": "'pending'", "attempts": "0", "due_at": "$7"})
+		"actor": "$6", "created_at": "$7", "status": "'pending'", "attempts": "0", "due_at": "$7", "action": "$8", "request_id": "$9"})
 )
 
 func scanMessage(row pgx.Row) (model.Message, error) {
 	var (
-		m               model.Message
-		actor, by, lerr *string
-		until           *time.Time
+		m                            model.Message
+		actor, by, lerr, action, rid *string
+		until                        *time.Time
 	)
 	err := row.Scan(receivers(model.OutboxTable, map[string]any{"id": &m.ID, "resource": &m.Resource, "record_id": &m.RecordID, "op": &m.Op,
 		"version": &m.Version, "actor": &actor, "created_at": &m.At, "status": &m.Status, "attempts": &m.Attempts, "due_at": &m.Due,
-		"claimed_by": &by, "claimed_until": &until, "last_error": &lerr})...)
+		"claimed_by": &by, "claimed_until": &until, "last_error": &lerr, "action": &action, "request_id": &rid})...)
 	m.At, m.Due = m.At.UTC(), m.Due.UTC()
 	if actor != nil {
 		m.Actor = *actor
 	}
 	if by != nil {
 		m.ClaimedBy = *by
+	}
+	if action != nil {
+		m.Action = *action
+	}
+	if rid != nil {
+		m.RequestID = *rid
 	}
 	if until != nil {
 		m.ClaimedUntil = until.UTC()
@@ -59,7 +65,7 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 		return model.ErrReadOnly
 	}
 	_, err := tx.q.Exec(tx.ctx, outboxIns,
-		m.ID, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At)
+		m.ID, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Action), nullable(m.RequestID))
 	return err
 }
 

@@ -29,7 +29,7 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 // request is the model.Request of op on r for the actor and the instant of ctx: the one place a Request is made. A write sets
 // Old on it once, gives it to its hook, then sets New and gives it to the rule.
 func request(ctx context.Context, r model.Resource, op model.Action) model.Request {
-	return model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, At: model.AtFrom(ctx)}
+	return model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx)}
 }
 
 // asked is req as a rule or a hook gets it: copies of Old and New, which they may keep or change, with the set of writers cut out

@@ -33,6 +33,8 @@ type Resource struct {
 	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
 	Outbox bool
+	// Moves are the named steps of the Enum fields of the resource (see Move).
+	Moves []Move
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
 	Writers bool
 }
@@ -199,6 +201,7 @@ func (r Resource) check() (ps []*Problem) {
 		}
 	}
 	ps = append(ps, r.checkUniques()...)
+	ps = append(ps, r.checkMoves()...)
 	// the filter parameters are made from sound fields only
 	params := map[string]bool{}
 	for _, lp := range ListParams {
@@ -306,6 +309,7 @@ func ValidateAll(rs []Resource) error {
 	}
 	ps = append(ps, edgeProblems(rs)...)
 	ps = append(ps, schemaIDProblems(rs)...)
+	ps = append(ps, moveIDProblems(rs)...)
 	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {
 		taken[r.Plural] = true

@@ -72,6 +72,10 @@ type Event struct {
 	Version  int64
 	Actor    string
 	At       time.Time
+
+	Action string
+
+	RequestID string
 	// contains filtered or unexported fields
 }
 
@@ -155,6 +159,20 @@ func Lt(field string, v any) Filter
 
 func Lte(field string, v any) Filter
 
+type Move struct {
+	// contains filtered or unexported fields
+}
+
+func (m Move) From(values ...string) Move
+
+func (m Move) HighImpact() Move
+
+func (m Move) Input(fields ...string) Move
+
+func MoveAny(name, field string) Move
+
+func MoveTo(name, field, to string) Move
+
 func New(schemas []Interface, opts ...Option) (*App, error)
 
 type Op = model.Action
@@ -196,6 +214,8 @@ type Request = model.Request
 type Request struct {
 	Resource, Actor string
 	Op              Action
+	Move            string
+	ID              string
 	IncludeDeleted  bool
 	Old, New        map[string]any
 	At              time.Time
@@ -239,6 +259,8 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option
 func WithPool(pool *pgxpool.Pool) Option
 
 func WithPublic(h http.Handler, paths ...string) Option
+
+func WithRequestIDHeader() Option
 
 func WithoutExplorer() Option
 

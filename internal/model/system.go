@@ -185,6 +185,23 @@ func AtFrom(ctx context.Context) time.Time {
 	return time.Now()
 }
 
+type requestIDKey struct{}
+
+// WithRequestID returns a context that carries the id of the request: the one it already carries, else id. The handler calls it
+// once for each request; the hook, the rule and the outbox message of every write of it see that one id.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	if _, ok := ctx.Value(requestIDKey{}).(string); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+// RequestIDFrom returns the id of the request that ctx carries, "" when it carries none.
+func RequestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
 // set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.
 func (s Stamp) set(rec Record, prefix string) {
 	rec[prefix+"_at"] = TimeText(s.At)

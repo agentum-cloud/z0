@@ -309,6 +309,22 @@ The same hook is in `examples/policy`, and runs there. The contract:
   live changes nothing and asks no hook. An idempotent replay (the same `Idempotency-Key`) runs no hook. The probe that draws a hypermedia
   document runs no hook, so a control may be offered that the hook refuses. `/batch` and the MCP `run` tool call the same code.
 
+### Moves
+
+A schema names the steps of an Enum field with a method `Moves() []z0.Move`:
+
+```text
+func (Order) Moves() []z0.Move {
+	return []z0.Move{
+		z0.MoveTo("pay", "status", "paid").From("new"),
+		z0.MoveTo("cancel", "status", "cancelled").From("new", "paid").Input("cancel_reason").HighImpact(),
+		z0.MoveAny("reopen", "status"), // from any state, to the value of the body's `status`
+	}
+}
+```
+
+Each move is `POST /orders/{id}/pay` (a live record, `If-Match` required, an Idempotency-Key, a body of the Input fields only; none when there is no input), a control of the hypermedia document on a record whose value is in `From` (with `fields` for the input), an operation `pay` of `/batch` and a tool of MCP. A write that makes a declared edge by any route, a PATCH too, is that move: `Request.Move` names it for the Rule and the outbox (`Event.Action`), and for Casbin the act is the move's name instead of `patch`. A write that makes the moves of two fields, or is not the move a route names, is a 400 `invalid_record` with the field code `move_refused`; a move plus an edit of another field asks the Rule twice (the move, then the plain `patch`) and needs both. A reason is a field (`cancel_reason`), named by `Input`. Refused at start: a name among `create get update patch delete restore search batch` or one that makes another operation's id, two moves with one name or one (field, from, to), a move that goes nowhere, a value outside the Enum, and an Input that is not a mutable field of the record, is the move's own field or is another move's. `HighImpact()` marks a move that pays, deletes or sends outside, for the code that activates and approves.
+
 ## 3. Run
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.

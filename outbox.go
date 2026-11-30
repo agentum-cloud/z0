@@ -30,6 +30,11 @@ type Event struct {
 	Version  int64     // the record's version after the write
 	Actor    string    // who wrote, "" when no actor
 	At       time.Time // when the write was made
+	// Action is the name of the declared move the write was ([Move]), "" when it was none; Experimental.
+	Action string
+	// RequestID is the id of the request that made the write, the one the answer carried in X-Request-Id ("" for a write that came
+	// from no request); Experimental.
+	RequestID string
 }
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.
@@ -53,7 +58,7 @@ func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
 		return func() {}
 	}
 	r := outbox.New(s, func(ctx context.Context, m model.Message) error {
-		e := Event{ID: m.ID, Resource: m.Resource, RecordID: m.RecordID, Op: Op(m.Op), Version: m.Version, Actor: m.Actor, At: m.At}
+		e := Event{ID: m.ID, Resource: m.Resource, RecordID: m.RecordID, Op: Op(m.Op), Version: m.Version, Actor: m.Actor, At: m.At, Action: m.Action, RequestID: m.RequestID}
 		var errs []error
 		for _, h := range c.handlers {
 			if len(h.resources) == 0 || slices.Contains(h.resources, e.Resource) {

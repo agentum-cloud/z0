@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -131,6 +132,16 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Action, 
 	// ponytail: each Exists of the scope that this reaches is one read of the transaction, for each record and each control of a page
 	// (the memo shares only equal reads); judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)
+	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
+		req.Op, req.Move = model.ActionPatch, m.Name
+		rec = maps.Clone(old)
+		if !m.Any {
+			rec[m.Field] = m.To
+		}
+		for _, in := range m.Input {
+			delete(rec, in)
+		}
+	}
 	req.Old, req.New = old, rec
 	fs, err := scopeWith(ctx, rd, r, req)
 	if ref, refused := errors.AsType[*model.Refusal](err); refused {

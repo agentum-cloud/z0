@@ -38,7 +38,7 @@ func link(href string) map[string]any { return map[string]any{"href": href} }
 // bodyType is the media type of the body an operation takes, "" for none.
 func bodyType(b bodyKind) string {
 	switch b {
-	case bodyRecord, bodyCreate:
+	case bodyRecord, bodyCreate, bodyMove:
 		return "application/json"
 	case bodyPatch:
 		return "application/merge-patch+json"
@@ -111,12 +111,15 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || denied.Has(h.r.Name, id, model.Action(op.Name)) {
+		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Action(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
+		}
+		if op.Move != nil && op.Body == bodyMove {
+			c["fields"] = h.moveFields(req, *op.Move)
 		}
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
@@ -333,4 +336,16 @@ func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engin
 		return nil
 	}
 	return d
+}
+
+// moveFields is the _fields of the control of a move: the Input fields (and, for a MoveAny, the field it ends in), as the resource's
+// own _fields say them.
+func (h resourceHandler) moveFields(req *http.Request, m model.Move) []map[string]any {
+	var out []map[string]any
+	for _, d := range h.fields(req) {
+		if n, _ := d["name"].(string); slices.Contains(m.Input, n) || m.Any && n == m.Field {
+			out = append(out, d)
+		}
+	}
+	return out
 }

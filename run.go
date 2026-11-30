@@ -34,6 +34,7 @@ type Option func(*config)
 type config struct {
 	basePath   string
 	noExplorer bool
+	requestID  bool // WithRequestIDHeader
 	noMCP      bool
 	pool       *pgxpool.Pool
 	memory     bool
@@ -77,6 +78,12 @@ func (c config) handlerFor() []string {
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
 func WithBasePath(path string) Option { return func(c *config) { c.basePath = path } }
+
+// WithRequestIDHeader makes the API take the id of a request from its X-Request-Id header when that is a UUID version 4 in lower
+// case, for a service behind a proxy that sets it; any other value is dropped, never logged, and replaced. Without it every request
+// gets an id of the API's own. Either way the id is [Request].ID, [Event].RequestID of what the request wrote and the X-Request-Id
+// header of the answer (of an Idempotency-Key replay: the id of the request that made the answer).
+func WithRequestIDHeader() Option { return func(c *config) { c.requestID = true } }
 
 // WithoutExplorer leaves out the page at /_explorer, which draws the links, fields and controls of what it opens.
 func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
@@ -367,6 +374,9 @@ func newMCP(api http.Handler, c config) (*sdk.Server, error) {
 // newAPI serves the resources over store, and their OpenAPI document at /openapi.json.
 func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
+	if c.requestID {
+		ropts = append(ropts, rest.WithRequestIDHeader())
+	}
 	if len(c.handlers) > 0 {
 		var err error
 		if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {

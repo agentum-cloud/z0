@@ -56,6 +56,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == code })
 		}
 	}
+	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Moves) > 0 }) {
+		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeMoveRefused })
+	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
 		schemas[r.Name] = schema(r)
@@ -187,6 +190,8 @@ func specOperation(r model.Resource, op operation) obj {
 	case bodyCreate: // the one write that may carry an id
 		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}
+	case bodyMove:
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}}
 	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
@@ -344,6 +349,26 @@ func patchSchema(r model.Resource) obj {
 		props[f.Name] = c
 	}
 	return obj{"type": "object", "properties": props, "additionalProperties": false}
+}
+
+// moveSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
+func moveSchema(r model.Resource, m model.Move) obj {
+	all := patchSchema(r)["properties"].(obj)
+	props := obj{}
+	for _, f := range m.Input {
+		props[f] = all[f]
+	}
+	s := obj{"type": "object", "properties": props, "additionalProperties": false}
+	if m.Any {
+		props[m.Field] = model.JSONSchema(mustField(r, m.Field), true)
+		s["required"] = []string{m.Field}
+	}
+	return s
+}
+
+func mustField(r model.Resource, name string) model.Field {
+	f, _ := r.Field(name)
+	return f
 }
 
 // expandParam is the parameter expand of a list or a get of r, nil when r has no edge: z0 Hypermedia only, the names of its edges.

@@ -20,7 +20,8 @@ import (
 // Schema is embedded in the struct that declares one resource; the struct's name is the resource's name. It declares fields with a
 // method Fields() []Field, may name its plural with Plural() string, and may declare references to other resources with
 // Edges() []Edge, unique constraints over several fields with Indexes() []Index, and a policy with Policy() Rule. A method
-// Writers() bool that returns true makes the table keep the set of actors that wrote each record (Request.Writers).
+// Writers() bool that returns true makes the table keep the set of actors that wrote each record (Request.Writers), and a method
+// Moves() []Move names the steps of its Enum fields (see [Move]).
 //
 //	type Order struct{ z0.Schema }
 //
@@ -178,6 +179,8 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	if k, ok := v.(interface{ Writers() bool }); ok {
 		r.Writers = k.Writers()
 	}
+	ms, merrs := moves(v, r.Name, w)
+	r.Moves, errs = ms, append(errs, merrs...)
 	if _, ok := v.(interface{ Hook() Hook }); !ok {
 		if msg := methodFault(v, r.Name, "Hook", "Hook() z0.Hook"); msg != "" {
 			errs = append(errs, w.at("", msg))

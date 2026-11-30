@@ -273,6 +273,8 @@ func batchRequestBody(rs []model.Resource) obj {
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name}
 			case bodyPatch:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
+			case bodyMove:
+				props["body"] = moveSchema(r, *row.Move)
 			}
 			if row.Body != bodyNone {
 				required = append(required, "body")

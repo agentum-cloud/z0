@@ -43,6 +43,7 @@ const (
 	bodyCreate          // the fields of a record, and the id it may choose
 	bodyRecord          // the fields of a record
 	bodyPatch           // a JSON Merge Patch of them
+	bodyMove            // an object of the input fields of a move (and the field it ends in, for a MoveAny)
 	bodyBatch           // a list of operations
 )
 
@@ -96,6 +97,7 @@ type operation struct {
 	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
 	Hooked     bool // the Hook of the resource runs on its record: a refusal is a 422
 	Outcomes   []outcome
+	Move       *model.Move // the move this row is, nil for any other
 	// serve is what a read does (a row with no run); run is what a write does, in a transaction: the routes and /batch both call
 	// it. found is false when there is no record it can be done to. A row with neither is refused when the Handler is made.
 	serve func(h resourceHandler, w http.ResponseWriter, req *http.Request)
@@ -107,7 +109,7 @@ func (op operation) prepare(r model.Resource, rec model.Record) error {
 	switch op.Body {
 	case bodyCreate:
 		return engine.PrepareCreate(r, rec)
-	case bodyPatch:
+	case bodyPatch, bodyMove:
 		return engine.Prepare(r, rec, true) // a patch is checked after it is merged
 	}
 	return engine.PrepareReplace(r, rec)
@@ -134,6 +136,9 @@ var moreRows func(model.Resource) []operation
 // operations lists the operations of r, in a fixed order.
 func operations(r model.Resource) []operation {
 	rows := table(r)
+	for _, m := range r.Moves {
+		rows = append(rows, moveRow(r, m))
+	}
 	if moreRows != nil {
 		rows = append(rows, moreRows(r)...)
 	}
@@ -141,10 +146,6 @@ func operations(r model.Resource) []operation {
 }
 
 func table(r model.Resource) []operation {
-	words := func(id string) string { // "list_orders" reads "List orders"
-		w := strings.ReplaceAll(id, "_", " ")
-		return strings.ToUpper(w[:1]) + w[1:]
-	}
 	op := func(name, id, method, path string, o operation) operation {
 		o.Name, o.ID, o.Method, o.Path = name, id, method, path
 		if o.Summary == "" {
@@ -218,4 +219,28 @@ func batchOperation() operation {
 			{412, "an operation's if_match is not the version of its record; nothing was done", always},
 		},
 	}
+}
+
+// moveRow is the row of a declared move: POST /{id}/{name} on a live record, with If-Match, a body of the Input fields only (none
+// when the move has no input and does not end in a value of the body's choosing), and the write of engine.OpMove. Its Op stays patch
+// for the rule; the From check is the engine's, after the rule and the version.
+func moveRow(r model.Resource, m model.Move) operation {
+	body := bodyNone
+	if len(m.Input) > 0 || m.Any {
+		body = bodyMove
+	}
+	return operation{
+		Name: m.Name, ID: m.ID(r), Method: http.MethodPost, Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: onRecord, Move: &m,
+		Needs: stateLive, Writes: true, Body: body, Hooked: true, Result: resultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: true,
+		run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+			return engine.OpMove(ctx, tx, r, m, id, body, by, ifMatch)
+		},
+		Outcomes: []outcome{{400, "the body is not valid, or the record cannot take the move from where it is (move_refused)", always}, {404, textNotFound, always}, {409, textClash, ifUnique}, {409, textBusy, ifNotUnique}},
+	}
+}
+
+// words reads "list_orders" as "List orders".
+func words(id string) string {
+	w := strings.ReplaceAll(id, "_", " ")
+	return strings.ToUpper(w[:1]) + w[1:]
 }
