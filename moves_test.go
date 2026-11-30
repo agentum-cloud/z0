@@ -274,7 +274,7 @@ func (Wrong) Moves() []Move { return wrongMoves }
 func TestBadMovesAreRefusedAtStart(t *testing.T) {
 	for want, ms := range map[string][]Move{
 		"the name is one of the operations":  {MoveTo("patch", "s", "b").From("a")},
-		"the name is used by another move":   {MoveTo("go", "s", "b").From("a"), MoveTo("go", "s", "a").From("b")},
+		"the name is used by another move":   {MoveTo("proceed", "s", "b").From("a"), MoveTo("proceed", "s", "a").From("b")},
 		"is also the edge of another move":   {MoveTo("x", "s", "b").From("a"), MoveTo("y", "s", "b").From("a")},
 		"a move that goes nowhere":           {MoveTo("x", "s", "a").From("a")},
 		"is not a value of the Enum":         {MoveTo("x", "s", "zzz").From("a")},

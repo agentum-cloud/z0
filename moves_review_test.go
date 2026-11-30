@@ -212,14 +212,14 @@ type (
 func (FooBarBaz) Fields() []Field { return []Field{Enum("s").Values("a", "b").Default("a")} }
 func (BarBaz) Fields() []Field    { return []Field{Enum("s").Values("a", "b").Default("a")} }
 func (Listed) Fields() []Field    { return []Field{Enum("s").Values("a", "b").Default("a")} }
-func (FooBarBaz) Moves() []Move   { return []Move{MoveTo("go", "s", "b").From("a")} }
-func (BarBaz) Moves() []Move      { return []Move{MoveTo("go_foo", "s", "b").From("a")} }
+func (FooBarBaz) Moves() []Move   { return []Move{MoveTo("run", "s", "b").From("a")} }
+func (BarBaz) Moves() []Move      { return []Move{MoveTo("run_foo", "s", "b").From("a")} }
 func (Listed) Moves() []Move      { return []Move{MoveTo("list_x", "s", "b").From("a")} }
 func (Listed) Plural() string     { return "x_listed" }
 
 func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
 	for name, schemas := range map[string][]Interface{
-		"two resources":          {FooBarBaz{}, BarBaz{}}, // go_foo_bar_baz twice
+		"two resources":          {FooBarBaz{}, BarBaz{}}, // run_foo_bar_baz twice
 		"the list of a resource": {Listed{}},              // list_x_listed
 	} {
 		if _, err := New(schemas, InMemory()); err == nil || !strings.Contains(err.Error(), "is another operation's") {

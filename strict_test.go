@@ -110,7 +110,7 @@ func (StrictWrong) Fields() []Field { return strictWrong }
 func (StrictWrong) Moves() []Move   { return strictWrongMoves }
 
 func TestAStrictFieldIsRefusedAtStartWithoutItsParts(t *testing.T) {
-	to := []Move{MoveTo("go", "s", "b").From("a")}
+	to := []Move{MoveTo("proceed", "s", "b").From("a")}
 	for want, tc := range map[string]struct {
 		f  Field
 		ms []Move
