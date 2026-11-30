@@ -31,12 +31,12 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Where{
-		{"team", String, Eq, "a"},
-		{"owner_id", Ref, In, []any{"3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"}},
-		{"pages", Int, Eq, json.Number("3")},
-		{"public", Bool, Eq, true},
-		{"created_at", Time, Eq, "2026-01-02T03:04:05Z"},
-		{"id", Ref, Eq, "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
+		{Field: "team", Type: String, Cmp: Eq, Value: "a"},
+		{Field: "owner_id", Type: Ref, Cmp: In, Value: []any{"3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"}},
+		{Field: "pages", Type: Int, Cmp: Eq, Value: json.Number("3")},
+		{Field: "public", Type: Bool, Cmp: Eq, Value: true},
+		{Field: "created_at", Type: Time, Cmp: Eq, Value: "2026-01-02T03:04:05Z"},
+		{Field: "id", Type: Ref, Cmp: Eq, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
 	}
 	if len(fs) != len(want) {
 		t.Fatalf("%d filters, want %d: %v", len(fs), len(want), fs)
@@ -107,11 +107,11 @@ func TestMatches(t *testing.T) {
 		"a null":        {Record{"team": "a"}, false},
 		"no conditions": {Record{}, false},
 	} {
-		if got := Matches(fs, c.rec); got != c.want {
+		if got, _ := Matches(nil, fs, c.rec); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	if !Matches(nil, Record{}) {
+	if got, _ := Matches(nil, nil, Record{}); !got {
 		t.Error("no filter is every record")
 	}
 }
@@ -169,7 +169,7 @@ func TestRangeAndOwnerScopes(t *testing.T) {
 		"above":         {rec("4", "alice"), false},
 		"another owner": {rec("2", "carol"), false},
 	} {
-		if got := Matches(fs, c.rec); got != c.want {
+		if got, _ := Matches(nil, fs, c.rec); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
@@ -189,7 +189,7 @@ func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
 				t.Errorf("%s %s: %v", f, op, err)
 				continue
 			}
-			if got := Matches(fs, rec); got != want {
+			if got, _ := Matches(nil, fs, rec); got != want {
 				t.Errorf("%s %s its own value: %v, want %v", f, op, got, want)
 			}
 		}
@@ -222,7 +222,7 @@ func TestInOwnerScope(t *testing.T) {
 		"no creator":                          {rec(nil, ""), false},
 		"no updater":                          {rec("bob", nil), false},
 	} {
-		if got := Matches(fs, c.rec); got != c.want {
+		if got, _ := Matches(nil, fs, c.rec); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}

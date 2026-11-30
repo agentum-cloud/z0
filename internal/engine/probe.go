@@ -137,7 +137,11 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Action, 
 	if err != nil {
 		return false, err
 	}
-	return old != nil && !model.Matches(fs, old), nil // a create has no record to leave out; its New is nil
+	if old == nil { // a create has no record to leave out; its New is nil
+		return false, nil
+	}
+	in, err := model.Matches(p.tx, fs, old)
+	return !in, err
 }
 
 // Probe is the probe of the document of a write's answer: it reads the record id of r, in any state, in a View of s and says

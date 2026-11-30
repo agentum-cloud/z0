@@ -12,11 +12,18 @@ import (
 
 // Where is one condition of a list: the field, a comparison and a value in its
 // Record form (a string, a json.Number or a bool). A NULL never matches.
+//
+// A Where of Cmp Any, All or Exists is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
+// holds, none is false; All: every one holds, none is true). Exists is the live records of Resource whose Field (a Ref to the
+// record in hand) holds the record's id and that satisfy every Sub. A Store reads them from the table of Cmps for a comparison
+// and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
 type Where struct {
-	Field string
-	Type  Type
-	Cmp   Cmp
-	Value any
+	Field    string
+	Type     Type
+	Cmp      Cmp
+	Value    any
+	Sub      []Where
+	Resource string
 }
 
 // Cmp is the comparison of a Where. Cmps is its one table: a Store, the filter parameters and OpenAPI all read it, so a
@@ -30,6 +37,23 @@ const (
 	Lt  Cmp = "lt"
 	Lte Cmp = "lte"
 	In  Cmp = "in" // the value of its Where is a []any of one to MaxLimit values of the field
+)
+
+// The nodes of a scope's tree. They are not rows of Cmps (a filter parameter and an OpenAPI description never offer them), and
+// are not typed Cmp, which the stability test reads as a suffix of the wire.
+const (
+	Any    = Cmp("any")
+	All    = Cmp("all")
+	Exists = Cmp("exists")
+)
+
+// The bounds of a scope's tree (tuning, not promised): a flat OR of ANDs of the same rule grows past 65,000 terms against 52 nodes of
+// a tree, so a rule's tree is cut off at a depth and a size, and an Exists is a read of the transaction (a write asks it of the record
+// in hand), so it is counted on its own.
+const (
+	MaxScopeDepth  = 4  // nested Any, All and Exists
+	MaxScopeNodes  = 64 // every condition of the tree, leaves and nodes
+	MaxScopeExists = 8  // Exists nodes of the tree
 )
 
 // CmpInfo says what a Cmp means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of
@@ -95,19 +119,26 @@ func FilterDigest(fs []Where) string {
 	if len(fs) == 0 {
 		return ""
 	}
-	type wire struct { // the keys are written here, so renaming a Go field cannot change a digest
-		Field string `json:"field"`
-		Type  string `json:"type"`
-		Op    Cmp    `json:"op"`
-		Value any    `json:"value"`
-	}
-	ws := make([]wire, len(fs))
-	for i, f := range fs {
-		ws[i] = wire{f.Field, Types[f.Type].Name, f.Cmp, f.Value}
-	}
-	b, _ := json.Marshal(ws)
+	b, _ := json.Marshal(digestWire(fs))
 	sum := sha256.Sum256(b)
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
+}
+
+type wire struct { // the keys are written here, so renaming a Go field cannot change a digest
+	Field string `json:"field"`
+	Type  string `json:"type"`
+	Op    Cmp    `json:"op"`
+	Value any    `json:"value"`
+	Sub   []wire `json:"sub,omitempty"` // a node's conditions; a comparison writes none, so its digest is what it was before nodes
+	Res   string `json:"res,omitempty"`
+}
+
+func digestWire(fs []Where) []wire {
+	ws := make([]wire, len(fs))
+	for i, f := range fs {
+		ws[i] = wire{f.Field, Types[f.Type].Name, f.Cmp, f.Value, digestWire(f.Sub), f.Resource}
+	}
+	return ws
 }
 
 func EncodeCursor(key string, desc bool, fs []Where, last Record) string {

@@ -130,8 +130,8 @@ func decodeKept(value []byte) (response, error) {
 
 // replayable says whether the kept answer res may be sent again: only when a GET of the kept record by the actor would be
 // answered now. The rule of the record's resource is asked once with the op get (once for each resource of a batch) and the
-// snapshot in res, not the record as it is now, is tested against the scope it gives; no row is read, so a record that was
-// deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while
+// snapshot in res, not the record as it is now, is tested against the scope it gives; no row of the record is read (an Exists of
+// the scope asks for the rows that point at it), so a record that was deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while
 // another resource has one) is an error; false is a record outside the scope. In a batch every record is tested against the
 // resource of its own operation, and one refusal refuses the whole replay, without saying which item. With no policy nothing
 // is asked, so the answer is the one kept.
@@ -166,7 +166,11 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res respon
 			}
 			scopes[it.r.Name] = fs
 		}
-		visible = visible && model.Matches(fs, it.rec)
+		in, err := model.Matches(tx, fs, it.rec)
+		if err != nil {
+			return false, err
+		}
+		visible = visible && in
 	}
 	return visible, nil
 }

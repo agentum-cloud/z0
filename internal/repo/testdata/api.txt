@@ -2,7 +2,11 @@
 
 type Action string
 
+func All(fs ...Filter) Filter
+
 func Allow(filters ...Filter) Decision
+
+func Any(fs ...Filter) Filter
 
 type App struct {
 	// contains filtered or unexported fields
@@ -68,6 +72,8 @@ type Event struct {
 	At       time.Time
 	// contains filtered or unexported fields
 }
+
+func Exists(resource, refField string, fs ...Filter) Filter
 
 type Field interface {
 	Info() FieldInfo

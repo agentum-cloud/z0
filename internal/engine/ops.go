@@ -97,7 +97,10 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err != nil {
 		return nil, err
 	}
-	if !model.Matches(sc, rec) {
+	if in, err := model.Matches(tx, sc, rec); err != nil || !in {
+		if err != nil {
+			return nil, err
+		}
 		return nil, &model.Refusal{Resource: r.Name}
 	}
 	return commit(ctx, tx, r, model.ActionCreate, rec, by)
@@ -172,11 +175,17 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	if err != nil {
 		return nil, nil, false, err
 	}
-	if rec != nil && !model.Matches(sc, rec) {
-		return hide(&model.Refusal{Resource: r.Name})
+	if rec != nil {
+		in, err := model.Matches(tx, sc, rec)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if !in {
+			return hide(&model.Refusal{Resource: r.Name})
+		}
 	}
-	if !model.Matches(sc, old) {
-		return nil, nil, false, nil
+	if in, err := model.Matches(tx, sc, old); err != nil || !in {
+		return nil, nil, false, err
 	}
 	return old, rec, true, nil
 }

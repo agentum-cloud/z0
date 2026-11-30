@@ -37,21 +37,51 @@ func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...a
 	return out, rows.Err()
 }
 
-func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
-	t, err := tx.s.table(resource)
-	if err != nil {
-		return nil, err
-	}
-	var where []string
-	var args []any
-	arg := func(v any) string { // a value is always a parameter, never part of the SQL text
-		args = append(args, v)
-		return fmt.Sprintf("$%d", len(args))
-	}
-	if !q.IncludeDeleted {
-		where = append(where, model.LiveSQL)
-	}
-	for _, f := range q.Filters {
+// conds is the SQL of the filters fs of the table t, one condition for each, to be ANDed. alias names t in the subquery of an
+// Exists ("" for the table of the list itself, whose columns are unqualified); n numbers the aliases of the query. A leaf names
+// a column of t; an Any is (a OR b) and FALSE for none, an All is (a AND b) and TRUE for none; an Exists is
+// EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters.
+func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) string, n *int) ([]string, error) {
+	var out []string
+	for _, f := range fs {
+		switch f.Cmp {
+		case model.Any, model.All:
+			parts, err := s.conds(t, alias, f.Sub, arg, n)
+			if err != nil {
+				return nil, err
+			}
+			sep, none := " OR ", "FALSE"
+			if f.Cmp == model.All {
+				sep, none = " AND ", "TRUE"
+			}
+			if len(parts) == 0 {
+				out = append(out, none)
+			} else {
+				out = append(out, "("+strings.Join(parts, sep)+")")
+			}
+			continue
+		case model.Exists:
+			e, err := s.table(f.Resource)
+			if err != nil {
+				return nil, err
+			}
+			if !e.cols[f.Field] {
+				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
+			}
+			outer := t.name + `."id"`
+			if alias != "" {
+				outer = alias + `."id"`
+			}
+			*n++
+			ea := fmt.Sprintf("e%d", *n)
+			parts, err := s.conds(e, ea, f.Sub, arg, n)
+			if err != nil {
+				return nil, err
+			}
+			parts = append([]string{fmt.Sprintf(`%s."%s" = %s`, ea, f.Field, outer), ea + "." + model.LiveSQL}, parts...)
+			out = append(out, "EXISTS (SELECT 1 FROM "+e.name+" AS "+ea+" WHERE "+strings.Join(parts, " AND ")+")")
+			continue
+		}
 		op, ok := model.Cmps[f.Cmp]
 		vals := []any{f.Value}
 		if op.List {
@@ -72,8 +102,35 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		if op.List {
 			rhs = "(" + strings.Join(marks, ", ") + ")"
 		}
-		where = append(where, `"`+f.Field+`" `+op.SQL+" "+rhs)
+		col := `"` + f.Field + `"`
+		if alias != "" {
+			col = alias + "." + col
+		}
+		out = append(out, col+" "+op.SQL+" "+rhs)
 	}
+	return out, nil
+}
+
+func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return nil, err
+	}
+	var where []string
+	var args []any
+	arg := func(v any) string { // a value is always a parameter, never part of the SQL text
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	if !q.IncludeDeleted {
+		where = append(where, model.LiveSQL)
+	}
+	n := 0
+	parts, err := tx.s.conds(t, "", q.Filters, arg, &n)
+	if err != nil {
+		return nil, err
+	}
+	where = append(where, parts...)
 	dir, after := "ASC", ">"
 	if q.Desc {
 		dir, after = "DESC", "<"

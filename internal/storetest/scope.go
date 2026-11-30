@@ -54,7 +54,7 @@ func scopeMatchesStore(t *testing.T, s model.Store) {
 		for _, withDeleted := range []bool{false, true} {
 			var want []string
 			for _, rec := range all {
-				if model.Matches(fs, rec) && (withDeleted || rec["deleted_at"] == nil) {
+				if in, _ := model.Matches(nil, fs, rec); in && (withDeleted || rec["deleted_at"] == nil) {
 					want = append(want, rec["id"].(string))
 				}
 			}

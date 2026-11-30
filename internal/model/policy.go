@@ -40,22 +40,36 @@ type Request struct {
 	At              time.Time
 }
 
-// Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have. Its members are
-// not exported, so it can be made only by CondEq and CondIn; Resource.Scope turns it into a Where of the field's type.
+// Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
+// tree (Any, All, Exists) with its own conditions. Its members are not exported, so it can be made only by the Cond functions;
+// Resource.Scope turns it into a Where of the field's type.
 type Cond struct {
 	field string
 	op    Cmp
 	vals  []any
+	subs  []Cond // a node's conditions
+	res   string // Exists: the resource whose records are asked; field is its Ref to this one
 }
 
 // CondEq is the condition field = v.
-func CondEq(field string, v any) Cond { return Cond{field, Eq, []any{v}} }
+func CondEq(field string, v any) Cond { return Cond{field: field, op: Eq, vals: []any{v}} }
 
 // CondIn is the condition that field is one of vs (one to MaxLimit values).
-func CondIn(field string, vs ...any) Cond { return Cond{field, In, slices.Clone(vs)} }
+func CondIn(field string, vs ...any) Cond { return Cond{field: field, op: In, vals: slices.Clone(vs)} }
 
 // CondCmp is the condition field op v, op being Gt, Gte, Lt or Lte; Scope refuses it on a field whose type has no order.
-func CondCmp(field string, op Cmp, v any) Cond { return Cond{field, op, []any{v}} }
+func CondCmp(field string, op Cmp, v any) Cond { return Cond{field: field, op: op, vals: []any{v}} }
+
+// CondAny is the condition that at least one of cs holds: false for none.
+func CondAny(cs ...Cond) Cond { return Cond{op: Any, subs: slices.Clone(cs)} }
+
+// CondAll is the condition that every one of cs holds: true for none.
+func CondAll(cs ...Cond) Cond { return Cond{op: All, subs: slices.Clone(cs)} }
+
+// CondExists is the condition that a live record of resource, whose field (a Ref to the record asked) holds its id, satisfies every c.
+func CondExists(resource, field string, cs ...Cond) Cond {
+	return Cond{field: field, op: Exists, res: resource, subs: slices.Clone(cs)}
+}
 
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
 // refuses.
@@ -152,9 +166,25 @@ const MaxScopes = 32
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
 // a Ref nor an Enum nor id, created_by or updated_by, is an error: a scope is never guessed.
-func (r Resource) Scope(conds []Cond) ([]Where, error) {
+func (r Resource) Scope(conds []Cond) ([]Where, error) { return r.scope(conds, 0, &scopeSize{}) }
+
+// scopeSize is what a tree has used of its bounds.
+type scopeSize struct{ nodes, exists int }
+
+func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
 	var fs []Where
 	for _, c := range conds {
+		if size.nodes++; size.nodes > MaxScopeNodes {
+			return nil, fmt.Errorf("the scope of %s has more than %d conditions", r.Name, MaxScopeNodes)
+		}
+		if c.op == Any || c.op == All || c.op == Exists {
+			f, err := r.node(c, depth, size)
+			if err != nil {
+				return nil, err
+			}
+			fs = append(fs, f)
+			continue
+		}
 		t, enum, ok := r.fieldType(c.field)
 		if !ok {
 			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
@@ -188,6 +218,31 @@ func (r Resource) Scope(conds []Cond) ([]Where, error) {
 		fs = append(fs, f)
 	}
 	return fs, nil
+}
+
+// node is Scope of an Any, an All or an Exists: its conditions are those of r, or of the resource an Exists asks.
+func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
+	if depth++; depth > MaxScopeDepth {
+		return Where{}, fmt.Errorf("the scope of %s nests Any, All and Exists deeper than %d", r.Name, MaxScopeDepth)
+	}
+	w, in := Where{Cmp: c.op}, r
+	if c.op == Exists {
+		t, ok := r.Peers[c.res]
+		if !ok {
+			return Where{}, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", c.res)
+		}
+		if f, ok := t.Field(c.field); !ok || f.Type != Ref || f.Target != r.Name {
+			return Where{}, fmt.Errorf("the scope asks for %s records by %q, which is not a Ref to %s", t.Name, c.field, r.Name)
+		}
+		if size.exists++; size.exists > MaxScopeExists {
+			return Where{}, fmt.Errorf("the scope of %s has more than %d Exists", r.Name, MaxScopeExists)
+		}
+		t.Peers = r.Peers // a peer has none of its own
+		w.Field, w.Type, w.Resource, in = c.field, Ref, t.Name, t
+	}
+	sub, err := in.scope(c.subs, depth, size)
+	w.Sub = sub
+	return w, err
 }
 
 // fieldType is the type of a field of r, and whether it has an Enum.
@@ -244,27 +299,54 @@ func recordValue(t Type, v any) (any, bool) {
 	return ParamValue(t, s)
 }
 
-// Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing. It is the one place a filter is
-// tested in memory: a Store keeps its own list, and the engine uses this for the record it has in hand.
-func Matches(fs []Where, rec Record) bool {
+// Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing, which for a tree of Any and All (no
+// Not) is what SQL's three-valued logic decides too. It is the one place a filter is tested in memory: a Store keeps its own
+// list, and the engine uses this for the record it has in hand. An Exists asks tx, so tx may be nil only for filters that have none;
+// the answer is that of a List with the same filters, deleted records out.
+func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
 	for _, f := range fs {
-		v := rec[f.Field]
-		if v == nil {
-			return false
-		}
-		op := Cmps[f.Cmp]
-		if !op.List {
-			if !op.Holds(Compare(f.Type, v, f.Value)) {
-				return false
-			}
-			continue
-		}
-		xs, _ := f.Value.([]any)
-		if !slices.ContainsFunc(xs, func(x any) bool { return op.Holds(Compare(f.Type, v, x)) }) {
-			return false
+		if ok, err := holds(tx, f, rec); err != nil || !ok {
+			return false, err
 		}
 	}
-	return true
+	return true, nil
+}
+
+func holds(tx Tx, f Where, rec Record) (bool, error) {
+	switch f.Cmp {
+	case Any:
+		for _, s := range f.Sub {
+			if ok, err := holds(tx, s, rec); err != nil || ok {
+				return ok, err
+			}
+		}
+		return false, nil
+	case All:
+		return Matches(tx, f.Sub, rec)
+	case Exists:
+		id, _ := rec["id"].(string)
+		if id == "" { // a record with no id has nothing that points at it
+			return false, nil
+		}
+		if tx == nil {
+			return false, errors.New("an Exists needs the transaction")
+		}
+		recs, err := tx.List(f.Resource, Query{
+			Filters:   slices.Concat([]Where{{Field: f.Field, Type: Ref, Cmp: Eq, Value: id}}, f.Sub),
+			SortField: "created_at", SortType: Time, Limit: 1,
+		})
+		return len(recs) > 0, err
+	}
+	v := rec[f.Field]
+	if v == nil {
+		return false, nil
+	}
+	op := Cmps[f.Cmp]
+	if !op.List {
+		return op.Holds(Compare(f.Type, v, f.Value)), nil
+	}
+	xs, _ := f.Value.([]any)
+	return slices.ContainsFunc(xs, func(x any) bool { return op.Holds(Compare(f.Type, v, x)) }), nil
 }
 
 type readerKey struct{}

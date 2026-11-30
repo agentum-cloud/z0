@@ -64,7 +64,11 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 			if err != nil {
 				return err
 			}
-			seen = ok && model.Matches(v.fs, target)
+			if ok {
+				if seen, err = model.Matches(tx, v.fs, target); err != nil {
+					return err
+				}
+			}
 		}
 		if !seen {
 			errs = append(errs, FieldError{"/" + f.Name, model.CodeUnknownReference, fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})

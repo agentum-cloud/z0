@@ -73,14 +73,26 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 		if err != nil {
 			return nil, false, err
 		}
-		if refusal != nil && !model.Matches(sc, rec) {
-			return nil, false, refusal
+		if refusal != nil {
+			in, err := model.Matches(tx, sc, rec)
+			if err != nil {
+				return nil, false, err
+			}
+			if !in {
+				return nil, false, refusal
+			}
 		}
 	} else if refusal != nil {
 		return nil, false, refusal
 	}
-	if ok && !model.Matches(sc, rec) {
-		rec, ok = nil, false
+	if ok {
+		in, err := model.Matches(tx, sc, rec)
+		if err != nil {
+			return nil, false, err
+		}
+		if !in {
+			rec, ok = nil, false
+		}
 	}
 	return rec, ok, nil
 }
