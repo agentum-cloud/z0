@@ -16,14 +16,14 @@ import (
 )
 
 // scopeToken is the verifier of these tests: the token is the base64 of "<actor>|<scopes separated by spaces>"; an actor that starts
-// with "c-" asks to be checked (Principal.CheckScopes).
+// with "n-" asks not to be checked; every other token is (Principal.CheckScopes).
 func scopeToken(_ context.Context, tok string) (Principal, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(tok)
 	actor, scopes, ok := strings.Cut(string(raw), "|")
 	if err != nil || !ok {
 		return Principal{}, ErrInvalidToken
 	}
-	return Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: bothAud, CheckScopes: strings.HasPrefix(actor, "c-")}, nil
+	return Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: bothAud, CheckScopes: !strings.HasPrefix(actor, "n-")}, nil
 }
 
 // scoped is an App with the verifier of these tests, served over HTTP.
@@ -112,24 +112,21 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	}
 }
 
-// TestTheScopeCheckIsAnOption: off by default, a token that asks for it (Principal.CheckScopes) is checked, and WithScopeCheck checks
-// every token. A request with no principal is never checked.
-func TestTheScopeCheckIsAnOption(t *testing.T) {
+// TestTheScopeCheckIsPerToken: a token whose Principal.CheckScopes is false is not checked, one whose CheckScopes is true is. A request
+// with no principal is never checked.
+func TestTheScopeCheckIsPerToken(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		off := newScoped(t, mk, []Interface{Purchase{}})
-		if c, _, b := off.call("u|purchases:read", "POST", "/purchases", `{}`); c != 201 {
-			t.Errorf("a reader creates with the check off: %d %s", c, b)
+		f := newScoped(t, mk, []Interface{Purchase{}})
+		if c, _, b := f.call("n-u|purchases:read", "POST", "/purchases", `{}`); c != 201 {
+			t.Errorf("a reader creates when its token is not checked: %d %s", c, b)
 		}
-		c, h, b := off.call("c-u|purchases:read", "POST", "/purchases", `{}`)
+		c, h, b := f.call("u|purchases:read", "POST", "/purchases", `{}`)
 		wantScope(t, "a token that asks to be checked", c, h, b, "purchases:create")
-		on := newScoped(t, mk, []Interface{Purchase{}}, WithScopeCheck())
-		c, h, b = on.call("u|purchases:read", "POST", "/purchases", `{}`)
-		wantScope(t, "every token with the option", c, h, b, "purchases:create")
-		if c, _, b := on.call("u|purchases:create", "POST", "/purchases", `{}`); c != 201 {
+		if c, _, b := f.call("u|purchases:create", "POST", "/purchases", `{}`); c != 201 {
 			t.Errorf("a create with its scope: %d %s", c, b)
 		}
-		// no principal, no check: an App with the option and no WithAuth
-		_, ts := memoryApp(t, []Interface{Purchase{}}, WithScopeCheck())
+		// no principal, no check: an App with no WithAuth
+		_, ts := memoryApp(t, []Interface{Purchase{}})
 		if c, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`); c != 201 {
 			t.Errorf("no principal: %d %s", c, b)
 		}
@@ -140,7 +137,7 @@ func TestTheScopeCheckIsAnOption(t *testing.T) {
 // it (or only an IdP's own names) is asked for purchases:read.
 func TestAnyScopeOfAResourceImpliesItsRead(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithScopeCheck())
+		f := newScoped(t, mk, []Interface{Purchase{}})
 		_, _, b := f.call("admin|purchases:create purchases:update", "POST", "/purchases", `{}`)
 		one := "/purchases/" + idOf(t, b)
 		for _, held := range []string{"purchases:pay", "purchases:update", "purchases:delete", "purchases:restore", "purchases:read"} {
@@ -159,7 +156,7 @@ func TestAnyScopeOfAResourceImpliesItsRead(t *testing.T) {
 			}
 		}
 		// a write scope does not give a field that is hidden: a Secret is in no answer whatever the token holds
-		v := newScoped(t, mk, []Interface{Strongbox{}}, WithScopeCheck())
+		v := newScoped(t, mk, []Interface{Strongbox{}})
 		_, _, b = v.call("u|strongboxes:create strongboxes:update", "POST", "/strongboxes", `{"name":"a","pin":"1234"}`)
 		if strings.Contains(b, "1234") || !strings.Contains(b, `"name"`) {
 			t.Errorf("the answer of a create holds the secret: %s", b)
@@ -180,7 +177,7 @@ func (Strongbox) Fields() []Field {
 // TestACreateScopeReadsOnlyTheRecordsItsActorCreated: the clerk sees their own order at once and no other, and cannot change it.
 func TestACreateScopeReadsOnlyTheRecordsItsActorCreated(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithScopeCheck())
+		f := newScoped(t, mk, []Interface{Purchase{}})
 		_, _, b := f.call("boss|purchases:create", "POST", "/purchases", `{}`)
 		theirs := "/purchases/" + idOf(t, b)
 		c, _, b := f.call("clerk|purchases:create", "POST", "/purchases", `{}`)
@@ -216,7 +213,7 @@ func TestACreateScopeReadsOnlyTheRecordsItsActorCreated(t *testing.T) {
 // need both.
 func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithScopeCheck())
+		f := newScoped(t, mk, []Interface{Purchase{}})
 		fresh := func() string {
 			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 			return "/purchases/" + idOf(t, b)
@@ -265,7 +262,7 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 // refuse it anyway; and the control of a move the token lacks the scope for is kept, unless the rule denies it.
 func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithScopeCheck())
+		f := newScoped(t, mk, []Interface{Purchase{}})
 		_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 		one := "/purchases/" + idOf(t, b)
 		controls := func(tok string) string {
@@ -303,7 +300,7 @@ func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {
 
 // TestTheScopeCheckHoldsOnMCP: the hop of /mcp to the API keeps the token's scopes, so a tool is refused as the route is.
 func TestTheScopeCheckHoldsOnMCP(t *testing.T) {
-	f := newAuth(t, scopeToken, []Interface{Purchase{}}, WithScopeCheck())
+	f := newAuth(t, scopeToken, []Interface{Purchase{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
 	cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte("u|purchases:read")))

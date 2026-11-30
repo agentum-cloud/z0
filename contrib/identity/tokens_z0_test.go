@@ -318,11 +318,15 @@ func TestMintEscalation(t *testing.T) {
 		t.Errorf("%d %v %v", c, out, hdr)
 	}
 	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
+	// the implied read: a token that holds notes:write holds notes:read, but not the other way round
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:write}' WHERE kind = 'access'`)
+	r.mint(t, acc, `{`+ok+`}`, 201)
+	r.mint(t, acc, `{"name":"k","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 201)
 	// no identity:keys
 	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 403)
-	if keys() != n+1 {
-		t.Errorf("keys: %d, want %d", keys(), n+1)
+	if keys() != n+3 {
+		t.Errorf("keys: %d, want %d", keys(), n+3)
 	}
 	// no token, a refresh token, a method
 	r.mint(t, "", `{`+ok+`}`, 401)

@@ -25,14 +25,16 @@ import (
 )
 
 // Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
-// a person, Actor is the person and Claims["via"], a string, names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
+// a person, Actor is the person and Via names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
 // of the token, which z0 carries: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs is missing, and z0
-// checks them itself against the names of the schema ([Scopes]) only when [WithScopeCheck] is on or CheckScopes is true (Experimental).
-// CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity module's do; a token of an outside IdP
-// leaves it false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
+// checks them itself against the names of the schema ([Scopes]) only when CheckScopes is true (Experimental), after the [Rule] and only
+// for a request that has a Principal. CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity
+// module's do; a verifier that wants every token checked sets it on each Principal it returns, and a token of an outside IdP leaves it
+// false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
 // address in it. Claims is what else the verifier keeps.
 type Principal struct {
 	Actor       string
+	Via         string // the agent that acts for Actor, "" when none (Experimental)
 	Scopes      []string
 	Audience    []string
 	Claims      map[string]any
@@ -98,7 +100,6 @@ type authConfig struct {
 	resource string
 	verify   Verifier
 	issuers  []string
-	check    bool // WithScopeCheck: every token is checked, not only those whose Principal.CheckScopes is true
 	anon     bool // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
 }
 
@@ -277,9 +278,8 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 
 // into is ctx with the principal and its actor, and the scopes to check when the token is to be checked.
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
-	via, _ := p.Claims["via"].(string) // the agent that acts for p.Actor, when the verifier says so (Experimental)
-	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: via})
-	if a.check || p.CheckScopes {
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via})
+	if p.CheckScopes {
 		ctx = model.WithScopeCheck(ctx, p.Scopes)
 	}
 	return context.WithValue(ctx, principalKey{}, p)

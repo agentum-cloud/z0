@@ -359,9 +359,9 @@ func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
 		if tok == "full" {
 			scopes = append(scopes, "slip_lines:create")
 		}
-		return Principal{Actor: tok, Scopes: scopes, Audience: bothAud}, nil
+		return Principal{Actor: tok, Scopes: scopes, Audience: bothAud, CheckScopes: true}, nil
 	}
-	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}}, WithScopeCheck())
+	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}})
 	do := func(tok, method, path, body string, h ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"

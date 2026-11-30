@@ -17,7 +17,7 @@ import (
 func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithScopeCheck(), WithHandler(s.handle), quick)
+		f := newScoped(t, mk, []Interface{Purchase{}}, WithHandler(s.handle), quick)
 		fresh := func() string {
 			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 			return "/purchases/" + idOf(t, b)

@@ -142,7 +142,7 @@ func bearerScheme(doc, paths obj, rs []model.Resource) {
 	c := doc["components"].(obj)
 	c["securitySchemes"] = obj{"bearer": obj{"type": "http", "scheme": "bearer",
 		"description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. " +
-			"The scope names the schema derives, which the service checks when it is started with WithScopeCheck or the token asks for it (any scope of a resource gives its read, a create only the records its holder created): " + strings.Join(scopes, " ")}}
+			"The scope names the schema derives, which the service checks for a token that asks for it (any scope of a resource gives its read, a create only the records its holder created): " + strings.Join(scopes, " ")}}
 	c["responses"] = obj{"Unauthorized": obj{"description": "no token, or a token that is refused: the WWW-Authenticate challenge names where to learn which authorization server to ask",
 		"headers": obj{"WWW-Authenticate": obj{"description": `Bearer resource_metadata="<the address of the metadata document>"`, "schema": obj{"type": "string"}}},
 		"content": obj{"application/problem+json": obj{"schema": obj{"$ref": "#/components/schemas/problem"}}}}}

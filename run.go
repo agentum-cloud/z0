@@ -48,7 +48,6 @@ type config struct {
 	publicErr  error                             // a WithPublic handler or path that is refused, reported by newApp
 	docs       []rest.Docs                       // WithDocs: fragments of the OpenAPI document
 	docsErrs   []error                           // a WithDocs fragment that is refused
-	scopeCheck bool                              // WithScopeCheck
 	anon       bool                              // WithAnonymous
 }
 
@@ -86,13 +85,6 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // gets an id of the API's own. Either way the id is [Request].ID, [Event].RequestID of what the request wrote and the X-Request-Id
 // header of the answer (of an Idempotency-Key replay: the id of the request that made the answer).
 func WithRequestIDHeader() Option { return func(c *config) { c.requestID = true } }
-
-// WithScopeCheck makes z0 check the scopes of every token that has a [Principal] against the names the schema derives ([Scopes]):
-// "<plural>:read", ":create", ":update", ":delete", ":restore" and one for each declared move. A token that lacks the scope a request
-// needs is refused with 403 insufficient_scope ([InsufficientScope]), after the Rule, and only when the Rule allowed. Any scope of a
-// resource gives its read, but a create only of the records the actor created. Off by default: the scope names of an IdP are its own
-// and would refuse every request. A request with no Principal (no [WithAuth], a public path) is not checked. Experimental.
-func WithScopeCheck() Option { return func(c *config) { c.scopeCheck = true } }
 
 // WithoutExplorer leaves out the page at /_explorer, which draws the links, fields and controls of what it opens.
 func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
@@ -345,9 +337,6 @@ func newConfig(opts []Option) config {
 	var c config
 	for _, o := range opts {
 		o(&c)
-	}
-	if c.auth != nil {
-		c.auth.check = c.scopeCheck
 	}
 	return c
 }

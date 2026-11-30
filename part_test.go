@@ -60,8 +60,8 @@ func folioRule(ctx context.Context, _ Reader, req Request) (Decision, error) {
 	}
 	me := []string{req.Actor} // the approver, and the agent they act through
 	if p, ok := PrincipalFrom(ctx); ok {
-		if via, _ := p.Claims["via"].(string); via != "" {
-			me = append(me, via)
+		if p.Via != "" {
+			me = append(me, p.Via)
 		}
 	}
 	wrote := func(w Author) bool {
@@ -549,12 +549,12 @@ func TestAnAgentActingForAPersonIsRecordedApartFromThem(t *testing.T) {
 	})
 }
 
-// The verifier of WithAuth says the agent in Claims["via"]: the actor stays the person, and a write records both.
+// The verifier of WithAuth says the agent in Principal.Via: the actor stays the person, and a write records both.
 func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 	verify := func(_ context.Context, token string) (Principal, error) {
 		p := Principal{Actor: "alice", Audience: []string{"http://127.0.0.1"}}
 		if token == "agent" {
-			p.Claims = map[string]any{"via": "bot"}
+			p.Via = "bot"
 		}
 		return p, nil
 	}
@@ -684,7 +684,7 @@ func TestTheApproversOwnAgentIsCountedByTheExample(t *testing.T) {
 		actor, via, _ := strings.Cut(token, "-")
 		p := Principal{Actor: actor, Audience: []string{"http://127.0.0.1"}}
 		if via != "" {
-			p.Claims = map[string]any{"via": via}
+			p.Via = via
 		}
 		return p, nil
 	}
@@ -714,7 +714,7 @@ func TestAnApproverActingThroughAnAgentIsNotExempt(t *testing.T) {
 		actor, via, _ := strings.Cut(token, "-")
 		p := Principal{Actor: actor, Audience: []string{"http://127.0.0.1"}}
 		if via != "" {
-			p.Claims = map[string]any{"via": via}
+			p.Via = via
 		}
 		return p, nil
 	}

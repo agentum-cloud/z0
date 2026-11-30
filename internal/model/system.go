@@ -149,7 +149,7 @@ type actorKey struct{}
 // and deleted_by hold, and the owner of an Idempotency-Key.
 type Actor struct {
 	ID string
-	// Via is the agent that acts for ID, "" when ID acts themselves. z0 reads it from Principal.Claims["via"]; it is kept in the
+	// Via is the agent that acts for ID, "" when ID acts themselves. z0 reads it from Principal.Via; it is kept in the
 	// set of the writers of a record (Writers) and nowhere else.
 	Via string
 	// Anonymous marks a visitor: a request with no Authorization header under WithAnonymous. ID is "" then, as it is for stdio and for an
