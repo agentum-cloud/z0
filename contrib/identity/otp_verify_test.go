@@ -286,7 +286,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if !(codes[0] == 200 && codes[1] == 401 || codes[0] == 401 && codes[1] == 200) {
+	if (codes[0] != 200 || codes[1] != 401) && (codes[0] != 401 || codes[1] != 200) {
 		t.Errorf("two resets: %v", codes)
 	}
 	// changes
@@ -314,7 +314,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if !(codes[0] == 204 && codes[1] == 409 || codes[0] == 409 && codes[1] == 204) {
+	if (codes[0] != 204 || codes[1] != 409) && (codes[0] != 409 || codes[1] != 204) {
 		t.Errorf("two changes to one address: %v", codes)
 	}
 	var n int
