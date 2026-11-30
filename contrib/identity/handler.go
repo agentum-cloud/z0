@@ -1,0 +1,314 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// maxBody is the largest body of a JSON route: a password of 1024 bytes escaped as \uXXXX is 6 KiB.
+const maxBody = 16 << 10
+
+var errTrailing = errors.New("not one JSON object") // data after it, or null
+
+type credentials struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// read decodes the one JSON object of the body and checks
+// the password length. It answers the error itself and returns false.
+func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
+	if !decode(w, r, &c, "email and password") {
+		return c, false
+	}
+	if len(c.Password) < minPassword || len(c.Password) > maxPassword {
+		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
+		return c, false
+	}
+	return c, true
+}
+
+// decode reads the one JSON object of the body into v (at most 16 KiB, no unknown member). It answers as the core does and returns
+// false: 413 body_too_large, 400 invalid_body for what is not one JSON object, 400 invalid_record for a member the route does not take
+// or one of the wrong type.
+func decode(w http.ResponseWriter, r *http.Request, v any, members string) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err == nil && string(bytes.TrimSpace(body)) == "null" { // decodes into any struct without a word, core says it is no object
+		err = errTrailing
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err == nil {
+		err = dec.Decode(v)
+	}
+	if err == nil {
+		if _, e := dec.Token(); !errors.Is(e, io.EOF) {
+			err = errors.Join(errTrailing, e)
+		}
+	}
+	var tooBig *http.MaxBytesError
+	var wrongType *json.UnmarshalTypeError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &tooBig):
+		problem(w, http.StatusRequestEntityTooLarge, "body_too_large", "body is larger than "+strconv.Itoa(maxBody)+" bytes", 0)
+	case strings.HasPrefix(err.Error(), "json: unknown field "): // encoding/json has no type for it
+		problem(w, http.StatusBadRequest, "invalid_record", strings.TrimPrefix(err.Error(), "json: "), 0)
+	case errors.As(err, &wrongType) && wrongType.Field != "": // "" is a value that is no object at all
+		problem(w, http.StatusBadRequest, "invalid_record", "the member "+strconv.Quote(wrongType.Field)+" has the wrong type", 0)
+	default:
+		problem(w, http.StatusBadRequest, "invalid_body", "the body must be one JSON object with "+members, 0)
+	}
+	return false
+}
+
+// gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.
+func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, account bool) bool {
+	ok, retry, err := m.thr.attempt(r.Context(), kind, key, m.addr(r), account)
+	return refuse(w, ok, retry, err)
+}
+
+// refuse answers the verdict of the throttle when it is a refusal and returns whether the attempt may go on.
+func refuse(w http.ResponseWriter, ok bool, retry time.Duration, err error) bool {
+	switch {
+	case err != nil:
+		busy(w, "the throttle could not decide", err)
+	case !ok:
+		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", retry)
+	default:
+		return true
+	}
+	return false
+}
+
+// hashFailed answers for a hash that could not run.
+func hashFailed(w http.ResponseWriter, err error) {
+	if !errors.Is(err, errBusy) {
+		slog.Error("identity: hashing failed", "error", err)
+	}
+	problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", time.Second)
+}
+
+// signup answers 202 {challenge, expires_in} whether the address is new or taken: no second user, no sign of the first. A new address gets
+// a verify code through the Sender, a taken one a "account_exists" message to the address the user has (no code); the challenge row is made
+// in both cases, for a taken address with no user, so that nobody can use it.
+func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
+	if !m.cfg.SignupOpen {
+		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+		return
+	}
+	c, ok := read(w, r)
+	if !ok {
+		return
+	}
+	key, err := EmailKey(c.Email)
+	if err != nil {
+		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
+		return
+	}
+	if !m.gate(w, r, "signup", key, false) || !m.sendGate(w, r, key) {
+		return
+	}
+	hash, err := m.hash.make(r.Context(), c.Password) // before the transaction: it can run ten times
+	if err != nil {
+		hashFailed(w, err)
+		return
+	}
+	ch, err := newChallenge()
+	if err != nil {
+		busy(w, "no randomness", err)
+		return
+	}
+	var made, taken *string
+	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+		made, taken = nil, nil
+		return tx.QueryRow(r.Context(), signupSQL, c.Email, key, hash, ch.id, ch.digest, otpTTL.Seconds()).Scan(&made, &taken)
+	})
+	if err != nil {
+		busy(w, "signup failed", err)
+		return
+	}
+	switch {
+	case made != nil:
+		m.mail(Message{To: c.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: otpTTL, Locale: locale(r)})
+	case taken != nil:
+		m.mail(Message{To: *taken, Purpose: PurposeAccountExists, ExpiresIn: otpTTL, Locale: locale(r)})
+	}
+	ch.answer(w)
+}
+
+// login checks a password. Every failure is the same 401: a wrong password, an unknown email, a user with no password, a disabled
+// user, an unverified one unless Config.AllowUnverifiedLogin is set. The hash runs for all of them (an unknown email against a dummy).
+func (m *Module) login(w http.ResponseWriter, r *http.Request) {
+	c, ok := read(w, r)
+	if !ok {
+		return
+	}
+	key, err := EmailKey(c.Email)
+	valid := err == nil
+	if !valid {
+		key = strings.ToLower(c.Email)
+	}
+	if !m.gate(w, r, "login", key, true) {
+		return
+	}
+	var acct Account
+	var stored string
+	var found bool
+	if valid {
+		if acct, stored, found, err = m.account(r.Context(), key); err != nil {
+			busy(w, "reading the account failed", err)
+			return
+		}
+	}
+	real := found && stored != ""
+	if !real {
+		stored = m.dummy
+	}
+	match, rehash, err := m.hash.check(r.Context(), c.Password, stored)
+	if errors.Is(err, errBadHash) {
+		slog.Error("identity: a stored hash is refused", "user", acct.ID)
+		invalidCredentials(w)
+		return
+	}
+	if err != nil {
+		hashFailed(w, err)
+		return
+	}
+	if !real || !match || acct.DisabledAt != nil || (!m.cfg.AllowUnverifiedLogin && acct.EmailVerifiedAt == nil) {
+		invalidCredentials(w)
+		return
+	}
+	if rehash {
+		m.rehash(r.Context(), acct.ID, stored, c.Password)
+	}
+	m.session(w, r, acct.ID, "pwd")
+}
+
+// session answers 200 with the tokens of a login of the user, made with the method amr ("pwd", "otp"): the module's own pair, or what
+// Config.Tokens issues.
+func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string) {
+	if m.cfg.Tokens == nil {
+		p, err := m.loginPair(r.Context(), userID, amr)
+		if err != nil {
+			busy(w, "issuing a token failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, p.json())
+		return
+	}
+	token, exp, err := m.cfg.Tokens.Issue(r.Context(), userID)
+	if err != nil {
+		slog.Error("identity: issuing a token failed", "error", err)
+		problem(w, http.StatusInternalServerError, "internal_error", "the token could not be issued", 0)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(exp / time.Second)})
+}
+
+// rehash replaces a hash made with other parameters, compare-and-swap: a password changed in between is left alone. The hash is made
+// before the transaction; a failure is logged and the login goes on, the next one tries again.
+func (m *Module) rehash(ctx context.Context, id, old, password string) {
+	fresh, err := m.hash.make(ctx, password)
+	if err == nil {
+		err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+			_, e := tx.Exec(ctx, `UPDATE identity.password SET hash = $1, changed_at = now() WHERE user_id = $2 AND hash = $3`, fresh, id, old)
+			return e
+		})
+	}
+	if err != nil {
+		slog.Warn("identity: the rehash failed", "user", id, "error", err)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// docs is the OpenAPI fragment of the public routes (the six of PublicPaths).
+func (m *Module) docs() []byte {
+	// form routes answer errors as RFC 6749 does ({"error"}), the others as problems
+	op := func(summary string, ok int, okDesc string, okSchema string, errs ...int) map[string]any {
+		return opOf(summary, "application/json", "identity_credentials", "application/problem+json", "identity_error", ok, okDesc, okSchema, errs...)
+	}
+	formOp := func(summary string, ok int, okDesc string, okSchema, reqSchema string, errs ...int) map[string]any {
+		return opOf(summary, "application/x-www-form-urlencoded", reqSchema, "application/json", "identity_oauth_error", ok, okDesc, okSchema, errs...)
+	}
+	str := map[string]any{"type": "string"}
+	b, _ := json.Marshal(map[string]any{
+		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
+		"paths": map[string]any{
+			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
+			m.cfg.Prefix + "/otp":        opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
+			m.cfg.Prefix + "/otp/verify": verifyOp(),
+			m.cfg.Prefix + "/login":      op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
+			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
+				"identity_token_request", 400, 503),
+			m.cfg.Prefix + "/revoke": formOp("Revoke the family of an access or a refresh token, or a key; the answer is 200 for any token", 200, "Done", "identity_empty",
+				"identity_revoke_request", 400, 503),
+		},
+		"components": map[string]any{"schemas": map[string]any{
+			"identity_credentials": map[string]any{"type": "object", "required": []string{"email", "password"}, "additionalProperties": false,
+				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "8 to 1024 bytes."}}},
+			"identity_challenge": map[string]any{"type": "object", "required": []string{"challenge", "expires_in"}, "properties": map[string]any{
+				"challenge": map[string]any{"type": "string", "description": "256 random bits, base64url: send it back with the code."}, "expires_in": map[string]any{"type": "integer", "description": "Seconds."}}},
+			"identity_otp_verify_request": map[string]any{"type": "object", "required": []string{"challenge", "email", "purpose", "code"}, "additionalProperties": false,
+				"properties": map[string]any{"challenge": str, "email": map[string]any{"type": "string", "maxLength": 254},
+					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": "^[0-9]{8}$"},
+					"password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "Required for a reset, refused for the others."}}},
+			"identity_otp_request": map[string]any{"type": "object", "required": []string{"email", "purpose"}, "additionalProperties": false,
+				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset"}}}},
+			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
+				"properties": map[string]any{"access_token": str, "token_type": map[string]any{"type": "string", "enum": []string{"Bearer"}}, "expires_in": map[string]any{"type": "integer"},
+					"refresh_token": str, "scope": map[string]any{"type": "string", "description": "The scopes, separated by spaces."}}},
+			"identity_token_request": map[string]any{"type": "object", "required": []string{"grant_type", "refresh_token"}, "properties": map[string]any{
+				"grant_type": map[string]any{"type": "string", "enum": []string{"refresh_token"}}, "refresh_token": str,
+				"resource": map[string]any{"type": "string", "description": "One of the audiences of the token (RFC 8707): the new access token names only it."}}},
+			"identity_revoke_request": map[string]any{"type": "object", "required": []string{"token"}, "properties": map[string]any{"token": str}},
+			"identity_empty":          map[string]any{"type": "object"},
+			"identity_oauth_error":    map[string]any{"type": "object", "properties": map[string]any{"error": str}},
+			"identity_error":          map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "integer"}, "title": str, "code": str, "detail": str}},
+		}},
+	})
+	return b
+}
+
+// verifyOp is POST {Prefix}/otp/verify: 200 for a verify and a reset, 204 for a change.
+func verifyOp() map[string]any {
+	op := opOf("Prove an address with the code of a mail: verify an address, reset a password (with a new one) or complete a change of address", "application/json",
+		"identity_otp_verify_request", "application/problem+json", "identity_error", 200, "A login (verify, reset)", "identity_token", 400, 401, 409, 413, 429, 503)
+	op["post"].(map[string]any)["responses"].(map[string]any)["204"] = map[string]any{"description": "The address was changed; no session is started"}
+	return op
+}
+
+func opOf(summary, reqType, reqSchema, errType, errSchema string, ok int, okDesc, okSchema string, errs ...int) map[string]any {
+	resp := map[string]any{}
+	for _, e := range errs {
+		resp[strconv.Itoa(e)] = map[string]any{"description": http.StatusText(e), "content": map[string]any{errType: map[string]any{"schema": ref(errSchema)}}}
+	}
+	resp[strconv.Itoa(ok)] = map[string]any{"description": okDesc, "content": map[string]any{"application/json": map[string]any{"schema": ref(okSchema)}}}
+	return map[string]any{"post": map[string]any{
+		"summary": summary, "tags": []string{"identity"}, "security": []any{},
+		"requestBody": map[string]any{"required": true, "content": map[string]any{reqType: map[string]any{"schema": ref(reqSchema)}}},
+		"responses":   resp,
+	}}
+}
+
+func ref(name string) map[string]any { return map[string]any{"$ref": "#/components/schemas/" + name} }

@@ -1,0 +1,800 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+)
+
+const tokResource = "http://localhost"
+
+// tokModule is a module that issues its own tokens.
+func tokModule(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Module {
+	t.Helper()
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: tokResource, SignupOpen: true}, append([]Option{WithScopes("notes:read", "notes:write")}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	return m
+}
+
+var remotes atomic.Int32
+
+// formPost posts a form to the public handler and decodes the JSON answer.
+func formPost(m *Module, path string, kv ...string) (int, map[string]any, http.Header) {
+	v := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		v.Add(kv[i], kv[i+1])
+	}
+	req := httptest.NewRequest("POST", path, strings.NewReader(v.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	m.Public().ServeHTTP(w, req)
+	var out map[string]any
+	_ = json.NewDecoder(w.Result().Body).Decode(&out)
+	return w.Code, out, w.Header()
+}
+
+// loginAs makes a verified user and logs in; it returns the id and the answer of /login.
+func loginAs(t *testing.T, m *Module, email string) (string, map[string]any) {
+	t.Helper()
+	id := signed(t, m, email, goodPassword, true)
+	return id, login(t, m, email)
+}
+
+func login(t *testing.T, m *Module, email string) map[string]any {
+	t.Helper()
+	code, body, _ := post(m, "/auth/login", "192.0.2."+string(rune('1'+remotes.Add(1)%200))+":1", cr(email, goodPassword))
+	if code != 200 {
+		t.Fatalf("login: %d %s", code, body)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+func count(t *testing.T, pool *pgxpool.Pool, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(), q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func refused(t *testing.T, err error, what string) {
+	t.Helper()
+	if !errors.Is(err, z0.ErrInvalidToken) {
+		t.Errorf("%s: %v, want ErrInvalidToken", what, err)
+	}
+}
+
+// The whole life: a login, the Principal, a refresh, a revoke.
+func TestLifecycle(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	id, tk := loginAs(t, m, "ann@example.com")
+	if tk["token_type"] != "Bearer" || tk["expires_in"] != float64(3600) || tk["scope"] != "identity:keys notes:read notes:write" {
+		t.Fatalf("login answer: %v", tk)
+	}
+	acc, ref := str(tk, "access_token"), str(tk, "refresh_token")
+	if !strings.HasPrefix(acc, "z0at_") || !strings.HasPrefix(ref, "z0rt_") || len(acc) != 48 || len(ref) != 48 {
+		t.Fatalf("shapes: %q %q", acc, ref)
+	}
+	p, err := m.Verify(ctx, acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Actor != id || strings.Join(p.Scopes, " ") != "identity:keys notes:read notes:write" || strings.Join(p.Audience, " ") != tokResource+" "+tokResource+"/mcp" ||
+		p.Claims["token_kind"] != "access" || p.Claims["token_id"] == "" || p.Claims["auth_time"].(int64) < time.Now().Add(-time.Minute).Unix() ||
+		strings.Join(p.Claims["amr"].([]string), ",") != "pwd" {
+		t.Errorf("principal: %+v", p)
+	}
+	_, err = m.Verify(ctx, ref)
+	refused(t, err, "a refresh token as a bearer")
+
+	code, tk2, hdr := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
+	if code != 200 || hdr.Get("Cache-Control") != "no-store" || hdr.Get("Pragma") != "no-cache" {
+		t.Fatalf("refresh: %d %v %v", code, tk2, hdr)
+	}
+	acc2, ref2 := str(tk2, "access_token"), str(tk2, "refresh_token")
+	if acc2 == acc || ref2 == ref || tk2["scope"] != tk["scope"] || tk2["expires_in"] != float64(3600) || tk2["token_type"] != "Bearer" {
+		t.Errorf("refresh answer: %v", tk2)
+	}
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref); code != 400 || body["error"] != "invalid_grant" {
+		t.Errorf("the used token again: %d %v", code, body)
+	}
+	if _, err := m.Verify(ctx, acc2); err != nil {
+		t.Errorf("the new access token: %v", err)
+	}
+	if n := count(t, pool, `SELECT count(DISTINCT family) FROM identity.token`); n != 1 {
+		t.Errorf("%d families after a rotation", n)
+	}
+	// a revoke of the access token ends the family: every token of it
+	if code, body, _ := formPost(m, "/auth/revoke", "token", acc2); code != 200 {
+		t.Fatalf("revoke: %d %v", code, body)
+	}
+	for name, tok := range map[string]string{"old access": acc, "new access": acc2} {
+		_, err := m.Verify(ctx, tok)
+		refused(t, err, name+" after the revoke")
+	}
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref2); code != 400 || body["error"] != "invalid_grant" {
+		t.Errorf("refresh after the revoke: %d %v", code, body)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token`); n != 4 {
+		t.Errorf("a refusal wrote rows: %d", n)
+	}
+}
+
+// A refresh token never authenticates, an access token never refreshes, a key never refreshes or authenticates as a refresh.
+func TestKindSeparation(t *testing.T) {
+	rec := &recorder{}
+	pool := newDB(t, rec)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, tk := loginAs(t, m, "ann@example.com")
+	acc, ref := str(tk, "access_token"), str(tk, "refresh_token")
+	key := mintDirect(t, m, acc)
+	rec.take()
+	for name, tok := range map[string]string{
+		"refresh":        ref,
+		"unknown prefix": "z0xx_" + ref[5:],
+		"no prefix":      ref[5:],
+		"empty":          "",
+		"bare prefix":    "z0at_",
+		"short":          acc[:20],
+		"long":           acc + "A",
+		"bad alphabet":   "z0at_" + strings.Repeat("!", 43),
+		"padded":         acc + "=",
+		"other idp":      "eyJhbGciOiJSUzI1NiJ9.e30.sig",
+	} {
+		_, err := m.Verify(ctx, tok)
+		refused(t, err, name)
+	}
+	if s := rec.take(); len(s) != 0 {
+		t.Errorf("a refresh or unknown token reached the database: %v", s)
+	}
+	for _, tok := range []string{"z0at_" + ref[5:], "z0k_" + ref[5:]} { // well formed: asked, and no row has that digest
+		_, err := m.Verify(ctx, tok)
+		refused(t, err, "a refresh body under another prefix")
+	}
+	for name, tok := range map[string]string{"access": acc, "key": key} {
+		if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", tok); code != 400 || body["error"] != "invalid_grant" {
+			t.Errorf("%s at /token: %d %v", name, code, body)
+		}
+	}
+	for tok, kind := range map[string]string{acc: "access", key: "key"} {
+		if p, err := m.Verify(ctx, tok); err != nil || p.Claims["token_kind"] != kind {
+			t.Errorf("%s: %+v %v", kind, p, err)
+		}
+	}
+	if !Owns(acc) || !Owns(ref) || !Owns(key) || Owns("eyJ") || Owns("Z0AT_x") || Owns("") {
+		t.Error("Owns")
+	}
+}
+
+// mintDirect makes a key for the owner of the access token acc, as the route does after WithAuth.
+func mintDirect(t *testing.T, m *Module, acc string) string {
+	t.Helper()
+	p, err := m.Verify(context.Background(), acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, ref, err := m.mintKey(context.Background(), p.Claims["token_id"].(string), p.Actor, mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: []string{tokResource}})
+	if err != nil || ref != nil {
+		t.Fatalf("mint: %v %+v", err, ref)
+	}
+	return res.key
+}
+
+// Reuse of a used refresh token: refused inside the grace, the family revoked after it.
+func TestReuseAfterTheGrace(t *testing.T) {
+	for name, c := range map[string]struct {
+		age     string // how long ago the token was used
+		revoked bool
+	}{"grace-1s": {"9 seconds", false}, "inside": {"9.9 seconds", false}, "grace+1s": {"11 seconds", true}, "long after": {"1 hour", true}} {
+		t.Run(name, func(t *testing.T) {
+			pool := newDB(t, nil)
+			m := tokModule(t, pool)
+			_, tk := loginAs(t, m, "ann@example.com")
+			ref := str(tk, "refresh_token")
+			_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
+			if _, err := pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - $1::interval WHERE used_at IS NOT NULL`, c.age); err != nil {
+				t.Fatal(err)
+			}
+			if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref); code != 400 || body["error"] != "invalid_grant" {
+				t.Fatalf("%d %v", code, body)
+			}
+			_, err := m.Verify(context.Background(), str(tk2, "access_token"))
+			if c.revoked {
+				refused(t, err, "the access token of a stolen family")
+				if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token")); code != 400 {
+					t.Errorf("the successor still refreshes: %d", code)
+				}
+			} else if err != nil {
+				t.Errorf("a retry inside the grace revoked the family: %v", err)
+			} else if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token")); code != 200 {
+				t.Errorf("the successor does not refresh: %d", code)
+			}
+		})
+	}
+}
+
+// With a grace of an hour, a reuse a minute later only fails; with none, any reuse revokes.
+func TestReuseGraceOption(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool, WithReuseGrace(time.Hour))
+	_, tk := loginAs(t, m, "ann@example.com")
+	ref := str(tk, "refresh_token")
+	_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
+	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - interval '1 minute' WHERE used_at IS NOT NULL`)
+	formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
+	if _, err := m.Verify(context.Background(), str(tk2, "access_token")); err != nil {
+		t.Errorf("revoked inside a long grace: %v", err)
+	}
+}
+
+// Eight refreshes of one token at once: exactly one rotates, the others are refused inside the grace and the family lives.
+func TestConcurrentRefresh(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	_, tk := loginAs(t, m, "ann@example.com")
+	ref := str(tk, "refresh_token")
+	var wg sync.WaitGroup
+	var ok, bad atomic.Int32
+	var win atomic.Value
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
+			switch {
+			case code == 200:
+				ok.Add(1)
+				win.Store(body)
+			case code == 400 && body["error"] == "invalid_grant":
+				bad.Add(1)
+			default:
+				t.Errorf("%d %v", code, body)
+			}
+		}()
+	}
+	wg.Wait()
+	if ok.Load() != 1 || bad.Load() != 7 {
+		t.Fatalf("%d rotations, %d refusals", ok.Load(), bad.Load())
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE kind = 'refresh'`); n != 2 {
+		t.Errorf("%d refresh rows", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE revoked_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d revoked rows", n)
+	}
+	if _, err := m.Verify(context.Background(), str(win.Load().(map[string]any), "access_token")); err != nil {
+		t.Error(err)
+	}
+}
+
+// A refresh decided before a revoke and written after it inserts nothing: here the revoke is first, and the statement of the rotation
+// finds nothing to update.
+func TestRefreshAfterRevokeWritesNothing(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	_, tk := loginAs(t, m, "ann@example.com")
+	if code, _, _ := formPost(m, "/auth/revoke", "token", str(tk, "refresh_token")); code != 200 {
+		t.Fatal(code)
+	}
+	before := count(t, pool, `SELECT count(*) FROM identity.token`)
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token")); code != 400 || body["error"] != "invalid_grant" {
+		t.Fatalf("%d %v", code, body)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token`); n != before {
+		t.Errorf("rows %d -> %d", before, n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE used_at IS NOT NULL`); n != 0 {
+		t.Errorf("a revoked token was marked used")
+	}
+	// the same at the SQL: the statement of the rotation itself, run against a revoked, an expired and a used token
+	for name, set := range map[string]string{"revoked": "revoked_at = now()", "expired": "expires_at = now() - interval '1 second'", "used": "used_at = now()"} {
+		pool2 := newDB(t, nil)
+		m2 := tokModule(t, pool2)
+		_, tk := loginAs(t, m2, "ann@example.com")
+		_, _ = pool2.Exec(context.Background(), `UPDATE identity.token SET `+set+` WHERE kind = 'refresh'`)
+		var n int
+		tx, _ := pool2.Begin(context.Background())
+		rows, err := tx.Query(context.Background(), rotateSQL, digestOf(str(tk, "refresh_token")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			n++
+		}
+		rows.Close()
+		_ = tx.Rollback(context.Background())
+		if n != 0 {
+			t.Errorf("the rotation statement hit a %s token", name)
+		}
+	}
+}
+
+// A refresh copies auth_time, amr, scopes and audiences of its parent; resource narrows the access token only.
+func TestRefreshCarriesTheGrant(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, tk := loginAs(t, m, "ann@example.com")
+	_, _ = pool.Exec(ctx, `UPDATE identity.token SET auth_time = now() - interval '2 days', amr = '{pwd,otp}'`)
+	_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"), "resource", tokResource+"/mcp")
+	p, err := m.Verify(ctx, str(tk2, "access_token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Now().Add(-48 * time.Hour).Unix()
+	if got := p.Claims["auth_time"].(int64); got < want-5 || got > want+5 || strings.Join(p.Claims["amr"].([]string), ",") != "pwd,otp" {
+		t.Errorf("auth_time and amr were not copied: %v", p.Claims)
+	}
+	if strings.Join(p.Audience, " ") != tokResource+"/mcp" || strings.Join(p.Scopes, " ") != tk["scope"] {
+		t.Errorf("principal: %+v", p)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE kind = 'refresh' AND cardinality(audience) = 2 AND auth_time < now() - interval '1 day'`); n != 2 {
+		t.Errorf("the refresh tokens must keep both audiences and the auth_time: %d", n)
+	}
+	// a resource outside the audiences: refused, and the refresh token is not used up
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"), "resource", "https://evil.example"); code != 400 || body["error"] != "invalid_target" {
+		t.Errorf("%d %v", code, body)
+	}
+	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token")); code != 200 {
+		t.Errorf("the refresh token was used up by a refused resource: %d", code)
+	}
+}
+
+// The refresh token ends at the idle limit or, at the latest, absolute after the login.
+func TestRefreshLifetimes(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool, WithAccessTTL(time.Minute), WithRefreshTTL(2*time.Hour, 3*time.Hour))
+	_, tk := loginAs(t, m, "ann@example.com")
+	if tk["expires_in"] != float64(60) {
+		t.Errorf("expires_in %v", tk["expires_in"])
+	}
+	ttl := func(kind string) time.Duration {
+		var d float64
+		if err := pool.QueryRow(context.Background(), `SELECT max(extract(epoch FROM expires_at - now())) FROM identity.token WHERE kind = $1 AND used_at IS NULL`, kind).Scan(&d); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(d * float64(time.Second))
+	}
+	if d := ttl("refresh"); d < 2*time.Hour-time.Minute || d > 2*time.Hour {
+		t.Errorf("idle limit: %v", d)
+	}
+	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() - interval '2 hours 30 minutes'`) // 30 minutes of the 3 hours are left
+	formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
+	if d := ttl("refresh"); d > 31*time.Minute || d < 29*time.Minute {
+		t.Errorf("the absolute limit does not cap the refresh token: %v", d)
+	}
+	for _, bad := range [][]Option{{WithAccessTTL(0)}, {WithRefreshTTL(time.Hour, time.Minute)}, {WithReuseGrace(-1)}, {WithScopes("a b")}, {WithScopes(`a"b`)}, {WithScopes("")}} {
+		if _, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: tokResource}, bad...); err == nil {
+			t.Errorf("accepted %d options", len(bad))
+		}
+	}
+}
+
+// The one statement of the Verifier: an open write transaction of anyone does not stall it, and a stopped pool is an error that is not a
+// refusal (z0 answers 503, never anonymous).
+func TestVerifierWaitsForNothingAndFailsClosed(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, tk := loginAs(t, m, "ann@example.com")
+	acc := str(tk, "access_token")
+	key := mintDirect(t, m, acc)
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE identity.token SET expires_at = expires_at; UPDATE api_keys SET name = name`); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(3*time.Second, func() { _ = tx.Rollback(ctx) })
+	start := time.Now()
+	for _, tok := range []string{acc, key} {
+		if _, err := m.Verify(ctx, tok); err != nil {
+			t.Error(err)
+		}
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("the Verifier waited %v for an open write transaction", d)
+	}
+	timer.Stop()
+	_ = tx.Rollback(ctx)
+
+	pool.Close()
+	for _, tok := range []string{acc, key} {
+		if _, err := m.Verify(ctx, tok); err == nil || errors.Is(err, z0.ErrInvalidToken) {
+			t.Errorf("a stopped pool: %v", err)
+		}
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := m.Verify(cctx, acc); err == nil || errors.Is(err, z0.ErrInvalidToken) {
+		t.Errorf("a cancelled context: %v", err)
+	}
+}
+
+// last_used_at: written once, then not again for a minute, whatever the number of requests; 32 at once cause no error.
+func TestLastUsedIsNotAHotRow(t *testing.T) {
+	rec := &recorder{}
+	pool := newDB(t, rec)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, tk := loginAs(t, m, "ann@example.com")
+	key := mintDirect(t, m, str(tk, "access_token"))
+	rec.take()
+	// a trigger counts the rows that were really updated (the statements the recorder sees may change no row)
+	if _, err := pool.Exec(ctx, `CREATE TABLE key_updates (n int);
+		CREATE FUNCTION count_key_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO key_updates VALUES (1); RETURN NEW; END $$;
+		CREATE TRIGGER count_key_update BEFORE UPDATE ON api_keys FOR EACH ROW EXECUTE FUNCTION count_key_update()`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var errs atomic.Int32
+	for g := 0; g < 32; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				if _, err := m.Verify(ctx, key); err != nil {
+					errs.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if errs.Load() != 0 {
+		t.Errorf("%d verifications failed", errs.Load())
+	}
+	var at time.Time
+	if err := pool.QueryRow(ctx, `SELECT last_used_at FROM api_keys`).Scan(&at); err != nil || time.Since(at) > time.Minute {
+		t.Fatalf("last_used_at: %v %v", at, err)
+	}
+	writes := 0
+	for _, s := range rec.take() {
+		if strings.HasPrefix(s, "UPDATE api_keys") {
+			writes++
+		}
+	}
+	if writes > 32*2 {
+		t.Errorf("%d writes for 640 requests", writes)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM key_updates`); n > 2 {
+		t.Errorf("%d row updates for 640 requests: last_used_at is written more than once a minute", n)
+	}
+	// inside the minute: no write at all
+	for i := 0; i < 50; i++ {
+		_, _ = m.Verify(ctx, key)
+	}
+	for _, s := range rec.take() {
+		if strings.HasPrefix(s, "UPDATE") {
+			t.Fatalf("a write inside the minute: %s", s)
+		}
+	}
+	// the write itself refuses to touch a row used inside the minute: a reader that saw it stale before another writer committed does not write twice
+	var keyID string
+	_ = pool.QueryRow(ctx, `SELECT id::text FROM api_keys`).Scan(&keyID)
+	if tag, err := pool.Exec(ctx, touchKey, keyID); err != nil || tag.RowsAffected() != 0 {
+		t.Errorf("touchKey wrote a row used a moment ago: %v %v", tag, err)
+	}
+	// a minute later it is written again
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() - interval '2 minutes'`)
+	_, _ = m.Verify(ctx, key)
+	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE last_used_at > now() - interval '1 minute'`); n != 1 {
+		t.Errorf("last_used_at was not written after a minute")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE version <> 1`); n != 0 {
+		t.Errorf("a use bumped the version")
+	}
+}
+
+// A disabled user: every token and key stops at once, in the same read; a deleted user takes the tokens with it.
+func TestDisabledAndDeletedUsers(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	id, tk := loginAs(t, m, "ann@example.com")
+	bid, btk := loginAs(t, m, "bob@example.com")
+	key := mintDirect(t, m, str(tk, "access_token"))
+	acc, ref := str(tk, "access_token"), str(tk, "refresh_token")
+	_, _ = pool.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, id)
+	for name, tok := range map[string]string{"access": acc, "key": key} {
+		_, err := m.Verify(ctx, tok)
+		refused(t, err, "disabled user's "+name)
+	}
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref); code != 400 || body["error"] != "invalid_grant" {
+		t.Errorf("a disabled user refreshed: %d %v", code, body)
+	}
+	if _, err := m.Verify(ctx, str(btk, "access_token")); err != nil {
+		t.Errorf("another user: %v", err)
+	}
+	if p, err := m.Verify(ctx, str(btk, "access_token")); err != nil || p.Actor != bid {
+		t.Error(p, err)
+	}
+	_, _ = pool.Exec(ctx, `UPDATE users SET disabled_at = NULL WHERE id = $1`, id) // enabled again: the tokens live (disabling is not a revoke)
+	if _, err := m.Verify(ctx, acc); err != nil {
+		t.Errorf("after enabling: %v", err)
+	}
+	_, _ = pool.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, id) // z0's soft delete
+	_, err := m.Verify(ctx, acc)
+	refused(t, err, "a soft-deleted user")
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE actor = $1`, id); n != 0 {
+		t.Errorf("%d token rows of a deleted user", n)
+	}
+	_, err = m.Verify(ctx, key)
+	refused(t, err, "a key of a hard-deleted user")
+}
+
+// revokeAllOf takes access, refresh AND keys of one user; revokeOthers spares the caller's family and the keys.
+func TestRevokeAllAndOthers(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, a1 := loginAs(t, m, "ann@example.com")
+	a2 := login(t, m, "ann@example.com")
+	_, b1 := loginAs(t, m, "bob@example.com")
+	key := mintDirect(t, m, str(a1, "access_token"))
+	var uid, fam string
+	_ = pool.QueryRow(ctx, `SELECT t.actor::text, t.family::text FROM identity.token t WHERE digest = $1`, digestOf(str(a1, "access_token"))).Scan(&uid, &fam)
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeOthers(ctx, tx, uid, fam) }); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		tok  string
+		live bool
+	}{"caller access": {str(a1, "access_token"), true}, "key": {key, true}, "other session": {str(a2, "access_token"), false}, "bob": {str(b1, "access_token"), true}} {
+		if _, err := m.Verify(ctx, c.tok); (err == nil) != c.live {
+			t.Errorf("revokeOthers, %s: %v", name, err)
+		}
+	}
+	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(a2, "refresh_token")); code != 400 {
+		t.Errorf("the other session still refreshes")
+	}
+	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(a1, "refresh_token")); code != 200 {
+		t.Errorf("the caller's session does not refresh: %d", code)
+	}
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeAllOf(ctx, tx, uid) }); err != nil {
+		t.Fatal(err)
+	}
+	for name, tok := range map[string]string{"access": str(a1, "access_token"), "key": key} {
+		_, err := m.Verify(ctx, tok)
+		refused(t, err, name+" after revokeAllOf")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE actor = $1 AND revoked_at IS NULL`, uid); n != 0 {
+		t.Errorf("%d live rows of the user", n)
+	}
+	if _, err := m.Verify(ctx, str(b1, "access_token")); err != nil {
+		t.Errorf("bob: %v", err)
+	}
+}
+
+// /revoke: 200 for anything; a key is deleted (soft) and stays so; a form is required; the body is capped.
+func TestRevokeRoute(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, tk := loginAs(t, m, "ann@example.com")
+	key := mintDirect(t, m, str(tk, "access_token"))
+	for _, junk := range []string{"", "nonsense", "z0at_" + strings.Repeat("A", 43), "z0k_" + strings.Repeat("B", 43), str(tk, "access_token")[:10]} {
+		if code, body, _ := formPost(m, "/auth/revoke", "token", junk); code != 200 || len(body) != 0 {
+			t.Errorf("revoke %q: %d %v", junk, code, body)
+		}
+	}
+	if _, err := m.Verify(ctx, str(tk, "access_token")); err != nil { // the last junk is the start of the access token, not the token
+		t.Errorf("the junk loop revoked the family: %v", err)
+	}
+	if code, _, _ := formPost(m, "/auth/revoke", "token", key); code != 200 {
+		t.Fatal(code)
+	}
+	_, err := m.Verify(ctx, key)
+	refused(t, err, "a revoked key")
+	if n := count(t, pool, `SELECT count(*) FROM api_keys WHERE deleted_at IS NOT NULL AND version = 2 AND deleted_by = actor`); n != 1 {
+		t.Errorf("the key was not soft-deleted like z0 does it: %d", n)
+	}
+	for name, h := range map[string]string{"json": "application/json", "none": ""} {
+		req := httptest.NewRequest("POST", "/auth/revoke", strings.NewReader(`{"token":"x"}`))
+		if h != "" {
+			req.Header.Set("Content-Type", h)
+		}
+		w := httptest.NewRecorder()
+		m.Public().ServeHTTP(w, req)
+		if w.Code != 400 {
+			t.Errorf("%s body: %d", name, w.Code)
+		}
+	}
+	req := httptest.NewRequest("POST", "/auth/revoke", io.LimitReader(strings.NewReader("token="+strings.Repeat("a", 1<<20)), 1<<20))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	m.Public().ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Errorf("a 1 MiB body: %d", w.Code)
+	}
+	// the token endpoint refuses the wrong grant, a duplicate parameter and the query string
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "password", "refresh_token", "x"); code != 400 || body["error"] != "unsupported_grant_type" {
+		t.Errorf("%d %v", code, body)
+	}
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", "a", "refresh_token", "b"); code != 400 || body["error"] != "invalid_request" {
+		t.Errorf("%d %v", code, body)
+	}
+	q := httptest.NewRequest("POST", "/auth/token?grant_type=refresh_token&refresh_token="+str(tk, "refresh_token"), nil)
+	q.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = httptest.NewRecorder()
+	m.Public().ServeHTTP(w, q)
+	if w.Code != 400 {
+		t.Errorf("a refresh token in the query: %d", w.Code)
+	}
+}
+
+// Prune deletes the dead families and the expired keys, in batches, and nothing alive.
+func TestPruneTokens(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, live := loginAs(t, m, "ann@example.com")
+	_, dead := loginAs(t, m, "bob@example.com")
+	_, revoked := loginAs(t, m, "cy@example.com")
+	formPost(m, "/auth/revoke", "token", str(revoked, "access_token"))
+	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE actor = (SELECT id FROM users WHERE email = 'bob@example.com')`)
+	liveKey := mintDirect(t, m, str(live, "access_token"))
+	oldKey := mintDirect(t, m, str(live, "access_token"))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`, digestOf(oldKey))
+	// many dead rows: more than a batch
+	_, err := pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, revoked_at)
+		SELECT sha256(g::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), (SELECT id FROM users LIMIT 1), '{}', '{}', now(), '{}', now(), now()
+		FROM generate_series(1, 2500) g`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := m.Prune(ctx)
+	if err != nil || n != 2500+2+2+1 {
+		t.Errorf("pruned %d, %v", n, err)
+	}
+	if _, err := m.Verify(ctx, str(live, "access_token")); err != nil {
+		t.Errorf("a live token was pruned: %v", err)
+	}
+	if _, err := m.Verify(ctx, liveKey); err != nil {
+		t.Errorf("a live key was pruned: %v", err)
+	}
+	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(live, "refresh_token")); code != 200 {
+		t.Errorf("a live refresh token was pruned: %d", code)
+	}
+	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(dead, "refresh_token")); code != 400 {
+		t.Errorf("a pruned token refreshed")
+	}
+	if n := count(t, pool, `SELECT count(*) FROM api_keys`); n != 1 {
+		t.Errorf("%d keys left", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM identity.key_digest`); n != 1 {
+		t.Errorf("%d digests left", n)
+	}
+	if n, err := m.Prune(ctx); err != nil || n != 0 {
+		t.Errorf("a second prune: %d %v", n, err)
+	}
+}
+
+// The digest and the token never reach a log or an answer other than the one that makes them.
+func TestNoSecretInLogsOrOutput(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	_, tk := loginAs(t, m, "ann@example.com")
+	acc, ref := str(tk, "access_token"), str(tk, "refresh_token")
+	key := mintDirect(t, m, acc)
+	var outputs []string
+	for _, c := range [][]string{{"/auth/token", "grant_type", "refresh_token", "refresh_token", ref}, {"/auth/token", "grant_type", "refresh_token", "refresh_token", ref},
+		{"/auth/token", "grant_type", "nope", "refresh_token", ref}, {"/auth/revoke", "token", key}, {"/auth/revoke", "token", ref}} {
+		_, body, hdr := formPost(m, c[0], c[1:]...)
+		b, _ := json.Marshal(body)
+		outputs = append(outputs, string(b), hdr.Get("Location"))
+	}
+	pool2 := newDB(t, nil) // a failing path: a stopped pool logs the error of the pool, never the token
+	m2 := tokModule(t, pool2)
+	_, tk2 := loginAs(t, m2, "x@example.com")
+	pool2.Close()
+	_, err := m2.Verify(context.Background(), str(tk2, "access_token"))
+	outputs = append(outputs, err.Error())
+	formPost(m2, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"))
+	all := logs.String() + strings.Join(outputs[1:], "\n")
+	for name, tok := range map[string]string{"access": acc, "refresh": ref, "key": key, "access2": str(tk2, "access_token"), "refresh2": str(tk2, "refresh_token")} {
+		for _, form := range []string{tok, tok[5:], hex.EncodeToString(digestOf(tok)), string(digestOf(tok))} {
+			if strings.Contains(all, form) {
+				t.Errorf("the %s token (or its digest) is in a log or an output", name)
+			}
+		}
+	}
+}
+
+// An expired access token, an expired key and a key with an expiry in the past are refused; a key with a future expiry and one with none work.
+func TestExpiry(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, tk := loginAs(t, m, "ann@example.com")
+	acc := str(tk, "access_token")
+	k1, k2 := mintDirect(t, m, acc), mintDirect(t, m, acc)
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`, digestOf(k1))
+	if _, err := m.Verify(ctx, k1); err != nil {
+		t.Errorf("a key that expires tomorrow: %v", err)
+	}
+	if _, err := m.Verify(ctx, k2); err != nil {
+		t.Errorf("a key that never expires: %v", err)
+	}
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`, digestOf(k1))
+	_, err := m.Verify(ctx, k1)
+	refused(t, err, "an expired key")
+	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE kind = 'access'`)
+	_, err = m.Verify(ctx, acc)
+	refused(t, err, "an expired access token")
+}
+
+// A used refresh token presented after its own expiry revokes nothing: the family has nothing of it left to protect.
+func TestReuseOfAnExpiredTokenRevokesNothing(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	_, tk := loginAs(t, m, "ann@example.com")
+	_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
+	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - interval '1 hour', expires_at = now() - interval '1 second' WHERE used_at IS NOT NULL`)
+	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token")); code != 400 {
+		t.Fatalf("%d", code)
+	}
+	if _, err := m.Verify(context.Background(), str(tk2, "access_token")); err != nil {
+		t.Errorf("an expired used token revoked the family: %v", err)
+	}
+}
+
+// A refresh never gives more than its parent had: the scopes and audiences of the row are what the new pair has.
+func TestRefreshNeverWidens(t *testing.T) {
+	pool := newDB(t, nil)
+	m := tokModule(t, pool)
+	ctx := context.Background()
+	_, tk := loginAs(t, m, "ann@example.com")
+	_, _ = pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys}', audience = ARRAY[$1]`, tokResource)
+	code, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
+	if code != 200 || tk2["scope"] != "identity:keys" {
+		t.Fatalf("%d %v", code, tk2)
+	}
+	p, err := m.Verify(ctx, str(tk2, "access_token"))
+	if err != nil || strings.Join(p.Scopes, " ") != "identity:keys" || strings.Join(p.Audience, " ") != tokResource {
+		t.Errorf("%+v %v", p, err)
+	}
+	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"), "resource", tokResource+"/mcp"); code != 400 || body["error"] != "invalid_target" {
+		t.Errorf("an audience the parent never had: %d %v", code, body)
+	}
+}

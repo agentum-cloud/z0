@@ -21,9 +21,18 @@ echo "licenses";      bin/licenses -check
 echo "generate";      go run ./cmd/z0 generate -check ./examples/orders/z0/schema
 echo "go test";       go test -race -count=1 ./...
 # each module of contrib/ is a module of its own (z0 must not depend on Casbin or a JOSE library): ./... above does not reach them
-for m in casbin oidc; do
+for m in casbin oidc identity; do
 	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...)
 done
 # the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
 echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
+# the identity example likewise; its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs here too
+echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./... && go test -tags e2e -count=1 .)
+# the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
+echo "examples/identity migrations"
+for f in contrib/identity/migrations/*.sql; do
+	b=${f##*/}
+	cmp "$f" examples/identity/z0/migrations/*_"${b#*_}"
+done
+[ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
 echo "bin/check: ok"

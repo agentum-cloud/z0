@@ -113,6 +113,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
 | `Immutable()` | a create sets the field and no later write changes it: a replace or a patch that ends with another value (a hook's change too) is a 400 `invalid_record` with the code `immutable` at the field; the same value, or a patch that leaves it out, is fine; a delete and a restore are not affected; the explorer, `_fields` (`immutable`) and the OpenAPI description say so; z0 adds no database rule, a trigger is yours |
+| `Secret()` | the client writes the field and no answer holds it: see Secret below |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
 z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, which a write sends back in `If-Match`), `created_at`, `updated_at`, `deleted_at` and
@@ -137,6 +138,15 @@ The plural rule is that of go-openapi/inflect, and only the words of `TestNamesA
 member of `Values`); an empty list, more than 200 values or a bad one (the answer names its position) is 400 `invalid_query`.
 A repeated value changes nothing. A cursor is opaque: it is valid only for the filters and the sort of the list it came from (used with other
 ones it is 400), and it is not promised across releases.
+
+### Secret
+
+`Secret()` is for what the client sets and only the app reads back: the hash of a password, a TOTP key, a PIN. The value is written by a create, a replace or a patch, kept by the store, and seen by a Hook and a Rule (`rec`, `Request.Old`, `Request.New`). It is in no answer: not of the write that set it, nor of its replay with the same `Idempotency-Key` (the kept answer is cut before it is stored), a get, a list, an embedded target (`?expand=` cuts with the target's own Secret fields), a `/batch` result, a hypermedia document, an event, or the MCP tools. OpenAPI and `_fields` mark it `writeOnly: true`; it is required in the create schema only, because no answer has it. The length of a page and its `next` do not depend on the size of a Secret.
+
+- A PUT that leaves a Secret out keeps the stored value, so the client that reads a record and sends it back loses nothing; `null` removes it, or is a 400 when the field is required. A patch checks only the Secret members it sends: a stored value is not held to a limit raised later.
+- A Secret cannot be `Filter`, `Sort`, `Unique` (alone or in an `Indexes()` tuple), `Immutable`, have a `Default` or `Values`, or be an edge: each would answer with its value, or say whether a guess is right. The schema is refused, exit 1, naming the field.
+- A rule whose scope names a Secret (`Allow(Eq("pin", ...))`) is refused with a 403: the cursor binds a digest of the filter values, so a list scoped on a PIN would be an oracle of it.
+- It is not encryption at rest: the column holds the value as sent, so hash a password in a Hook before it is stored. z0 scrubs no log: a Hook or a Rule that logs `rec` logs the value, and an error message of yours that holds it is shown. A write rule that decides on a Secret leaks one bit by its 403, and a rule that computes its scope from a Secret of a record it read, or a Hook that copies one into a public member, is the app's to avoid. The text of a database error (a `detail` that quotes the row) is a separate matter.
 
 ### Text
 
@@ -311,12 +321,12 @@ the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issu
 
 Without `WithAuth` there is no authentication and `/mcp` is as open as the API; with it every path but `/healthz`, `/_explorer` and the two metadata documents needs a bearer token ([auth.md](auth.md)).
 
-`WithMiddleware(func(http.Handler) http.Handler)` is where authentication, a tenant, a request id or an access log go: z0 has none of them. The middleware runs after the 30 second deadline and the `Host` and `Origin` check (a request of a foreign `Host` never reaches it) and before every path: the API, `/openapi.json`, the explorer, `/mcp` and `/healthz`. Given several, the first given is the outermost. The call of `/mcp` to the API is inside the process and does not run it again, but the actor it set with `WithActor` arrives there. `Run` takes the option as `New` does and keeps its limits, graceful shutdown and commands. `nil` is refused (`New` returns an error; `serve` and `mcp` exit 2; `ddl` and `migrate` never open the store and do not check it). The command `mcp` does not run it: it has `Z0_ACTOR`.
+`WithMiddleware(func(http.Handler) http.Handler)` is where authentication, a tenant, a request id or an access log go: z0 has none of them. The middleware runs after the 30 second deadline and the `Host` and `Origin` check (a request of a foreign `Host` never reaches it) and before every path: the API, `/openapi.json`, the explorer, `/mcp`, `/healthz` and the routes of `WithPublic` (there it sees no `Authorization` header and no principal). The two metadata documents of `WithAuth` are served by z0 outside it. Given several, the first given is the outermost. The call of `/mcp` to the API is inside the process and does not run it again, but the actor it set with `WithActor` arrives there. `Run` takes the option as `New` does and keeps its limits, graceful shutdown and commands. `nil` is refused (`New` returns an error; `serve` and `mcp` exit 2; `ddl` and `migrate` never open the store and do not check it). The command `mcp` does not run it: it has `Z0_ACTOR`.
 
 - A middleware that wraps the `http.ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back.
 - A `Cache-Control` that a middleware sets before the answer of a record is kept; z0 sets `private, no-cache` only when there is none.
 - A middleware that panics gets no 500 from z0: `net/http` drops the connection.
-- An authentication middleware also guards `/healthz`: let that path through, or the probe of the orchestrator fails.
+- An authentication middleware also guards `/healthz`: let that path through, or the probe of the orchestrator fails; so are the `WithPublic` paths, which carry no token.
 
 ```
 func authenticate(next http.Handler) http.Handler {
@@ -390,6 +400,21 @@ A table the file creates in `public` is a table z0 does not declare, and `migrat
 (`drop "audit" table`). Put it in a schema of its own, as the example below does: the comparison looks at the schema `public` only.
 (Declaring the table as a resource works too, but then z0 owns its columns.)
 
+**A module ships its tables in a schema of its own.** A package that needs tables that are not resources (no route, no OpenAPI, no MCP tool: password hashes, throttle counters) ships them as SQL files, which the application copies into its migration directory and blesses with `migrate hash`. The tables go in a schema named for the module, never in `public` under a prefix (`identity_password` in `public` is dropped by the next `migrate diff`). A foreign key to a resource is allowed:
+
+```sql
+CREATE SCHEMA identity;
+CREATE TABLE identity.password (
+  account_id uuid PRIMARY KEY REFERENCES public.accounts (id),
+  hash text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now());
+CREATE FUNCTION identity.touch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN NEW.updated_at = now(); RETURN NEW; END $$;
+CREATE TRIGGER password_touch BEFORE UPDATE ON identity.password FOR EACH ROW EXECUTE FUNCTION identity.touch();
+```
+
+`migrate check`, `diff` and `lint` stay clean with this file, after a new module file is added in a later version and `migrate hash` is run, and when the resource gains a field; z0 starts and serves the resource only. The foreign key makes the diff that drops the resource fail to replay (`migrate lint` says so), which is the point. A transaction at SERIALIZABLE reads `accounts` and `identity.password` together as it reads any two tables. A test of the repository runs this block on PostgreSQL 18.
+
 ### The actor in the database
 
 When the request carries an actor (`z0.WithActor`), z0 sets `z0.actor` in the transaction of that request, a write or a read
@@ -418,6 +443,34 @@ CREATE TRIGGER products_audit AFTER INSERT OR UPDATE ON products FOR EACH ROW EX
 Run on PostgreSQL 18 (after `migrate hash`, `migrate check` and `migrate lint` exit 0, `migrate diff` says `no changes`): a `POST /products`
 from a middleware that called `WithActor(ctx, "alice")` leaves a row with `actor = alice`; one with no actor leaves NULL; both
 the same through PgBouncer in transaction mode.
+
+### Rules in the database: triggers and refusals
+
+A rule the database enforces (a ledger that must balance, a period that is closed) is a trigger or a CHECK constraint, in a hand-written file. When it refuses a
+write, the answer is a **422** with the code `database_refused` (a problem of RFC 9457, in REST, in `/batch` with the index of the operation, and in MCP), and its `detail` is
+one thing only: for a `RAISE EXCEPTION` of your function (SQLSTATE `P0001`), the message you wrote; for a CHECK constraint (`23514`), the name of the constraint. Nothing else
+of the error is sent or logged by z0: not PostgreSQL's `DETAIL` (for a CHECK it is `Failing row contains (...)`, every column, a Secret too), not `WHERE`, not `HINT`. Every other class of error stays a 500
+`internal_error`, with its text in the log only. A transaction that PostgreSQL cannot serialize is still run again (`40001`, `40P01`, and once `23505`, `23P01`) whatever your trigger does.
+
+```sql
+CREATE SCHEMA ledger;
+CREATE TABLE ledger.balance (account bigint PRIMARY KEY, total bigint NOT NULL CONSTRAINT balance_not_negative CHECK (total >= 0));
+CREATE FUNCTION ledger.apply() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.period <= 202512 THEN RAISE EXCEPTION 'the period is closed'; END IF;
+  INSERT INTO ledger.balance (account, total) VALUES (NEW.account, NEW.amount)
+    ON CONFLICT (account) DO UPDATE SET total = ledger.balance.total + NEW.amount;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER postings_apply BEFORE INSERT ON postings FOR EACH ROW EXECUTE FUNCTION ledger.apply();
+```
+
+for a resource `Posting` with the `Int` fields `account`, `period` and `amount`. `POST /postings` with `period` 202512 answers `422 database_refused`, `detail` `the period is closed`; one that
+would take the balance of its account below 0 answers `422 database_refused`, `detail` `balance_not_negative`; both leave no row. A test of the repository runs this block on PostgreSQL 18,
+and `migrate check`, `diff` and `lint` stay clean with it. A rule that refuses at COMMIT, a deferred constraint trigger (`CREATE CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED`, the way to check that the rows of one transaction balance), answers the same 422; a `/batch` it refuses has no `index` in `errors`, since no operation did it.
+
+- **Write no data in the message of `RAISE`, nor in its `USING CONSTRAINT`.** The message (and the constraint name) is sent to the client as it is: `RAISE EXCEPTION 'balance of %', NEW.account` tells every caller the account. A fixed sentence, or a name, is safe.
+- **A CHECK on a table z0 declares does not survive**: z0 owns the constraints of its tables, and the next `migrate diff` writes `DROP CONSTRAINT`. Put the rule in a trigger there, or the CHECK on a table of your own schema, as above.
 
 ### Operations: the timeouts of the role
 

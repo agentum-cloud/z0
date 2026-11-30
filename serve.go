@@ -84,11 +84,8 @@ const (
 	shutdownGrace  = requestTimeout + 5*time.Second // longer than a request can last, so the exit is 0
 )
 
-// Idempotency-Keys older than keyAge are forgotten every purgeEvery.
-const (
-	purgeEvery = time.Hour
-	keyAge     = 24 * time.Hour
-)
+// Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery.
+const purgeEvery = time.Hour
 
 // listen serves h on ln until ctx ends, then stops taking requests, answers the ones in flight and returns 0, or 1 when it cannot.
 func listen(ctx context.Context, h http.Handler, ln net.Listener, readTimeout time.Duration, stdout, stderr io.Writer) int {
@@ -135,7 +132,7 @@ func limits(h http.Handler, streams context.Context) http.Handler {
 	})
 }
 
-// purgeKeys forgets the Idempotency-Keys older than keyAge every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
+// purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
 func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr io.Writer) {
 	t := time.NewTicker(period)
 	defer t.Stop()
@@ -144,7 +141,7 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := rest.PurgeKeys(ctx, s, time.Now().Add(-keyAge)); err != nil && ctx.Err() == nil {
+			if _, err := rest.PurgeKeys(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
 			}
 		}
@@ -163,6 +160,12 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		}
 	}
 	if err := c.authErr(); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	if err := c.publicFault(rs); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	if err := c.docsFault(rs); err != nil {
 		return nil, nil, wrongSetup(err)
 	}
 	switch {

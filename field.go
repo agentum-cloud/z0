@@ -72,6 +72,12 @@ func newField(name string, t model.Type) *FieldBuilder {
 	return b
 }
 
+// Secret makes the field write-only: a create, a replace or a patch may set it, a Hook and a Rule see it, and no answer holds it
+// (a get, a list, an expand, a batch, a kept Idempotency-Key answer, MCP); OpenAPI marks it writeOnly. A replace that leaves it
+// out keeps the stored value, and a null removes it. It cannot be Filter, Sort, Unique, Immutable, a Ref, or have a Default or
+// Values, and a Rule cannot scope on it. Use it for what the client sets and only the app reads, such as a password hash.
+func (b *FieldBuilder) Secret() *FieldBuilder { b.f.Secret = true; return b }
+
 // String is a text field.
 func String(name string) *FieldBuilder { return newField(name, model.String) }
 

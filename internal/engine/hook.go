@@ -47,7 +47,8 @@ func runHook(ctx context.Context, r model.Resource, op model.Action, old, rec mo
 	normalize(r, next)
 	user := maps.Clone(next)
 	model.StripSystem(user)
-	if err := Check(r, user); err != nil {
+	unchanged := func(f model.Field) bool { return f.Secret && sameValue(f, rec[f.Name], next[f.Name]) } // checked before the hook
+	if err := check(r, user, unchanged); err != nil {
 		return nil, err
 	}
 	return maps.Clone(next), nil // the hook may still hold next: the record the engine stores is another map

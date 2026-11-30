@@ -89,6 +89,8 @@ func (b *FieldBuilder) MinLen(n int) *FieldBuilder
 
 func (b *FieldBuilder) Optional() *FieldBuilder
 
+func (b *FieldBuilder) Secret() *FieldBuilder
+
 func (b *FieldBuilder) Sort() *FieldBuilder
 
 func (b *FieldBuilder) Unique() *FieldBuilder
@@ -208,11 +210,15 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
 func WithBasePath(path string) Option
 
+func WithDocs(fragment []byte) Option
+
 func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
 func WithPool(pool *pgxpool.Pool) Option
+
+func WithPublic(h http.Handler, paths ...string) Option
 
 func WithoutExplorer() Option
 

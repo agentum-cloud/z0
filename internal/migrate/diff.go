@@ -105,7 +105,7 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	}
 	defer ss.close()
 	dir, drv := ss.dir, ss.drv
-	// ponytail: the one schema "public", like Realm.
+	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
 	p, err := migrate.NewPlanner(concurrent{drv}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
 	var (

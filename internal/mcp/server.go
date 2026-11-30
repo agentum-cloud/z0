@@ -155,7 +155,8 @@ func cut(v any, path string, paths *[]string) any {
 
 // cutCopy names a top-level string of input that is a cut copy of the one held in cur, the record as read just before
 // the write: cur is longer than maxString runes, the input begins with its first maxString runes and is not cur followed by more (a pure append is a write of the whole).
-// shortcut: an edit inside the first maxString runes changes the prefix and is covered only by the Instructions.
+// ponytail: an edit inside the first maxString runes changes the prefix and is covered only by the Instructions; compare the prefix
+// too when a client is seen to cut that way.
 func cutCopy(input, cur map[string]any) string {
 	names := make([]string, 0, len(input))
 	for n := range input {

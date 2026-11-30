@@ -29,9 +29,10 @@ import (
 // key at the same time cannot both write, because the second finds the key taken
 // when its transaction is run again, and replays.
 
-// keyTTL is how long a key is kept. ponytail: fixed at a day, like Stripe;
-// make it an option when someone needs another, and call PurgeKeys on a schedule.
-const keyTTL = 24 * time.Hour
+// KeyTTL is how long a key is kept, and so how long it is replayed: a request older than this is a new one. serve.go purges
+// with the same constant, so a key is never forgotten while it can still be replayed.
+// ponytail: fixed at a day, like Stripe; make it an option when someone needs another.
+const KeyTTL = 24 * time.Hour
 
 // errKeptLater is a kept answer in an encoding of a later version of z0 (a rollback, or two versions on one database): the
 // first request may have been done, and its answer cannot be read.
@@ -222,8 +223,8 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 
 // PurgeKeys forgets the Idempotency-Keys kept before the given time and says
 // how many it forgot. A key older than a day is never replayed whether or not it
-// is still there; this only frees the space. Call it from a schedule of your own,
-// for example PurgeKeys(ctx, store, time.Now().Add(-24*time.Hour)).
+// is still there; this only frees the space. z0 serve calls it every hour with
+// time.Now().Add(-KeyTTL).
 func PurgeKeys(ctx context.Context, s model.Store, before time.Time) (int, error) {
 	var n int
 	err := s.Do(ctx, func(tx model.Tx) (err error) {

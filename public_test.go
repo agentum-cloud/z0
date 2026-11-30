@@ -1,0 +1,321 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// TestWithPublicServesExactPathsWithNoToken: a public path runs outside the token check and inside the Host and Origin check, and its
+// handler sees no Authorization header and no actor.
+func TestWithPublicServesExactPathsWithNoToken(t *testing.T) {
+	var mu sync.Mutex
+	var sawAuth, sawActor, sawPrincipal string
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		sawAuth, sawActor, sawPrincipal = r.Header.Get("Authorization"), model.ActorFrom(r.Context()).ID, "-"
+		if p, ok := PrincipalFrom(r.Context()); ok {
+			sawPrincipal = p.Actor
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		if tok == "good" {
+			return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
+		}
+		return Principal{}, ErrInvalidToken
+	}
+	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), WithPublic(h, "/auth/token", "/auth/otp"))
+	for path, want := range map[string]int{
+		"/auth/token": 204, "/auth/otp": 204,
+		"/auth/token/": 401, "//auth/token": 401, "/auth": 401, "/auth/token/x": 401, "/auth/tok": 401, "/Auth/token": 401, "/auth/other": 401,
+	} {
+		if code, body := send(t, "POST", ts.URL+path, `{}`, ""); code != want {
+			t.Errorf("%s: %d, want %d: %s", path, code, want, body)
+		}
+	}
+	if code, _ := send(t, "POST", ts.URL+"/auth/token", `{}`, "", "Authorization", "Bearer good"); code != 204 {
+		t.Fatalf("with a token: %d", code)
+	}
+	mu.Lock()
+	if sawAuth != "" || sawActor != "" || sawPrincipal != "-" {
+		t.Errorf("the handler saw Authorization %q, actor %q, principal %q, want none", sawAuth, sawActor, sawPrincipal)
+	}
+	mu.Unlock()
+	if code, _ := send(t, "POST", ts.URL+"/auth/token", `{}`, "evil.example"); code != 403 {
+		t.Errorf("a foreign Host reached a public path: %d", code)
+	}
+	if code, _ := send(t, "POST", ts.URL+"/auth/token", `{}`, "", "Origin", "https://evil.example", "Sec-Fetch-Site", "cross-site"); code != 403 {
+		t.Errorf("a cross-site browser POST reached a public path: %d", code)
+	}
+	if code, _ := send(t, "GET", ts.URL+"/orders", "", ""); code != 401 {
+		t.Errorf("an API path without a token: %d, want 401", code)
+	}
+}
+
+// Without WithAuth a public path is a mounted route, and the API is untouched.
+func TestWithPublicWithoutAuthMountsARoute(t *testing.T) {
+	_, ts := memoryApp(t, []Interface{Order{}}, WithPublic(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hi") }), "/hello"))
+	if code, body := send(t, "GET", ts.URL+"/hello", "", ""); code != 200 || body != "hi" {
+		t.Errorf("/hello: %d %q", code, body)
+	}
+	if code, _ := send(t, "GET", ts.URL+"/hello/", "", ""); code != 404 {
+		t.Errorf("/hello/: %d, want 404", code)
+	}
+	if code, _ := send(t, "GET", ts.URL+"/orders", "", ""); code != 200 {
+		t.Errorf("/orders: %d", code)
+	}
+}
+
+func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
+	ok := http.NotFoundHandler()
+	for name, opts := range map[string][]Option{
+		"no slash":       {WithPublic(ok, "auth")},
+		"root":           {WithPublic(ok, "/")},
+		"resource":       {WithPublic(ok, "/orders")},
+		"resource below": {WithPublic(ok, "/orders/x")},
+		"openapi":        {WithPublic(ok, "/openapi.json")},
+		"mcp":            {WithPublic(ok, "/mcp")},
+		"batch":          {WithPublic(ok, "/batch")},
+		"healthz":        {WithPublic(ok, "/healthz")},
+		"explorer":       {WithPublic(ok, "/_explorer")},
+		"well-known":     {WithPublic(ok, "/.well-known/x")},
+		"twice":          {WithPublic(ok, "/a"), WithPublic(ok, "/a")},
+		"twice at once":  {WithPublic(ok, "/a", "/a")},
+		"nil":            {WithPublic(nil, "/a")},
+		"no path":        {WithPublic(ok)},
+		"query":          {WithPublic(ok, "/auth?x")},
+		"fragment":       {WithPublic(ok, "/auth#x")},
+		"escape":         {WithPublic(ok, "/auth/%74oken")},
+		"double slash":   {WithPublic(ok, "//healthz")},
+		"dot dot":        {WithPublic(ok, "/auth/../healthz")},
+	} {
+		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
+		if err == nil || !strings.Contains(err.Error(), "WithPublic") || exitCode(err) != 2 {
+			t.Errorf("%s: New: %v", name, err)
+		}
+		for _, cmd := range []string{"serve", "mcp"} {
+			var e syncBuffer
+			if code := run(context.Background(), []string{cmd}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, opts...); code != 2 {
+				t.Errorf("%s: %s exits %d: %s", name, cmd, code, e.String())
+			}
+		}
+	}
+}
+
+// The text of the refusal is the same on every run: the paths are read in order, not in the order of a map.
+func TestWithPublicRefusalTextIsStable(t *testing.T) {
+	ok := http.NotFoundHandler()
+	var first string
+	for i := 0; i < 20; i++ {
+		_, err := New([]Interface{Order{}}, InMemory(), WithPublic(ok, "/orders", "/mcp", "x", "/"))
+		if err == nil {
+			t.Fatal("accepted")
+		}
+		if i == 0 {
+			first = err.Error()
+		} else if err.Error() != first {
+			t.Fatalf("the text changed:\n%s\n%s", first, err)
+		}
+	}
+}
+
+// A public path has the 30 second deadline of every request and runs inside every WithMiddleware function, which sees no token.
+func TestWithPublicHasTheDeadlineAndTheMiddleware(t *testing.T) {
+	var left time.Duration
+	var hasDeadline bool
+	var auth string
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var d time.Time
+		d, hasDeadline = r.Context().Deadline()
+		left = time.Until(d)
+		auth = r.Header.Get("Authorization")
+	})
+	var ran atomic.Int32
+	var mwSawAuth, mwSawPrincipal atomic.Bool
+	mw := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ran.Add(1)
+			if r.Header.Get("Authorization") != "" {
+				mwSawAuth.Store(true)
+			}
+			if _, ok := PrincipalFrom(r.Context()); ok {
+				mwSawPrincipal.Store(true)
+			}
+			r.Header.Set("Authorization", "Bearer added-by-middleware")
+			next.ServeHTTP(w, r)
+		})
+	})
+	verify := func(context.Context, string) (Principal, error) { return Principal{}, ErrInvalidToken }
+	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), mw, WithPublic(h, "/pub"))
+	if code, _ := send(t, "GET", ts.URL+"/pub", "", "", "Authorization", "Bearer sent"); code != 200 || !hasDeadline || left < 25*time.Second || left > 30*time.Second {
+		t.Errorf("status %d, deadline %v, %v left, want one of about 30 s", code, hasDeadline, left)
+	}
+	if ran.Load() != 1 {
+		t.Errorf("the WithMiddleware function ran %d times on a public path, want 1", ran.Load())
+	}
+	if mwSawAuth.Load() || mwSawPrincipal.Load() {
+		t.Errorf("the middleware saw a token (%v) or a principal (%v) on a public path", mwSawAuth.Load(), mwSawPrincipal.Load())
+	}
+	if auth != "" {
+		t.Errorf("the handler got the Authorization header a middleware added: %q", auth)
+	}
+	if send(t, "GET", ts.URL+"/orders", "", ""); ran.Load() != 1 {
+		t.Errorf("a refused API request ran the middleware: %d", ran.Load()) // authenticate refuses before it, as before
+	}
+}
+
+// Both chains are one list: the first given is the outermost on a public path too, and a path outside the public map does not run the
+// public chain.
+func TestWithPublicMiddlewareOrderAndPaths(t *testing.T) {
+	var mu sync.Mutex
+	var trace []string
+	mark := func(name string) Option {
+		return WithMiddleware(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				trace = append(trace, name+" "+r.URL.Path)
+				mu.Unlock()
+				next.ServeHTTP(w, r)
+			})
+		})
+	}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	_, ts := memoryApp(t, []Interface{Order{}}, mark("a"), mark("b"), WithPublic(h, "/pub"))
+	for _, c := range []struct {
+		path string
+		want int
+	}{{"/pub", 204}, {"/orders", 200}, {"/pub/", 404}, {"/other", 404}} {
+		if code, body := send(t, "GET", ts.URL+c.path, "", ""); code != c.want {
+			t.Errorf("%s: %d, want %d: %s", c.path, code, c.want, body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got, want := strings.Join(trace, ","), "a /pub,b /pub,a /orders,b /orders,a /pub/,b /pub/,a /other,b /other"; got != want {
+		t.Errorf("trace %q, want %q", got, want)
+	}
+}
+
+// A middleware that answers early on a public path is honoured: the handler is not reached.
+func TestWithPublicMiddlewareThatAnswersEarlyIsHonoured(t *testing.T) {
+	var reached atomic.Bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) })
+	limit := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/pub" {
+				http.Error(w, "slow down", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	_, ts := memoryApp(t, []Interface{Order{}}, limit, WithPublic(h, "/pub"))
+	if code, _ := send(t, "GET", ts.URL+"/pub", "", ""); code != 503 || reached.Load() {
+		t.Errorf("status %d, handler reached %v, want 503 and no", code, reached.Load())
+	}
+}
+
+// A middleware that rewrites the path of a public request to a path that is not public gets the API of no one: 404.
+func TestWithPublicMiddlewareCannotRewriteToTheAPI(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	rewrite := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/pub" {
+				r.URL.Path = "/orders"
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	verify := func(context.Context, string) (Principal, error) { return Principal{}, ErrInvalidToken }
+	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), rewrite, WithPublic(h, "/pub"))
+	if code, _ := send(t, "GET", ts.URL+"/pub", "", ""); code != 404 {
+		t.Errorf("status %d, want 404", code)
+	}
+}
+
+// The constructor of a middleware runs once, whatever the number of public routes, and an actor it sets does not reach the handler.
+func TestWithPublicMiddlewareConstructorRunsOnceAndSetsNoActor(t *testing.T) {
+	var built atomic.Int32
+	var actor atomic.Value
+	actor.Store("unset")
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { actor.Store(model.ActorFrom(r.Context()).ID) })
+	setActor := WithMiddleware(func(next http.Handler) http.Handler {
+		built.Add(1)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "mw-actor")))
+		})
+	})
+	_, ts := memoryApp(t, []Interface{Order{}}, setActor, WithPublic(h, "/pub", "/pub2"))
+	if built.Load() != 1 {
+		t.Errorf("the constructor ran %d times, want 1", built.Load())
+	}
+	send(t, "GET", ts.URL+"/pub2", "", "")
+	if got := actor.Load(); got != "" {
+		t.Errorf("the handler saw the actor %q of a middleware, want none", got)
+	}
+}
+
+// The one-line example of docs/auth.md: a middleware that requires a Principal and lets the paths that carry none through.
+func TestWithPublicPrincipalMiddlewareExampleOfTheDocs(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	requirePrincipal := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := PrincipalFrom(r.Context()); !ok && !slices.Contains([]string{"/healthz", "/_explorer", "/auth/login", "/auth/token"}, r.URL.Path) {
+				http.Error(w, "no principal", http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		if tok == "good" {
+			return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
+		}
+		return Principal{}, ErrInvalidToken
+	}
+	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), requirePrincipal, WithPublic(h, "/auth/login", "/auth/token", "/auth/other"))
+	for path, want := range map[string]int{"/auth/login": 204, "/auth/token": 204, "/healthz": 200, "/_explorer": 200, "/auth/other": 403} {
+		if code, body := send(t, "GET", ts.URL+path, "", ""); code != want {
+			t.Errorf("%s: %d, want %d: %s", path, code, want, body)
+		}
+	}
+	if code, body := send(t, "GET", ts.URL+"/orders", "", "", "Authorization", "Bearer good"); code != 200 {
+		t.Errorf("/orders with a token: %d: %s", code, body)
+	}
+}
+
+// A middleware that panics on a public path: the panic goes to net/http (which drops the connection, as on the API), the handler is not reached.
+func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
+	var reached atomic.Bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) })
+	boom := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic("boom") })
+	})
+	a, err := New([]Interface{Order{}}, InMemory(), boom, WithPublic(h, "/pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		a.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://127.0.0.1/pub", nil))
+	}()
+	if got != "boom" || reached.Load() {
+		t.Errorf("recovered %v, handler reached %v, want the panic to reach net/http and no handler", got, reached.Load())
+	}
+}

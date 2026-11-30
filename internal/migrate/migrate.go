@@ -83,9 +83,8 @@ func table(mt model.Table) (*schema.Table, error) {
 // database, planned by Atlas without one. The text is for a person to read and
 // run with a migration tool; z0 never executes it.
 //
-// ponytail: only the first version of the tables; the change of a declaration
-// is a diff against the database, which comes with the migration commands. No
-// CHECK for the semantic types, whose one home is Go.
+// ponytail: only the first version of the tables (the change of a declaration is a diff against the database, made by the
+// migration commands, not by DDL). No CHECK for the semantic types, whose one home is Go; add them when something else writes the table.
 func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	realm, err := Realm(rs, extra...)
 	if err != nil {

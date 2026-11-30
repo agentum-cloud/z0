@@ -5,6 +5,7 @@ package outbox_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,5 +44,28 @@ func TestRunDeliversAndStops(t *testing.T) {
 	}
 	if got.Load() != 3 {
 		t.Errorf("%d deliveries, want 3", got.Load())
+	}
+}
+
+// contended refuses every write transaction the way a Store does after its own tries.
+type contended struct {
+	model.Store
+	calls atomic.Int32
+}
+
+func (c *contended) Do(context.Context, func(model.Tx) error) error {
+	c.calls.Add(1)
+	return model.ErrContention
+}
+
+// one transaction is one call of Store.Do: the Store retries inside, the runner does not run it again (it was up to 20 times).
+func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
+	c := &contended{Store: memstore.New()}
+	r := outbox.New(c, func(context.Context, model.Message) error { return nil })
+	if worked, err := r.Step(t.Context()); worked || !errors.Is(err, model.ErrContention) {
+		t.Fatalf("Step = %v, %v; want false and ErrContention", worked, err)
+	}
+	if n := c.calls.Load(); n != 1 {
+		t.Errorf("Store.Do called %d times for one claim, want 1", n)
 	}
 }

@@ -1,0 +1,230 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// User is the resource of the people who log in: the table public.users. The module writes it through its own pool (see
+// [Module.CreateUser]); the policy lets a user read their own record and nothing else, and refuses every write, so the API
+// cannot make, change or list users. The password hash is not a column of it: it lives in identity.password.
+//
+// To add fields, embed it in a type of your own named User (the table is users): the type holds z0.Schema and identity.User,
+// and its Fields method returns the fields of identity.User{} and yours. A type that embeds only identity.User is not found by
+// "z0 generate", which looks for z0.Schema in the struct, and is left out of schema.All without a word.
+type User struct{ z0.Schema }
+
+// Fields: email is what the user typed; email_key is the match key (see [EmailKey]), the only column a lookup uses.
+func (User) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("email").MaxLen(254).Filter().Comment("The address as the user typed it."),
+		z0.String("email_key").MaxLen(254).Unique().Comment("The address in lower case: what a login matches."),
+		z0.Time("email_verified_at").Optional(),
+		z0.Time("disabled_at").Optional().Comment("Set: the user cannot log in."),
+		z0.String("external_id").MaxLen(255).Unique().Optional().Comment("The id of this user in another system."),
+	}
+}
+
+// Policy lets an actor get their own record: the actor of a request is the user's id. Everything else is refused.
+func (User) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Op == z0.OpGet && req.Actor != "" {
+			return z0.Allow(z0.Eq("id", req.Actor)), nil
+		}
+		return z0.Deny(), nil
+	}
+}
+
+// Account is a user as the module reads it.
+type Account struct {
+	ID              string
+	Email           string
+	EmailKey        string
+	EmailVerifiedAt *time.Time
+	DisabledAt      *time.Time
+}
+
+// EmailKey returns the match key of an address, or [ErrInvalidEmail]. The rule is the narrowest that is safe: an address of
+// printable ASCII only, one @, a dot-atom local part of at most 64 characters and a domain of letters, digits and hyphens with at
+// least two labels, at most 254 characters in all; the key is that address in ASCII lower case. So an address with a bidirectional
+// control, a default-ignorable, zero-width or fullwidth character, a lookalike letter or any other non-ASCII rune is refused
+// by construction, and two spellings of one key can differ in ASCII case only. Addresses with non-ASCII characters (internationalized
+// email) are refused.
+// ponytail: accept them when an application asks, with NFC and the classes above refused by the unicode tables.
+func EmailKey(email string) (string, error) {
+	if len(email) > 254 {
+		return "", ErrInvalidEmail
+	}
+	at := strings.LastIndexByte(email, '@')
+	if at < 1 || at > 64 || strings.Count(email, "@") != 1 {
+		return "", ErrInvalidEmail
+	}
+	local, domain := email[:at], email[at+1:]
+	if local[0] == '.' || local[len(local)-1] == '.' || strings.Contains(local, "..") {
+		return "", ErrInvalidEmail
+	}
+	for i := 0; i < len(local); i++ {
+		if c := local[i]; !alnum(c) && strings.IndexByte("!#$%&'*+/=?^_`{|}~-.", c) < 0 {
+			return "", ErrInvalidEmail
+		}
+	}
+	labels := strings.Split(domain, ".")
+	if len(labels) < 2 {
+		return "", ErrInvalidEmail
+	}
+	for _, l := range labels {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return "", ErrInvalidEmail
+		}
+		for i := 0; i < len(l); i++ {
+			if c := l[i]; !alnum(c) && c != '-' {
+				return "", ErrInvalidEmail
+			}
+		}
+	}
+	if last := labels[len(labels)-1]; strings.Trim(last, "0123456789") == "" { // an IP address, not a name
+		return "", ErrInvalidEmail
+	}
+	return strings.ToLower(email), nil
+}
+
+// insertUser is one statement whatever the answer: the user and the password row appear together, or, for a taken key, nothing
+// does (ON CONFLICT DO NOTHING), so a signup of a known and of an unknown address run the same statements. hash may be empty (no
+// password row); $4 says the address is already verified. It reports whether a user was made.
+const insertUser = `
+WITH u AS (
+  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
+  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END)
+  ON CONFLICT DO NOTHING
+  RETURNING id)
+, p AS (
+  INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u WHERE $3 <> '' RETURNING 1)
+SELECT id FROM u`
+
+// CreateOption changes what [Module.CreateUser] makes.
+type CreateOption func(*createOpts)
+
+type createOpts struct{ verified bool }
+
+// Verified(true) makes the user with a verified address: for an application that already knows it belongs to them (it sent the
+// invitation, an administrator typed it). Without it the user is unverified and cannot log in with a password (see
+// [Config.AllowUnverifiedLogin]) until the address is verified.
+func Verified(v bool) CreateOption { return func(o *createOpts) { o.verified = v } }
+
+// CreateUser makes a user with no password, unverified unless [Verified] says otherwise, and returns it. A user the application
+// makes has no way to log in with a password until the reset flow sets one, which also verifies the address. It fills the system columns of the resource itself (a
+// UUID v4 id, version 1, created_at and updated_at): the API reads such a row like any other. The write fires no outbox event.
+// ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
+func (m *Module) CreateUser(ctx context.Context, email string, opts ...CreateOption) (Account, error) {
+	var o createOpts
+	for _, f := range opts {
+		f(&o)
+	}
+	key, err := EmailKey(email)
+	if err != nil {
+		return Account{}, err
+	}
+	id, made, err := m.insertUser(ctx, email, key, "", o.verified)
+	if err != nil {
+		return Account{}, err
+	}
+	if !made {
+		return Account{}, ErrEmailTaken
+	}
+	a := Account{ID: id, Email: email, EmailKey: key}
+	if o.verified {
+		now := time.Now()
+		a.EmailVerifiedAt = &now
+	}
+	return a, nil
+}
+
+func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool) (id string, made bool, err error) {
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		id, made = "", false
+		e := tx.QueryRow(ctx, insertUser, email, key, hash, verified).Scan(&id)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return nil
+		}
+		made = e == nil
+		return e
+	})
+	return id, made, err
+}
+
+// account reads the user of a key and the stored hash ("" when there is none). ok is false for no user.
+func (m *Module) account(ctx context.Context, key string) (a Account, hash string, ok bool, err error) {
+	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
+		a, hash, ok = Account{}, "", false
+		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, coalesce(p.hash, '')
+			FROM users u LEFT JOIN identity.password p ON p.user_id = u.id
+			WHERE u.email_key = $1 AND u.deleted_at IS NULL`, key).
+			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &hash)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return nil
+		}
+		ok = e == nil
+		return e
+	})
+	return a, hash, ok, err
+}
+
+// retryable says PostgreSQL asks for the transaction to run again: a serialization failure or a deadlock.
+func retryable(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
+}
+
+// lostConn says the error means the connection died, not that the statement failed: a backend that was killed (57P01), a pooler's
+// "server conn crashed?" (08P01).
+func lostConn(pe *pgconn.PgError) bool {
+	return pe.Severity == "FATAL" || pe.SeverityUnlocalized == "FATAL" || strings.HasPrefix(pe.Code, "08")
+}
+
+// conflict says a unique or an exclusion constraint refused the write: the transaction runs once more and then sees the row that did.
+func conflict(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23P01")
+}
+
+// markVerified, in tx, sets email_verified_at of a user whose address is not verified yet (and bumps the version like any write). A password
+// that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with another person's address), so
+// it is deleted and every token and key of the user revoked in the same transaction: the owner who proved the address sets a password of
+// their own. The one exception is signup: the proof made through the challenge the sign-up answered comes from the one who holds that
+// challenge, who set the password. The open challenges of the user go too, as for a reset. It reports whether it changed a row; for a verified user it does nothing.
+func markVerified(ctx context.Context, tx pgx.Tx, userID string, signup bool) (changed bool, err error) {
+	tag, err := tx.Exec(ctx, `UPDATE users SET email_verified_at = now(), version = version + 1, updated_at = now()
+		WHERE id = $1 AND email_verified_at IS NULL AND deleted_at IS NULL`, userID)
+	if err != nil || tag.RowsAffected() != 1 {
+		return false, err
+	}
+	if signup {
+		return true, nil
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
+		return false, err
+	}
+	if err = revokeAllOf(ctx, tx, userID); err != nil {
+		return false, err
+	}
+	return true, deleteOpenCodes(ctx, tx, userID)
+}
+
+// deleteOpenCodes deletes the open challenges of a user, in tx: a reset, a change of password or of address, and the proof of an address
+// that was not verified, each end what a code of before could still do.
+func deleteOpenCodes(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, userID)
+	return err
+}
+
+func alnum(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }

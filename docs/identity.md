@@ -1,0 +1,127 @@
+# Users, login and API keys: `contrib/identity`
+
+`contrib/identity` is a module of its own (`github.com/agentum-cloud/z0/contrib/identity`, Experimental, so z0 depends on no password library). It gives an
+application sign-up with an email and a password, a code by mail that proves the address, login, refresh and revoke, API keys for scripts and AI agents,
+a forgotten password, a change of password and of address, and a throttle that stops guessing. It issues its own opaque bearer tokens, which
+`z0.WithAuth` verifies: [auth.md](auth.md) says what z0 does with them. `examples/identity` is the whole thing in one app and `e2e_test.go` beside it walks every
+flow against a real PostgreSQL and a real `/mcp`. The module's [README](../contrib/identity/README.md) holds the details that decide a design: hash parameters, the
+rules of the email key, the tables, the throttle's queries.
+
+**Not in it** (each is later, none is promised): invitations, roles and groups, just-in-time creation of users from an identity provider, a user interface (the
+explorer is the only page), login by a code with no password, a list of sessions, cookies, an OAuth authorization server (no `/authorize`, no metadata
+document, no dynamic client registration), multi-factor authentication, internationalized addresses, mail rendering and delivery.
+
+## Install
+
+1. Declare the resources: your own `User` that embeds `identity.User` (or take `id.Resources()`), and `identity.APIKey{}`. Hold `z0.Schema` in your type as well, or `z0 generate` skips it.
+2. Make the migrations: `migrate diff` writes `users` and `api_keys`; copy the files of `identity.Migrations()` in after it, under names that sort later, and run `migrate hash`. Apply them with your tool, in the order of their names.
+3. Wire it (the `Sender` is yours, see below):
+
+```go
+pool, _ := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // the primary, not a replica
+id, err := identity.New(ctx, pool, identity.Config{
+	Prefix:     "/auth",                   // /auth/login, /auth/signup, ...
+	Resource:   "https://api.example.com", // as given to WithAuth: the audience of the tokens
+	SignupOpen: true,                      // off (the default): POST /signup is a 404
+	Sender:     send,
+}, identity.WithScopes("notes:read", "notes:write"))
+if err != nil { log.Fatal(err) }
+defer id.Close()
+z0.Run([]z0.Interface{User{}, Note{}, identity.APIKey{}}, append(id.Options(),
+	z0.WithPool(pool),
+	z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()),
+)...)
+```
+
+`New` refuses to start when a table is missing. It cannot run before the migrations exist, so an app whose `main` calls it must hand `migrate` and `ddl` to
+`z0.Run(schemas)` first, as `examples/identity/main.go` does. Next to an identity provider, dispatch on the token's prefix (`identity.Owns`): see the README of the module.
+
+## The flows
+
+Paths are under `Config.Prefix`. The JSON routes answer a fault of the request with the status and the code core gives the same fault: 413 `body_too_large` (a body
+over 16 KiB), 400 `invalid_body` (not one JSON object, or data after it), 400 `invalid_record` (a member the route does not take, one of the wrong type, or a value it refuses),
+404 `no_such_path` (`/signup` while `SignupOpen` is off), 500 `internal_error` (a token that could not be issued). A write that kept clashing after ten tries is 409 `contention`, one whose COMMIT was lost is 503 `outcome_unknown` with no `Retry-After` (it may have been written: look before you send it again), as in core; any other failure of the database is 503 `unavailable`. A JSON `null` body is `invalid_body`, as in core. `/token` and `/revoke` keep the OAuth shape of RFC 6749 on purpose
+(`{"error": "invalid_request"}` and the like, form bodies, 400 and 503 `temporarily_unavailable`), as the clients of that protocol expect. The throttled routes answer 429 `too_many_attempts` with
+`Retry-After`, and 503 when a decision cannot be made (the module fails closed).
+
+| Route | Takes | Answers |
+|---|---|---|
+| `POST /signup` | `{email, password}` (8 to 1024 bytes) | 202 `{challenge, expires_in}`, the same for a new address and a taken one; 404 when `SignupOpen` is off. A new user is unverified and gets a verify code; the owner of a taken address gets a mail with no code |
+| `POST /otp` | `{email, purpose: verify or reset}` | 202 `{challenge, expires_in}` for every address; only a user who can use the code gets the mail |
+| `POST /otp/verify` | `{challenge, email, purpose, code}`, and `password` for a reset | `verify` and `reset` answer 200 with a login; `change` answers 204. 401 `invalid_code` for every refusal (wrong, used, expired, other address or purpose); 409 `email_taken` for a change |
+| `POST /login` | `{email, password}` | 200 `{access_token, token_type, expires_in, refresh_token, scope}`; 401 `invalid_credentials`, the same for a wrong password, an unknown email, a disabled user and an unverified one |
+| `POST /token` | form `grant_type=refresh_token&refresh_token=...` | 200 a new pair (the old refresh token is used up); 400 `{"error":"invalid_grant"}` or `invalid_target` |
+| `POST /revoke` | form `token=...` | 200 `{}` for any token, known or not; the family of an access or refresh token, or the key, is dead |
+| `POST /keys` | Bearer access token with the scope `identity:keys`, a login of the last 10 minutes; `{name, scopes, audience, expires_at?}` | 201 with the key, **shown once**; 403 `login_required` for an older login, 403 for a scope or audience the caller lacks; 409 at 100 keys; 400 `invalid_record` for a scope the module does not have, a past `expires_at` or one later than `WithMaxKeyTTL`. `Location` is a reference to resolve against the request URL, one `../` per segment of `Prefix` and then `api_keys/{id}` (`../api_keys/{id}` for `/auth`), so it is right behind a proxy that removes a base path |
+| `POST /password` | Bearer access token; `{current?, new}` | 204, and the user's other sessions end. 403 `login_required` (with a `WWW-Authenticate` step-up challenge) when there is no `current` and the login is older than 10 minutes; 403 `invalid_credentials` for a wrong `current`, even with a fresh login; 403 for a key; 401 `unauthorized` for a dead token |
+| `POST /email` | Bearer access token; `{email, current?}` | 202 `{challenge, expires_in}`, the same for a free and a taken address; the code goes to the new address and `POST /otp/verify` with purpose `change` finishes it (204). Refused as `/password` is: `login_required`, `invalid_credentials`, 401 |
+
+`GET /users/{id}` returns your own record and nothing else (`users` cannot be listed, created, changed or deleted through the API). `GET /api_keys`, `GET /api_keys/{id}`,
+and `PATCH` of `name` and `DELETE` with the scope `identity:keys`, are your own keys; the API makes no key. The public routes are described in `/openapi.json` (with a token, like every path under `WithAuth`); `/keys`,
+`/password` and `/email` need a token and are not.
+
+A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnverifiedLogin`. A user your code makes with `id.CreateUser` has no password until one of the flows sets it.
+
+## The Sender
+
+The module renders and sends no mail. It calls `Config.Sender`, `func(ctx, identity.Message) error`, with `To`, `Purpose`, `Code`, `ExpiresIn` and `Locale` (the `Accept-Language` of the request).
+
+- `verify` and `reset` carry an 8-digit `Code`, valid 10 minutes. The text **must say what the code is for and end with "if you did not ask for this, ignore this message"**: anyone can make the module send a code to any address, and that line is what stops the owner from reading it out to a stranger.
+- `account_exists` (someone signed up with your address), `password_changed` and `email_changed` (sent to the old address) carry no code.
+- It runs in a goroutine after the commit that made the code, with a one-minute limit, at most 64 at once (a message past that is dropped and logged). The answer to the client never waits for it. An error or a panic is logged without the code or the address. A crash loses one mail and the user asks again; queue inside your `Sender` if you need more. Never log or store `Code`.
+- With no `Sender`, no code is sent and no one can verify.
+
+## Throttle
+
+Every attempt of a password route is counted before the password is checked, a good one too: a pair (email, address) 5 per 15 minutes, an address 50 per 15 minutes, an
+account 100 per hour (charged only for an attempt that passed the first two). Sends of a code are limited per pair (5 per hour), per email (20 per hour) and per address (50
+per 15 minutes), and a guess at a code per pair (5). The address is `RemoteAddr`; behind a proxy set `Config.TrustedProxies`, or every client shares one. A refused attempt costs no
+hash, but still writes rows, so put an ordinary rate limiter in front of the routes.
+
+## Tokens and keys
+
+A token is `z0at_` (access, 1 hour), `z0rt_` (refresh, 30 days unused and 90 from the login) or `z0k_` (key), then 32 random bytes; only the SHA-256 of it is stored. `id.Verify` reads
+one row by digest on every request (no cache: a revoke is at once) and refuses a token whose user is disabled or deleted. A refresh token used twice inside 10 seconds is only refused;
+after that the whole family is revoked. A reset revokes every token and key of the user; a change of password revokes the other sessions and keeps the keys; a revoke of a family
+does not touch a key made from it: delete the key.
+
+The token's audience is `Resource` and `Resource/mcp`, so a login token works on the API and on `/mcp`. A key says its own audience: leave `/mcp` out and it is refused there. This is the whole
+path of an agent: a user logs in, `POST /keys` with the scopes the agent needs and `/mcp` in the audience, the agent sends the key as `Authorization: Bearer`.
+
+## Scopes in a Rule
+
+The scopes of a token become `Principal.Scopes`; z0 never checks them. A login has every scope of the module (`identity:keys` and the ones of `WithScopes`), a key a subset of its maker's.
+The rule decides, and answers `z0.InsufficientScope(need)` for a 403 that names the scope:
+
+```go
+p, ok := z0.PrincipalFrom(ctx)
+if !ok || !slices.Contains(p.Scopes, "notes:read") { return z0.Decision{}, z0.InsufficientScope("notes:read") }
+return z0.Allow(z0.Eq("created_by", req.Actor)), nil // and only the actor's own rows
+```
+
+The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["token_kind"]` is `"key"`: a rule that wants a recent login refuses both.
+
+## Security notes
+
+- **The pre-hijack.** Whoever signs up with someone else's address and a password of their own must not keep that account when the owner proves the address. The proof of an address that was not verified deletes
+  the password set before it and revokes every token and key; only the code the sign-up answered keeps the password. This is why a login needs a verified address. `AllowUnverifiedLogin` removes the protection: turn it on only when no one can sign up with an address they do not own.
+- **Enumeration.** Sign-up, `/otp` and `/email` answer the same 202 in the same time for an address that exists and one that does not; a login refusal is one 401 for four causes. The owner of a taken address is told by mail.
+- **Key freshness.** A key is made only from a login of the last 10 minutes. A refresh never makes a session fresh, so a stolen refresh token cannot mint a key that outlives it. `POST /password` and `POST /email` have the same rule.
+- **Codes** are 8 digits, 3 judged guesses per challenge, bound to the challenge, the address and the purpose; the table keeps digests only.
+- Passwords are argon2id at the OWASP floor, 8 to 1024 bytes, no composition rule. Internationalized addresses are refused.
+
+## What the module does not do
+
+- It writes `users` and `api_keys` with its own SQL, not through z0's write path. Such a write leaves **no outbox event**, runs **no Hook** of the app, and leaves
+  `created_by` and `updated_by` of a user as they were (a user the module makes has them empty; a later z0 write sets them).
+- It knows the columns of its own `User`. An app that adds a **required** field to its embedded `User` (a column that is NOT NULL and has no default) makes every
+  sign-up and every `CreateUser` fail, as a 503, until the field has a default: give the column a `DEFAULT` in the migration, or make the field optional. `TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault` measures it.
+- Routing the module through the write path, so that these writes emit events, run Hooks and are seen by later rules on a write, is planned.
+
+## Operations
+
+- **Pool.** `New` takes a `*pgxpool.Pool` on the primary: the throttle counts its own commits, which a replica would not show yet. `z0.WithPool` shares it with z0.
+- **Role.** (The grants are not run in any test; the rest of the sentence is what the module's queries need.) One role serves z0 and the module: it needs the usual rights on the tables of `public` and `USAGE` on the schema `identity` with `SELECT, INSERT, UPDATE, DELETE` on its tables. z0 warns at start when the role has no `statement_timeout`, `idle_in_transaction_session_timeout` and `lock_timeout`: set them (`ALTER ROLE ... IN DATABASE ... SET statement_timeout = '30s'`).
+- **Prune.** Call `id.Prune(ctx)` from a timer (every hour is plenty): it deletes, 1000 rows at a time, the dead families of tokens and the expired keys. Old throttle rows are deleted by the module itself.
+- **Migrations.** The module's tables are in the schema `identity`, which z0's `migrate diff` and `check` do not compare, and the outbox is untouched. A later version adds a file; copy it in under a later name and run `migrate hash`.
+- **Close.** `id.Close()` stops the module's goroutines and cancels the `Sender` calls still running.

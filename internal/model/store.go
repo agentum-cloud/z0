@@ -62,13 +62,26 @@ var (
 	ErrReadOnly = errors.New("z0: write in a read-only transaction")
 )
 
+// DatabaseRefusal is a write the database refused by a rule of the app: a CHECK constraint (SQLSTATE 23514) or a RAISE EXCEPTION of
+// a trigger or function (P0001). Msg is the name of the constraint or the text the author raised, never PostgreSQL's Detail or
+// Where, which hold the row; the API answers 422. Err is the database's error, so the retry rule of a write still sees its code.
+type DatabaseRefusal struct {
+	Msg string
+	Err error
+}
+
+func (e *DatabaseRefusal) Error() string { return "z0: the database refused the write: " + e.Msg }
+func (e *DatabaseRefusal) Unwrap() error { return e.Err }
+
 // ErrPreconditionFailed means an If-Match did not name the version of the record.
 var ErrPreconditionFailed = errors.New("z0: precondition failed")
 
 // A Store keeps records and runs transactions over them. It is storage and
 // nothing else: the rules of the API (versions, If-Match, soft delete, system
-// fields) are written once in ops.go and run inside a Tx, so a new Store only
-// has to store, find and list rows.
+// fields) are written once in the engine and run inside a Tx. A Tx has 14
+// methods: four to store, find and list records, three for Idempotency-Keys and
+// the seven of OutboxTx, whose lease rules (claim, retry, bury) each Store writes
+// again and storetest holds equal.
 type Store interface {
 	// Do runs fn in one transaction and commits when it returns nil. The Store may
 	// run fn again from the start when the database asks for it (the PostgreSQL

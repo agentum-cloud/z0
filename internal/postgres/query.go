@@ -11,8 +11,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// rows reads the rows of a query into records, up to the one that takes them over model.PageBytes (a page needs no more).
-func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]model.Record, error) {
+// rows reads the rows of a query into records (without their Secret fields when hide), up to the one that takes them over model.PageBytes (a page needs no more).
+func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...any) ([]model.Record, error) {
 	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
@@ -25,7 +25,11 @@ func (t *table) rows(ctx context.Context, q db, sql string, args ...any) ([]mode
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, t.r.FromValues(vals))
+		rec := t.r.FromValues(vals)
+		if hide { // an answer's page is weighed without its Secret fields
+			rec = model.Hide(t.r, rec)
+		}
+		out = append(out, rec)
 		if size += model.RecordSize(out[len(out)-1]); size > model.PageBytes && len(out) > 1 {
 			break
 		}
@@ -90,7 +94,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	sql += fmt.Sprintf(` ORDER BY "%s" %s, "id" %s LIMIT %s`, q.SortField, dir, dir, arg(q.Limit))
-	recs, err := t.rows(tx.ctx, tx.q, sql, args...)
+	recs, err := t.rows(tx.ctx, tx.q, q.Answer, sql, args...)
 	if recs == nil {
 		recs = []model.Record{}
 	}

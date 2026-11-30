@@ -12,7 +12,7 @@ z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, "https://idp.e
 
 ## The pipeline
 
-It runs inside the `Host` and `Origin` check and the 30 second deadline, before every `WithMiddleware` function (which sees the
+It runs inside the `Host` and `Origin` check and the 30 second deadline, before every `WithMiddleware` function of the API (which sees the
 `Principal`; one that calls `WithActor` again replaces the actor, which is its own choice).
 
 - Public, with no verifier call and no `Authorization` header passed on (a token sent there is ignored): the paths `/healthz`,
@@ -56,6 +56,40 @@ a `sub`, which becomes the actor (text without control characters or only white 
 reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken` (401); a key set that does not answer, or holds no key to verify with, is not (503). The key set is asked for again at
 most once per 10 s. An opaque access token is refused: it needs introspection, which is not done. The options, the claim names of each provider and two issuers at once:
 `contrib/oidc/README.md`. `examples/oidc-keycloak` runs it against a real Keycloak (docker compose and a realm with scopes, audiences and a tenant claim) and checks every path of this document with `e2e.sh`.
+
+## Users, passwords and API keys
+
+`contrib/identity` is the other `Verifier`: an application that has no identity provider gets sign-up, login, refresh, API keys (for a script, and for an AI agent on `/mcp`) and a forgotten
+password from it, with opaque tokens it issues itself. [identity.md](identity.md) is its document and `examples/identity` runs it end to end.
+
+## Public routes of a module
+
+`z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are
+called before the client has one. The paths are exact (`/auth/token/`, `//auth/token`, a prefix and another case are paths like any other,
+so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser
+write) and the 30 second deadline, outside `WithAuth` and inside every `WithMiddleware` (the first given is the outermost, as for the
+other paths): a rate limiter, an access log or a request id covers the login too. A middleware sees the request with no `Authorization`
+header and no actor from z0, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
+header or sets an actor with `WithActor` is not heard, z0 removes both before `h`, which gets no actor or principal either, as `/healthz`
+does, and checks what it needs itself. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
+function serves the API and the public routes, so a constructor runs once. Without `WithAuth` it is a mounted route. `New` and
+`Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
+`mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
+`http.MaxBytesReader`. A route that needs the token goes in a `WithMiddleware`, which sees `PrincipalFrom`.
+A middleware that requires a principal lets the public paths through, as it lets `/healthz` through:
+
+```go
+if _, ok := z0.PrincipalFrom(r.Context()); !ok && !slices.Contains([]string{"/healthz", "/_explorer", "/auth/login", "/auth/token"}, r.URL.Path) { /* refuse */ }
+```
+
+`z0.WithDocs(fragment)` puts those routes in `/openapi.json`, so a client generated from the document and an AI agent see them. The fragment is
+OpenAPI 3.1 JSON, `{"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}`, every member optional, and z0 merges it into the document;
+without one the document does not change. Every path must be one given to `WithPublic` (a module describes its public routes, never a resource or
+a protected route). An operation says `security: []`, so it does not inherit the bearer requirement of the document: z0 adds it when absent and refuses
+any other requirement. A `$ref` may point only at `#/components/schemas/<name>`, of the fragment or of a schema z0 generates (such as `problem`).
+`New`, `Run` and the mcp command (exit 2) refuse bad JSON, another member, a path that is not public, a path or schema name of z0's or given
+twice, and a `$ref` to a schema that is nowhere or that is not a string, a schema name outside letters, digits, `.`, `-` and `_`, a path item member that is no lower case method, `summary`, `description`, `parameters`, `servers` or `x-` member; the text names each offender and does not depend on the order of the options. The entry document
+and `/mcp` do not change: agents follow the links of the resources, and a login belongs to the client.
 
 ## Scopes: a rule asks, the client steps up
 

@@ -220,7 +220,7 @@ func TestAKeptAnswerOfALaterVersionRefusesTheRequestAndWritesNothing(t *testing.
 	if _, err := PurgeKeys(ctx, store, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Do(ctx, func(tx model.Tx) error { return tx.SaveKey(kr, time.Now().Add(-keyTTL)) }); err != nil {
+	if err := store.Do(ctx, func(tx model.Tx) error { return tx.SaveKey(kr, time.Now().Add(-KeyTTL)) }); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

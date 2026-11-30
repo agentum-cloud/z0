@@ -29,6 +29,10 @@ var pkgLayer = map[string]int{
 	"cmd/z0": 6, "examples/orders/z0/schema": 6, "examples/orders": 7, "examples/policy": 6, "examples/outbox": 6, "examples/relations": 6, "internal/repo": 8,
 }
 
+// leaves are the packages that no package imports but the facade (and tests): the stores and the migrations are chosen in one place,
+// run.go, so a package of the layer above them (rest, outbox) cannot reach for the one store it was not given.
+var leaves = []string{"internal/memstore", "internal/postgres", "internal/migrate"}
+
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
 // stores run the shared suite (internal/storetest, above every store), from any package. The tests of internal/postgres make their tables
 // with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails. The tests of
@@ -71,8 +75,8 @@ func listPackages(t *testing.T, dir string) []listedPkg {
 	}
 }
 
-// checkImports returns one line for each import, in a package or its tests, of a package of the same or a higher layer, and one
-// for each package that is not in pkgLayer.
+// checkImports returns one line for each import, in a package or its tests, of a package of the same or a higher layer, one for
+// each import of a leaf from a package that is not the root (a test file may), and one for each package that is not in pkgLayer.
 func checkImports(pkgs []listedPkg) []string {
 	var bad []string
 	for _, p := range pkgs {
@@ -100,6 +104,9 @@ func checkImports(pkgs []listedPkg) []string {
 				if i > 0 && testMayImport(from, to) {
 					continue
 				}
+				if i == 0 && from != "." && slices.Contains(leaves, to) {
+					bad = append(bad, fmt.Sprintf("package %s imports %s, a leaf: only the root package may import it", from, to))
+				}
 				if lt, ok := pkgLayer[to]; ok && lt >= lf && to != from {
 					bad = append(bad, fmt.Sprintf("package %s (layer %d) imports %s (layer %d)", from, lf, to, lt))
 				}
@@ -110,10 +117,10 @@ func checkImports(pkgs []listedPkg) []string {
 	return bad
 }
 
-// TestLayers: no package of the module imports a package of the same or a higher layer.
+// TestLayers: no package of the module imports a package of the same or a higher layer, and only the root imports a leaf.
 func TestLayers(t *testing.T) {
 	if bad := checkImports(listPackages(t, "../..")); len(bad) > 0 {
-		t.Errorf("%d import(s) go to a package of the same or a higher layer:\n%s", len(bad), strings.Join(bad, "\n"))
+		t.Errorf("%d import(s) break the layer rule (the same or a higher layer, or a leaf):\n%s", len(bad), strings.Join(bad, "\n"))
 	}
 }
 
@@ -155,7 +162,7 @@ func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
 	mod := "example.com/m"
 	pkgs := []listedPkg{
 		{ImportPath: mod + "/internal/model", Module: struct{ Path string }{mod}, Imports: []string{"fmt", mod + "/internal/rest"}},
-		{ImportPath: mod + "/internal/rest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/model"}, TestImports: []string{mod + "/internal/explorer"}},
+		{ImportPath: mod + "/internal/rest", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/model", mod + "/internal/postgres"}, TestImports: []string{mod + "/internal/explorer", mod + "/internal/memstore"}},
 		{ImportPath: mod, Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/rest", mod + "/other"}, XTestImports: []string{mod}},
 		// a test file may import the shared suite of the stores from any layer; the package itself may not
 		{ImportPath: mod + "/internal/memstore", Module: struct{ Path string }{mod}, Imports: []string{mod + "/internal/storetest"}, XTestImports: []string{mod + "/internal/storetest"}},
@@ -166,7 +173,7 @@ func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
 		{ImportPath: mod + "/internal/unlisted", Module: struct{ Path string }{mod}},
 	}
 	got := strings.Join(checkImports(pkgs), "\n")
-	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/unlisted is not in the layer table: add it to pkgLayer in internal/repo/layers_test.go"
+	want := "package internal/memstore (layer 2) imports internal/storetest (layer 4)\npackage internal/model (layer 0) imports internal/rest (layer 3)\npackage internal/postgres (layer 2) imports . (layer 5)\npackage internal/rest (layer 3) imports internal/explorer (layer 3)\npackage internal/rest imports internal/postgres, a leaf: only the root package may import it\npackage internal/unlisted is not in the layer table: add it to pkgLayer in internal/repo/layers_test.go"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}

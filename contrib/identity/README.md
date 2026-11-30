@@ -1,0 +1,235 @@
+# contrib/identity: users, passwords and a login throttle for a z0 application
+
+A module of its own (`github.com/agentum-cloud/z0/contrib/identity`): z0 itself depends on no password library. It gives an
+application the table of its users, `POST /signup` and `POST /login` with an email and a password, and a throttle that stops
+guessing. Experimental until a tag. [docs/identity.md](../../docs/identity.md) is the guide (install, the flows and their answers, security, operations) and `examples/identity` runs it end to end; this file holds the details. It renders no mail. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
+
+```go
+id, err := identity.New(ctx, pool, identity.Config{
+    Prefix:     "/auth",       // routes /auth/signup and /auth/login
+    Resource:   "https://api.example.com", // as given to z0.WithAuth: the audience of the tokens
+    SignupOpen: true,          // off (the default): POST /signup answers 404
+    Sender:     send,          // yours: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
+})
+z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
+    z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))...) // or declare your own User, below
+```
+
+`pool` is a `*pgxpool.Pool` on the **primary**: the throttle counts its own commits, which a replica would not show yet.
+
+## Install the tables
+
+The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
+`fs.FS` with the SQL files (three, dated 2026-11-29, 2026-11-30 and 2026-12-01). Copy them into your migration directory under names that sort **after** the
+migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
+`examples/identity/z0/migrations` is a directory made that way. The tables:
+
+```
+identity.password   (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, hash text, changed_at)
+identity.attempt    (id uuid PRIMARY KEY, key text, at timestamptz)   -- index (key, at)
+identity.token      (digest bytea PRIMARY KEY, id uuid UNIQUE, kind, family, actor uuid REFERENCES public.users ON DELETE CASCADE, scopes text[],
+                     audience text[], auth_time, amr text[], created_at, expires_at, used_at, revoked_at)   -- index (family), (actor)
+identity.key_digest (digest bytea PRIMARY KEY, key_id uuid UNIQUE REFERENCES public.api_keys ON DELETE CASCADE)
+identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uuid NULL REFERENCES public.users ON DELETE CASCADE, email text,
+                     purpose ('verify', 'reset', 'change'), attempts int, expires_at, used_at, signup bool, family uuid, created_at)
+                                                                                                   -- partial index (user_id) WHERE used_at IS NULL
+```
+
+The files need the table `api_keys` as well as `users`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
+of those migrations before the module's files.
+
+`New` checks that the tables exist and refuses to start when they do not.
+
+## Users
+
+The resource `users` (declared by the module, in `public`): `email` (as typed, `Filter`), `email_key` (the match key, unique),
+`email_verified_at`, `disabled_at`, `external_id` (unique, optional). Its policy lets an actor `GET /users/{id}` of **their own**
+record and refuses everything else: the API cannot list, create, change or delete users, in REST, batch or MCP. The module writes
+the table through its own pool; `id.CreateUser(ctx, email, identity.Verified(true))` makes a user the way the API would have
+(UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
+
+**Add fields** by embedding: `type User struct { z0.Schema; identity.User }` with your own `Fields`, `Policy` kept or replaced. A
+struct that embeds only `identity.User` has no `z0.Schema` in it, and `z0 generate` skips it without a word: always hold both.
+
+### The email key
+
+A login matches `email_key`, the address in ASCII lower case. An address is refused unless it is printable ASCII: one `@`, a
+dot-atom local part of at most 64 characters, a domain of letters, digits and hyphens with at least two labels, at most 254 bytes.
+So bidirectional controls, zero-width and default-ignorable characters, fullwidth forms and lookalike letters cannot make two
+spellings of one person, or one spelling of two. **Known limit: internationalized addresses (non-ASCII local part or domain) are
+refused.** Accepting them needs NFC and a decision on punycode; it is left until an application asks.
+
+## Passwords
+
+argon2id, the OWASP floor `m=19456 t=2 p=1`, 16 bytes of salt, 32 of key, as a PHC string in `identity.password.hash`. The parameters are
+constants, not options. A stored hash is read with the parameters it carries, but only inside ceilings (memory 1 GiB, time 10,
+threads 16, salt and key sizes bounded): a hostile string is refused without being computed. A good login with a hash made with other
+parameters writes a new one (compare-and-swap, in a transaction of its own). A password is 8 to 1024 **bytes**, with no composition rule.
+The hash is made before any transaction (a retried transaction would repeat it), at most 8 at a time; a request that finds no free slot in a
+second answers 503. An unknown email, a user with no password and a disabled user verify a dummy hash: same answer, same time class.
+
+## Tokens and keys
+
+Three kinds, told apart by the prefix: `z0at_` access (1 hour), `z0rt_` refresh (30 days unused, 90 days from the login) and `z0k_` key (a
+token a user makes for a script or an MCP client), each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
+`POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
+and `Config.Resource/mcp` in its audience, and carries every scope of the module: `identity:keys` and the ones of `WithScopes(...)`. They
+become `Principal.Scopes` as they are, so a `Rule` reads them with `z0.PrincipalFrom` and z0 never checks them for you. The row also keeps
+`auth_time` (the login) and `amr` (`["pwd"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
+
+Set `Config.Tokens` instead to issue the login's token yourself (no refresh token then, and `Resource` is optional); the rest still works for
+the tokens of the module.
+
+**Verify** (`id.Verify`, a `z0.Verifier`) takes an access token or a key. A refresh token and a token with another prefix are refused before
+any query; otherwise one indexed `SELECT` by the digest, in the autocommit of the pool: no cache (a revoke stops a token at once), no wait for
+an open write transaction, and a pool or context error is returned as it is (z0 answers 503, never anonymous). A token is valid while its row
+is not revoked or expired and its user is not disabled or deleted (one statement: disabling a user stops all their tokens and keys).
+`Claims["token_kind"]` is `"access"` or `"key"`, `Claims["token_id"]` the id of the row. A key's `last_used_at` is written at most once a
+minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
+serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.
+Next to an identity provider (`contrib/oidc`), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other:
+
+```go
+verify := func(ctx context.Context, t string) (z0.Principal, error) {
+    if identity.Owns(t) { return id.Verify(ctx, t) }
+    return idp(ctx, t) // built with oidc.WithActorPrefix("idp:"): module actors are lower-case UUIDs, never "idp:..."
+}
+```
+
+`POST {Prefix}/token`, form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`; a
+refusal is 400 `{"error":"invalid_grant"}` (`invalid_target` for a `resource` that is not an audience of the token; the token is then not
+used up). One transaction, one conditional `UPDATE`: of eight clients that refresh one token at once, one wins. The new pair is in the same
+family with the parent's scopes and audiences, never more, and **copies `auth_time` and `amr`** (a refresh is not a login). A token presented
+again after it was used: inside the grace (`WithReuseGrace`, 10 s) it is only refused, so a client that lost the answer can retry; after
+it, the whole family is revoked (the signal of a stolen token). An access token or a key at `/token` is `invalid_grant`.
+
+`POST {Prefix}/revoke`, form body `token=...`: 200 `{}` for any token, known or not (RFC 7009). It revokes the family of an access or a
+refresh token, or deletes a key. It answers 503 when the write failed. Both routes are public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
+and their bodies are at most 16 KiB; the query string is never read.
+
+`POST {Prefix}/keys` `{"name","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix",...}`; **the key is in this answer only**. It
+needs an **access** token with the scope `identity:keys` (a key, a refresh token or an IdP token cannot make one: 403). The token must also
+come from a **login within the last 10 minutes** (`auth_time`): an older session, **a refreshed one included** (a refresh copies `auth_time`
+and never makes it fresh), gets 403 `login_required` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, and
+the detail says to log in again, so a stolen session cannot mint a key that outlives it. The key's user is the
+caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
+400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default none: a key may never expire) caps the life: a key
+with no `expires_at` gets `now + d`, one that asks for later is a 400 `invalid_record`. The route reads the caller's token inside its own transaction, so a revoke or a reset
+that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
+Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
+does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
+logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
+
+The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): a user reads and lists their **own**, and renames (`name`) and deletes them with a token that has the scope `identity:keys` (a key with only `notes:read` cannot change its owner's keys: 403); the
+API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
+spaces. The key and its digest are in no column of it (the digest is in `identity.key_digest`).
+
+`Prune(ctx)` deletes, `1000` rows at a time, the rows of the families with no live refresh token and the expired keys. Nothing calls it for
+you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
+
+**For flows that ask for a recent login** (a password change, a mail change): a key's Principal has no `auth_time` and no `amr`, so treat a missing `auth_time` as stale and refuse `Claims["token_kind"] == "key"`.
+
+**Not here**: cookies, JWTs, a cache, `/introspect`, dynamic client registration, key lineage, Basic authentication. A password reset
+(`revokeAllOf`: access, refresh and keys) and a change (`revokeOthers`: every session but the caller's, keeps keys) are written and tested
+here and wired by the password reset and change flows.
+
+## Login and signup
+
+`POST /login` `{"email","password"}`: 200 `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}` (only the first three with your own `Tokens`), or 401 `invalid_credentials` with the **same**
+body for a wrong password, an unknown email, a disabled user and an unverified one; 429 `too_many_attempts` with `Retry-After`; 503
+when a decision cannot be made (a database error: the module fails closed, it never admits what it could not count).
+
+A write that kept clashing after ten tries answers 409 `contention`; one whose COMMIT was lost answers 503 `outcome_unknown` with no `Retry-After`
+(it may have been written: look before you send it again): both as core does. `/token` and `/revoke` keep the OAuth `temporarily_unavailable`.
+
+**A login needs a verified email** (`email_verified_at` set) unless `Config.AllowUnverifiedLogin`. Without that, whoever signs up
+first with someone else's address and a password of their own would own the account the owner meets later. `Verified(true)` is for an address your
+application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with
+`CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one.
+
+`POST /signup` (only with `SignupOpen`; otherwise 404 `no_such_path`): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
+same statements and the same time, no second user, no change to the first. The new user is unverified, and gets a verify code through the
+`Sender` (see below); the owner of a taken address gets a message with no code (`account_exists`).
+
+## Codes by mail
+
+The module renders no mail. It hands a `Message{To, Purpose, Code, ExpiresIn, Locale}` to the `Sender` you put in `Config`:
+
+```go
+Sender: func(ctx context.Context, m identity.Message) error {
+	switch m.Purpose {
+	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits, valid for m.ExpiresIn (10 minutes)
+		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
+		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
+	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged: // no code
+		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
+	}
+	return nil
+},
+```
+
+**The text of a verify and of a reset mail must say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The `Sender` runs in a goroutine of the module **after** the commit that made the challenge, with a context that `Close` cancels and a
+time limit of a minute. The answer to the client never waits for it and never depends on it. A returned error and a panic are logged
+(the purpose and the error text, never the code or the address); there is no outbox and no queue (an outbox row would hold the plaintext
+code): a crash loses one mail and the user asks again. An application that wants more queues inside its `Sender`. At most 64 calls run
+at once; a message past that is dropped, and logged. With no `Sender` no code is sent. Never log or store `m.Code`.
+
+A code is 8 digits from `crypto/rand`, valid 10 minutes, bound to a 256-bit **challenge** that the client holds. The table keeps two
+digests (SHA-256 of the challenge, SHA-256 of the challenge and the code): a dump of it is of no use. Sends are throttled before
+anything is made: a pair (email, address) 5 per hour, an email 20 per hour, an address 50 per 15 minutes, shared by `/signup`, `/otp`
+and `/email`, and the same for an address that has no user. A later send never cancels an earlier code.
+
+- `POST /otp` `{"email","purpose":"verify"|"reset"}`: 202 `{"challenge","expires_in"}` for **every** address. Only a user who can use
+  the code gets the mail (`verify`: an unverified user; `reset`: any live user); for any other address the same row is made with no
+  user, so no code can complete it. A verify code can never log in a user who is verified.
+- `POST /otp/verify` `{"challenge","email","purpose","code"}` and, for a reset, `"password"` (8 to 1024 bytes): ONE statement counts and
+  judges the guess (at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose). Every
+  refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
+  `verify` marks the address verified and answers a login (200 with a pair of tokens, method `otp`); `reset` sets the password, verifies
+  the address, revokes **every** token and key, ends every other open code and answers a login; `change` swaps the address of the user who
+  asked for it (stored as typed, its match key in lower case; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
+  the proof, and the code is spent.
+- `POST /password` (Bearer, an access token of the module: a key or a refresh token is refused) `{"current"?,"new"}`: needs the current
+  password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 403
+  `login_required`). It revokes the user's **other** sessions (the caller's family and the keys stay), ends the user's open codes, tells the
+  address (`password_changed`) and answers 204. A user with no password sets one this way when the login is fresh.
+- `POST /email` (Bearer, access token) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
+  address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
+  with purpose `change` completes it, but only while the session that asked for it is alive.
+
+**The pre-hijack.** Whoever signs up with someone else's address and a password of their own must not keep an account the owner then
+proves. So the proof of an address that was not verified, by any code except the one the sign-up answered and except a change of address (the one who asks for it is logged in and proves the NEW address, so a change clears nothing and ends only the other open codes), deletes the password set before
+it, revokes every token and key and ends the open codes. The sign-up's own challenge (held only by whoever signed up, who set the
+password) keeps the password: that is the honest path. A reset replaces the password anyway.
+
+**Not built:** login by code, invitations, roles, just-in-time user creation, rate limiting in front of the module.
+
+## The throttle
+
+Each attempt writes one row per key to `identity.attempt` in a transaction of its own (a blind insert), and then a read-only transaction
+counts the rows of each key in the window (`at >= now() - window`, closed); the attempt is admitted iff the count is at most the limit, so
+under any interleaving at most the limit are judged. Keys: (email, address) 5 per 15 minutes; address 50 per 15 minutes (an IPv4 address as is,
+an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
+cannot use up the owner's budget. A refused attempt costs no hash; a good login is counted like a bad one (the row is written before the password is known: 5 logins per 15 minutes for one email and address, a sixth is a 429), and after it the success writes and reads nothing more here. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
+`DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
+Every write is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. Rows older than two
+hours are deleted by a goroutine every minute; `Close` stops it.
+
+The address is `RemoteAddr`. Behind a reverse proxy set `Config.TrustedProxies`: for a request that arrives from one of them the address is
+the first hop of `X-Forwarded-For`, from the right, that is not a proxy. Without it a header is never read.
+
+Known limits: a refused attempt still writes two rows (fsynced), so put an ordinary rate limiter in front of the two routes; a holder of a whole IPv6 /48
+can rotate its /64s past the address key (the pair and account keys still hold).
+
+## What the module does not do
+
+- It writes `users` and `api_keys` with its own SQL, not through z0's write path. Such a write leaves **no outbox event**, runs **no Hook** of the app, and leaves
+  `created_by` and `updated_by` of a user as they were (a user the module makes has them empty; a later z0 write sets them).
+- It knows the columns of its own `User`. An app that adds a **required** field to its embedded `User` (a column that is NOT NULL and has no default) makes every
+  sign-up and every `CreateUser` fail, as a 503, until the field has a default: give the column a `DEFAULT` in the migration, or make the field optional. `TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault` measures it.
+- Routing the module through the write path, so that these writes emit events, run Hooks and are seen by later rules on a write, is planned.
+
+## Tests
+
+`go test ./...` needs PostgreSQL 18 (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`); each test makes a database of its own and the
+tests are skipped when none answers (`Z0_REQUIRE_PG=1` turns the skip into a failure).

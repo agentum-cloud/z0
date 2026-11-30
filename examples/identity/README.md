@@ -1,0 +1,87 @@
+# identity: users, login, API keys and a forgotten password in a z0 app
+
+A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)). `main.go` is the whole app, about 100 lines:
+
+- `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
+- `Note`: a resource whose `Policy` reads `Principal.Scopes` (`notes:read` for a get and a list, `notes:write` for the rest) and the actor
+  (you see and change your own notes only: `e2e_test.go` checks that a second user sees none). z0 never checks a scope for you: the rule does.
+- `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
+  `/auth/otp`, `/auth/otp/verify`, `/auth/token`, `/auth/revoke`, `/auth/keys`, `/auth/password` and `/auth/email` are the module's routes.
+- A `Sender` that prints the code to the terminal. Real mail is your application's own business: the comment above `sender` shows `net/smtp`.
+
+It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no password library. There is no `.env`, and no secret in
+any file but the throwaway database of `compose.yaml`.
+
+## Run it
+
+Needs Go, docker (for the database) and curl; python3 only for the helper `j` below. In a clone of z0:
+
+```bash
+cd examples/identity
+docker compose -p z0-identity-example up -d --wait       # PostgreSQL 18 on 127.0.0.1:5480, database z0
+for f in z0/migrations/*.sql; do                          # apply the migrations in the order of their names
+  docker compose -p z0-identity-example exec -T db psql -U z0 -d z0 -v ON_ERROR_STOP=1 -q -1 < "$f"
+done
+DATABASE_URL=postgres://z0:z0@127.0.0.1:5480/z0 go run .   # serves on http://localhost:8080; the codes of the mails print here
+```
+
+Everything below is typed in a second terminal. The app asks for `Z0_RESOURCE` (default `http://localhost:8080`): the address clients use, which is the
+audience of the tokens.
+
+```bash
+B=http://localhost:8080; J='Content-Type: application/json'
+j() { python3 -c 'import sys,json; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+
+# 1. sign up: the answer is the same whether the address is new or taken. The first terminal prints: mail to=ann@example.com purpose=verify code=12345678
+CH=$(curl -s $B/auth/signup -H "$J" -d '{"email":"ann@example.com","password":"correct horse battery"}' | j challenge)
+
+# 2. prove the address with that code (this answers a login too); a login before this is a 401
+curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"verify","code":"12345678"}'
+
+# 3. log in, and use the token
+TOKEN=$(curl -s $B/auth/login -H "$J" -d '{"email":"ann@example.com","password":"correct horse battery"}' | j access_token)
+curl -s -X POST $B/notes -H "Authorization: Bearer $TOKEN" -H "$J" -d '{"text":"buy milk"}'
+curl -s $B/notes -H "Authorization: Bearer $TOKEN"
+curl -si $B/notes | head -1                                # no token: 401
+
+# 4. an API key for a script or an AI agent: read-only, for the API and for /mcp (it needs a login of the last 10 minutes)
+KEY=$(curl -s -X POST $B/auth/keys -H "Authorization: Bearer $TOKEN" -H "$J" \
+  -d '{"name":"agent","scopes":["notes:read"],"audience":["http://localhost:8080","http://localhost:8080/mcp"]}' | j key)
+curl -s $B/notes -H "Authorization: Bearer $KEY"           # 200
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $B/notes -H "Authorization: Bearer $KEY" -H "$J" -d '{"text":"x"}'   # 403: no notes:write
+
+# 5. the same key on /mcp; for Claude Code:
+# (not run here: the line is the one of the oidc-keycloak example; the `/mcp` call itself is checked by the e2e)
+claude mcp add --transport http --header "Authorization: Bearer $KEY" notes http://localhost:8080/mcp
+
+# 6. forgot the password: a code to the address, then a new password; every token and key of the user dies
+CH=$(curl -s $B/auth/otp -H "$J" -d '{"email":"ann@example.com","purpose":"reset"}' | j challenge)
+curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"reset","code":"<the code printed>","password":"a new password 123"}'
+curl -s -o /dev/null -w '%{http_code}\n' $B/notes -H "Authorization: Bearer $KEY"      # 401
+```
+
+A login is limited to 5 attempts per 15 minutes for one email from one address, a good login too: a sixth one is a 429 with `Retry-After`.
+
+Stop it with Ctrl-C and `docker compose -p z0-identity-example down -v`.
+
+## `e2e_test.go`: the whole path, checked
+
+`go test -tags e2e -count=1 -v .` builds the app, starts it on a database of its own (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`,
+needs a PostgreSQL where it may make and drop a database; the one of `compose.yaml` is `Z0_TEST_PG=postgres://z0:z0@127.0.0.1:5480/postgres`),
+applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout and checks 78 steps: sign up, the code, the proof, login,
+a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `identity:keys` and still cannot make a key, refresh rotation,
+revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. The first step that fails stops
+the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers, because `bin/check` sets `Z0_REQUIRE_PG`, and is skipped by a plain `go test -tags e2e`) and fails when a migration of the module copied here differs from the module's file.
+
+## The migrations in `z0/migrations`
+
+Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init` (the tables `users`, `notes` and `api_keys`, which z0 makes from the declarations),
+then the three files of `identity.Migrations()` copied in under names that sort after it (`20261130100000_identity.sql` and the two next: the module's own are
+dated earlier and must come after the migration that creates `users` and `api_keys`), then `go run . migrate hash`. `migrate check` and `migrate lint`
+exit 0. `go run . migrate ...` and `ddl` read the declarations only: `main` calls `z0.Run` for them before `identity.New`, which needs the tables.
+
+## Production
+
+This is a demo. Before real users: a real `Sender`; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);
+`Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the roles of the database as in
+[docs/identity.md](../../docs/identity.md), "Operations".

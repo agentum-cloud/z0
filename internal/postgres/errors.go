@@ -4,20 +4,39 @@
 package postgres
 
 import (
+	"cmp"
 	"errors"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// fail turns the violation of a unique index into the ConflictError of its
-// field or fields. The error keeps the database's, so the retry rule in run still sees 23505.
+// fail turns the violation of a unique index into the ConflictError of its field or fields, and a CHECK or a RAISE EXCEPTION of the
+// app into a DatabaseRefusal. The error keeps the database's, so the retry rule in run still sees its code.
 func (t *table) fail(err error) error {
-	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "23505" {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "23505" {
 		if cols, ok := t.unique[pe.ConstraintName]; ok {
 			return model.Conflict(cols, err)
 		}
+	}
+	return refusal(err)
+}
+
+// refusal turns a RAISE EXCEPTION (P0001) of the app's trigger or function, or a CHECK (23514), into a DatabaseRefusal; any other
+// error is returned as it is, so the retry classes (40001, 40P01, 23505, 23P01) are never mapped. run calls it on the error of a whole
+// transaction too, for a rule that refuses at COMMIT (a deferred constraint trigger). Never pe.Detail or pe.Where: for a 23514 Detail is
+// "Failing row contains (...)", every column, a Secret too.
+func refusal(err error) error {
+	if _, ok := errors.AsType[*model.DatabaseRefusal](err); ok {
+		return err
+	}
+	pe, ok := errors.AsType[*pgconn.PgError](err)
+	switch {
+	case !ok:
+	case pe.Code == "P0001": // the author's own words
+		return &model.DatabaseRefusal{Msg: pe.Message, Err: err}
+	case pe.Code == "23514": // the name of the constraint; one with none (a RAISE with that ERRCODE) has the author's message
+		return &model.DatabaseRefusal{Msg: cmp.Or(pe.ConstraintName, pe.Message), Err: err}
 	}
 	return err
 }

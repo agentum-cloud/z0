@@ -49,6 +49,9 @@ func New(schemas []Interface, opts ...Option) (*App, error) {
 	return newApp(context.Background(), rs, os.Getenv, os.Stderr, newConfig(opts))
 }
 
+// publicMark is in the context of a request to a WithPublic path while it runs through the middleware functions.
+type publicMark struct{}
+
 func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
 	hosts, err := allowedHosts(getenv("Z0_ALLOWED_HOSTS"))
 	if err != nil {
@@ -64,12 +67,34 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		return nil, err
 	}
 	h := api
+	if len(c.public) > 0 { // only a request marked below reaches a public handler, whatever path a middleware sets
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Context().Value(publicMark{}) == nil {
+				api.ServeHTTP(w, r)
+			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
+				ph.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{})))
+			} else {
+				http.NotFound(w, r)
+			}
+		})
+	}
 	for i := len(c.mw) - 1; i >= 0; i-- {
 		h = c.mw[i](h)
 	}
+	mw := h
 	if c.auth != nil {
 		h = authenticate(h, *c.auth, !c.noMCP)
 		warnNoPolicy(rs, stderr)
+	}
+	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
+		inner := h
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := c.public[r.URL.Path]; ok {
+				mw.ServeHTTP(w, stripped(r, context.WithValue(r.Context(), publicMark{}, true)))
+				return
+			}
+			inner.ServeHTTP(w, r)
+		})
 	}
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: rest.Guard(h, hosts), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}

@@ -54,6 +54,9 @@ type Field struct {
 	Immutable bool
 	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
 	Inverse string
+	// Secret means a write may set the field, a Hook and a Rule see it, and no answer ever holds it (see Hide). A replace that
+	// leaves it out keeps the stored value.
+	Secret bool
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
@@ -160,6 +163,9 @@ func Violation(f Field, v any) (code, why string) {
 
 // validateRules returns the first fault in what the field declares beyond its type.
 func (f Field) validateRules() error {
+	if err := f.secretFault(); err != nil {
+		return err
+	}
 	if (f.Type == Ref) != (f.Target != "") || f.Inverse != "" && f.Type != Ref {
 		return fmt.Errorf("a Target is for a Ref field, and a Ref field needs one")
 	}
@@ -215,6 +221,23 @@ func (f Field) validateRules() error {
 	return nil
 }
 
+// secretFault is the fault of a Secret field that something else it declares would show: a Filter, a Sort, a Unique, a Default
+// and an Enum put its value or its kind in an answer; an Immutable would answer 400 to a guess of it; a Ref is an edge, which
+// an expand follows and a join reads.
+func (f Field) secretFault() error {
+	switch {
+	case !f.Secret:
+		return nil
+	case f.Filter || f.Sort || f.Unique || f.Default != nil || f.Enum != nil:
+		return fmt.Errorf("a Secret field cannot be Filter, Sort, Unique, have a Default or Values: each would show its value")
+	case f.Immutable:
+		return fmt.Errorf("a Secret field cannot be Immutable: the refusal of a changed value would say whether a guess is right")
+	case f.Type == Ref:
+		return fmt.Errorf("a Secret field cannot be a Ref: an edge is followed by an expand and a join")
+	}
+	return nil
+}
+
 // JSONSchema is the schema of the field: that of its type, with what the field
 // declares added. A patch schema leaves Default out, since a patch does not use it.
 func JSONSchema(f Field, patch bool) map[string]any {
@@ -252,6 +275,9 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	}
 	if !patch && f.Default != nil {
 		c["default"] = DefaultValue(f)
+	}
+	if f.Secret {
+		c["writeOnly"] = true
 	}
 	return c
 }

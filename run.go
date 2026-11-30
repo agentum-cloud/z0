@@ -9,9 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -36,11 +39,15 @@ type config struct {
 	memory     bool
 	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
 	handler    func(context.Context, http.Handler, Event) error
-	handlerFor []string             // the resources the handler is for: every one when empty
-	handlers   int                  // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
-	tune       func(*outbox.Runner) // a test sets the lease and the clock of the runner
-	auth       *authConfig          // WithAuth; checked by openStore
-	auths      int                  // how many WithAuth options were given: more than one is refused
+	handlerFor []string                // the resources the handler is for: every one when empty
+	handlers   int                     // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
+	tune       func(*outbox.Runner)    // a test sets the lease and the clock of the runner
+	auth       *authConfig             // WithAuth; checked by openStore
+	auths      int                     // how many WithAuth options were given: more than one is refused
+	public     map[string]http.Handler // WithPublic: exact path to handler
+	publicErr  error                   // a WithPublic handler or path that is refused, reported by newApp
+	docs       []rest.Docs             // WithDocs: fragments of the OpenAPI document
+	docsErrs   []error                 // a WithDocs fragment that is refused
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.
@@ -77,10 +84,111 @@ func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, r
 
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
 // deadline and the Host and Origin check, so a request of a foreign Host never reaches it. Given several, the first given is the
-// outermost. The in-process hop of /mcp to the API does not run it again; the actor it set with [WithActor] still arrives.
+// outermost. The routes of [WithPublic] are wrapped too, by the same functions, and a middleware there sees no Authorization header
+// and no [Principal] (an actor a handler in front of the App set is still there). The in-process hop of /mcp to the API does
+// not run it again; the actor it set with [WithActor] still arrives.
 // A Cache-Control it sets before the answer of a record is kept: z0 sets its own ("private, no-cache") only when there is none.
 func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 	return func(c *config) { c.mw = append(c.mw, mw) }
+}
+
+// WithPublic serves h at each of paths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with no
+// token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
+// and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
+// see no Authorization header and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
+// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer,
+// .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
+// size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
+func WithPublic(h http.Handler, paths ...string) Option {
+	return func(c *config) {
+		if c.public == nil {
+			c.public = map[string]http.Handler{}
+		}
+		if h == nil || len(paths) == 0 {
+			c.publicErr = errors.Join(c.publicErr, errors.New("WithPublic needs a handler and at least one path"))
+		}
+		for _, p := range paths {
+			if _, twice := c.public[p]; twice {
+				c.publicErr = errors.Join(c.publicErr, fmt.Errorf("WithPublic: %q is given twice", p))
+			}
+			c.public[p] = h
+		}
+	}
+}
+
+// WithDocs describes in /openapi.json the routes a module serves with [WithPublic], so a client generated from the document and an AI
+// agent see them. fragment is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member
+// optional and no other allowed; z0 merges it into the document it makes, and the document without any fragment does not change. Only
+// public routes are described: every path must be exactly a path given to WithPublic, so a module cannot redefine a resource or invent a
+// protected route. An operation states security: [] (z0 adds it when absent, so the route does not inherit the bearer requirement of the
+// document; any other requirement is refused). The only $ref allowed are #/components/schemas/<name>, of a schema of the fragment or one
+// z0 generates. A path or a schema name that z0 generates or that is given twice, a fragment that is not valid JSON or has another
+// member, and a path that is no WithPublic path are refused by [New], [Run] and the mcp command (exit 2), with a text that does not
+// depend on the order of the options. The entry document and /mcp are not changed: an agent follows the links of the resources.
+func WithDocs(fragment []byte) Option {
+	return func(c *config) {
+		d, err := rest.ParseDocs(fragment)
+		if err != nil {
+			c.docsErrs = append(c.docsErrs, err)
+			return
+		}
+		c.docs = append(c.docs, d)
+	}
+}
+
+// docsFault is the declaration error of the WithDocs fragments against the WithPublic paths and the document of rs, nil when none.
+func (c config) docsFault(rs []model.Resource) error {
+	if len(c.docs) == 0 && len(c.docsErrs) == 0 {
+		return nil
+	}
+	errs := slices.Clone(c.docsErrs)
+	for _, d := range c.docs {
+		for p := range d.Paths {
+			if _, ok := c.public[p]; !ok {
+				errs = append(errs, fmt.Errorf("WithDocs: path %q is not a path given to WithPublic: only public routes are described", p))
+			}
+		}
+	}
+	if len(errs) == 0 {
+		var err error
+		if c.handler != nil {
+			if rs, err = model.EnableOutbox(rs, c.handlerFor); err != nil {
+				return err
+			}
+		}
+		_, err = rest.OpenAPI(rs, c.specOptions()...)
+		return err
+	}
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+	return errors.Join(errs...)
+}
+
+// specOptions are the options of the OpenAPI document of the service.
+func (c config) specOptions() []rest.Option {
+	o := []rest.Option{rest.WithBasePath(c.basePath)}
+	if c.auth != nil {
+		o = append(o, rest.WithBearer())
+	}
+	for _, d := range c.docs {
+		o = append(o, rest.WithDocs(d))
+	}
+	return o
+}
+
+// publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
+func (c config) publicFault(rs []model.Resource) error {
+	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true}
+	for _, r := range rs {
+		taken[r.Plural] = true
+	}
+	err := c.publicErr
+	for _, p := range slices.Sorted(maps.Keys(c.public)) {
+		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
+			err = errors.Join(err, fmt.Errorf("WithPublic: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", p))
+		}
+	}
+	return err
 }
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
@@ -243,11 +351,7 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		}
 		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", page))
 	}
-	specOpts := []rest.Option{rest.WithBasePath(c.basePath)}
-	if c.auth != nil {
-		specOpts = append(specOpts, rest.WithBearer())
-	}
-	spec, err := rest.OpenAPI(rs, specOpts...)
+	spec, err := rest.OpenAPI(rs, c.specOptions()...)
 	if err != nil {
 		return nil, err
 	}

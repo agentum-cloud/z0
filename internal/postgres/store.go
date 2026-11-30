@@ -155,6 +155,8 @@ func quoteLiteral(s string) string {
 	return "convert_from(decode('" + hex.EncodeToString([]byte(s)) + "', 'hex'), 'UTF8')"
 }
 
+// run is the one SERIALIZABLE retry rule of the core. contrib/identity writes it again (serializable, in identity.go), because a module does not
+// import internal/: change one, change the other.
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
 	for {
@@ -195,7 +197,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 				continue
 			}
 		}
-		return err
+		return refusal(err)
 	}
 }
 

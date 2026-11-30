@@ -1,0 +1,186 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package identity is the module of users, passwords, tokens and keys for a z0 application: the resource User, the nine routes under
+// Prefix (POST signup, login, token, revoke, otp, otp/verify, keys, password and email), and the tables of the schema identity (see README.md).
+//
+// The throttle and the hash are units of their own; the handler only calls them in order: throttle, then hash, then the
+// database, so a refused attempt costs no hash and a hash never runs inside a retried transaction.
+package identity
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math/rand/v2"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+)
+
+//go:embed migrations/*.sql
+var migrations embed.FS
+
+// Migrations are the SQL files of the schema identity, the root of the file system. Copy them into the migration directory of the
+// application under names that sort after the migration that creates users, then run "migrate hash".
+func Migrations() fs.FS {
+	sub, _ := fs.Sub(migrations, "migrations")
+	return sub
+}
+
+// Module is the identity module of one application. It is safe for concurrent use. Close stops its pruning goroutine.
+type Module struct {
+	pool  *pgxpool.Pool
+	cfg   Config
+	opt   options
+	hash  *hasher
+	thr   *throttle
+	dummy string
+	stop  context.CancelFunc
+	done  chan struct{}
+	live  atomic.Bool
+	bg    context.Context // ends at Close: the context of a Sender call
+	slots chan struct{}   // the Sender calls in flight
+}
+
+// New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
+// starts the module. pool must be the primary: the throttle counts its own commits.
+func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*Module, error) {
+	if err := cfg.check(); err != nil {
+		return nil, err
+	}
+	opt, err := newOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range []string{"public.users", "public.api_keys", "identity.password", "identity.attempt", "identity.token", "identity.key_digest"} {
+		var ok bool
+		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, t).Scan(&ok); err != nil {
+			return nil, fmt.Errorf("identity: %w", err)
+		}
+		if !ok {
+			return nil, fmt.Errorf("identity: the table %s does not exist: copy identity.Migrations() into the migration directory and apply it", t)
+		}
+	}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m.thr = &throttle{m: m}
+	dummy, err := m.hash.make(ctx, "dummy password never matched")
+	if err != nil {
+		return nil, err
+	}
+	m.dummy = dummy
+	pctx, stop := context.WithCancel(context.Background())
+	m.bg = pctx
+	m.stop, m.done = stop, make(chan struct{})
+	go func() { defer close(m.done); m.thr.prune(pctx, time.Minute) }()
+	m.live.Store(true)
+	return m, nil
+}
+
+// Close stops the pruning goroutine and cancels the context of the Sender calls still running (it does not wait for them). It leaves the
+// pool open.
+func (m *Module) Close() {
+	if m.live.Swap(false) {
+		m.stop()
+		<-m.done
+	}
+}
+
+// Resources are the schema types the module declares: add them to the list given to z0.New or z0.Run, or declare your own User
+// that embeds [User] instead.
+func (m *Module) Resources() []z0.Interface { return []z0.Interface{User{}, APIKey{}} }
+
+// Options are what the application passes to z0.New or z0.Run for the routes: z0.WithPublic and z0.WithDocs for the routes that need
+// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, which need one (so it is not in the OpenAPI document, which describes
+// public routes only).
+func (m *Module) Options() []z0.Option {
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes)}
+}
+
+// PublicPaths are the exact paths of the routes of the module that need no token.
+func (m *Module) PublicPaths() []string {
+	p := m.cfg.Prefix
+	return []string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}
+}
+
+// Public is the handler of those paths.
+func (m *Module) Public() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/signup", m.signup)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/login", m.login)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.token)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.revoke)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
+	return mux
+}
+
+// serializable runs fn in a transaction at SERIALIZABLE, again after a serialization failure or a deadlock (at most 10 times, with
+// a short random wait) and once after a unique or exclusion violation (23505, 23P01: the other writer that made it abort has
+// committed, so the run sees it), and commits it. fn must not hash, sleep or call out: it can run ten times. After ten refusals
+// the error is errContention (with PostgreSQL's error inside); a COMMIT whose answer was lost is errOutcomeUnknown and is never
+// run again. This is the retry rule of internal/postgres (Store.run), written again because a module does not import internal/:
+// change one, change the other.
+func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
+	mode := pgx.ReadWrite
+	if readOnly {
+		mode = pgx.ReadOnly
+	}
+	var err error
+	conflicted := false
+	for i := 0; i < 10; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(rand.IntN(5*i+1)) * time.Millisecond):
+			}
+		}
+		if err = m.once(ctx, mode, fn); !retryable(err) {
+			if conflicted || !conflict(err) {
+				return err
+			}
+			conflicted = true
+		}
+	}
+	if retryable(err) {
+		return fmt.Errorf("%w: %w", errContention, err)
+	}
+	return err
+}
+
+func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx) error) error {
+	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: mode}
+	if mode == pgx.ReadOnly {
+		// A read here is REPEATABLE READ READ ONLY: one snapshot, no predicate locks, it cannot abort, and it waits for nothing. The
+		// throttle law needs only that the count's snapshot is taken after the insert's COMMIT returned, and it is: the count's
+		// transaction begins after. SERIALIZABLE would fill PostgreSQL's SSI conflict pool under a flood (SQLSTATE 53200), and
+		// DEFERRABLE would wait for every open serializable write of the whole server. Every write stays SERIALIZABLE.
+		opts.IsoLevel = pgx.RepeatableRead
+	}
+	tx, err := m.pool.BeginTx(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		return err
+	}
+	err = tx.Commit(ctx)
+	var pe *pgconn.PgError
+	isPg := errors.As(err, &pe)
+	if err != nil && mode == pgx.ReadWrite && !errors.Is(err, pgx.ErrTxCommitRollback) && !pgconn.SafeToRetry(err) && (!isPg || lostConn(pe)) {
+		// No answer to COMMIT (the connection dropped, or the request ended), or the server or the pooler said the connection is
+		// gone: the transaction may be written, so it is never run again. Any other answer is final.
+		return fmt.Errorf("%w: %w", errOutcomeUnknown, err)
+	}
+	return err
+}

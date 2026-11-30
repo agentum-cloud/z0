@@ -387,7 +387,7 @@ var domainLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // validDomain accepts a domain name in its ASCII form (A-labels, lower case; what
 // normalizeDomain makes) of at least two labels, 253 bytes at most, whose last label is
 // not all digits.
-// ponytail: the TLD is not checked against the public list.
+// ponytail: the TLD is not checked against the public list; check it when a service must refuse a domain that cannot exist.
 func validDomain(s string) bool {
 	if len(s) > MaxDomain {
 		return false
