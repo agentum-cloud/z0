@@ -36,6 +36,11 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
   database that fails does (5xx), and never a list cut short: a rule that decides on the absence of a record could be fooled by one. Keep what a rule lists small (a
   membership or grant record, a filter).
 
+- `z0.Any(filters...)` is an OR and `z0.All(filters...)` an AND of filters, which may be `Any`, `All` and `Exists` themselves;
+  `z0.Any()` allows no record and `z0.All()` every record. `z0.Exists(resource, refField, filters...)` is "a live record of
+  `resource` whose `refField` (a Ref to this resource) holds this record's id and which satisfies the filters (of that resource)".
+  See "Own, shared or covered by a grant".
+
 A rule must be a **pure function** of its arguments and its reads: a serialization failure (PostgreSQL 40001) runs the
 transaction again, and the rule with it. Do not count, log to a ledger or call another service in it.
 
@@ -251,6 +256,24 @@ func (Doc) Hook() z0.Hook {
 		return nil
 	}
 }
+
+// Note is its owner's, or everyone's once it is shared: a scope that is an OR, which an AND of filters cannot say.
+type Note struct{ z0.Schema }
+
+// Fields lists the fields of a note.
+func (Note) Fields() []z0.Field {
+	return []z0.Field{z0.String("title").MaxLen(200), z0.String("owner").MaxLen(100).Filter(), z0.Bool("shared").Default(false).Filter()}
+}
+
+// Policy is the rule of Note: the actor reads and writes the notes they own and the ones shared with everyone.
+func (Note) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			return z0.Deny(), nil
+		}
+		return z0.Allow(z0.Any(z0.Eq("owner", req.Actor), z0.Eq("shared", true))), nil
+	}
+}
 ```
 
 With alice a member of team a and bob of team b, as `examples/policy` runs it:
@@ -263,9 +286,50 @@ bob lists: 0
 carol, in no team, lists: 403
 the hook set the author: true
 alice creates a doc with a blank title: 422
+alice lists her notes: 2
+bob lists the shared one only: 1
 ```
 
-Bob's `GET /docs/<alice's doc>` answers 404, the answer for an id that does not exist; his `PUT` and `DELETE` of it do too.
+Bob's `GET /docs/<alice's doc>` answers 404, the answer for an id that does not exist; his `PUT` and `DELETE` of it do too. A `Note` is its owner's or everyone's once `shared`: an `Any` of two filters, which an AND cannot say.
+
+## Own, shared or covered by a grant
+
+"A user sees their own documents, the public ones and the ones a grant names" is one scope (the rule below is the one the tests of the library run, as a `Folder` with a `Share`):
+
+```
+func (Doc) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			return z0.Deny(), nil
+		}
+		return z0.Allow(z0.Any(
+			z0.Eq("owner", req.Actor),
+			z0.Eq("public", true),
+			z0.Exists("grant", "doc_id", z0.Eq("grantee", req.Actor)),
+		)), nil
+	}
+}
+```
+
+A `Grant` that has the edge `To("doc", Doc{})` is a resource of your own; its rows are the data of the grants. In a list and a get
+the scope is one SQL statement, `(owner = $1 OR public = $2 OR EXISTS (SELECT 1 FROM grants e1 WHERE e1.doc_id = docs.id AND
+e1.deleted_at IS NULL AND e1.grantee = $3))`. It has no limit of 200 records (the `Reader` and `In` have), and it holds no id: the
+cursor of a page binds the shape of the scope, so a grant given to one reader never breaks the cursor of another.
+
+- **Soft delete.** An `Exists` counts live records only: a deleted `Grant` grants nothing, a restored one grants again.
+- **A write.** The scope of a create, an update and a patch is tested on the new record, and one of a get, an update, a patch and a delete on the
+  stored one (Old). Without an `Exists` that is a comparison in Go with no read; each `Exists` of the tree costs one read of the
+  transaction (`List` of one record, indexed by the Ref), in the order of the tree and stopping at the first condition that
+  decides it, so keep the `Exists` of a write rule few and put the cheap conditions first. There is no memo in a write: an item of
+  `/batch` sees the grants the item before it wrote.
+- **Raw.** The records of `resource` are read as the `Reader` reads them: its own `Rule` does not apply, so a `Grant` the actor may not
+  list still counts, and a `Grant` whose rule hides it is not a hole.
+- **Refused scope.** A resource that is not in the app, a field that is not a `Ref` to this resource, a field that is Secret, a tree
+  beyond the bound: the request is refused (403) and the error is logged once.
+- **Cost.** Index the `Ref` (`Filter()` on the edge's field gives the index `(doc_id, created_at, id)`) and the fields the filters name (the
+  index `(grantee, created_at, id)`). On 100,000 documents and 100,000 grants (1,000 grantees), a reader's first page of 51 ran in 0.3 ms: the planner reads
+  the grantee's grants into a hash and scans the documents in order. An `Any` cannot use the index of one of its branches for the order, so a
+  reader who sees almost nothing scans the whole table before it can say so: 8 ms at 100,000 rows, linear in the table.
 
 ## Another engine
 
@@ -276,10 +340,13 @@ attributes (the teams of the actor) and build them.
 
 ## What a policy does not do
 
-- **The ceiling of the core: an AND of filters.** A scope has no OR and no per-grant attributes. "A user sees the documents of
-  their teams" is an `In` on the team; "a user sees what is shared with them or what they own" is two conditions that
-  cannot be one scope. Model it as a resource of your own (a `Share` that names the document and the user) and let
-  the rule read it; delegation and grants are such resources, not features.
+- **The ceiling of the core: a bounded tree of conditions, positive only.** A scope is an AND of filters, and `z0.Any` (OR) and
+  `z0.All` (AND) nest inside it, up to 4 levels, 64 conditions and 8 `Exists` (numbers of tuning, not promises); a rule that returns
+  a larger tree is refused like any scope that does not fit (403, logged once, never a 500). There is no `Not`: a scope says what
+  is allowed, never what is not, so a list under it is the filter of the check over SQL's three-valued logic, a NULL is outside
+  the scope, and a deny-list cannot be said (it would open at the 201st record the Reader reads). There are no per-grant
+  attributes either: "does grant A cover grant B" is a question for your own code, not a runtime need of the core. See "Own, shared
+  or covered by a grant".
 - **Accepted disclosures.** A delete counts every live record that names the one deleted, the ones the actor cannot see
   too, so a 409 `referenced` can tell that an invisible record exists (check B). A create that carries an id of its own,
   which exists outside the scope, answers 409 `unique_conflict`. Both stay.

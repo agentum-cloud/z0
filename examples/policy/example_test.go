@@ -12,7 +12,7 @@ import (
 
 // Alice is a member of team a, bob of team b: each sees only the documents of their own team.
 func Example() {
-	app, err := z0.New([]z0.Interface{policy.Team{}, policy.Member{}, policy.Doc{}}, z0.InMemory())
+	app, err := z0.New([]z0.Interface{policy.Team{}, policy.Member{}, policy.Doc{}, policy.Note{}}, z0.InMemory())
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -49,6 +49,12 @@ func Example() {
 	fmt.Println("the hook set the author:", strings.Contains(doc, `"author":"alice"`))
 	code, _ = do("alice", "POST", "/docs", `{"title":" ","team_id":"`+a+`"}`)
 	fmt.Println("alice creates a doc with a blank title:", code)
+	id("alice", "/notes", `{"title":"mine","owner":"alice"}`)
+	id("alice", "/notes", `{"title":"for all","owner":"alice","shared":true}`)
+	_, list = do("alice", "GET", "/notes", "")
+	fmt.Println("alice lists her notes:", strings.Count(list, `"title"`))
+	_, list = do("bob", "GET", "/notes", "")
+	fmt.Println("bob lists the shared one only:", strings.Count(list, `"title"`))
 	// Output:
 	// alice creates a doc of team a: 201
 	// alice creates a doc of team b: 403
@@ -57,4 +63,6 @@ func Example() {
 	// carol, in no team, lists: 403
 	// the hook set the author: true
 	// alice creates a doc with a blank title: 422
+	// alice lists her notes: 2
+	// bob lists the shared one only: 1
 }

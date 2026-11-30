@@ -90,3 +90,21 @@ func (Doc) Hook() z0.Hook {
 		return nil
 	}
 }
+
+// Note is its owner's, or everyone's once it is shared: a scope that is an OR, which an AND of filters cannot say.
+type Note struct{ z0.Schema }
+
+// Fields lists the fields of a note.
+func (Note) Fields() []z0.Field {
+	return []z0.Field{z0.String("title").MaxLen(200), z0.String("owner").MaxLen(100).Filter(), z0.Bool("shared").Default(false).Filter()}
+}
+
+// Policy is the rule of Note: the actor reads and writes the notes they own and the ones shared with everyone.
+func (Note) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			return z0.Deny(), nil
+		}
+		return z0.Allow(z0.Any(z0.Eq("owner", req.Actor), z0.Eq("shared", true))), nil
+	}
+}
