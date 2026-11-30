@@ -31,11 +31,17 @@ func TestTheReservedQueryNamesAndSuffixesAreLiteral(t *testing.T) {
 	if want := []string{"_in", "_ne", "_null", "_prefix", "_contains"}; !slices.Equal(futureOps, want) {
 		t.Errorf("the suffixes z0 keeps: %v, want %v", futureOps, want)
 	}
-	for _, name := range []string{"limit", "cursor", "sort", "include_deleted", "id_in", "x_in", "x_ne", "x_null", "x_prefix", "x_contains"} {
+	if want := []string{"q", "fields"}; !slices.Equal(reservedQuery, want) {
+		t.Errorf("the query names z0 keeps: %v, want %v", reservedQuery, want)
+	}
+	for _, name := range []string{"limit", "cursor", "sort", "include_deleted", "q", "fields", "id_in", "x_in", "x_ne", "x_null", "x_prefix", "x_contains"} {
 		bad := Resource{Name: "item", Plural: "items", Fields: []Field{{Name: name, Type: Int, Filter: true}}}
 		if bad.Validate() == nil {
 			t.Errorf("a filtered field %q is accepted", name)
 		}
+	}
+	if err := (Resource{Name: "item", Plural: "items", Fields: []Field{{Name: "q", Type: Int}, {Name: "fields", Type: Int}}}).Validate(); err != nil {
+		t.Errorf("a field q and a field fields that are not filtered: %v", err)
 	}
 	// a range suffix clashes only with the filter it would make: the parameter n_gt is taken twice
 	clash := Resource{Name: "item", Plural: "items", Fields: []Field{{Name: "n", Type: Int, Filter: true}, {Name: "n_gt", Type: Int, Filter: true}}}

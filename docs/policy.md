@@ -282,10 +282,11 @@ attributes (the teams of the actor) and build them.
   the rule read it; delegation and grants are such resources, not features.
 - **Accepted disclosures.** A delete counts every live record that names the one deleted, the ones the actor cannot see
   too, so a 409 `referenced` can tell that an invisible record exists (check B). A create that carries an id of its own,
-  which exists outside the scope, answers 409 `unique_conflict`. Both stay until partition keys exist.
+  which exists outside the scope, answers 409 `unique_conflict`. Both stay.
   A `Unique()` field, a one-to-one edge or a unique tuple (`Indexes()`) tells an actor the same: a create, an update, a patch or a
   restore with a value, or a pair, that a record they cannot see holds answers 409 `unique_conflict`, and any other value is
-  accepted. A unique value is global until partition keys exist.
+  accepted. A `Unique()` value is global. For a value that is unique within a company, declare a unique tuple that includes the company
+  (`Indexes()` with the edge to it): it works today, and the per-company index costs little (30 MB against 21 MB at 1,000,000 rows, at the same speed).
   A record whose edge names a target that has left the actor's scope can still be read and deleted, but a PATCH of any field and a PUT
   answer 400 `unknown_reference` ([relations.md](relations.md#the-frozen-record)).
 - **A list that includes deleted records can disagree with a get.** A list with `include_deleted` asks the rule once, with

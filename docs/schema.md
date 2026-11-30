@@ -323,7 +323,7 @@ The environment says where the records are kept:
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | a PostgreSQL whose tables your team made from `ddl` or the migrations |
-| `Z0_STORE=memory` | keeps the records in memory, lost at exit |
+| `Z0_STORE=memory` | development only: keeps the records in memory, lost at exit; it runs no trigger, so a rule that lives in a trigger does not run on it |
 | `PORT` | binds `localhost:PORT` (`localhost:8080` when neither this nor `Z0_LISTEN` is set) |
 | `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `Z0_LISTEN` wins (a PaaS presets `PORT`) and `serve` says so on stderr |
 | `Z0_ALLOWED_HOSTS` | comma list of the names accepted as `Host` besides `localhost` and IP addresses (the public name of a deployment behind a proxy that forwards it); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`); an entry that is not a plain name, only letters, digits, `-`, `_` and `.` (a wildcard, a port, a URL), is refused at start, exit 2, naming the entry |

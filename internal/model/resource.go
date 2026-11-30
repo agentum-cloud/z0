@@ -105,6 +105,10 @@ var ident = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 // operator later cannot turn a field that exists into a clash.
 var futureOps = []string{"_in", "_ne", "_null", "_prefix", "_contains"}
 
+// reservedQuery are the query names z0 may give to a list (a text search, a choice of fields) and does not implement yet. A filtered
+// field may not take one, as it may not take the name of a parameter a list has.
+var reservedQuery = []string{"q", "fields"}
+
 // Problem is one fault of a declaration. Resource and Field say where (Field is "" for a fault of the resource), and Error is
 // the whole text, which names both.
 type Problem struct {
@@ -197,6 +201,9 @@ func (r Resource) check() (ps []*Problem) {
 	params := map[string]bool{}
 	for _, lp := range ListParams {
 		params[lp.Name] = true
+	}
+	for _, name := range reservedQuery {
+		params[name] = true
 	}
 	for _, p := range FilterParams(Resource{Fields: sound}) {
 		if params[p.Name] {
