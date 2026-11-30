@@ -247,7 +247,7 @@ edge `tag` stands for its field `tag_id`). The single `Unique()` of a field is t
 
 ### Hooks
 
-A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch. Use it to
+A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch, and to refuse a delete and a restore. Use it to
 fill the owner from the actor, to derive a field from others, or to refuse across fields:
 
 ```text
@@ -290,7 +290,12 @@ The same hook is in `examples/policy`, and runs there. The contract:
   the usual 400 `invalid_record`.
 - A field the hook fills must be `Optional()` or have a `Default`: a body is checked for required fields before the engine, so it is
   a 400 before the hook runs.
-- A delete and a restore run no hook, and neither does an idempotent replay. `/batch` and the MCP `run` tool call the same code.
+- A delete and a restore run the hook **to refuse only**: `req.Op` is `z0.OpDelete` or `z0.OpRestore`, `req.Old` and `rec` are the stored record
+  (`rec` a copy), and an error is the 422 `hook_refused` with its text ("a posted invoice cannot be deleted"). A change the hook makes to
+  `rec` is refused too: a 422 `hook_refused` with the text "the hook may only refuse a delete" (or restore) and one log line at error level,
+  never a 500, so its author learns at once. Where the actor cannot get the record it is the 404 of any refusal. A restore of a record that is
+  live changes nothing and asks no hook. An idempotent replay (the same `Idempotency-Key`) runs no hook. The probe that draws a hypermedia
+  document runs no hook, so a control may be offered that the hook refuses. `/batch` and the MCP `run` tool call the same code.
 
 ## 3. Run
 

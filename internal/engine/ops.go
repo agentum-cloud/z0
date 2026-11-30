@@ -104,7 +104,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
-// and a restore) and the hook of r leaves (a delete and a restore run none). The rule is asked once, with both, and then the new record must be within its scope (else a refusal) and
+// and a restore) and the hook of r leaves (a delete and a restore give the hook the stored record, to refuse only). The rule is asked once, with both, and then the new record must be within its scope (else a refusal) and
 // the old one too (else not found). ok is false when there is no live record (for a restore, any) or the old record is outside
 // the scope. A refusal, and a failure of mk or of the hook, on a record the actor cannot get are not found as well: the answer does not
 // tell a record the actor may not see from an absent id. "Can get" is what a GET of the record answers: a live record is
@@ -136,6 +136,11 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 			return nil, nil, false, gerr
 		}
 		return nil, nil, false, err
+	}
+	if mk == nil && !(op == model.ActionRestore && model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse
+		if err := refuseHook(ctx, tx, r, req, old); err != nil {
+			return hide(err)
+		}
 	}
 	if mk != nil {
 		if rec, err = mk(old); err != nil {

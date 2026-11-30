@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"reflect"
 	"sync/atomic"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -92,6 +93,25 @@ func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]ma
 
 // callHook calls the hook of r with rec. An error of the Reader the hook read through is the database's: it is returned as it is
 // (the Store may run the transaction again), whatever the hook did with it.
+// refuseHook gives the hook of r the stored record old of a delete or a restore. The hook may only refuse: an error it returns is a
+// *HookRefusal, and a change it makes to its copy of the record is refused too (a fixed text, one log line at error level, never a
+// 500), so its author learns at once that a change is not kept. A resource with no hook refuses nothing.
+func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, old model.Record) error {
+	if r.Hook == nil {
+		return nil
+	}
+	rec := maps.Clone(old)
+	req.Old = maps.Clone(old)
+	if err := callHook(ctx, tx, r, req, rec); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(rec, old) { // shallow, as the copy is: no field type holds a nested value
+		slog.ErrorContext(ctx, "z0: the hook changed the record of a "+string(req.Op)+": it may only refuse", "resource", r.Name, "op", req.Op)
+		return &HookRefusal{Msg: "the hook may only refuse a " + string(req.Op)}
+	}
+	return nil
+}
+
 func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)

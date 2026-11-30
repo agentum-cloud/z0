@@ -188,7 +188,7 @@ func table(r model.Resource) []operation {
 		}),
 		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", operation{
 			Summary: "hide the record; restore brings it back",
-			Needs:   stateLive, Writes: true, Result: resultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
+			Needs:   stateLive, Writes: true, Hooked: true, Result: resultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
 			run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 				return engine.OpDelete(ctx, tx, r, id, by, ifMatch)
 			},
@@ -196,7 +196,7 @@ func table(r model.Resource) []operation {
 		}),
 		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", operation{
 			Summary: "bring a deleted record back",
-			Needs:   stateDeleted, Writes: true, Result: resultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
+			Needs:   stateDeleted, Writes: true, Hooked: true, Result: resultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
 			run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 				return engine.OpRestore(ctx, tx, r, id, by, ifMatch)
 			},
