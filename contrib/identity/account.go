@@ -143,7 +143,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hash, err := m.hash.make(r.Context(), b.New) // before the transaction: it can run ten times
+	hash, err := m.hash.make(r.Context(), b.New) // before the transaction: it can run many times
 	if err != nil {
 		hashFailed(w, err)
 		return

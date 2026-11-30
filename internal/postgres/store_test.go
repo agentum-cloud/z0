@@ -6,7 +6,6 @@ package postgres_test
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -175,7 +174,7 @@ func TestNewNeedsTheTables(t *testing.T) {
 }
 
 // TestRetryRules pins what Do does with the errors PostgreSQL gives: a failed
-// serialization is run again up to ten times and then reported as contention, a
+// serialization is run again while the time budget lasts (retry_test.go has the end of it), a
 // unique violation is run again once.
 func TestRetryRules(t *testing.T) {
 	s, err := postgres.New(context.Background(), newDB(t, storetest.Resources()), storetest.Resources())
@@ -203,16 +202,12 @@ func TestRetryRules(t *testing.T) {
 		{"40P01", 2, 2, false}, // a deadlock is run again too
 		{"23505", 2, 2, false}, // a unique violation once
 		{"23P01", 2, 2, false},
-		{"40001", 0, 10, true}, // never serializes: ten runs, then contention
 		{"23505", 0, 2, true},  // a second violation is the answer
 		{"22021", 2, 1, true},  // any other error is final
 	} {
 		runs, err := failWith(c.code, c.succeedOn)
 		if runs != c.wantRuns || (err != nil) != c.wantErr {
 			t.Errorf("%s succeeding on run %d: %d runs, err %v; want %d runs, error %v", c.code, c.succeedOn, runs, err, c.wantRuns, c.wantErr)
-		}
-		if c.code == "40001" && c.wantErr && !errors.Is(err, model.ErrContention) {
-			t.Errorf("the end of a serialization failure should be ErrContention, got %v", err)
 		}
 	}
 }

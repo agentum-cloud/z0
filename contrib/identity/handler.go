@@ -123,7 +123,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	if !m.gate(w, r, "signup", key, false) || !m.sendGate(w, r, key) {
 		return
 	}
-	hash, err := m.hash.make(r.Context(), c.Password) // before the transaction: it can run ten times
+	hash, err := m.hash.make(r.Context(), c.Password) // before the transaction: it can run many times
 	if err != nil {
 		hashFailed(w, err)
 		return

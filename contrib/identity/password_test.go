@@ -148,7 +148,7 @@ func TestRehashOnLogin(t *testing.T) {
 	}
 }
 
-// The hash is made before any transaction opens (a retried transaction would hash up to ten times). With every slot taken the
+// The hash is made before any transaction opens (a retried transaction would hash once for every run). With every slot taken the
 // request blocks in the hash: at that moment no connection of the database may sit idle in a transaction.
 func TestHashRunsOutsideTransactions(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)

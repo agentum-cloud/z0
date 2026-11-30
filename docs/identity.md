@@ -40,7 +40,7 @@ z0.Run([]z0.Interface{User{}, Note{}, identity.APIKey{}}, append(id.Options(),
 
 Paths are under `Config.Prefix`. The JSON routes answer a fault of the request with the status and the code core gives the same fault: 413 `body_too_large` (a body
 over 16 KiB), 400 `invalid_body` (not one JSON object, or data after it), 400 `invalid_record` (a member the route does not take, one of the wrong type, or a value it refuses),
-404 `no_such_path` (`/signup` while `SignupOpen` is off), 500 `internal_error` (a token that could not be issued). A write that kept clashing after ten tries is 409 `contention`, one whose COMMIT was lost is 503 `outcome_unknown` with no `Retry-After` (it may have been written: look before you send it again), as in core; any other failure of the database is 503 `unavailable`. A JSON `null` body is `invalid_body`, as in core. `/token` and `/revoke` keep the OAuth shape of RFC 6749 on purpose
+404 `no_such_path` (`/signup` while `SignupOpen` is off), 500 `internal_error` (a token that could not be issued). A write that kept clashing for the whole retry budget (2 s, or the request's deadline) is 409 `contention`, one whose COMMIT was lost is 503 `outcome_unknown` with no `Retry-After` (it may have been written: look before you send it again), as in core; any other failure of the database is 503 `unavailable`. A JSON `null` body is `invalid_body`, as in core. `/token` and `/revoke` keep the OAuth shape of RFC 6749 on purpose
 (`{"error": "invalid_request"}` and the like, form bodies, 400 and 503 `temporarily_unavailable`), as the clients of that protocol expect. The throttled routes answer 429 `too_many_attempts` with
 `Retry-After`, and 503 when a decision cannot be made (the module fails closed).
 

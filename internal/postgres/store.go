@@ -22,8 +22,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// maxAttempts bounds the runs of a transaction that PostgreSQL could not serialize.
-const maxAttempts = 10
+// retryBudget is how long a write that PostgreSQL could not serialize (40001, 40P01) is run again, counted from its first run and never
+// past the deadline of the request. It is a time and not a number of runs: on a small table SERIALIZABLE's index read locks cover a page,
+// so writers of different records abort each other, and ten runs left 7 to 15% of 20 such writers in contention where 30 left none. The
+// value is tuning; contrib/identity has the same number (serializable).
+const retryBudget = 2 * time.Second
 
 // Store keeps the records of the resources it was built with.
 type Store struct {
@@ -124,7 +127,7 @@ type pgTx struct {
 }
 
 // Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL
-// cannot serialize it (40001, 40P01, up to maxAttempts runs) and once when a
+// cannot serialize it (40001, 40P01, while retryBudget lasts) and once when a
 // unique index says no (23505, 23P01), so a writer that lost a race to the same
 // value is told so by the second run.
 func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
@@ -168,6 +171,10 @@ func quoteLiteral(s string) string {
 // import internal/: change one, change the other.
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
+	deadline := time.Now().Add(retryBudget)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
 	for {
 		committing := false // fn is done: what fails next is COMMIT
 		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}, func(tx pgx.Tx) error {
@@ -190,9 +197,10 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		}
 		switch pe.Code {
 		case "40001", "40P01":
-			if serial++; serial < maxAttempts {
-				// a short random pause, longer each time, so the writers that clashed do not clash again at once
-				pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+			// a short random pause, longer each time, so the writers that clashed do not clash again at once
+			serial++
+			pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+			if time.Now().Add(pause).Before(deadline) {
 				select {
 				case <-time.After(pause):
 					continue

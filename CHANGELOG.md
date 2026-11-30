@@ -20,6 +20,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `ReaderFrom(ctx)` (Experimental): a Hook reads through the `Reader` a Rule gets, in the transaction of the write, with no memo (a `/batch` item sees the item before it); valid only inside the hook call. The Hook is no longer a pure function of its arguments but still has no side effect. docs/schema.md "Hooks".
 - `Request.At` (Experimental): the time of the request, set once by z0 and the same for the probe and the write of one call; a rule may use it, and a control a document offers may then be refused by the write (a grant that ends in between).
 
+### Changed
+
+- The retry of a write is a time budget, not ten runs: a transaction that PostgreSQL cannot serialize (40001, 40P01) is run again, with a short random pause, while 2 s from its first run last and never past the request's deadline; then the answer is the same 409 `contention`. On a small table SERIALIZABLE's index read locks cover a page, so writers of different records abort each other: 20 such writers ended 7 to 15% of their writes in 409 after ten runs and none under the budget. The same budget is in `contrib/identity` (its lost COMMIT is still 503 `outcome_unknown`). docs/stability.md (The retry budget of a write).
+
 ## v0.2.0 - 2026-11-30
 
 ### Added

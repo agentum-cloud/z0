@@ -123,38 +123,45 @@ func (m *Module) Public() http.Handler {
 	return mux
 }
 
-// serializable runs fn in a transaction at SERIALIZABLE, again after a serialization failure or a deadlock (at most 10 times, with
+// retryBudget is how long serializable runs fn again after a serialization failure or a deadlock, counted from its first run and never
+// past the deadline of the request: the time budget of internal/postgres (Store.run), written again because a module does not import
+// internal/: change one, change the other.
+const retryBudget = 2 * time.Second
+
+// serializable runs fn in a transaction at SERIALIZABLE, again after a serialization failure or a deadlock (while retryBudget lasts, with
 // a short random wait) and once after a unique or exclusion violation (23505, 23P01: the other writer that made it abort has
-// committed, so the run sees it), and commits it. fn must not hash, sleep or call out: it can run ten times. After ten refusals
-// the error is errContention (with PostgreSQL's error inside); a COMMIT whose answer was lost is errOutcomeUnknown and is never
-// run again. This is the retry rule of internal/postgres (Store.run), written again because a module does not import internal/:
-// change one, change the other.
+// committed, so the run sees it), and commits it. fn must not hash, sleep or call out: it can run many times. When the budget or the
+// request's deadline is spent the error is errContention (with PostgreSQL's error inside); a COMMIT whose answer was lost is
+// errOutcomeUnknown and is never run again.
 func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
 	mode := pgx.ReadWrite
 	if readOnly {
 		mode = pgx.ReadOnly
 	}
-	var err error
+	deadline := time.Now().Add(retryBudget)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
 	conflicted := false
-	for i := 0; i < 10; i++ {
-		if i > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Duration(rand.IntN(5*i+1)) * time.Millisecond):
-			}
-		}
-		if err = m.once(ctx, mode, fn); !retryable(err) {
+	for serial := 1; ; serial++ {
+		err := m.once(ctx, mode, fn)
+		if !retryable(err) {
 			if conflicted || !conflict(err) {
 				return err
 			}
-			conflicted = true
+			conflicted, serial = true, serial-1 // the one run again after a unique violation is not a serialization failure
+			continue
+		}
+		pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+		if !time.Now().Add(pause).Before(deadline) {
+			return fmt.Errorf("%w: %w", errContention, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
 		}
 	}
-	if retryable(err) {
-		return fmt.Errorf("%w: %w", errContention, err)
-	}
-	return err
 }
 
 func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx) error) error {
