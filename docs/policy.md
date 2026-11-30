@@ -6,7 +6,7 @@ the database, and answers with a **scope**, a list of conditions the records mus
 is, is up to you: they are resources of your own that the rule reads.
 
 The actor is the id you give `z0.WithActor(ctx, id)` in a middleware of yours (`""` when you gave none). z0 does not
-authenticate anyone.
+authenticate anyone (with `WithAuth`, [auth.md](auth.md), the actor is the token's, and a request with no token may be a visitor).
 
 ## The API
 
@@ -15,7 +15,7 @@ func (Doc) Policy() z0.Rule
 type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, error)
 ```
 
-- `z0.Request` holds `Resource`, `Actor`, `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
+- `z0.Request` holds `Resource`, `Actor`, `Anonymous` (a visitor, [below](#the-visitor-in-a-rule)), `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
   and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
   before and after it (see "What a rule sees of a write").
   `Writers` is the set of `z0.Writer{Actor, Via}` that wrote the record of `Old`, or a part of it, for a resource that keeps one
@@ -165,6 +165,37 @@ batch item (403, and the batch is rolled back) and through MCP as it is on `DELE
 ## The move and the request id
 
 `Request.Move` is the name of the declared move (`z0.MoveTo`, `z0.MoveAny`) the write is, "" for none: the route `POST /orders/{id}/pay` sets it, and so does a PATCH that makes the same edge, so a Rule that gates `pay` cannot be skipped by `PATCH {"status":"paid"}`. It is set after the Hook, before the Rule, and it is the move the final record makes (a declared MoveTo edge before a MoveAny), as a PATCH of the same body is: a MoveAny route `reopen` whose body ends in `paid`, where `pay` is a declared edge, asks the Rule, the scope check and the outbox about `pay`, never `reopen`. The name of a route is only a check: a MoveTo route needs the record to be in its `From`, a MoveAny route that the write changes the field; a Hook that turns the route's value into another leaves the route judged by that `From` alone, and the move is the one the Hook's record makes. The version is judged after the Rule on every write, a move route too: a stale `If-Match` on a record whose Rule denies the move is a 403, not a 412. The control of a move in a document is asked with the same `Move`, `New` equal to `Old` with the field set to where the move goes and the input fields left out (an absent input is unknown: allow when some value would pass); only a denial, or a scope that leaves the record out, hides the control. A write that is a move and edits another field asks the Rule twice, with `Move` set and then with it empty, and the record must be in both scopes. `Request.ID` is the id of the request (a UUID version 4), the same for every item of a `/batch`, in `Event.RequestID` and the `X-Request-Id` header of the answer: one id from the request to the approval and the outbox event. A move and an action share one namespace by design: Casbin and a Rule name the act by one string (`Enforce(actor, resource, cmp.Or(req.Move, string(req.Op)))`), so a grant for a move called `list` would be the grant of the list. A move may therefore not take the name of any action (`get list create update patch delete restore`), nor `read`, `search`, `batch`, `mcp` or `healthz`; the list is built from the action constants, and a test fails when one is added and not reserved.
+
+## The visitor in a rule
+
+A request with no `Authorization` header is a **visitor** when the app gives `z0.WithAnonymous()` and the resource declares `Public() []z0.Op` (`OpGet`, `OpList`; both
+keys, and the other rules of them, are in [auth.md](auth.md) "Anonymous reads"). Such a request has `Request.Anonymous` true, `Request.Actor` `""` and no `Principal`; any other
+request has `Anonymous` false, and `Actor == ""` alone is not a visitor (the stdio `mcp` command and an app with no middleware have it too).
+
+The order is **the gate, then the rule**. The gate (in z0, before the router, a body and the store) lets through only a get or a list of a resource that names it in `Public()`; the rule then says
+which records. A rule that returns `z0.Allow()` for everyone does not open a resource with no `Public()`, and a resource that declares `Public()` must have a rule (`New` refuses it otherwise).
+A rule of such a resource answers for the visitor first, which has no actor to filter by, and for everyone else as before:
+
+```
+func (Post) Public() []z0.Op { return []z0.Op{z0.OpGet, z0.OpList} }
+
+func (Post) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		switch {
+		case req.Anonymous: // a visitor: the published posts
+			return z0.Allow(z0.Eq("status", "published")), nil
+		case req.Op == z0.OpGet || req.Op == z0.OpList: // published OR mine
+			return z0.Allow(z0.Any(z0.Eq("status", "published"), z0.Eq("author", req.Actor))), nil
+		}
+		return z0.Allow(z0.Eq("author", req.Actor)), nil
+	}
+}
+```
+
+`z0.Any` is how a rule says "published OR mine". A record outside the scope is a 404 for a get, as for any actor, and the list leaves it out. A rule that
+reads `PrincipalFrom` must say what a visitor is, which has none: the rule above never asks it of a visitor. `examples/policy/blog_test.go` runs it (a visitor lists
+the published post only and gets 404 for a draft, a visitor's write is 401, a bad token is 401, an author lists their own drafts too).
+A rule that must not serve a visitor returns `z0.Deny()` for `req.Anonymous`: the answer is 401 with the challenge.
 
 ## Scopes
 

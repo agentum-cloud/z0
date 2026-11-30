@@ -20,7 +20,7 @@ It runs inside the `Host` and `Origin` check and the 30 second deadline, before 
   `/.well-known/oauth-protected-resource` and `.../mcp`, followed by the path of `resource` when it has one (RFC 9728 §3.1: for
   `https://h.example/api` they are `/.well-known/oauth-protected-resource/api` and `.../api/mcp`, which is what the 401 advertises). They are compared
   to the path exactly: `//healthz`, `/healthz/` or `/HEALTHZ` are not public. The proxy that strips `/api` must also pass those host-root URLs to z0, unchanged.
-- The token is read from one `Authorization: Bearer <token>` header only, never from the URL or a cookie. No header, or another scheme:
+- The token is read from one `Authorization: Bearer <token>` header only, never from the URL or a cookie. No header (but see "Anonymous reads"), or another scheme:
   401 with `WWW-Authenticate: Bearer resource_metadata="..."`. Not one well-formed token (two headers, a space or comma inside, over 8192
   bytes): 400. The verifier refuses (`ErrInvalidToken`, wrapped or not) or the audience is wrong: 401 `invalid_token`. The verifier fails, or
   is not done at the deadline: 503, never anonymous. It panics, or accepts a token with an empty actor: 500, the log has `[token]` for the token.
@@ -91,6 +91,56 @@ any other requirement. A `$ref` may point only at `#/components/schemas/<name>`,
 twice, and a `$ref` to a schema that is nowhere or that is not a string, a schema name outside letters, digits, `.`, `-` and `_`, a path item member that is no lower case method, `summary`, `description`, `parameters`, `servers` or `x-` member; the text names each offender and does not depend on the order of the options. The entry document
 and `/mcp` do not change: agents follow the links of the resources, and a login belongs to the client.
 
+## Anonymous reads: the visitor
+
+A public blog or catalog has readers with no token. `z0.WithAnonymous()` lets a request **with no `Authorization` header** read what a
+resource has made public, and nothing else. A request gets there only when both keys say yes:
+
+1. The app's key: `z0.WithAnonymous()`. It needs `WithAuth`.
+2. The resource's key: a method `Public() []z0.Op` that names `z0.OpGet`, `z0.OpList` or both, and a `Policy()`.
+
+`New` and `Run` (exit 2) refuse `WithAnonymous` without `WithAuth`, an app with `WithAnonymous` and no resource that declares `Public()`, and a
+`Public()` that is empty, names any operation but `OpGet` and `OpList`, or sits on a resource with no `Policy()`.
+
+The visitor is a marker a rule can see: `Request.Anonymous` is true, `Request.Actor` is `""` and there is no `Principal`. The empty actor alone
+cannot tell a visitor from an app that has no middleware, so a rule reads `Anonymous`. The rule decides which records a visitor sees, as for any
+actor ([policy.md](policy.md) "The visitor in a rule"). The gate comes **before** the rule: a rule that returns `z0.Allow()` for everyone does not open a
+resource that has no `Public()`.
+
+What a visitor gets, by status:
+
+| The request | The answer |
+|---|---|
+| a get or a list of a resource that names it in `Public()`, in the scope of the rule | 200 |
+| a get of a record outside the scope | 404, the answer of an absent id: no oracle |
+| a write, `/batch`, `/mcp`, `/openapi.json`, a resource with no `Public()`, an operation not in `Public()`, a method but GET and HEAD, a path that no resource has | 401 with `WWW-Authenticate: Bearer resource_metadata="..."` |
+| a rule that denies, or returns an error | 401 with the challenge, never 403: the visitor is asked for a token and is told nothing of the rule |
+| `include_deleted` | 400 `invalid_query` |
+| an `Idempotency-Key` header | 400 `invalid_header` |
+
+The rest of the closed list follows from the rule and the schema, not from a flag: a `Secret()` field is never in an answer and cannot be
+filtered, sorted or searched, and a hit and a miss answer alike; a record carries only the controls its rule allows, and a visitor's rule
+allows reads only, so a hypermedia document has no write control for it; `/healthz`, the explorer page and the metadata documents stay open as
+before, with no verifier call. A visitor who wants more signs in. A sign-up that creates an account is a write: it is a route of your module
+([Public routes of a module](#public-routes-of-a-module)), not a visitor's.
+
+**A request with an `Authorization` header is never a visitor.** The visitor is decided by the absence of the header and by nothing else. An
+empty `Authorization:`, `Basic ...` or any other scheme is 401, two headers are 400, a token the verifier refuses is 401 and a verifier that
+cannot judge is 503. None falls back to the visitor.
+
+**The cache.** The answer to one reader must never be served to another.
+- Every answer of a path that takes a token carries `Vary: Authorization`.
+- The answer to a request with an `Authorization` header is `Cache-Control: private, no-cache`, set after every `WithMiddleware` function, so a
+  middleware that says `public, max-age=300` for a list of posts cannot make a shared cache keep a subscriber's private posts for a visitor
+  (`no-store` stays as it is). Every error answer is `no-store`.
+- The answer to a visitor keeps the `Cache-Control` that z0 gave it: `private, no-cache`. z0 never says `public`; a middleware of yours may, for
+  the answers to visitors, when you want a shared cache to keep the public posts.
+- The `ETag` is the version of the record whatever the actor, and z0 answers no 304: `If-None-Match` is ignored. A future 304 needs an `ETag`
+  that differs per `Authorization` value.
+- A CDN or proxy that caches everything regardless of `Cache-Control` and `Vary` is outside this guarantee.
+
+`examples/policy/blog_test.go` runs a blog end to end.
+
 ## Scopes: a rule asks, the client steps up
 
 z0 carries `Principal.Scopes` and, unless `WithScopeCheck()` or `Principal.CheckScopes` asks it to (see [policy.md](policy.md) "Scopes"), checks nothing: a rule reads them. A rule that finds the token short of a scope returns
@@ -111,7 +161,7 @@ func (Ledger) Policy() z0.Rule {
 }
 ```
 
-(`Ledger` is tested as it stands: `auth_scope_test.go`.) A rule MUST deny when there is no principal: the `mcp` command on stdio has none.
+(`Ledger` is tested as it stands: `auth_scope_test.go`.) A rule MUST deny when there is no principal: the `mcp` command on stdio has none (and a visitor has none: a rule with a `Public()` reads `Request.Anonymous` first).
 
 It refuses exactly like `z0.Deny()` everywhere: nothing is written and nothing changes. Only the shape of the 403 differs, for a
 record the actor can get, a create, a get and a list: the code `insufficient_scope`, a `scope` member (the scopes, separated by
