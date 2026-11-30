@@ -87,7 +87,7 @@ func TestSelect(t *testing.T) {
 				t.Errorf("run and skip do not add up: %d+%d packages, %d+%d modules", len(runP), len(skipP), len(runM), len(skipM))
 			}
 			slices.Sort(runM)
-			if w := sorted(strings.Fields(c.mods)); !slices.Equal(runM, w) && !(len(runM) == 0 && len(w) == 0) {
+			if w := sorted(strings.Fields(c.mods)); !slices.Equal(runM, w) {
 				t.Errorf("modules run: got %v, want %v", runM, w)
 			}
 		})
