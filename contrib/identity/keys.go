@@ -112,7 +112,7 @@ func insufficient(w http.ResponseWriter, scope string) {
 
 // mint makes a key for the caller. The caller is an ACCESS token with the scope identity:keys: a key never mints a key. The actor
 // is the caller's: the body has no owner, and a member the route does not know is refused. The key's scopes and audiences are
-// within the caller's (403 for more, 422 for a scope the module does not have). The key is in the answer once.
+// within the caller's (403 for more, 400 `invalid_record` for a scope the module does not have). The key is in the answer once.
 func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 	p, ok := z0.PrincipalFrom(r.Context())
 	tokenID, _ := p.Claims["token_id"].(string)

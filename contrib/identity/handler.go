@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,7 @@ import (
 // maxBody is the largest body of a JSON route: a password of 1024 bytes escaped as \uXXXX is 6 KiB.
 const maxBody = 16 << 10
 
-var errTrailing = errors.New("data after the JSON object")
+var errTrailing = errors.New("not one JSON object") // data after it, or null
 
 type credentials struct {
 	Email    string `json:"email"`
@@ -44,9 +45,15 @@ func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
 // false: 413 body_too_large, 400 invalid_body for what is not one JSON object, 400 invalid_record for a member the route does not take
 // or one of the wrong type.
 func decode(w http.ResponseWriter, r *http.Request, v any, members string) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err == nil && string(bytes.TrimSpace(body)) == "null" { // decodes into any struct without a word, core says it is no object
+		err = errTrailing
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	err := dec.Decode(v)
+	if err == nil {
+		err = dec.Decode(v)
+	}
 	if err == nil {
 		if _, e := dec.Token(); !errors.Is(e, io.EOF) {
 			err = errors.Join(errTrailing, e)

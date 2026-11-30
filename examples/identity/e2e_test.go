@@ -1,7 +1,7 @@
 //go:build e2e
 
 // The end-to-end run of the example: it builds the app, starts it on a database of its own and reads its mail from its stdout, then walks
-// every flow of contrib/identity with HTTP and MCP. Run it with: go test -tags e2e -count=1 -v . (bin/check does, in about 3 s; it is skipped when no PostgreSQL answers, as the tests of the modules are, unless Z0_REQUIRE_PG is set)
+// every flow of contrib/identity with HTTP and MCP. Run it with: go test -tags e2e -count=1 -v . (bin/check does, in about 3 s: it sets Z0_REQUIRE_PG, so the test fails when no PostgreSQL answers; without it the test is skipped, as the tests of the modules are)
 // Z0_TEST_PG is a PostgreSQL where the test may make and drop a database (default postgres://z0:z0@127.0.0.1:5464/postgres).
 package main
 

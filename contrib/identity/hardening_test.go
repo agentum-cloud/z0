@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // The body of a route: at most 16 KiB, one JSON object, no unknown field, nothing after it. Every refusal is a problem+json that is not
@@ -38,7 +39,7 @@ func TestBodyRules(t *testing.T) {
 		"an array":       {`[` + good + `]`, 400, "invalid_body"},
 		"empty":          {``, 400, "invalid_body"},
 		"not json":       {`email=ann`, 400, "invalid_body"},
-		"null":           {`null`, 400, "invalid_record"}, // decodes to an empty struct: no password
+		"null":           {`null`, 400, "invalid_body"}, // core: null is no object
 		"number as text": {`{"email":1,"password":"` + goodPassword + `"}`, 400, "invalid_record"},
 	} {
 		for _, path := range []string{"/auth/login", "/auth/signup"} {
@@ -263,6 +264,77 @@ func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
 	}
 	if _, err := m.CreateUser(ctx, "bob@example.com"); err != nil {
 		t.Errorf("CreateUser once the field has a default: %v", err)
+	}
+}
+
+// deferredTrigger makes the deferred constraint trigger "zz_deferred" on table, which runs body (plpgsql) for every inserted row at COMMIT:
+// the place where PostgreSQL raises a serialization failure, and where a connection that dies leaves the outcome unknown.
+func deferredTrigger(t *testing.T, pool *pgxpool.Pool, table, body string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `CREATE SEQUENCE zz_runs;
+		CREATE FUNCTION zz_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN `+body+` RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER zz_deferred AFTER INSERT ON `+table+` DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION zz_fn()`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const (
+	raise40001 = `RAISE EXCEPTION 'serialization' USING ERRCODE = '40001';`
+	killSelf   = `PERFORM pg_terminate_backend(pg_backend_pid()); PERFORM pg_sleep(5);`
+)
+
+// A serialization failure raised at COMMIT (where SSI raises it) is run again; a persistent one ends as errContention. A guard that took the
+// error of COMMIT for a lost connection would run fn once and call the outcome unknown.
+func TestSerializableRetriesA40001RaisedAtCommit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		runs int
+		ok   bool
+	}{
+		"once":       {`IF nextval('zz_runs') = 1 THEN ` + raise40001 + ` END IF;`, 2, true},
+		"persistent": {raise40001, 10, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := newDB(t, nil)
+			m := newModule(t, pool, nil)
+			if _, err := pool.Exec(context.Background(), `CREATE TABLE zz_t (x int)`); err != nil {
+				t.Fatal(err)
+			}
+			deferredTrigger(t, pool, "zz_t", tc.body)
+			runs := 0
+			err := m.serializable(context.Background(), false, func(tx pgx.Tx) error {
+				runs++
+				_, e := tx.Exec(context.Background(), `INSERT INTO zz_t VALUES (1)`)
+				return e
+			})
+			if runs != tc.runs || (err == nil) != tc.ok || errors.Is(err, errOutcomeUnknown) || errors.Is(err, errContention) == tc.ok {
+				t.Errorf("%d runs (want %d), error %v", runs, tc.runs, err)
+			}
+		})
+	}
+}
+
+// The answer for a write that ran out of tries is core's 409 contention, and for a COMMIT whose answer was lost core's 503 outcome_unknown
+// with no Retry-After (a client that retries blindly may write twice); any other database failure stays 503 unavailable.
+func TestABusyWriteAnswersAsCoreDoes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body   string
+		status int
+		code   string
+		retry  bool
+	}{
+		"contention":      {raise40001, 409, "contention", false},
+		"outcome unknown": {killSelf, 503, "outcome_unknown", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := newDB(t, nil)
+			m := newModule(t, pool, nil)
+			deferredTrigger(t, pool, "users", tc.body)
+			c, b, h := post(m, "/auth/signup", "192.0.2.1:1", cr("ann@example.com", goodPassword))
+			if c != tc.status || !strings.Contains(b, `"code":"`+tc.code+`"`) || (h.Get("Retry-After") != "") != tc.retry {
+				t.Errorf("signup: %d %s %v, want %d %s", c, b, h, tc.status, tc.code)
+			}
+		})
 	}
 }
 

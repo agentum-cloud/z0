@@ -39,8 +39,16 @@ func invalidCredentials(w http.ResponseWriter) {
 	problem(w, http.StatusUnauthorized, "invalid_credentials", "the email or the password is wrong", 0)
 }
 
-// busy logs what failed and answers 503 as a problem; the client may retry.
+// busy logs what failed and answers as core answers the same fault of a write: 409 contention when serializable ran out of tries,
+// 503 outcome_unknown (no Retry-After: a blind retry may write twice) when the COMMIT was lost, else 503 unavailable.
 func busy(w http.ResponseWriter, what string, err error) {
 	slog.Error("identity: "+what, "error", err)
-	problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+	switch {
+	case errors.Is(err, errContention):
+		problem(w, http.StatusConflict, "contention", "the writes kept clashing; try again", 0)
+	case errors.Is(err, errOutcomeUnknown):
+		problem(w, http.StatusServiceUnavailable, "outcome_unknown", "the connection was lost while the write was committed, so it may or may not have happened; check before you send the request again", 0)
+	default:
+		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+	}
 }

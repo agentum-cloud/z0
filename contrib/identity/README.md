@@ -139,6 +139,9 @@ here and wired by the password reset and change flows.
 body for a wrong password, an unknown email, a disabled user and an unverified one; 429 `too_many_attempts` with `Retry-After`; 503
 when a decision cannot be made (a database error: the module fails closed, it never admits what it could not count).
 
+A write that kept clashing after ten tries answers 409 `contention`; one whose COMMIT was lost answers 503 `outcome_unknown` with no `Retry-After`
+(it may have been written: look before you send it again): both as core does. `/token` and `/revoke` keep the OAuth `temporarily_unavailable`.
+
 **A login needs a verified email** (`email_verified_at` set) unless `Config.AllowUnverifiedLogin`. Without that, whoever signs up
 first with someone else's address and a password of their own would own the account the owner meets later. `Verified(true)` is for an address your
 application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with

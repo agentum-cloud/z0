@@ -71,7 +71,7 @@ needs a PostgreSQL where it may make and drop a database; the one of `compose.ya
 applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout and checks 78 steps: sign up, the code, the proof, login,
 a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `identity:keys` and still cannot make a key, refresh rotation,
 revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. The first step that fails stops
-the run with a non-zero exit. `bin/check` runs it too (about 3 s; skipped when no PostgreSQL answers) and fails when a migration of the module copied here differs from the module's file.
+the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers, because `bin/check` sets `Z0_REQUIRE_PG`, and is skipped by a plain `go test -tags e2e`) and fails when a migration of the module copied here differs from the module's file.
 
 ## The migrations in `z0/migrations`
 
