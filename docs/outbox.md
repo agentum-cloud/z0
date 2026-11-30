@@ -8,7 +8,7 @@ leaves one message in the same transaction as the write**, and z0 delivers each 
 
 ```text
 func WithHandler(h func(ctx context.Context, api http.Handler, e z0.Event) error, resources ...string) z0.Option
-type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Action, RequestID string }
+type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Move, RequestID string }
 ```
 
 Build an Event with keyed literals only (no positional ones), and do not compare Events with `==`: the struct is not comparable (a member that is a
@@ -30,7 +30,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
   event**: key every step by `Event.ID:<handler>:<step>` (see "One key for each step"). z0 cannot give exactly once at the
   provider.
 - **Ids and metadata only.** An `Event` names the resource, the record id, the op, the version of the record after the write,
-  the actor, the time, the name of the move the write was (`Action`, "" for none) and the id of the request (`RequestID`, the
+  the actor, the time, the name of the move the write was (`Move`, "" for none) and the id of the request (`RequestID`, the
   `X-Request-Id` of the answer). It never holds the record's data: `h` reads the record through the app if it needs it (the record
   may have changed, or been deleted, since).
 - **A lease.** A runner claims one message for 60 seconds, and `h`'s context ends then. After that another runner, in this

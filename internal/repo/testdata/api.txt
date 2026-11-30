@@ -1,7 +1,5 @@
 // The exported declarations of package z0, and the members of the types it aliases from internal/model. No comment, no body.
 
-type Action string
-
 func All(fs ...Filter) Filter
 
 func Allow(filters ...Filter) Decision
@@ -73,17 +71,17 @@ var ErrInvalidToken = errors.New("invalid token")
 
 var ErrNoWriter = model.ErrNoWriter
 
+type Event = model.Event
+
 type Event struct {
-	ID       string
-	Resource string
-	RecordID string
-	Op       Op
-	Version  int64
-	Actor    string
-	At       time.Time
-
-	Action string
-
+	ID        string
+	Resource  string
+	RecordID  string
+	Op        Op
+	Version   int64
+	Actor     string
+	At        time.Time
+	Move      string
 	RequestID string
 	// contains filtered or unexported fields
 }
@@ -188,16 +186,18 @@ func MoveTo(name, field, to string) Move
 
 func New(schemas []Interface, opts ...Option) (*App, error)
 
-type Op = model.Action
+type Op = model.Op
+
+type Op string
 
 const (
-	OpGet     = model.ActionGet
-	OpList    = model.ActionList
-	OpCreate  = model.ActionCreate
-	OpUpdate  = model.ActionUpdate
-	OpPatch   = model.ActionPatch
-	OpDelete  = model.ActionDelete
-	OpRestore = model.ActionRestore
+	OpGet     = model.OpGet
+	OpList    = model.OpList
+	OpCreate  = model.OpCreate
+	OpUpdate  = model.OpUpdate
+	OpPatch   = model.OpPatch
+	OpDelete  = model.OpDelete
+	OpRestore = model.OpRestore
 )
 
 type Option func(*config)
@@ -229,7 +229,7 @@ type Request struct {
 	Resource, Actor string
 
 	Anonymous      bool
-	Op             Action
+	Op             Op
 	Move           string
 	ID             string
 	IncludeDeleted bool
@@ -300,19 +300,3 @@ type Writer interface {
 }
 
 func WriterFrom(ctx context.Context) Writer
-
-func (c *cacheWriter) Flush()
-
-func (c *cacheWriter) Unwrap() http.ResponseWriter
-
-func (c *cacheWriter) Write(b []byte) (int, error)
-
-func (c *cacheWriter) WriteHeader(code int)
-
-func (e *declError) Error() string
-
-func (nopWriteCloser) Close() error
-
-func (p pos) String() string
-
-func (e setupError) Unwrap() error
