@@ -37,9 +37,16 @@ type Mod struct {
 	Deps []string
 }
 
-// repoTests is the package that reads the whole tree (the layers, the headers of every file, the Go of the documents): any change
-// can break it, so every plan runs it.
-const repoTests = "internal/repo"
+// treeReaders are the packages of the root module whose tests read files outside their own directory (a document, the Go files of
+// other packages, the whole tree) or compile code with the go command (go build, go vet, go run), so an edit of a package they do
+// not import can break them. Any change to a file of the root module plans all of them; a change to a nested module plans only
+// internal/repo and, for a non-test Go file, internal/rest, which parses every such file of the tree. TestTreeReadersAreListed fails
+// when a test file of another package reads "../" or imports os/exec, so the list cannot drift.
+var treeReaders = []string{"internal/affected", "internal/generate", "internal/mcp", "internal/migrate", "internal/model", "internal/repo", "internal/rest"}
+
+// moduleRuns lists, for a nested module, packages whose code its tests run through the go command (contrib/identity runs
+// cmd/z0 generate), which go list cannot see as imports.
+var moduleRuns = map[string][]string{"contrib/identity": {"cmd/z0", "internal/generate"}}
 
 // all reports a change that can alter every test: the module files of the root, the gate itself, and the compose files that start the
 // PostgreSQL and the PgBouncer of the tests.
@@ -86,20 +93,27 @@ func Select(changed []string, pkgs []Pkg, mods []Mod) (runP, skipP, runM, skipM 
 	}
 	everything := false
 	hitMod := map[string]bool{}
-	hitPkg := map[string]bool{}
+	hitPkg := map[string]bool{} // the packages that own a changed file: they and their importers run
+	must := map[string]bool{}   // the packages that run whatever they import
 	for _, f := range changed {
 		everything = everything || all(f)
 		if m := moduleOf(f); m != "" {
 			hitMod[m] = true
+			if strings.HasSuffix(f, ".go") && !strings.HasSuffix(f, "_test.go") {
+				must[byDir["internal/rest"]] = true
+			}
 			continue
 		}
 		if d := owner(f, dirs, true); d != "" {
 			hitPkg[byDir[d]] = true
 		}
+		for _, r := range treeReaders {
+			must[byDir[r]] = true
+		}
 	}
 	for _, m := range mods {
 		md := map[string]bool{m.Dir: true}
-		for _, d := range m.Deps {
+		for _, d := range slices.Concat(m.Deps, moduleRuns[m.Dir]) {
 			md[d] = true
 		}
 		for _, f := range changed {
@@ -108,11 +122,11 @@ func Select(changed []string, pkgs []Pkg, mods []Mod) (runP, skipP, runM, skipM 
 			}
 		}
 	}
-	if len(changed) > 0 {
-		hitPkg[byDir[repoTests]] = true
+	if len(changed) > 0 { // it reads the whole tree
+		must[byDir["internal/repo"]] = true
 	}
 	for _, p := range pkgs {
-		run := everything || hitPkg[p.ImportPath]
+		run := everything || must[p.ImportPath]
 		// the package, what it imports, and what its own tests import (with what those import): not what the tests of a dependency import
 		for _, q := range slices.Concat([]string{p.ImportPath}, p.Deps, p.TestImports, p.XTestImports) {
 			run = run || hitPkg[q]
@@ -175,22 +189,46 @@ func goList(dir, top string, args ...string) ([]Pkg, error) {
 	}
 }
 
-func lines(b []byte) []string {
-	return strings.Fields(string(b)) // ponytail: a file name with a space splits; none in this repository
+// localDeps are the directories of the packages that a nested module's code or tests import and that are in this repository but
+// outside the module (the root module's packages, another nested module): not the standard library, not a module of the cache, not
+// the module's own packages. Dir is relative to the top of the repository when it lies inside it, absolute or "../" otherwise.
+func localDeps(dir string, listed []Pkg) []string {
+	var deps []string
+	for _, d := range listed {
+		if !strings.HasPrefix(d.Dir, "..") && !filepath.IsAbs(d.Dir) && d.Dir != dir && !strings.HasPrefix(d.Dir, dir+"/") {
+			deps = append(deps, d.Dir)
+		}
+	}
+	return deps
 }
 
-func plan(top, base string) ([]string, error) {
+// changedFiles are the files that differ from the merge base of base and HEAD in the working tree, plus the untracked ones, as paths
+// relative to the top; a renamed file counts as a deleted one and a new one. The names are NUL-separated, so a space or a non-ASCII
+// letter in one is safe.
+func changedFiles(top, base string) ([]string, error) {
 	mb, err := output(top, "git", "merge-base", base, "HEAD")
 	if err != nil {
 		return nil, err
 	}
 	var changed []string
-	for _, args := range [][]string{{"diff", "--name-only", strings.TrimSpace(string(mb))}, {"ls-files", "--others", "--exclude-standard"}} {
+	for _, args := range [][]string{{"diff", "-z", "--name-only", "--no-renames", strings.TrimSpace(string(mb))}, {"ls-files", "-z", "--others", "--exclude-standard"}} {
 		out, err := output(top, "git", args...)
 		if err != nil {
 			return nil, err
 		}
-		changed = append(changed, lines(out)...)
+		for _, f := range strings.Split(string(out), "\x00") {
+			if f != "" {
+				changed = append(changed, f)
+			}
+		}
+	}
+	return changed, nil
+}
+
+func plan(top, base string) ([]string, error) {
+	changed, err := changedFiles(top, base)
+	if err != nil {
+		return nil, err
 	}
 	pkgs, err := goList(top, top, "./...")
 	if err != nil {
@@ -207,13 +245,7 @@ func plan(top, base string) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			m := Mod{Dir: dir}
-			for _, d := range deps {
-				if !strings.HasPrefix(d.Dir, "..") && !strings.HasPrefix(d.Dir+"/", dir+"/") && !filepath.IsAbs(d.Dir) {
-					m.Deps = append(m.Deps, d.Dir)
-				}
-			}
-			mods = append(mods, m)
+			mods = append(mods, Mod{Dir: dir, Deps: localDeps(dir, deps)})
 		}
 		return nil
 	})

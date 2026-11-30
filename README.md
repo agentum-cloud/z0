@@ -113,11 +113,11 @@ To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 
 transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or
 `Z0_TEST_PGBOUNCER` to use others; `bin/check` fails when either is down, a plain `go test` skips the tests that need them.
 
-`bin/check` is the gate of every merge: it reuses the Go test cache for packages whose inputs did not change, and
-`bin/check --clean` (or `Z0_CHECK_FRESH=1`) runs every test fresh, which the cache cannot vouch for when PostgreSQL or the
-clock changed under unchanged code. While you work, `bin/check --fast [<base>]` (default `origin/develop`) runs the same
-static steps but only the tests of the packages changed since the base, the packages that import them, and the modules
-that import a changed package, and says which it skipped. It ends "partial" on purpose: it never replaces `bin/check`.
+`bin/check` is the gate of every merge: every static step and every test, fresh (`-count=1`: Go's test cache does not see a
+changed PostgreSQL, the clock or code that a test compiles through the `go` command). While you work,
+`bin/check --fast [<base>]` (default `origin/develop`) runs the same static steps but only the tests of the packages changed
+since the base, the packages that import them, the packages whose tests read the tree or run `go`, and the modules that
+import a changed package, and says which it skipped. It ends "partial" on purpose: it never replaces `bin/check`.
 
 Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys),
 [THIRD_PARTY.md](THIRD_PARTY.md).
