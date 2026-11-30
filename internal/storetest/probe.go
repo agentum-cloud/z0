@@ -1,0 +1,299 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package storetest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
+)
+
+// controlsOf is the names of the controls of a document, sorted, joined by a space.
+func controlsOf(doc map[string]any) string {
+	c, _ := doc["_controls"].(map[string]any)
+	return strings.Join(slices.Sorted(maps.Keys(c)), " ")
+}
+
+// runProbeAPI: a document offers a write control only when the rule would not deny it now. The rules are the shapes an author
+// writes (a state machine, an owner, a step-up, a create that must start in draft, a reader).
+func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	var mu sync.Mutex
+	type ask struct {
+		op model.Action
+		at time.Time
+	}
+	var asks []ask // the writes and probes of "stamp", with the time each was given
+	asked := func(req model.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		asks = append(asks, ask{req.Op, req.At})
+	}
+	legal := map[string]bool{"draft>review": true, "review>done": true}
+	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{
+		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
+		{Name: "status", Type: model.String, MaxLength: 20, Optional: true},
+		{Name: "owner", Type: model.String, MaxLength: 20, Optional: true, Filter: true},
+	}, Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		if req.Op == model.ActionGet || req.Op == model.ActionList {
+			return model.Allow(), nil
+		}
+		switch req.Actor {
+		case "sm": // a CHANGED status must be a legal step: Strict's own guard
+			if req.New != nil && req.Old["status"] != req.New["status"] && !legal[req.Old["status"].(string)+">"+req.New["status"].(string)] {
+				return model.Deny(), nil
+			}
+		case "own": // the new record must be the actor's (a delete has no New)
+			if req.New != nil && req.New["owner"] != req.Actor {
+				return model.Deny(), nil
+			}
+		case "ledger": // a step-up on every write
+			return model.Decision{}, &model.ScopeError{Scopes: []string{"doc:write"}}
+		case "start": // a create must be draft: its New is nil in the probe, so it is hidden
+			if req.Op == model.ActionCreate && req.New["status"] != "draft" {
+				return model.Deny(), nil
+			}
+		case "viewer":
+			return model.Deny(), nil
+		case "boom":
+			return model.Decision{}, errors.New("the rule is broken")
+		case "pan":
+			panic("the rule panics")
+		case "scoped": // the scope leaves out a record of another owner
+			return model.Allow(model.CondEq("owner", "own")), nil
+		case "stamp":
+			asked(req)
+		case "lock": // reads the lock of the record's title: the rule of a batch must see the item before it
+			if l, ok, err := rd.Get("lock", "00000000-0000-4000-8000-000000000001"); err != nil || ok && l["held"] == true {
+				return model.Deny(), err
+			}
+		}
+		return model.Allow(), nil
+	}}
+	open := func(_ context.Context, _ model.Reader, _ model.Request) (model.Decision, error) {
+		return model.Allow(), nil
+	}
+	lock := model.Resource{Name: "lock", Plural: "locks", Fields: []model.Field{{Name: "held", Type: model.Bool, Optional: true}}, Policy: open}
+	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "doc_id", Type: model.Ref, Target: "doc", Optional: true}}, Policy: open}
+	rs := model.Link([]model.Resource{doc, lock, item})
+	h, err := rest.Handler(rs, mk(t, rs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := as(h, "admin")
+	d1 := mustCreate(t, admin, "docs", `{"title":"1","status":"draft","owner":"own"}`).rec["id"].(string)
+	d2 := mustCreate(t, admin, "docs", `{"title":"2","status":"draft","owner":"x"}`).rec["id"].(string)
+	hy := func(actor, path string) reply { return call(as(h, actor), "GET", path, "", "Accept", hyperType) }
+	items := func(r reply) []map[string]any {
+		var out []map[string]any
+		list, _ := r.rec["_items"].([]any)
+		for _, it := range list {
+			out = append(out, it.(map[string]any))
+		}
+		return out
+	}
+
+	t.Run("Table", func(t *testing.T) { // each rule, as an author writes it, and what a document offers under it
+		for _, c := range []struct{ actor, first, second, collection string }{
+			{"sm", "delete patch update", "delete patch update", "create search"}, // New = Old is no move: a title edit is legal
+			{"own", "delete patch update", "delete", "create search"},             // the second record is not the actor's
+			{"ledger", "delete patch update", "delete patch update", "create search"},
+			{"start", "delete patch update", "delete patch update", "search"}, // create is asked with New nil, so a start rule hides it
+			{"viewer", "", "", "search"},
+			{"boom", "delete patch update", "delete patch update", "create search"},
+			{"pan", "delete patch update", "delete patch update", "create search"},
+			{"scoped", "delete patch update", "", "create search"}, // d2 is outside the scope of the actor
+			{"admin", "delete patch update", "delete patch update", "create search"},
+		} {
+			list := hy(c.actor, "/docs")
+			if list.code != 200 {
+				t.Fatalf("%s: list %d %s", c.actor, list.code, list.body)
+			}
+			if got := controlsOf(list.rec); got != c.collection {
+				t.Errorf("%s: the controls of the collection are %q, want %q", c.actor, got, c.collection)
+			}
+			for i, want := range []string{c.first, c.second} {
+				id := []string{d1, d2}[i]
+				var inList string
+				for _, it := range items(list) {
+					if it["id"] == id {
+						inList = controlsOf(it)
+					}
+				}
+				if inList != want {
+					t.Errorf("%s: record %d in a list offers %q, want %q", c.actor, i+1, inList, want)
+				}
+				if got := controlsOf(hy(c.actor, "/docs/"+id).rec); got != want { // page_independent: a list entry is its get
+					t.Errorf("%s: record %d by get offers %q, want %q", c.actor, i+1, got, want)
+				}
+			}
+		}
+	})
+
+	t.Run("AbsentRefuses", func(t *testing.T) { // an absent control is a refusal: the write the document left out is a 403
+		if r := call(as(h, "viewer"), "PATCH", "/docs/"+d1, `{"title":"z"}`, "If-Match", `"1"`); r.code != 403 {
+			t.Errorf("viewer patch: %d %s", r.code, r.body)
+		}
+		if r := call(as(h, "own"), "PUT", "/docs/"+d2, `{"title":"z","owner":"x"}`, "If-Match", `"1"`); r.code != 403 {
+			t.Errorf("own update of another's: %d %s", r.code, r.body)
+		}
+	})
+
+	t.Run("StepUpIsKept", func(t *testing.T) { // the control that carries the step-up stays, and its request answers it
+		r := call(as(h, "ledger"), "PATCH", "/docs/"+d1, `{"title":"z"}`, "If-Match", `"1"`)
+		if r.code != 403 || r.rec["code"] != "insufficient_scope" {
+			t.Errorf("ledger patch: %d %s", r.code, r.body)
+		}
+	})
+
+	t.Run("PanicIsLoggedOnce", func(t *testing.T) {
+		var logs bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+		defer slog.SetDefault(prev)
+		if r := hy("pan", "/docs"); r.code != 200 || strings.Count(logs.String(), "the rule panicked") != 1 {
+			t.Errorf("a list of two records: %d, %d panic lines:\n%s", r.code, strings.Count(logs.String(), "the rule panicked"), logs.String())
+		}
+	})
+
+	t.Run("Embedded", func(t *testing.T) { // an embedded target offers what its own get offers
+		it := mustCreate(t, admin, "items", `{"doc_id":"`+d2+`"}`).rec["id"].(string)
+		for _, actor := range []string{"own", "viewer", "scoped", "admin"} {
+			r := hy(actor, "/items/"+it+"?expand=doc")
+			emb, _ := r.rec["_embedded"].(map[string]any)
+			target, _ := emb["doc"].(map[string]any)
+			want := controlsOf(hy(actor, "/docs/"+d2).rec)
+			if got := controlsOf(target); target == nil || got != want {
+				t.Errorf("%s: the embedded doc offers %q, its get %q (%s)", actor, got, want, r.body)
+			}
+			list := hy(actor, "/items?expand=doc")
+			emb, _ = items(list)[0]["_embedded"].(map[string]any)
+			target, _ = emb["doc"].(map[string]any)
+			if got := controlsOf(target); target == nil || got != want {
+				t.Errorf("%s: the embedded doc of a list offers %q, want %q", actor, got, want)
+			}
+		}
+	})
+
+	t.Run("WriteAnswerAndDeleted", func(t *testing.T) { // the document of a write is drawn as a get draws it; a deleted record offers restore
+		r := call(as(h, "own"), "PATCH", "/docs/"+d2, `{"title":"y"}`, "If-Match", `"1"`, "Accept", hyperType)
+		if r.code != 403 {
+			t.Fatalf("own patch of another's: %d %s", r.code, r.body)
+		}
+		r = call(as(h, "own"), "POST", "/docs", `{"title":"n","owner":"own"}`, "Accept", hyperType)
+		if r.code != 201 || controlsOf(r.rec) != "delete patch update" {
+			t.Errorf("own create: %d %s", r.code, controlsOf(r.rec))
+		}
+		del := call(as(h, "own"), "DELETE", "/docs/"+r.rec["id"].(string), "", "If-Match", `"1.z0"`, "Accept", hyperType)
+		if del.code != 200 || controlsOf(del.rec) != "restore" {
+			t.Errorf("own delete: %d %s", del.code, controlsOf(del.rec))
+		}
+		if got := controlsOf(hy("viewer", "/docs/"+r.rec["id"].(string)+"").rec); got != "" {
+			t.Errorf("a deleted record under a rule that denies the restore offers %q", got)
+		}
+		if got := controlsOf(hy("own", "/docs/"+r.rec["id"].(string)).rec); got != "restore" {
+			t.Errorf("a deleted record by get offers %q", got)
+		}
+	})
+
+	t.Run("PlainJSONAsksNothing", func(t *testing.T) {
+		mu.Lock()
+		asks = nil
+		mu.Unlock()
+		if r := call(as(h, "stamp"), "GET", "/docs", ""); r.code != 200 {
+			t.Fatalf("plain list: %d", r.code)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(asks) != 0 { // the actor "stamp" has no write rule to run: only a probe would ask it
+			t.Errorf("a plain list asked the rule %d times for a write", len(asks))
+		}
+	})
+
+	t.Run("RequestAt", func(t *testing.T) { // the probe and the write of one call see one instant; the next call a later one
+		mu.Lock()
+		asks = nil
+		mu.Unlock()
+		r := call(as(h, "stamp"), "PATCH", "/docs/"+d1, `{"title":"at"}`, "If-Match", `"`+versionOf(t, h, d1)+`"`, "Accept", hyperType)
+		if r.code != 200 {
+			t.Fatalf("stamp patch: %d %s", r.code, r.body)
+		}
+		mu.Lock()
+		first := slices.Clone(asks)
+		asks = nil
+		mu.Unlock()
+		if len(first) < 2 || first[0].op != model.ActionPatch || first[0].at.IsZero() { // the write, then the probe of its answer
+			t.Fatalf("asks of one call: %+v", first)
+		}
+		for _, a := range first {
+			if !a.at.Equal(first[0].at) {
+				t.Errorf("the instants of one call differ: %+v", first)
+			}
+		}
+		call(as(h, "stamp"), "GET", "/docs", "", "Accept", hyperType)
+		mu.Lock()
+		defer mu.Unlock()
+		if len(asks) == 0 || !asks[0].at.After(first[0].at) {
+			t.Errorf("the next call is not later: %+v after %v", asks, first[0].at)
+		}
+	})
+
+	t.Run("NoConditionalGet", func(t *testing.T) { // a document with probed controls never answers 304
+		first := hy("admin", "/docs/"+d1)
+		r := call(as(h, "admin"), "GET", "/docs/"+d1, "", "Accept", hyperType, "If-None-Match", first.hdr.Get("ETag"))
+		if r.code != http.StatusOK || r.rec["_controls"] == nil {
+			t.Errorf("If-None-Match: %d %s", r.code, r.body)
+		}
+	})
+
+	t.Run("BatchRuleSeesTheEarlierItem", func(t *testing.T) { // the memo lives in a read's View, never in a write
+		const lockID = "00000000-0000-4000-8000-000000000001"
+		if r := call(admin, "POST", "/locks", `{"id":"`+lockID+`","held":false}`); r.code != 201 {
+			t.Fatalf("lock: %d %s", r.code, r.body)
+		}
+		lk := as(h, "lock")
+		v := versionOf(t, h, d1)
+		patch := `{"resource":"docs","op":"patch","id":"` + d1 + `","if_match":` + v + `,"body":{"title":"b"}}`
+		take := `{"resource":"locks","op":"patch","id":"` + lockID + `","if_match":1,"body":{"held":true}}`
+		if r := call(lk, "POST", "/batch", `{"operations":[`+patch+`]}`); r.code != 200 {
+			t.Fatalf("a batch while the lock is free: %d %s", r.code, r.body)
+		}
+		patch2 := `{"resource":"docs","op":"patch","id":"` + d1 + `","if_match":` + versionOf(t, h, d1) + `,"body":{"title":"c"}}`
+		// the first item reads the lock free, the second takes it, and the third must read it held
+		patch3 := `{"resource":"docs","op":"patch","id":"` + d1 + `","if_match":` + nextVersion(t, h, d1) + `,"body":{"title":"d"}}`
+		r := call(lk, "POST", "/batch", `{"operations":[`+patch2+`,`+take+`,`+patch3+`]}`)
+		if r.code != 403 {
+			t.Errorf("a batch whose third rule must see the lock the second took: %d %s", r.code, r.body)
+		}
+	})
+}
+
+// versionOf is the version of record id of docs, by a get.
+func versionOf(t *testing.T, h http.Handler, id string) string {
+	t.Helper()
+	r := call(as(h, "admin"), "GET", "/docs/"+id, "")
+	v, _ := r.rec["version"].(float64)
+	if r.code != 200 || v < 1 {
+		t.Fatalf("version of %s: %d %s", id, r.code, r.body)
+	}
+	return strconv.Itoa(int(v))
+}
+
+// nextVersion is the version the record has after one more write.
+func nextVersion(t *testing.T, h http.Handler, id string) string {
+	t.Helper()
+	v, _ := strconv.Atoi(versionOf(t, h, id))
+	return strconv.Itoa(v + 1)
+}

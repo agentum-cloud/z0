@@ -64,7 +64,9 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	}
 	mux := http.NewServeMux()
 	handlers := map[string]resourceHandler{}
-	offers := func(resource string, rec model.Record) []model.Action { return handlers[resource].controlOps[offerKind(rec)] }
+	offers := func(resource string, rec model.Record) []model.Action {
+		return handlers[resource].controlOps[offerKind(rec)]
+	}
 	byPlural := map[string]model.Resource{}
 	for _, r := range rs {
 		byPlural[r.Plural] = r

@@ -69,6 +69,9 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 		if err != nil {
 			return Embedded{}, err
 		}
+		if err := p.records(ctx, t, found); err != nil { // as stored, before its Secrets are hidden
+			return Embedded{}, err
+		}
 		model.HideAll(t, found) // the target's own Secret set, before the weight is taken: the weight decides the page
 		for _, rec := range found {
 			id, _ := rec["id"].(string)
@@ -82,6 +85,9 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 		if first, _ := recs[0][f.Name].(string); first != "" && got[first] == nil {
 			one, err := read([]string{first})
 			if err != nil {
+				return Embedded{}, err
+			}
+			if err := p.records(ctx, t, one); err != nil {
 				return Embedded{}, err
 			}
 			for _, rec := range one {
