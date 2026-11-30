@@ -9,6 +9,7 @@ id, err := identity.New(ctx, pool, identity.Config{
     Prefix:     "/auth",       // routes /auth/signup and /auth/login
     Resource:   "https://api.example.com", // as given to z0.WithAuth: the audience of the tokens
     SignupOpen: true,          // off (the default): POST /signup answers 404
+    Sender:     send,          // yours: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
 })
 z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
     z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))...) // or declare your own User, below
@@ -19,8 +20,9 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL: copy the files into your migration directory under names that sort **after** the migration that creates
-`users` (the shipped file is dated 2026-11-29: rename it when your `users` migration is newer), then run `migrate hash`:
+`fs.FS` with the SQL files (three, dated 2026-11-29, 2026-11-30 and 2026-12-01). Copy them into your migration directory under names that sort **after** the
+migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
+`examples/identity/z0/migrations` is a directory made that way. The tables:
 
 ```
 identity.password   (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, hash text, changed_at)
@@ -33,7 +35,7 @@ identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uui
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
 ```
 
-The second file needs the table `api_keys`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
+The files need the table `api_keys` as well as `users`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
 of those migrations before the module's files.
 
 `New` checks that the tables exist and refuses to start when they do not.
@@ -102,7 +104,7 @@ again after it was used: inside the grace (`WithReuseGrace`, 10 s) it is only re
 it, the whole family is revoked (the signal of a stolen token). An access token or a key at `/token` is `invalid_grant`.
 
 `POST {Prefix}/revoke`, form body `token=...`: 200 `{}` for any token, known or not (RFC 7009). It revokes the family of an access or a
-refresh token, or deletes a key. It answers 503 when the write failed. Both routes are public (no `Authorization`), described in `/openapi.json`,
+refresh token, or deletes a key. It answers 503 when the write failed. Both routes are public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
 and their bodies are at most 16 KiB; the query string is never read.
 
 `POST {Prefix}/keys` `{"name","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix",...}`; **the key is in this answer only**. It

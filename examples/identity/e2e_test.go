@@ -231,7 +231,7 @@ func TestE2E(t *testing.T) {
 	is("no token: 401", c, 401, b)
 	c, b, _ = do("POST", "/notes", acc, "", `{"text":"buy milk"}`)
 	is("a note is created with the token of the login", c, 201, b)
-	me := str(b, "created_by")
+	me, noteID := str(b, "created_by"), str(b, "id")
 	c, b, _ = do("GET", "/notes", acc, "", "")
 	is("the list shows it", c, 200, b)
 	has("the note is in the list", b, "buy milk")
@@ -240,6 +240,21 @@ func TestE2E(t *testing.T) {
 	has("the record has the email", b, email)
 	c, b, _ = do("GET", "/users", acc, "", "")
 	is("nobody lists users", c, 403, b)
+	// a second user sees none of it
+	c, b, _ = do("POST", "/auth/signup", "", "", `{"email":"bob@example.com","password":"bob has a long password"}`)
+	is("a second user signs up", c, 202, b)
+	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"bob@example.com","purpose":"verify","code":%q}`, str(b, "challenge"), mail.take(t, "bob@example.com", "verify")))
+	is("and proves the address", c, 200, b)
+	bob := str(b, "access_token")
+	c, b, _ = do("GET", "/notes", bob, "", "")
+	is("the second user lists notes", c, 200, b)
+	if strings.Contains(b, "buy milk") {
+		t.Fatalf("FAIL  the second user sees a note of the first: %s", b)
+	}
+	c, b, _ = do("GET", "/notes/"+noteID, bob, "", "")
+	is("the second user cannot get the note of the first", c, 404, b)
+	c, b, _ = do("GET", "/users/"+me, bob, "", "")
+	is("nor the record of the first user", c, 404, b)
 
 	// a key for a script and for an agent: notes:read, the API and /mcp
 	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"agent","scopes":["notes:read"],"audience":[%q,%q]}`, base, base+"/mcp"))
@@ -251,7 +266,14 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("POST", "/notes", key, "", `{"text":"nope"}`)
 	is("the key has no notes:write: 403", c, 403, b)
 	c, b, _ = do("POST", "/auth/keys", key, "", `{"name":"k2","scopes":["notes:read"]}`)
-	is("a key cannot make a key: 403", c, 403, b)
+	is("a key without identity:keys cannot make a key: 403", c, 403, b)
+	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"keymaker","scopes":["identity:keys"],"audience":[%q]}`, base))
+	is("a key that holds identity:keys is made", c, 201, b)
+	c, b, _ = do("POST", "/auth/keys", str(b, "key"), "", fmt.Sprintf(`{"name":"k3","scopes":["identity:keys"],"audience":[%q]}`, base))
+	is("a key with identity:keys still cannot make a key: 403 forbidden (a key is not a login)", c, 403, b)
+	has("forbidden", b, `"forbidden"`)
+	c, b, _ = do("POST", "/auth/password", key, "", fmt.Sprintf(`{"new":%q}`, "never used password"))
+	is("a key cannot change a password: 403", c, 403, b)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "0"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: base + "/mcp", HTTPClient: &http.Client{Transport: bearer{key}}}, nil)
 	if err != nil {
@@ -267,7 +289,8 @@ func TestE2E(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	has("MCP lists the tools open and run", strings.Join(names, " "), "open")
+	has("MCP lists the tool open", strings.Join(names, " "), "open")
+	has("MCP lists the tool run", " "+strings.Join(names, " ")+" ", " run ")
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "open", Arguments: map[string]any{"href": "/notes"}})
 	if err != nil {
 		t.Fatalf("FAIL  MCP open /notes: %v", err)
@@ -290,12 +313,17 @@ func TestE2E(t *testing.T) {
 	has("invalid_grant", b, "invalid_grant")
 	c, b, _ = do("POST", "/auth/revoke", "", "application/x-www-form-urlencoded", form("token", ref2))
 	is("revoke", c, 200, b)
-	c, b, _ = do("GET", "/notes", acc2, "", "")
+	c, b, hdr := do("GET", "/notes", acc2, "", "")
 	is("the revoked family's access token is dead", c, 401, b)
+	has("unauthorized", b, `"unauthorized"`)
+	has("the challenge says invalid_token", hdr.Get("WWW-Authenticate"), "invalid_token")
 	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref2))
 	is("the revoked refresh token is dead", c, 400, b)
 	c, b, _ = do("GET", "/notes", key, "", "")
 	is("a revoke does not stop a key", c, 200, b)
+	accL, refL := login("a live session before the reset", pw1, 200) // the family the reset must end
+	c, b, _ = do("GET", "/notes", accL, "", "")
+	is("that session works", c, 200, b)
 
 	// a forgotten password: the reset ends every token and key
 	c, b, _ = do("POST", "/auth/otp", "", "", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
@@ -307,8 +335,13 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":%q}`, challenge, email, code, pw2))
 	is("the reset code sets the password and logs in", c, 200, b)
 	accReset := str(b, "access_token")
+	c, b, _ = do("GET", "/notes", accL, "", "")
+	is("after the reset the access token of a live session is dead", c, 401, b)
+	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", refL))
+	is("after the reset its refresh token is dead", c, 400, b)
+	has("invalid_grant after the reset", b, "invalid_grant")
 	c, b, _ = do("GET", "/notes", acc, "", "")
-	is("after the reset the old access token is dead", c, 401, b)
+	is("after the reset the first access token is dead", c, 401, b)
 	c, b, _ = do("GET", "/notes", key, "", "")
 	is("after the reset the key is dead", c, 401, b)
 	login("after the reset the old password is dead", pw1, 401)
@@ -325,12 +358,13 @@ func TestE2E(t *testing.T) {
 	if _, err := db.Exec(ctx, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1`, me); err != nil {
 		t.Fatal(err)
 	}
-	c, b, hdr := do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"new":%q}`, pw3))
+	c, b, hdr = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"new":%q}`, pw3))
 	is("a stale session without the current password: 403", c, 403, b)
 	has("login_required", b, "login_required")
 	has("the step-up challenge", hdr.Get("WWW-Authenticate"), "insufficient_user_authentication")
 	c, b, _ = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"current":"wrong password!","new":%q}`, pw3))
 	is("a stale session with a wrong current password is refused", c, 403, b)
+	has("invalid_credentials", b, "invalid_credentials")
 	c, b, _ = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"current":%q,"new":%q}`, pw2, pw3))
 	is("a stale session with the current password: 204", c, 204, b)
 	mail.take(t, email, "password_changed")
@@ -340,9 +374,20 @@ func TestE2E(t *testing.T) {
 	is("the session that changed the password stays", c, 200, b)
 	login("the old password is dead", pw2, 401)
 	acc4, _ := login("login with the changed password", pw3, 200)
+	c, b, _ = do("POST", "/auth/password", acc4, "", fmt.Sprintf(`{"current":"wrong password!","new":%q}`, pw4))
+	is("a wrong current password is refused even for a fresh session", c, 403, b)
+	has("invalid_credentials for a fresh session", b, "invalid_credentials")
 	c, b, _ = do("POST", "/auth/password", acc4, "", fmt.Sprintf(`{"new":%q}`, pw4))
 	is("a fresh session needs no current password: 204", c, 204, b)
 	login("login with the password of the fresh change", pw4, 200)
+	c, b, _ = do("POST", "/auth/email", acc4, "", `{"email":"ann2@example.com","current":"wrong password!"}`)
+	is("POST /email with a wrong current password: 403", c, 403, b)
+	has("invalid_credentials on /email", b, "invalid_credentials")
+	c, b, _ = do("POST", "/auth/email", acc4, "", `{"email":"ann2@example.com"}`)
+	is("POST /email from a fresh session: 202", c, 202, b)
+	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"ann2@example.com","purpose":"change","code":%q}`, str(b, "challenge"), mail.take(t, "ann2@example.com", "verify")))
+	is("the code sent to the new address changes the address: 204", c, 204, b)
+	mail.take(t, email, "email_changed")
 
 	// a token is stored as its digest only
 	var n0 int

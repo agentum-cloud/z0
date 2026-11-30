@@ -50,11 +50,11 @@ Paths are under `Config.Prefix`. A body that is not what the route takes is a 40
 | `POST /token` | form `grant_type=refresh_token&refresh_token=...` | 200 a new pair (the old refresh token is used up); 400 `{"error":"invalid_grant"}` or `invalid_target` |
 | `POST /revoke` | form `token=...` | 200 `{}` for any token, known or not; the family of an access or refresh token, or the key, is dead |
 | `POST /keys` | Bearer access token with the scope `identity:keys`, a login of the last 10 minutes; `{name, scopes, audience, expires_at?}` | 201 with the key, **shown once**; 403 `login_required` for an older login, 403 for a scope or audience the caller lacks; 409 at 100 keys; 422 for a scope the module does not have |
-| `POST /password` | Bearer access token; `{current?, new}` | 204; 403 `login_required` with neither the right `current` nor a login of the last 10 minutes; ends the user's other sessions |
-| `POST /email` | Bearer access token; `{email, current?}` | 202 `{challenge, expires_in}`, the same for a free and a taken address; the code goes to the new address and `POST /otp/verify` with purpose `change` finishes it |
+| `POST /password` | Bearer access token; `{current?, new}` | 204, and the user's other sessions end. 403 `login_required` (with a `WWW-Authenticate` step-up challenge) when there is no `current` and the login is older than 10 minutes; 403 `invalid_credentials` for a wrong `current`, even with a fresh login; 403 for a key; 401 `unauthorized` for a dead token |
+| `POST /email` | Bearer access token; `{email, current?}` | 202 `{challenge, expires_in}`, the same for a free and a taken address; the code goes to the new address and `POST /otp/verify` with purpose `change` finishes it (204). Refused as `/password` is: `login_required`, `invalid_credentials`, 401 |
 
 `GET /users/{id}` returns your own record and nothing else (`users` cannot be listed, created, changed or deleted through the API). `GET /api_keys`, `GET /api_keys/{id}`,
-and `PATCH` of `name` and `DELETE` with the scope `identity:keys`, are your own keys; the API makes no key. The public routes are described in `/openapi.json`; `/keys`,
+and `PATCH` of `name` and `DELETE` with the scope `identity:keys`, are your own keys; the API makes no key. The public routes are described in `/openapi.json` (with a token, like every path under `WithAuth`); `/keys`,
 `/password` and `/email` need a token and are not.
 
 A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnverifiedLogin`. A user your code makes with `id.CreateUser` has no password until one of the flows sets it.
@@ -110,7 +110,7 @@ The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["
 ## Operations
 
 - **Pool.** `New` takes a `*pgxpool.Pool` on the primary: the throttle counts its own commits, which a replica would not show yet. `z0.WithPool` shares it with z0.
-- **Role.** One role serves z0 and the module: it needs the usual rights on the tables of `public` and `USAGE` on the schema `identity` with `SELECT, INSERT, UPDATE, DELETE` on its tables. z0 warns at start when the role has no `statement_timeout`, `idle_in_transaction_session_timeout` and `lock_timeout`: set them (`ALTER ROLE ... IN DATABASE ... SET statement_timeout = '30s'`).
+- **Role.** (The grants are not run in any test; the rest of the sentence is what the module's queries need.) One role serves z0 and the module: it needs the usual rights on the tables of `public` and `USAGE` on the schema `identity` with `SELECT, INSERT, UPDATE, DELETE` on its tables. z0 warns at start when the role has no `statement_timeout`, `idle_in_transaction_session_timeout` and `lock_timeout`: set them (`ALTER ROLE ... IN DATABASE ... SET statement_timeout = '30s'`).
 - **Prune.** Call `id.Prune(ctx)` from a timer (every hour is plenty): it deletes, 1000 rows at a time, the dead families of tokens and the expired keys. Old throttle rows are deleted by the module itself.
 - **Migrations.** The module's tables are in the schema `identity`, which z0's `migrate diff` and `check` do not compare, and the outbox is untouched. A later version adds a file; copy it in under a later name and run `migrate hash`.
 - **Close.** `id.Close()` stops the module's goroutines and cancels the `Sender` calls still running.

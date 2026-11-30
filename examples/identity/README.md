@@ -4,7 +4,7 @@ A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/i
 
 - `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
 - `Note`: a resource whose `Policy` reads `Principal.Scopes` (`notes:read` for a get and a list, `notes:write` for the rest) and the actor
-  (you see and change your own notes only). z0 never checks a scope for you: the rule does.
+  (you see and change your own notes only: `e2e_test.go` checks that a second user sees none). z0 never checks a scope for you: the rule does.
 - `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/auth/token`, `/auth/revoke`, `/auth/keys`, `/auth/password` and `/auth/email` are the module's routes.
 - A `Sender` that prints the code to the terminal. Real mail is your application's own business: the comment above `sender` shows `net/smtp`.
@@ -51,6 +51,7 @@ curl -s $B/notes -H "Authorization: Bearer $KEY"           # 200
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $B/notes -H "Authorization: Bearer $KEY" -H "$J" -d '{"text":"x"}'   # 403: no notes:write
 
 # 5. the same key on /mcp; for Claude Code:
+# (not run here: the line is the one of the oidc-keycloak example; the `/mcp` call itself is checked by the e2e)
 claude mcp add --transport http --header "Authorization: Bearer $KEY" notes http://localhost:8080/mcp
 
 # 6. forgot the password: a code to the address, then a new password; every token and key of the user dies
@@ -67,9 +68,9 @@ Stop it with Ctrl-C and `docker compose -p z0-identity-example down -v`.
 
 `go test -tags e2e -count=1 -v .` builds the app, starts it on a database of its own (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`,
 needs a PostgreSQL where it may make and drop a database; the one of `compose.yaml` is `Z0_TEST_PG=postgres://z0:z0@127.0.0.1:5480/postgres`),
-applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout and checks 54 steps: sign up, the code, the proof, login,
-a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, refresh rotation,
-revoke, a forgotten password (the old tokens and the key die), a change of password with a stale session and with a fresh one. The first step that fails stops
+applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout and checks 78 steps: sign up, the code, the proof, login,
+a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `identity:keys` and still cannot make a key, refresh rotation,
+revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. The first step that fails stops
 the run with a non-zero exit. `bin/check` builds and vets it and never runs it.
 
 ## The migrations in `z0/migrations`
