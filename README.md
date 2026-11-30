@@ -119,5 +119,5 @@ changed PostgreSQL, the clock or code that a test compiles through the `go` comm
 since the base, the packages that import them, the packages whose tests read the tree or run `go`, and the modules that
 import a changed package, and says which it skipped. It ends "partial" on purpose: it never replaces `bin/check`.
 
-Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys),
+Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/lifecycle.md](docs/lifecycle.md) (how status, moves, controls, anonymous reads, the retry and the outbox fit), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys),
 [THIRD_PARTY.md](THIRD_PARTY.md).

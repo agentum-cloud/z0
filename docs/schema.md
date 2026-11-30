@@ -367,6 +367,8 @@ Each move is `POST /orders/{id}/pay` (a live record, `If-Match` required, an Ide
 
 `Enum("status").Values(...).Default("new").Strict()` closes the field: a record starts at the Default (a create with another value is refused) and the value then changes only by an edge a move declares (a `MoveAny` is every edge) or, from a value that is no longer in `Values`, back to the Default. A PATCH or a PUT that ends in any other value is the same 400 `move_refused`, said after the version, the Hook and the Rule; a PUT that leaves the field out sets the Default, so it is refused unless the record is at the Default or an edge leads there. A delete and a restore keep the value, and a `/batch` judges its items in order. Under two racing writes the loser is run again on the state the winner left: 412 with its `If-Match`, else `move_refused` or a legal second step. Strict is refused at start without a Default or a move, and on an Optional, Immutable or Generated field.
 
+How the status, the moves, the controls, anonymous reads, the retry and the outbox fit together is told in [lifecycle.md](lifecycle.md).
+
 ## 3. Run
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.

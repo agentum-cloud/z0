@@ -8,7 +8,7 @@ leaves one message in the same transaction as the write**, and z0 delivers each 
 
 ```text
 func WithHandler(h func(ctx context.Context, api http.Handler, e z0.Event) error, resources ...string) z0.Option
-type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time }
+type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Action, RequestID string }
 ```
 
 Build an Event with keyed literals only (no positional ones), and do not compare Events with `==`: the struct is not comparable (a member that is a
@@ -26,11 +26,12 @@ resource that is not named leaves no row in it. A restore of a record that is no
   (40001) leaves one. `POST /batch` of n changes leaves n messages in its one transaction. A request repeated with the same
   `Idempotency-Key` writes nothing, so it leaves nothing. A write a Hook makes through its `Writer` leaves its own message in the same commit, with the `RequestID` of the write that asked for it. A delete is the op `delete` and its undoing is `restore`.
 - **At least once.** A message is delivered until `h` returns nil. `h` may be called twice for one message (it finished but
-  the app died before the message was marked, or it ran longer than its lease), so **`h` must do its effect once per
-  `Event.ID`**: keep the id in your own database, or send it as the idempotency key of the provider. z0 cannot give exactly
-  once at the provider.
+  the app died before the message was marked, or it ran longer than its lease), so **`h` must do each effect once per
+  event**: key every step by `Event.ID:<handler>:<step>` (see "One key for each step"). z0 cannot give exactly once at the
+  provider.
 - **Ids and metadata only.** An `Event` names the resource, the record id, the op, the version of the record after the write,
-  the actor and the time. It never holds the record's data: `h` reads the record through the app if it needs it (the record
+  the actor, the time, the name of the move the write was (`Action`, "" for none) and the id of the request (`RequestID`, the
+  `X-Request-Id` of the answer). It never holds the record's data: `h` reads the record through the app if it needs it (the record
   may have changed, or been deleted, since).
 - **A lease.** A runner claims one message for 60 seconds, and `h`'s context ends then. After that another runner, in this
   app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
@@ -70,35 +71,52 @@ resource that is not named leaves no row in it. A restore of a record that is no
 `WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(billing), z0.WithHandler(search, "order"))`. An event goes, with the same `Event`, to each handler whose resources include its own (all
 when it named none), one after another in the order the options were given. The message is delivered when **all** of them return nil. When
 one returns an error or panics, the others of that delivery still run, and the whole message is delivered again later (the back-off above), to
-every handler: **each handler must therefore be idempotent by `Event.ID`**, also towards the effects of the handlers that succeeded the first time. All the handlers of one message share its 60 second lease (one context, run one after another, so a slow handler uses the time of
+every handler: **each handler must therefore do each step once per event**, also towards the steps that succeeded the first time. All the handlers of one message share its 60 second lease (one context, run one after another, so a slow handler uses the time of
 the next) and its ten attempts (a handler that keeps failing ends the delivery for every handler of that message). A
 failing handler does not stop the delivery of other messages. The outbox holds the events of every resource any handler names.
 
-A handler that writes back through `api` keys the write with `Event.ID` and its own name, `Idempotency-Key: <Event.ID>:<module>`, not
-with `Event.ID` alone: the actor owns the key, so two modules that write back for one event under the same actor would collide, and the
-second would get the first one's answer replayed. `Close` waits for the handler in flight, whichever it is.
+`Close` waits for the handler in flight, whichever it is. The keys of the steps are the next section.
 
 ## Writing back
 
 A handler that sends mail, calls a provider or keeps a record of its own often answers with a write to z0: it patches the
-record it was told about, or creates another. Do it through `api`, as an actor of your choosing, with `Event.ID` as the
-`Idempotency-Key`: the example below patches the task with `If-Match` the version of the event, key and all. The write is then
+record it was told about, or creates another. Do it through `api`, as an actor of your choosing, with the key of the step as the
+`Idempotency-Key` (next section): the example below patches the task with `If-Match` the version of the event, key and all. The write is then
 made **exactly once into z0** however often the event is delivered: a repeat with the same key replays the first answer. The
 retries span about 4.3 hours (the delays 1, 16, 81 ... seconds up to the ninth sum to that), and the keys are kept 24 hours, so
 every redelivery of the retries is covered. A message run again by hand after 24 hours has lost its key: the write is made as
 a new request, and when the record has moved on it answers 412 (the version of the event is stale), which `h` treats as done. A
 write-back that creates a record has no `If-Match` to refuse it, so a re-run after the 24 hours would create a second record: a
-handler that creates keeps its own dedup by `Event.ID`.
+handler that creates keeps its own record of the key.
 
 - **A loop.** The write-back is a write, so it leaves an event too, and a handler that writes back on every event answers its
   own writes for ever. Skip the events of the handler's own actor: `if e.Actor == "my-bot" { return nil }`.
 - **No timeout.** A write-back through `api` has no request deadline; the 60-second lease of the message bounds the handler. The
   write-backs share the connection pool of the app.
 
+## One key for each step
+
+One event may make a handler do several things: charge a card, send the receipt, write back to z0. Each is a **step**, one
+external effect of one handler. Key each by `Event.ID:<handler>:<step>`, for example `7b1f...:charge:1`, whether the key goes to a
+provider, to z0 as `Idempotency-Key` or to your own table. The key must name the step, not only the event: a second step sent
+with the key of the first looks to the provider like a replay of it, and gets the first answer back, so the receipt is never sent
+and nothing says so. The handler's name keeps two handlers of one event apart (they share the actor's keys), and the step is a
+number or a word fixed in your code, never a counter of the run, so a redelivery builds the same key.
+
+Keep, in a table of your own, the key and the provider's answer, `effects(key primary key, answer)`. A step reads its key first and
+uses the answer if the row is there; else it calls the provider with the key, then stores the row. What happens:
+
+- **The provider answers, then the handler crashes.** The row is not stored, the message is delivered again, the step calls the
+  provider with the same key, and the provider replays its first answer: no second charge. A step whose row was stored does not call.
+- **The handler returns an error.** Same: the message comes back after the back-off and each step is found by its key, the ones done
+  skipped, the failed one tried again.
+- **Two handlers.** When one fails, both get the message again. Each finds its own keys, so the one that succeeded does not run its
+  effect again.
+
 ## The table
 
 With a handler the database needs the table `z0_outbox` (id, resource, record_id, op, version, actor, created_at, status,
-attempts, due_at, claimed_by, claimed_until, last_error, and a partial index on `(due_at, id)` of the messages still to deliver:
+attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, and a partial index on `(due_at, id)` of the messages still to deliver:
 the claim takes them in that order, and an index on `due_at` alone makes the database sort every due message for each claim).
 `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
 check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
@@ -145,17 +163,17 @@ func (Task) Fields() []z0.Field {
 // Bot is the actor of the handler's own writes. The handler has no standing of its own: a policy decides what this id may do.
 const Bot = "tasks-bot"
 
-// Effects is what the handler did. A real handler writes the event id to its own database or sends it as the idempotency key of a provider;
-// here it is a set in memory.
+// Effects is what the handler did. A real handler writes the key of each step to its own database, and sends it as the idempotency key
+// of a provider; here it is a set in memory.
 type Effects struct {
 	mu   sync.Mutex
 	seen map[string]string
 }
 
 // Handle is the handler to give z0.WithHandler(fx.Handle, "task"). Delivery is at least once, so a second delivery of the same
-// Event.ID changes nothing: its effect here is a write back to the task through api, as Bot, with the event's id as the
-// Idempotency-Key, so the write-back is made once however often the event comes. The event holds ids only: a handler that needs
-// the record reads it through api.
+// Event.ID changes nothing: its effect here is a write back to the task through api, as Bot, with the key of the step
+// (Event.ID:handler:step) as the Idempotency-Key, so the write-back is made once however often the event comes. The event holds
+// ids only: a handler that needs the record reads it through api.
 func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) error {
 	if e.Actor == Bot { // the write-back below leaves an event too: a handler that answered it would write for ever
 		return nil
@@ -164,7 +182,7 @@ func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) erro
 		req := httptest.NewRequestWithContext(z0.WithActor(ctx, Bot), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, e.Version))
-		req.Header.Set("Idempotency-Key", e.ID)
+		req.Header.Set("Idempotency-Key", e.ID+":tasks:1") // step 1 of the handler "tasks"
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, req)
 		// 412: the record moved on, as it does when this delivery is a late repeat after the 24 hours the key is kept: done
@@ -177,8 +195,8 @@ func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) erro
 	if f.seen == nil {
 		f.seen = map[string]string{}
 	}
-	if _, done := f.seen[e.ID]; !done {
-		f.seen[e.ID] = string(e.Op) + " " + e.Resource
+	if key := e.ID + ":tasks:2"; f.seen[key] == "" { // step 2: the record of your own, keyed the same way
+		f.seen[key] = string(e.Op) + " " + e.Resource
 	}
 	return nil
 }
@@ -208,7 +226,7 @@ patch task
 
 ## What it does not do
 
-- **No exactly once at the provider**, only at least once: dedup by `Event.ID` is yours.
+- **No exactly once at the provider**, only at least once: the key of each step is yours to keep.
 - **No delivery per consumer.** Several handlers share one message: it is delivered when all of them return nil, so a handler
   that keeps failing keeps the others receiving that message again (see "Several handlers"). A consumer that must not be held
   back by another is a second program on the same table. A nil `h` is refused: `New` returns an error and `Run` exits 2.
