@@ -41,13 +41,16 @@ var Actions = []Action{ActionGet, ActionList, ActionCreate, ActionUpdate, Action
 // make, whichever route the write came by. ID is the id of the request, set once by the caller of the engine ("" when none is set).
 type Request struct {
 	Resource, Actor string
-	Op              Action
-	Move            string
-	ID              string
-	IncludeDeleted  bool
-	Old, New        map[string]any
-	At              time.Time
-	Writers         []Writer
+	// Anonymous is true for a visitor: a request with no Authorization header, let in by WithAnonymous and by the resource's Public.
+	// Actor is "" then, and there is no Principal.
+	Anonymous      bool
+	Op             Action
+	Move           string
+	ID             string
+	IncludeDeleted bool
+	Old, New       map[string]any
+	At             time.Time
+	Writers        []Writer
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the

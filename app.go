@@ -83,7 +83,9 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	}
 	mw := h
 	if c.auth != nil {
-		h = authenticate(h, *c.auth, !c.noMCP)
+		a := *c.auth
+		a.anon = c.anon
+		h = authenticate(h, a, !c.noMCP)
 		warnNoPolicy(rs, stderr)
 	}
 	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain

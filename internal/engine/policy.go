@@ -29,7 +29,8 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request
 // request is the model.Request of op on r for the actor and the instant of ctx: the one place a Request is made. A write sets
 // Old on it once, gives it to its hook, then sets New and gives it to the rule.
 func request(ctx context.Context, r model.Resource, op model.Action) model.Request {
-	return model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx)}
+	a := model.ActorFrom(ctx)
+	return model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx)}
 }
 
 // asked is req as a rule or a hook gets it: copies of Old and New, which they may keep or change, with the set of writers cut out
@@ -76,6 +77,9 @@ func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []m
 
 // ruleScope is scopeWith without the check of the token: what the rule of r allows.
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
+	if req.Anonymous && !slices.Contains(r.Public, req.Op) { // before the rule: a rule that allows everyone opens nothing for a visitor
+		return nil, &model.Refusal{Resource: r.Name}
+	}
 	if r.Policy == nil {
 		if r.AnyPolicy {
 			return nil, &model.Refusal{Resource: r.Name}

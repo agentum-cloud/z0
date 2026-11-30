@@ -157,6 +157,15 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	return 0, "", "", false
 }
 
+// unauthenticated answers 401 with the challenge of the protected resource, to a visitor: the request needs a token.
+func unauthenticated(w http.ResponseWriter, req *http.Request) {
+	if meta, ok := req.Context().Value(metadataKey{}).(string); ok {
+		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+meta+`"`)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	Authentication(w, http.StatusUnauthorized, "this path needs an access token: Authorization: Bearer <token>")
+}
+
 type metadataKey struct{}
 
 // WithMetadata is ctx with the address of the protected resource metadata document of the path (RFC 9728): the authentication of the
@@ -173,6 +182,10 @@ func WithMetadata(ctx context.Context, url string) context.Context {
 // and a list).
 func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err error) {
 	h.logRefusal(req, err)
+	if model.ActorFrom(req.Context()).Anonymous { // a visitor is asked for a token, never told what a rule holds
+		unauthenticated(w, req)
+		return
+	}
 	status, code, detail := http.StatusForbidden, codeForbidden, textForbidden
 	var extra map[string]any
 	if ref, ok := errors.AsType[*model.Refusal](err); ok && len(ref.Scopes) > 0 {

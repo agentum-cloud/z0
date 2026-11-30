@@ -171,6 +171,25 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy() returned no rule", r.Name)))
 		}
 	}
+	if _, ok := v.(interface{ Public() []Op }); !ok {
+		if msg := methodFault(v, r.Name, "Public", "Public() []z0.Op"); msg != "" {
+			errs = append(errs, w.at("", msg))
+		}
+	}
+	if p, ok := v.(interface{ Public() []Op }); ok {
+		r.Public = slices.Clone(p.Public())
+		switch {
+		case len(r.Public) == 0:
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Public() names no operation: drop the method, or name OpGet, OpList or both", r.Name)))
+		case r.Policy == nil:
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Public() needs a Policy(): the rule says which records a visitor sees", r.Name)))
+		}
+		for _, op := range r.Public {
+			if op != OpGet && op != OpList {
+				errs = append(errs, w.at("", fmt.Sprintf("resource %q: Public() names %v: a visitor may only read, so OpGet and OpList are the only operations allowed", r.Name, op)))
+			}
+		}
+	}
 	if _, ok := v.(interface{ Writers() bool }); !ok {
 		if msg := methodFault(v, r.Name, "Writers", "Writers() bool"); msg != "" {
 			errs = append(errs, w.at("", msg))

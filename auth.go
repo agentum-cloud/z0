@@ -99,12 +99,34 @@ type authConfig struct {
 	verify   Verifier
 	issuers  []string
 	check    bool // WithScopeCheck: every token is checked, not only those whose Principal.CheckScopes is true
+	anon     bool // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
 }
 
 const (
 	wellKnown = "/.well-known/oauth-protected-resource"
 	maxToken  = 8192 // bytes: z0's limit against header abuse, below the 1 MiB of net/http
 )
+
+// WithAnonymous lets a request with no Authorization header reach the reads that a resource names in its method Public() []z0.Op
+// (OpGet, OpList): the visitor. Both keys are needed, this option and the method; the rule of the resource still decides which
+// records, and sees Request.Anonymous true, Actor "" and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
+// challenge of WithAuth: a write, /batch, /mcp, a read of a resource with no Public, include_deleted (400) and Idempotency-Key
+// (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.
+// An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
+func WithAnonymous() Option { return func(c *config) { c.anon = true } }
+
+// anonErr is the declaration error of WithAnonymous, nil when it was not given or is right.
+func (c config) anonErr(rs []model.Resource) error {
+	switch {
+	case !c.anon:
+		return nil
+	case c.auths == 0:
+		return errors.New("WithAnonymous needs WithAuth: a visitor is a request with no token, in an app that asks for one")
+	case !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Public) > 0 }):
+		return errors.New("WithAnonymous is given and no resource declares Public(): name the reads a visitor may make, or drop the option")
+	}
+	return nil
+}
 
 // authErr is the declaration error of WithAuth, nil when it was not given or is right.
 func (c config) authErr() error {
@@ -313,6 +335,15 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		if r.URL.Path == "/mcp" {
 			aud, meta = a.resource+"/mcp", metaURL("/mcp")
 		}
+		// The visitor is decided by the absence of the header and nothing else: another scheme, an empty value and a malformed one
+		// are refused below, never let in. The request keeps no Authorization header, so the cache rule is set on the way out.
+		headers := r.Header.Values("Authorization")
+		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0}
+		if a.anon && len(headers) == 0 && r.URL.Path != "/mcp" {
+			ctx := rest.WithMetadata(model.WithActor(r.Context(), model.Actor{Anonymous: true}), meta)
+			next.ServeHTTP(w, stripped(r, ctx))
+			return
+		}
 		refuse := func(status int, param, detail string) {
 			h := w.Header()
 			if status == http.StatusUnauthorized || status == http.StatusBadRequest {
@@ -350,6 +381,43 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		}
 	})
 }
+
+// cacheWriter adds Vary: Authorization to every answer of a path that takes a token, and makes the answer to a request that
+// carried one Cache-Control private, no-cache (no-store stays): a shared cache never serves it to another reader, whatever a
+// middleware set. The answer to a visitor keeps the Cache-Control the handler gave it, private, no-cache by default.
+type cacheWriter struct {
+	http.ResponseWriter
+	private, sent bool
+}
+
+func (c *cacheWriter) fix() {
+	if c.sent {
+		return
+	}
+	c.sent = true
+	h := c.Header()
+	h.Add("Vary", "Authorization")
+	if c.private && !strings.Contains(h.Get("Cache-Control"), "no-store") {
+		h.Set("Cache-Control", "private, no-cache")
+	}
+}
+
+func (c *cacheWriter) WriteHeader(code int) {
+	c.fix()
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *cacheWriter) Write(b []byte) (int, error) {
+	c.fix()
+	return c.ResponseWriter.Write(b)
+}
+
+func (c *cacheWriter) Flush() {
+	c.fix()
+	_ = http.NewResponseController(c.ResponseWriter).Flush()
+}
+
+func (c *cacheWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // stripped is r with ctx and without its Authorization header: what a handler sees.
 func stripped(r *http.Request, ctx context.Context) *http.Request {

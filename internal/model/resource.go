@@ -26,6 +26,8 @@ type Resource struct {
 	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
 	Policy    Rule
 	AnyPolicy bool
+	// Public is the read operations (get, list) a visitor may ask of the resource; the rule decides which records. Nil for none.
+	Public []Action
 	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
 	Hook  Hook
 	Peers map[string]Resource

@@ -218,13 +218,15 @@ type Request = model.Request
 
 type Request struct {
 	Resource, Actor string
-	Op              Action
-	Move            string
-	ID              string
-	IncludeDeleted  bool
-	Old, New        map[string]any
-	At              time.Time
-	Writers         []Writer
+
+	Anonymous      bool
+	Op             Action
+	Move           string
+	ID             string
+	IncludeDeleted bool
+	Old, New       map[string]any
+	At             time.Time
+	Writers        []Writer
 }
 
 type Rule = model.Rule
@@ -252,6 +254,8 @@ func Unique(names ...string) Index
 type Verifier func(ctx context.Context, token string) (Principal, error)
 
 func WithActor(ctx context.Context, id string) context.Context
+
+func WithAnonymous() Option
 
 func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
@@ -281,6 +285,14 @@ type Writer struct {
 	Actor string `json:"actor"`
 	Via   string `json:"via,omitempty"`
 }
+
+func (c *cacheWriter) Flush()
+
+func (c *cacheWriter) Unwrap() http.ResponseWriter
+
+func (c *cacheWriter) Write(b []byte) (int, error)
+
+func (c *cacheWriter) WriteHeader(code int)
 
 func (e *declError) Error() string
 

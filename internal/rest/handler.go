@@ -108,12 +108,19 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		mux.HandleFunc(pattern, p.h)
 	}
 	router := problemRouter(mux)
+	reads := map[string][]model.Action{} // by plural: what a visitor may do
+	for _, r := range rs {
+		reads[r.Plural] = r.Public
+	}
 	return RequestID(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
 		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit.
 		a := model.ActorFrom(req.Context())
 		if bad := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsRune(s, 0) }; bad(a.ID) || bad(a.Via) {
 			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
+			return
+		}
+		if a.Anonymous && !visitorMay(w, req, reads) {
 			return
 		}
 		router.ServeHTTP(w, req.WithContext(model.WithAt(req.Context()))) // one instant for every rule and hook of the request
@@ -530,4 +537,30 @@ func healthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+// visitorMay is the gate of a request with no token (WithAnonymous), before the router, a body or the store: only a get or a list of a
+// resource that declares it in Public passes. Everything else, a path that no resource has too, answers 401, so a visitor learns
+// nothing from the difference. A visitor's include_deleted and Idempotency-Key are refused with 400. It answers and returns false
+// when the request does not pass.
+func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]model.Action) bool {
+	plural, id, more := strings.Cut(strings.TrimPrefix(req.URL.Path, "/"), "/")
+	op := model.ActionList
+	if more {
+		op = model.ActionGet
+	}
+	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || strings.Contains(id, "/") || (more && id == "") ||
+		!slices.Contains(reads[plural], op) {
+		unauthenticated(w, req)
+		return false
+	}
+	if req.URL.Query().Has("include_deleted") {
+		problem(w, http.StatusBadRequest, codeInvalidQuery, "include_deleted is not offered without a token")
+		return false
+	}
+	if len(req.Header.Values("Idempotency-Key")) > 0 {
+		problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key is not offered without a token")
+		return false
+	}
+	return true
 }

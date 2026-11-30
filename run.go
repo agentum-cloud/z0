@@ -49,6 +49,7 @@ type config struct {
 	docs       []rest.Docs                       // WithDocs: fragments of the OpenAPI document
 	docsErrs   []error                           // a WithDocs fragment that is refused
 	scopeCheck bool                              // WithScopeCheck
+	anon       bool                              // WithAnonymous
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.

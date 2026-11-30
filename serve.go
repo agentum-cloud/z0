@@ -162,6 +162,9 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	if err := c.authErr(); err != nil {
 		return nil, nil, wrongSetup(err)
 	}
+	if err := c.anonErr(rs); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
 	if err := c.publicFault(rs); err != nil {
 		return nil, nil, wrongSetup(err)
 	}

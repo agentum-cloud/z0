@@ -1,0 +1,183 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Article is a blog article: a visitor reads the published ones, its author reads their own too.
+type Article struct{ Schema }
+
+func (Article) Fields() []Field {
+	return []Field{String("title").MaxLen(50), String("status").MaxLen(20), String("author").MaxLen(20)}
+}
+func (Article) Public() []Op { return []Op{OpGet, OpList} }
+func (Article) Policy() Rule {
+	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
+		if req.Anonymous {
+			return Allow(Eq("status", "published")), nil
+		}
+		if _, ok := PrincipalFrom(ctx); !ok {
+			return Deny(), nil
+		}
+		if req.Op == OpGet || req.Op == OpList {
+			return Allow(Any(Eq("status", "published"), Eq("author", req.Actor))), nil
+		}
+		return Allow(), nil
+	}
+}
+
+// Memoir allows everyone and declares no Public: a visitor must not reach it.
+type Memoir struct{ Schema }
+
+func (Memoir) Fields() []Field { return []Field{String("text").MaxLen(50)} }
+func (Memoir) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+
+func anonBlog(t *testing.T, opts ...Option) *authFixture {
+	t.Helper()
+	return newAuth(t, nil, []Interface{Article{}, Memoir{}}, append([]Option{WithAnonymous()}, opts...)...)
+}
+
+func (f *authFixture) send(t *testing.T, path, body string, hdr ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", path, strings.NewReader(body))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Add(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	f.app.ServeHTTP(w, req)
+	return w
+}
+
+func (f *authFixture) newArticle(t *testing.T, status string) string {
+	t.Helper()
+	w := f.send(t, "/articles", `{"title":"t-`+status+`","status":"`+status+`","author":"ann"}`, bearerOf("rest")...)
+	var rec struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &rec); w.Code != 201 || err != nil || rec.ID == "" {
+		t.Fatalf("create %s: %d %s", status, w.Code, w.Body)
+	}
+	return rec.ID
+}
+
+func TestAVisitorReadsOnlyWhatTheRuleAndPublicAllow(t *testing.T) {
+	f := anonBlog(t)
+	draft, pub := f.newArticle(t, "draft"), f.newArticle(t, "published")
+	f.calls.Store(0)
+	list := f.do("GET", "/articles")
+	if list.Code != 200 || !strings.Contains(list.Body.String(), "t-published") || strings.Contains(list.Body.String(), "t-draft") {
+		t.Fatalf("visitor list: %d %s", list.Code, list.Body)
+	}
+	if w := f.do("GET", "/articles/"+pub); w.Code != 200 {
+		t.Errorf("visitor get published: %d", w.Code)
+	}
+	if w := f.do("GET", "/articles/"+draft); w.Code != 404 {
+		t.Errorf("visitor get draft: %d, want 404 (no oracle)", w.Code)
+	}
+	if w := f.do("GET", "/articles/"+draft, bearerOf("rest")...); w.Code != 200 {
+		t.Errorf("author get own draft: %d", w.Code)
+	}
+	if w := f.do("GET", "/articles", bearerOf("readonly")...); strings.Contains(w.Body.String(), "t-draft") {
+		t.Errorf("another reader sees a draft: %s", w.Body)
+	}
+	if n := f.calls.Load(); n != 2 {
+		t.Errorf("the verifier was called %d times, want 2 (only the two requests with a token)", n)
+	}
+	if h := list.Header(); h.Get("Cache-Control") != "private, no-cache" || h.Get("Vary") == "" || !strings.Contains(strings.Join(h.Values("Vary"), ","), "Authorization") {
+		t.Errorf("visitor cache headers: %v", h)
+	}
+}
+
+func TestAVisitorIsNeverMoreThanTheTwoKeysSay(t *testing.T) {
+	f := anonBlog(t)
+	id := f.newArticle(t, "published")
+	for _, c := range []struct {
+		name, method, path string
+		hdr                []string
+		want               int
+	}{
+		{"write", "POST", "/articles", nil, 401},
+		{"patch", "PATCH", "/articles/" + id, nil, 401},
+		{"delete", "DELETE", "/articles/" + id, nil, 401},
+		{"batch", "POST", "/batch", nil, 401},
+		{"no Public", "GET", "/memoirs", nil, 401},
+		{"unknown path", "GET", "/nothing", nil, 401},
+		{"mcp", "GET", "/mcp", nil, 401},
+		{"openapi", "GET", "/openapi.json", nil, 401},
+		{"include_deleted", "GET", "/articles?include_deleted=true", nil, 400},
+		{"idempotency key", "GET", "/articles", []string{"Idempotency-Key", "k"}, 400},
+		{"empty header", "GET", "/articles", []string{"Authorization", ""}, 401},
+		{"another scheme", "GET", "/articles", []string{"Authorization", "Basic x"}, 401},
+		{"bad token", "GET", "/articles", bearerOf("nope"), 401},
+		{"verifier down", "GET", "/articles", bearerOf("down"), 503},
+	} {
+		w := f.do(c.method, c.path, c.hdr...)
+		if w.Code != c.want {
+			t.Errorf("%s: %d, want %d: %s", c.name, w.Code, c.want, w.Body)
+		}
+		if c.want == 401 && !strings.Contains(w.Header().Get("WWW-Authenticate"), "Bearer") {
+			t.Errorf("%s: no challenge", c.name)
+		}
+	}
+}
+
+func TestAnAnswerToATokenIsPrivateWhateverAMiddlewareSaid(t *testing.T) {
+	pub := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			next.ServeHTTP(w, r)
+		})
+	})
+	f := anonBlog(t, pub)
+	if w := f.do("GET", "/articles", bearerOf("rest")...); w.Header().Get("Cache-Control") != "private, no-cache" || !strings.Contains(strings.Join(w.Header().Values("Vary"), ","), "Authorization") {
+		t.Errorf("token answer: Cache-Control %q Vary %q", w.Header().Get("Cache-Control"), w.Header().Get("Vary"))
+	}
+	if w := f.do("GET", "/articles"); w.Header().Get("Cache-Control") != "public, max-age=300" {
+		t.Errorf("visitor answer keeps the middleware's: %q", w.Header().Get("Cache-Control"))
+	}
+}
+
+func TestAnonymousIsRefusedAtStartWhenItDoesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		schemas []Interface
+		auth    bool
+	}{
+		"no Public":   {[]Interface{Memoir{}}, true},
+		"no WithAuth": {[]Interface{Article{}}, false},
+	} {
+		opts := []Option{InMemory(), WithAnonymous()}
+		if c.auth {
+			opts = append(opts, WithAuth(authRes, verifier(nil), "https://idp.example.com"))
+		}
+		a, err := newApp(context.Background(), resourcesOf(t, c.schemas...), envOf(), io.Discard, newConfig(opts))
+		if err == nil {
+			a.Close()
+			t.Errorf("%s: started", name)
+		}
+	}
+	for name, s := range map[string]Interface{"Public with no rule": PublicNoRule{}, "Public names a write": PublicWrite{}} {
+		if _, err := resources([]Interface{s}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+type PublicNoRule struct{ Schema }
+
+func (PublicNoRule) Fields() []Field { return []Field{String("a").MaxLen(5)} }
+func (PublicNoRule) Public() []Op    { return []Op{OpGet} }
+
+type PublicWrite struct{ Memoir }
+
+func (PublicWrite) Public() []Op { return []Op{OpCreate} }
