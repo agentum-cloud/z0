@@ -45,7 +45,7 @@ func (Memoir) Policy() Rule {
 
 func anonBlog(t *testing.T, opts ...Option) *authFixture {
 	t.Helper()
-	return newAuth(t, nil, []Interface{Article{}, Memoir{}, Sealed{}}, append([]Option{WithAnonymous()}, opts...)...)
+	return newAuth(t, nil, []Interface{Article{}, Memoir{}, Sealed{}, Leaflet{}}, append([]Option{WithAnonymous()}, opts...)...)
 }
 
 func (f *authFixture) send(t *testing.T, path, body string, hdr ...string) *httptest.ResponseRecorder {
@@ -118,6 +118,8 @@ func TestAVisitorIsNeverMoreThanTheTwoKeysSay(t *testing.T) {
 		{"trailing slash", "GET", "/articles/", nil, 401},
 		{"head of a write route", "HEAD", "/batch", nil, 401},
 		{"denied by the rule", "GET", "/sealeds", nil, 401},
+		{"head of a resource without Public", "HEAD", "/memoirs", nil, 401},
+		{"options", "OPTIONS", "/articles", nil, 401},
 		{"openapi", "GET", "/openapi.json", nil, 401},
 		{"include_deleted", "GET", "/articles?include_deleted=true", nil, 400},
 		{"idempotency key", "GET", "/articles", []string{"Idempotency-Key", "k"}, 400},
@@ -306,6 +308,80 @@ func TestAVisitorAnswerOfAnErrorHasVaryToo(t *testing.T) {
 	for _, p := range []string{"/articles/0b7b2c3a-0000-4000-8000-000000000001", "/memoirs", "/nothing"} {
 		if w := f.do("GET", p); !strings.Contains(strings.Join(w.Header().Values("Vary"), ","), "Authorization") {
 			t.Errorf("%s: Vary %v", p, w.Header().Values("Vary"))
+		}
+	}
+}
+
+// Leaflet is Public and has an edge to Memoir, which allows everyone and declares no Public: a visitor's expand must not embed it.
+type Leaflet struct{ Schema }
+
+func (Leaflet) Fields() []Field { return []Field{String("title").MaxLen(20)} }
+func (Leaflet) Edges() []Edge   { return []Edge{To("memoir", Memoir{})} }
+func (Leaflet) Public() []Op    { return []Op{OpGet, OpList} }
+func (Leaflet) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+
+func TestAVisitorsExpandChecksTheTargetsOwnPublic(t *testing.T) {
+	f := anonBlog(t)
+	mem := f.send(t, "/memoirs", `{"text":"top-secret-memoir"}`, bearerOf("rest")...)
+	var m struct{ ID string }
+	_ = json.Unmarshal(mem.Body.Bytes(), &m)
+	pg := f.send(t, "/leaflets", `{"title":"p","memoir_id":"`+m.ID+`"}`, bearerOf("rest")...)
+	var p struct{ ID string }
+	_ = json.Unmarshal(pg.Body.Bytes(), &p)
+	if m.ID == "" || p.ID == "" {
+		t.Fatalf("setup: %d %s / %d %s", mem.Code, mem.Body, pg.Code, pg.Body)
+	}
+	hy := []string{"Accept", "application/vnd.z0+json"}
+	for _, path := range []string{"/leaflets/" + p.ID + "?expand=memoir", "/leaflets?expand=memoir"} {
+		if w := f.do("GET", path, hy...); w.Code != 200 || strings.Contains(w.Body.String(), "top-secret") {
+			t.Errorf("visitor %s: %d, the memoir was embedded or the page refused: %s", path, w.Code, w.Body)
+		}
+		if w := f.do("GET", path, append(hy, bearerOf("rest")...)...); !strings.Contains(w.Body.String(), "top-secret-memoir") {
+			t.Errorf("token %s: the memoir is not embedded (the test proves nothing): %d %s", path, w.Code, w.Body)
+		}
+	}
+	// expand is one hop: a path through the target is refused, and no second level exists to gate
+	if w := f.do("GET", "/leaflets/"+p.ID+"?expand=memoir.leaflet", hy...); w.Code != 400 {
+		t.Errorf("a nested expand: %d, want 400", w.Code)
+	}
+}
+
+func TestAHeadIsJudgedLikeAGet(t *testing.T) {
+	f := anonBlog(t)
+	for path, want := range map[string]int{"/articles": 200, "/memoirs": 401, "/nothing": 401, "/articles?include_deleted=true": 400} {
+		if w := f.do("HEAD", path); w.Code != want {
+			t.Errorf("HEAD %s: %d (want %d)", path, w.Code, want)
+		}
+	}
+}
+
+// Every refusal and every error answer says Vary: Authorization and keeps no-store, so a shared cache stores none of them.
+func TestEveryErrorAnswerSaysVaryAndKeepsNoStore(t *testing.T) {
+	f := anonBlog(t)
+	absent := "/articles/0b7b2c3a-0000-4000-8000-000000000001"
+	for name, c := range map[string]struct {
+		path string
+		hdr  []string
+		want int
+	}{
+		"bad token":     {"/articles", bearerOf("nope"), 401},
+		"verifier down": {"/articles", bearerOf("down"), 503},
+		"malformed":     {"/articles", []string{"Authorization", "Bearer a b"}, 400},
+		"absent record": {absent, bearerOf("rest"), 404},
+		"bad query":     {"/articles?limit=x", bearerOf("rest"), 400},
+		"visitor 401":   {"/memoirs", nil, 401},
+		"visitor 404":   {absent, nil, 404},
+		"visitor 400":   {"/articles?include_deleted=true", nil, 400},
+		"unknown path":  {"/nothing", bearerOf("rest"), 404},
+	} {
+		w := f.do("GET", c.path, c.hdr...)
+		if w.Code != c.want {
+			t.Errorf("%s: %d, want %d: %s", name, w.Code, c.want, w.Body)
+		}
+		if c.want >= 400 && (!strings.Contains(strings.Join(w.Header().Values("Vary"), ","), "Authorization") || !strings.Contains(w.Header().Get("Cache-Control"), "no-store")) {
+			t.Errorf("%s: Vary %q, Cache-Control %q", name, w.Header().Values("Vary"), w.Header().Get("Cache-Control"))
 		}
 	}
 }

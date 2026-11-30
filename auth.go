@@ -383,37 +383,40 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 }
 
 // cacheWriter adds Vary: Authorization to every answer of a path that takes a token, and makes the answer to a request that
-// carried one Cache-Control private, no-cache (no-store stays): a shared cache never serves it to another reader, whatever a
+// carried one Cache-Control private, no-cache (no-store stays), and every error answer no-store: a shared cache never serves it to another reader, whatever a
 // middleware set. The answer to a visitor keeps the Cache-Control the handler gave it, private, no-cache by default.
 type cacheWriter struct {
 	http.ResponseWriter
 	private, sent bool
 }
 
-func (c *cacheWriter) fix() {
+func (c *cacheWriter) fix(code int) {
 	if c.sent {
 		return
 	}
 	c.sent = true
 	h := c.Header()
 	h.Add("Vary", "Authorization")
-	if c.private && !strings.Contains(h.Get("Cache-Control"), "no-store") {
+	switch {
+	case code >= 400: // an error answer is stored by no cache, whoever asked
+		h.Set("Cache-Control", "no-store")
+	case c.private && !strings.Contains(h.Get("Cache-Control"), "no-store"):
 		h.Set("Cache-Control", "private, no-cache")
 	}
 }
 
 func (c *cacheWriter) WriteHeader(code int) {
-	c.fix()
+	c.fix(code)
 	c.ResponseWriter.WriteHeader(code)
 }
 
 func (c *cacheWriter) Write(b []byte) (int, error) {
-	c.fix()
+	c.fix(http.StatusOK)
 	return c.ResponseWriter.Write(b)
 }
 
 func (c *cacheWriter) Flush() {
-	c.fix()
+	c.fix(http.StatusOK)
 	_ = http.NewResponseController(c.ResponseWriter).Flush()
 }
 
