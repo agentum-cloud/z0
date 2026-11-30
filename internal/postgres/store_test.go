@@ -202,8 +202,8 @@ func TestRetryRules(t *testing.T) {
 		{"40P01", 2, 2, false}, // a deadlock is run again too
 		{"23505", 2, 2, false}, // a unique violation once
 		{"23P01", 2, 2, false},
-		{"23505", 0, 2, true},  // a second violation is the answer
-		{"22021", 2, 1, true},  // any other error is final
+		{"23505", 0, 2, true}, // a second violation is the answer
+		{"22021", 2, 1, true}, // any other error is final
 	} {
 		runs, err := failWith(c.code, c.succeedOn)
 		if runs != c.wantRuns || (err != nil) != c.wantErr {

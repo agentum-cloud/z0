@@ -154,8 +154,8 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (model.Store, func(), error) {
 	url, kind := getenv("DATABASE_URL"), getenv("Z0_STORE")
 	mode := getenv("Z0_SCHEMA_CHECK")
-	if c.handler != nil {
-		if _, err := model.EnableOutbox(rs, c.handlerFor); err != nil {
+	if len(c.handlers) > 0 {
+		if _, err := model.EnableOutbox(rs, c.handlerFor()); err != nil {
 			return nil, nil, wrongSetup(err)
 		}
 	}
@@ -175,9 +175,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		return nil, nil, wrongSetup(errors.New("WithPool and InMemory are both given: choose one"))
 	case c.pool != nil && kind != "":
 		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
-	case c.handlers > 1:
-		return nil, nil, wrongSetup(errors.New("WithHandler is given twice: one handler gets every event, so make one that does both"))
-	case c.handlers == 1 && c.handler == nil:
+	case c.nilHandler:
 		return nil, nil, wrongSetup(errors.New("WithHandler is given a nil handler"))
 	case slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }):
 		return nil, nil, wrongSetup(errors.New("WithMiddleware is given a nil function"))

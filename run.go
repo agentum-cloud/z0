@@ -38,24 +38,41 @@ type config struct {
 	pool       *pgxpool.Pool
 	memory     bool
 	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handler    func(context.Context, http.Handler, Event) error
-	handlerFor []string                // the resources the handler is for: every one when empty
-	handlers   int                     // how many WithHandler options were given: more than one, or a nil one, is refused by openStore
-	tune       func(*outbox.Runner)    // a test sets the lease and the clock of the runner
-	auth       *authConfig             // WithAuth; checked by openStore
-	auths      int                     // how many WithAuth options were given: more than one is refused
-	public     map[string]http.Handler // WithPublic: exact path to handler
-	publicErr  error                   // a WithPublic handler or path that is refused, reported by newApp
-	docs       []rest.Docs             // WithDocs: fragments of the OpenAPI document
-	docsErrs   []error                 // a WithDocs fragment that is refused
+	handlers   []eventHandler                    // WithHandler, in the order given
+	nilHandler bool                              // a nil function was given to WithHandler: refused by openStore
+	tune       func(*outbox.Runner)              // a test sets the lease and the clock of the runner
+	auth       *authConfig                       // WithAuth; checked by openStore
+	auths      int                               // how many WithAuth options were given: more than one is refused
+	public     map[string]http.Handler           // WithPublic: exact path to handler
+	publicErr  error                             // a WithPublic handler or path that is refused, reported by newApp
+	docs       []rest.Docs                       // WithDocs: fragments of the OpenAPI document
+	docsErrs   []error                           // a WithDocs fragment that is refused
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.
 func (c config) extra() []model.Table {
-	if c.handler == nil {
+	if len(c.handlers) == 0 {
 		return nil
 	}
 	return []model.Table{model.OutboxTable}
+}
+
+// eventHandler is one WithHandler: its function and the resources it is for (every one when empty).
+type eventHandler struct {
+	fn        func(context.Context, http.Handler, Event) error
+	resources []string
+}
+
+// handlerFor is the resources whose writes leave an event: every one when a handler is for every one, else the names of all.
+func (c config) handlerFor() []string {
+	var all []string
+	for _, h := range c.handlers {
+		if len(h.resources) == 0 {
+			return nil
+		}
+		all = append(all, h.resources...)
+	}
+	return all
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
@@ -78,8 +95,20 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 // outside. h writes back through it as a request like any other, as an actor it picks with [WithActor] (the anonymous actor else),
 // and the policy decides what that actor may do; h has no standing of its own. Give the write-back the Idempotency-Key [Event.ID]:
 // then it is made once however often the event is delivered.
+//
+// WithHandler may be given several times, so that several modules each react to a write. An event goes to every handler whose resources
+// include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
+// one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do its effect
+// once per [Event.ID]. A module that writes back keys it by [Event.ID] and its own name ("<Event.ID>:<module>"), or two modules that
+// write back for one event would collide on the Idempotency-Key. A nil h is refused.
 func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option {
-	return func(c *config) { c.handler, c.handlerFor, c.handlers = h, resources, c.handlers+1 }
+	return func(c *config) {
+		if h == nil {
+			c.nilHandler = true
+			return
+		}
+		c.handlers = append(c.handlers, eventHandler{h, resources})
+	}
 }
 
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
@@ -151,8 +180,8 @@ func (c config) docsFault(rs []model.Resource) error {
 	}
 	if len(errs) == 0 {
 		var err error
-		if c.handler != nil {
-			if rs, err = model.EnableOutbox(rs, c.handlerFor); err != nil {
+		if len(c.handlers) > 0 {
+			if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
 				return err
 			}
 		}
@@ -338,9 +367,9 @@ func newMCP(api http.Handler, c config) (*sdk.Server, error) {
 // newAPI serves the resources over store, and their OpenAPI document at /openapi.json.
 func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
 	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
-	if c.handler != nil {
+	if len(c.handlers) > 0 {
 		var err error
-		if rs, err = model.EnableOutbox(rs, c.handlerFor); err != nil {
+		if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
 			return nil, err
 		}
 	}

@@ -65,6 +65,18 @@ resource that is not named leaves no row in it. A restore of a record that is no
   (they are what you look at and run again), so a handler that fails for good makes the table grow; delete them yourself when
   you have read them. The Idempotency-Keys are purged by the app as before.
 
+## Several handlers
+
+`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(billing), z0.WithHandler(search, "order"))`. An event goes, with the same `Event`, to each handler whose resources include its own (all
+when it named none), one after another in the order the options were given. The message is delivered when **all** of them return nil. When
+one returns an error or panics, the others of that delivery still run, and the whole message is delivered again later (the back-off above), to
+every handler: **each handler must therefore be idempotent by `Event.ID`**, also towards the effects of the handlers that succeeded the first time. A
+failing handler does not stop the delivery of other messages. The outbox holds the events of every resource any handler names.
+
+A handler that writes back through `api` keys the write with `Event.ID` and its own name, `Idempotency-Key: <Event.ID>:<module>`, not
+with `Event.ID` alone: the actor owns the key, so two modules that write back for one event under the same actor would collide, and the
+second would get the first one's answer replayed. `Close` waits for the handler in flight, whichever it is.
+
 ## Writing back
 
 A handler that sends mail, calls a provider or keeps a record of its own often answers with a write to z0: it patches the
@@ -196,9 +208,9 @@ patch task
 ## What it does not do
 
 - **No exactly once at the provider**, only at least once: dedup by `Event.ID` is yours.
-- **One handler per app.** There is no fan-out per consumer: the resources are one set for the one handler, and `h` switches on
-  `e.Resource` and `e.Op`. A second consumer is a second program on the same table, or `h` calling both. Given twice, or given nil, `WithHandler` is
-  refused: `New` returns an error and `Run` exits 2.
+- **No delivery per consumer.** Several handlers share one message: it is delivered when all of them return nil, so a handler
+  that keeps failing keeps the others receiving that message again (see "Several handlers"). A consumer that must not be held
+  back by another is a second program on the same table. A nil `h` is refused: `New` returns an error and `Run` exits 2.
 - **No throughput beyond one runner's, and more instances do not add to it.** A runner delivers one message at a time, in two
   transactions (claim, end). Measured on one database: 1,850 to 2,100 messages a second when nothing else writes; 416 to 449
   a second under a write load on a direct connection; 138 a second under that load through PgBouncer (258 a second idle).

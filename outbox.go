@@ -5,8 +5,11 @@ package z0
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -29,18 +32,35 @@ type Event struct {
 	At       time.Time // when the write was made
 }
 
+// callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.
+func callHandler(ctx context.Context, h func(context.Context, http.Handler, Event) error, api http.Handler, e Event) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("the handler panicked: %v", p)
+		}
+	}()
+	return h(ctx, api, e)
+}
+
 // handlerGrace is how long a stopping App waits for the handler in flight; after it the message stays claimed, and its lease ends.
 var handlerGrace = 30 * time.Second
 
-// startOutbox starts the runner of c's handler over s, if there is one, and returns what stops it: it tells the runner to stop,
-// waits for the handler in flight for handlerGrace, and returns. The handler gets api, the API of the app without the Host check,
+// startOutbox starts the runner of c's handlers over s, if there are any, and returns what stops it: it tells the runner to stop,
+// waits for the handler in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
 // the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
 func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
-	if c.handler == nil {
+	if len(c.handlers) == 0 {
 		return func() {}
 	}
 	r := outbox.New(s, func(ctx context.Context, m model.Message) error {
-		return c.handler(ctx, api, Event{ID: m.ID, Resource: m.Resource, RecordID: m.RecordID, Op: Op(m.Op), Version: m.Version, Actor: m.Actor, At: m.At})
+		e := Event{ID: m.ID, Resource: m.Resource, RecordID: m.RecordID, Op: Op(m.Op), Version: m.Version, Actor: m.Actor, At: m.At}
+		var errs []error
+		for _, h := range c.handlers {
+			if len(h.resources) == 0 || slices.Contains(h.resources, e.Resource) {
+				errs = append(errs, callHandler(ctx, h.fn, api, e))
+			}
+		}
+		return errors.Join(errs...) // all of them ran: the message is delivered again to every one when any failed
 	})
 	if c.tune != nil {
 		c.tune(r)

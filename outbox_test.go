@@ -6,11 +6,14 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -262,12 +265,12 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	}
 }
 
-// A second WithHandler, or a nil one, is refused by New and by Run (exit 2), never a handler silently replaced or none.
-func TestWithHandlerTwiceOrNilIsRefused(t *testing.T) {
+// A nil WithHandler is refused by New and by Run (exit 2), also beside a good one, never silently dropped.
+func TestWithHandlerNilIsRefused(t *testing.T) {
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, opts := range map[string][]Option{
-		"twice": {WithHandler(nop), WithHandler(nop)},
-		"nil":   {WithHandler(nil)},
+		"nil":          {WithHandler(nil)},
+		"nil after ok": {WithHandler(nop), WithHandler(nil)},
 	} {
 		if a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...); err == nil || exitCode(err) != 2 {
 			if a != nil {
@@ -292,5 +295,167 @@ func TestTheValueTypesOfTheAPIAreNotComparable(t *testing.T) {
 		if reflect.TypeOf(v).Comparable() {
 			t.Errorf("%T is comparable: a later slice or map member would be a Breaking change", v)
 		}
+	}
+}
+
+// order records the calls of several handlers: "name:event id".
+type order struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (o *order) handler(name string, fail func(attempt int) error) func(context.Context, http.Handler, Event) error {
+	attempts := map[string]int{}
+	return func(_ context.Context, _ http.Handler, e Event) error {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.calls = append(o.calls, name+":"+e.Resource)
+		attempts[e.ID]++
+		if fail != nil {
+			return fail(attempts[e.ID])
+		}
+		return nil
+	}
+}
+
+func (o *order) wait(t *testing.T, n int) []string {
+	t.Helper()
+	snapshot := func() []string {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return append([]string(nil), o.calls...)
+	}
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && len(snapshot()) < n; time.Sleep(10 * time.Millisecond) {
+	}
+	return snapshot()
+}
+
+// Several handlers each see every event once when all succeed, one after another in the order given.
+func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
+	var o order
+	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(o.handler("a", nil)), WithHandler(o.handler("b", nil)), WithHandler(o.handler("c", nil)), quick)
+	for i := range 3 {
+		if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A`+string(rune('1'+i))+`"}`, ""); c != 201 {
+			t.Fatalf("create: %d %s", c, b)
+		}
+	}
+	got := o.wait(t, 9)
+	time.Sleep(100 * time.Millisecond) // a delivery that repeats would show by now
+	got = o.wait(t, 9)
+	if want := "a:order b:order c:order a:order b:order c:order a:order b:order c:order"; strings.Join(got, " ") != want {
+		t.Errorf("calls %v, want %s", got, want)
+	}
+}
+
+// One failing handler makes the message delivered again to every handler; the others of that delivery still ran, and a panic is a failure.
+func TestAFailingHandlerMakesTheMessageDeliveredAgainToAll(t *testing.T) {
+	for name, fail := range map[string]func(int) error{
+		"error": func(n int) error {
+			if n == 1 {
+				return errors.New("no")
+			}
+			return nil
+		},
+		"panic": func(n int) error {
+			if n == 1 {
+				panic("boom")
+			}
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var o order
+			// the first handler fails: the second still runs in the same delivery, and both see the redelivery
+			_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(o.handler("a", fail)), WithHandler(o.handler("b", nil)), quick)
+			if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
+				t.Fatalf("create: %d %s", c, b)
+			}
+			got := o.wait(t, 4)
+			if want := "a:order b:order a:order b:order"; strings.Join(got, " ") != want {
+				t.Errorf("calls %v, want %s", got, want)
+			}
+		})
+	}
+}
+
+// A message whose handler keeps failing does not stop the handlers from getting the messages that follow it.
+func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
+	var o order
+	bad := func(n int) error { return errors.New("always") }
+	var seen sync.Map
+	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, WithHandler(o.handler("a", bad), "order"), WithHandler(func(_ context.Context, _ http.Handler, e Event) error {
+		seen.Store(e.Resource, true)
+		return nil
+	}, "note"), quick)
+	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
+		t.Fatalf("note: %d %s", c, b)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, ok := seen.Load("note"); ok {
+			return
+		}
+	}
+	t.Error("the note was never delivered behind the failing order")
+}
+
+// A handler is for its own resources, and the outbox holds the events of all of them: the events of a resource nobody named are not made.
+func TestSeveralHandlersGetTheEventsOfTheirOwnResources(t *testing.T) {
+	var o order
+	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, WithHandler(o.handler("a", nil), "order"), WithHandler(o.handler("b", nil), "note"), WithHandler(o.handler("all", nil)), quick)
+	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
+		t.Fatalf("note: %d %s", c, b)
+	}
+	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
+		t.Fatalf("order: %d %s", c, b)
+	}
+	o.wait(t, 4)
+	time.Sleep(100 * time.Millisecond)
+	got := o.wait(t, 4)
+	if want := "b:note all:note a:order all:order"; strings.Join(got, " ") != want {
+		t.Errorf("calls %v, want %s", got, want)
+	}
+}
+
+// With handlers for named resources only, the others leave no event.
+func TestTheOutboxHoldsTheEventsOfTheNamedResourcesOfAllHandlers(t *testing.T) {
+	c := config{}
+	for _, o := range []Option{WithHandler(nopHandler, "order"), WithHandler(nopHandler, "note")} {
+		o(&c)
+	}
+	if got := c.handlerFor(); !slices.Equal(got, []string{"order", "note"}) {
+		t.Errorf("events for %v, want order and note", got)
+	}
+	WithHandler(nopHandler)(&c)
+	if got := c.handlerFor(); got != nil {
+		t.Errorf("a handler for every resource: events for %v, want all", got)
+	}
+}
+
+func nopHandler(context.Context, http.Handler, Event) error { return nil }
+
+// Close waits for the handler in flight of any of them.
+func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
+	in, release := make(chan struct{}, 1), make(chan struct{})
+	old := handlerGrace
+	handlerGrace = 5 * time.Second
+	defer func() { handlerGrace = old }()
+	var second atomic.Bool
+	a, ts := memoryApp(t, []Interface{Order{}}, quick, WithHandler(nopHandler), WithHandler(func(context.Context, http.Handler, Event) error {
+		in <- struct{}{}
+		<-release
+		second.Store(true)
+		return nil
+	}))
+	if c, _ := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
+		t.Fatal(c)
+	}
+	<-in
+	go func() { time.Sleep(150 * time.Millisecond); close(release) }()
+	a.Close()
+	if !second.Load() {
+		t.Error("Close returned while the second handler was in flight")
 	}
 }
