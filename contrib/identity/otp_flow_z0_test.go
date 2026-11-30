@@ -325,3 +325,25 @@ func TestChangeOnAnUnverifiedUserClears(t *testing.T) {
 		t.Error("a token of before the proof lives")
 	}
 }
+
+// The proof of one change ends the other change challenges of the user.
+func TestChangeEndsTheOtherChanges(t *testing.T) {
+	mails := make(inbox, 20)
+	r := newMailRig(t, mails.send)
+	_, tk := r.user(t, "ann@example.com")
+	<-mails
+	var chs, codes [2]string
+	for i, e := range []string{"x@example.com", "y@example.com"} {
+		c, out, _ := r.do(t, "POST", "/auth/email", s(tk, "access_token"), `{"email":"`+e+`"}`)
+		if c != 202 {
+			t.Fatal(c, out)
+		}
+		chs[i], codes[i] = s(out, "challenge"), mails.next(t).Code
+	}
+	if c, _ := r.prove(t, chs[0], "x@example.com", "change", codes[0], ""); c != 204 {
+		t.Fatal(c)
+	}
+	if c, _ := r.prove(t, chs[1], "y@example.com", "change", codes[1], ""); c != 401 {
+		t.Errorf("the other change after the first: %d", c)
+	}
+}

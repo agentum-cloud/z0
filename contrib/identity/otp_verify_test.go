@@ -199,6 +199,9 @@ func TestVerifyEffects(t *testing.T) {
 	if c, _, _ := post(m, "/auth/login", "192.0.2.4:1", cr("new@example.com", goodPassword)); c != 200 {
 		t.Errorf("the password of the sign-up after its own proof: %d", c)
 	}
+	if err := m.pool.QueryRow(ctx, `SELECT amr[1] FROM identity.token WHERE kind = 'access' ORDER BY created_at DESC LIMIT 1`).Scan(&amr); err != nil || amr != "pwd" {
+		t.Errorf("amr of a password login %q %v", amr, err)
+	}
 	var uid string
 	_ = m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email_key = 'new@example.com'`).Scan(&uid)
 
@@ -344,5 +347,29 @@ func TestVerifyGuessThrottle(t *testing.T) {
 	c, body, h := post(m, "/auth/otp/verify", "192.0.2.9:1", creds{"challenge": ch, "email": "ann@example.com", "purpose": "reset", "code": code, "password": "a brand new password"})
 	if fmt.Sprint(got) != "[401 401 401 401 401]" || c != 429 || h.Get("Retry-After") == "" {
 		t.Errorf("%v then %d %s", got, c, body)
+	}
+}
+
+// A challenge that belongs to no user (an unknown address, a verified one, a taken one) never completes, even with its right code.
+func TestVerifyDeadRowNeverCompletes(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	ctx := context.Background()
+	for i, purpose := range []string{"verify", "reset"} {
+		ch, _ := newChallenge()
+		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
+			VALUES ($1, $2, NULL, 'ghost@example.com', $3, now() + interval '10 minutes')`, ch.id, ch.digest, purpose); err != nil {
+			t.Fatal(err)
+		}
+		var pw []string
+		if purpose == "reset" {
+			pw = []string{"a brand new password"}
+		}
+		if c, body := prove(m, fmt.Sprintf("192.0.2.%d:1", i+1), ch.text, "ghost@example.com", purpose, ch.code, pw...); c != 401 || !strings.Contains(body, invalidCodeBody) {
+			t.Errorf("%s: %d %s", purpose, c, body)
+		}
+	}
+	var n int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a user appeared: %d %v", n, err)
 	}
 }

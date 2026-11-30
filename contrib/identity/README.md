@@ -28,6 +28,9 @@ identity.attempt    (id uuid PRIMARY KEY, key text, at timestamptz)   -- index (
 identity.token      (digest bytea PRIMARY KEY, id uuid UNIQUE, kind, family, actor uuid REFERENCES public.users ON DELETE CASCADE, scopes text[],
                      audience text[], auth_time, amr text[], created_at, expires_at, used_at, revoked_at)   -- index (family), (actor)
 identity.key_digest (digest bytea PRIMARY KEY, key_id uuid UNIQUE REFERENCES public.api_keys ON DELETE CASCADE)
+identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uuid NULL REFERENCES public.users ON DELETE CASCADE, email text,
+                     purpose ('verify', 'reset', 'change'), attempts int, expires_at, used_at, signup bool, family uuid, created_at)
+                                                                                                   -- partial index (user_id) WHERE used_at IS NULL
 ```
 
 The second file needs the table `api_keys`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
@@ -137,10 +140,63 @@ when a decision cannot be made (a database error: the module fails closed, it ne
 **A login needs a verified email** (`email_verified_at` set) unless `Config.AllowUnverifiedLogin`. Without that, whoever signs up
 first with someone else's address and a password of their own would own the account the owner meets later. `Verified(true)` is for an address your
 application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with
-`CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one. Verification itself (the code by mail) is a later part of this module.
+`CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one.
 
-`POST /signup` (only with `SignupOpen`; otherwise 404 `not_found`): 202 `{"challenge":{}}` for a new address **and** for a taken one, the
-same statements and the same time, no second user, no change to the first. The new user is unverified.
+`POST /signup` (only with `SignupOpen`; otherwise 404 `not_found`): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
+same statements and the same time, no second user, no change to the first. The new user is unverified, and gets a verify code through the
+`Sender` (see below); the owner of a taken address gets a message with no code (`account_exists`).
+
+## Codes by mail
+
+The module renders no mail. It hands a `Message{To, Purpose, Code, ExpiresIn, Locale}` to the `Sender` you put in `Config`:
+
+```go
+Sender: func(ctx context.Context, m identity.Message) error {
+	switch m.Purpose {
+	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits, valid for m.ExpiresIn (10 minutes)
+		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code))
+	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged: // no code
+		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
+	}
+	return nil
+},
+```
+
+The `Sender` runs in a goroutine of the module **after** the commit that made the challenge, with a context that `Close` cancels and a
+time limit of a minute. The answer to the client never waits for it and never depends on it. A returned error and a panic are logged
+(the purpose and the error text, never the code or the address); there is no outbox and no queue (an outbox row would hold the plaintext
+code): a crash loses one mail and the user asks again. An application that wants more queues inside its `Sender`. At most 64 calls run
+at once; a message past that is dropped, and logged. With no `Sender` no code is sent. Never log or store `m.Code`.
+
+A code is 8 digits from `crypto/rand`, valid 10 minutes, bound to a 256-bit **challenge** that the client holds. The table keeps two
+digests (SHA-256 of the challenge, SHA-256 of the challenge and the code): a dump of it is of no use. Sends are throttled before
+anything is made: a pair (email, address) 5 per hour, an email 20 per hour, an address 50 per 15 minutes, shared by `/signup`, `/otp`
+and `/email`, and the same for an address that has no user. A later send never cancels an earlier code.
+
+- `POST /otp` `{"email","purpose":"verify"|"reset"}`: 202 `{"challenge","expires_in"}` for **every** address. Only a user who can use
+  the code gets the mail (`verify`: an unverified user; `reset`: any live user); for any other address the same row is made with no
+  user, so no code can complete it. A verify code can never log in a user who is verified.
+- `POST /otp/verify` `{"challenge","email","purpose","code"}` and, for a reset, `"password"` (8 to 1024 bytes): ONE statement counts and
+  judges the guess (at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose). Every
+  refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
+  `verify` marks the address verified and answers a login (200 with a pair of tokens, method `otp`); `reset` sets the password, verifies
+  the address, revokes **every** token and key, ends every other open code and answers a login; `change` swaps the address of the user who
+  asked for it (204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
+  the proof, and the code is spent.
+- `POST /password` (Bearer, an access token of the module: a key or a refresh token is refused) `{"current"?,"new"}`: needs the current
+  password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 403
+  `login_required`). It revokes the user's **other** sessions (the caller's family and the keys stay), ends the user's open codes, tells the
+  address (`password_changed`) and answers 204. A user with no password sets one this way when the login is fresh.
+- `POST /email` (Bearer, access token) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
+  address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
+  with purpose `change` completes it, but only while the session that asked for it is alive.
+
+**The pre-hijack.** Whoever signs up with someone else's address and a password of their own must not keep an account the owner then
+proves. So the proof of an address that was not verified, by any code except the one the sign-up answered, deletes the password set before
+it, revokes every token and key and ends the open codes. The sign-up's own challenge (held only by whoever signed up, who set the
+password) keeps the password: that is the honest path. A reset replaces the password anyway.
+
+**Not built:** login by code, invitations, roles, just-in-time user creation, rate limiting in front of the module.
 
 ## The throttle
 
