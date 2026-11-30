@@ -196,7 +196,7 @@ type resourceHandler struct {
 	handlers   map[string]resourceHandler // every resource's handler by name, which draws the target an expand embeds
 	offers     engine.Offers              // the write controls of a document, by the table of operations: what the probe asks the rule about
 	ops        []operation                // the table of the resource, made once
-	controlOps [3][]model.Op          // the write operations of the table that a live record, a deleted one and the collection offer
+	controlOps [3][]model.Op              // the write operations of the table that a live record, a deleted one and the collection offer
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {

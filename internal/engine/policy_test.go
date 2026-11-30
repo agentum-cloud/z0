@@ -31,9 +31,9 @@ type app struct {
 	id     map[string]string // seeded records by label
 	// what the doc rule does
 	deny        map[model.Op]bool // operations it refuses
-	hideDeleted bool                  // it refuses a request that includes deleted records
-	failWith    error                 // it returns this error
-	seen        []model.Request       // the requests it was asked
+	hideDeleted bool              // it refuses a request that includes deleted records
+	failWith    error             // it returns this error
+	seen        []model.Request   // the requests it was asked
 }
 
 func newApp(t *testing.T, withPolicy bool) *app {
