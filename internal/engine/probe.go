@@ -142,19 +142,11 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Action, 
 			delete(rec, in)
 		}
 	}
-	req.Old, req.New = old, rec
-	fs, err := scopeWith(ctx, rd, r, req)
+	in, err := admits(ctx, rd, r, req, old, rec)
 	if ref, refused := errors.AsType[*model.Refusal](err); refused {
 		return ref.Cause == nil && len(ref.Scopes) == 0, nil // a denial; a rule that failed has a cause, a token that lacks a scope its scopes
 	}
-	if err != nil {
-		return false, err
-	}
-	if old == nil { // a create has no record to leave out; its New is nil
-		return false, nil
-	}
-	in, err := model.Matches(p.tx, fs, old)
-	return !in, err
+	return !in && err == nil, err
 }
 
 // Probe is the probe of the document of a write's answer: it reads the record id of r, in any state, in a View of s and says

@@ -70,6 +70,39 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	return checkToken(ctx, r, req, fs)
 }
 
+// admits is the one test of a write against the rule: the scope of req for old and rec (the record the write leaves; nil for a create,
+// a delete and a restore), the move and another edit asked of the rule twice, then rec in the scope and old in the scope, in that
+// order. The write (target) and the probe of the controls (denies) both call it, so a control offered is a write accepted. A scope
+// that fails, and a rec the scope leaves out, are a *model.Refusal; an old the scope leaves out is (false, nil); old is nil for a create.
+func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request, old, rec model.Record) (bool, error) {
+	req.Old, req.New = old, rec
+	fs, err := scopeWith(ctx, rd, r, req)
+	if m, ok := r.MoveByName(req.Move); ok && err == nil && rec != nil && len(edits(r, m, old, rec)) > 0 {
+		// the move and another edit: the rule is asked for the edits as well, and the record must be in both scopes
+		plain := req
+		plain.Move = ""
+		var more []model.Where
+		if more, err = scopeWith(ctx, rd, r, plain); err == nil {
+			fs = append(slices.Clone(fs), more...)
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	if rec != nil {
+		if in, err := model.Matches(rd.tx, fs, rec); err != nil || !in {
+			if err == nil {
+				err = &model.Refusal{Resource: r.Name}
+			}
+			return false, err
+		}
+	}
+	if old == nil {
+		return true, nil
+	}
+	return model.Matches(rd.tx, fs, old)
+}
+
 // checkToken is the automatic check of the scopes of the token, run AFTER the rule and only when the rule allowed (a denial stays a
 // denial, so a probe never offers a control to a token whose user the rule refuses). A request with no token, or whose token is not
 // checked, is let through. A token that lacks the scope the request needs is refused with it, which answers 403 insufficient_scope

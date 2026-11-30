@@ -242,33 +242,11 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		}
 		req.Move = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
 	}
-	req.New = rec
-	sc, err := scope(ctx, tx, r, req)
-	if m, ok := r.MoveByName(req.Move); ok && err == nil && rec != nil && len(edits(r, m, old, rec)) > 0 {
-		// the move and another edit: the rule is asked for the edits as well, and the record must be in both scopes
-		plain := req
-		plain.Move = ""
-		var more []model.Where
-		if more, err = scope(ctx, tx, r, plain); err == nil {
-			sc = append(sc, more...)
-		}
-	}
+	in, err := admits(ctx, &reader{tx: tx, peers: r.Peers}, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
 		return hide(err)
 	}
-	if err != nil {
-		return nil, nil, false, err
-	}
-	if rec != nil {
-		in, err := model.Matches(tx, sc, rec)
-		if err != nil {
-			return nil, nil, false, err
-		}
-		if !in {
-			return hide(&model.Refusal{Resource: r.Name})
-		}
-	}
-	if in, err := model.Matches(tx, sc, old); err != nil || !in {
+	if err != nil || !in {
 		return nil, nil, false, err
 	}
 	return old, rec, true, nil
