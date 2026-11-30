@@ -69,7 +69,7 @@ called before the client has one. The paths are exact (`/auth/token/`, `//auth/t
 so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser
 write) and the 30 second deadline, outside `WithAuth` and inside every `WithMiddleware` (the first given is the outermost, as for the
 other paths): a rate limiter, an access log or a request id covers the login too. A middleware sees the request with no `Authorization`
-header and no principal or actor, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
+header and no actor from z0, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
 header or sets an actor with `WithActor` is not heard, z0 removes both before `h`, which gets no actor or principal either, as `/healthz`
 does, and checks what it needs itself. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
 function serves the API and the public routes, so a constructor runs once. Without `WithAuth` it is a mounted route. `New` and
