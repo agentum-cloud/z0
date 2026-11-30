@@ -17,14 +17,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// A Sale has a number and a total that the database gives: a BEFORE trigger numbers it and computes the total from the same row.
+// A Sale has a number and a total that the database gives (a BEFORE trigger numbers it and computes the total from the same row) and a region
+// that the default of its column gives.
 type Sale struct{ Schema }
 
 func (Sale) Fields() []Field {
-	return []Field{String("customer").MaxLen(50), Int("qty"), String("number").Generated(), Int("total").Generated()}
+	return []Field{String("customer").MaxLen(50), Int("qty"), String("number").Generated(), Int("total").Generated(), String("region").Generated()}
 }
 
-const saleTrigger = `CREATE SEQUENCE sales_number;
+const saleTrigger = `ALTER TABLE sales ALTER COLUMN region SET DEFAULT 'eu';
+CREATE SEQUENCE sales_number;
 CREATE FUNCTION sales_number() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF TG_OP = 'INSERT' THEN NEW.number := 'SO-' || lpad(nextval('sales_number')::text, 5, '0'); END IF;
   NEW.total := NEW.qty * 10; RETURN NEW; END $$;
@@ -98,8 +100,8 @@ func saleCall(t *testing.T, method, url, ifMatch, body string) (int, string, str
 func TestAWriteAnswersWhatTheDatabaseStored(t *testing.T) {
 	url := saleServer(t, true)
 	c, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
-	if c != 201 || !strings.Contains(b, `"number":"SO-00001"`) || !strings.Contains(b, `"total":30`) {
-		t.Fatalf("create: %d %s, want the number and the total the trigger gave", c, b)
+	if c != 201 || !strings.Contains(b, `"number":"SO-00001"`) || !strings.Contains(b, `"total":30`) || !strings.Contains(b, `"region":"eu"`) {
+		t.Fatalf("create: %d %s, want the number and the total the trigger gave and the default of the column", c, b)
 	}
 	id := idOf(t, b)
 	gc, getTag, gb := saleCall(t, "GET", url+"/sales/"+id, "", "")

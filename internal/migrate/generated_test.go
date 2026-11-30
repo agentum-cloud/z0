@@ -21,8 +21,8 @@ CREATE TRIGGER sales_number BEFORE INSERT OR UPDATE ON sales FOR EACH ROW EXECUT
 `
 
 // handWritten migrates a Sale with two Generated fields, adds hand to it as a file after the migration of the resource, and returns
-// what Check says and the SQL a second Diff would write ("" when it writes none).
-func handWritten(t *testing.T, hand string) (check error, diff string) {
+// the SQL a second Diff would write and what Check says ("" when it writes none).
+func handWritten(t *testing.T, hand string) (diff string, check error) {
 	t.Helper()
 	rs := []model.Resource{{Name: "sale", Plural: "sales", Fields: []model.Field{
 		{Name: "qty", Type: model.Int}, {Name: "number", Type: model.String, Optional: true, Generated: true},
@@ -48,12 +48,12 @@ func handWritten(t *testing.T, hand string) (check error, diff string) {
 		b, _ := os.ReadFile(filepath.Join(cfg.Dir, f))
 		diff = string(b)
 	}
-	return check, diff
+	return diff, check
 }
 
 // The trigger that numbers a Generated field leaves Check and Diff clean: a Generated field is a plain nullable column of the migration.
 func TestAHandWrittenTriggerOnAGeneratedFieldSurvivesTheMigrations(t *testing.T) {
-	if check, diff := handWritten(t, numberingTrigger); check != nil || diff != "" {
+	if diff, check := handWritten(t, numberingTrigger); check != nil || diff != "" {
 		t.Errorf("Check: %v; Diff wrote %q", check, diff)
 	}
 }
@@ -61,7 +61,7 @@ func TestAHandWrittenTriggerOnAGeneratedFieldSurvivesTheMigrations(t *testing.T)
 // A PostgreSQL generated column that replaces the column of a Generated field is not: z0 declares a plain column, so Diff writes
 // DROP EXPRESSION, which a service would apply. docs/schema.md says to use a trigger; this test holds the sentence true.
 func TestAHandWrittenGeneratedColumnIsDroppedByDiff(t *testing.T) {
-	check, diff := handWritten(t, `ALTER TABLE sales DROP COLUMN total;
+	diff, check := handWritten(t, `ALTER TABLE sales DROP COLUMN total;
 ALTER TABLE sales ADD COLUMN total bigint GENERATED ALWAYS AS (qty * 2) STORED;`)
 	if check == nil || !strings.Contains(diff, "DROP EXPRESSION") {
 		t.Errorf("Check: %v; Diff wrote %q, want a DROP EXPRESSION", check, diff)

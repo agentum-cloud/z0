@@ -137,7 +137,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		}
 		return nil, nil, false, err
 	}
-	if mk == nil && !(op == model.ActionRestore && model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse
+	if mk == nil && (op != model.ActionRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse
 		if err := refuseHook(ctx, tx, r, req, old); err != nil {
 			return hide(err)
 		}
