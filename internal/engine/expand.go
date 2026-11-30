@@ -58,7 +58,7 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 				vals[i] = id
 			}
 			return tx.List(t.Name, model.Query{
-				Filters:   slices.Concat([]model.Filter{{Field: "id", Type: model.Ref, Op: model.In, Value: vals}}, fs),
+				Filters:   slices.Concat([]model.Where{{Field: "id", Type: model.Ref, Cmp: model.In, Value: vals}}, fs),
 				SortField: "created_at", SortType: model.Time, Limit: len(ids), Answer: true,
 			})
 		}

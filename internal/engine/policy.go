@@ -21,7 +21,7 @@ import (
 // allows the operation: none declared while another resource has one (closed by default), a denial, an error of the rule
 // or a scope that does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as
 // it is: it is not a refusal.
-func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) ([]model.Filter, error) {
+func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) ([]model.Where, error) {
 	return scopeWith(ctx, &reader{tx: tx, peers: r.Peers}, r, req)
 }
 
@@ -32,7 +32,7 @@ func request(ctx context.Context, r model.Resource, op model.Action) model.Reque
 }
 
 // scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes).
-func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Filter, error) {
+func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
 	if r.Policy == nil {
 		if r.AnyPolicy {
 			return nil, &model.Refusal{Resource: r.Name}
@@ -212,13 +212,13 @@ func listSize(recs []model.Record) (n int) {
 // ReplayScope is the scope a kept answer of r is tested with before it is sent again: the one a Get of r is answered with,
 // asked once (op get, deleted records not included, no Old or New). No rule is asked, and nothing read, when the app has
 // no policy. A *model.Refusal is a denial, an error of the rule, or no rule while another resource has one.
-func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Filter, error) {
+func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Where, error) {
 	return scope(ctx, tx, r, request(ctx, r, model.ActionGet))
 }
 
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
 // A refusal means the actor can get none of its records.
-func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Filter, bool, error) {
+func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Where, bool, error) {
 	fs, err := scope(ctx, tx, t, request(ctx, t, model.ActionGet))
 	if ref, ok := errors.AsType[*model.Refusal](err); ok {
 		if ref.Cause != nil { // the actor never learns of it: the log is where a broken rule shows

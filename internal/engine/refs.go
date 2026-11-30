@@ -32,7 +32,7 @@ func (e *Referenced) Error() string {
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
 	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
-		fs  []model.Filter
+		fs  []model.Where
 		can bool
 	}
 	views := map[string]view{} // asked once for each target resource
@@ -83,7 +83,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 func checkNotNamed(tx model.Tx, r model.Resource, id string) error {
 	for _, in := range r.Inbound {
 		recs, err := tx.List(in.From, model.Query{
-			Filters:   []model.Filter{{Field: in.Field, Type: model.Ref, Op: model.Eq, Value: id}},
+			Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}},
 			SortField: "created_at", SortType: model.Time, Limit: 2,
 		})
 		if err != nil {

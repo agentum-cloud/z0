@@ -11,11 +11,11 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Refused is a write the hook of the resource refused: Msg is the text of the error it returned, which the API sends to the
+// HookRefusal is a write the hook of the resource refused: Msg is the text of the error it returned, which the API sends to the
 // client as a 422.
-type Refused struct{ Msg string }
+type HookRefusal struct{ Msg string }
 
-func (e *Refused) Error() string { return e.Msg }
+func (e *HookRefusal) Error() string { return e.Msg }
 
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
 // record it leaves, or an error: a *Refused when the hook refused (or panicked: logged, never shown, as a rule that panics is),
@@ -58,11 +58,11 @@ func callHook(ctx context.Context, r model.Resource, req model.Request, rec mode
 	defer func() {
 		if p := recover(); p != nil {
 			slog.ErrorContext(ctx, "z0: the hook panicked", "resource", r.Name, "op", req.Op, "panic", p)
-			err = &Refused{Msg: "the hook failed"}
+			err = &HookRefusal{Msg: "the hook failed"}
 		}
 	}()
 	if err := r.Hook(ctx, req, rec); err != nil {
-		return &Refused{Msg: err.Error()}
+		return &HookRefusal{Msg: err.Error()}
 	}
 	return nil
 }

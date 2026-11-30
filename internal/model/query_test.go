@@ -12,22 +12,22 @@ import (
 // digests below are pinned, so a digest that began to hash the number of a Type (a new type before another would then
 // kill the cursors in flight), a Go field name or any other text that moves with the code changes one of them.
 func TestFilterDigestIsStableText(t *testing.T) {
-	json1 := []Filter{{Field: "status", Type: String, Op: Eq, Value: "open"}}
-	two := []Filter{{Field: "total", Type: Int, Op: Gte, Value: json.Number("10")}, {Field: "owner_id", Type: Ref, Op: In, Value: []any{"a", "b"}}}
+	json1 := []Where{{Field: "status", Type: String, Cmp: Eq, Value: "open"}}
+	two := []Where{{Field: "total", Type: Int, Cmp: Gte, Value: json.Number("10")}, {Field: "owner_id", Type: Ref, Cmp: In, Value: []any{"a", "b"}}}
 	for name, c := range map[string]struct {
-		fs   []Filter
+		fs   []Where
 		want string
 	}{
 		"none":     {nil, ""},
 		"one":      {json1, "xwIRQDhoXecWCdtG"},
 		"two":      {two, "R_cFZdsrggommwZB"},
-		"reversed": {[]Filter{two[1], two[0]}, "5UPRCaESDKd8L_nW"},
+		"reversed": {[]Where{two[1], two[0]}, "5UPRCaESDKd8L_nW"},
 	} {
 		if got := FilterDigest(c.fs); got != c.want {
 			t.Errorf("%s: FilterDigest = %q, want %q", name, got, c.want)
 		}
 	}
-	if FilterDigest(json1) == FilterDigest([]Filter{{Field: "status", Type: String, Op: Eq, Value: "closed"}}) {
+	if FilterDigest(json1) == FilterDigest([]Where{{Field: "status", Type: String, Cmp: Eq, Value: "closed"}}) {
 		t.Error("another value has the same digest")
 	}
 	seen := map[string]Type{}
@@ -41,13 +41,13 @@ func TestFilterDigestIsStableText(t *testing.T) {
 
 // A cursor of one list is refused by another filter, and is the same cursor wherever the Type constants stand.
 func TestCursorRefusesAnotherFilter(t *testing.T) {
-	fs := []Filter{{Field: "status", Type: String, Op: Eq, Value: "open"}}
+	fs := []Where{{Field: "status", Type: String, Cmp: Eq, Value: "open"}}
 	last := Record{"n": json.Number("5"), "id": "11111111-1111-4111-8111-111111111111"}
 	c := EncodeCursor("n", false, fs, last)
 	if _, err := DecodeCursor(c, "n", Int, false, fs); err != nil {
 		t.Fatalf("same filters: %v", err)
 	}
-	other := []Filter{{Field: "status", Type: String, Op: Eq, Value: "closed"}}
+	other := []Where{{Field: "status", Type: String, Cmp: Eq, Value: "closed"}}
 	if _, err := DecodeCursor(c, "n", Int, false, other); err == nil {
 		t.Error("a cursor of another filter was accepted")
 	}
@@ -60,7 +60,7 @@ func TestParamValueWritesAnIntAsItsNumber(t *testing.T) {
 	if !okA || !okB || a != b {
 		t.Fatalf("ParamValue(-0) = %v %v, ParamValue(0) = %v %v", a, okA, b, okB)
 	}
-	if FilterDigest([]Filter{{Field: "n", Type: Int, Op: Eq, Value: a}}) != FilterDigest([]Filter{{Field: "n", Type: Int, Op: Eq, Value: b}}) {
+	if FilterDigest([]Where{{Field: "n", Type: Int, Cmp: Eq, Value: a}}) != FilterDigest([]Where{{Field: "n", Type: Int, Cmp: Eq, Value: b}}) {
 		t.Error("-0 and 0 have two digests")
 	}
 	if _, ok := ParamValue(Int, "1e0"); ok {

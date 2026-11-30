@@ -125,7 +125,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	var inv *engine.Invalid
 	var ce *model.ConflictError
 	var ref *engine.Referenced
-	var hr *engine.Refused
+	var hr *engine.HookRefusal
 	var dr *model.DatabaseRefusal
 	switch {
 	case err == nil:

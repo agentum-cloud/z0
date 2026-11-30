@@ -30,7 +30,7 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Filter{
+	want := []Where{
 		{"team", String, Eq, "a"},
 		{"owner_id", Ref, In, []any{"3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"}},
 		{"pages", Int, Eq, json.Number("3")},
@@ -51,8 +51,8 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 	}
 }
 
-func sameFilter(a, b Filter) bool {
-	return a.Field == b.Field && a.Type == b.Type && a.Op == b.Op && strings.EqualFold(toText(a.Value), toText(b.Value))
+func sameFilter(a, b Where) bool {
+	return a.Field == b.Field && a.Type == b.Type && a.Cmp == b.Cmp && strings.EqualFold(toText(a.Value), toText(b.Value))
 }
 
 func toText(v any) string { b, _ := json.Marshal(v); return string(b) }
@@ -183,7 +183,7 @@ func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
 	}}
 	rec := Record{"n": json.Number("7"), "d": "12.50", "at": "2026-11-28T14:24:27.821966Z", "day": "2026-11-28"}
 	for _, f := range []string{"n", "d", "at", "day"} {
-		for op, want := range map[Op]bool{Lte: true, Gte: true, Lt: false, Gt: false, Eq: true} {
+		for op, want := range map[Cmp]bool{Lte: true, Gte: true, Lt: false, Gt: false, Eq: true} {
 			fs, err := r.Scope([]Cond{CondCmp(f, op, rec[f])})
 			if err != nil {
 				t.Errorf("%s %s: %v", f, op, err)
@@ -209,7 +209,7 @@ func TestInOwnerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fs) != 2 || fs[0].Op != In || len(fs[0].Value.([]any)) != 2 {
+	if len(fs) != 2 || fs[0].Cmp != In || len(fs[0].Value.([]any)) != 2 {
 		t.Fatalf("filters %v", fs)
 	}
 	rec := func(by, upd any) Record { return Record{"created_by": by, "updated_by": upd} }

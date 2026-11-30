@@ -185,9 +185,9 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 		return nil, err
 	}
 	for _, f := range q.Filters {
-		op, ok := model.Ops[f.Op]
+		op, ok := model.Cmps[f.Cmp]
 		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 || len(xs) > model.MaxLimit) { // an empty or long list is a mistake of the caller, as in every Store
-			return nil, fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Op)
+			return nil, fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Cmp)
 		}
 	}
 	var rows []model.Record

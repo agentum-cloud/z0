@@ -92,14 +92,14 @@ type InvalidCursor struct{ error }
 // is ""). The scope of the actor is ANDed to the filters of q, and bound, with them, into the cursor: bound is what a
 // cursor made from the page is to be bound to with model.EncodeCursor. A cursor made for other filters, a policy that has
 // changed among them, is not valid.
-func List(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string) (recs []model.Record, bound []model.Filter, err error) {
+func List(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string) (recs []model.Record, bound []model.Where, err error) {
 	recs, bound, _, err = ListExpand(ctx, s, r, q, cursor, nil, nil)
 	return
 }
 
 // ListExpand is List with the targets of the edges of the records of the page, read in the same transaction (see embed). q.Limit
 // is one more than the page: the extra record only says there is a next page, so its targets are not read, nor is it probed.
-func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string, edges []model.Field, offers Offers) (recs []model.Record, bound []model.Filter, emb Embedded, err error) {
+func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string, edges []model.Field, offers Offers) (recs []model.Record, bound []model.Where, emb Embedded, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
 		req := request(ctx, r, model.ActionList)
 		req.IncludeDeleted = q.IncludeDeleted

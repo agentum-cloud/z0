@@ -68,7 +68,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 				return q, "", fmt.Errorf("unknown query parameter %q", name)
 			}
 			var val any
-			if model.Ops[p.Op].List {
+			if model.Cmps[p.Op].List {
 				items := strings.Split(v, ",")
 				switch {
 				case v == "":
@@ -92,7 +92,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 				}
 				val = x
 			}
-			q.Filters = append(q.Filters, model.Filter{Field: p.Field, Type: p.Type, Op: p.Op, Value: val})
+			q.Filters = append(q.Filters, model.Where{Field: p.Field, Type: p.Type, Cmp: p.Op, Value: val})
 		}
 	}
 	return q, cursor, nil // engine.List is the one decoder of the cursor: it alone knows the filters of the rule

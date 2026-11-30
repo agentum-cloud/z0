@@ -41,10 +41,10 @@ type Request struct {
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have. Its members are
-// not exported, so it can be made only by CondEq and CondIn; Resource.Scope turns it into a Filter of the field's type.
+// not exported, so it can be made only by CondEq and CondIn; Resource.Scope turns it into a Where of the field's type.
 type Cond struct {
 	field string
-	op    Op
+	op    Cmp
 	vals  []any
 }
 
@@ -55,7 +55,7 @@ func CondEq(field string, v any) Cond { return Cond{field, Eq, []any{v}} }
 func CondIn(field string, vs ...any) Cond { return Cond{field, In, slices.Clone(vs)} }
 
 // CondCmp is the condition field op v, op being Gt, Gte, Lt or Lte; Scope refuses it on a field whose type has no order.
-func CondCmp(field string, op Op, v any) Cond { return Cond{field, op, []any{v}} }
+func CondCmp(field string, op Cmp, v any) Cond { return Cond{field, op, []any{v}} }
 
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
 // refuses.
@@ -152,8 +152,8 @@ const MaxScopes = 32
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
 // a Ref nor an Enum nor id, created_by or updated_by, is an error: a scope is never guessed.
-func (r Resource) Scope(conds []Cond) ([]Filter, error) {
-	var fs []Filter
+func (r Resource) Scope(conds []Cond) ([]Where, error) {
+	var fs []Where
 	for _, c := range conds {
 		t, enum, ok := r.fieldType(c.field)
 		if !ok {
@@ -162,11 +162,11 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 		if f, _ := r.Field(c.field); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
 			return nil, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, c.field)
 		}
-		if !Ops[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
+		if !Cmps[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, c.field)
 		}
 		if slices.Contains(rangeOps, c.op) && !ordered(t) {
-			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Ops[c.op].Words)
+			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Cmps[c.op].Words)
 		}
 		if c.op == In && (len(c.vals) == 0 || len(c.vals) > MaxLimit) {
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxLimit)
@@ -179,7 +179,7 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 			}
 			vals[i] = x
 		}
-		f := Filter{Field: c.field, Type: t, Op: c.op}
+		f := Where{Field: c.field, Type: t, Cmp: c.op}
 		if c.op == In {
 			f.Value = vals
 		} else {
@@ -246,13 +246,13 @@ func recordValue(t Type, v any) (any, bool) {
 
 // Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing. It is the one place a filter is
 // tested in memory: a Store keeps its own list, and the engine uses this for the record it has in hand.
-func Matches(fs []Filter, rec Record) bool {
+func Matches(fs []Where, rec Record) bool {
 	for _, f := range fs {
 		v := rec[f.Field]
 		if v == nil {
 			return false
 		}
-		op := Ops[f.Op]
+		op := Cmps[f.Cmp]
 		if !op.List {
 			if !op.Holds(Compare(f.Type, v, f.Value)) {
 				return false

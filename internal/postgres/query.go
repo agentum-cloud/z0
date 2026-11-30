@@ -52,19 +52,19 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		where = append(where, model.LiveSQL)
 	}
 	for _, f := range q.Filters {
-		op, ok := model.Ops[f.Op]
+		op, ok := model.Cmps[f.Cmp]
 		vals := []any{f.Value}
 		if op.List {
 			vals, _ = f.Value.([]any)
 		}
 		if !ok || len(vals) == 0 || len(vals) > model.MaxLimit || !t.cols[f.Field] {
-			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Op)
+			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
 		}
 		marks := make([]string, len(vals)) // one parameter for each value, not = ANY($1): a generic plan for an array is far slower
 		for i, x := range vals {
 			v, vok := t.r.ColumnValue(f.Field, x)
 			if !vok {
-				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Op)
+				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
 			}
 			marks[i] = arg(v)
 		}

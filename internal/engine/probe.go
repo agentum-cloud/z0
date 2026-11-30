@@ -87,7 +87,7 @@ func (p *prober) stored(r model.Resource, recs []model.Record) ([]model.Record, 
 		return nil, nil
 	}
 	return p.tx.List(r.Name, model.Query{
-		Filters:   []model.Filter{{Field: "id", Type: model.Ref, Op: model.In, Value: ids}},
+		Filters:   []model.Where{{Field: "id", Type: model.Ref, Cmp: model.In, Value: ids}},
 		SortField: "created_at", SortType: model.Time, Limit: len(ids), IncludeDeleted: true,
 	})
 }

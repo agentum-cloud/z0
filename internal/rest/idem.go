@@ -155,7 +155,7 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res respon
 			}
 		}
 	}
-	scopes := map[string][]model.Filter{}
+	scopes := map[string][]model.Where{}
 	visible := true
 	for _, it := range items {
 		fs, asked := scopes[it.r.Name]

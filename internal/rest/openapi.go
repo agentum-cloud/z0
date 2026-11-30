@@ -393,9 +393,9 @@ func listParams(r model.Resource) []obj {
 		if p.Enum != nil {
 			s["enum"] = p.Enum
 		}
-		q := obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Ops[p.Op].Words + " the value", "schema": s}
-		if model.Ops[p.Op].List { // ?customer_id_in=a,b,c
-			q["description"] = p.Field + " " + model.Ops[p.Op].Words + " the values"
+		q := obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Cmps[p.Op].Words + " the value", "schema": s}
+		if model.Cmps[p.Op].List { // ?customer_id_in=a,b,c
+			q["description"] = p.Field + " " + model.Cmps[p.Op].Words + " the values"
 			q["schema"] = obj{"type": "array", "items": s, "minItems": 1, "maxItems": model.MaxLimit}
 			q["style"], q["explode"] = "form", false
 		}

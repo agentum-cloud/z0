@@ -111,8 +111,8 @@ func same(a, b any) bool {
 	return string(x) == string(y)
 }
 
-func flt(field string, ty model.Type, op model.Op, v any) model.Filter {
-	return model.Filter{Field: field, Type: ty, Op: op, Value: v}
+func flt(field string, ty model.Type, op model.Cmp, v any) model.Where {
+	return model.Where{Field: field, Type: ty, Cmp: op, Value: v}
 }
 
 func newest() model.Query {
@@ -368,7 +368,7 @@ func queries(t *testing.T, s model.Store) {
 	}
 	num := func(n int) any { return json.Number(fmt.Sprint(n)) }
 	byPrice := model.Query{SortField: "price", SortType: model.Int, Limit: 100}
-	filter := func(q model.Query, f ...model.Filter) model.Query { q.Filters = f; return q }
+	filter := func(q model.Query, f ...model.Where) model.Query { q.Filters = f; return q }
 	run := func(q model.Query) []model.Record { t.Helper(); return list(t, s, "product", q) }
 
 	for _, c := range []struct {
@@ -449,7 +449,7 @@ func queries(t *testing.T, s model.Store) {
 func inFilters(t *testing.T, s model.Store, recs []model.Record, names func([]model.Record) string, run func(model.Query) []model.Record) {
 	id := func(i int) any { return recs[i]["id"] }
 	many := func(vs ...any) []any { return vs }
-	in := func(q model.Query, f model.Filter) model.Query { q.Filters = []model.Filter{f}; return q }
+	in := func(q model.Query, f model.Where) model.Query { q.Filters = []model.Where{f}; return q }
 	// p1 is deleted by now: recs[1], recs[2] are p2, p3
 	for _, c := range []struct {
 		what string
@@ -491,7 +491,7 @@ func inFilters(t *testing.T, s model.Store, recs []model.Record, names func([]mo
 	for i := range tooMany {
 		tooMany[i] = json.Number(strconv.Itoa(i))
 	}
-	for _, empty := range []model.Filter{flt("id", model.Ref, model.In, []any{}), flt("id", model.Ref, model.In, nil), flt("price", model.Int, model.In, "20"), flt("price", model.Int, model.In, tooMany)} {
+	for _, empty := range []model.Where{flt("id", model.Ref, model.In, []any{}), flt("id", model.Ref, model.In, nil), flt("price", model.Int, model.In, "20"), flt("price", model.Int, model.In, tooMany)} {
 		err := s.View(ctx, func(tx model.Tx) error { _, err := tx.List("product", in(newest(), empty)); return err })
 		if err == nil {
 			t.Errorf("an In with the value %#v was accepted", empty.Value)
@@ -913,7 +913,7 @@ func types(t *testing.T, s model.Store) {
 		}
 		return fmt.Sprint(out)
 	}
-	with := func(q model.Query, f ...model.Filter) model.Query { q.Filters = f; return q }
+	with := func(q model.Query, f ...model.Where) model.Query { q.Filters = f; return q }
 	for _, c := range []struct {
 		what string
 		q    model.Query

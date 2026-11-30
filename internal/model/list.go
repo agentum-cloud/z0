@@ -79,7 +79,7 @@ var ListParams = []ListParam{
 	{Name: "expand", Type: String, Edges: true, Desc: "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it"},
 }
 
-var rangeOps = []Op{Gt, Gte, Lt, Lte}
+var rangeOps = []Cmp{Gt, Gte, Lt, Lte}
 
 // ordered says whether a type has an order that ranges and sorting can use.
 func ordered(t Type) bool { return Types[t].Ordered }
@@ -88,7 +88,7 @@ func ordered(t Type) bool { return Types[t].Ordered }
 type Param struct {
 	Name, Field string
 	Type        Type
-	Op          Op
+	Op          Cmp
 	Enum        []string // the values a record can have, for a filter on a field with an Enum
 }
 
@@ -107,7 +107,7 @@ func FilterParams(r Resource) []Param {
 			continue
 		}
 		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum})
-		if Ops[In].Allows(f.Type, f.Enum != nil, false) {
+		if Cmps[In].Allows(f.Type, f.Enum != nil, false) {
 			ps = append(ps, Param{Name: f.Name + "_in", Field: f.Name, Type: f.Type, Op: In, Enum: f.Enum})
 		}
 		if ordered(f.Type) {
