@@ -309,16 +309,21 @@ attributes (the teams of the actor) and build them.
 - **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong
   type) is a 400 before any rule runs, also on a closed resource: the 403 is for a request that is valid.
 - **A document offers a control only when the rule would not deny it now.** For each record a hypermedia document draws (a get, a
-  list, an `_embedded` target and the answer of a write), the rule is asked, read-only and in the snapshot of the read, for each of
-  its write controls: `update` and `patch` with `New` equal to `Old`, `delete` and `restore` as the rule sees them, and `create`
-  of the collection with `New` nil (a rule that reads `New` of a create must not fail on nil). A `Deny`, or a scope that leaves the
-  record out, leaves the control out; an error, a panic (logged once per call) and `InsufficientScope` keep it, so a client that
-  sends the request gets the 403 that carries the step-up. The offer is no promise: a hook, a unique index, a stale version or
-  the clock can still refuse the write. A rule runs once for each control of each record, so a rule with a side effect has it on a
-  read, and a rule that reads another record per record listed pays one read per record (the reads of one list are shared inside
-  it). Measured on PostgreSQL 18 for a list of 200, the rule reading the record's parent: 0.4 ms without the probe, 15 ms
-  with it (one read, 70 us, per record); a rule that reads nothing adds 0.14 ms (about 7% of the hypermedia list). A plain JSON
-  read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
+  list, an `_embedded` target, and the answer of a write, in a snapshot taken after its commit), the rule is asked, read-only and
+  in the snapshot of the read, for each of its write controls: `update` and `patch` with `New` equal to `Old` (a control that is
+  absent means the rule denies the unchanged write, so a rule that denies by what `New` changes may hide an edit it would
+  allow), `delete` and `restore` as the rule sees them, and `create` of the collection with `New` nil (a rule that reads `New` of
+  a create must not fail on nil). A `Deny`, or a scope that leaves the record out, leaves the control out; an error, a panic
+  (logged once per call) and `InsufficientScope` keep it, so a client that sends the request gets the 403 that carries the
+  step-up. The offer is no promise: the probe runs no Hook, and a hook, a unique index, a stale version or the clock can still
+  refuse the write, so nothing here says that an offered control is accepted. A rule runs once for each control of each record,
+  so a rule with a side effect has it on a read.
+  Cost: each distinct row a rule reads is one round trip, so the cost of a list grows with the latency of the database. Measured
+  on a local PostgreSQL 18 for a list of 200, a rule that reads the record's parent: 0.4 ms without the probe, 15 ms with it
+  (200 sequential reads of about 70 us; the three controls of a record share one); at 1 ms of latency that is about 200 ms. A rule
+  that reads nothing adds 0.14 ms (about 7% of the hypermedia list). Read what the rule needs about the actor once: one
+  `Reader.List` of the actor's grants is shared by every ask of the call, and the rule then decides in memory for each record.
+  A plain JSON read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
 - **An idempotent replay answers only what a GET would.** A POST or PATCH repeated with the same `Idempotency-Key` of the
   same actor and the same request (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
   GET of that record by the actor would be answered now: the rule is asked once as a get (once for each resource of a
