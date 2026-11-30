@@ -85,4 +85,10 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 			}
 		}
 	}
+	// the order: a record the write leaves out of the scope is a refusal even when the old record is out too (a 404 would hide a record
+	// the actor can read)
+	id := mustCreate(t, as(h, "admin"), "docs", `{"status":"draft"}`).rec["id"].(string)
+	if r := call(as(h, "scope:review"), "POST", "/docs/"+id+"/publish", `{}`, "If-Match", `"1"`); r.code != 403 {
+		t.Errorf("a move out of the scope from a record out of it: %d %s, want 403", r.code, r.body)
+	}
 }
