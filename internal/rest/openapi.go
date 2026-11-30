@@ -180,11 +180,10 @@ func specOperation(r model.Resource, op operation) obj {
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
 	case bodyRecord:
-		body := ref
-		if op.Name == "create" { // the one write that may carry an id
-			body = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
-		}
-		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": body}}}
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
+	case bodyCreate: // the one write that may carry an id
+		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}
 	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
@@ -212,7 +211,7 @@ func specOperation(r model.Resource, op operation) obj {
 		responses["412"] = problemResp("the record changed since the If-Match version")
 		responses["428"] = problemResp("there is no If-Match, or it is *")
 	}
-	hooked := r.Hook != nil && slices.Contains([]string{"create", "update", "patch"}, op.Name)
+	hooked := r.Hook != nil && op.Hooked
 	switch {
 	case op.Idempotent && hooked:
 		responses["422"] = problemResp("the hook of the resource refused the record, or the Idempotency-Key was used with a different request")

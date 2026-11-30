@@ -45,12 +45,12 @@ const maxKey = 255
 
 var validKey = regexp.MustCompile(fmt.Sprintf(`^[\x21-\x7e]{1,%d}$`, maxKey))
 
-// idemKey reads the Idempotency-Key of a POST or a PATCH ("" for none; other
-// methods are idempotent already and ignore it). It answers 400 itself when the
+// idemKey reads the Idempotency-Key of a request whose row takes it ("" for none; the other rows are idempotent already and
+// ignore it). It answers 400 itself when the
 // key cannot be used. The header is a quoted string in the draft and a bare one
 // in Stripe's API; both are taken, and they name the same key.
-func idemKey(w http.ResponseWriter, req *http.Request) (string, bool) {
-	if req.Method != http.MethodPost && req.Method != http.MethodPatch {
+func idemKey(w http.ResponseWriter, req *http.Request, takes bool) (string, bool) {
+	if !takes {
 		return "", true
 	}
 	k := strings.TrimSpace(req.Header.Get("Idempotency-Key"))

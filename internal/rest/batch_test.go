@@ -336,9 +336,9 @@ func TestBatchStampsItemIAtPlusIMicroseconds(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
 	var res model.Record
 	err := memstore.New(order).Do(context.Background(), func(tx model.Tx) (err error) {
-		var ops []batchOp
+		var ops []batchOp // operations(order)[1] is the create
 		for _, n := range []string{"A", "B", "C"} {
-			ops = append(ops, batchOp{r: order, op: "create", body: model.Record{"number": n}, status: 201})
+			ops = append(ops, batchOp{r: order, row: operations(order)[1], body: model.Record{"number": n}})
 		}
 		res, _, err = runBatch(context.Background(), tx, ops, model.Stamp{At: at, By: "u"})
 		return err

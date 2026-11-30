@@ -4,10 +4,12 @@
 package rest
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -38,6 +40,7 @@ type bodyKind int
 
 const (
 	bodyNone   bodyKind = iota
+	bodyCreate          // the fields of a record, and the id it may choose
 	bodyRecord          // the fields of a record
 	bodyPatch           // a JSON Merge Patch of them
 	bodyBatch           // a list of operations
@@ -91,7 +94,23 @@ type operation struct {
 	Version    bool // takes If-Match
 	Idempotent bool // takes Idempotency-Key
 	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
+	Hooked     bool // the Hook of the resource runs on its record: a refusal is a 422
 	Outcomes   []outcome
+	// serve is what a read does (a row with no run); run is what a write does, in a transaction: the routes and /batch both call
+	// it. found is false when there is no record it can be done to. A row with neither is refused when the Handler is made.
+	serve func(h resourceHandler, w http.ResponseWriter, req *http.Request)
+	run   func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (rec model.Record, found bool, err error)
+}
+
+// prepare checks and completes the body of the row the way the engine expects it; the error is an *engine.Invalid.
+func (op operation) prepare(r model.Resource, rec model.Record) error {
+	switch op.Body {
+	case bodyCreate:
+		return engine.PrepareCreate(r, rec)
+	case bodyPatch:
+		return engine.Prepare(r, rec, true) // a patch is checked after it is merged
+	}
+	return engine.PrepareReplace(r, rec)
 }
 
 // Key is the name of the operation among all resources: "order.update".
@@ -109,8 +128,19 @@ const (
 	textBadHeader         = "the If-Match header cannot be used"
 )
 
+// moreRows is set by a test to add rows to every table: the proof that a new operation is one more row.
+var moreRows func(model.Resource) []operation
+
 // operations lists the operations of r, in a fixed order.
 func operations(r model.Resource) []operation {
+	rows := table(r)
+	if moreRows != nil {
+		rows = append(rows, moreRows(r)...)
+	}
+	return rows
+}
+
+func table(r model.Resource) []operation {
 	words := func(id string) string { // "list_orders" reads "List orders"
 		w := strings.ReplaceAll(id, "_", " ")
 		return strings.ToUpper(w[:1]) + w[1:]
@@ -130,34 +160,46 @@ func operations(r model.Resource) []operation {
 	notFound := outcome{404, textNotFound, always}
 	return []operation{
 		op("list", "list_"+r.Plural, http.MethodGet, "", operation{
+			serve:  resourceHandler.list,
 			Result: resultPage, Success: 200, SuccessMsg: "a page of " + r.Plural,
 			Outcomes: []outcome{{400, "invalid parameter", always}},
 		}),
 		op("create", "create_"+r.Name, http.MethodPost, "", operation{
-			Writes: true, Body: bodyRecord, Result: resultRecord, Success: 201, SuccessMsg: "created", Idempotent: true,
+			Writes: true, Body: bodyCreate, Hooked: true, Result: resultRecord, Success: 201, SuccessMsg: "created", Idempotent: true,
+			run: func(ctx context.Context, tx model.Tx, r model.Resource, _ string, body model.Record, by model.Stamp, _ int64) (model.Record, bool, error) {
+				rec, err := engine.OpCreate(ctx, tx, r, body, by)
+				return rec, true, err
+			},
 			Outcomes: []outcome{{400, textInvalid, always}, {409, textTaken, always}},
 		}),
 		op("get", "get_"+r.Name, http.MethodGet, "/{id}", operation{
+			serve: resourceHandler.get,
 			Needs: stateLive, Result: resultRecord, Success: 200, SuccessMsg: r.Name,
 			Outcomes: []outcome{{400, "invalid parameter", ifEdge}, notFound},
 		}),
 		op("update", "update_"+r.Name, http.MethodPut, "/{id}", operation{
-			Needs: stateLive, Writes: true, Body: bodyRecord, Result: resultRecord, Success: 200, SuccessMsg: "updated", Version: true,
+			Needs: stateLive, Writes: true, Body: bodyRecord, Hooked: true, Result: resultRecord, Success: 200, SuccessMsg: "updated", Version: true, run: engine.OpUpdate,
 			Outcomes: []outcome{{400, textInvalid, always}, notFound, {409, textClash, ifUnique}},
 		}),
 		op("patch", "patch_"+r.Name, http.MethodPatch, "/{id}", operation{
 			Summary: "JSON Merge Patch: a field is set, null removes it, absent is kept",
-			Needs:   stateLive, Writes: true, Body: bodyPatch, Result: resultRecord, Success: 200, SuccessMsg: "patched", Version: true, Idempotent: true,
+			Needs:   stateLive, Writes: true, Body: bodyPatch, Hooked: true, Result: resultRecord, Success: 200, SuccessMsg: "patched", Version: true, Idempotent: true, run: engine.OpPatch,
 			Outcomes: []outcome{{400, textInvalid, always}, notFound, {409, textClash, ifUnique}, {409, textBusy, ifNotUnique}},
 		}),
 		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", operation{
 			Summary: "hide the record; restore brings it back",
 			Needs:   stateLive, Writes: true, Result: resultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
+			run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+				return engine.OpDelete(ctx, tx, r, id, by, ifMatch)
+			},
 			Outcomes: []outcome{{400, textBadHeader, always}, notFound, {409, textReferenced, ifReferenced}},
 		}),
 		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", operation{
 			Summary: "bring a deleted record back",
 			Needs:   stateDeleted, Writes: true, Result: resultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
+			run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+				return engine.OpRestore(ctx, tx, r, id, by, ifMatch)
+			},
 			Outcomes: []outcome{{400, textBadHeader, always}, notFound, {409, textClash, ifUnique}},
 		}),
 	}

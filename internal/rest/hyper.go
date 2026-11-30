@@ -38,7 +38,7 @@ func link(href string) map[string]any { return map[string]any{"href": href} }
 // bodyType is the media type of the body an operation takes, "" for none.
 func bodyType(b bodyKind) string {
 	switch b {
-	case bodyRecord:
+	case bodyRecord, bodyCreate:
 		return "application/json"
 	case bodyPatch:
 		return "application/merge-patch+json"
@@ -110,7 +110,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
 	}
 	controls := map[string]any{}
-	for _, op := range operations(h.r) {
+	for _, op := range h.ops {
 		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || denied.Has(h.r.Name, id, model.Action(op.Name)) {
 			continue
 		}
@@ -223,7 +223,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	}
 	denied := emb.Denied
 	controls := map[string]any{}
-	for _, op := range operations(h.r) {
+	for _, op := range h.ops {
 		if op.On != onCollection || denied.Has(h.r.Name, "", model.Action(op.Name)) {
 			continue
 		}
@@ -294,8 +294,8 @@ func offerKind(rec model.Record) int {
 
 // controlOps reads the table of operations: the write operations of r that a live record, a deleted one and the collection
 // offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change.
-func controlOps(r model.Resource) (out [3][]model.Action) {
-	for _, op := range operations(r) {
+func controlOps(ops []operation) (out [3][]model.Action) {
+	for _, op := range ops {
 		if !op.Writes {
 			continue
 		}

@@ -43,14 +43,10 @@ const maxBatch = 100
 // batchOp is one operation of a batch, after its checks.
 type batchOp struct {
 	r       model.Resource
-	op      string
+	row     operation // what it does, and the status the same operation alone answers with
 	id      string
 	ifMatch int64
 	body    model.Record
-	// versioned says the operation names the version it changes (its row takes If-Match)
-	versioned bool
-	// status is what the same operation alone answers with
-	status int
 }
 
 // itemError is the error of the operation at index of a batch.
@@ -62,40 +58,26 @@ type itemError struct {
 func (e *itemError) Error() string { return fmt.Sprintf("operation %d: %v", e.index, e.err) }
 func (e *itemError) Unwrap() error { return e.err }
 
-// batchRows are the operations a batch may hold: every write of the table. What a
-// batch operation needs (id, if_match, body) and answers with is read from its row; only what it does
-// is written in runBatch, and TestBatchCoversWrites fails for a row it has no case for.
-func batchRows(r model.Resource) []operation {
-	return slices.DeleteFunc(operations(r), func(op operation) bool { return !op.Writes })
-}
-
-// batchRow is the row of the operation called name.
-func batchRow(r model.Resource, name string) (operation, bool) {
-	rows := batchRows(r)
-	i := slices.IndexFunc(rows, func(op operation) bool { return op.Name == name })
-	if i < 0 {
-		return operation{}, false
-	}
-	return rows[i], true
+// batchRows are the operations a batch may hold: every write of the table. What a batch operation needs (id, if_match, body),
+// answers with and does is read from its row, the same row the route runs.
+func batchRows(ops []operation) []operation {
+	return slices.DeleteFunc(slices.Clone(ops), func(op operation) bool { return !op.Writes })
 }
 
 // batchNames are the names of batchRows.
-func batchNames(r model.Resource) []string {
+func batchNames(ops []operation) []string {
 	var names []string
-	for _, op := range batchRows(r) {
+	for _, op := range batchRows(ops) {
 		names = append(names, op.Name)
 	}
 	return names
 }
 
-// errNoBatchCase is the error of a row of the table that runBatch has no case for.
-var errNoBatchCase = errors.New("z0: a write operation of the table has no case in the batch")
-
 // batchHandler serves POST /batch: its resourceHandler has the store and no resource of its own,
 // byPlural the resources an operation may name.
 type batchHandler struct {
 	resourceHandler
-	byPlural map[string]model.Resource
+	byPlural map[string]resourceHandler
 }
 
 func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
@@ -125,7 +107,7 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 	for _, op := range ops {
 		rh.batched = append(rh.batched, op.r)
 	}
-	rh.write(w, req, http.StatusOK, raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
+	rh.write(w, req, batchOperation(), raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
 }
 
 // parseBatch checks the whole request before anything is written, so that every
@@ -155,8 +137,8 @@ func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[str
 		if problem != "" {
 			fault(i, "%s", problem)
 		}
-		if _, has := m["if_match"]; !has && op.op != "" && op.versioned { // the write names the version it changes
-			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.op + " needs if_match, the version of the record"})
+		if _, has := m["if_match"]; !has && op.row.Name != "" && op.row.Version { // the write names the version it changes
+			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.row.Name + " needs if_match, the version of the record"})
 		}
 		if inv != nil {
 			if inv.Total > len(inv.Errs) { // the body had more faults than Prepare lists: say how many, first, so that the cut of the batch keeps it
@@ -180,7 +162,8 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		}
 	}
 	plural, _ := m["resource"].(string)
-	r, ok := h.byPlural[plural]
+	rh, ok := h.byPlural[plural]
+	r := rh.r
 	if !ok {
 		names := slices.Sorted(maps.Keys(h.byPlural))
 		for i, n := range names {
@@ -189,15 +172,17 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		return batchOp{}, "resource must be " + strings.Join(names, ", ") + ", as the entry lists them", nil
 	}
 	name, _ := m["op"].(string)
-	row, ok := batchRow(r, name)
-	if !ok {
-		names := batchNames(r)
+	rows := batchRows(rh.ops)
+	i := slices.IndexFunc(rows, func(op operation) bool { return op.Name == name })
+	if i < 0 {
+		names := batchNames(rh.ops)
 		for i, n := range names {
 			names[i] = strconv.Quote(n)
 		}
 		return batchOp{}, "op must be " + strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1], nil
 	}
-	op := batchOp{r: r, op: name, versioned: row.Version, status: row.Success}
+	row := rows[i]
+	op := batchOp{r: r, row: row}
 	onRecord := row.On == onRecord
 	if _, has := m["id"]; has != onRecord {
 		if !onRecord {
@@ -232,15 +217,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 			return op, "body must be an object", nil
 		}
 		op.body = model.Record(rec)
-		var err error
-		if name == "create" {
-			err = engine.PrepareCreate(r, op.body)
-		} else if row.Body == bodyPatch {
-			err = engine.Prepare(r, op.body, true) // a patch is checked after it is merged
-		} else {
-			err = engine.PrepareReplace(r, op.body)
-		}
-		if inv, ok := errors.AsType[*engine.Invalid](err); ok {
+		if inv, ok := errors.AsType[*engine.Invalid](row.prepare(r, op.body)); ok {
 			return op, "", inv
 		}
 	}
@@ -254,22 +231,9 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 	for i, op := range ops {
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
-		var rec model.Record
-		found := true
-		var err error
-		switch op.op {
-		case "create":
-			rec, err = engine.OpCreate(ctx, tx, op.r, op.body, by)
-		case "update":
-			rec, found, err = engine.OpUpdate(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
-		case "patch":
-			rec, found, err = engine.OpPatch(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
-		case "delete":
-			_, found, err = engine.OpDelete(ctx, tx, op.r, op.id, by, op.ifMatch)
-		case "restore":
-			rec, found, err = engine.OpRestore(ctx, tx, op.r, op.id, by, op.ifMatch)
-		default:
-			err = errNoBatchCase
+		rec, found, err := op.row.run(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
+		if op.row.Result == resultNone { // a delete answers with no record
+			rec = nil
 		}
 		if err == nil && !found {
 			err = model.ErrNotFound
@@ -277,7 +241,7 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 		if err != nil {
 			return nil, false, &itemError{i, err}
 		}
-		result := map[string]any{"op": op.op, "status": op.status}
+		result := map[string]any{"op": op.row.Name, "status": op.row.Success}
 		if rec != nil {
 			result["record"] = rec
 		}
@@ -292,7 +256,7 @@ func batchRequestBody(rs []model.Resource) obj {
 	ifMatch := obj{"type": "integer", "minimum": 1, "description": "the version of the record the operation expects; if it has changed the batch fails with 412"}
 	var ops []obj
 	for _, r := range rs {
-		for _, row := range batchRows(r) {
+		for _, row := range batchRows(operations(r)) {
 			props, required := obj{"op": obj{"const": row.Name}, "resource": obj{"const": r.Plural}}, []string{"resource", "op"}
 			if row.On == onRecord {
 				props["id"] = id
@@ -303,7 +267,7 @@ func batchRequestBody(rs []model.Resource) obj {
 				required = append(required, "if_match")
 			}
 			switch {
-			case row.Name == "create":
+			case row.Body == bodyCreate:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 			case row.Body == bodyRecord:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name}
@@ -324,7 +288,7 @@ func batchRequestBody(rs []model.Resource) obj {
 
 // batchResult is the schema of what a batch answers with.
 func batchResult(rs []model.Resource) obj {
-	names := batchNames(model.Resource{})
+	names := batchNames(operations(model.Resource{}))
 	slices.Sort(names)
 	var records []obj
 	for _, r := range rs {
