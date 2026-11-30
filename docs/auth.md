@@ -143,7 +143,7 @@ cannot judge is 503. None falls back to the visitor.
 
 ## Scopes: a rule asks, the client steps up
 
-z0 carries `Principal.Scopes` and, unless `WithScopeCheck()` or `Principal.CheckScopes` asks it to (see [policy.md](policy.md) "Scopes"), checks nothing: a rule reads them. A rule that finds the token short of a scope returns
+z0 carries `Principal.Scopes` and, unless the verifier sets `Principal.CheckScopes` on a token (see [policy.md](policy.md) "Scopes"), checks nothing: a rule reads them. A rule that finds the token short of a scope returns
 `z0.InsufficientScope(scopes...)` as its error:
 
 ```go

@@ -89,7 +89,7 @@ scope and the moves of the record they touch, as the same actor, and one refusal
 | a client to see only the steps it may take | nothing: `_controls` follow the rule | [policy.md](policy.md) |
 | any state to be reachable by an admin | `MoveAny` and a rule on its name | [schema.md](schema.md) |
 | a public page with no login | `WithAnonymous()` and `Public()` | [auth.md](auth.md) |
-| a token limited to one step | `WithScopeCheck()`, scope `orders:pay` | [policy.md](policy.md) |
+| a token limited to one step | `Principal.CheckScopes`, scope `orders:pay` | [policy.md](policy.md) |
 | a retry of a lost request that never repeats | `Idempotency-Key` | [hypermedia.md](hypermedia.md) |
 | to charge a card, send mail, call a provider | `WithHandler` and a key per step | [outbox.md](outbox.md) |
 | two modules to react to one write | `WithHandler` twice | [outbox.md](outbox.md) |

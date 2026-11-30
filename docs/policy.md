@@ -203,12 +203,12 @@ A rule that must not serve a visitor returns `z0.Deny()` for `req.Anonymous`: th
 
 z0 derives the scope names from the schema, so they are typed once: for each resource `<plural>:read`, `:create`, `:update`, `:delete`, `:restore`, and `:<name>` of every declared move (`orders:pay`). `z0.Scopes(schema.All)` lists them (the OpenAPI description of the bearer scheme does too); a module that mints tokens takes its allowed scopes from that list instead of a second typed one.
 
-The check of a token's scopes by z0 is an option, **off by default** (the scope names of an IdP are its own and would refuse every request). `z0.WithScopeCheck()` turns it on for every token that has a `Principal`; a verifier whose tokens carry the derived names (the identity module's) sets `Principal.CheckScopes` for them alone. A request with no `Principal` is not checked. It runs **after the Rule and only when the Rule allowed**: a denial is a `403 forbidden` and its control stays hidden, so the probe never offers a move to a token whose user the Rule refuses; a token that lacks the scope is refused with `403 insufficient_scope` naming the one it lacks, as a Rule's `InsufficientScope` does (and, as there, a record the actor cannot get is a 404, and the control stays in the document so a client can step up). A scope the schema does not derive (`openid`) counts for nothing.
+The check of a token's scopes by z0 is **off by default** (the scope names of an IdP are its own and would refuse every request). The verifier knows whose scope names its tokens carry, so it asks for the check by setting `Principal.CheckScopes` on the `Principal` it returns; an app that wants every token checked sets it in its verifier: `return z0.Principal{Actor: sub, Scopes: scopes, Audience: aud, CheckScopes: true}, nil`. A request with no `Principal` is not checked. It runs **after the Rule and only when the Rule allowed**: a denial is a `403 forbidden` and its control stays hidden, so the probe never offers a move to a token whose user the Rule refuses; a token that lacks the scope is refused with `403 insufficient_scope` naming the one it lacks, as a Rule's `InsufficientScope` does (and, as there, a record the actor cannot get is a 404, and the control stays in the document so a client can step up). A scope the schema does not derive (`openid`) counts for nothing.
 
 - A write needs the scope of what it is: `create`, `update` (a PUT and a PATCH), `delete`, `restore`, and for a move its name, by the route or by a PATCH that makes the edge. A move and another edit ask the Rule twice, and need the move's scope and `update`.
 - Any scope of a resource gives `<plural>:read`, so a token that holds only `orders:pay` can read the order it pays; no second `orders:read` is needed. `<plural>:create` gives the read only of the records its actor created (`created_by`), so a clerk sees their own orders at once and not the others; with any other scope of the resource the read is whole. No scope reads a Secret, which is in no answer.
 - A key a module mints may carry the read an action scope implies: `z0.HoldsScope(held, "orders:read")` is true for a holder of `orders:pay`, so the subset check counts it.
-- A key's scope narrows what the key may do **only when a Rule reads scopes or the check is on**: with neither, a key with only `notes:read` can delete under a Rule that ignores scopes, because z0 carries `Principal.Scopes` and nothing else reads them.
+- A key's scope narrows what the key may do **only when a Rule reads scopes or the verifier sets `Principal.CheckScopes`**: with neither, a key with only `notes:read` can delete under a Rule that ignores scopes, because z0 carries `Principal.Scopes` and nothing else reads them.
 
 ## An example
 
@@ -409,8 +409,8 @@ func (Order) Policy() z0.Rule {
 		}
 		me := []string{req.Actor} // the approver, and the agent they act through
 		if p, ok := z0.PrincipalFrom(ctx); ok {
-			if via, _ := p.Claims["via"].(string); via != "" {
-				me = append(me, via)
+			if p.Via != "" {
+				me = append(me, p.Via)
 			}
 		}
 		wrote := func(w z0.Author) bool { return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via)) }
@@ -444,7 +444,7 @@ edits a line, Carol submits, Ana approves: refused. Ana edits herself: refused. 
 adds a line, Dan's agent submits, Ana approves: refused (every write is an agent's, but not all of Ana's). `TestAnApproverActingThroughAnAgentIsNotExempt`: Ana through her agent is refused even on her agent's own draft.
 The switch off is another rule: a company of one person that lets a writer approve returns `z0.Allow()` for the approval, and the set is still kept.
 
-z0 takes the `Via` from `Principal.Claims["via"]` (a string) and records no other fact of a principal. The principal's kind (person, agent,
+z0 takes the `Via` from `Principal.Via` (a string) and records no other fact of a principal. The principal's kind (person, agent,
 service) is a seam for later: `Request` has no field for the approver's agent, so a rule reads it from `PrincipalFrom(ctx)` as above, and nothing here makes
 only a person approve. An anonymous write (no actor) adds nobody. The set is the record of who wrote, not a promise that the
 approval is bound to the lines: that is the version (`Part()`, [relations.md](relations.md#a-part-of-a-whole)), which an approval carries as its If-Match.

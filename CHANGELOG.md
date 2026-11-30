@@ -7,6 +7,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Breaking
 
 - `Event.Action` is `Event.Move` (Experimental), the name of the declared move the write was, as `Request.Move` is on the request side; the outbox column stays `action`. `z0.Event` is now an alias of an internal type, so a new member of an event is written in one place.
+- `Principal.Via` (a string, Experimental) replaces `Claims["via"]`: the agent that acts for the `Actor`. A verifier that set `Claims["via"]` sets `Via`; z0 no longer reads the claim.
+- `WithScopeCheck()` is removed: the check of a token's scopes is `Principal.CheckScopes` alone, set by the verifier (an app that wants every token checked sets it on every `Principal`). The check still runs after the Rule and only for a request with a Principal.
 - The query names `q` and `fields` are reserved (not implemented): a field that has `Filter()` and is named `q` or `fields` is refused at start, as a field named `limit` is ("filter parameter ... is used twice or is reserved"). Rename the field. docs/stability.md (Query names).
 - A schema with a method named `Public` of another signature than `Public() []z0.Op` is now refused at start (as a `Moves` of another signature is): rename it. docs/auth.md.
 - Every app with `WithAuth` now sends `Vary: Authorization` on every answer of a path that takes a token, `Cache-Control: private, no-cache` on the answer to a request that carries an `Authorization` header (it overrides a middleware's `Cache-Control`; `no-store` stays) and `Cache-Control: no-store` on every error answer, with or without `WithAnonymous`. A middleware that set `public` on a token's answer, or a cacheable error, is overridden.

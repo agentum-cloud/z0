@@ -206,6 +206,7 @@ func Phone(name string) *FieldBuilder
 
 type Principal struct {
 	Actor       string
+	Via         string
 	Scopes      []string
 	Audience    []string
 	Claims      map[string]any
@@ -282,8 +283,6 @@ func WithPool(pool *pgxpool.Pool) Option
 func WithPublic(h http.Handler, paths ...string) Option
 
 func WithRequestIDHeader() Option
-
-func WithScopeCheck() Option
 
 func WithoutExplorer() Option
 
