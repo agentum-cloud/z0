@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -347,9 +348,10 @@ func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
 	}
 }
 
-// One failing handler makes the message delivered again to every handler; the others of that delivery still ran, and a panic is a failure.
+// One failing handler makes the message delivered again to every handler, whichever of them fails (the second too, the first having
+// succeeded); the others of that delivery still run, and a panic is a failure.
 func TestAFailingHandlerMakesTheMessageDeliveredAgainToAll(t *testing.T) {
-	for name, fail := range map[string]func(int) error{
+	failures := map[string]func(int) error{
 		"error": func(n int) error {
 			if n == 1 {
 				return errors.New("no")
@@ -362,19 +364,25 @@ func TestAFailingHandlerMakesTheMessageDeliveredAgainToAll(t *testing.T) {
 			}
 			return nil
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var o order
-			// the first handler fails: the second still runs in the same delivery, and both see the redelivery
-			_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(o.handler("a", fail)), WithHandler(o.handler("b", nil)), quick)
-			if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
-				t.Fatalf("create: %d %s", c, b)
-			}
-			got := o.wait(t, 4)
-			if want := "a:order b:order a:order b:order"; strings.Join(got, " ") != want {
-				t.Errorf("calls %v, want %s", got, want)
-			}
-		})
+	}
+	for name, fail := range failures {
+		for _, second := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s second=%t", name, second), func(t *testing.T) {
+				var o order
+				a, b := o.handler("a", fail), o.handler("b", nil)
+				if second { // the first succeeds and the second fails: still both again
+					a, b = o.handler("a", nil), o.handler("b", fail)
+				}
+				_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(a), WithHandler(b), quick)
+				if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
+					t.Fatalf("create: %d %s", c, b)
+				}
+				got := o.wait(t, 4)
+				if want := "a:order b:order a:order b:order"; strings.Join(got, " ") != want {
+					t.Errorf("calls %v, want %s", got, want)
+				}
+			})
+		}
 	}
 }
 

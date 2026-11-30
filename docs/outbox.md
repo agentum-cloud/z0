@@ -70,7 +70,8 @@ resource that is not named leaves no row in it. A restore of a record that is no
 `WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(billing), z0.WithHandler(search, "order"))`. An event goes, with the same `Event`, to each handler whose resources include its own (all
 when it named none), one after another in the order the options were given. The message is delivered when **all** of them return nil. When
 one returns an error or panics, the others of that delivery still run, and the whole message is delivered again later (the back-off above), to
-every handler: **each handler must therefore be idempotent by `Event.ID`**, also towards the effects of the handlers that succeeded the first time. A
+every handler: **each handler must therefore be idempotent by `Event.ID`**, also towards the effects of the handlers that succeeded the first time. All the handlers of one message share its 60 second lease (one context, run one after another, so a slow handler uses the time of
+the next) and its ten attempts (a handler that keeps failing ends the delivery for every handler of that message). A
 failing handler does not stop the delivery of other messages. The outbox holds the events of every resource any handler names.
 
 A handler that writes back through `api` keys the write with `Event.ID` and its own name, `Idempotency-Key: <Event.ID>:<module>`, not
