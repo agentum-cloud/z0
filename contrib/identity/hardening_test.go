@@ -238,6 +238,34 @@ func TestSerializableLostCommitIsOutcomeUnknown(t *testing.T) {
 	}
 }
 
+// What the module does not do (docs/identity.md): it writes users with its own SQL, which knows only the columns of the module's User. An
+// app that adds a column that is NOT NULL and has no default (a required z0 field) to it makes every signup and CreateUser fail, as a 503,
+// until the column has a default.
+func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
+	pool := newDB(t, nil)
+	m := newModule(t, pool, nil)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `ALTER TABLE users ADD COLUMN display_name text NOT NULL DEFAULT 'x'; ALTER TABLE users ALTER COLUMN display_name DROP DEFAULT`); err != nil {
+		t.Fatal(err)
+	}
+	body := cr("ann@example.com", goodPassword)
+	if c, b, _ := post(m, "/auth/signup", "192.0.2.1:1", body); c != 503 {
+		t.Errorf("signup with a required field of the app: %d %s, want 503", c, b)
+	}
+	if _, err := m.CreateUser(ctx, "bob@example.com"); err == nil {
+		t.Error("CreateUser with a required field of the app succeeded")
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE users ALTER COLUMN display_name SET DEFAULT ''`); err != nil {
+		t.Fatal(err)
+	}
+	if c, b, _ := post(m, "/auth/signup", "192.0.2.2:1", body); c != 202 {
+		t.Errorf("signup once the field has a default: %d %s, want 202", c, b)
+	}
+	if _, err := m.CreateUser(ctx, "bob@example.com"); err != nil {
+		t.Errorf("CreateUser once the field has a default: %v", err)
+	}
+}
+
 // Close returns only when the pruning goroutine has ended, and is safe to call twice.
 func TestCloseWaitsForThePruner(t *testing.T) {
 	pool := newDB(t, nil)

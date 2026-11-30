@@ -110,6 +110,14 @@ The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["
 - **Codes** are 8 digits, 3 judged guesses per challenge, bound to the challenge, the address and the purpose; the table keeps digests only.
 - Passwords are argon2id at the OWASP floor, 8 to 1024 bytes, no composition rule. Internationalized addresses are refused.
 
+## What the module does not do
+
+- It writes `users` and `api_keys` with its own SQL, not through z0's write path. Such a write leaves **no outbox event**, runs **no Hook** of the app, and leaves
+  `created_by` and `updated_by` of a user as they were (a user the module makes has them empty; a later z0 write sets them).
+- It knows the columns of its own `User`. An app that adds a **required** field to its embedded `User` (a column that is NOT NULL and has no default) makes every
+  sign-up and every `CreateUser` fail, as a 503, until the field has a default: give the column a `DEFAULT` in the migration, or make the field optional. `TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault` measures it.
+- Routing the module through the write path, so that these writes emit events, run Hooks and are seen by later rules on a write, is planned.
+
 ## Operations
 
 - **Pool.** `New` takes a `*pgxpool.Pool` on the primary: the throttle counts its own commits, which a replica would not show yet. `z0.WithPool` shares it with z0.

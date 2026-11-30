@@ -218,6 +218,14 @@ the first hop of `X-Forwarded-For`, from the right, that is not a proxy. Without
 Known limits: a refused attempt still writes two rows (fsynced), so put an ordinary rate limiter in front of the two routes; a holder of a whole IPv6 /48
 can rotate its /64s past the address key (the pair and account keys still hold).
 
+## What the module does not do
+
+- It writes `users` and `api_keys` with its own SQL, not through z0's write path. Such a write leaves **no outbox event**, runs **no Hook** of the app, and leaves
+  `created_by` and `updated_by` of a user as they were (a user the module makes has them empty; a later z0 write sets them).
+- It knows the columns of its own `User`. An app that adds a **required** field to its embedded `User` (a column that is NOT NULL and has no default) makes every
+  sign-up and every `CreateUser` fail, as a 503, until the field has a default: give the column a `DEFAULT` in the migration, or make the field optional. `TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault` measures it.
+- Routing the module through the write path, so that these writes emit events, run Hooks and are seen by later rules on a write, is planned.
+
 ## Tests
 
 `go test ./...` needs PostgreSQL 18 (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`); each test makes a database of its own and the
