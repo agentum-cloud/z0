@@ -184,6 +184,12 @@ func retryable(err error) bool {
 	return errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "40P01")
 }
 
+// lostConn says the error means the connection died, not that the statement failed: a backend that was killed (57P01), a pooler's
+// "server conn crashed?" (08P01).
+func lostConn(pe *pgconn.PgError) bool {
+	return pe.Severity == "FATAL" || pe.SeverityUnlocalized == "FATAL" || strings.HasPrefix(pe.Code, "08")
+}
+
 // conflict says a unique or an exclusion constraint refused the write: the transaction runs once more and then sees the row that did.
 func conflict(err error) bool {
 	var pg *pgconn.PgError

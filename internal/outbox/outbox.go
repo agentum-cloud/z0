@@ -33,7 +33,6 @@ const (
 	purgeEvery = time.Hour
 	keep       = 7 * 24 * time.Hour // how long a delivered message stays
 	maxError   = 500                // the longest last_error kept
-	retries    = 20                 // how many times a transaction that PostgreSQL refuses to serialize is asked again
 )
 
 var errLeaseEnded = errors.New("the lease ended after the last attempt")
@@ -64,7 +63,7 @@ func (r *Runner) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		if now := r.Now(); now.Sub(purged) >= purgeEvery {
 			purged = now
-			if err := r.do(ctx, func(tx model.Tx) error { _, err := tx.PurgeOutbox(now.Add(-keep)); return err }); err != nil {
+			if err := r.Store.Do(ctx, func(tx model.Tx) error { _, err := tx.PurgeOutbox(now.Add(-keep)); return err }); err != nil {
 				slog.Error("outbox: purge failed", "err", err)
 			}
 		}
@@ -81,11 +80,12 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// Step claims one due message and delivers it; worked is false when there was none.
+// Step claims one due message and delivers it; worked is false when there was none. Every transaction here is one call of
+// Store.Do, which already asks again while PostgreSQL refuses to serialize: a runner adds no loop of its own (a failed Done costs one more delivery after the lease).
 func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 	now := r.Now()
 	var m model.Message
-	if err := r.do(ctx, func(tx model.Tx) (err error) { m, worked, err = tx.Claim(r.ID, now, r.Lease); return err }); err != nil || !worked {
+	if err := r.Store.Do(ctx, func(tx model.Tx) (err error) { m, worked, err = tx.Claim(r.ID, now, r.Lease); return err }); err != nil || !worked {
 		return false, err
 	}
 	// The handler runs as the system: no actor of its own (its write-backs through the API are under policy). ctx is the app's, not the request's, and its cancel does not cut
@@ -108,7 +108,7 @@ func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 		end = func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, r.ID, due, clip(herr.Error())) }
 	}
 	var held bool
-	if err := r.do(context.WithoutCancel(ctx), func(tx model.Tx) (err error) { held, err = end(tx); return err }); err != nil {
+	if err := r.Store.Do(context.WithoutCancel(ctx), func(tx model.Tx) (err error) { held, err = end(tx); return err }); err != nil {
 		return true, err
 	}
 	if !held && herr == nil { // a success is never lost: Done matches nothing only when the message is delivered already (or purged)
@@ -127,16 +127,6 @@ func (r *Runner) deliver(ctx context.Context, m model.Message) (err error) {
 		}
 	}()
 	return r.Handle(ctx, m)
-}
-
-// do runs fn in a write transaction, asked again while PostgreSQL keeps refusing to serialize it.
-func (r *Runner) do(ctx context.Context, fn func(tx model.Tx) error) (err error) {
-	for range retries {
-		if err = r.Store.Do(ctx, fn); !errors.Is(err, model.ErrContention) {
-			return err
-		}
-	}
-	return err
 }
 
 // clip makes the text of an error fit last_error: PostgreSQL refuses invalid UTF-8 and NUL in text, and a message that

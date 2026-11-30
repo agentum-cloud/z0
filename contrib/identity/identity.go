@@ -11,6 +11,7 @@ package identity
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/rand/v2"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -123,7 +125,10 @@ func (m *Module) Public() http.Handler {
 
 // serializable runs fn in a transaction at SERIALIZABLE, again after a serialization failure or a deadlock (at most 10 times, with
 // a short random wait) and once after a unique or exclusion violation (23505, 23P01: the other writer that made it abort has
-// committed, so the run sees it), and commits it. fn must not hash, sleep or call out: it can run ten times.
+// committed, so the run sees it), and commits it. fn must not hash, sleep or call out: it can run ten times. After ten refusals
+// the error is errContention (with PostgreSQL's error inside); a COMMIT whose answer was lost is errOutcomeUnknown and is never
+// run again. This is the retry rule of internal/postgres (Store.run), written again because a module does not import internal/:
+// change one, change the other.
 func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
 	mode := pgx.ReadWrite
 	if readOnly {
@@ -146,6 +151,9 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 			conflicted = true
 		}
 	}
+	if retryable(err) {
+		return fmt.Errorf("%w: %w", errContention, err)
+	}
 	return err
 }
 
@@ -166,5 +174,13 @@ func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 		return err
 	}
-	return tx.Commit(ctx)
+	err = tx.Commit(ctx)
+	var pe *pgconn.PgError
+	isPg := errors.As(err, &pe)
+	if err != nil && mode == pgx.ReadWrite && !errors.Is(err, pgx.ErrTxCommitRollback) && !pgconn.SafeToRetry(err) && (!isPg || lostConn(pe)) {
+		// No answer to COMMIT (the connection dropped, or the request ended), or the server or the pooler said the connection is
+		// gone: the transaction may be written, so it is never run again. Any other answer is final.
+		return fmt.Errorf("%w: %w", errOutcomeUnknown, err)
+	}
+	return err
 }

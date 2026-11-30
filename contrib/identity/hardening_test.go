@@ -187,6 +187,49 @@ func TestSerializableRetries(t *testing.T) {
 		if tc.err && !errors.As(err, &pg) {
 			t.Errorf("%s: the error is %v", tc.name, err)
 		}
+		// out of tries is the module's contention error, as the core's write returns model.ErrContention; any other error is as it came
+		if want := tc.name == "gives up after ten"; errors.Is(err, errContention) != want {
+			t.Errorf("%s: errors.Is(%v, errContention) is not %v", tc.name, err, want)
+		}
+	}
+}
+
+// A backend that dies after the last statement and before COMMIT leaves the outcome unknown: serializable says so and runs fn once, as the core's
+// write does (it was a plain connection error, which no retry rule matched, but nothing named it).
+func TestSerializableLostCommitIsOutcomeUnknown(t *testing.T) {
+	pool := newDB(t, nil)
+	m := newModule(t, pool, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	runs := 0
+	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+		runs++
+		var pid int
+		if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			return err
+		}
+		if _, err := pool.Exec(ctx, "SELECT pg_terminate_backend($1)", pid); err != nil {
+			return err
+		}
+		for { // the signal is asynchronous: wait until the backend is gone
+			var n int
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return nil
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	if !errors.Is(err, errOutcomeUnknown) || errors.Is(err, errContention) || runs != 1 {
+		t.Fatalf("a backend killed before COMMIT: %v after %d runs, want errOutcomeUnknown and one run", err, runs)
+	}
+	// a context that is done before COMMIT was sent is the request ending, not an unknown outcome
+	cctx, stop := context.WithCancel(context.Background())
+	err = m.serializable(cctx, false, func(pgx.Tx) error { stop(); return nil })
+	if errors.Is(err, errOutcomeUnknown) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a context done before COMMIT: %v", err)
 	}
 }
 
