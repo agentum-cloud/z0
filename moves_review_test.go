@@ -162,12 +162,12 @@ func (Owned) Policy() Rule {
 func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Owned{}})
-		_, _, b := f.call("bob|", "POST", "/owneds", `{}`)
+		_, _, b := f.call("n-bob|", "POST", "/owneds", `{}`)
 		one := "/owneds/" + idOf(t, b)
-		if c, _, b := f.call("eve|", "PATCH", one, `{"status":"paid","note":"eve"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); c != 403 {
+		if c, _, b := f.call("n-eve|", "PATCH", one, `{"status":"paid","note":"eve"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); c != 403 {
 			t.Errorf("eve's pay plus an edit passed the creator-only patch scope: %d %s", c, b)
 		}
-		if c, _, b := f.call("eve|", "POST", one+"/pay", "", "If-Match", `"1"`); c != 200 {
+		if c, _, b := f.call("n-eve|", "POST", one+"/pay", "", "If-Match", `"1"`); c != 200 {
 			t.Errorf("eve's pay alone: %d %s", c, b)
 		}
 	})
