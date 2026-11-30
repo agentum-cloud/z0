@@ -14,9 +14,12 @@ import (
 // of the target. A target that is not in it is left out: the actor cannot get it, it is deleted, or the edge is null. Rows is how
 // many of the first records of the read have every target read: a store stops a read at 8 MiB, so the targets of a page of large
 // ones are not all read, and the page ends before the first record whose target is not (at least one record is kept).
+//
+// Denied is what the probe found (see Offers) for the records of the read and for these targets.
 type Embedded struct {
 	Targets map[string]map[string]model.Record
 	Rows    int
+	Denied  Denied
 }
 
 // embed reads the targets of edges for recs (at most model.MaxLimit records), in the transaction tx of the read. Each edge
@@ -26,7 +29,7 @@ type Embedded struct {
 // not read at all, and the read costs about two pages, not the sum of the targets. A rule that refuses (a denial, an error, a
 // panic, none while another resource has one) leaves the edge out, as does a target the scope hides; only an error of the
 // database is an error.
-func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Record, edges []model.Field) (Embedded, error) {
+func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Record, edges []model.Field, p *prober) (Embedded, error) {
 	if len(edges) == 0 {
 		return Embedded{}, nil
 	}

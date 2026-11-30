@@ -92,8 +92,9 @@ func (h resourceHandler) fields(req *http.Request) []map[string]any {
 }
 
 // recordDoc is the document of a record: its members, its links, its fields and the
-// controls its state offers: a deleted record offers only the controls that need one.
-func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFields bool) map[string]any {
+// controls its state offers: a deleted record offers only the controls that need one, and none the rule denies now (denied is
+// what the probe of the read found: see engine.Offers).
+func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFields bool, denied engine.Denied) map[string]any {
 	doc := make(map[string]any, len(rec)+3)
 	maps.Copy(doc, rec)
 	id, _ := rec["id"].(string)
@@ -110,7 +111,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
-		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live {
+		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || denied.Has(h.r.Name, id, model.Action(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
@@ -214,15 +215,16 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	}
 	items := make([]any, len(recs))
 	for i, rec := range recs {
-		doc := h.recordDoc(req, rec, false)
+		doc := h.recordDoc(req, rec, false, emb.Denied)
 		if e := h.embedded(req, rec, edges, emb); e != nil {
 			doc["_embedded"] = e
 		}
 		items[i] = doc
 	}
+	denied := emb.Denied
 	controls := map[string]any{}
 	for _, op := range operations(h.r) {
-		if op.On != onCollection {
+		if op.On != onCollection || denied.Has(h.r.Name, "", model.Action(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
@@ -270,4 +272,65 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 // replyDoc answers with a z0 Hypermedia document.
 func replyDoc(w http.ResponseWriter, code int, d map[string]any) {
 	writeBody(w, code, mediaHyper, encode(d))
+}
+
+// The write controls a document offers, by what it draws: a live record, a deleted one, the collection.
+const (
+	forLive = iota
+	forDeleted
+	forCollection
+)
+
+// offerKind is what rec is as a document: nil is the collection.
+func offerKind(rec model.Record) int {
+	switch {
+	case rec == nil:
+		return forCollection
+	case model.IsLive(rec):
+		return forLive
+	}
+	return forDeleted
+}
+
+// controlOps reads the table of operations: the write operations of r that a live record, a deleted one and the collection
+// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change.
+func controlOps(r model.Resource) (out [3][]model.Action) {
+	for _, op := range operations(r) {
+		if !op.Writes {
+			continue
+		}
+		a := model.Action(op.Name)
+		switch {
+		case op.On == onCollection:
+			out[forCollection] = append(out[forCollection], a)
+		case op.Needs != stateDeleted:
+			out[forLive] = append(out[forLive], a)
+		}
+		if op.On == onRecord && op.Needs != stateLive {
+			out[forDeleted] = append(out[forDeleted], a)
+		}
+	}
+	return out
+}
+
+// offersFor is the probe of a read: z0 Hypermedia draws controls, plain JSON none, so only the first asks the rule.
+func (h resourceHandler) offersFor(req *http.Request) engine.Offers {
+	if wantsHyper(req) {
+		return h.offers
+	}
+	return nil
+}
+
+// deniedAfterWrite is the probe of the document of a committed write, in a View after it. The answer is a hint, not to fail
+// for the rule: an error of the View leaves every control in.
+func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engine.Denied {
+	id, _ := res.rec["id"].(string)
+	if !wantsHyper(req) || res.rec["version"] == nil || id == "" {
+		return nil
+	}
+	d, err := engine.Probe(req.Context(), h.store, h.r, id, h.offers)
+	if err != nil {
+		return nil
+	}
+	return d
 }

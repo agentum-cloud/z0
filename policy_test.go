@@ -145,7 +145,7 @@ func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
 	}
 	href := hrefOf(t, cs, "/note2s") + "/" + rec.ID
 	text, _ = tool(t, cs, "run", map[string]any{"href": href, "control": "delete", "version": 1})
-	if !strings.Contains(text, `"status":403`) {
+	if !strings.Contains(text, "not offered now") { // the document of the record no longer offers a delete the rule denies
 		t.Errorf("mcp delete: %s", text)
 	}
 	if c, b := post("GET", "/note2s/"+rec.ID, ""); c != 200 {

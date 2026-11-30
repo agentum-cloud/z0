@@ -82,6 +82,25 @@ func ActorFrom(ctx context.Context) Actor {
 	return a
 }
 
+type atKey struct{}
+
+// WithAt returns a context that carries the time of the request: the one it already carries, else now. The handler calls it
+// once for each request, so the probe that draws a document and the write that answers with it read one instant.
+func WithAt(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(atKey{}).(time.Time); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, atKey{}, time.Now())
+}
+
+// AtFrom returns the time of the request that ctx carries, and now for a context that carries none.
+func AtFrom(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(atKey{}).(time.Time); ok {
+		return t
+	}
+	return time.Now()
+}
+
 // set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.
 func (s Stamp) set(rec Record, prefix string) {
 	rec[prefix+"_at"] = TimeText(s.At)

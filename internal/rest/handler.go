@@ -64,6 +64,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	}
 	mux := http.NewServeMux()
 	handlers := map[string]resourceHandler{}
+	offers := func(resource string, rec model.Record) []model.Action { return handlers[resource].controlOps[offerKind(rec)] }
 	byPlural := map[string]model.Resource{}
 	for _, r := range rs {
 		byPlural[r.Plural] = r
@@ -79,6 +80,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			h.sorts[k.Name] = k
 			h.sortNames = append(h.sortNames, k.Name)
 		}
+		h.offers, h.controlOps = offers, controlOps(r)
 		handlers[r.Name] = h
 		handle := map[string]http.HandlerFunc{"list": h.list, "create": h.create, "get": h.get, "update": h.update,
 			"patch": h.patch, "delete": h.delete, "restore": h.restore}
@@ -113,7 +115,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
 			return
 		}
-		router.ServeHTTP(w, req)
+		router.ServeHTTP(w, req.WithContext(model.WithAt(req.Context()))) // one instant for every rule and hook of the request
 	}), nil
 }
 
@@ -167,6 +169,8 @@ type resourceHandler struct {
 	sortNames  []string
 	batched    []model.Resource           // for /batch: the resource of each operation, to test a replayed result
 	handlers   map[string]resourceHandler // every resource's handler by name, which draws the target an expand embeds
+	offers     engine.Offers              // the write controls of a document, by the table of operations: what the probe asks the rule about
+	controlOps [3][]model.Action          // the write operations of the table that a live record, a deleted one and the collection offer
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -182,7 +186,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
-	recs, bound, emb, err := engine.ListExpand(req.Context(), h.store, h.r, q, cursor, edges)
+	recs, bound, emb, err := engine.ListExpand(req.Context(), h.store, h.r, q, cursor, edges, h.offersFor(req))
 	if bad, ok := errors.AsType[*engine.InvalidCursor](err); ok {
 		problem(w, http.StatusBadRequest, codeInvalidQuery, bad.Error())
 		return
@@ -224,14 +228,14 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	// a deleted record is a document too, which offers restore
-	rec, ok, emb, err := engine.GetExpand(req.Context(), h.store, h.r, h.id(req), wantsHyper(req), edges)
+	rec, ok, emb, err := engine.GetExpand(req.Context(), h.store, h.r, h.id(req), wantsHyper(req), edges, h.offersFor(req))
 	switch {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
 		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
-		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb)}, false)
+		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb), denied: emb.Denied}, false)
 	}
 }
 
@@ -375,6 +379,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	case !found:
 		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
+		res.denied = h.deniedAfterWrite(req, res)
 		h.send(w, req, res, replayed)
 	}
 }

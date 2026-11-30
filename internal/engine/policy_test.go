@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/memstore"
@@ -345,6 +346,10 @@ func TestRuleSeesTheRequest(t *testing.T) {
 		t.Errorf("a list with the deleted: %v, want a refusal", err)
 	}
 	last := a.seen[len(a.seen)-1]
+	if last.At.IsZero() {
+		t.Error("the rule was given no time of the request")
+	}
+	last.At = time.Time{}
 	if !reflect.DeepEqual(last, model.Request{Resource: "doc", Actor: "alice", Op: model.ActionList, IncludeDeleted: true}) {
 		t.Errorf("the rule was asked %+v", last)
 	}

@@ -22,14 +22,18 @@ import (
 // or a scope that does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as
 // it is: it is not a refusal.
 func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, withDeleted bool, old, rec model.Record) ([]model.Filter, error) {
+	return scopeWith(ctx, &reader{tx: tx, peers: r.Peers}, r, op, withDeleted, old, rec)
+}
+
+// scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes).
+func scopeWith(ctx context.Context, rd *reader, r model.Resource, op model.Action, withDeleted bool, old, rec model.Record) ([]model.Filter, error) {
 	if r.Policy == nil {
 		if r.AnyPolicy {
 			return nil, &model.Refusal{Resource: r.Name}
 		}
 		return nil, nil
 	}
-	rd := &reader{tx: tx, peers: r.Peers}
-	d, err := ask(ctx, r, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted, Old: maps.Clone(old), New: maps.Clone(rec)})
+	d, err := ask(ctx, r, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted, Old: maps.Clone(old), New: maps.Clone(rec), At: model.AtFrom(ctx)})
 	if rd.dbErr != nil { // whatever the rule did with it: the transaction is to be run again, or to answer 5xx
 		return nil, rd.dbErr
 	}
@@ -49,10 +53,15 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, 
 
 // ask calls the rule of r. A rule that panics is a rule that refuses (the panic is logged, never shown): the answer to a
 // request must not depend on a panic, which would tell a record the actor cannot see from an absent id.
-func ask(ctx context.Context, r model.Resource, rd model.Reader, req model.Request) (d model.Decision, err error) {
+func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (d model.Decision, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "op", req.Op, "panic", p)
+			if rd.panicked == nil || !*rd.panicked { // a probe asks a rule once for each control of each record: it logs the first panic only
+				slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "op", req.Op, "panic", p)
+			}
+			if rd.panicked != nil {
+				*rd.panicked = true
+			}
 			d, err = model.Decision{}, fmt.Errorf("the rule panicked: %v", p)
 		}
 	}()
@@ -61,9 +70,22 @@ func ask(ctx context.Context, r model.Resource, rd model.Reader, req model.Reque
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.
 type reader struct {
-	tx    model.Tx
-	peers map[string]model.Resource
-	dbErr error // the first error of the transaction
+	tx       model.Tx
+	peers    map[string]model.Resource
+	dbErr    error // the first error of the transaction
+	memo     *memo // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
+	panicked *bool // set by a probe: whether a rule of the call has panicked (and been logged) already
+}
+
+// memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it.
+type memo struct {
+	gets  map[[2]string]getAnswer
+	lists map[string][]map[string]any
+}
+
+type getAnswer struct {
+	rec map[string]any
+	ok  bool
 }
 
 func (rd *reader) fail(err error) {
@@ -84,11 +106,16 @@ func (rd *reader) Get(resource, id string) (map[string]any, bool, error) {
 	if _, err := rd.peer(resource); err != nil {
 		return nil, false, err
 	}
-	rec, ok, err := GetLive(rd.tx, resource, model.CanonicalID(id))
+	id = model.CanonicalID(id)
+	if a, hit := rd.memo.get(resource, id); hit {
+		return maps.Clone(a.rec), a.ok, nil
+	}
+	rec, ok, err := GetLive(rd.tx, resource, id)
 	if err != nil {
 		rd.fail(err)
 		return nil, false, err
 	}
+	rd.memo.putGet(resource, id, getAnswer{maps.Clone(rec), ok})
 	return maps.Clone(rec), ok, nil
 }
 
@@ -103,6 +130,10 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	fs, err := r.Scope(conds)
 	if err != nil {
 		return nil, err
+	}
+	key := fmt.Sprintf("%s %d %#v", resource, limit, conds)
+	if out, hit := rd.memo.list(key); hit {
+		return out, nil
 	}
 	recs, err := rd.tx.List(resource, model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: limit})
 	if err != nil {
@@ -123,7 +154,45 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	for i, rec := range recs {
 		out[i] = maps.Clone(rec)
 	}
-	return out, nil
+	rd.memo.putList(key, out)
+	return cloneAll(out), nil
+}
+
+func cloneAll(recs []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(recs))
+	for i, rec := range recs {
+		out[i] = maps.Clone(rec)
+	}
+	return out
+}
+
+// The methods of a nil *memo remember nothing, so a request that writes uses the reader unchanged.
+func (m *memo) get(resource, id string) (getAnswer, bool) {
+	if m == nil {
+		return getAnswer{}, false
+	}
+	a, hit := m.gets[[2]string{resource, id}]
+	return a, hit
+}
+
+func (m *memo) putGet(resource, id string, a getAnswer) {
+	if m != nil {
+		m.gets[[2]string{resource, id}] = a
+	}
+}
+
+func (m *memo) list(key string) ([]map[string]any, bool) {
+	if m == nil {
+		return nil, false
+	}
+	recs, hit := m.lists[key]
+	return cloneAll(recs), hit
+}
+
+func (m *memo) putList(key string, recs []map[string]any) {
+	if m != nil {
+		m.lists[key] = recs
+	}
 }
 
 func listSize(recs []model.Record) (n int) {

@@ -615,7 +615,7 @@ func TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ro.Close() })
-	if text, isErr = tool(t, ro, "run", map[string]any{"href": href, "control": "create", "input": map[string]any{"text": "no"}}); !isErr || !strings.Contains(text, "403") {
+	if text, isErr = tool(t, ro, "run", map[string]any{"href": href, "control": "create", "input": map[string]any{"text": "no"}}); !isErr || !strings.Contains(text, "not offered now") {
 		t.Errorf("a read-only token creates: %v %s", isErr, text)
 	}
 	if f.seen.count() == 0 || strings.Contains(strings.Join(f.seen.rows, "\n"), `auth="Bearer`) {
@@ -686,7 +686,7 @@ func TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `created_by\":\"ann`) {
 		t.Fatalf("a token for /mcp: exit %d %s: %s", code, errs, out)
 	}
-	if out, errs, code = authStdio(t, in, []string{"Z0_TOKEN", "readonly"}); code != 0 || strings.Contains(out, `"status":201`) || !strings.Contains(out, "403") {
+	if out, errs, code = authStdio(t, in, []string{"Z0_TOKEN", "readonly"}); code != 0 || strings.Contains(out, `"status":201`) || !strings.Contains(out, "not offered now") {
 		t.Errorf("a read-only token creates: exit %d %s: %s", code, errs, out)
 	}
 	for _, c := range []struct {

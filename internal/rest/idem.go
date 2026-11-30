@@ -86,6 +86,7 @@ type response struct {
 	location string
 	rec      model.Record
 	embedded map[string]any // _embedded of a get with expand
+	denied   engine.Denied  // the controls the rule denies now, as the probe found them
 }
 
 // respond builds the answer for rec.
@@ -194,7 +195,7 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	switch {
 	case hyper:
 		var buf bytes.Buffer
-		doc := h.recordDoc(req, res.rec, true)
+		doc := h.recordDoc(req, res.rec, true, res.denied)
 		if res.embedded != nil {
 			doc["_embedded"] = res.embedded
 		}

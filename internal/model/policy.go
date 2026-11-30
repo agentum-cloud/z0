@@ -29,12 +29,15 @@ const (
 
 // Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and
-// after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form.
+// after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form. At is the
+// time of the request, set once by the handler: the rules and hooks of one request, and of the probe that draws a document, see
+// one instant.
 type Request struct {
 	Resource, Actor string
 	Op              Action
 	IncludeDeleted  bool
 	Old, New        map[string]any
+	At              time.Time
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have. Its members are

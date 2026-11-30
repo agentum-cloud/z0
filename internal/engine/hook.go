@@ -28,7 +28,7 @@ func runHook(ctx context.Context, r model.Resource, op model.Action, old, rec mo
 	// Copies, so that the hook cannot change the stored record or keep a map that becomes it. They are shallow: no field type holds a
 	// nested value (a deep copy comes when a JSON or an array type exists).
 	next := maps.Clone(rec)
-	req := model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, Old: maps.Clone(old)}
+	req := model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, Old: maps.Clone(old), At: model.AtFrom(ctx)}
 	if err := callHook(ctx, r, req, next); err != nil {
 		return nil, err
 	}
