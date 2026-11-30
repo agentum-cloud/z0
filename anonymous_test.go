@@ -119,6 +119,8 @@ func TestAVisitorIsNeverMoreThanTheTwoKeysSay(t *testing.T) {
 		{"idempotency key", "GET", "/articles", []string{"Idempotency-Key", "k"}, 400},
 		{"empty header", "GET", "/articles", []string{"Authorization", ""}, 401},
 		{"another scheme", "GET", "/articles", []string{"Authorization", "Basic x"}, 401},
+		{"two headers", "GET", "/articles", []string{"Authorization", "Bearer rest", "Authorization", "Bearer rest"}, 400},
+		{"lower-case other scheme", "GET", "/articles", []string{"Authorization", "digest x"}, 401},
 		{"bad token", "GET", "/articles", bearerOf("nope"), 401},
 		{"verifier down", "GET", "/articles", bearerOf("down"), 503},
 	} {
@@ -181,3 +183,25 @@ func (PublicNoRule) Public() []Op    { return []Op{OpGet} }
 type PublicWrite struct{ Memoir }
 
 func (PublicWrite) Public() []Op { return []Op{OpCreate} }
+
+func TestTheCacheWriterAddsVaryOnFlushAndKeepsNoStore(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := &cacheWriter{ResponseWriter: rec, private: true}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Flush()
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Vary") != "Authorization" || !rec.Flushed {
+		t.Errorf("flush: %v flushed=%v", rec.Header(), rec.Flushed)
+	}
+	if w.Unwrap() != rec {
+		t.Error("Unwrap does not give the writer")
+	}
+}
+
+func TestAVisitorAnswerOfAnErrorHasVaryToo(t *testing.T) {
+	f := anonBlog(t)
+	for _, p := range []string{"/articles/0b7b2c3a-0000-4000-8000-000000000001", "/memoirs", "/nothing"} {
+		if w := f.do("GET", p); !strings.Contains(strings.Join(w.Header().Values("Vary"), ","), "Authorization") {
+			t.Errorf("%s: Vary %v", p, w.Header().Values("Vary"))
+		}
+	}
+}

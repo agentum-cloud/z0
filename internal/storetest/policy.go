@@ -24,6 +24,7 @@ func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	t.Run("NoPartialList", func(t *testing.T) { runNoPartialList(t, mk) })
 	t.Run("Expand", func(t *testing.T) { runExpandAPI(t, mk) })
 	t.Run("InsufficientScope", func(t *testing.T) { runInsufficientScopeAPI(t, mk) })
+	t.Run("Anonymous", func(t *testing.T) { runAnonymousAPI(t, mk) })
 	t.Run("Probe", func(t *testing.T) { runProbeAPI(t, mk) })
 	t.Run("ProbeMemo", func(t *testing.T) { runProbeMemo(t, mk) })
 	t.Run("ProbeCut", func(t *testing.T) { runProbeCut(t, mk) })
