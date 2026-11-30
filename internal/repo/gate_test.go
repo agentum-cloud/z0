@@ -12,12 +12,12 @@ import (
 )
 
 // stubGo stands for the go command of bin/check: `go env` names a directory, `go run ./internal/affected` prints the plan the test
-// wrote, and every `go test` logs the directory it ran in and fails when that is the module the test broke.
+// wrote, and every `go test` logs the directory it ran in and the database settings it got, and fails when that is the module the test broke.
 const stubGo = `#!/bin/sh
 case "$1" in
 env) echo "$STUBS" ;;
 run) [ "$2" = ./internal/affected ] && cat "$PLAN" ;;
-test) pwd >>"$LOG"; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
+test) pwd >>"$LOG"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
 esac
 exit 0
 `
@@ -92,6 +92,17 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 			}
 			if c.fails && !strings.Contains(string(out), "FAIL") {
 				t.Errorf("bin/check --fast failed, but not in the test of the broken module:\n%s", out)
+			}
+			// a test that needs a PostgreSQL must fail without one, not skip: the gate sets Z0_REQUIRE_PG and the PgBouncer address
+			env, _ := os.ReadFile(filepath.Join(dir, "log.env"))
+			if got := strings.Fields(string(env)); len(got) == 0 || len(got)%2 != 0 {
+				t.Errorf("no go test ran, or its settings are unreadable: %q", env)
+			} else {
+				for i := 0; i < len(got); i += 2 {
+					if got[i] != "1" || got[i+1] != "127.0.0.1:6432" {
+						t.Errorf("go test ran with Z0_REQUIRE_PG=%q Z0_TEST_PGBOUNCER=%q, want 1 and 127.0.0.1:6432", got[i], got[i+1])
+					}
+				}
 			}
 			log, _ := os.ReadFile(filepath.Join(dir, "log"))
 			if !c.fails {

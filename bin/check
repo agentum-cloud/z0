@@ -15,6 +15,9 @@
 # Every test runs fresh (-count=1), in both modes: Go's test cache does not see a PostgreSQL that changed, the clock, or code that a test
 # compiles through the go command (go build, go vet, go run), so a cached pass could hide a failure.
 set -eu
+export Z0_REQUIRE_PG=1
+# PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
+export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
 fast=0 base=origin/develop
 case "${1:-}" in
 "") ;;
