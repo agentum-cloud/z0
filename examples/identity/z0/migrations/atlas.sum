@@ -1,0 +1,5 @@
+h1:brj34/bR1o8Gr93e8xYLk58JTJ8B4jTc8cm2zpD3Jco=
+20261130020426_init.sql h1:g6n3x0fG0vvccMoBEU4qxtjpFpqyfOO6gy+YgqBCFUA=
+20261130100000_identity.sql h1:O10oQjq73mS5eGQ7mSIQxRMdl+eJu/Ahq2sjyn2DnWQ=
+20261130100001_identity_tokens.sql h1:Yvl4ZNoPR/VKz8ciz7CbAPsIabPLq0Yct36UovTUgbk=
+20261130100002_identity_otp.sql h1:0IzjyAeUzW0AU+J3C5WIfjWbfSpiF4pf25iO6MIi4o4=
