@@ -55,9 +55,11 @@ func (m Move) Makes(old, new any) bool {
 	return n == m.To && slices.Contains(m.From, o)
 }
 
-// Derive is the move a write of old to new is, for the rule and the outbox: want when the route names one, else the first
-// declared edge it makes (a MoveTo before a MoveAny), "" when it makes none. The error is the fault of a write that makes the
-// moves of two fields, or that is not the move want names; the engine holds it until the rule has answered.
+// Derive is the move a write of old to new is, for the rule and the outbox: the first declared edge the final record makes (a MoveTo
+// before a MoveAny, as a PATCH of the same body would), "" when it makes none. want is the move a route names. It decides nothing about
+// the name; it is a check only: a MoveTo route needs the record to be in its From, a MoveAny route needs the write to change the field.
+// The error is the fault of a write that makes the moves of two fields, or that the route's move does not allow; the engine holds it
+// until the rule has answered.
 func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	var made []Move
 	for _, m := range r.Moves {
@@ -72,14 +74,12 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 		}
 	}
 	var err error
-	switch {
+	switch w, _ := r.MoveByName(want); {
 	case len(fields) > 1:
 		err = fmt.Errorf("the write makes moves of %s together: one move at a time", strings.Join(fields, " and "))
-	case want != "" && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }):
+	case want != "" && w.Any && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }),
+		want != "" && !w.Any && !w.Offered(old):
 		err = fmt.Errorf("the record cannot %s from where it is to what the body says", want)
-	}
-	if want != "" {
-		return want, err
 	}
 	if i := slices.IndexFunc(made, func(m Move) bool { return !m.Any }); i >= 0 {
 		return made[i].Name, err
@@ -127,7 +127,7 @@ func (r Resource) MoveByName(name string) (Move, bool) {
 }
 
 // checkMoves is the faults of the moves of r: a name that is reserved or repeated, a field that is no Enum, a value outside the
-// Enum, a self-loop, two moves with one (field, from, to), and an Input that is not a mutable field of the record.
+// Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is not a mutable field of the record.
 func (r Resource) checkMoves() (ps []*Problem) {
 	for _, f := range r.Fields {
 		if f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name }) {
@@ -136,6 +136,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 	}
 	seen := map[string]bool{}
 	edges := map[string]bool{}
+	anys := map[string]bool{}
 	for _, m := range r.Moves {
 		fault := func(format string, args ...any) {
 			ps = append(ps, bad(r.Name, m.Field, "resource %q: move %q: "+format, append([]any{r.Name, m.Name}, args...)...))
@@ -159,7 +160,12 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			continue
 		}
 		in := func(v string) bool { return slices.Contains(f.Enum, v) }
-		if !m.Any {
+		if m.Any {
+			if anys[m.Field] {
+				fault("%q has another MoveAny: a PATCH could only ever derive the first", m.Field)
+			}
+			anys[m.Field] = true
+		} else {
 			if !in(m.To) {
 				fault("To %q is not a value of the Enum of %s", m.To, m.Field)
 			}

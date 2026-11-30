@@ -64,11 +64,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	mux := http.NewServeMux()
 	handlers := map[string]resourceHandler{}
 	offers := func(resource string, rec model.Record) []model.Action {
-		h := handlers[resource]
-		return slices.DeleteFunc(slices.Clone(h.controlOps[offerKind(rec)]), func(a model.Action) bool { // a move is offered to a record that can take it
-			m, ok := h.r.MoveByName(string(a))
-			return ok && rec != nil && !m.Offered(rec)
-		})
+		return handlers[resource].controlOps[offerKind(rec)] // recordDoc keeps the move a record cannot take out of the controls
 	}
 	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
@@ -112,7 +108,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		mux.HandleFunc(pattern, p.h)
 	}
 	router := problemRouter(mux)
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return RequestID(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
 		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit.
 		a := model.ActorFrom(req.Context())
@@ -120,14 +116,25 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
 			return
 		}
-		id := model.NewID()
-		if given, ok := model.ClientID(req.Header.Get(headerRequestID)); ok && o.trustID {
-			id = given
+		router.ServeHTTP(w, req.WithContext(model.WithAt(req.Context()))) // one instant for every rule and hook of the request
+	}), o.trustID), nil
+}
+
+// RequestID gives every request that passes through h its id, on its context and in the X-Request-Id header of the answer: the one
+// it already carries (an outer RequestID has set it, so that the answers of an authentication layer in front have it too), else a
+// valid X-Request-Id of the request when trust, else a new one. The id is not altered once set.
+func RequestID(h http.Handler, trust bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		id := model.RequestIDFrom(req.Context())
+		if id == "" {
+			id = model.NewID()
+			if given, ok := model.ClientID(req.Header.Get(headerRequestID)); ok && trust {
+				id = given
+			}
 		}
 		w.Header().Set(headerRequestID, id)
-		ctx := model.WithRequestID(model.WithAt(req.Context()), id) // one instant and one id for every rule and hook of the request
-		router.ServeHTTP(w, req.WithContext(ctx))
-	}), nil
+		h.ServeHTTP(w, req.WithContext(model.WithRequestID(req.Context(), id)))
+	})
 }
 
 // problemRouter makes the answers the router gives on its own (404 for a path
@@ -265,9 +272,12 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		var body model.Record
 		var payload any // what the request asked for, to tell the same request from another under one Idempotency-Key
 		if op.Body != bodyNone {
-			var ok bool
-			if body, ok = readObject(w, req); !ok {
+			if op.Body == bodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
+				body = model.Record{}
+			} else if b, ok := readObject(w, req); !ok {
 				return
+			} else {
+				body = b
 			}
 			if err := op.prepare(h.r, body); err != nil {
 				if op.Body == bodyPatch || op.Body == bodyMove { // a patch is not checked here: what Prepare says is the server's to classify

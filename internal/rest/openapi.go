@@ -196,7 +196,7 @@ func specOperation(r model.Resource, op operation) obj {
 		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}
 	case bodyMove:
-		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}}
+		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}} // no body is the empty object
 	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}

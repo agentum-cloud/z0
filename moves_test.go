@@ -264,7 +264,7 @@ func TestTwoRacingMovesHaveOneWinner(t *testing.T) {
 type Wrong struct{ Schema }
 
 func (Wrong) Fields() []Field {
-	return []Field{Enum("s").Values("a", "b").Default("a"), String("n").MaxLen(5).Optional(), String("free").MaxLen(5).Optional().Immutable(), String("gen").MaxLen(5).Generated(), Enum("fixed").Values("a", "b").Default("a").Immutable()}
+	return []Field{Enum("s").Values("a", "b").Default("a"), String("n").MaxLen(5).Optional(), String("free").MaxLen(5).Optional().Immutable(), String("gen").MaxLen(5).Generated(), Enum("fixed").Values("a", "b").Default("a").Immutable(), Enum("t").Values("a", "b").Default("a")}
 }
 
 var wrongMoves []Move
@@ -285,6 +285,10 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"is Immutable or Generated":          {MoveTo("x", "fixed", "b").From("a")},
 		"Input \"gen\" cannot be written":    {MoveTo("x", "s", "b").From("a").Input("gen")},
 		"is no field of the resource":        {MoveTo("x", "s", "b").From("a").Input("nope")},
+		"From \"zzz\" is not a value":        {MoveTo("x", "s", "b").From("zzz")},
+		"is the field of another move":       {MoveTo("x", "s", "b").From("a").Input("t"), MoveTo("y", "t", "b").From("a")},
+		"the name must match":                {MoveTo("Bad Name", "s", "b").From("a")},
+		"has another MoveAny":                {MoveAny("x", "s"), MoveAny("y", "s")},
 	} {
 		wrongMoves = ms
 		_, err := New([]Interface{Wrong{}}, InMemory())
