@@ -78,8 +78,10 @@ var ErrPreconditionFailed = errors.New("z0: precondition failed")
 
 // A Store keeps records and runs transactions over them. It is storage and
 // nothing else: the rules of the API (versions, If-Match, soft delete, system
-// fields) are written once in ops.go and run inside a Tx, so a new Store only
-// has to store, find and list rows.
+// fields) are written once in the engine and run inside a Tx. A Tx has 14
+// methods: four to store, find and list records, three for Idempotency-Keys and
+// the seven of OutboxTx, whose lease rules (claim, retry, bury) each Store writes
+// again and storetest holds equal.
 type Store interface {
 	// Do runs fn in one transaction and commits when it returns nil. The Store may
 	// run fn again from the start when the database asks for it (the PostgreSQL
