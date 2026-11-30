@@ -39,6 +39,16 @@ func runHook(ctx context.Context, r model.Resource, req model.Request, rec model
 			delete(next, f.Name)
 		}
 	}
+	for _, f := range r.Fields { // a Generated field is the database's: the hook's change to it is undone, as a system field's is
+		if !f.Generated {
+			continue
+		}
+		if v, ok := rec[f.Name]; ok {
+			next[f.Name] = v
+		} else {
+			delete(next, f.Name)
+		}
+	}
 	for k, v := range next { // a null removes the member, as in a patch
 		if v == nil {
 			delete(next, k)

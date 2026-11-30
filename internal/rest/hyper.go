@@ -58,7 +58,7 @@ func fieldDocs(r model.Resource, plurals map[string]string) []map[string]any {
 			d["required"] = true
 		}
 		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
-			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum", "writeOnly": "writeOnly"} {
+			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum", "writeOnly": "writeOnly", "readOnly": "readOnly"} {
 			if v, ok := s[from]; ok {
 				d[to] = v
 			}

@@ -123,6 +123,21 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 	return newInvalid(errs)
 }
 
+// checkGenerated is the fault of a body that names a Generated field of r: on a create (old nil) with any value, else with a value
+// other than old's (a replace may repeat what a get showed). The body is the client's: the engine has not stamped it.
+func checkGenerated(r model.Resource, old, body model.Record) error {
+	var errs []FieldError
+	for _, f := range r.Fields {
+		if v, named := body[f.Name]; f.Generated && named && (old == nil || !sameValue(f, old[f.Name], v)) {
+			errs = append(errs, FieldError{"/" + f.Name, model.CodeGenerated, fmt.Sprintf("field %q is set by the database and cannot be written", f.Name)})
+		}
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	return newInvalid(errs)
+}
+
 // sameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int
 // -0 is 0), else as they are. None is the same as none and nothing else.
 func sameValue(f model.Field, a, b any) bool {
@@ -138,12 +153,14 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 	return prepare(r, rec, false, func(f model.Field) bool { _, sent := rec[f.Name]; return f.Secret && !sent })
 }
 
-// keepSecrets is rec with each Secret field it leaves out set as old has it.
+// keepSecrets is rec with each Secret field it leaves out, and each Generated field, set as old has it.
 func keepSecrets(r model.Resource, old, rec model.Record) model.Record {
 	for _, f := range r.Fields {
-		if _, sent := rec[f.Name]; f.Secret && !sent {
+		if _, sent := rec[f.Name]; f.Secret && !sent || f.Generated {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v
+			} else if f.Generated {
+				delete(rec, f.Name) // none stored: a null the client repeated goes
 			}
 		}
 	}

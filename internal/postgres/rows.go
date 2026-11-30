@@ -5,18 +5,20 @@ package postgres
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
 type table struct {
-	r      model.Resource
-	cols   map[string]bool     // column names
-	unique map[string][]string // unique index name to its columns
-	name   string              // quoted
-	sel    string              // SELECT <columns> FROM <table>
-	insert string
-	update string // UPDATE: every column but id, WHERE id = $1
+	r       model.Resource
+	cols    map[string]bool     // column names
+	unique  map[string][]string // unique index name to its columns
+	name    string              // quoted
+	sel     string              // SELECT <columns> FROM <table>
+	insert  string              // INSERT of the columns z0 writes, RETURNING every column
+	update  string              // UPDATE: every column z0 writes but id, WHERE id = $1, RETURNING every column
+	written []int               // the positions in the columns of the ones z0 writes (a Generated field's is not)
 }
 
 func (s *Store) table(resource string) (*table, error) {
@@ -51,8 +53,7 @@ func (tx *pgTx) Insert(resource string, rec model.Record) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.q.Exec(tx.ctx, t.insert, t.r.Values(rec)...)
-	return t.fail(err)
+	return t.store(tx, t.insert, rec)
 }
 
 func (tx *pgTx) Update(resource string, rec model.Record) error {
@@ -63,12 +64,25 @@ func (tx *pgTx) Update(resource string, rec model.Record) error {
 	if err != nil {
 		return err
 	}
-	tag, err := tx.q.Exec(tx.ctx, t.update, t.r.Values(rec)...)
+	return t.store(tx, t.update, rec)
+}
+
+// store runs a write that returns the row the database stored and leaves rec as that row: a value a trigger or a generated column
+// gave is in the answer, its ETag and its outbox message. No row is the record gone (ErrNotFound; an INSERT always has one).
+func (t *table) store(tx *pgTx, sql string, rec model.Record) error {
+	all := t.r.Values(rec)
+	args := make([]any, len(t.written))
+	for i, c := range t.written {
+		args[i] = all[c]
+	}
+	stored, err := t.rows(tx.ctx, tx.q, false, sql, args...)
 	if err != nil {
 		return t.fail(err)
 	}
-	if tag.RowsAffected() == 0 {
+	if len(stored) == 0 {
 		return model.ErrNotFound
 	}
+	clear(rec)
+	maps.Copy(rec, stored[0])
 	return nil
 }

@@ -70,19 +70,28 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 			t.unique[u.Name] = u.Columns
 		}
 		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
-		var cols, marks, sets []string
+		var cols, all, marks, sets []string
+		generated := map[string]bool{}
+		for _, f := range r.Fields {
+			generated[f.Name] = f.Generated
+		}
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true
 			q := `"` + c.Name + `"`
+			all = append(all, q)
+			if generated[c.Name] { // the database provides it: neither written nor, on a read-back, left out
+				continue
+			}
+			t.written = append(t.written, i)
 			cols = append(cols, q)
-			marks = append(marks, fmt.Sprintf("$%d", i+1))
+			marks = append(marks, fmt.Sprintf("$%d", len(cols)))
 			if i > 0 { // column 0 is id
-				sets = append(sets, fmt.Sprintf("%s = $%d", q, i+1))
+				sets = append(sets, fmt.Sprintf("%s = $%d", q, len(cols)))
 			}
 		}
-		t.sel = "SELECT " + strings.Join(cols, ", ") + " FROM " + t.name
-		t.insert = "INSERT INTO " + t.name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ")"
-		t.update = "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + ` WHERE "id" = $1`
+		t.sel = "SELECT " + strings.Join(all, ", ") + " FROM " + t.name
+		t.insert = "INSERT INTO " + t.name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ") RETURNING " + strings.Join(all, ", ")
+		t.update = "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + ` WHERE "id" = $1 RETURNING ` + strings.Join(all, ", ")
 		s.tables[r.Name] = t
 	}
 	return s, nil

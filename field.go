@@ -158,6 +158,15 @@ func (b *FieldBuilder) Comment(text string) *FieldBuilder {
 // (a hook's change counts) answers 400 invalid_record, and one that repeats the value or, in a patch, leaves it out is fine.
 func (b *FieldBuilder) Immutable() *FieldBuilder { b.f.Immutable = true; return b }
 
+// Generated says the database provides the value of the field: a column default, a trigger or a PostgreSQL generated column
+// (a number given by a BEFORE INSERT trigger, a total computed from the same row). A client cannot write it (a body that names
+// it with a value other than the stored one answers 400 invalid_record, code generated), z0 leaves it out of its INSERT and UPDATE so
+// the database provides it, and every answer (a create, a replace, a patch, a get, a list) holds the value the database stored: a
+// write reads its row back. A replace or a patch never clears it, a create does not require it (it is Optional), and the memory
+// store runs no trigger, so the field stays empty there. It cannot be Secret or have a Default. There is no ReadOnly: a field the
+// client cannot write and the database does not provide is a field a Hook or a Rule keeps, and Generated is the one case z0 needs.
+func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional = true, true; return b }
+
 // Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 

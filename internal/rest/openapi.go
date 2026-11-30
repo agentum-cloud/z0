@@ -48,10 +48,13 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		omit = append(omit, codeHookRefused)
 	}
 	fieldCodes := model.FieldCodes
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool {
-		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Immutable })
-	}) {
-		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeImmutable })
+	for code, has := range map[string]func(model.Field) bool{
+		model.CodeImmutable: func(f model.Field) bool { return f.Immutable },
+		model.CodeGenerated: func(f model.Field) bool { return f.Generated },
+	} {
+		if !slices.ContainsFunc(rs, func(r model.Resource) bool { return slices.ContainsFunc(r.Fields, has) }) {
+			fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == code })
+		}
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {

@@ -85,6 +85,9 @@ func done(rec model.Record, err error) (model.Record, bool, error) {
 // OpCreate stamps rec as new, runs the hook on it, asks the rule with the result (there is no old record) and commits it.
 func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
 	req := request(ctx, r, model.ActionCreate)
+	if err := checkGenerated(r, nil, rec); err != nil {
+		return nil, err
+	}
 	rec, err := runHook(ctx, r, req, model.StampCreate(rec, by))
 	if err != nil {
 		return nil, err
@@ -184,6 +187,9 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 // there is no live record the actor can see.
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	return finish(ctx, tx, r, model.ActionUpdate, id, ifMatch, func(old model.Record) (model.Record, error) {
+		if err := checkGenerated(r, old, rec); err != nil {
+			return nil, err
+		}
 		return keepSecrets(r, old, model.StampUpdate(old, rec, by)), nil
 	}, stored(ctx, tx, r, model.ActionUpdate, by))
 }
@@ -192,6 +198,9 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	return finish(ctx, tx, r, model.ActionPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
+		if err := checkGenerated(r, old, patch); err != nil {
+			return nil, err
+		}
 		merged := model.Record(MergePatch(old, patch, true))                                                                      // a copy: a stored record is never changed in place
 		model.StripSystem(merged)                                                                                                 // the stamp sets them again
 		if err := check(r, merged, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }); err != nil { // a stored Secret is not held to limits that changed since

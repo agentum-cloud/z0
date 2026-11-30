@@ -148,6 +148,19 @@ ones it is 400), and it is not promised across releases.
 - A rule whose scope names a Secret (`Allow(Eq("pin", ...))`) is refused with a 403: the cursor binds a digest of the filter values, so a list scoped on a PIN would be an oracle of it.
 - It is not encryption at rest: the column holds the value as sent, so hash a password in a Hook before it is stored. z0 scrubs no log: a Hook or a Rule that logs `rec` logs the value, and an error message of yours that holds it is shown. A write rule that decides on a Secret leaks one bit by its 403, and a rule that computes its scope from a Secret of a record it read, or a Hook that copies one into a public member, is the app's to avoid. The text of a database error (a `detail` that quotes the row) is a separate matter.
 
+### Generated
+
+`Generated()` is for a value the database provides: a number given by a `BEFORE INSERT` trigger, a total computed from the same row, a column default. The field is a plain nullable column of the migration; the trigger (or the default) is a hand-written file (see "Rules in the database").
+
+- A client cannot write it. A create that names it (with any value, `null` too), and a replace or a patch that names it with a value other than the stored one, answer `400 invalid_record` with the field code `generated`; one that repeats the stored value is fine, so a client may send back what it read.
+- z0 leaves its column out of the `INSERT` and the `UPDATE`, so the database provides it, and every write reads its row back (`RETURNING`): the answer of a create, a replace and a patch, its `ETag` and its outbox message come from the stored row, and so do a get and a list. A trigger that numbers a record is in the `201`.
+- A replace or a patch never clears it. A create does not require it: it is `Optional()`. A Hook cannot set it: z0 puts back what it had.
+- It cannot be `Secret()` or have a `Default`: the schema is refused, exit 1, naming the field.
+- The memory store (`Z0_STORE=memory`, `InMemory()`) runs no trigger, so the field stays empty there.
+- A trigger that changes a declared column of a stored row without bumping `version` (an `AFTER` trigger, a trigger of another table, SQL run around z0) gives two bodies the same strong `ETag`. A `BEFORE` trigger on the row being written is safe: z0 sets `version` in the same write.
+- Use a trigger, not a PostgreSQL generated column (`GENERATED ALWAYS AS`): z0 declares a plain column, so `migrate diff` writes `ALTER COLUMN ... DROP EXPRESSION` for it.
+- There is no `ReadOnly()`. A field the client cannot write and the database does not provide is kept by a Hook or a Rule, and `Generated()` is the one case z0 itself must know.
+
 ### Text
 
 Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these rules.

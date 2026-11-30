@@ -83,6 +83,8 @@ func (b *FieldBuilder) Default(v any) *FieldBuilder
 
 func (b *FieldBuilder) Filter() *FieldBuilder
 
+func (b *FieldBuilder) Generated() *FieldBuilder
+
 func (b *FieldBuilder) Immutable() *FieldBuilder
 
 func (b *FieldBuilder) Max(n int64) *FieldBuilder
