@@ -150,3 +150,16 @@ func TestADigestSeesTheTree(t *testing.T) {
 		seen[d] = name
 	}
 }
+
+// An empty In holds for no record, not even for a NULL: the Go evaluator says what SQL's "IN ()" would (both Stores refuse to list it).
+func TestAnEmptyInHoldsForNoRecord(t *testing.T) {
+	empty := Where{Field: "team", Type: String, Cmp: In, Value: []any{}}
+	for _, rec := range []Record{{"team": "a"}, {}} {
+		if got, _ := Matches(nil, []Where{empty}, rec); got {
+			t.Errorf("an empty In held for %v", rec)
+		}
+		if got, _ := Matches(nil, []Where{{Cmp: Any, Sub: []Where{empty}}}, rec); got {
+			t.Errorf("an Any of an empty In held for %v", rec)
+		}
+	}
+}
