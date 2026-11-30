@@ -25,8 +25,8 @@ var saleResources = []model.Resource{{Name: "sale", Plural: "sales", Fields: []m
 	{Name: "total", Type: model.Int, Optional: true, Generated: true}}}}
 
 // handWritten migrates a Sale with two Generated fields, adds hand to it as a file after the migration of the resource, and returns
-// the SQL a second Diff would write, what Check says, what Lint says and what Drift says of the database the files make.
-func handWritten(t *testing.T, hand string) (diff string, check error, lint []migrate.Diagnostic, drift []migrate.Difference) {
+// the SQL a second Diff would write, what Lint and Drift say of the database the files make, and what Check says.
+func handWritten(t *testing.T, hand string) (diff string, lint []migrate.Diagnostic, drift []migrate.Difference, check error) {
 	t.Helper()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: t.TempDir(), DevURL: devURL}
@@ -64,7 +64,7 @@ func handWritten(t *testing.T, hand string) (diff string, check error, lint []mi
 	if drift, err = migrate.Drift(ctx, live, saleResources); err != nil {
 		t.Fatal(err)
 	}
-	return diff, check, lint, drift
+	return diff, lint, drift, check
 }
 
 // What the author gives a Generated field in a hand-written file survives the migrations: a trigger that numbers it, a column default,
@@ -81,7 +81,7 @@ func TestWhatTheAuthorGivesAGeneratedColumnSurvivesTheMigrations(t *testing.T) {
 ALTER TABLE sales ADD COLUMN total bigint GENERATED ALWAYS AS (qty * 2) STORED;`, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			diff, check, lint, drift := handWritten(t, c.hand)
+			diff, lint, drift, check := handWritten(t, c.hand)
 			if check != nil || diff != "" || len(lint) != c.lints || len(drift) != 0 {
 				t.Errorf("Check: %v; Diff wrote %q; Lint %v; Drift %v", check, diff, lint, drift)
 			}
@@ -91,7 +91,7 @@ ALTER TABLE sales ADD COLUMN total bigint GENERATED ALWAYS AS (qty * 2) STORED;`
 
 // The column of a field that is not Generated is still held to its declaration: a default the author adds to it is a change.
 func TestADefaultOnAFieldThatIsNotGeneratedIsStillADifference(t *testing.T) {
-	diff, check, _, drift := handWritten(t, `ALTER TABLE sales ALTER COLUMN qty SET DEFAULT 5;`)
+	diff, _, drift, check := handWritten(t, `ALTER TABLE sales ALTER COLUMN qty SET DEFAULT 5;`)
 	if check == nil || !strings.Contains(diff, "DROP DEFAULT") || len(drift) == 0 {
 		t.Errorf("Check: %v; Diff wrote %q; Drift %v, want a difference", check, diff, drift)
 	}
