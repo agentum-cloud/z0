@@ -10,7 +10,7 @@ import (
 )
 
 // A Rule decides what an actor may do with a resource. A schema type declares one with func (T) Policy() z0.Rule. The rule is
-// asked in the transaction of the request, for a get, a list and every write; it reads through the [Reader] and answers with a
+// asked in the transaction of the request, for a get, a list, every write and each control of a hypermedia document (read-only, with New equal to Old for an update and a patch, nil for a create); it reads through the [Reader] and answers with a
 // [Decision]. It must be a pure function of its arguments and its reads: a serialization failure runs the transaction again,
 // and the rule with it. An error the rule returns refuses the request (403, logged, never shown to the client; [InsufficientScope] is the one error whose scopes are shown, see docs/auth.md); an error of
 // the Reader is the database's and is not a refusal.

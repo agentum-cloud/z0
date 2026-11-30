@@ -47,7 +47,7 @@ const maxBody = 4*model.MaxText + 64<<10
 // records too. Every error is an RFC 9457 problem, the router's own included.
 //
 // ponytail: text fields cannot be sorted; there is no If-None-Match (304; never for a request with expand, whose ETag is the
-// source record's version and does not cover _embedded), and no way to erase a record for good (personal-data erasure needs
+// source record's version and does not cover _embedded, nor for a document with controls, which the rule's answer of now decides), and no way to erase a record for good (personal-data erasure needs
 // one); each is added when a module needs it.
 func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handler, error) {
 	if err := model.ValidateAll(rs); err != nil {

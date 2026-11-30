@@ -180,6 +180,7 @@ type Request struct {
 	Op              Action
 	IncludeDeleted  bool
 	Old, New        map[string]any
+	At              time.Time
 }
 
 type Rule = model.Rule
