@@ -18,6 +18,8 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Request` holds `Resource`, `Actor`, `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
   and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
   before and after it (see "What a rule sees of a write").
+  `At` is the time of the request, one instant for every ask of the call. A rule may use it, and a control that a document offers
+  may then be refused by the write (a grant that ends in between).
 - `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
   The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
 - A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref`, an `Enum`, `created_by` and `updated_by` can be
@@ -306,8 +308,17 @@ attributes (the teams of the actor) and build them.
   because of a record that user cannot see (a membership of someone else's) shows that record's existence by the answer.
 - **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong
   type) is a 400 before any rule runs, also on a closed resource: the 403 is for a request that is valid.
-- **Hypermedia links are not filtered.** A record's `_links` and the explorer offer the controls of the resource; one the
-  rule would refuse answers 403 when it is run.
+- **A document offers a control only when the rule would not deny it now.** For each record a hypermedia document draws (a get, a
+  list, an `_embedded` target and the answer of a write), the rule is asked, read-only and in the snapshot of the read, for each of
+  its write controls: `update` and `patch` with `New` equal to `Old`, `delete` and `restore` as the rule sees them, and `create`
+  of the collection with `New` nil (a rule that reads `New` of a create must not fail on nil). A `Deny`, or a scope that leaves the
+  record out, leaves the control out; an error, a panic (logged once per call) and `InsufficientScope` keep it, so a client that
+  sends the request gets the 403 that carries the step-up. The offer is no promise: a hook, a unique index, a stale version or
+  the clock can still refuse the write. A rule runs once for each control of each record, so a rule with a side effect has it on a
+  read, and a rule that reads another record per record listed pays one read per record (the reads of one list are shared inside
+  it). Measured on PostgreSQL 18 for a list of 200, the rule reading the record's parent: 0.4 ms without the probe, 15 ms
+  with it (one read, 70 us, per record); a rule that reads nothing adds 0.14 ms (about 7% of the hypermedia list). A plain JSON
+  read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
 - **An idempotent replay answers only what a GET would.** A POST or PATCH repeated with the same `Idempotency-Key` of the
   same actor and the same request (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
   GET of that record by the actor would be answered now: the rule is asked once as a get (once for each resource of a

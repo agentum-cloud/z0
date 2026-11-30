@@ -392,3 +392,81 @@ func versionOfRow(t *testing.T, h http.Handler, id string) string {
 	}
 	return strconv.Itoa(int(v))
 }
+
+// runProbeCut: a page whose targets the store cut at 8 MiB reads the target of its first record alone; that target is probed too.
+func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	customer := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "bio", Type: model.Text, Optional: true}},
+		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+			if req.Actor == "viewer" && req.Op != model.ActionGet && req.Op != model.ActionList {
+				return model.Deny(), nil
+			}
+			return model.Allow(), nil
+		}}
+	order := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}},
+		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	rs := model.Link([]model.Resource{customer, order})
+	h, err := rest.Handler(rs, mk(t, rs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := as(h, "admin")
+	bio := strings.Repeat("x", 900_000)
+	for range 12 {
+		c := mustCreate(t, admin, "customers", `{"bio":"`+bio+`"}`).rec["id"].(string)
+		mustCreate(t, admin, "orders", `{"customer_id":"`+c+`"}`)
+	}
+	r := call(as(h, "viewer"), "GET", "/orders?limit=12&sort=-created_at&expand=customer", "", "Accept", hyperType)
+	list, _ := r.rec["_items"].([]any)
+	if r.code != 200 || len(list) == 0 || len(list) >= 12 {
+		t.Fatalf("the page: %d with %d orders, want a page the targets cut: %.200s", r.code, len(list), r.body)
+	}
+	for i, it := range list {
+		emb, _ := it.(map[string]any)["_embedded"].(map[string]any)
+		target, _ := emb["customer"].(map[string]any)
+		if target == nil || controlsOf(target) != "" {
+			t.Errorf("order %d of the page: its customer offers %q (nil %v), want none: the viewer's rule denies every write", i, controlsOf(target), target == nil)
+		}
+	}
+}
+
+// runProbeSecret: the rule of a probe sees the record as stored, a Secret field included, as the rule of a write does.
+func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	vault := model.Resource{Name: "vault", Plural: "vaults", Fields: []model.Field{{Name: "pin", Type: model.String, MaxLength: 20, Optional: true, Secret: true}},
+		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+			if req.Op == model.ActionDelete && req.Old["pin"] == "locked" {
+				return model.Deny(), nil
+			}
+			return model.Allow(), nil
+		}}
+	rs := model.Link([]model.Resource{vault})
+	h, err := rest.Handler(rs, mk(t, rs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := as(h, "admin")
+	locked := mustCreate(t, admin, "vaults", `{"pin":"locked"}`).rec["id"].(string)
+	open := mustCreate(t, admin, "vaults", `{"pin":"open"}`).rec["id"].(string)
+	for id, want := range map[string]string{locked: "patch update", open: "delete patch update"} {
+		if got := controlsOf(call(admin, "GET", "/vaults/"+id, "", "Accept", hyperType).rec); got != want {
+			t.Errorf("get of vault %s offers %q, want %q", id, got, want)
+		}
+	}
+	for _, it := range anyItems2(call(admin, "GET", "/vaults", "", "Accept", hyperType).rec) {
+		want := "delete patch update"
+		if it["id"] == locked {
+			want = "patch update"
+		}
+		if got := controlsOf(it); got != want {
+			t.Errorf("list of vaults offers %q for %v, want %q", got, it["id"], want)
+		}
+	}
+}
+
+// anyItems2 is the _items of a hypermedia page.
+func anyItems2(page model.Record) (out []map[string]any) {
+	list, _ := page["_items"].([]any)
+	for _, it := range list {
+		out = append(out, it.(map[string]any))
+	}
+	return out
+}

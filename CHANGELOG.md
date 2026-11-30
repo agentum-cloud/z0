@@ -2,6 +2,16 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## v0.3.0 - unreleased
+
+### Breaking
+
+- A Rule is now also asked, read-only, when a hypermedia document is built: once for each write control the document would offer, in the snapshot of the read (a get, a list, an `_embedded` target and the answer of a write). `update` and `patch` are asked with `New` equal to `Old` (the write that changes nothing), `create` with `New` nil, `delete` and `restore` as always. A control the rule denies, or a scope that leaves the record out, is left out of the document, and the MCP tool `run` answers "not offered now" for it instead of sending the request; REST and `/batch` still answer 403. An error, a panic and `InsufficientScope` keep the control, so the client that sends the request gets the 403 that carries the step-up. A v0.2.0 rule that refuses an unchanged update or patch, or a create with `New` nil, now hides a control it would allow; a rule with a side effect now runs on reads; a rule that reads a record for each record listed costs one read per record (about 15 ms for a list of 200 on PostgreSQL 18, against 0.4 ms), and one that reads nothing about 0.14 ms. A plain JSON read asks nothing. A document with controls never answers 304 on its version tag. The tests of the repository that expected a control and then its 403 now expect the control absent: `TestAPolicyIsNotBypassedByBatchOrMCP`, `TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules` and `TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor`; `TestRuleSeesTheRequest` only sets `At` aside before it compares the whole `Request`, because z0 now sets it. docs/policy.md, docs/stability.md (Control presence).
+
+### Added
+
+- `Request.At` (Experimental): the time of the request, set once by z0 and the same for the probe and the write of one call; a rule may use it, and a control a document offers may then be refused by the write (a grant that ends in between).
+
 ## v0.2.0 - 2026-11-30
 
 ### Added

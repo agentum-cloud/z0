@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -54,10 +55,18 @@ func (p *prober) result() Denied {
 	return p.denied
 }
 
-// records probes the records of r a document draws, as the stored rows are (not yet hidden).
-func (p *prober) records(ctx context.Context, r model.Resource, recs []model.Record) error {
+// records probes the records of r a document draws, as the stored rows are (not yet hidden). A store that read them for an answer
+// (hidden) has already left a Secret field out, so a resource that has one is read again, by id, as stored: the rule sees what it
+// sees in a get. A record that read does not return (a page cut at the size cap) is not probed, so it keeps its controls.
+func (p *prober) records(ctx context.Context, r model.Resource, recs []model.Record, hidden bool) error {
 	if p == nil {
 		return nil
+	}
+	if hidden && slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Secret }) {
+		var err error
+		if recs, err = p.stored(r, recs); err != nil {
+			return err
+		}
 	}
 	for _, rec := range recs {
 		id, _ := rec["id"].(string)
@@ -66,6 +75,21 @@ func (p *prober) records(ctx context.Context, r model.Resource, recs []model.Rec
 		}
 	}
 	return nil
+}
+
+// stored reads recs again by id, Secret fields and deleted records included.
+func (p *prober) stored(r model.Resource, recs []model.Record) ([]model.Record, error) {
+	ids := make([]any, 0, len(recs))
+	for _, rec := range recs {
+		ids = append(ids, rec["id"])
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return p.tx.List(r.Name, model.Query{
+		Filters:   []model.Filter{{Field: "id", Type: model.Ref, Op: model.In, Value: ids}},
+		SortField: "created_at", SortType: model.Time, Limit: len(ids), IncludeDeleted: true,
+	})
 }
 
 // collection probes the controls of the collection of r (create).
@@ -125,7 +149,7 @@ func Probe(ctx context.Context, s model.Store, r model.Resource, id string, offe
 			return err
 		}
 		p := newProber(tx, offers)
-		if err = p.records(ctx, r, []model.Record{rec}); err == nil {
+		if err = p.records(ctx, r, []model.Record{rec}, false); err == nil {
 			d = p.result()
 		}
 		return err

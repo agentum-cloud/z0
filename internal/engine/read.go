@@ -31,7 +31,7 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 			return err
 		}
 		p := newProber(tx, offers)
-		if err = p.records(ctx, r, []model.Record{rec}); err != nil {
+		if err = p.records(ctx, r, []model.Record{rec}, false); err != nil {
 			return err
 		}
 		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges, p)
@@ -120,7 +120,7 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		page := recs[:min(len(recs), q.Limit-1)]
 		p := newProber(tx, offers)
 		if err = p.collection(ctx, r); err == nil {
-			err = p.records(ctx, r, page)
+			err = p.records(ctx, r, page, q.Answer)
 		}
 		if err != nil {
 			return err
