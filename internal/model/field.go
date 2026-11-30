@@ -61,6 +61,9 @@ type Field struct {
 	// (CodeGenerated), z0 leaves its column out of the INSERT and the UPDATE and reads the stored row back, and a replace or a
 	// patch keeps it. It is Optional.
 	Generated bool
+	// Part, on a Ref field (an edge), says the record is a part of the record the edge names: every write of it (create, update,
+	// patch, delete, restore) bumps the version of that record, in the same transaction.
+	Part bool
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.

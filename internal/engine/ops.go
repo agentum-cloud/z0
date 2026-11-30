@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 )
 
 import "github.com/agentum-cloud/z0/internal/model"
@@ -55,20 +56,66 @@ func emit(tx model.Tx, r model.Resource, op model.Action, rec model.Record, by m
 	return tx.Enqueue(model.Message{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: string(op), Version: model.Version(rec), Actor: by.By, At: by.At})
 }
 
+// bump is the write of a Part child on one record it is part of: one version more, updated_* set, the actor among the writers
+// when the parent keeps them. It is a write of the parent in the transaction of the child, and nothing else: no hook, no rule
+// and no outbox message (the message of the child says what was written), and it does not look at deleted_at.
+func bump(tx model.Tx, parent model.Resource, id string, by model.Stamp) error {
+	old, ok, err := tx.Get(parent.Name, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("engine: the %s record that a part of it names is gone", parent.Name)
+	}
+	rec := model.StampBump(old, by)
+	if parent.Writers {
+		model.WithWriter(rec, old, by.By)
+	}
+	return update(tx, parent.Name, rec)
+}
+
+// bumpParents bumps, once each, the records that the Part edges of r name in old or in rec (a write that moves the edge bumps the
+// record it leaves and the record it joins). A /batch of three lines of one order bumps the order three times: one write, one version.
+func bumpParents(tx model.Tx, r model.Resource, old, rec model.Record, by model.Stamp) error {
+	for _, f := range r.Fields {
+		if !f.Part {
+			continue
+		}
+		var done []string
+		for _, side := range []model.Record{old, rec} {
+			id, _ := side[f.Name].(string)
+			if id == "" || slices.Contains(done, id) {
+				continue
+			}
+			done = append(done, id)
+			if err := bump(tx, r.Peers[f.Target], id, by); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // commit is the one end of every write: the new record rec names only records the actor can see (not for a delete), and
-// is then stored (inserted for a create, else updated) and its message enqueued. The scope has been tested by then: by
-// OpCreate for a create, by target for the others.
-func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, rec model.Record, by model.Stamp) (model.Record, error) {
+// is then stored (inserted for a create, else updated), the records it is a part of are bumped and its message enqueued. old is
+// the record as stored, nil for a create. The scope has been tested by then: by OpCreate for a create, by target for the others.
+func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, old, rec model.Record, by model.Stamp) (model.Record, error) {
 	if op != model.ActionDelete {
 		if err := checkTargets(ctx, tx, r, rec); err != nil {
 			return nil, err
 		}
+	}
+	if r.Writers {
+		model.WithWriter(rec, old, by.By)
 	}
 	var err error
 	if op == model.ActionCreate {
 		err = tx.Insert(r.Name, rec)
 	} else {
 		err = update(tx, r.Name, rec)
+	}
+	if err == nil {
+		err = bumpParents(tx, r, old, rec, by)
 	}
 	if err != nil {
 		return nil, err
@@ -103,7 +150,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		}
 		return nil, &model.Refusal{Resource: r.Name}
 	}
-	return commit(ctx, tx, r, model.ActionCreate, rec, by)
+	return commit(ctx, tx, r, model.ActionCreate, nil, rec, by)
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
@@ -205,7 +252,9 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 
 // stored is the end of an update and a patch: the record target left is committed.
 func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, by model.Stamp) func(old, rec model.Record) (model.Record, bool, error) {
-	return func(_, rec model.Record) (model.Record, bool, error) { return done(commit(ctx, tx, r, op, rec, by)) }
+	return func(old, rec model.Record) (model.Record, bool, error) {
+		return done(commit(ctx, tx, r, op, old, rec, by))
+	}
 }
 
 // OpUpdate makes rec (the new user fields) the record id; ok is false when
@@ -246,7 +295,7 @@ func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by 
 		if err := checkNotNamed(tx, r, id); err != nil {
 			return nil, false, err
 		}
-		return done(commit(ctx, tx, r, model.ActionDelete, model.StampDelete(old, by), by))
+		return done(commit(ctx, tx, r, model.ActionDelete, old, model.StampDelete(old, by), by))
 	})
 }
 
@@ -258,7 +307,7 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 		if model.IsLive(old) {
 			return model.Hide(r, old), true, nil
 		}
-		return done(commit(ctx, tx, r, model.ActionRestore, model.StampRestore(old, by), by))
+		return done(commit(ctx, tx, r, model.ActionRestore, old, model.StampRestore(old, by), by))
 	})
 }
 

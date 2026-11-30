@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strconv"
 	"time"
 	"uuid"
@@ -47,11 +48,75 @@ var SystemFields = []systemField{
 	systemOf("deleted_by", String, true),
 }
 
-// StripSystem removes the system fields a client sent; they are read-only.
+// WritersField is the column of a resource that keeps its writers (Resource.Writers): a text[] that may be NULL, which is the empty
+// set. It is not a system field of every table: only a resource that asks has it, and no answer holds it (see Hide).
+const WritersField = "z0_writers"
+
+// writersCodec holds the set as a text[]: a []any of strings in the Record, a []string for the driver.
+var writersCodec = codec{
+	enc: func(v any) any { return WritersOf(Record{WritersField: v}) },
+	dec: func(v any) any {
+		set := WritersOf(Record{WritersField: v})
+		if set == nil {
+			return nil
+		}
+		out := make([]any, len(set))
+		for i, a := range set {
+			out[i] = a
+		}
+		return out
+	},
+}
+
+// WritersOf is the set of writers rec holds, nil when it holds none.
+func WritersOf(rec Record) []string {
+	switch v := rec[WritersField].(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, a := range v {
+			if s, ok := a.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// WithWriter sets in rec the writers of old and the actor by, kept once and in the order of the first write; an anonymous write
+// (by "") adds none. It never changes the slice old holds.
+func WithWriter(rec, old Record, by string) {
+	set := WritersOf(old)
+	if by != "" && !slices.Contains(set, by) {
+		set = append(slices.Clone(set), by)
+	}
+	if set == nil {
+		delete(rec, WritersField)
+		return
+	}
+	out := make([]any, len(set))
+	for i, a := range set {
+		out[i] = a
+	}
+	rec[WritersField] = out
+}
+
+// StripSystem removes the system fields a client sent; they are read-only. The set of writers goes with them.
 func StripSystem(rec Record) {
 	for _, f := range SystemFields {
 		delete(rec, f.Name)
 	}
+	delete(rec, WritersField)
+}
+
+// StampBump is old as the write of a Part child leaves it: one version more and updated_* set. It changes nothing else.
+func StampBump(old Record, by Stamp) Record {
+	rec := copyRecord(old)
+	setVersion(rec, Version(old)+1)
+	by.set(rec, "updated")
+	return rec
 }
 
 // Stamp says who changed a record and when; the Store writes it into the system fields.

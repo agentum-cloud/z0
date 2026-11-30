@@ -144,6 +144,28 @@ as a resource. There is no graph engine and no traversal beyond one hop.
 A child before its parent is 400 `unknown_reference`; a failing item is 400 `invalid_batch` and rolls everything back (`errors[].index`
 says which); 101 operations are 400 `invalid_batch`.
 
+## A part of a whole
+
+An order and its lines are separate resources, so a write of a line leaves the order at its version: an approval that carries the
+order's If-Match would pass after a line went from 900 to 1. `z0.To("order", Order{}).Part()` says the line is a part of the order:
+
+- a create, update, patch, delete or restore of a line bumps the order's `version`, `updated_at` and `updated_by` in the same transaction
+  and the same write path, so a stale If-Match of the order is 412 once any of its lines changed;
+- the bump is once for each write, not for each request: a `/batch` of three lines of one order raises the order's version by three, and
+  a line that moves to another order bumps both;
+- it is a write of the order and nothing more: no hook and no rule of the order is run (the rule of the line decided), and no outbox message
+  of the order is enqueued (the line's message says what was written; a consumer that wants the order reads it);
+- a write that is refused, or rolled back with its batch, bumps nothing;
+- there is no cascade: the order is not deleted with its lines (the key stays `ON DELETE NO ACTION`, and a delete of an order that live
+  lines name is 409 `referenced`). An opt-in cascade is for later;
+- only the record the edge names is bumped, not the one that record is a part of: a part of a part does not reach the whole of the whole.
+
+The order is a hot row: every writer of one of its lines updates it, and under SERIALIZABLE two concurrent writers of lines of one order
+conflict and one is run again. The retry of the store absorbs it (a write fails with 503 only after its time budget). When lines of one order are
+written by many clients at once, measure it with `go test -run TestConcurrentLineWritersOfOneFolio -v`.
+
+An order that also keeps its writers (`Writers() bool`, [schema.md](schema.md#writers)) records the actor of each line write in the same UPDATE.
+
 ## Deleting
 
 A record that a live record names cannot be deleted: 409 `referenced` (restrict). There is no cascade yet (`OnDelete` is planned).

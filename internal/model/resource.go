@@ -33,6 +33,8 @@ type Resource struct {
 	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
 	Outbox bool
+	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
+	Writers bool
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
@@ -377,6 +379,9 @@ func edgeProblems(rs []Resource) (ps []*Problem) {
 	}
 	for _, r := range rs {
 		for _, f := range r.Fields {
+			if f.Part && f.Target == r.Name {
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: the edge %q is Part of the resource itself: a write would bump the record it writes", r.Name, EdgeName(f)))
+			}
 			if f.Type != Ref {
 				continue
 			}

@@ -30,7 +30,9 @@ type Rule = model.Rule
 // Request is what a [Rule] is asked: Actor is the id given to [WithActor] ("" when anonymous), Op what is done to Resource,
 // and IncludeDeleted is set for a get or a list that asks for deleted records too. A write to an id has Old, the record as
 // stored (a restore: deleted or not), and New, the record it leaves (nil for a delete and a restore); a create has only New;
-// a get and a list have neither. The maps are copies, with the values of a record as a client sees them: an Int is a
+// a get and a list have neither. Writers is the stored set of the actors that wrote the record of Old, or a part of it (an edge
+// with Part: a line of an order), in the order of their first write; it is there for a resource whose schema has a method
+// Writers() bool that returns true, and is nil for a create, a get, a list and any other resource. The maps are copies, with the values of a record as a client sees them: an Int is a
 // json.Number, a Time a string. The rule is not asked about an id that has no record. A write to an id that the rule refuses,
 // and whose record the actor cannot get, answers 404, as an absent id does.
 type Request = model.Request

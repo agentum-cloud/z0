@@ -18,6 +18,8 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Request` holds `Resource`, `Actor`, `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
   and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
   before and after it (see "What a rule sees of a write").
+  `Writers` is the set of actors that wrote the record of `Old`, or a part of it, for a resource that keeps one
+  ([below](#separation-of-duties-the-writers-of-a-record)).
   `At` is the time of the request, one instant for every ask of the call. A rule may use it, and a control that a document offers
   may then be refused by the write (a grant that ends in between). Everything bound to the request reads it (the stamp of a write, the window of an Idempotency-Key), and a `/batch` item i is
   stamped `At` plus i microseconds (item 0 is `At`), so the stamps order the items inside one batch.
@@ -338,6 +340,32 @@ cursor of a page binds the shape of the scope, so a grant given to one reader ne
   index `(grantee, created_at, id)`). On 100,000 documents and 100,000 grants (1,000 grantees), a reader's first page of 51 ran in 0.3 ms: the planner reads
   the grantee's grants into a hash and scans the documents in order. An `Any` cannot use the index of one of its branches for the order, so a
   reader who sees almost nothing scans the whole table before it can say so: 8 ms at 100,000 rows, linear in the table.
+
+## Separation of duties: the writers of a record
+
+A resource whose schema has `Writers() bool` returning true keeps the distinct actors that created or changed the record, or a part of it
+(an edge with `Part()`: the lines of an order), and a rule reads them as `req.Writers` on an update, a patch, a delete and a restore (nil on a
+create, a get and a list; the hook gets it too). So "the approver differs from everyone who wrote the order or a line of it" is a rule:
+
+```text
+func (Order) Writers() bool { return true }
+
+func (Order) Policy() z0.Rule {
+	return func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Op == z0.OpPatch && req.New["status"] == "approved" && req.Old["status"] != "approved" &&
+			slices.Contains(req.Writers, req.Actor) {
+			return z0.Deny(), nil // 403: whoever wrote the order or a line of it may not approve it
+		}
+		return z0.Allow(), nil
+	}
+}
+```
+
+Carol creates the order, Alice edits a line, Carol submits: Alice and Carol are refused, Dan is not. The set is the actors of the
+requests; the actors a request acts for are not recorded yet (the seam is `Principal.Claims`, for example `on_behalf_of`: a delegate would
+then need those ids added to the set too). An anonymous write adds nobody. The ceiling is switchable: a resource
+that may let a writer approve uses another rule, and the set is still kept. The set is the record of who wrote, not a promise that the
+approval is bound to the lines: that is the version (`Part()`, [relations.md](relations.md#a-part-of-a-whole)), which an approval carries as its If-Match.
 
 ## Another engine
 

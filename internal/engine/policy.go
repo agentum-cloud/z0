@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -31,6 +32,16 @@ func request(ctx context.Context, r model.Resource, op model.Action) model.Reque
 	return model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, At: model.AtFrom(ctx)}
 }
 
+// asked is req as a rule or a hook gets it: copies of Old and New, which they may keep or change, with the set of writers cut out
+// of Old (and of New) and given as Writers.
+func asked(req model.Request) model.Request {
+	req.Old, req.New = maps.Clone(req.Old), maps.Clone(req.New)
+	req.Writers = slices.Clone(model.WritersOf(req.Old))
+	delete(req.Old, model.WritersField)
+	delete(req.New, model.WritersField)
+	return req
+}
+
 // scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes).
 func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
 	if r.Policy == nil {
@@ -39,7 +50,7 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 		}
 		return nil, nil
 	}
-	req.Old, req.New = maps.Clone(req.Old), maps.Clone(req.New) // the rule may keep or change them
+	req = asked(req)
 	d, err := ask(ctx, r, rd, req)
 	if rd.dbErr != nil { // whatever the rule did with it: the transaction is to be run again, or to answer 5xx
 		return nil, rd.dbErr

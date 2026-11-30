@@ -113,6 +113,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
 | `Immutable()` | a create sets the field and no later write changes it: a replace or a patch that ends with another value (a hook's change too) is a 400 `invalid_record` with the code `immutable` at the field; the same value, or a patch that leaves it out, is fine; a delete and a restore are not affected; the explorer, `_fields` (`immutable`) and the OpenAPI description say so; z0 adds no database rule, a trigger is yours |
+| `Part()` | the record is a part of the one the edge names, as a line is of an order: every write of it bumps the version of that one, in the same transaction ([relations.md](relations.md#a-part-of-a-whole)). Experimental |
 | `Secret()` | the client writes the field and no answer holds it: see Secret below |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
@@ -213,6 +214,15 @@ What z0 does with it:
 - A declared field named `customer_id` next to the edge is refused, as is an edge whose target is not a resource of the list given to `z0.Run` (or `z0.New`).
 - Adding an edge to a resource that has rows: a required column cannot be added to them (`go run . migrate lint` says so,
   MF103). Declare the edge `Optional()` first, fill the column with the ids of live customers, then drop `Optional()`.
+
+### Writers
+
+A method `Writers() bool` that returns true makes the table of the resource keep who wrote each record: one more column, `z0_writers`
+(a nullable `text[]`), holds the distinct actors that created, changed, deleted or restored the record, or a record that is a `Part` of it,
+in the order of their first write. It is written in the same UPDATE as the write, never reset, never in an answer and never set by a
+client, and a rule or a hook reads it as `Request.Writers`
+([policy.md](policy.md#separation-of-duties-the-writers-of-a-record)). A resource that does not ask has no column and pays nothing. An
+existing table that asks later gets the column from `migrate diff` (nullable, so the rows keep their NULL, the empty set). Experimental.
 
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 

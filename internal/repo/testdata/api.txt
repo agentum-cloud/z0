@@ -50,6 +50,8 @@ func (b *EdgeBuilder) Immutable() *EdgeBuilder
 
 func (b *EdgeBuilder) Optional() *EdgeBuilder
 
+func (b *EdgeBuilder) Part() *EdgeBuilder
+
 func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
 
 func (b *EdgeBuilder) Unique() *EdgeBuilder
@@ -197,6 +199,7 @@ type Request struct {
 	IncludeDeleted  bool
 	Old, New        map[string]any
 	At              time.Time
+	Writers         []string
 }
 
 type Rule = model.Rule

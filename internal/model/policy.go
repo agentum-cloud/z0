@@ -31,13 +31,15 @@ const (
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and
 // after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form. At is the
 // time of the request, set once by the handler: the rules and hooks of one request, and of the probe that draws a document, see
-// one instant.
+// one instant. Writers is the stored set of the actors that wrote the record of Old, or a part of it (an edge with Part), for a resource
+// that keeps one (a method Writers() bool that returns true); nil for a create, a get, a list and a resource that keeps none.
 type Request struct {
 	Resource, Actor string
 	Op              Action
 	IncludeDeleted  bool
 	Old, New        map[string]any
 	At              time.Time
+	Writers         []string
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the

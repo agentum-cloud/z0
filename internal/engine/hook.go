@@ -98,8 +98,10 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 	if r.Hook == nil {
 		return nil
 	}
+	req.Old = old
+	old = maps.Clone(old) // without the writers, which the hook sees as req.Writers
+	delete(old, model.WritersField)
 	rec := maps.Clone(old)
-	req.Old = maps.Clone(old)
 	if err := callHook(ctx, tx, r, req, rec); err != nil {
 		return err
 	}
@@ -113,6 +115,7 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 // callHook calls the hook of r with rec. An error of the Reader the hook read through is the database's: it is returned as it is
 // (the Store may run the transaction again), whatever the hook did with it.
 func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
+	req = asked(req)
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)
 	defer func() {
