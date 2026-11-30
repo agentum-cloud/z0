@@ -220,19 +220,27 @@ func TestSerializableEndsInContentionAtTheBudget(t *testing.T) {
 		t.Errorf("gave up after %v and %d calls; the budget is 2s", took, calls)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	start = time.Now()
-	err = m.serializable(ctx, false, never(&calls))
-	took = time.Since(start)
-	if !errors.Is(err, errContention) && !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("at the deadline: %v", err)
+	contention := 0
+	for range 10 { // a run that the deadline falls inside of ends in the deadline's own error: most of ten tries are contention
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		start := time.Now()
+		err = m.serializable(ctx, false, never(&calls))
+		took = time.Since(start)
+		cancel()
+		if errors.Is(err, errContention) {
+			contention++
+		} else if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("at the deadline: %v", err)
+		}
+		if took < 30*time.Millisecond || took > 500*time.Millisecond {
+			t.Errorf("gave up after %v; the deadline is 100ms", took)
+		}
 	}
-	if took < 200*time.Millisecond || took > 600*time.Millisecond {
-		t.Errorf("gave up after %v; the deadline is 300ms", took)
+	if contention < 8 {
+		t.Errorf("%d of 10 ended in errContention at the deadline", contention)
 	}
 
-	ctx, cancel = context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
 	if err := m.serializable(ctx, false, never(&calls)); !errors.Is(err, context.Canceled) || errors.Is(err, errContention) {
 		t.Errorf("a cancelled request: %v, want context.Canceled", err)

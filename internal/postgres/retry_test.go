@@ -74,24 +74,31 @@ func TestAWriteThatNeverSerializesEndsInContentionAtTheBudget(t *testing.T) {
 	}
 }
 
-// The request's deadline cuts the budget: contention at the deadline, not at the budget; a cancelled request is its own error.
+// The request's deadline cuts the budget: the answer is contention at the deadline, not the deadline's own error (a run that the deadline
+// falls inside of ends in that one, so most of ten tries are enough), and well before the budget; a cancelled request is its own error.
 func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
 	s := newRunStore(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	runs := 0
-	start := time.Now()
-	err := s.RunForTest(ctx, alwaysSerialization(&runs))
-	took := time.Since(start)
-	// contention, or the deadline itself when it fell inside a run (the request is over either way)
-	if !errors.Is(err, model.ErrContention) && !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err %v, want ErrContention", err)
+	runs, contention := 0, 0
+	for range 10 {
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		start := time.Now()
+		err := s.RunForTest(ctx, alwaysSerialization(&runs))
+		took := time.Since(start)
+		cancel()
+		if errors.Is(err, model.ErrContention) {
+			contention++
+		} else if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err %v, want ErrContention", err)
+		}
+		if took < 30*time.Millisecond || took > 500*time.Millisecond {
+			t.Errorf("gave up after %v; the deadline is 100ms", took)
+		}
 	}
-	if took < 200*time.Millisecond || took > 600*time.Millisecond {
-		t.Errorf("gave up after %v; the deadline is 300ms", took)
+	if contention < 8 {
+		t.Errorf("%d of 10 ended in ErrContention at the deadline; the others in the deadline's error", contention)
 	}
 
-	ctx, cancel = context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
 	if err := s.RunForTest(ctx, alwaysSerialization(&runs)); !errors.Is(err, context.Canceled) || errors.Is(err, model.ErrContention) {
 		t.Errorf("a cancelled request: %v, want context.Canceled", err)
