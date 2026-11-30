@@ -114,9 +114,9 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 //
 // WithHandler may be given several times, so that several modules each react to a write. An event goes to every handler whose resources
 // include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
-// one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do its effect
-// once per [Event.ID]. A handler keys each step it writes back or sends by [Event.ID], its own name and the step ("<Event.ID>:<handler>:<step>"), or
-// two handlers that write back for one event would collide on the Idempotency-Key. examples/flow runs two handlers this way. A nil h is refused.
+// one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
+// effect once per event. A handler keys each step it writes back or sends by [Event.ID], its own name and the step ("<Event.ID>:<handler>:<step>"), or
+// two handlers that write back for one event would collide on the Idempotency-Key. A nil h is refused.
 func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option {
 	return func(c *config) {
 		if h == nil {

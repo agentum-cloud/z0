@@ -42,6 +42,7 @@ func TestMain(m *testing.M) {
 type fakeProvider struct {
 	mu      sync.Mutex
 	fails   int
+	during  func() // called once, by the first charge, after the provider took the key and before it answers
 	calls   int
 	charged int
 	seen    map[string]string
@@ -60,6 +61,10 @@ func (p *fakeProvider) Charge(_ context.Context, key string, cents int64) (strin
 	}
 	p.charged++
 	p.seen[key] = fmt.Sprintf("rcpt-%d-%d", cents, p.charged)
+	if d := p.during; d != nil {
+		p.during = nil
+		defer d() // after the lock is released: d makes requests
+	}
 	return p.seen[key], nil
 }
 
@@ -73,6 +78,7 @@ type env struct {
 	app  *z0.App
 	fx   *flow.Effects
 	prov *fakeProvider
+	api  atomic.Pointer[http.Handler] // the handler the handlers are given, caught by the first event
 }
 
 // scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG, and drops it with the test; the test is skipped when none answers.
@@ -146,6 +152,10 @@ func eachStore(t *testing.T, configure func(*env), f func(t *testing.T, e *env))
 				configure(e)
 			}
 			opts := flow.Options(e.fx)
+			opts = append(opts, z0.WithHandler(func(_ context.Context, api http.Handler, _ z0.Event) error {
+				e.api.Store(&api)
+				return nil
+			}, "order"))
 			if store == "memory" {
 				opts = append(opts, z0.InMemory())
 			} else {
@@ -366,6 +376,172 @@ func TestAMoveTheActorMayNotMake(t *testing.T) {
 		other := e.create(t, flow.Clerk, 100) // the same manager may pay an order another created
 		if c, b := e.move(flow.Manager, other, "pay", 1, ""); c != http.StatusOK {
 			t.Errorf("the manager pays the order of another: %d %s", c, b)
+		}
+	})
+}
+
+// internal is the handler the handlers are given, once an order has made an event.
+func (e *env) internal(t *testing.T) http.Handler {
+	t.Helper()
+	eventually(t, "an event", func() bool { return e.api.Load() != nil })
+	return *e.api.Load()
+}
+
+// asBot is a request the handlers make: the actor is set by WithActor, and no token is involved.
+func (e *env) asBot(t *testing.T, method, path, body string, hdr ...string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequestWithContext(z0.WithActor(context.Background(), flow.Bot), method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	e.internal(t).ServeHTTP(w, req)
+	return w.Code, w.Body.String()
+}
+
+// version is the version of the order now.
+func (e *env) version(t *testing.T, id string) int {
+	t.Helper()
+	c, b := e.do(flow.Clerk, "GET", "/orders/"+id, "")
+	var o struct{ Version int }
+	if c != http.StatusOK || json.Unmarshal([]byte(b), &o) != nil {
+		t.Fatalf("get: %d %s", c, b)
+	}
+	return o.Version
+}
+
+// (g) The order is shipped while the provider is down and the event waits: the receipt is still written, at the version the order has
+// by then. A 412 on the write-back is a retry, not done: the order ends shipped, charged once, with its receipt.
+func TestTheReceiptIsWrittenAfterTheOrderMovedOn(t *testing.T) {
+	eachStore(t, func(e *env) { e.prov.fails = 1 }, func(t *testing.T, e *env) {
+		id := e.create(t, flow.Clerk, 300)
+		if c, b := e.move(flow.Manager, id, "pay", 1, ""); c != http.StatusOK {
+			t.Fatalf("pay: %d %s", c, b)
+		}
+		if c, b := e.move(flow.Clerk, id, "ship", 2, ""); c != http.StatusOK { // during the 1 s back-off of the first failure
+			t.Fatalf("ship: %d %s", c, b)
+		}
+		eventually(t, "the receipt", e.receipt(t, id))
+		if st, r := e.order(t, id); st != "shipped" || r != "rcpt-300-1" {
+			t.Errorf("status %q receipt %q", st, r)
+		}
+		if _, charged := e.prov.count(); charged != 1 {
+			t.Errorf("the provider charged %d times", charged)
+		}
+	})
+}
+
+// (g2) The order moves on after the handler read it, during the call of the provider: the write-back is a 412, which is a retry; the
+// event comes again, the step is finished (no second charge), and the receipt is written at the new version.
+func TestAConflictOnTheReceiptIsARetry(t *testing.T) {
+	eachStore(t, nil, func(t *testing.T, e *env) {
+		id := e.create(t, flow.Clerk, 600)
+		e.prov.mu.Lock()
+		e.prov.during = func() {
+			if c, b := e.move(flow.Clerk, id, "ship", 2, ""); c != http.StatusOK {
+				t.Errorf("ship: %d %s", c, b)
+			}
+		}
+		e.prov.mu.Unlock()
+		if c, b := e.move(flow.Manager, id, "pay", 1, ""); c != http.StatusOK {
+			t.Fatalf("pay: %d %s", c, b)
+		}
+		eventually(t, "the receipt", e.receipt(t, id))
+		if st, r := e.order(t, id); st != "shipped" || r != "rcpt-600-1" {
+			t.Errorf("status %q receipt %q", st, r)
+		}
+		if calls, charged := e.prov.count(); calls != 1 || charged != 1 {
+			t.Errorf("the provider was called %d times and charged %d", calls, charged)
+		}
+	})
+}
+
+// (h) The handler is given an event again after it wrote the receipt: the key of the write-back makes it a replay, so the order is not
+// written a second time, and the provider is not asked again.
+func TestAnEventDeliveredAgainWritesBackOnce(t *testing.T) {
+	eachStore(t, nil, func(t *testing.T, e *env) {
+		id := e.create(t, flow.Clerk, 450)
+		ev := z0.Event{ID: "ev-1", Resource: "order", RecordID: id, Op: z0.OpPatch, Actor: flow.Manager, Action: "pay"}
+		for i := 0; i < 2; i++ {
+			if err := e.fx.Charge(context.Background(), e.internal(t), ev); err != nil {
+				t.Fatalf("delivery %d: %v", i+1, err)
+			}
+		}
+		if v := e.version(t, id); v != 2 { // the create, one receipt
+			t.Errorf("the order is at version %d: the receipt was written twice", v)
+		}
+		if st, r := e.order(t, id); st != "new" || r != "rcpt-450-1" {
+			t.Errorf("status %q receipt %q", st, r)
+		}
+		if calls, charged := e.prov.count(); calls != 1 || charged != 1 {
+			t.Errorf("the provider was called %d times and charged %d", calls, charged)
+		}
+	})
+}
+
+// (i) The bot is no token, and as an actor it may write the receipt and nothing else; a clerk may not write the receipt.
+func TestTheBotMayWriteOnlyTheReceipt(t *testing.T) {
+	eachStore(t, nil, func(t *testing.T, e *env) {
+		id := e.create(t, flow.Clerk, 100)
+		if c, b := e.do(flow.Bot, "PATCH", "/orders/"+id, `{"receipt":"x"}`, "If-Match", `"1"`); c != http.StatusUnauthorized {
+			t.Errorf("the bot as a bearer token: %d %s", c, b)
+		}
+		if c, b := e.do(flow.Clerk, "PATCH", "/orders/"+id, `{"receipt":"forged"}`, "If-Match", `"1"`); c != http.StatusForbidden {
+			t.Errorf("a clerk writes the receipt: %d %s", c, b)
+		}
+		if c, b := e.asBot(t, "PATCH", "/orders/"+id, `{"total":1}`, "If-Match", `"1"`); c != http.StatusForbidden {
+			t.Errorf("the bot writes the total: %d %s", c, b)
+		}
+		if c, b := e.asBot(t, "PATCH", "/orders/"+id, `{"receipt":"r","total":1}`, "If-Match", `"1"`); c != http.StatusForbidden {
+			t.Errorf("the bot writes the receipt and the total: %d %s", c, b)
+		}
+		if c, b := e.asBot(t, "PATCH", "/orders/"+id, `{"receipt":"r"}`, "If-Match", `"1"`); c != http.StatusOK {
+			t.Errorf("the bot writes the receipt: %d %s", c, b)
+		}
+	})
+}
+
+// (j) A PATCH that makes an edge is that move, and the Rule of the move decides (docs/lifecycle.md, section 1): `reopen` is every edge,
+// so only the admin may PATCH a new order to shipped. A create starts at the default, and an order is paid once.
+func TestAPatchThatMakesAnEdgeIsDecidedByItsMove(t *testing.T) {
+	eachStore(t, nil, func(t *testing.T, e *env) {
+		id := e.create(t, flow.Clerk, 100)
+		if c, b := e.do(flow.Clerk, "PATCH", "/orders/"+id, `{"status":"shipped"}`, "If-Match", `"1"`); c != http.StatusForbidden {
+			t.Errorf("a clerk patches new to shipped: %d %s", c, b)
+		}
+		if c, b := e.do(flow.Admin, "PATCH", "/orders/"+id, `{"status":"shipped"}`, "If-Match", `"1"`); c != http.StatusOK {
+			t.Fatalf("an admin patches new to shipped: %d %s", c, b)
+		}
+		if c, b := e.move(flow.Manager, id, "pay", 2, ""); c != http.StatusForbidden { // no edge shipped to paid: no move, so the plain patch, which no rule allows
+			t.Errorf("pay a shipped order: %d %s", c, b)
+		}
+		if st, _ := e.order(t, id); st != "shipped" {
+			t.Errorf("status %q", st)
+		}
+		if c, b := e.do(flow.Clerk, "POST", "/orders", `{"number":"PO-2","total":1,"status":"paid"}`); c != http.StatusBadRequest || !strings.Contains(b, "move_refused") {
+			t.Errorf("a create with status paid: %d %s", c, b)
+		}
+	})
+}
+
+// (k) A move leaves only from the values it names: a new order is not shipped, a paid order may still be cancelled.
+func TestAMoveLeavesOnlyFromItsValues(t *testing.T) {
+	eachStore(t, nil, func(t *testing.T, e *env) {
+		id := e.create(t, flow.Clerk, 100)
+		if c, b := e.move(flow.Clerk, id, "ship", 1, ""); c < 400 || c >= 500 {
+			t.Errorf("ship a new order: %d %s", c, b)
+		}
+		if st, _ := e.order(t, id); st != "new" {
+			t.Errorf("status %q after the refused ship", st)
+		}
+		e.move(flow.Manager, id, "pay", 1, "")
+		eventually(t, "the receipt", e.receipt(t, id))
+		if c, b := e.move(flow.Clerk, id, "cancel", e.version(t, id), `{"cancel_reason":"changed their mind"}`); c != http.StatusOK {
+			t.Errorf("cancel a paid order: %d %s", c, b)
+		}
+		if st, _ := e.order(t, id); st != "cancelled" {
+			t.Errorf("status %q", st)
 		}
 	})
 }

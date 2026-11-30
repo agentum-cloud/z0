@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,10 +23,10 @@ import (
 
 // The actors. A token is its actor's id, to keep the example short: a real Verifier checks a signature.
 const (
-	Clerk   = "clara" // creates, ships and cancels
-	Manager = "mona"  // the same, and pays (never an order they created themselves)
-	Admin   = "ada"   // reopens
-	Bot     = "flow-bot"
+	Clerk   = "clara"    // creates, ships and cancels
+	Manager = "mona"     // the same, and pays (never an order they created themselves)
+	Admin   = "ada"      // reopens
+	Bot     = "flow-bot" // the handlers' actor: never a token, they act as Bot through z0.WithActor
 )
 
 // API is the audience of the tokens.
@@ -34,7 +35,7 @@ const API = "https://api.example.com"
 // Verify is the Verifier: the token is the actor.
 func Verify(_ context.Context, token string) (z0.Principal, error) {
 	switch token {
-	case Clerk, Manager, Admin, Bot:
+	case Clerk, Manager, Admin:
 		return z0.Principal{Actor: token, Audience: []string{API}}, nil
 	}
 	return z0.Principal{}, z0.ErrInvalidToken
@@ -87,11 +88,22 @@ func (Order) Policy() z0.Rule {
 			return allowIf(staff), nil
 		case req.Move == "reopen":
 			return allowIf(a == Admin), nil
-		case req.Op == z0.OpPatch && req.Move == "": // the write back of a handler
-			return allowIf(a == Bot), nil
+		case req.Op == z0.OpPatch && req.Move == "": // the write back of a handler: the receipt and no other field
+			return allowIf(a == Bot && onlyReceipt(req.Old, req.New)), nil
 		}
 		return z0.Deny(), nil
 	}
+}
+
+// onlyReceipt is true when no field but the receipt differs between the record before and after (z0 itself moves version, updated_at
+// and updated_by).
+func onlyReceipt(old, next map[string]any) bool {
+	for k, v := range next {
+		if k != "receipt" && k != "version" && k != "updated_at" && k != "updated_by" && !reflect.DeepEqual(v, old[k]) {
+			return false
+		}
+	}
+	return true
 }
 
 func allowIf(ok bool) z0.Decision {
@@ -141,7 +153,7 @@ type Effects struct {
 }
 
 // Step does do once for key: the stored answer if the step is finished, else do, then the answer is kept.
-// ponytail: two deliveries of one event at the same time may both run do; the runner delivers one at a time, a database row with a unique key closes it.
+// ponytail: two deliveries of one event at the same time may both run do; two instances may run one event at once after a lease ends; a database row with a unique key closes it.
 func (f *Effects) Step(key string, do func() (string, error)) (string, error) {
 	f.mu.Lock()
 	v, ok := f.rows[key]
@@ -170,28 +182,41 @@ func (f *Effects) Step(key string, do func() (string, error)) (string, error) {
 // Charge is the handler of the move "pay": step 1 asks the provider (key Event.ID:charge:1), step 2 writes the receipt back to the
 // order through the API as Bot (key Event.ID:charge:2). A failure of either returns the error: the event is delivered again, and the
 // steps that are finished are not done again.
+//
+// The receipt is written at the version the order has when the handler reads it, not the version of the event: the order may move on (a
+// clerk ships it) while the provider is down and the event waits. If it moves after the read, the write is a 412, and a conflict is a
+// retry, never "done": the error brings the event again, which reads the order again and keeps the receipt (the step is finished).
 func (f *Effects) Charge(ctx context.Context, api http.Handler, e z0.Event) error {
 	if e.Action != "pay" || e.Actor == Bot {
 		return nil
 	}
-	code, body := call(ctx, api, "GET", "/orders/"+e.RecordID, "", nil)
-	var o struct{ Total int64 }
-	if code != http.StatusOK || json.Unmarshal([]byte(body), &o) != nil {
-		return fmt.Errorf("read the order: %d %s", code, body)
+	o, err := readOrder(ctx, api, e.RecordID)
+	if err != nil {
+		return err
 	}
 	key := e.ID + ":charge:1"
 	receipt, err := f.Step(key, func() (string, error) { return f.Provider(ctx, key, o.Total) })
 	if err != nil {
 		return err
 	}
-	code, body = call(ctx, api, "PATCH", "/orders/"+e.RecordID, `{"receipt":"`+receipt+`"}`, map[string]string{
-		"If-Match":        fmt.Sprintf(`"%d"`, e.Version),
+	code, body := call(ctx, api, "PATCH", "/orders/"+e.RecordID, `{"receipt":"`+receipt+`"}`, map[string]string{
+		"If-Match":        fmt.Sprintf(`"%d"`, o.Version),
 		"Idempotency-Key": e.ID + ":charge:2",
 	})
-	if code/100 != 2 && code != http.StatusPreconditionFailed { // 412: the order moved on, so the receipt is not wanted: done
+	if code/100 != 2 {
 		return fmt.Errorf("write the receipt: %d %s", code, body)
 	}
 	return nil
+}
+
+type orderNow struct{ Total, Version int64 }
+
+func readOrder(ctx context.Context, api http.Handler, id string) (o orderNow, err error) {
+	code, body := call(ctx, api, "GET", "/orders/"+id, "", nil)
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &o) != nil {
+		return o, fmt.Errorf("read the order: %d %s", code, body)
+	}
+	return o, nil
 }
 
 // Notify is the second handler of the move "pay": one step (key Event.ID:notify:1) that counts a notice.

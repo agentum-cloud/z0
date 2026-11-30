@@ -37,8 +37,8 @@ resource that is not named leaves no row in it. A restore of a record that is no
   app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
   Any number of instances on one database may run; each message is held by one runner at a time within its lease. The lease
   is timed by the clocks of the instances (a claim writes the end of the lease from its own clock, and another instance
-  compares it with its own), so a clock that runs ahead shortens the lease and makes a second delivery more frequent; `h`
-  is idempotent by `Event.ID` anyway.
+  compares it with its own), so a clock that runs ahead shortens the lease and makes a second delivery more frequent; each
+  step of `h` must be safe to run again (see "One key for each step").
 - **A success is never lost.** When `h` returns nil the message is delivered, even if its lease ended meanwhile and another
   runner holds it, has put it back to `pending` or has buried it: a `dead` message can still become `delivered` by a late
   success. Whatever counts, alerts on or runs again `dead` messages must expect that. A failure of a runner that lost its
@@ -112,6 +112,12 @@ uses the answer if the row is there; else it calls the provider with the key, th
   skipped, the failed one tried again.
 - **Two handlers.** When one fails, both get the message again. Each finds its own keys, so the one that succeeded does not run its
   effect again.
+- **Two runs at the same time.** After a lease ends the first run may still be going (another instance, a `Close` that lets the
+  handler run on, a fast clock), and both runs miss the row and both call. The key alone does not stop that: a provider that takes
+  the key makes the second call a replay, and your table needs a unique key (`INSERT ... ON CONFLICT DO NOTHING`, or the
+  primary key error read as done); a target that takes no key (plain SMTP, a webhook without one) can run the step twice.
+- **The provider forgets.** "The provider replays its first answer" holds only inside its key window (often 24 hours). A dead
+  message you run again by hand after it may charge again: keep your own record of the answer, and read it first.
 
 `examples/flow` runs these cases on the memory store and on PostgreSQL: the provider that fails twice, the handler that stops after
 the provider answered, and two handlers of which one fails.
