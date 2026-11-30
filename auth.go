@@ -391,7 +391,7 @@ type cacheWriter struct {
 }
 
 func (c *cacheWriter) fix(code int) {
-	if c.sent {
+	if c.sent || code < 200 { // a 1xx (103 Early Hints) is not the answer: the headers are fixed at the final one
 		return
 	}
 	c.sent = true
