@@ -285,12 +285,12 @@ func TestMintEscalation(t *testing.T) {
 		"actor in the body":      {`{` + ok + `,"actor":"` + bid + `"}`, 400},
 		"two documents":          {`{` + ok + `}{}`, 400},
 		"not json":               {`name=x`, 400},
-		"unknown scope":          {`{"name":"k","scopes":["admin"],"audience":["` + resource + `"]}`, 422},
-		"scope with a space":     {`{"name":"k","scopes":["notes:read notes:write"],"audience":["` + resource + `"]}`, 422},
-		"no scope":               {`{"name":"k","scopes":[],"audience":["` + resource + `"]}`, 422},
-		"no audience":            {`{"name":"k","scopes":["notes:read"],"audience":[]}`, 422},
-		"no name":                {`{"name":"","scopes":["notes:read"],"audience":["` + resource + `"]}`, 422},
-		"expiry in the past":     {`{` + ok + `,"expires_at":"2020-01-01T00:00:00Z"}`, 422},
+		"unknown scope":          {`{"name":"k","scopes":["admin"],"audience":["` + resource + `"]}`, 400},
+		"scope with a space":     {`{"name":"k","scopes":["notes:read notes:write"],"audience":["` + resource + `"]}`, 400},
+		"no scope":               {`{"name":"k","scopes":[],"audience":["` + resource + `"]}`, 400},
+		"no audience":            {`{"name":"k","scopes":["notes:read"],"audience":[]}`, 400},
+		"no name":                {`{"name":"","scopes":["notes:read"],"audience":["` + resource + `"]}`, 400},
+		"expiry in the past":     {`{` + ok + `,"expires_at":"2020-01-01T00:00:00Z"}`, 400},
 		"another audience":       {`{"name":"k","scopes":["notes:read"],"audience":["https://evil.example"]}`, 403},
 		"all that the login has": {`{"name":"k","scopes":["notes:read","notes:write","identity:keys"],"audience":["` + resource + `","` + resource + `/mcp"]}`, 201},
 	} {
@@ -447,7 +447,7 @@ func TestMaxKeyTTL(t *testing.T) {
 	if out["expires_at"] == nil {
 		t.Errorf("no expires_at in the answer: %v", out)
 	}
-	r.mint(t, acc, pre+`,"expires_at":"`+time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339)+`"}`, 422)
+	r.mint(t, acc, pre+`,"expires_at":"`+time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339)+`"}`, 400)
 	r.mint(t, acc, pre+`,"expires_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`, 201)
 	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at > now() + interval '23 hours' AND expires_at < now() + interval '25 hours'`); n != 1 {
 		t.Errorf("the default life: %d", n)
@@ -540,7 +540,48 @@ func TestMintBodyCap(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	c, out, _ := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","scopes":["notes:read"],"audience":["`+resource+`"]}`)
-	if c != 400 {
+	if c != 413 || out["code"] != "body_too_large" {
 		t.Errorf("a 1 MiB body: %d %v", c, out)
+	}
+}
+
+// The Location of a new key is a reference relative to the request URL, so it is right whatever the path in front of the module is: here
+// a proxy that removes /api (the module cannot see it), where the absolute "/api_keys/<id>" it used to send was a 404.
+func TestMintLocationFollowsTheBasePath(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	proxy := httptest.NewServer(http.StripPrefix("/api", r.srv.Config.Handler))
+	t.Cleanup(proxy.Close)
+	send := func(method, url, body string) *http.Response {
+		req, _ := http.NewRequest(method, url, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+acc)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = res.Body.Close() })
+		return res
+	}
+	minted := proxy.URL + "/api/auth/keys"
+	res := send("POST", minted, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	if res.StatusCode != 201 {
+		t.Fatalf("mint: %d", res.StatusCode)
+	}
+	at, err := res.Request.URL.Parse(res.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	var rec map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&rec)
+	id, _ = rec["id"].(string)
+	if want := proxy.URL + "/api/api_keys/" + id; id == "" || at.String() != want {
+		t.Fatalf("Location %q resolves to %s, want %s", res.Header.Get("Location"), at, want)
+	}
+	if got := send("GET", at.String(), ""); got.StatusCode != 200 {
+		t.Errorf("GET %s: %d", at, got.StatusCode)
 	}
 }

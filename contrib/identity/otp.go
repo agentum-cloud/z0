@@ -146,12 +146,12 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.Purpose != PurposeVerify && b.Purpose != PurposeReset {
-		problem(w, http.StatusBadRequest, "invalid_request", "the purpose must be verify or reset", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the purpose must be verify or reset", 0)
 		return
 	}
 	key, err := EmailKey(b.Email)
 	if err != nil {
-		problem(w, http.StatusBadRequest, "invalid_request", "the email is not accepted", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
 		return
 	}
 	if !m.sendGate(w, r, key) {
@@ -159,8 +159,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, err := newChallenge()
 	if err != nil {
-		slog.Error("identity: no randomness", "error", err)
-		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		busy(w, "no randomness", err)
 		return
 	}
 	var uid, to *string
@@ -169,8 +168,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, b.Purpose, otpTTL.Seconds()).Scan(&uid, &to)
 	})
 	if err != nil {
-		slog.Error("identity: a challenge could not be made", "error", err)
-		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		busy(w, "a challenge could not be made", err)
 		return
 	}
 	if uid != nil && to != nil {

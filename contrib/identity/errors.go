@@ -39,8 +39,8 @@ func invalidCredentials(w http.ResponseWriter) {
 	problem(w, http.StatusUnauthorized, "invalid_credentials", "the email or the password is wrong", 0)
 }
 
-// busy answers 503 for a database or pool error, as a problem; the client may retry.
-func busy(w http.ResponseWriter, err error) {
-	slog.Error("identity: the database could not answer", "error", err)
+// busy logs what failed and answers 503 as a problem; the client may retry.
+func busy(w http.ResponseWriter, what string, err error) {
+	slog.Error("identity: "+what, "error", err)
 	problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
 }

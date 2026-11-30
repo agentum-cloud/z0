@@ -38,7 +38,10 @@ z0.Run([]z0.Interface{User{}, Note{}, identity.APIKey{}}, append(id.Options(),
 
 ## The flows
 
-Paths are under `Config.Prefix`. A body that is not what the route takes is a 400 `invalid_request`. The throttled routes answer 429 `too_many_attempts` with
+Paths are under `Config.Prefix`. The JSON routes answer a fault of the request with the status and the code core gives the same fault: 413 `body_too_large` (a body
+over 16 KiB), 400 `invalid_body` (not one JSON object, or data after it), 400 `invalid_record` (a member the route does not take, one of the wrong type, or a value it refuses),
+404 `no_such_path` (`/signup` while `SignupOpen` is off), 500 `internal_error` (a token that could not be issued). `/token` and `/revoke` keep the OAuth shape of RFC 6749 on purpose
+(`{"error": "invalid_request"}` and the like, form bodies, 400 and 503 `temporarily_unavailable`), as the clients of that protocol expect. The throttled routes answer 429 `too_many_attempts` with
 `Retry-After`, and 503 when a decision cannot be made (the module fails closed).
 
 | Route | Takes | Answers |
@@ -49,7 +52,7 @@ Paths are under `Config.Prefix`. A body that is not what the route takes is a 40
 | `POST /login` | `{email, password}` | 200 `{access_token, token_type, expires_in, refresh_token, scope}`; 401 `invalid_credentials`, the same for a wrong password, an unknown email, a disabled user and an unverified one |
 | `POST /token` | form `grant_type=refresh_token&refresh_token=...` | 200 a new pair (the old refresh token is used up); 400 `{"error":"invalid_grant"}` or `invalid_target` |
 | `POST /revoke` | form `token=...` | 200 `{}` for any token, known or not; the family of an access or refresh token, or the key, is dead |
-| `POST /keys` | Bearer access token with the scope `identity:keys`, a login of the last 10 minutes; `{name, scopes, audience, expires_at?}` | 201 with the key, **shown once**; 403 `login_required` for an older login, 403 for a scope or audience the caller lacks; 409 at 100 keys; 422 for a scope the module does not have |
+| `POST /keys` | Bearer access token with the scope `identity:keys`, a login of the last 10 minutes; `{name, scopes, audience, expires_at?}` | 201 with the key, **shown once**; 403 `login_required` for an older login, 403 for a scope or audience the caller lacks; 409 at 100 keys; 400 `invalid_record` for a scope the module does not have, a past `expires_at` or one later than `WithMaxKeyTTL`. `Location` is `../api_keys/{id}`, a reference to resolve against the request URL, so it is right behind a proxy that removes a base path |
 | `POST /password` | Bearer access token; `{current?, new}` | 204, and the user's other sessions end. 403 `login_required` (with a `WWW-Authenticate` step-up challenge) when there is no `current` and the login is older than 10 minutes; 403 `invalid_credentials` for a wrong `current`, even with a fresh login; 403 for a key; 401 `unauthorized` for a dead token |
 | `POST /email` | Bearer access token; `{email, current?}` | 202 `{challenge, expires_in}`, the same for a free and a taken address; the code goes to the new address and `POST /otp/verify` with purpose `change` finishes it (204). Refused as `/password` is: `login_required`, `invalid_credentials`, 401 |
 

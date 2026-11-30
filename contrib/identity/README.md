@@ -113,8 +113,8 @@ come from a **login within the last 10 minutes** (`auth_time`): an older session
 and never makes it fresh), gets 403 `login_required` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, and
 the detail says to log in again, so a stolen session cannot mint a key that outlives it. The key's user is the
 caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
-422 for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default none: a key may never expire) caps the life: a key
-with no `expires_at` gets `now + d`, one that asks for later is a 422. The route reads the caller's token inside its own transaction, so a revoke or a reset
+400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default none: a key may never expire) caps the life: a key
+with no `expires_at` gets `now + d`, one that asks for later is a 400 `invalid_record`. The route reads the caller's token inside its own transaction, so a revoke or a reset
 that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
 Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
 does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
@@ -144,7 +144,7 @@ first with someone else's address and a password of their own would own the acco
 application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with
 `CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one.
 
-`POST /signup` (only with `SignupOpen`; otherwise 404 `not_found`): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
+`POST /signup` (only with `SignupOpen`; otherwise 404 `no_such_path`): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
 same statements and the same time, no second user, no change to the first. The new user is unverified, and gets a verify code through the
 `Sender` (see below); the owner of a taken address gets a message with no code (`account_exists`).
 

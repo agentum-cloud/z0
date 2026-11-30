@@ -7,8 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -130,18 +128,11 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b mintBody
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&b); err != nil {
-		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with name, scopes, audience and expires_at", 0)
-		return
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object", 0)
+	if !decode(w, r, &b, "name, scopes, audience and expires_at") {
 		return
 	}
 	if msg := m.checkMint(b); msg != "" {
-		problem(w, http.StatusUnprocessableEntity, "invalid_record", msg, 0)
+		problem(w, http.StatusBadRequest, "invalid_record", msg, 0)
 		return
 	}
 	if m.opt.maxKey > 0 && b.ExpiresAt == nil { // WithMaxKeyTTL: a key with no end gets the longest one
@@ -151,8 +142,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 	res, ref, err := m.mintKey(r.Context(), tokenID, p.Actor, b)
 	switch {
 	case err != nil:
-		slog.Error("identity: a key could not be made", "error", err)
-		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		busy(w, "a key could not be made", err)
 	case ref != nil && ref.scope != "":
 		insufficient(w, ref.scope)
 	case ref != nil:
@@ -161,7 +151,9 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 		}
 		problem(w, ref.status, ref.code, ref.detail, 0)
 	default:
-		w.Header().Set("Location", "/api_keys/"+res.id)
+		// A reference relative to the request URL, with as many "../" as the Prefix has segments: right behind a proxy that removes a
+		// base path (WithBasePath) or under http.StripPrefix, which the module cannot see.
+		w.Header().Set("Location", strings.Repeat("../", strings.Count(m.cfg.Prefix, "/"))+"api_keys/"+res.id)
 		writeJSON(w, http.StatusCreated, map[string]any{"id": res.id, "key": res.key, "prefix": res.key[:10], "name": b.Name,
 			"scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.created})
 	}

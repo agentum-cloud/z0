@@ -17,37 +17,56 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// maxBody is the largest body of a JSON route: a password of 1024 bytes escaped as \uXXXX is 6 KiB.
+const maxBody = 16 << 10
+
+var errTrailing = errors.New("data after the JSON object")
+
 type credentials struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
-// read decodes the one JSON object of the body (at most 16 KiB: a password of 1024 bytes escaped as \uXXXX is 6 KiB) and checks
+// read decodes the one JSON object of the body and checks
 // the password length. It answers the error itself and returns false.
 func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
 	if !decode(w, r, &c, "email and password") {
 		return c, false
 	}
 	if len(c.Password) < minPassword || len(c.Password) > maxPassword {
-		problem(w, http.StatusBadRequest, "invalid_request", "the password must be 8 to 1024 bytes", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
 		return c, false
 	}
 	return c, true
 }
 
-// decode reads the one JSON object of the body into v (at most 16 KiB, no unknown member). It answers 400 itself and returns false.
+// decode reads the one JSON object of the body into v (at most 16 KiB, no unknown member). It answers as the core does and returns
+// false: 413 body_too_large, 400 invalid_body for what is not one JSON object, 400 invalid_record for a member the route does not take
+// or one of the wrong type.
 func decode(w http.ResponseWriter, r *http.Request, v any, members string) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with "+members, 0)
-		return false
+	err := dec.Decode(v)
+	if err == nil {
+		if _, e := dec.Token(); !errors.Is(e, io.EOF) {
+			err = errors.Join(errTrailing, e)
+		}
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		problem(w, http.StatusBadRequest, "invalid_request", "the body must be one JSON object with "+members, 0)
-		return false
+	var tooBig *http.MaxBytesError
+	var wrongType *json.UnmarshalTypeError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &tooBig):
+		problem(w, http.StatusRequestEntityTooLarge, "body_too_large", "body is larger than "+strconv.Itoa(maxBody)+" bytes", 0)
+	case strings.HasPrefix(err.Error(), "json: unknown field "): // encoding/json has no type for it
+		problem(w, http.StatusBadRequest, "invalid_record", strings.TrimPrefix(err.Error(), "json: "), 0)
+	case errors.As(err, &wrongType) && wrongType.Field != "": // "" is a value that is no object at all
+		problem(w, http.StatusBadRequest, "invalid_record", "the member "+strconv.Quote(wrongType.Field)+" has the wrong type", 0)
+	default:
+		problem(w, http.StatusBadRequest, "invalid_body", "the body must be one JSON object with "+members, 0)
 	}
-	return true
+	return false
 }
 
 // gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.
@@ -60,8 +79,7 @@ func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, 
 func refuse(w http.ResponseWriter, ok bool, retry time.Duration, err error) bool {
 	switch {
 	case err != nil:
-		slog.Error("identity: the throttle could not decide", "error", err)
-		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		busy(w, "the throttle could not decide", err)
 	case !ok:
 		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", retry)
 	default:
@@ -83,7 +101,7 @@ func hashFailed(w http.ResponseWriter, err error) {
 // in both cases, for a taken address with no user, so that nobody can use it.
 func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	if !m.cfg.SignupOpen {
-		problem(w, http.StatusNotFound, "not_found", "no such route", 0)
+		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
 	c, ok := read(w, r)
@@ -92,7 +110,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := EmailKey(c.Email)
 	if err != nil {
-		problem(w, http.StatusBadRequest, "invalid_request", "the email is not accepted", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
 		return
 	}
 	if !m.gate(w, r, "signup", key, false) || !m.sendGate(w, r, key) {
@@ -105,8 +123,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, err := newChallenge()
 	if err != nil {
-		slog.Error("identity: no randomness", "error", err)
-		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		busy(w, "no randomness", err)
 		return
 	}
 	var made, taken *string
@@ -115,8 +132,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		return tx.QueryRow(r.Context(), signupSQL, c.Email, key, hash, ch.id, ch.digest, otpTTL.Seconds()).Scan(&made, &taken)
 	})
 	if err != nil {
-		slog.Error("identity: signup failed", "error", err)
-		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		busy(w, "signup failed", err)
 		return
 	}
 	switch {
@@ -148,8 +164,7 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	var found bool
 	if valid {
 		if acct, stored, found, err = m.account(r.Context(), key); err != nil {
-			slog.Error("identity: reading the account failed", "error", err)
-			problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+			busy(w, "reading the account failed", err)
 			return
 		}
 	}
@@ -183,8 +198,7 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 	if m.cfg.Tokens == nil {
 		p, err := m.loginPair(r.Context(), userID, amr)
 		if err != nil {
-			slog.Error("identity: issuing a token failed", "error", err)
-			problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+			busy(w, "issuing a token failed", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, p.json())
@@ -193,7 +207,7 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 	token, exp, err := m.cfg.Tokens.Issue(r.Context(), userID)
 	if err != nil {
 		slog.Error("identity: issuing a token failed", "error", err)
-		problem(w, http.StatusInternalServerError, "server_error", "the token could not be issued", 0)
+		problem(w, http.StatusInternalServerError, "internal_error", "the token could not be issued", 0)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(exp / time.Second)})
@@ -221,7 +235,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// docs is the OpenAPI fragment of the two routes.
+// docs is the OpenAPI fragment of the public routes (the six of PublicPaths).
 func (m *Module) docs() []byte {
 	// form routes answer errors as RFC 6749 does ({"error"}), the others as problems
 	op := func(summary string, ok int, okDesc string, okSchema string, errs ...int) map[string]any {
@@ -234,10 +248,10 @@ func (m *Module) docs() []byte {
 	b, _ := json.Marshal(map[string]any{
 		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
 		"paths": map[string]any{
-			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 429, 503),
-			m.cfg.Prefix + "/otp":        opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 429, 503),
+			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
+			m.cfg.Prefix + "/otp":        opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
 			m.cfg.Prefix + "/otp/verify": verifyOp(),
-			m.cfg.Prefix + "/login":      op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 429, 503),
+			m.cfg.Prefix + "/login":      op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
 			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
 				"identity_token_request", 400, 503),
 			m.cfg.Prefix + "/revoke": formOp("Revoke the family of an access or a refresh token, or a key; the answer is 200 for any token", 200, "Done", "identity_empty",
@@ -272,7 +286,7 @@ func (m *Module) docs() []byte {
 // verifyOp is POST {Prefix}/otp/verify: 200 for a verify and a reset, 204 for a change.
 func verifyOp() map[string]any {
 	op := opOf("Prove an address with the code of a mail: verify an address, reset a password (with a new one) or complete a change of address", "application/json",
-		"identity_otp_verify_request", "application/problem+json", "identity_error", 200, "A login (verify, reset)", "identity_token", 400, 401, 409, 429, 503)
+		"identity_otp_verify_request", "application/problem+json", "identity_error", 200, "A login (verify, reset)", "identity_token", 400, 401, 409, 413, 429, 503)
 	op["post"].(map[string]any)["responses"].(map[string]any)["204"] = map[string]any{"description": "The address was changed; no session is started"}
 	return op
 }

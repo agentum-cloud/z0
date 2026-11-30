@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -66,7 +65,7 @@ type caller struct {
 // answers itself and returns false when it refuses. The throttle is counted before a hash; a stale caller with no password costs none.
 func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z0.Principal, tokenID, current string) (c caller, ok bool) {
 	if len(current) > maxPassword {
-		problem(w, http.StatusBadRequest, "invalid_request", "the password must be 8 to 1024 bytes", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
 		return c, false
 	}
 	if !m.gate(w, r, kind, p.Actor, true) {
@@ -87,7 +86,7 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 	})
 	switch {
 	case err != nil:
-		busy(w, err)
+		busy(w, "the database could not answer", err)
 		return c, false
 	case !found:
 		tokenGone(w)
@@ -137,7 +136,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(b.New) < minPassword || len(b.New) > maxPassword {
-		problem(w, http.StatusBadRequest, "invalid_request", "the password must be 8 to 1024 bytes", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
 		return
 	}
 	c, ok := m.reauth(w, r, "password", p, tokenID, b.Current)
@@ -175,7 +174,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err != nil:
-		busy(w, err)
+		busy(w, "the database could not answer", err)
 	case refused == "gone":
 		tokenGone(w)
 	case refused == "stale":
@@ -206,7 +205,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := EmailKey(b.Email)
 	if err != nil {
-		problem(w, http.StatusBadRequest, "invalid_request", "the email is not accepted", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
 		return
 	}
 	c, ok := m.reauth(w, r, "email", p, tokenID, b.Current)
@@ -215,8 +214,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, err := newChallenge()
 	if err != nil {
-		slog.Error("identity: no randomness", "error", err)
-		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
+		busy(w, "no randomness", err)
 		return
 	}
 	ctx := r.Context()
@@ -242,7 +240,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err != nil:
-		busy(w, err)
+		busy(w, "the database could not answer", err)
 	case refused == "gone":
 		tokenGone(w)
 	case refused == "stale":

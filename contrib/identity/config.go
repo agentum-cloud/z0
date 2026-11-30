@@ -22,7 +22,8 @@ type Config struct {
 	// unless Tokens is set.
 	Resource string
 	// Tokens turns a verified login into an access token. Nil (the default): the module issues its own access and refresh tokens
-	// and keys (see README.md). Set: only POST /login is yours to answer with it, and no refresh token is issued.
+	// and keys (see README.md). Set: POST /login and POST /otp/verify answer with the token it issues, with no refresh token (Issue
+	// gets the user id only, so the amr of the login is not in it).
 	Tokens TokenIssuer
 	// Sender delivers a code by mail or any other channel; the module renders no mail. Nil: no code is sent.
 	Sender Sender

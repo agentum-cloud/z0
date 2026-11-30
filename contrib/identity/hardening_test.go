@@ -18,28 +18,33 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The body of a route: at most 16 KiB, one JSON object, no unknown field, nothing after it. Every refusal is a 400 problem+json that
-// is not cached. Each body would be a 200 or a 202 for a good user if the rule were missing.
+// The body of a route: at most 16 KiB, one JSON object, no unknown field, nothing after it. Every refusal is a problem+json that is not
+// cached, with the status and the code the core gives the same fault (413 body_too_large, 400 invalid_body, 400 invalid_record). Each
+// body would be a 200 or a 202 for a good user if the rule were missing.
 func TestBodyRules(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	good := `{"email":"ann@example.com","password":"` + goodPassword + `"}`
-	for name, body := range map[string]string{
-		"over 16 KiB":    good + strings.Repeat(" ", 20<<10),
-		"unknown field":  `{"email":"ann@example.com","password":"` + goodPassword + `","admin":true}`,
-		"trailing data":  good + ` {}`,
-		"two objects":    good + good,
-		"trailing junk":  good + `x`,
-		"an array":       `[` + good + `]`,
-		"empty":          ``,
-		"not json":       `email=ann`,
-		"null":           `null`,
-		"number as text": `{"email":1,"password":"` + goodPassword + `"}`,
+	for name, tc := range map[string]struct {
+		body   string
+		status int
+		code   string
+	}{
+		"over 16 KiB":    {good + strings.Repeat(" ", 20<<10), 413, "body_too_large"},
+		"unknown field":  {`{"email":"ann@example.com","password":"` + goodPassword + `","admin":true}`, 400, "invalid_record"},
+		"trailing data":  {good + ` {}`, 400, "invalid_body"},
+		"two objects":    {good + good, 400, "invalid_body"},
+		"trailing junk":  {good + `x`, 400, "invalid_body"},
+		"an array":       {`[` + good + `]`, 400, "invalid_body"},
+		"empty":          {``, 400, "invalid_body"},
+		"not json":       {`email=ann`, 400, "invalid_body"},
+		"null":           {`null`, 400, "invalid_record"}, // decodes to an empty struct: no password
+		"number as text": {`{"email":1,"password":"` + goodPassword + `"}`, 400, "invalid_record"},
 	} {
 		for _, path := range []string{"/auth/login", "/auth/signup"} {
-			c, b, h := post(m, path, "192.0.2.77:1", rawJSON(body))
-			if c != 400 || !strings.Contains(b, "invalid_request") || h.Get("Cache-Control") != "no-store" || !strings.HasPrefix(h.Get("Content-Type"), "application/problem+json") {
-				t.Errorf("%s %s: %d %s %v", name, path, c, b, h)
+			c, b, h := post(m, path, "192.0.2.77:1", rawJSON(tc.body))
+			if c != tc.status || !strings.Contains(b, `"code":"`+tc.code+`"`) || h.Get("Cache-Control") != "no-store" || !strings.HasPrefix(h.Get("Content-Type"), "application/problem+json") {
+				t.Errorf("%s %s: %d %s %v, want %d %s", name, path, c, b, h, tc.status, tc.code)
 			}
 		}
 	}

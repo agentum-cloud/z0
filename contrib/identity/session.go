@@ -226,8 +226,7 @@ func (m *Module) revokeToken(ctx context.Context, token string) error {
 		q = `UPDATE identity.token SET revoked_at = now()
 			WHERE family = (SELECT family FROM identity.token WHERE digest = $1) AND revoked_at IS NULL`
 	case shaped(token, prefixKey):
-		q = `UPDATE api_keys SET deleted_at = now(), deleted_by = actor, updated_by = actor, updated_at = now(), version = version + 1
-			WHERE id = (SELECT key_id FROM identity.key_digest WHERE digest = $1) AND deleted_at IS NULL`
+		q = softDeleteKeys + `id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`
 	default:
 		return nil
 	}
@@ -239,10 +238,13 @@ func revokeAllOf(ctx context.Context, tx pgx.Tx, userID string) error {
 	if _, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE api_keys SET deleted_at = now(), deleted_by = actor, updated_by = actor, updated_at = now(), version = version + 1
-		WHERE actor = $1 AND deleted_at IS NULL`, userID)
+	_, err := tx.Exec(ctx, softDeleteKeys+`actor = $1`, userID)
 	return err
 }
+
+// softDeleteKeys deletes live api_keys the way a z0 delete does (the key is its own deleter); the caller appends the condition.
+const softDeleteKeys = `UPDATE api_keys SET deleted_at = now(), deleted_by = actor, updated_by = actor, updated_at = now(), version = version + 1
+	WHERE deleted_at IS NULL AND `
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID):
 // a password change.

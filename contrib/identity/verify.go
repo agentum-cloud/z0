@@ -60,7 +60,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		len(b.Challenge) != 43, len(b.Code) != 8 || strings.Trim(b.Code, "0123456789") != "",
 		reset != (b.Password != nil),
 		reset && (len(*b.Password) < minPassword || len(*b.Password) > maxPassword):
-		problem(w, http.StatusBadRequest, "invalid_request", "the body is not what this route takes: a 43 character challenge, an 8 digit code, one of three purposes, a password for a reset only", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the body is not what this route takes: a 43 character challenge, an 8 digit code, one of three purposes, a password for a reset only", 0)
 		return
 	}
 	key, err := EmailKey(b.Email)
@@ -102,7 +102,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case err != nil:
-		busy(w, err)
+		busy(w, "the database could not answer", err)
 	case !right || out == refusedCode:
 		badCode(w)
 	case out == taken:

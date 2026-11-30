@@ -68,7 +68,7 @@ func TestSignupClosed(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, email := range []string{"ann@example.com", "new@example.com", "not an email"} {
 		c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(email, goodPassword))
-		if c != 404 || !strings.Contains(body, "not_found") {
+		if c != 404 || !strings.Contains(body, "no_such_path") {
 			t.Errorf("%s: %d %s", email, c, body)
 		}
 	}
@@ -85,7 +85,7 @@ func TestSignupClosed(t *testing.T) {
 func TestRefusedEmails(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	for _, email := range []string{"", "a@b", "ann@ex\u00e4mple.com", "\uff41nn@example.com", "ann@example.com\u202e", "a\u200bnn@example.com", "ann@@example.com", strings.Repeat("a", 300) + "@example.com"} {
-		if c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(email, goodPassword)); c != 400 || !strings.Contains(body, "invalid_request") {
+		if c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(email, goodPassword)); c != 400 || !strings.Contains(body, "invalid_record") {
 			t.Errorf("signup %q: %d %s", email, c, body)
 		}
 		if c, body, _ := post(m, "/auth/login", "192.0.2.2:1", cr(email, goodPassword)); c != 401 && c != 429 {

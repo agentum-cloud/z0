@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package identity is the module of users, passwords and the login throttle for a z0 application: the resource User, the
-// routes POST {Prefix}/signup and POST {Prefix}/login, and the tables of the schema identity (see README.md).
+// Package identity is the module of users, passwords, tokens and keys for a z0 application: the resource User, the nine routes under
+// Prefix (POST signup, login, token, revoke, otp, otp/verify, keys, password and email), and the tables of the schema identity (see README.md).
 //
 // The throttle and the hash are units of their own; the handler only calls them in order: throttle, then hash, then the
 // database, so a refused attempt costs no hash and a hash never runs inside a retried transaction.
