@@ -499,6 +499,14 @@ func TestTheBotMayWriteOnlyTheReceipt(t *testing.T) {
 		if c, b := e.asBot(t, "PATCH", "/orders/"+id, `{"receipt":"r"}`, "If-Match", `"1"`); c != http.StatusOK {
 			t.Errorf("the bot writes the receipt: %d %s", c, b)
 		}
+		// A field the patch REMOVES is in the stored record only: the bot may not clear a reason it did not write.
+		gone := e.create(t, flow.Clerk, 100)
+		if c, b := e.move(flow.Clerk, gone, "cancel", 1, `{"cancel_reason":"duplicate"}`); c != http.StatusOK {
+			t.Fatalf("cancel: %d %s", c, b)
+		}
+		if c, b := e.asBot(t, "PATCH", "/orders/"+gone, `{"cancel_reason":null}`, "If-Match", `"2"`); c != http.StatusForbidden {
+			t.Errorf("the bot clears the cancel reason: %d %s", c, b)
+		}
 	})
 }
 

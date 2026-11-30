@@ -98,9 +98,11 @@ func (Order) Policy() z0.Rule {
 // onlyReceipt is true when no field but the receipt differs between the record before and after (z0 itself moves version, updated_at
 // and updated_by).
 func onlyReceipt(old, next map[string]any) bool {
-	for k, v := range next {
-		if k != "receipt" && k != "version" && k != "updated_at" && k != "updated_by" && !reflect.DeepEqual(v, old[k]) {
-			return false
+	for _, side := range []map[string]any{old, next} { // a field the patch removes is in old only: look at both
+		for k := range side {
+			if k != "receipt" && k != "version" && k != "updated_at" && k != "updated_by" && !reflect.DeepEqual(next[k], old[k]) {
+				return false
+			}
 		}
 	}
 	return true

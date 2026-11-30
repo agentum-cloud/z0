@@ -17,13 +17,13 @@ import (
 )
 
 // Event is what a write did, handed to the handler of [WithHandler]. It holds ids and metadata, never the record's data: the
-// handler reads the record if it needs it. Delivery is at least once, so the handler does its effect once per ID.
+// handler reads the record if it needs it. Delivery is at least once, so the handler does each step of its effect once per ID.
 //
 // Build an Event with keyed literals only, and do not compare Events with ==: the struct is not comparable on purpose, so a member
 // that is (later) a slice or a map is no breaking change; compare ID.
 type Event struct {
 	_        [0]func() // makes Event not comparable
-	ID       string    // the message's id, stable across redeliveries: deduplicate by it
+	ID       string    // the message's id, stable across redeliveries: key each step of an effect by it (ID:handler:step)
 	Resource string    // the resource name
 	RecordID string    // the id of the record the write touched
 	Op       Op        // OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore

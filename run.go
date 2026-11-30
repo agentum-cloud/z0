@@ -103,7 +103,7 @@ func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 
 // WithHandler makes every successful write of the named resources (of every resource when none is named) leave an [Event] in the
 // outbox, in the transaction of the write, and delivers each to h from the running App (see [New], [Run]) at least once: h must do
-// its effect once per [Event.ID]. A name that is no resource of the app is refused, by [New] and by [Run] (exit 2). Without it nothing
+// each step of its effect once per [Event.ID], under its own key (Event.ID:<handler>:<step>). A name that is no resource of the app is refused, by [New] and by [Run] (exit 2). Without it nothing
 // changes: no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff
 // then hold (docs/outbox.md).
 //
