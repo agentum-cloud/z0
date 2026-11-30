@@ -5,11 +5,37 @@
 # bin/check: everything that must be true before a commit is pushed. Stops at the first failure.
 # Z0_TEST_PG overrides the PostgreSQL the tests use (default: a PostgreSQL 18 at 127.0.0.1:5464, user and password z0).
 # The tests that need it fail when none answers (Z0_REQUIRE_PG); a plain go test skips them.
+#
+#   bin/check                  the full gate: every static step, every test with -race, every module. The gate of every merge.
+#   bin/check --clean          the same with no cached test result (-count=1), as Z0_CHECK_FRESH=1 does: the run before a merge.
+#   bin/check --fast [<base>]  the loop between two full gates (base defaults to origin/develop): the same static steps, but the tests
+#                              of only the packages changed since the base, the packages that import them, and the modules that
+#                              import a changed package (internal/affected says which). It is partial and says so: never a merge gate.
+#
+# The test cache. The full gate lets go test reuse the result of a package whose inputs did not change: Go keys it on the test binary
+# (so on every package it imports), the files and directories the test read, the environment variables it read and its arguments. That
+# is sound for a test that reads only those. Two things it does not see: a PostgreSQL that changed under unchanged code (another
+# version, other settings, a table left behind) and the clock (a test that passes today and fails when a date has passed). A cached
+# pass of such a test says "this code passed against a PostgreSQL once", not "now"; Z0_CHECK_FRESH=1 (or --clean) removes the doubt, and
+# a merge uses it. The cache is also blind to a program a test builds and runs itself: examples/identity's end-to-end test always
+# runs fresh.
 set -eu
+fast=0 base=origin/develop
+case "${1:-}" in
+"") ;;
+--clean) Z0_CHECK_FRESH=1 ;;
+--fast) fast=1; base=${2:-origin/develop} ;;
+*) echo "usage: bin/check [--clean | --fast [<base>]]"; exit 2 ;;
+esac
+count=; [ -z "${Z0_CHECK_FRESH:-}" ] || count=-count=1
 export Z0_REQUIRE_PG=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
 cd "$(dirname "$0")/.."
+# a cached pass must not hide a PostgreSQL that is down: the tests that would have failed on it are not run
+if [ -z "$count" ] && [ -z "${Z0_TEST_PG:-}" ]; then
+	nc -z 127.0.0.1 5464 || { echo "bin/check: no PostgreSQL at 127.0.0.1:5464 (a cached test result would hide it); start it or set Z0_TEST_PG"; exit 1; }
+fi
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
 free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
 [ "$free" -ge 20 ] || { echo "bin/check: only $free GiB are free where the Go cache is ($(go env GOCACHE)); run go clean -cache"; exit 1; }
@@ -19,15 +45,28 @@ echo "golangci-lint"; golangci-lint run ./...
 echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
 echo "licenses";      bin/licenses -check
 echo "generate";      go run ./cmd/z0 generate -check ./examples/orders/z0/schema
-echo "go test";       go test -race -count=1 ./...
+if [ "$fast" = 1 ]; then
+	plan=$(go run ./internal/affected "$base")
+	pkgs=$(echo "$plan" | awk '$1 == "run" && $2 == "pkg" {print $3}')
+	mods=$(echo "$plan" | awk '$1 == "run" && $2 == "mod" {print $3}')
+	echo "$plan" | awk '{k = $1 " " $2; sub(/^github.com\/agentum-cloud\/z0\/?/, "", $3); l[k] = l[k] " " ($3 == "" ? "." : $3)}
+		END {print "fast: ran packages:" l["run pkg"]; print "fast: skipped packages:" l["skip pkg"]; print "fast: ran modules:" l["run mod"]; print "fast: skipped modules:" l["skip mod"]}'
+	echo "go test (changed)"; [ -z "$pkgs" ] || go test -race $count $pkgs
+else
+	echo "go test";       go test -race $count ./...
+fi
+# the tests of a module run in the full gate and when --fast says the change reaches it; its vet and lint always run
+wanted() { [ "$fast" = 0 ] && return 0; case " $mods " in *" $1 "*) return 0 ;; esac; return 1; }
 # each module of contrib/ is a module of its own (z0 must not depend on Casbin or a JOSE library): ./... above does not reach them
 for m in casbin oidc identity; do
-	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...)
+	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./...)
+	if wanted "contrib/$m"; then (cd "contrib/$m" && go test -race $count ./...); fi
 done
 # the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
 echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
 # the identity example likewise; its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs here too
-echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./... && go test -tags e2e -count=1 .)
+echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
+if wanted examples/identity; then (cd examples/identity && go test -tags e2e -count=1 .); fi
 # the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
 echo "examples/identity migrations"
 for f in contrib/identity/migrations/*.sql; do
@@ -35,4 +74,4 @@ for f in contrib/identity/migrations/*.sql; do
 	cmp "$f" examples/identity/z0/migrations/*_"${b#*_}"
 done
 [ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
-echo "bin/check: ok"
+if [ "$fast" = 1 ]; then echo "bin/check --fast: ok (partial: run bin/check before the merge)"; else echo "bin/check: ok"; fi
