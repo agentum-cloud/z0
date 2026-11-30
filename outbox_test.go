@@ -339,9 +339,9 @@ func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
 			t.Fatalf("create: %d %s", c, b)
 		}
 	}
-	got := o.wait(t, 9)
+	o.wait(t, 9)
 	time.Sleep(100 * time.Millisecond) // a delivery that repeats would show by now
-	got = o.wait(t, 9)
+	got := o.wait(t, 9)
 	if want := "a:order b:order c:order a:order b:order c:order a:order b:order c:order"; strings.Join(got, " ") != want {
 		t.Errorf("calls %v, want %s", got, want)
 	}
