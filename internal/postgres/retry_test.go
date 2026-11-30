@@ -74,34 +74,57 @@ func TestAWriteThatNeverSerializesEndsInContentionAtTheBudget(t *testing.T) {
 	}
 }
 
-// The request's deadline cuts the budget: the answer is contention at the deadline, not the deadline's own error (a run that the deadline
-// falls inside of ends in that one, so most of ten tries are enough), and well before the budget; a cancelled request is its own error.
+// The request's deadline cuts the budget: a write that clashes until the deadline passes ends in ErrContention, not in the deadline's own
+// error, and is not run again after it; a cancelled request is its own error. The test puts the deadline inside the transaction, where
+// the answer does not depend on timing: a deadline that falls inside BEGIN or inside the pause is the deadline's own error (the
+// context stops the driver's own round trip first), so a clock-driven test of 10 tries fails under load.
 func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
 	s := newRunStore(t)
-	runs, contention := 0, 0
-	for range 10 {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		start := time.Now()
-		err := s.RunForTest(ctx, alwaysSerialization(&runs))
-		took := time.Since(start)
-		cancel()
-		if errors.Is(err, model.ErrContention) {
-			contention++
-		} else if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err %v, want ErrContention", err)
-		}
-		if took < 30*time.Millisecond || took > 500*time.Millisecond {
-			t.Errorf("gave up after %v; the deadline is 100ms", took)
-		}
-	}
-	if contention < 8 {
-		t.Errorf("%d of 10 ended in ErrContention at the deadline; the others in the deadline's error", contention)
+	if err := s.RunForTest(context.Background(), func(pgx.Tx) error { return nil }); err != nil { // a connection is open before the clock runs
+		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-	if err := s.RunForTest(ctx, alwaysSerialization(&runs)); !errors.Is(err, context.Canceled) || errors.Is(err, model.ErrContention) {
-		t.Errorf("a cancelled request: %v, want context.Canceled", err)
+	// Two clashes are run again (a store that stops at the first one fails here); the third waits for the deadline and clashes after it.
+	runs := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := s.RunForTest(ctx, func(pgx.Tx) error {
+		if runs++; runs == 3 {
+			<-ctx.Done()
+		}
+		return &pgconn.PgError{Code: "40001"}
+	})
+	took := time.Since(start)
+	if !errors.Is(err, model.ErrContention) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err %v, want ErrContention and not the deadline's error", err)
+	}
+	if runs != 3 {
+		t.Errorf("%d runs, want 3: two that clash, one the deadline ends", runs)
+	}
+	if took < 300*time.Millisecond || took > time.Second {
+		t.Errorf("gave up after %v; the deadline is 300ms and the budget 2s", took)
+	}
+
+	// A deadline that is over before the first run is the deadline's own error, and no run starts.
+	runs = 0
+	past, cancelPast := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelPast()
+	if err := s.RunForTest(past, alwaysSerialization(&runs)); !errors.Is(err, context.DeadlineExceeded) || runs != 0 {
+		t.Errorf("a deadline already past: %d runs, err %v; want none and the deadline's error", runs, err)
+	}
+
+	// A cancelled request is not a contention, however long the budget would last.
+	runs = 0
+	ctx, cancel = context.WithCancel(context.Background())
+	err = s.RunForTest(ctx, func(pgx.Tx) error {
+		if runs++; runs == 3 {
+			cancel()
+		}
+		return &pgconn.PgError{Code: "40001"}
+	})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, model.ErrContention) || runs != 3 {
+		t.Errorf("a cancelled request: %d runs, err %v; want 3 runs and context.Canceled", runs, err)
 	}
 }
 
