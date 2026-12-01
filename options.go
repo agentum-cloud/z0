@@ -251,3 +251,33 @@ func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = poo
 
 // InMemory makes the App keep its records in memory, lost at exit: for tests and trials. It cannot be used with [WithPool].
 func InMemory() Option { return func(c *config) { c.memory = true } }
+
+// check is every fault of the options that needs no environment and no store, in the order they are told: the one place that
+// refuses a wrong option, for every command that takes them (serve, mcp, ddl, migrate) and for [New]. A fault is a setup error (exit 2).
+func (c config) check(rs []model.Resource) error {
+	faults := []func() error{
+		c.authErr,
+		func() error { return c.anonErr(rs) },
+		func() error { return c.publicFault(rs) },
+		func() error { return c.docsFault(rs) },
+		func() error {
+			if c.pool != nil && c.memory {
+				return errors.New("WithPool and InMemory are both given: choose one")
+			}
+			return nil
+		},
+		c.handlerFault,
+		func() error {
+			if slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }) {
+				return errors.New("WithMiddleware is given a nil function")
+			}
+			return nil
+		},
+	}
+	for _, f := range faults {
+		if err := f(); err != nil {
+			return wrongSetup(err)
+		}
+	}
+	return nil
+}

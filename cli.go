@@ -73,7 +73,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return 1
 	}
 	if cmd == "ddl" {
-		ddl, err := migrate.DDL(rs, newConfig(opts).extra()...)
+		c := newConfig(opts)
+		if err := c.check(rs); err != nil {
+			_, _ = fmt.Fprintln(stderr, "z0:", err)
+			return exitCode(err)
+		}
+		ddl, err := migrate.DDL(rs, c.extra()...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
@@ -311,6 +316,10 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	if err := c.check(rs); err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return exitCode(err)
+	}
 	url := getenv("Z0_DEV_DATABASE_URL")
 	if url == "" {
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL is not set: migrate replays the migrations on a scratch database and wipes it, so it is never DATABASE_URL")
@@ -363,16 +372,12 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return exitCode(err)
 	}
-	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
+	app, err := assemble(ctx, rs, getenv, stderr, c) // the same chain of middleware and purge of keys as HTTP; no Host check, no listener
 	if err != nil {
 		return fail(err)
 	}
-	defer closeStore()
-	api, err := newAPI(rs, store, c)
-	if err != nil {
-		return fail(err)
-	}
-	defer startOutbox(store, api, c)()
+	defer app.Close()
+	api := app.h
 	if c.auth != nil { // Z0_TOKEN is read only here, and Z0_ACTOR, which would bypass the verifier, is refused
 		if getenv("Z0_ACTOR") != "" {
 			return fail(wrongSetup(errors.New("Z0_ACTOR is set and WithAuth is on: the actor is the one the verifier gives Z0_TOKEN")))

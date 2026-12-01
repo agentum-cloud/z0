@@ -68,30 +68,11 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if err != nil {
 		return nil, wrongSetup(err)
 	}
-	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
+	a, err := assemble(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return nil, err
 	}
-	api, err := newHandler(rs, store, c)
-	if err != nil {
-		closeStore()
-		return nil, err
-	}
-	h := api
-	if len(c.public) > 0 { // only a request marked below reaches a public handler, whatever path a middleware sets
-		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Context().Value(publicMark{}) == nil {
-				api.ServeHTTP(w, r)
-			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
-				ph.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{})))
-			} else {
-				http.NotFound(w, r)
-			}
-		})
-	}
-	for i := len(c.mw) - 1; i >= 0; i-- {
-		h = c.mw[i](h)
-	}
+	h := a.h
 	mw := h
 	if c.auth != nil {
 		a := *c.auth
@@ -109,8 +90,52 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 			inner.ServeHTTP(w, r)
 		})
 	}
+	a.h = rest.RequestID(rest.Guard(h, hosts), c.requestID)
+	return a, nil
+}
+
+// assemble builds the service the HTTP surface (newApp) and the stdio surface (mcpCommand) both serve: it checks the options, opens
+// the store, builds the API with its MCP server, the public paths and the WithMiddleware chain around them, starts the outbox
+// and the purge of the Idempotency-Keys. The App's handler is the chain, so a request of either surface runs the same middleware.
+// Only HTTP adds what is of a listener: the Host check, the authentication of a token, the public paths outside the chain, the
+// request id; stdio adds its own actor in front. The caller closes the App.
+func assemble(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
+	if err := c.check(rs); err != nil {
+		return nil, err
+	}
+	ers := rs // the resources with the tables of the handlers, which only the API serves
+	if len(c.handlers) > 0 {
+		var err error
+		if ers, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
+			return nil, wrongSetup(err)
+		}
+	}
+	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
+	if err != nil {
+		return nil, err
+	}
+	api, err := newHandler(ers, store, c)
+	if err != nil {
+		closeStore()
+		return nil, err
+	}
+	h := api
+	if len(c.public) > 0 { // only a request marked by newApp reaches a public handler, whatever path a middleware sets
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Context().Value(publicMark{}) == nil {
+				api.ServeHTTP(w, r)
+			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
+				ph.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{})))
+			} else {
+				http.NotFound(w, r)
+			}
+		})
+	}
+	for i := len(c.mw) - 1; i >= 0; i-- {
+		h = c.mw[i](h)
+	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{timeout: requestTimeout, h: rest.RequestID(rest.Guard(h, hosts), c.requestID), closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
+	a := &App{timeout: requestTimeout, h: h, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
 	a.stopOutbox = startOutbox(store, api, c)
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, stderr) }()
 	return a, nil
@@ -202,12 +227,6 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 	if c.requestID {
 		ropts = append(ropts, rest.WithRequestIDHeader())
 	}
-	if len(c.handlers) > 0 {
-		var err error
-		if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
-			return nil, err
-		}
-	}
 	if !c.noExplorer {
 		page := explorer.Page
 		if c.auth != nil {
@@ -251,34 +270,11 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (model.Store, func(), error) {
 	url, kind := getenv("DATABASE_URL"), getenv("Z0_STORE")
 	mode := getenv("Z0_SCHEMA_CHECK")
-	if len(c.handlers) > 0 {
-		if _, err := model.EnableOutbox(rs, c.handlerFor()); err != nil {
-			return nil, nil, wrongSetup(err)
-		}
-	}
-	if err := c.authErr(); err != nil {
-		return nil, nil, wrongSetup(err)
-	}
-	if err := c.anonErr(rs); err != nil {
-		return nil, nil, wrongSetup(err)
-	}
-	if err := c.publicFault(rs); err != nil {
-		return nil, nil, wrongSetup(err)
-	}
-	if err := c.docsFault(rs); err != nil {
-		return nil, nil, wrongSetup(err)
-	}
 	switch {
 	case mode != "" && mode != "warn":
 		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
-	case c.pool != nil && c.memory:
-		return nil, nil, wrongSetup(errors.New("WithPool and InMemory are both given: choose one"))
 	case c.pool != nil && kind != "":
 		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
-	case c.handlerFault() != nil:
-		return nil, nil, wrongSetup(c.handlerFault())
-	case slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }):
-		return nil, nil, wrongSetup(errors.New("WithMiddleware is given a nil function"))
 	case c.memory:
 		return memstore.New(rs...), func() {}, nil
 	case c.pool != nil:
