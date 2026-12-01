@@ -36,6 +36,8 @@ type config struct {
 	docs       []rest.Docs                       // WithDocs: fragments of the OpenAPI document
 	docsErrs   []error                           // a WithDocs fragment that is refused
 	anon       bool                              // WithAnonymous
+	settings   []AnySetting                      // WithSettings; checked by config.check
+	settingSrc settingSource                     // where the stored values come from: none until a module gives one
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.
@@ -172,6 +174,9 @@ func (c config) specOptions() []rest.Option {
 	for _, d := range c.docs {
 		o = append(o, rest.WithDocs(d))
 	}
+	if d, ok := c.settingsDocs(); ok {
+		o = append(o, rest.WithDocs(d))
+	}
 	return o
 }
 
@@ -265,6 +270,7 @@ func (c config) check(rs []model.Resource) error {
 			return nil
 		},
 		c.handlerFault,
+		c.settingsFault,
 		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
 			if len(c.handlers) == 0 {
 				return nil

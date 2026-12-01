@@ -18,6 +18,7 @@ type Docs struct {
 	Paths   map[string]obj
 	Schemas obj
 	Tags    []obj
+	Extra   map[string]any // the top-level members z0 itself adds to the document (x-z0-settings); ParseDocs never fills it, so no member of a fragment collides
 }
 
 var httpMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
@@ -119,6 +120,7 @@ func mergeDocs(doc obj, docs []Docs) error {
 			}
 			schemas[name] = s
 		}
+		maps.Copy(doc, d.Extra) // only core fills it, with one member of its own
 		for _, t := range d.Tags {
 			name := t["name"].(string)
 			if seen[name] {

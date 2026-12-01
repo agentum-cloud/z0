@@ -41,6 +41,16 @@ type App struct {
 	purged     chan struct{}
 	closed     sync.Once
 	timeout    time.Duration // the deadline of the context of a request
+	snap       *settingSnap  // the settings of the app, nil when it registers none
+}
+
+// carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
+// the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.
+func (a *App) carry(ctx context.Context) context.Context {
+	if a.snap == nil {
+		return ctx
+	}
+	return withSettings(ctx, a.snap)
 }
 
 // New validates the schemas, opens the store and returns the service. The schemas are the generated list (schema.All), or the
@@ -119,6 +129,11 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		closeStore()
 		return nil, err
 	}
+	snap, err := settingsOf(ctx, c)
+	if err != nil {
+		closeStore()
+		return nil, wrongSetup(err)
+	}
 	h := api
 	if len(c.public) > 0 { // only a request marked by newApp reaches a public handler, whatever path a middleware sets
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,8 +150,8 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		h = c.mw[i](h)
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{timeout: requestTimeout, h: h, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
-	a.stopOutbox = startOutbox(store, api, c)
+	a := &App{timeout: requestTimeout, h: h, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap}
+	a.stopOutbox = startOutbox(store, api, c, snap)
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, stderr) }()
 	return a, nil
 }
@@ -166,7 +181,7 @@ func allowedHosts(list string) ([]string, error) {
 // public name of a deployment behind a proxy) is refused with 403 invalid_host (a page of another site can make a browser reach this
 // address under its own name), and so is a cross-origin write of a browser (403 invalid_origin).
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), a.timeout)
+	ctx, cancel := context.WithTimeout(a.carry(r.Context()), a.timeout)
 	defer cancel()
 	a.h.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -369,12 +384,15 @@ func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Wr
 // startOutbox starts the runner of c's handlers over s, if there are any, and returns what stops it: it tells the runner to stop,
 // waits for the handler in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
 // the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
-func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
+func startOutbox(s model.Store, api http.Handler, c config, snap *settingSnap) (stop func()) {
 	if len(c.handlers) == 0 {
 		return func() {}
 	}
 	r := outbox.New(s, func(ctx context.Context, m model.Message) error {
 		e := m.Event
+		if snap != nil {
+			ctx = withSettings(ctx, snap)
+		}
 		var errs []error
 		for _, h := range c.handlers {
 			if len(h.Resources) == 0 || slices.Contains(h.Resources, e.Resource) {

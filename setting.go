@@ -1,0 +1,457 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"github.com/agentum-cloud/z0/internal/rest"
+)
+
+// Setting is a choice of the product that an administrator may change, declared once, in Go, by whoever owns it: its type, its
+// bounds, its default, whether a change applies at once or at the next start, the scope that may change it and whether a change is
+// of high impact (Experimental). Fields may be added: build it with field names, keep it in a package variable and give its address
+// to [WithSettings].
+//
+// T is an integer, a time.Duration (an integer too), a bool or a string; there is no float (money is never a float). A number needs
+// Min and Max, with Min < Max and Min <= Default <= Max; a time.Duration holds whole milliseconds. A string needs OneOf, the values
+// it may take, with Default among them: free text is not a setting. A bool needs neither.
+//
+// A setting never holds a credential: a password, a token, a key or a database URL is a secret of the deployment, not a setting. Redacted
+// is for a value that is no secret but is not for every reader.
+// Redacted hides the default, the bounds and the allowed values from z0's own listings, errors and logs; it does not hide them from
+// the Go program that declares them.
+//
+// Key is "module.area.name": three words of [a-z][a-z0-9_]*, at most 100 characters in all; the first word z0 is core's. Two
+// settings with one key, a bound that does not hold or a bad key refuse the start ([New], and [Run] with exit 2).
+//
+// [Setting.Get] never answers a value outside the bounds declared now, and never fails: where nothing is stored, it answers Default.
+type Setting[T ~int | ~int64 | ~bool | ~string] struct {
+	Key        string
+	Default    T
+	Min, Max   T   // numbers: both required
+	OneOf      []T // strings: required
+	Live       bool
+	Scope      string // the scope that may change it; empty: the update scope of the settings resource
+	HighImpact bool
+	Redacted   bool // an address, a host list or the like: no listing, error text or log line of z0 holds its value, default or allowed values; core keeps it from them, the settings module answers set or not set and checks the reveal scope for the value itself
+	Doc        string
+}
+
+// AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithSettings] takes it.
+type AnySetting interface{ decl() settingDecl }
+
+// settingDecl is what the registry keeps of a *Setting[T], without its type.
+type settingDecl struct {
+	key        string
+	scope, doc string
+	live, high bool
+	redacted   bool
+	id         any                                // the *Setting itself: a Get of another Setting with the same key is not registered
+	fault      error                              // why the declaration is refused, nil when it holds
+	check      func(json.RawMessage) error        // nil when a stored value decodes and is within the bounds declared now
+	decode     func(json.RawMessage) (any, error) // the value as its T (boxed), once, when the snapshot is built
+	entry      map[string]any                     // what x-z0-settings says of it
+}
+
+var (
+	settingKey  = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2}$`)
+	settingQual = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+)
+
+const maxSettingKey = 100
+
+// maxMillis is the most milliseconds a time.Duration holds.
+const maxMillis = math.MaxInt64 / int64(time.Millisecond)
+
+func (s *Setting[T]) kind() reflect.Kind { return reflect.TypeFor[T]().Kind() }
+func (s *Setting[T]) dur() bool          { return reflect.TypeFor[T]() == reflect.TypeFor[time.Duration]() }
+func (s *Setting[T]) num(v T) int64      { return reflect.ValueOf(v).Int() }
+
+// named is v, or "(redacted)" for a Redacted setting: no text of the start or of a refusal names a value that is not for every reader.
+func (s *Setting[T]) named(v string) string {
+	if s.Redacted {
+		return "(redacted)"
+	}
+	return v
+}
+
+// show spells a number as a person reads it: a duration in milliseconds.
+func (s *Setting[T]) show(v T) string {
+	if s.dur() {
+		return fmt.Sprintf("%d ms", s.num(v)/int64(time.Millisecond))
+	}
+	return fmt.Sprint(s.num(v))
+}
+
+func (s *Setting[T]) decl() settingDecl {
+	return settingDecl{key: s.Key, scope: s.Scope, doc: s.Doc, live: s.Live, high: s.HighImpact, redacted: s.Redacted, id: s, fault: s.declFault(),
+		check:  func(raw json.RawMessage) error { _, err := s.parse(raw); return err },
+		decode: func(raw json.RawMessage) (any, error) { return s.parse(raw) }, entry: s.entry()}
+}
+
+// entry is the member of x-z0-settings for s: the JSON Schema of its value (a duration is an integer of milliseconds) with its default
+// and the rest of its declaration.
+func (s *Setting[T]) entry() map[string]any {
+	scope := s.Scope
+	if scope == "" {
+		scope = "update" // the update scope of the settings resource
+	}
+	var schema map[string]any
+	var def any
+	switch s.kind() {
+	case reflect.Bool:
+		schema, def = map[string]any{"type": "boolean"}, any(s.Default)
+	case reflect.String:
+		one := make([]string, len(s.OneOf))
+		for i, o := range s.OneOf {
+			one[i] = fmt.Sprint(o)
+		}
+		schema, def = map[string]any{"type": "string", "enum": one}, fmt.Sprint(s.Default)
+		if s.Redacted { // the allowed values would name the default
+			schema = map[string]any{"type": "string"}
+		}
+	default:
+		div := int64(1)
+		schema = map[string]any{"type": "integer"}
+		if s.dur() {
+			div = int64(time.Millisecond)
+			schema["x-z0-unit"] = "ms"
+		}
+		schema["minimum"], schema["maximum"], def = s.num(s.Min)/div, s.num(s.Max)/div, s.num(s.Default)/div
+		if s.Redacted { // the bounds would name the allowed values, as the enum of a string would
+			delete(schema, "minimum")
+			delete(schema, "maximum")
+		}
+	}
+	e := map[string]any{"schema": schema, "live": s.Live, "high_impact": s.HighImpact, "redacted": s.Redacted, "scope": scope, "description": s.Doc}
+	if !s.Redacted {
+		e["default"] = def
+	}
+	return e
+}
+
+// settingsDocs is the OpenAPI member x-z0-settings: the registered settings, none when there are none. It holds declarations only (the
+// schema, the default, the flags), never a stored value or a value of the environment of the process.
+func (c config) settingsDocs() (rest.Docs, bool) {
+	if len(c.settings) == 0 {
+		return rest.Docs{}, false
+	}
+	m := map[string]any{}
+	for _, s := range c.settings {
+		if s != nil && !reflect.ValueOf(s).IsNil() {
+			d := s.decl()
+			m[d.key] = d.entry
+		}
+	}
+	return rest.Docs{Extra: map[string]any{"x-z0-settings": m}}, true
+}
+
+// declFault is why s is refused at the start, nil when it holds.
+func (s *Setting[T]) declFault() error {
+	who := fmt.Sprintf("setting %q: ", s.Key)
+	var zero T
+	switch {
+	case len(s.Key) > maxSettingKey || !settingKey.MatchString(s.Key):
+		return fmt.Errorf("setting %q: the key must be module.area.name, three words of [a-z][a-z0-9_]*, at most %d characters", s.Key, maxSettingKey)
+	case strings.HasPrefix(s.Key, "z0."):
+		return errors.New(who + "the first word z0 is core's")
+	}
+	switch s.kind() {
+	case reflect.Bool:
+		if s.Min != zero || s.Max != zero || len(s.OneOf) > 0 {
+			return errors.New(who + "a bool takes no Min, Max or OneOf")
+		}
+	case reflect.String:
+		switch {
+		case s.Min != zero || s.Max != zero:
+			return errors.New(who + "a string takes OneOf, not Min and Max")
+		case len(s.OneOf) == 0:
+			return errors.New(who + "a string needs OneOf: free text is not a setting")
+		case !slices.Contains(s.OneOf, s.Default):
+			return fmt.Errorf("%sthe default %s is not in OneOf", who, s.named(fmt.Sprintf("%q", fmt.Sprint(s.Default))))
+		}
+	default:
+		switch {
+		case len(s.OneOf) > 0:
+			return errors.New(who + "a number takes Min and Max, not OneOf")
+		case s.num(s.Min) >= s.num(s.Max):
+			return errors.New(who + "a number needs Min and Max, with Min below Max")
+		case s.num(s.Default) < s.num(s.Min) || s.num(s.Default) > s.num(s.Max):
+			return fmt.Errorf("%sthe default %s is outside %s to %s", who, s.named(s.show(s.Default)), s.named(s.show(s.Min)), s.named(s.show(s.Max)))
+		case s.dur() && slices.ContainsFunc([]T{s.Min, s.Max, s.Default}, func(v T) bool { return s.num(v)%int64(time.Millisecond) != 0 }):
+			return errors.New(who + "a duration is whole milliseconds")
+		}
+	}
+	return nil
+}
+
+// within is why v is outside the bounds declared now, nil when it is inside.
+func (s *Setting[T]) within(v T) error {
+	switch s.kind() {
+	case reflect.Bool:
+	case reflect.String:
+		if !slices.Contains(s.OneOf, v) {
+			return fmt.Errorf("must be one of %q", slices.Collect(func(yield func(string) bool) {
+				for _, o := range s.OneOf {
+					if !yield(fmt.Sprint(o)) {
+						return
+					}
+				}
+			}))
+		}
+	default:
+		switch n := s.num(v); {
+		case n < s.num(s.Min):
+			return fmt.Errorf("must be at least %s", s.show(s.Min))
+		case n > s.num(s.Max):
+			return fmt.Errorf("must be at most %s", s.show(s.Max))
+		}
+	}
+	return nil
+}
+
+// parse decodes a stored value and holds it to the bounds declared now. A duration is stored as an integer of milliseconds.
+func (s *Setting[T]) parse(raw json.RawMessage) (v T, err error) {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) { // Unmarshal leaves the zero value for a null: a missing value, not a value
+		return v, errors.New("must not be null")
+	}
+	if p, ok := any(&v).(*time.Duration); ok {
+		var ms int64
+		if err = json.Unmarshal(raw, &ms); err != nil || ms > maxMillis || ms < -maxMillis {
+			return v, errors.New("must be an integer number of milliseconds")
+		}
+		*p = time.Duration(ms) * time.Millisecond
+	} else if err = json.Unmarshal(raw, &v); err != nil {
+		return v, errors.New("must be " + s.what())
+	}
+	if err = s.within(v); err != nil && s.Redacted { // the bound would name the value that is allowed
+		err = errors.New("is not an allowed value")
+	}
+	return v, err
+}
+
+func (s *Setting[T]) what() string {
+	switch s.kind() {
+	case reflect.Bool:
+		return "true or false"
+	case reflect.String:
+		return "a string"
+	}
+	return "an integer"
+}
+
+// Get is the value in force: the stored one when the app has a settings store and it holds a value within the bounds declared now,
+// else Default. A setting that is not Live answers the value read at the start for the life of the process. A stored value that is
+// outside the bounds or does not decode is ignored, with one log line for each key and value. A context the app did not make, or
+// an app with no settings store, answers Default; so does a Setting not given to [WithSettings], with one log line.
+func (s *Setting[T]) Get(ctx context.Context) T {
+	snap := settingsFrom(ctx)
+	if snap == nil {
+		return s.Default
+	}
+	d, ok := snap.decls[s.Key]
+	if !ok || d.id != any(s) {
+		snap.unregistered(ctx, s.Key)
+		return s.Default
+	}
+	if v, ok := snap.value(s.Key, d.live); ok {
+		return v.(T) // decoded by this Setting's own decl (the id check above), so it is a T
+	}
+	return s.Default
+}
+
+// settingFault is a stored value a setting refuses, with the JSON Pointer of the member that holds it.
+type settingFault struct{ path, detail string }
+
+func (e *settingFault) Error() string { return e.path + ": " + e.detail }
+
+// CheckSetting is for the module that stores settings, in its Hook: it says why raw is no value of the setting key, nil when it is
+// one. An unknown key and a value outside the bounds are refused, with the pointer /value. A key may carry a qualifier,
+// "module.area.name@q" (q of [a-z0-9_-], at most 64): it is checked against the declaration of the key without it. It needs the
+// context of a request of the app (the Hook's).
+func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
+	snap := settingsFrom(ctx)
+	if snap == nil {
+		return &settingFault{"/value", "the app has no settings registered"}
+	}
+	base, q, qualified := strings.Cut(key, "@")
+	d, ok := snap.decls[base]
+	switch {
+	case !ok:
+		return &settingFault{"/value", fmt.Sprintf("%q is no setting", key)}
+	case qualified && !settingQual.MatchString(q):
+		return &settingFault{"/value", fmt.Sprintf("the qualifier of %q must match [a-z0-9_-] and have at most 64 characters", key)}
+	}
+	if err := d.check(raw); err != nil {
+		return &settingFault{"/value", err.Error()}
+	}
+	return nil
+}
+
+// WithSettings registers the settings of the app (Experimental). A bad declaration or a key given twice, by one module or two, is
+// refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
+func WithSettings(ss ...AnySetting) Option {
+	return func(c *config) { c.settings = append(c.settings, ss...) }
+}
+
+// settingsFault is why the settings given are refused, nil when none is: a nil one, a bad declaration or a key given twice.
+func (c config) settingsFault() error {
+	seen := map[string]bool{}
+	var errs []error
+	for _, s := range c.settings {
+		if s == nil || reflect.ValueOf(s).IsNil() {
+			errs = append(errs, errors.New("WithSettings is given a nil setting"))
+			continue
+		}
+		d := s.decl()
+		switch {
+		case d.fault != nil:
+			errs = append(errs, d.fault)
+		case seen[d.key]:
+			errs = append(errs, fmt.Errorf("setting %q is declared twice", d.key))
+		}
+		seen[d.key] = true
+	}
+	return errors.Join(errs...)
+}
+
+// settingsOf is the snapshot of the app c, nil when it registers no setting (Get then answers the defaults).
+func settingsOf(ctx context.Context, c config) (*settingSnap, error) {
+	if len(c.settings) == 0 {
+		return nil, nil
+	}
+	decls := make([]settingDecl, len(c.settings))
+	for i, s := range c.settings {
+		decls[i] = s.decl()
+	}
+	return newSettingSnap(ctx, decls, c.settingSrc)
+}
+
+// settingSource is where the values an administrator stored are read from, once at the start; a module that stores them gives one.
+type settingSource interface {
+	load(ctx context.Context) (map[string]json.RawMessage, error)
+}
+
+// settingSnap is the settings of one app: what is declared, and the values stored, each decoded once into its type and held to the
+// bounds declared now (a stored value that is outside them or does not decode is not here, and Get answers Default). It is immutable
+// but for the swap of the values.
+type settingSnap struct {
+	decls map[string]settingDecl
+	start map[string]any // read at the start: the value of a setting that is not Live
+	vals  atomic.Pointer[map[string]any]
+
+	mu     sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
+	logged map[string]string // key: the (cut) value of the last refused value logged for it
+	unreg  map[string]bool   // the keys of a Get that is not registered, logged
+}
+
+// newSettingSnap reads the stored values from src (none when it is nil) for the settings decls.
+func newSettingSnap(ctx context.Context, decls []settingDecl, src settingSource) (*settingSnap, error) {
+	n := &settingSnap{decls: make(map[string]settingDecl, len(decls)), logged: map[string]string{}, unreg: map[string]bool{}}
+	for _, d := range decls {
+		n.decls[d.key] = d
+	}
+	var m map[string]json.RawMessage
+	if src != nil {
+		var err error
+		if m, err = src.load(ctx); err != nil {
+			return nil, fmt.Errorf("reading the settings: %w", err)
+		}
+	}
+	n.start = n.decode(ctx, m)
+	n.vals.Store(&n.start)
+	return n, nil
+}
+
+// swap makes m the values of the Live settings.
+func (n *settingSnap) swap(ctx context.Context, m map[string]json.RawMessage) {
+	v := n.decode(ctx, m)
+	n.vals.Store(&v)
+}
+
+// decode is the values of m that a setting declared now accepts; a refused one is logged, once for a key and value.
+func (n *settingSnap) decode(ctx context.Context, m map[string]json.RawMessage) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, raw := range m {
+		d, ok := n.decls[k] // a key with a qualifier, or of no setting declared now, is none of Get's
+		if !ok {
+			continue
+		}
+		v, err := d.decode(raw)
+		if err == nil {
+			out[k] = v
+			continue
+		}
+		shown, fault := cut(string(raw), 64), err.Error()
+		if d.redacted { // a log line is read by more people than the reveal scope: not the value, nor the bound that names it
+			shown, fault = "(redacted)", "outside the declaration"
+		}
+		n.mu.Lock()
+		prev, had := n.logged[k]
+		seen := had && prev == shown
+		n.logged[k] = shown
+		n.mu.Unlock()
+		if !seen {
+			slog.WarnContext(ctx, "z0: a stored setting is outside the bounds declared now or does not decode: its default is used", "key", k, "value", shown, "fault", fault)
+		}
+	}
+	return out
+}
+
+// cut is s of at most n bytes, whole characters, with "..." when it was cut.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
+}
+
+func (n *settingSnap) value(key string, live bool) (any, bool) {
+	m := n.start
+	if live {
+		m = *n.vals.Load()
+	}
+	v, ok := m[key]
+	return v, ok
+}
+
+// unregistered logs once for a key that a Get asks of a setting that is not registered with WithSettings.
+func (n *settingSnap) unregistered(ctx context.Context, key string) {
+	n.mu.Lock()
+	seen := n.unreg[key]
+	n.unreg[key] = true
+	n.mu.Unlock()
+	if !seen {
+		slog.WarnContext(ctx, "z0: the setting is not registered with WithSettings: its default is used", "key", key)
+	}
+}
+
+type settingsCtxKey struct{}
+
+func withSettings(ctx context.Context, n *settingSnap) context.Context {
+	return context.WithValue(ctx, settingsCtxKey{}, n)
+}
+
+func settingsFrom(ctx context.Context) *settingSnap {
+	n, _ := ctx.Value(settingsCtxKey{}).(*settingSnap)
+	return n
+}

@@ -6,6 +6,10 @@ func Allow(filters ...Filter) Decision
 
 func Any(fs ...Filter) Filter
 
+type AnySetting interface {
+	// contains filtered or unexported methods
+}
+
 type App struct {
 	// contains filtered or unexported fields
 }
@@ -24,6 +28,8 @@ type Author struct {
 func Bool(name string) *FieldBuilder
 
 func CIDR(name string) *FieldBuilder
+
+func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error
 
 type Cond struct {
 	// contains filtered or unexported fields
@@ -258,6 +264,20 @@ type Schema struct{}
 
 func Scopes(schemas []Interface) ([]string, error)
 
+type Setting[T ~int | ~int64 | ~bool | ~string] struct {
+	Key        string
+	Default    T
+	Min, Max   T
+	OneOf      []T
+	Live       bool
+	Scope      string
+	HighImpact bool
+	Redacted   bool
+	Doc        string
+}
+
+func (s *Setting[T]) Get(ctx context.Context) T
+
 func String(name string) *FieldBuilder
 
 func Text(name string) *FieldBuilder
@@ -291,6 +311,8 @@ func WithPool(pool *pgxpool.Pool) Option
 func WithPublic(h http.Handler, paths ...string) Option
 
 func WithRequestIDHeader() Option
+
+func WithSettings(ss ...AnySetting) Option
 
 func WithoutExplorer() Option
 

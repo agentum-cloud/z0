@@ -2,6 +2,12 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## v0.4.0 - Unreleased
+
+### Added
+
+- `z0.Setting[T]`, `AnySetting`, `WithSettings` and `CheckSetting` (Experimental): the registry of the settings an administrator may change, declared once in Go with a type, bounds, a default, `Live`, a `Scope`, `HighImpact` and `Redacted`; `Get(ctx)` answers the default when nothing is stored and never a value outside the bounds declared now. `/openapi.json` lists them in `x-z0-settings` (declarations only, no value, no default for a Redacted one). Core creates no table. docs/settings.md.
+
 ## v0.3.0 - 2026-12-01
 
 ### Breaking

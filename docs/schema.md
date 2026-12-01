@@ -410,7 +410,7 @@ Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out
-the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below). What is served:
+the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below); `WithSettings(...)` registers the choices an administrator may change ([settings.md](settings.md)). What is served:
 
 | Address | What |
 |---|---|

@@ -380,11 +380,17 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 	}
 	defer app.Close()
 	api := app.h
+	if app.snap != nil { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here
+		inner := api
+		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r.WithContext(app.carry(r.Context())))
+		})
+	}
 	if c.auth != nil { // Z0_TOKEN is read only here, and Z0_ACTOR, which would bypass the verifier, is refused
 		if getenv("Z0_ACTOR") != "" {
 			return fail(wrongSetup(errors.New("Z0_ACTOR is set and WithAuth is on: the actor is the one the verifier gives Z0_TOKEN")))
 		}
-		vctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		vctx, cancel := context.WithTimeout(app.carry(ctx), requestTimeout)
 		p, err := c.auth.stdio(vctx, getenv("Z0_TOKEN"))
 		cancel()
 		if err != nil {
