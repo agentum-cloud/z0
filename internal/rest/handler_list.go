@@ -72,9 +72,9 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 				items := strings.Split(v, ",")
 				switch {
 				case v == "":
-					return q, "", fmt.Errorf("query parameter %q is empty: give one to %d values, separated by commas", name, model.MaxLimit)
-				case len(items) > model.MaxLimit:
-					return q, "", fmt.Errorf("query parameter %q has %d values: at most %d", name, len(items), model.MaxLimit)
+					return q, "", fmt.Errorf("query parameter %q is empty: give one to %d values, separated by commas", name, model.MaxIn)
+				case len(items) > model.MaxIn:
+					return q, "", fmt.Errorf("query parameter %q has %d values: at most %d", name, len(items), model.MaxIn)
 				}
 				vals := make([]any, len(items))
 				for i, item := range items {
