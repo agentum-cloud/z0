@@ -99,6 +99,7 @@ type Event struct {
 	At        time.Time
 	Move      string
 	RequestID string
+	Tags      []string
 	Attempt   int
 	// contains filtered or unexported fields
 }
@@ -164,6 +165,8 @@ type Handler struct {
 	Func func(ctx context.Context, api http.Handler, e Event) error
 
 	Resources []string
+
+	Match func(Request) []string
 
 	Runners int
 

@@ -3,7 +3,12 @@
 
 package model
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
 
 // The statuses of an outbox message. A message is written pending, a runner claims it for a lease, and it ends
 // delivered, or dead after Max claims; a failed one goes back to pending with a later due time.
@@ -23,7 +28,7 @@ var OutboxTable = Table{
 		{"version", "bigint", false}, {"actor", "text", true}, {"created_at", "timestamptz", false},
 		{"status", "text", false}, {"attempts", "integer", false}, {"due_at", "timestamptz", false},
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
-		{"action", "text", true}, {"request_id", "text", true},
+		{"action", "text", true}, {"request_id", "text", true}, {"tags", "text[]", true},
 	},
 	PrimaryKey: []string{"id", "handler"},
 	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"handler", "due_at", "id"},
@@ -44,6 +49,7 @@ type Event struct {
 	At        time.Time // when the write committed (created_at)
 	Move      string    // the name of the declared move the write was, "" for none; stored in the column action
 	RequestID string    // the id of the request that made the write ("" when none was set)
+	Tags      []string  // what the handler's Match said of the write when it was made, in order, duplicates kept; nil when none or no Match
 	Attempt   int       // which delivery of this row this is, 1 for the first; a wait does not count; set by the runner, not stored
 }
 
@@ -61,6 +67,19 @@ type Message struct {
 	ClaimedBy    string // the runner that holds it
 	ClaimedUntil time.Time
 	LastError    string
+}
+
+// ponytail: no cap on the number of tags; the ceiling is the size of the row, so add a cap when a real flow needs hundreds of them.
+//
+// CheckTags is why tags cannot be stored, nil when they can: a tag is plain text, so a NUL byte or a byte sequence that is not UTF-8
+// is refused, by every Store alike (PostgreSQL would refuse it, so the memory store does too).
+func CheckTags(tags []string) error {
+	for _, t := range tags {
+		if strings.IndexByte(t, 0) >= 0 || !utf8.ValidString(t) {
+			return fmt.Errorf("a tag must be valid UTF-8 text without a NUL byte, got %q", t)
+		}
+	}
+	return nil
 }
 
 // OutboxTx is the part of a Tx that keeps the outbox. Every time is a parameter, never the database's clock, so a test

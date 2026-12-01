@@ -33,7 +33,8 @@ var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}
 
 // Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and
-// after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form. At is the
+// after it (New). A Rule gets no New for a delete and a restore, while the Match of a Handler gets the restored record as New on a
+// restore (nil for a delete only); both are nil for a get and a list. Values are in the Record form. At is the
 // time of the request, set once by the handler: the rules and hooks of one request, and of the probe that draws a document, see
 // one instant. Writers is the stored set of the actors that wrote the record of Old, or a part of it (an edge with Part), for a resource
 // that keeps one (a method Writers() bool that returns true); nil for a create, a get, a list and a resource that keeps none.

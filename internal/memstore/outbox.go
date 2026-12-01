@@ -45,7 +45,15 @@ func (tx *memTx) Enqueue(m model.Message) error {
 	if _, ok := tx.s.outbox.rows[rowKey{m.ID, m.Handler}]; ok {
 		return fmt.Errorf("memstore: the message %q exists for the handler %q", m.ID, m.Handler)
 	}
+	if err := model.CheckTags(m.Tags); err != nil {
+		return err
+	}
 	m.Status, m.Attempts, m.Due = model.MsgPending, 0, m.At
+	if len(m.Tags) == 0 { // nil for none, as PostgreSQL reads NULL
+		m.Tags = nil
+	} else {
+		m.Tags = slices.Clone(m.Tags)
+	}
 	tx.put(m)
 	return nil
 }
@@ -72,7 +80,13 @@ func (tx *memTx) Claim(runner, handler string, now time.Time, lease time.Duratio
 	m := *best
 	m.Status, m.ClaimedBy, m.ClaimedUntil, m.Attempts = model.MsgClaimed, runner, now.Add(lease), m.Attempts+1
 	tx.put(m)
-	return m, true, nil
+	return copyOut(m), true, nil
+}
+
+// copyOut is the row as it leaves the store: its tags are a copy, so a handler that changes them changes nothing stored.
+func copyOut(m model.Message) model.Message {
+	m.Tags = slices.Clone(m.Tags)
+	return m
 }
 
 // held is the row when it is claimed by runner.
@@ -131,7 +145,7 @@ func (tx *memTx) Bury(id, handler, runner, lastErr string) (bool, error) {
 
 func (tx *memTx) Message(id, handler string) (model.Message, bool, error) {
 	m, ok := tx.s.outbox.rows[rowKey{id, handler}]
-	return m, ok, nil
+	return copyOut(m), ok, nil
 }
 
 func (tx *memTx) PurgeOutbox(before time.Time) (int, error) {

@@ -124,12 +124,23 @@ uses the answer if the row is there; else it calls the provider with the key, th
 `examples/flow` runs these cases on the memory store and on PostgreSQL: the provider that fails twice, the handler that stops after
 the provider answered, and two handlers of which one fails.
 
+## Choosing the writes: Match
+
+A handler that waits for one kind of write ("an invoice over 500 EUR becomes sent") would get a row for every write of its resources. `Handler.Match` (Experimental) lets it say, when the write is made, which writes it wants: `z0.Handler{Name: "big", Func: f, Resources: []string{"invoice"}, Match: func(r z0.Request) []string { if r.New != nil && r.Old != nil && r.New["status"] == "sent" && r.Old["status"] != "sent" { return []string{"sent"} }; return nil }}`.
+
+- **What it gets.** The `Request` of the write as a `Rule` sees it (`Resource`, `Op`, `Move`, `Actor`, `At`, `ID`, `Writers`, `Outer`), with `Old` the record as stored before (nil on a create) and `New` the record as stored by this write (nil on a delete). On a restore `Old` is the deleted record and `New` the restored record; this differs from a `Rule`, which gets no `New` on a restore. `Old`, `New` and the records of `Outer` are without their `Secret` fields.
+- **What it returns.** Tags, plain text: they reach the handler as `Event.Tags`, in order and as returned, a repeated tag kept. Keep them short: every claim of the row reads them. No tag (nil or empty) means no row for this handler and this write; the other handlers of the write are not affected. A handler with no `Match` gets a row for every write of its resources, with no tags.
+- **When it runs.** In the transaction of the write, once for each handler that has a `Match`, after the record is stored, and again when the database makes z0 run the write again (the tags are those of the run that committed, and the write leaves one row). The decision is taken on the write's own records, never later on what the database holds then: a second write that moves the invoice on does not change the tags the first one left.
+- **A pure function.** `Match` gets no context, no reader and no store. Keep it a pure, cheap function of its argument: it runs inside the transaction, on every retry, and a read of a database, a cache or the clock in it brings back the failure that deciding at delivery has (a later state fires the event). Never put a `Secret` in a tag: the column is plain text.
+- **A failure.** A `Match` that panics, or that returns a tag holding a NUL byte or invalid UTF-8, fails the write: the client gets a logged 500 and nothing is committed, no row of another handler either. A committed write always has the rows its handlers were promised.
+- **What the claim does.** Tags are payload: the claim takes rows by handler and due time as before and never by tag, and there is no index on tags. Select with `Match`, filter in the handler's `Func`.
+
 ## The table
 
 With a handler the database needs the table `z0_outbox` (id, handler, resource, record_id, op, version, actor, created_at, status,
-attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
+attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
 the claim takes the rows of one handler in that order, and an index without `handler` first makes the database sort every due row for each claim). The key is `(id, handler)`: one row for each handler of an event, and `id` is `Event.ID`.
-`<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
+`tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
 check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
 never runs DDL. `<app> mcp` delivers too, since its writes leave messages.
 
@@ -159,7 +170,7 @@ The delivered rows are forgotten. The new version refuses to start until `<app> 
 ```sql
 BEGIN;
 DROP INDEX z0_outbox_due_idx;
-ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, ADD COLUMN handler text;
+ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, ADD COLUMN handler text, ADD COLUMN tags text[];
 INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, last_error, action, request_id)
   SELECT id, '<handler>', resource, record_id, op, version, actor, created_at, CASE status WHEN 'dead' THEN 'dead' ELSE 'pending' END,
          CASE status WHEN 'dead' THEN attempts ELSE 0 END, now(), last_error, action, request_id
@@ -174,6 +185,7 @@ COMMIT;
 ## What the rows guarantee
 
 - An event id is never reused: `Event.ID` is new for each write, and the row of a handler is `(id, handler)`.
+- The tags of a row are those of its own write: `Match` is called with that write's request, in its transaction, never at delivery.
 - Only a write through z0 leaves rows. A cascade of the database or SQL of your own leaves none, and no handler hears of it.
 - The forgetting of old rows is for each row: it deletes the delivered rows older than a week, one by one, so the delivered row of one handler goes while a pending or dead row of another stays. A dead row is never forgotten.
 - A runner claims one row at a time: there is no claim of a batch.

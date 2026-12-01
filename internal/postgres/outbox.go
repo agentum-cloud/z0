@@ -19,7 +19,7 @@ var (
 	outboxSel  = selectList(model.OutboxTable)
 	// a message is written pending, with no attempt and due when it was written; the claim columns and the error stay NULL
 	outboxIns = insertStmt(model.OutboxTable, map[string]string{"id": "$1", "handler": "$2", "resource": "$3", "record_id": "$4", "op": "$5",
-		"version": "$6", "actor": "$7", "created_at": "$8", "status": "'pending'", "attempts": "0", "due_at": "$8", "action": "$9", "request_id": "$10"})
+		"version": "$6", "actor": "$7", "created_at": "$8", "status": "'pending'", "attempts": "0", "due_at": "$8", "action": "$9", "request_id": "$10", "tags": "$11"})
 )
 
 func scanMessage(row pgx.Row) (model.Message, error) {
@@ -30,8 +30,11 @@ func scanMessage(row pgx.Row) (model.Message, error) {
 	)
 	err := row.Scan(receivers(model.OutboxTable, map[string]any{"id": &m.ID, "handler": &m.Handler, "resource": &m.Resource, "record_id": &m.RecordID, "op": &m.Op,
 		"version": &m.Version, "actor": &actor, "created_at": &m.At, "status": &m.Status, "attempts": &m.Attempts, "due_at": &m.Due,
-		"claimed_by": &by, "claimed_until": &until, "last_error": &lerr, "action": &action, "request_id": &rid})...)
+		"claimed_by": &by, "claimed_until": &until, "last_error": &lerr, "action": &action, "request_id": &rid, "tags": &m.Tags})...)
 	m.At, m.Due = m.At.UTC(), m.Due.UTC()
+	if len(m.Tags) == 0 {
+		m.Tags = nil // NULL and an empty array read back alike
+	}
 	if actor != nil {
 		m.Actor = *actor
 	}
@@ -64,8 +67,15 @@ func (tx *pgTx) Enqueue(m model.Message) error {
 	if !tx.write {
 		return model.ErrReadOnly
 	}
+	if err := model.CheckTags(m.Tags); err != nil {
+		return err
+	}
+	var tags []string // NULL for none: the column is NULL for a row without tags
+	if len(m.Tags) > 0 {
+		tags = m.Tags
+	}
 	_, err := tx.q.Exec(tx.ctx, outboxIns,
-		m.ID, m.Handler, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Move), nullable(m.RequestID))
+		m.ID, m.Handler, m.Resource, m.RecordID, m.Op, m.Version, nullable(m.Actor), m.At, nullable(m.Move), nullable(m.RequestID), tags)
 	return err
 }
 

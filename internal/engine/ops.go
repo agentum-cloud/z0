@@ -46,16 +46,55 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 
 // emit enqueues the rows of a write that succeeded, in the transaction of the write: it is the one place the outbox is
 // written, so every Op below ends with it and a refused write (which returns before) leaves nothing. The message holds
-// ids and metadata, never the record's data. It does nothing when no handler holds the resource (the resource says so).
-func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, rec model.Record, by model.Stamp) error {
+// ids and metadata, never the record's data. It does nothing when no handler holds the resource (the resource says so). A handler
+// with a Match gets a row only when its Match, called here with the write's own request, answers a tag; a Match that panics
+// fails the write, so a committed write never lacks a row its handler was promised.
+func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp) error {
+	if len(r.Outbox) == 0 {
+		return nil
+	}
 	id, _ := rec["id"].(string)
 	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
-	for _, h := range r.Outbox { // one row per handler, all of the one event: a handler's fate is its own
-		if err := tx.Enqueue(model.Message{Event: e, Handler: h}); err != nil {
+	req := request(ctx, r, op)
+	req.Move, req.Old, req.New = move, old, rec
+	if op == model.OpDelete {
+		req.New = nil
+	}
+	for _, h := range r.Outbox { // one row per selected handler, all of the one event: a handler's fate is its own
+		m := model.Message{Event: e, Handler: h.Name}
+		if h.Match != nil {
+			tags, err := match(ctx, r, h, req)
+			if err != nil {
+				return err
+			}
+			if len(tags) == 0 {
+				continue
+			}
+			m.Tags = tags
+		}
+		if err := tx.Enqueue(m); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// match is the tags h.Match says of req: the request as a rule gets it (copies, with the writers cut out), its Old and New without
+// their Secret fields, so no handler sees what another changed and no tag is made of a Secret. A panic is an error, logged.
+func match(ctx context.Context, r model.Resource, h model.OutboxHandler, req model.Request) (tags []string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.ErrorContext(ctx, "z0: the Match of a handler panicked", "handler", h.Name, "resource", r.Name, "op", req.Op, "panic", p)
+			tags, err = nil, fmt.Errorf("engine: the Match of the handler %q panicked: %v", h.Name, p)
+		}
+	}()
+	req = asked(req)
+	req.Old, req.New = model.Hide(r, req.Old), model.Hide(r, req.New)
+	for o := req.Outer; o != nil; o = o.Outer { // the writes this one is made for: their records hold Secrets as well (asked copied them)
+		or := r.Peers[o.Resource]
+		o.Old, o.New = model.Hide(or, o.Old), model.Hide(or, o.New)
+	}
+	return h.Match(req), nil
 }
 
 // bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers
@@ -132,7 +171,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		return nil, err
 	}
 	out := model.Hide(r, rec) // the answer holds no Secret; the hook, the rule and the store had it
-	if err := emit(ctx, tx, r, op, derived(ctx, r, old, rec), rec, by); err != nil {
+	if err := emit(ctx, tx, r, op, derived(ctx, r, old, rec), old, rec, by); err != nil {
 		return out, err
 	}
 	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {

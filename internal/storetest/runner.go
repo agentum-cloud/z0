@@ -36,6 +36,12 @@ func RunRunner(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 		"AttemptCountsFailures": runnerAttemptCountsFailures,
 		"RetryAtInThePast":      runnerRetryAtInThePast,
 		"StaleRetryAt":          runnerWaitFromAStaleRunner,
+		"MatchChoosesRows":      matchChoosesRows,
+		"MatchSees":             matchSides,
+		"MatchFailsTheWrite":    matchFailsTheWrite,
+		"MatchIsWriteTime":      matchIsWriteTime,
+		"MatchRerun":            matchRerun,
+		"MatchTagsAreCopies":    matchTagsAreCopies,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
 	}

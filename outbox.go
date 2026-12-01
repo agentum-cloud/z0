@@ -55,6 +55,15 @@ type Handler struct {
 	Func func(ctx context.Context, api http.Handler, e Event) error
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
+	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
+	// with the [Request] of the write: Resource, Op, Move, Actor, At, ID, Writers and Outer, and Old (the record before, nil for a
+	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
+	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
+	// write leaves no row for this handler. A nil Match gives the handler every
+	// write of its Resources, with no tags. Match must be a pure function of its argument, cheap (it runs on every retry of the
+	// write) and free of I/O; it must not read a database, a cache or the clock. A panic in it fails the write. Tags are stored as
+	// plain text: never put a Secret in one.
+	Match func(Request) []string
 	// Runners is how many deliveries of this handler may run at once: 0 means 1, at most maxRunners (Experimental). Each runner claims
 	// only this handler's rows, so a slow handler never delays another.
 	Runners int
@@ -109,7 +118,7 @@ func (c config) handlerFault() error {
 func (c config) outboxHandlers() []model.OutboxHandler {
 	hs := make([]model.OutboxHandler, len(c.handlers))
 	for i, h := range c.handlers {
-		hs[i] = model.OutboxHandler{Name: h.Name, Resources: h.Resources}
+		hs[i] = model.OutboxHandler{Name: h.Name, Resources: h.Resources, Match: h.Match}
 	}
 	return hs
 }

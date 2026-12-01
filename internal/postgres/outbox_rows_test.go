@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
@@ -29,9 +32,14 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	if err := db.QueryRow(t.Context(), keydef).Scan(&wantKey); err != nil {
 		t.Fatal(err)
 	}
+	const columns = `SELECT string_agg(column_name || ' ' || data_type || ' ' || is_nullable, ', ' ORDER BY column_name) FROM information_schema.columns WHERE table_name = 'z0_outbox'`
+	var wantColumns string
+	if err := db.QueryRow(t.Context(), columns).Scan(&wantColumns); err != nil {
+		t.Fatal(err)
+	}
 	// the table as v0.3.0 made it: key (id), no handler column, the index on (due_at, id)
 	if _, err := db.Exec(t.Context(), `DROP INDEX z0_outbox_due_idx;
-		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, ADD PRIMARY KEY (id);
+		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, DROP COLUMN tags, ADD PRIMARY KEY (id);
 		CREATE INDEX z0_outbox_due_idx ON z0_outbox (due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +71,10 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 	if got := ""; db.QueryRow(t.Context(), indexdef).Scan(&got) != nil || got != want {
 		t.Errorf("the index after the documented upgrade is\n%s\nthe DDL of z0 makes\n%s", got, want)
+	}
+
+	if got := ""; db.QueryRow(t.Context(), columns).Scan(&got) != nil || got != wantColumns {
+		t.Errorf("the columns after the documented upgrade are\n%s\nthe DDL of z0 makes\n%s", got, wantColumns)
 	}
 
 	s := newStoreOver(t, db)
@@ -164,5 +176,20 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 	if m, ok := claim(now.Add(time.Hour)); !ok || m.ID != expired || m.Attempts != 1 {
 		t.Errorf("a dead message run again: %v %+v", ok, m)
+	}
+}
+
+// An empty list of tags is stored as NULL, as docs/outbox.md says: a read cannot tell, so the column is asked.
+func TestAnEmptyListOfTagsIsStoredAsNULL(t *testing.T) {
+	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: time.Now(), Tags: []string{}}}
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
+		t.Fatal(err)
+	}
+	var null bool
+	if err := s.RunForTest(t.Context(), func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT tags IS NULL FROM z0_outbox`).Scan(&null)
+	}); err != nil || !null {
+		t.Errorf("tags IS NULL = %v, %v, want true", null, err)
 	}
 }
