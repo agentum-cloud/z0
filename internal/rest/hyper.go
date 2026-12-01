@@ -152,7 +152,7 @@ func searchDocs(r model.Resource) []map[string]any {
 		}
 		if p.Op == model.In {
 			// a comma list: the client sends `name=a,b,c`
-			d["list"], d["minItems"], d["maxItems"] = true, 1, model.MaxLimit
+			d["list"], d["minItems"], d["maxItems"] = true, 1, model.MaxIn
 		}
 		out = append(out, d)
 	}

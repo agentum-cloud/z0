@@ -91,7 +91,7 @@ func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) st
 			out = append(out, "FALSE")
 			continue
 		}
-		if !ok || len(vals) == 0 || len(vals) > model.MaxLimit || !t.cols[f.Field] {
+		if !ok || len(vals) == 0 || len(vals) > model.MaxIn || !t.cols[f.Field] {
 			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
 		}
 		marks := make([]string, len(vals)) // one parameter for each value, not = ANY($1): a generic plan for an array is far slower

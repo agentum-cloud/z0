@@ -488,7 +488,7 @@ func inFilters(t *testing.T, s model.Store, recs []model.Record, names func([]mo
 			t.Errorf("in in pages of %d: %s, want %s", size, got, whole)
 		}
 	}
-	tooMany := make([]any, model.MaxLimit+1) // a Store refuses a list longer than the API takes, whoever made the filter
+	tooMany := make([]any, model.MaxIn+1) // a Store refuses a list longer than the API takes, whoever made the filter
 	for i := range tooMany {
 		tooMany[i] = json.Number(strconv.Itoa(i))
 	}

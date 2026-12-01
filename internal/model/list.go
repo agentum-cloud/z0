@@ -14,6 +14,7 @@ import (
 const (
 	DefaultLimit = 50
 	MaxLimit     = 200
+	MaxIn        = 200 // the longest In list; apart from MaxLimit so one can change without the other
 	DefaultSort  = "created_at"
 )
 

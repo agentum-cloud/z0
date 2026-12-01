@@ -196,7 +196,7 @@ func (tx *memTx) check(fs []model.Where, inTree bool) error {
 			continue
 		}
 		op, ok := model.Cmps[f.Cmp]
-		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 && !inTree || len(xs) > model.MaxLimit) { // inside a tree an empty In is FALSE
+		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 && !inTree || len(xs) > model.MaxIn) { // inside a tree an empty In is FALSE
 			return fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Cmp)
 		}
 	}

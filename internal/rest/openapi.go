@@ -429,7 +429,7 @@ func listParams(r model.Resource) []obj {
 		q := obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Cmps[p.Op].Words + " the value", "schema": s}
 		if model.Cmps[p.Op].List { // ?customer_id_in=a,b,c
 			q["description"] = p.Field + " " + model.Cmps[p.Op].Words + " the values"
-			q["schema"] = obj{"type": "array", "items": s, "minItems": 1, "maxItems": model.MaxLimit}
+			q["schema"] = obj{"type": "array", "items": s, "minItems": 1, "maxItems": model.MaxIn}
 			q["style"], q["explode"] = "form", false
 		}
 		ps = append(ps, q)

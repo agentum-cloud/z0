@@ -217,8 +217,8 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 		if slices.Contains(rangeOps, c.op) && !ordered(t) {
 			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Cmps[c.op].Words)
 		}
-		if c.op == In && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxLimit) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
-			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxLimit)
+		if c.op == In && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
+			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
 		}
 		vals := make([]any, len(c.vals))
 		for i, v := range c.vals {
