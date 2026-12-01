@@ -91,4 +91,6 @@ func attach(o model.Operation) operation {
 }
 
 // batchOperation is the row of POST /batch.
-func batchOperation() operation { return operation{Operation: model.BatchOperation()} }
+func batchOperation(rs []model.Resource) operation {
+	return operation{Operation: model.BatchOperation(rs)}
+}

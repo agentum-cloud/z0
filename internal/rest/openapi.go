@@ -77,7 +77,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			item[strings.ToLower(op.Method)] = specOperation(r, op)
 		}
 	}
-	batch := specOperation(model.Resource{AnyPolicy: policy}, batchOperation())
+	batch := specOperation(model.Resource{AnyPolicy: policy}, batchOperation(rs))
 	batch["requestBody"] = batchRequestBody(rs)
 	batch["responses"].(obj)["200"].(obj)["content"] = obj{"application/json": obj{"schema": batchResult(rs)}}
 	paths["/batch"] = obj{"post": batch}

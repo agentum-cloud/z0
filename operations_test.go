@@ -15,12 +15,14 @@ type Approval struct{ Schema }
 type Pledge struct{ Schema }
 type Lend struct{ Schema }
 type Okay struct{ Schema }
+type GRANTS struct{ Schema }
 
 func (Grant) Fields() []Field      { return []Field{String("n").Optional()} }
 func (Delegation) Fields() []Field { return []Field{String("n").Optional()} }
 func (Approval) Fields() []Field   { return []Field{String("n").Optional()} }
 func (Pledge) Fields() []Field     { return []Field{String("n").Optional()} }
 func (Lend) Fields() []Field       { return []Field{String("n").Optional()} }
+func (GRANTS) Fields() []Field     { return []Field{String("n").Optional()} }
 func (Okay) Fields() []Field       { return []Field{String("n").Optional()} }
 func (Pledge) Plural() string      { return "grants" }
 func (Lend) Plural() string        { return "delegations" }
@@ -85,8 +87,10 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 			t.Errorf("%s: %v lists a code that does not hold for a purchase", id, e)
 		}
 	}
-	if slices.Contains(mustOp(t, ops, "get_purchase").Errors, "hook_refused") || !slices.Contains(mustOp(t, ops, "delete_purchase").Errors, "hook_refused") {
-		t.Errorf("only a hooked write can be refused by the hook")
+	for _, o := range ops { // a purchase has no Hook, and no other resource is declared, so no row can be refused by one
+		if slices.Contains(o.Errors, "hook_refused") {
+			t.Errorf("%s lists hook_refused, and no Hook is declared", o.ID)
+		}
 	}
 }
 
@@ -114,6 +118,33 @@ func TestAGrantNameIsKeptForZ0(t *testing.T) {
 		_, err := Operations([]Interface{s})
 		if err == nil || !strings.Contains(err.Error(), `"`+name+`" is one z0 keeps`) {
 			t.Errorf("%s: want a refusal naming it, got %v", name, err)
+		}
+	}
+}
+
+// TestAGrantNameWhoseNameIsItsPluralIsRefusedOnce: type GRANTS has the name and the plural "grants", and one problem.
+func TestAGrantNameWhoseNameIsItsPluralIsRefusedOnce(t *testing.T) {
+	_, err := Operations([]Interface{GRANTS{}})
+	if err == nil || strings.Count(err.Error(), "is one z0 keeps") != 1 {
+		t.Errorf("want one refusal, got %v", err)
+	}
+}
+
+// TestTheBatchListsTheCodesOfAnEdgeOnlyInAnAppThatHasOne: Operations passes the app's resources to the batch row.
+func TestTheBatchListsTheCodesOfAnEdgeOnlyInAnAppThatHasOne(t *testing.T) {
+	for _, c := range []struct {
+		schemas []Interface
+		edge    bool
+	}{{[]Interface{Customer{}}, false}, {[]Interface{Customer{}, Invoice{}}, true}} {
+		ops, err := Operations(c.schemas)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := mustOp(t, ops, "batch").Errors
+		for _, code := range []string{"referenced", "unknown_reference"} {
+			if slices.Contains(got, code) != c.edge {
+				t.Errorf("batch of %d schemas lists %v, %s should be listed: %v", len(c.schemas), got, code, c.edge)
+			}
 		}
 	}
 }

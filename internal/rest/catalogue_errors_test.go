@@ -24,7 +24,7 @@ import (
 // and the field codes of invalid_record (move_refused ...) are not listed by any row.
 
 func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
-	rows := append(model.Catalogue(order), model.BatchOperation())
+	rows := append(model.Catalogue(order), model.BatchOperation(newPbWorld(t).rs))
 	rows = append(rows, model.Catalogue(model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "go", Field: "s", To: "x"}}})...)
 	for _, o := range rows {
 		for _, c := range o.Errors {
@@ -79,6 +79,7 @@ func newPbWorld(t *testing.T) *pbWorld {
 			{Name: "note", Type: model.String, Optional: true}},
 			Moves: []model.Move{{Name: "pay", Field: "status", To: "paid", From: []string{"new"}, Input: []string{"note"}}, // a move with a body, and one without
 				{Name: "close", Field: "status", To: "closed", From: []string{"new"}}}},
+		{Name: "tag", Plural: "tags", Policy: rule, Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50}}}, // no Hook, no edge
 	}
 	w.rs = model.Link(rs)
 	h, err := Handler(rs, pbStore{memstore.New(rs...), w})
@@ -91,9 +92,11 @@ func newPbWorld(t *testing.T) *pbWorld {
 	for i := 0; i < 4; i++ { // 0 and 1 are live; 2 and 3 are deleted at once, for the restores
 		w.make("client", fmt.Sprintf(`{"name":"r%d"}`, i))
 		w.make("deal", fmt.Sprintf(`{"client_id":%q,"note":"r%d"}`, w.ids["client"][0], i))
+		w.make("tag", fmt.Sprintf(`{"label":"r%d"}`, i))
 	}
 	for i := 2; i < 4; i++ {
 		w.serve("DELETE", "/deals/"+w.ids["deal"][i], "", map[string]string{"If-Match": `"1"`})
+		w.serve("DELETE", "/tags/"+w.ids["tag"][i], "", map[string]string{"If-Match": `"1"`})
 	}
 	for i := 4; i < 6; i++ { // two clients no deal names, deleted, for the restores of a client
 		id := w.make("client", fmt.Sprintf(`{"name":"r%d"}`, i))
@@ -150,6 +153,9 @@ func (w *pbWorld) good(res string, row model.Operation, v int) pbReq {
 	body := func(tag string) string {
 		if res == "client" {
 			return fmt.Sprintf(`{"name":"%s%d"}`, tag, v)
+		}
+		if res == "tag" {
+			return fmt.Sprintf(`{"label":"%s%d"}`, tag, v)
 		}
 		return fmt.Sprintf(`{"client_id":%q,"note":"%s%d"}`, w.ids["client"][0], tag, v)
 	}
@@ -224,6 +230,10 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 			q.body = fmt.Sprintf(`{"id":%q,"client_id":%q,"note":"x"}`, w.ids["deal"][0], w.ids["client"][0])
 			break
 		}
+		if res == "tag" {
+			q.body = fmt.Sprintf(`{"id":%q,"label":"x"}`, w.ids["tag"][0])
+			break
+		}
 		q.body = `{"name":"r1"}`
 		if row.Needs == model.StateDeleted {
 			w.make("client", `{"name":"r4"}`)
@@ -240,7 +250,7 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 func TestTheServerAnswersTheCodesOfARowAndOnlyThose(t *testing.T) {
 	candidates := []string{"invalid_body", "unsupported_media", "precondition_required", "precondition_failed", "invalid_header", "key_reused", "contention",
 		"outcome_unknown", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
-	for _, res := range []string{"client", "deal"} {
+	for _, res := range []string{"client", "deal", "tag"} {
 		for _, row := range model.Catalogue(newPbWorld(t).resource(res)) {
 			for _, code := range candidates {
 				listed := slices.Contains(row.Errors, code)
@@ -361,7 +371,7 @@ func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
 			return create("clients", `{"name":"k2"}`), h
 		},
 	}
-	listed := model.BatchOperation().Errors
+	listed := model.BatchOperation(newPbWorld(t).rs).Errors
 	for code, f := range probes {
 		w := newPbWorld(t)
 		body, hdr := f(w)

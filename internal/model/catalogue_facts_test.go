@@ -4,6 +4,7 @@
 package model
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -32,7 +33,7 @@ func TestTheScopeOfARowIsWhatTheCheckAsksFor(t *testing.T) {
 			t.Errorf("%s: scope %q is not a name of the resource", o.Name, o.Scope)
 		}
 	}
-	if BatchOperation().Scope != "" {
+	if BatchOperation(nil).Scope != "" {
 		t.Errorf("batch needs the scopes of its operations, not one of its own")
 	}
 }
@@ -61,10 +62,10 @@ func TestTheEffectAndTheMoveFactsOfARow(t *testing.T) {
 			t.Errorf("%s: From %v To %q, the declaration says %v %q", o.Name, o.From, o.To, o.Move.From, o.Move.To)
 		}
 	}
-	if BatchOperation().Effect != EffectWrite {
+	if BatchOperation(nil).Effect != EffectWrite {
 		t.Errorf("batch writes")
 	}
-	for _, o := range append(rows, BatchOperation()) { // external and pure are reserved: no declared resource's operation has them
+	for _, o := range append(rows, BatchOperation(nil)) { // external and pure are reserved: no declared resource's operation has them
 		if !slices.Contains([]Effect{EffectRead, EffectWrite, EffectHighImpact}, o.Effect) {
 			t.Errorf("%s: effect %q is reserved", o.Name, o.Effect)
 		}
@@ -74,7 +75,8 @@ func TestTheEffectAndTheMoveFactsOfARow(t *testing.T) {
 // TestTheErrorsOfARowAreTheCodesOfItsOutcomes: every outcome's code is in Errors, once, and what the row implies is too.
 func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 	r := catalogueResource()
-	rows := append(Catalogue(r), BatchOperation())
+	r.Hook = func(context.Context, Request, map[string]any) error { return nil } // a row lists hook_refused only when there is a Hook to refuse
+	rows := append(Catalogue(r), BatchOperation([]Resource{r}))
 	for _, o := range rows {
 		for _, oc := range o.Outcomes {
 			if oc.Code == "" || (oc.When.Holds(r) || oc.Code == "invalid_query") != slices.Contains(o.Errors, oc.Code) { // an outcome that does not hold for the resource is not an error of it (a get names invalid_query always)
@@ -87,6 +89,38 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 		if (o.Hooked || o.Body == BodyBatch) != slices.Contains(o.Errors, "hook_refused") || slices.Contains(o.Errors, CodeMoveRefused) || (o.Version || o.Idempotent) != slices.Contains(o.Errors, "invalid_header") ||
 			(o.Version || o.Body == BodyBatch) != slices.Contains(o.Errors, "precondition_required") || o.Idempotent != slices.Contains(o.Errors, "key_reused") {
 			t.Errorf("%s: Errors %v do not follow Hooked, Move, Version and Idempotent", o.Name, o.Errors)
+		}
+	}
+}
+
+// TestHookAndEdgeCodesAreListedOnlyWhereTheyCanHold: a resource with no Hook lists no hook_refused (nor does the batch of an app with
+// none), and the batch lists referenced and unknown_reference only in an app that has an edge.
+func TestHookAndEdgeCodesAreListedOnlyWhereTheyCanHold(t *testing.T) {
+	hook := func(context.Context, Request, map[string]any) error { return nil }
+	plain := Resource{Name: "tag", Plural: "tags", Fields: []Field{{Name: "label", Type: String}}}
+	hooked := Resource{Name: "note", Plural: "notes", Hook: hook, Fields: []Field{{Name: "t", Type: String}}}
+	edged := Resource{Name: "deal", Plural: "deals", Fields: []Field{{Name: "tag_id", Type: Ref, Target: "tag"}}}
+	for _, o := range Catalogue(plain) {
+		if slices.Contains(o.Errors, "hook_refused") {
+			t.Errorf("%s of a resource with no Hook lists hook_refused", o.Name)
+		}
+	}
+	for _, o := range Catalogue(hooked) {
+		if o.Hooked != slices.Contains(o.Errors, "hook_refused") {
+			t.Errorf("%s of a resource with a Hook: Hooked %v, Errors %v", o.Name, o.Hooked, o.Errors)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		rs   []Resource
+		hook bool
+		edge bool
+	}{{"none", []Resource{plain}, false, false}, {"hook", []Resource{plain, hooked}, true, false}, {"edge", []Resource{plain, edged}, false, true}} {
+		got := BatchOperation(c.rs).Errors
+		for code, want := range map[string]bool{"hook_refused": c.hook, "referenced": c.edge, CodeUnknownReference: c.edge} {
+			if slices.Contains(got, code) != want {
+				t.Errorf("batch of %s lists %v, %s should be listed: %v", c.name, got, code, want)
+			}
 		}
 	}
 }

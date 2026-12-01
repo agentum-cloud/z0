@@ -321,7 +321,7 @@ func ValidateAll(rs []Resource) error {
 			ps = append(ps, bad(r.Name, "", "resource %q: the plural %q is a path of z0 itself (the batch of operations, the MCP endpoint, the liveness probe)", r.Name, r.Plural))
 			ok[i] = false
 		}
-		for _, n := range []string{r.Name, r.Plural} {
+		for _, n := range slices.Compact([]string{r.Name, r.Plural}) { // type GRANTS: one name, one problem
 			if slices.Contains(GrantNames, n) {
 				ps = append(ps, bad(r.Name, "", "resource %q: the name %q is one z0 keeps for its grants, delegations and approvals (%s)", r.Name, n, strings.Join(GrantNames, " ")))
 				ok[i] = false

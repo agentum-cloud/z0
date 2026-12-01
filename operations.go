@@ -58,7 +58,7 @@ func Operations(schemas []Interface) ([]Operation, error) {
 			out = append(out, publicOperation(r.Name, "/"+r.Plural+o.Path, o))
 		}
 	}
-	out = append(out, publicOperation("", "/batch", model.BatchOperation()))
+	out = append(out, publicOperation("", "/batch", model.BatchOperation(rs)))
 	slices.SortStableFunc(out, func(a, b Operation) int {
 		return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method)
 	})

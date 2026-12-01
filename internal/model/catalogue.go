@@ -185,15 +185,17 @@ func (op *Operation) describe(r Resource, edge bool) {
 			codes = append(codes, c...)
 		}
 	}
-	add(op.Method == "GET", "invalid_query") // a list and a get both refuse a parameter they do not know, an edge or not
+	add(op.Method == "GET", "invalid_query") // a list refuses a parameter it does not know; a get answers 200 to one, but ?expand=x is refused, an edge or not
 	add(op.Body != BodyNone, "invalid_body", "unsupported_media")
 	add(op.Version, "precondition_failed", "precondition_required")
 	add(op.Version || op.Idempotent, "invalid_header")
 	add(op.Idempotent, "key_reused")
 	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyMove), CodeUnknownReference)
-	add(op.Hooked, "hook_refused")
+	add(op.Hooked && r.Hook != nil, "hook_refused") // a resource with no Hook never answers it
 	add(op.Writes, "contention", "outcome_unknown", "database_refused")
-	add(op.Body == BodyBatch, "invalid_operation", "precondition_required", "invalid_record", "hook_refused", "forbidden", "referenced", CodeUnknownReference) // what the operations it holds answer
+	add(op.Body == BodyBatch, "invalid_operation", "precondition_required", "invalid_record", "forbidden") // what the operations it holds answer
+	add(op.Body == BodyBatch && r.Hook != nil, "hook_refused")
+	add(op.Body == BodyBatch && edge, "referenced", CodeUnknownReference)
 	slices.Sort(codes)
 	op.Errors = slices.Compact(codes)
 }
@@ -247,8 +249,9 @@ func table(r Resource) []Operation {
 	}
 }
 
-// BatchOperation is the one write that belongs to no resource: POST /batch, with every resource's operations in its body.
-func BatchOperation() Operation {
+// BatchOperation is the one write that belongs to no resource: POST /batch, with every resource's operations in its body. rs are the
+// resources of the app: the batch lists the codes of a Hook and of an edge only when one of them has one.
+func BatchOperation(rs []Resource) Operation {
 	op := Operation{
 		Name: "batch", ID: "batch", Method: "POST", Path: "/batch", On: OnCollection,
 		Summary: fmt.Sprintf("Make up to %d changes to any resources, all or none", MaxBatch),
@@ -260,7 +263,16 @@ func BatchOperation() Operation {
 			{412, "an operation's if_match is not the version of its record; nothing was done", Always, "precondition_failed"},
 		},
 	}
-	op.describe(Resource{}, false)
+	// describe reads a Hook from a resource and an edge from its flag: the batch has the whole app's
+	var app Resource
+	for _, r := range rs {
+		if r.Hook != nil {
+			app.Hook = r.Hook
+		}
+	}
+	op.describe(app, slices.ContainsFunc(rs, func(r Resource) bool {
+		return slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref })
+	}))
 	return op
 }
 
