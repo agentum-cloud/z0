@@ -602,6 +602,23 @@ A request body must be valid UTF-8 JSON with no repeated member name (RFC 7493);
 
 The order of the members of a JSON object, in an answer, a document or a record, is not promised.
 
+### The catalogue
+
+Everything the API can do is one list, and `z0.Operations(schemas)` returns it as data (the schemas are checked as `z0.New` checks them, with the same errors): for each resource `list`, `create`, `get`, `update`, `patch`, `delete`, `restore` and each move, and the `batch`, ordered as the paths of the OpenAPI description. REST, OpenAPI, the hypermedia controls and MCP are all built from the same list, so a tool that reads it (an admin screen, a workflow that names operations) cannot drift from them.
+
+```text
+ops, err := z0.Operations(schema.All)
+for _, o := range ops {
+	fmt.Println(o.ID, o.Effect, o.Scope) // cancel_order high_impact orders:cancel
+}
+```
+
+An `Operation` has the `Resource` ("order", empty for `batch`), `Name` ("cancel"), `ID` (the `operationId` of OpenAPI), `Method`, `Path`, `Effect`, `Scope`, and for a move `From`, `To` and `Input`; `Idempotent` (takes an `Idempotency-Key`), `IfMatch` (takes an `If-Match`) and `Errors`, the codes of the problem documents it can answer, sorted: the codes of its own outcomes (a code that cannot hold for the resource is left out: no `unique_conflict` without a `Unique` field, no `referenced` on a record no edge names) and those its body, `If-Match`, `Idempotency-Key`, hook and write imply; the `batch` lists the union of what its operations can answer. A row leaves out the codes any request can meet: `unauthorized`, `forbidden` (of the policy; the `batch` lists it, as its operations are judged one by one), `insufficient_scope`, `body_too_large`, `not_acceptable`, `invalid_host`, `invalid_origin`, `internal_error`, `no_such_path` and `method_not_allowed`. `move_refused` is no problem code: it is the code of a field inside an `invalid_record` (also from a create, an update or a patch that breaks a `Strict` field), so no row lists it; read `errors` of the answer for it. A test makes the server answer each listed code, and checks that a row names no code the server never sends. `Scope` is the scope a token needs, the name the check of a token uses (`orders:cancel`), computed by the same function; `batch` has none, it needs those of its operations. Use it as the vocabulary of what a grant may allow: there is no second naming.
+
+`Effect` says what an operation does: `read` changes nothing, `write` changes records (a delete can be restored), `high_impact` is a move declared with `HighImpact()`. `external` (a call that leaves the transaction) and `pure` (no authority, no write, no outside call, no clock) are defined and reserved: no declaration sets them yet.
+
+The names `grant`, `delegation` and `approval`, and their plurals, are kept for z0 and refused as the name or the plural of a resource.
+
 ## 7. What is not public
 
 Only the names of `go doc github.com/agentum-cloud/z0` are public. The handler, the stores, the documents, the MCP server

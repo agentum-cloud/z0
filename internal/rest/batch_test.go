@@ -175,7 +175,7 @@ func TestBatchNamesEveryInvalidOperation(t *testing.T) {
 
 func TestBatchRequestShape(t *testing.T) {
 	h := newServer(t)
-	many := strings.TrimSuffix(strings.Repeat(`{"op":"create","body":{"number":"N"}},`, maxBatch+1), ",")
+	many := strings.TrimSuffix(strings.Repeat(`{"op":"create","body":{"number":"N"}},`, model.MaxBatch+1), ",")
 	for name, c := range map[string]string{
 		"no operations":     `{"operations":[]}`,
 		"too many":          `{"operations":[` + many + `]}`,
@@ -194,9 +194,9 @@ func TestBatchRequestShape(t *testing.T) {
 	if w := withType(h, "POST", "/batch", `{"operations":[]}`, "text/plain"); w.Code != 415 {
 		t.Errorf("a batch that is not JSON: %d", w.Code)
 	}
-	exactly := strings.TrimSuffix(strings.Repeat(`{"op":"create","body":{"number":"N"}},`, maxBatch), ",")
-	if code, r, _ := batch(h, "orders", exactly); code != 200 || len(r.Results) != maxBatch {
-		t.Errorf("%d operations: %d", maxBatch, code)
+	exactly := strings.TrimSuffix(strings.Repeat(`{"op":"create","body":{"number":"N"}},`, model.MaxBatch), ",")
+	if code, r, _ := batch(h, "orders", exactly); code != 200 || len(r.Results) != model.MaxBatch {
+		t.Errorf("%d operations: %d", model.MaxBatch, code)
 	}
 }
 

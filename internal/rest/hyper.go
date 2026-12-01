@@ -36,11 +36,11 @@ func rootOf(base string, req *http.Request) string {
 func link(href string) map[string]any { return map[string]any{"href": href} }
 
 // bodyType is the media type of the body an operation takes, "" for none.
-func bodyType(b bodyKind) string {
+func bodyType(b model.BodyKind) string {
 	switch b {
-	case bodyRecord, bodyCreate, bodyMove:
+	case model.BodyRecord, model.BodyCreate, model.BodyMove:
 		return "application/json"
-	case bodyPatch:
+	case model.BodyPatch:
 		return "application/merge-patch+json"
 	}
 	return ""
@@ -111,14 +111,14 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
+		if op.On != model.OnRecord || !op.Writes || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Move != nil && op.Body == bodyMove {
+		if op.Move != nil && op.Body == model.BodyMove {
 			c["fields"] = h.moveFields(req, *op.Move)
 		}
 		if op.Version {
@@ -135,7 +135,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.
 func controlName(op operation) string {
-	if op.Result == resultPage {
+	if op.Result == model.ResultPage {
 		return "search"
 	}
 	return op.Name
@@ -227,14 +227,14 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	denied := emb.Denied
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != onCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
+		if op.On != model.OnCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Result == resultPage {
+		if op.Result == model.ResultPage {
 			c["fields"] = h.searchDocs
 		}
 		controls[controlName(op)] = c
@@ -304,12 +304,12 @@ func controlOps(ops []operation) (out [3][]model.Op) {
 		}
 		a := model.Op(op.Name)
 		switch {
-		case op.On == onCollection:
+		case op.On == model.OnCollection:
 			out[forCollection] = append(out[forCollection], a)
-		case op.Needs != stateDeleted:
+		case op.Needs != model.StateDeleted:
 			out[forLive] = append(out[forLive], a)
 		}
-		if op.On == onRecord && op.Needs != stateLive {
+		if op.On == model.OnRecord && op.Needs != model.StateLive {
 			out[forDeleted] = append(out[forDeleted], a)
 		}
 	}

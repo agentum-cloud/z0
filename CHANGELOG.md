@@ -2,11 +2,13 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+
 ## v0.4.0 - Unreleased
 
 ### Breaking
 
 - The table `z0_outbox` (Promised) changes for an app with a handler: its primary key goes from `(id)` to `(id, handler)`, it gains the column `handler text NOT NULL` with no default, and the index `z0_outbox_due_idx` goes from `(due_at, id)` to `(handler, due_at, id)`. One row is now one message of one handler. Stop every instance of the old version before the migration (an old instance on the new table answers 500 to every write of a resource with a handler), and convert the rows with the SQL of docs/outbox.md "Upgrading from v0.3.0": the messages in flight and the dead ones become rows of each handler and are delivered again, so a handler must be idempotent, as it always had to be. `migrate diff` alone writes a migration that fails on a table that has rows.
+- A resource named `grant`, `delegation` or `approval`, or with such a plural, is refused at start: the names are kept for z0. Rename the type (a reserved name), or give it another `Plural()` (a reserved plural only). A rename of the type renames its table, so a database migration follows.
 
 ### Changed
 
@@ -15,6 +17,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - `z0.Setting[T]`, `AnySetting`, `WithSettings` and `CheckSetting` (Experimental): the registry of the settings an administrator may change, declared once in Go with a type, bounds, a default, `Live`, a `Scope`, `HighImpact` and `Redacted`; `Get(ctx)` answers the default when nothing is stored and never a value outside the bounds declared now. `/openapi.json` lists them in `x-z0-settings` (declarations only, no value, no default for a Redacted one). Core creates no table. docs/settings.md.
+- `Operations(schemas)`, `Operation` and `Effect` (Experimental): the catalogue of everything the API can do, as data, one row for each of `list`, `create`, `get`, `update`, `patch`, `delete`, `restore`, each move and `batch`, with its `ID`, `Method`, `Path`, `Effect` (`read`, `write`, `high_impact`; `external` and `pure` are reserved), `Scope` (the scope a token needs, from the function the check uses), `From`, `To` and `Input` of a move, `Idempotent`, `IfMatch` and the codes of the problems it can answer (the codes of its outcomes that hold for the resource, those its body, `If-Match`, `Idempotency-Key`, hook and write imply, and for `batch` the union of its operations'; the codes every request can meet are left out, and `move_refused` is a field code of `invalid_record`, not a problem code). REST, OpenAPI, the hypermedia controls and MCP read the same list inside z0 (it moved from `internal/rest` to `internal/model`; no document changes). docs/schema.md "The catalogue".
 - `Handler.Runners` and `Handler.Lease` (Experimental): the runners of a handler (0 means 1, at most 16) and its time for one delivery (0 means 60 s, 1 s to 1 h). A slow handler no longer delays another.
 - `z0.RetryAt(t)` (Experimental): a handler returns it to be called again at `t` without spending an attempt; a `t` that is not in the future, the zero time too, means after one poll. `Event.Attempt` (Experimental): which delivery of its row this is. docs/outbox.md "Coming back later".
 

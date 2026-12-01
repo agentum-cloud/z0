@@ -131,7 +131,7 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	text := spec(t)
 	want := map[string][3]any{} // name: method, on, needs
 	for _, r := range tableRows(section(t, text, "## 6. Controls")[:strings.Index(section(t, text, "## 6. Controls"), "### 6.1")]) {
-		on, needs := onCollection, stateAny
+		on, needs := model.OnCollection, model.StateAny
 		switch r[2] {
 		case "the entry": // not an operation of a resource: the entry document must hold it with the method of the text
 			c, _ := doc(t, call(twoResources(t), "GET", "/", "", asHyper))["_controls"].(map[string]any)[strings.Trim(r[0], "`")].(map[string]any)
@@ -140,9 +140,9 @@ func TestTheTextNamesTheControls(t *testing.T) {
 			}
 			continue
 		case "live record":
-			on, needs = onRecord, stateLive
+			on, needs = model.OnRecord, model.StateLive
 		case "deleted record":
-			on, needs = onRecord, stateDeleted
+			on, needs = model.OnRecord, model.StateDeleted
 		case "collection":
 		default:
 			t.Fatalf("the text puts %s on %q", r[0], r[2])
@@ -151,7 +151,7 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	}
 	got := map[string][3]any{}
 	for _, op := range operations(ticket) {
-		if op.Writes && op.Body != bodyBatch || op.Name == "list" {
+		if op.Writes && op.Body != model.BodyBatch || op.Name == "list" {
 			got[controlName(op)] = [3]any{op.Method, op.On, op.Needs}
 		}
 	}

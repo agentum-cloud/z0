@@ -124,7 +124,7 @@ func TestEveryAnswerWithABodyIsWrittenOnce(t *testing.T) {
 			t.Errorf("%s %s answers %d with Cache-Control %q, Content-Type %q", c.method, c.path, w.Code, got, w.Header().Get("Content-Type"))
 		}
 	}
-	if status, _, detail, ok := problemFor(model.ErrNotFound); !ok || status != http.StatusNotFound || detail != textNotFound {
+	if status, _, detail, ok := problemFor(model.ErrNotFound); !ok || status != http.StatusNotFound || detail != model.TextNotFound {
 		t.Errorf("model.ErrNotFound answers %d %q", status, detail)
 	}
 }

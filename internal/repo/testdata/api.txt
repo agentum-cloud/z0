@@ -67,6 +67,16 @@ func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
 
 func (b *EdgeBuilder) Unique() *EdgeBuilder
 
+type Effect string
+
+const (
+	EffectRead       Effect = Effect(model.EffectRead)
+	EffectWrite      Effect = Effect(model.EffectWrite)
+	EffectHighImpact Effect = Effect(model.EffectHighImpact)
+	EffectExternal   Effect = Effect(model.EffectExternal)
+	EffectPure       Effect = Effect(model.EffectPure)
+)
+
 func Email(name string) *FieldBuilder
 
 func Enum(name string) *FieldBuilder
@@ -218,6 +228,24 @@ const (
 	OpDelete  = model.OpDelete
 	OpRestore = model.OpRestore
 )
+
+type Operation struct {
+	Resource   string
+	Name       string
+	ID         string
+	Method     string
+	Path       string
+	Effect     Effect
+	Scope      string
+	From       []string
+	To         string
+	Input      []string
+	Idempotent bool
+	IfMatch    bool
+	Errors     []string
+}
+
+func Operations(schemas []Interface) ([]Operation, error)
 
 type Option func(*config)
 

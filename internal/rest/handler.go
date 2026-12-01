@@ -259,7 +259,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
-		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
+		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
 	default:
 		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb), denied: emb.Denied}, false)
 	}
@@ -278,8 +278,8 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		}
 		var body model.Record
 		var payload any // what the request asked for, to tell the same request from another under one Idempotency-Key
-		if op.Body != bodyNone {
-			if op.Body == bodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
+		if op.Body != model.BodyNone {
+			if op.Body == model.BodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
 				body = model.Record{}
 			} else if b, ok := readObject(w, req); !ok {
 				return
@@ -287,7 +287,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				body = b
 			}
 			if err := op.prepare(h.r, body); err != nil {
-				if op.Body == bodyPatch || op.Body == bodyMove { // a patch is not checked here: what Prepare says is the server's to classify
+				if op.Body == model.BodyPatch || op.Body == model.BodyMove { // a patch is not checked here: what Prepare says is the server's to classify
 					h.fail(w, req, err)
 				} else {
 					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
@@ -383,7 +383,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	case err != nil:
 		h.fail(w, req, err)
 	case !found:
-		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
+		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
 	default:
 		res.denied = h.deniedAfterWrite(req, res)
 		h.send(w, req, res, replayed)

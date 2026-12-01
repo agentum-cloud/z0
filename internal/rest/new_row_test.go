@@ -20,9 +20,11 @@ import (
 // Idempotency-Key and no body. What it does is one more engine write, held by the row itself.
 func archiveRow() operation {
 	return operation{
-		Name: "archive", ID: "archive_note", Method: http.MethodPost, Path: "/{id}/archive", Summary: "Archive note", On: onRecord,
-		Needs: stateLive, Writes: true, Result: resultRecord, Success: 200, SuccessMsg: "archived", Version: true, Idempotent: true,
-		Outcomes: []outcome{{404, textNotFound, always}},
+		Operation: model.Operation{
+			Name: "archive", ID: "archive_note", Method: http.MethodPost, Path: "/{id}/archive", Summary: "Archive note", On: model.OnRecord,
+			Needs: model.StateLive, Writes: true, Result: model.ResultRecord, Success: 200, SuccessMsg: "archived", Version: true, Idempotent: true,
+			Outcomes: []model.Outcome{{Status: 404, Text: model.TextNotFound, When: model.Always}},
+		},
 		run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpPatch(ctx, tx, r, id, model.Record{"title": "archived"}, by, ifMatch)
 		},

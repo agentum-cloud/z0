@@ -20,7 +20,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/engine"
 )
 
-// Batch: POST /batch makes up to maxBatch changes, to any resources, in one transaction,
+// Batch: POST /batch makes up to model.MaxBatch changes, to any resources, in one transaction,
 // all of them or none. The body is
 //
 //	{"operations": [{"resource": "customers", "op": "create", "body": {...}},
@@ -37,8 +37,6 @@ import (
 //
 // ponytail: atomic only; there is no mode in which the good operations stand and
 // the others fail. At most 100 operations.
-
-const maxBatch = 100
 
 // batchOp is one operation of a batch, after its checks.
 type batchOp struct {
@@ -120,8 +118,8 @@ func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[str
 		}
 	}
 	list, ok := raw["operations"].([]any)
-	if !ok || len(list) == 0 || len(list) > maxBatch {
-		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", maxBatch)
+	if !ok || len(list) == 0 || len(list) > model.MaxBatch {
+		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", model.MaxBatch)
 	}
 	fault := func(i int, format string, args ...any) {
 		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": codeInvalidOperation, "detail": fmt.Sprintf(format, args...)})
@@ -183,7 +181,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 	}
 	row := rows[i]
 	op := batchOp{r: r, row: row}
-	onRecord := row.On == onRecord
+	onRecord := row.On == model.OnRecord
 	if _, has := m["id"]; has != onRecord {
 		if !onRecord {
 			return op, "a " + name + " has no id; the record gets one", nil
@@ -205,7 +203,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		op.ifMatch = version
 	}
 	body, hasBody := m["body"]
-	if needsBody := row.Body != bodyNone; hasBody != needsBody {
+	if needsBody := row.Body != model.BodyNone; hasBody != needsBody {
 		if needsBody {
 			return op, name + " needs a body", nil
 		}
@@ -232,7 +230,7 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
 		rec, found, err := op.row.run(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
-		if op.row.Result == resultNone { // a delete answers with no record
+		if op.row.Result == model.ResultNone { // a delete answers with no record
 			rec = nil
 		}
 		if err == nil && !found {
@@ -258,7 +256,7 @@ func batchRequestBody(rs []model.Resource) obj {
 	for _, r := range rs {
 		for _, row := range batchRows(operations(r)) {
 			props, required := obj{"op": obj{"const": row.Name}, "resource": obj{"const": r.Plural}}, []string{"resource", "op"}
-			if row.On == onRecord {
+			if row.On == model.OnRecord {
 				props["id"] = id
 				required = append(required, "id")
 			}
@@ -267,16 +265,16 @@ func batchRequestBody(rs []model.Resource) obj {
 				required = append(required, "if_match")
 			}
 			switch row.Body {
-			case bodyCreate:
+			case model.BodyCreate:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
-			case bodyRecord:
+			case model.BodyRecord:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name}
-			case bodyPatch:
+			case model.BodyPatch:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
-			case bodyMove:
+			case model.BodyMove:
 				props["body"] = moveSchema(r, *row.Move)
 			}
-			if row.Body != bodyNone {
+			if row.Body != model.BodyNone {
 				required = append(required, "body")
 			}
 			ops = append(ops, obj{"type": "object", "properties": props, "required": required, "additionalProperties": false})
@@ -284,7 +282,7 @@ func batchRequestBody(rs []model.Resource) obj {
 	}
 	return obj{"required": true, "content": obj{"application/json": obj{"schema": obj{
 		"type": "object", "required": []string{"operations"}, "additionalProperties": false,
-		"properties": obj{"operations": obj{"type": "array", "minItems": 1, "maxItems": maxBatch, "items": obj{"oneOf": ops}}},
+		"properties": obj{"operations": obj{"type": "array", "minItems": 1, "maxItems": model.MaxBatch, "items": obj{"oneOf": ops}}},
 	}}}}
 }
 

@@ -70,7 +70,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			if !ok {
 				item = obj{}
 				paths[path] = item
-				if op.On == onRecord { // every operation on a record names it in the path
+				if op.On == model.OnRecord { // every operation on a record names it in the path
 					item["parameters"] = []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 				}
 			}
@@ -170,10 +170,10 @@ func specOperation(r model.Resource, op operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
 
 	var params []obj
-	if op.Result == resultPage {
+	if op.Result == model.ResultPage {
 		params = listParams(r)
 	}
-	if q := expandParam(r); q != nil && op.Result == resultRecord && !op.Writes { // the get row
+	if q := expandParam(r); q != nil && op.Result == model.ResultRecord && !op.Writes { // the get row
 		params = append(params, q)
 	}
 	if op.Version {
@@ -190,22 +190,21 @@ func specOperation(r model.Resource, op operation) obj {
 
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
-	case bodyRecord:
+	case model.BodyRecord:
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
-	case bodyCreate: // the one write that may carry an id
+	case model.BodyCreate: // the one write that may carry an id
 		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}
-	case bodyMove:
+	case model.BodyMove:
 		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}} // no body is the empty object
-	case bodyPatch: // a merge patch may be sent as plain JSON too
+	case model.BodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
 	}
 
 	responses := obj{strconv.Itoa(op.Success): specSuccess(r, op, ref)}
-	unique := len(r.UniqueIndexes()) > 0
 	for _, oc := range op.Outcomes {
-		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifReferenced && len(r.Inbound) > 0 || oc.When == ifEdge && len(model.ExpandNames(r)) > 0 || oc.When == ifNotUnique && !unique {
+		if oc.When.Holds(r) {
 			responses[strconv.Itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
@@ -216,7 +215,7 @@ func specOperation(r model.Resource, op operation) obj {
 	if r.AnyPolicy {
 		responses["403"] = problemResp(textForbidden)
 	}
-	if op.Body != bodyNone {
+	if op.Body != model.BodyNone {
 		responses["413"] = problemResp("the body is larger than 4,259,840 bytes")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
@@ -246,11 +245,11 @@ var hyperContent = obj{"schema": obj{"$ref": "#/components/schemas/z0_document"}
 func specSuccess(r model.Resource, op operation, ref obj) obj {
 	resp := obj{"description": op.SuccessMsg}
 	headers := obj{}
-	if op.Idempotent && op.Result != resultNone {
+	if op.Idempotent && op.Result != model.ResultNone {
 		headers["Idempotent-Replayed"] = obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
 	}
 	switch op.Result {
-	case resultRecord:
+	case model.ResultRecord:
 		headers["ETag"] = obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}
 		if op.Success == http.StatusCreated {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
@@ -260,7 +259,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		if links := specLinks(r); links != nil {
 			resp["links"] = links
 		}
-	case resultPage:
+	case model.ResultPage:
 		resp["headers"] = obj{"Link": obj{"description": `the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next"`, "schema": obj{"type": "string"}}}
 		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
 			"type": "object",
@@ -270,7 +269,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 			},
 			"required": []string{"items"},
 		}}}
-	case resultBatch:
+	case model.ResultBatch:
 		resp["headers"] = headers // the body names every resource: OpenAPI adds it
 	}
 	return resp

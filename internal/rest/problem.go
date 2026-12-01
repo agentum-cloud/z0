@@ -138,13 +138,13 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case errors.As(err, &ce):
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
 	case errors.Is(err, model.ErrContention):
-		return http.StatusConflict, codeContention, textBusy, true
+		return http.StatusConflict, codeContention, model.TextBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):
 		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrForbidden):
 		return http.StatusForbidden, codeForbidden, textForbidden, true
 	case errors.Is(err, model.ErrNotFound):
-		return http.StatusNotFound, codeNotFound, textNotFound, true
+		return http.StatusNotFound, codeNotFound, model.TextNotFound, true
 	case errors.As(err, &ref):
 		return http.StatusConflict, codeReferenced, ref.Error(), true
 	case errors.As(err, &hr):

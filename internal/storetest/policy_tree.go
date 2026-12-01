@@ -32,13 +32,13 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 			return model.Allow(model.CondEq("owner", me)), nil
 		case model.OpUpdate, model.OpPatch, model.OpDelete:
 			return model.Allow(model.CondAny(model.CondEq("owner", me),
-				model.CondExists("grant", "doc_id", model.CondEq("grantee", me), model.CondEq("write", true)))), nil
+				model.CondExists("share", "doc_id", model.CondEq("grantee", me), model.CondEq("write", true)))), nil
 		}
 		if exists {
 			return model.Allow(model.CondAny(model.CondEq("owner", me), model.CondEq("public", true),
-				model.CondExists("grant", "doc_id", model.CondEq("grantee", me)))), nil
+				model.CondExists("share", "doc_id", model.CondEq("grantee", me)))), nil
 		}
-		gs, err := rd.List("grant", min(model.MaxLimit, model.MaxIn), model.CondEq("grantee", me)) // the id list: it stops at 200 and it is in the cursor
+		gs, err := rd.List("share", min(model.MaxLimit, model.MaxIn), model.CondEq("grantee", me)) // the id list: it stops at 200 and it is in the cursor
 		if err != nil {
 			return model.Deny(), err
 		}
@@ -51,7 +51,7 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		}
 		return model.Allow(model.CondAny(model.CondEq("owner", me), model.CondEq("public", true), model.CondIn("id", ids...))), nil
 	}}
-	grant := model.Resource{Name: "grant", Plural: "grants", Fields: []model.Field{
+	grant := model.Resource{Name: "share", Plural: "shares", Fields: []model.Field{
 		{Name: "doc_id", Type: model.Ref, Target: "doc", Filter: true},
 		{Name: "grantee", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "write", Type: model.Bool, Optional: true, Filter: true},
@@ -88,7 +88,7 @@ func treePages(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 			mine = append(mine, id)
 		}
 		if i >= 3 && i < 6 { // read grants; the last of them may write
-			mustCreate(t, bob, "grants", `{"doc_id":"`+id+`","grantee":"alice","write":`+map[bool]string{false: "false", true: "true"}[i == 5]+`}`)
+			mustCreate(t, bob, "shares", `{"doc_id":"`+id+`","grantee":"alice","write":`+map[bool]string{false: "false", true: "true"}[i == 5]+`}`)
 			mine = append(mine, id)
 		}
 	}
@@ -111,7 +111,7 @@ func treePages(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 			break
 		}
 	}
-	mustCreate(t, bob, "grants", `{"doc_id":"`+extra+`","grantee":"alice"}`)
+	mustCreate(t, bob, "shares", `{"doc_id":"`+extra+`","grantee":"alice"}`)
 	for path := "/docs?limit=3&cursor=" + url.QueryEscape(next); next != ""; path = "/docs?limit=3&cursor=" + url.QueryEscape(next) {
 		r := call(alice, "GET", path, "")
 		if r.code != 200 {
@@ -164,7 +164,7 @@ func runPolicyTreeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) m
 		alice, bob := as("alice"), as("bob")
 		for range 250 {
 			id := mustCreate(t, bob, "docs", `{"title":"b","owner":"bob"}`).rec["id"].(string)
-			mustCreate(t, bob, "grants", `{"doc_id":"`+id+`","grantee":"alice"}`)
+			mustCreate(t, bob, "shares", `{"doc_id":"`+id+`","grantee":"alice"}`)
 		}
 		seen := map[string]bool{}
 		for path := "/docs?limit=100"; path != ""; {
@@ -196,8 +196,8 @@ func treeGetListWrite(t *testing.T, mk func(t *testing.T, rs []model.Resource) m
 	ro := mkDoc(bob, `{"title":"r","owner":"bob"}`)
 	rw := mkDoc(bob, `{"title":"w","owner":"bob"}`)
 	mine := mkDoc(alice, `{"title":"m","owner":"alice"}`)
-	roGrant := mustCreate(t, bob, "grants", `{"doc_id":"`+ro+`","grantee":"alice"}`).rec["id"].(string)
-	mustCreate(t, bob, "grants", `{"doc_id":"`+rw+`","grantee":"alice","write":true}`)
+	roGrant := mustCreate(t, bob, "shares", `{"doc_id":"`+ro+`","grantee":"alice"}`).rec["id"].(string)
+	mustCreate(t, bob, "shares", `{"doc_id":"`+rw+`","grantee":"alice","write":true}`)
 	ids := func(r reply) []string {
 		var out []string
 		for _, it := range anyItems(r.rec) {
@@ -245,7 +245,7 @@ func treeGetListWrite(t *testing.T, mk func(t *testing.T, rs []model.Resource) m
 		t.Errorf("a write-granted doc offers %q, want delete patch update", got)
 	}
 	// a deleted grant grants nothing
-	if r := call(bob, "DELETE", "/grants/"+roGrant, ""); r.code != 204 && r.code != 200 {
+	if r := call(bob, "DELETE", "/shares/"+roGrant, ""); r.code != 204 && r.code != 200 {
 		t.Fatalf("delete the grant: %d %s", r.code, r.body)
 	}
 	if r := call(alice, "GET", "/docs/"+ro, ""); r.code != 404 {
