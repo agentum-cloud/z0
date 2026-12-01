@@ -104,6 +104,7 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		{[]string{"purchases:pay"}, "purchases:ship", false}, // a scope implies a read, never another action
 		{[]string{"purchases:update"}, "purchases:pay", false},
 		{[]string{"purchases:"}, "purchases:read", false},
+		{[]string{"purchasesx:update"}, "purchases:read", false}, // a longer plural is another resource
 		{nil, "purchases:read", false},
 	} {
 		if got := HoldsScope(c.held, c.want); got != c.ok {

@@ -120,7 +120,7 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 
 // denies asks the rule of r about op as the write would, with these shapes: an update and a patch with New equal to Old (the
 // write that changes nothing: a real record, never nil), a create with New nil, a delete and a restore as the rule sees them. Only
-// a Deny, or a scope that leaves the record out, says yes. An error of the rule, a panic, an InsufficientScope and a token that lacks the scope (the check of WithScopeCheck) say no: the
+// a Deny, or a scope that leaves the record out, says yes. An error of the rule, a panic, an InsufficientScope and a token that lacks the scope (the check of `Principal.CheckScopes`) say no: the
 // control stays, so that a client that sends the request gets the 403 that carries the step-up. An error of the database is the
 // read's error.
 func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (bool, error) {

@@ -553,8 +553,11 @@ func TestAnAgentActingForAPersonIsRecordedApartFromThem(t *testing.T) {
 func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 	verify := func(_ context.Context, token string) (Principal, error) {
 		p := Principal{Actor: "alice", Audience: []string{"http://127.0.0.1"}}
-		if token == "agent" {
+		switch token {
+		case "agent":
 			p.Via = "bot"
+		case "forged": // a free claim named via is not an agent
+			p.Claims = map[string]any{"via": "evil"}
 		}
 		return p, nil
 	}
@@ -573,7 +576,8 @@ func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 	folioSeenMu.Unlock()
 	call("agent", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":1}`, 201)
 	call("person", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":2}`, 201)
-	call("person", "PATCH", "/folios/"+f, `{"title":"u"}`, 200, "If-Match", etag(3), "Content-Type", "application/merge-patch+json")
+	call("forged", "POST", "/folio_lines", `{"folio_id":"`+f+`","price":3}`, 201)
+	call("person", "PATCH", "/folios/"+f, `{"title":"u"}`, 200, "If-Match", etag(4), "Content-Type", "application/merge-patch+json")
 	folioSeenMu.Lock()
 	defer folioSeenMu.Unlock()
 	want := []model.Author{{Actor: "alice"}, {Actor: "alice", Via: "bot"}}

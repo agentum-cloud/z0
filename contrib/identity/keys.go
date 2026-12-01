@@ -200,7 +200,7 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 			return nil
 		}
 		for _, s := range b.Scopes {
-			if !z0.HoldsScope(scopes, s) {
+			if !slices.Contains(scopes, s) {
 				ref = &refusal{scope: s}
 				return nil
 			}

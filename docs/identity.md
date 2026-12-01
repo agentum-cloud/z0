@@ -90,7 +90,7 @@ path of an agent: a user logs in, `POST /keys` with the scopes the agent needs a
 
 ## Scopes in a Rule
 
-The scopes of a token become `Principal.Scopes`; z0 never checks them. A login has every scope of the module (`identity:keys` and the ones of `WithScopes`), a key a subset of its maker's.
+The scopes of a token become `Principal.Scopes`; z0 never checks them. A login has every scope of the module (`identity:keys` and the ones of `WithScopes`), a key a subset of its maker's: it copies only the scopes its maker holds exactly (a maker that holds `notes:write` does not hold `notes:read` by name, so it cannot make a key with it).
 The rule decides, and answers `z0.InsufficientScope(need)` for a 403 that names the scope:
 
 ```go
