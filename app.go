@@ -208,13 +208,16 @@ func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler,
 	// The other answers outside the router do not: the refusals of the Host and Origin check (rest.Guard) and of the authentication
 	// pipeline, and the metadata documents, are the same whatever Accept says, so they carry no Vary (RFC 9110 12.5.5).
 	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
-	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle(mcpPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept")
 		mcpHandler.ServeHTTP(w, r)
 	}))
 	mux.Handle("/", api)
 	return mux, nil
 }
+
+// mcpPath is where the MCP endpoint is served, and the suffix of its audience and of its metadata document.
+const mcpPath = "/mcp"
 
 // newMCP makes the MCP server over api, the handler a reverse proxy at the base path would call.
 func newMCP(api http.Handler, c config) (*sdk.Server, error) {
@@ -377,8 +380,8 @@ func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
 		}
 		return errors.Join(errs...) // all of them ran: the message is delivered again to every one when any failed
 	})
-	if c.tune != nil {
-		c.tune(r)
+	if tuneOutbox != nil {
+		tuneOutbox(r)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

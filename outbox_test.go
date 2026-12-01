@@ -23,9 +23,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-// quick makes a runner poll fast, for a test.
-func quick(c *config) {
-	c.tune = func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond }
+// quick makes every runner poll fast, from here on in the test binary (tests do not run in parallel).
+func quick(*config) {
+	tuneOutbox = func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond }
 }
 
 // sink is a handler that keeps what it got.
@@ -208,12 +208,12 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	handlerGrace = 100 * time.Millisecond
 	defer func() { handlerGrace = old }()
 	t.Setenv("DATABASE_URL", u)
-	short := func(c *config) {
-		c.tune = func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond }
-	}
+	oldTune := tuneOutbox
+	tuneOutbox = func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond }
+	defer func() { tuneOutbox = oldTune }()
 	in, release := make(chan string, 1), make(chan struct{})
 	defer close(release)
-	a, err := New([]Interface{Order{}}, short, WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
+	a, err := New([]Interface{Order{}}, WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
 		in <- ev.ID
 		<-release // the runner "dies": its handler never ends
 		return nil
@@ -229,7 +229,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	first := <-in
 	got := make(chan string, 1)
-	b, err := New([]Interface{Order{}}, short, WithHandler(th("h9", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))
+	b, err := New([]Interface{Order{}}, WithHandler(th("h9", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))
 	if err != nil {
 		t.Fatal(err)
 	}

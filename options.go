@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,7 +29,6 @@ type config struct {
 	memory     bool
 	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
 	handlers   []Handler                         // WithHandler, in the order given; checked by openStore
-	tune       func(*outbox.Runner)              // a test sets the lease and the clock of the runner
 	auth       *authConfig                       // WithAuth; checked by openStore
 	auths      int                               // how many WithAuth options were given: more than one is refused
 	public     map[string]http.Handler           // WithPublic: exact path to handler

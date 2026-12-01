@@ -231,7 +231,7 @@ func limits(h http.Handler, streams context.Context) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-		if r.URL.Path == "/mcp" {
+		if r.URL.Path == mcpPath {
 			defer context.AfterFunc(streams, cancel)()
 		} else {
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(writeTimeout))

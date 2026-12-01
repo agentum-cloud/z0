@@ -97,7 +97,7 @@ func (c config) authErr() error {
 	case a.resource == "":
 		return errors.New("WithAuth is given an empty resource: give the public address of the service, such as https://api.example.com")
 	case strings.HasSuffix(a.resource, "/"):
-		return fmt.Errorf("WithAuth: the resource %q ends in a slash: the audience of /mcp would be %q", a.resource, a.resource+"/mcp")
+		return fmt.Errorf("WithAuth: the resource %q ends in a slash: the audience of /mcp would be %q", a.resource, a.resource+mcpPath)
 	case !canonicalURL(a.resource):
 		return fmt.Errorf("WithAuth: the resource %q is not an absolute https URL in canonical form: lower-case scheme and host, no default port (:443), no query or fragment (http is allowed for localhost, 127.0.0.1 and ::1)", a.resource)
 	case a.verify == nil:
@@ -247,7 +247,7 @@ func (a authConfig) stdio(ctx context.Context, token string) (Principal, error) 
 	if !b64token(token) {
 		return Principal{}, errors.New("Z0_TOKEN is not set, or is not a bearer token (a space or a newline in it refuses it)")
 	}
-	p, status := a.admit(ctx, token, a.resource+"/mcp")
+	p, status := a.admit(ctx, token, a.resource+mcpPath)
 	if status != 0 {
 		return p, fmt.Errorf("Z0_TOKEN is not accepted (%d)", status)
 	}
@@ -278,9 +278,9 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	// The metadata paths follow the path of the resource (RFC 9728 §3.1), which is what metaURL advertises.
 	public := map[string]http.Handler{"/healthz": next, "/_explorer": next, wellKnown + u.Path: metadata("")}
 	if mcp {
-		public[wellKnown+u.Path+"/mcp"] = metadata("/mcp")
+		public[wellKnown+u.Path+mcpPath] = metadata(mcpPath)
 	} else {
-		public[wellKnown+u.Path+"/mcp"] = next
+		public[wellKnown+u.Path+mcpPath] = next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, ok := public[r.URL.Path]; ok {
@@ -288,14 +288,14 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			return
 		}
 		aud, meta := a.resource, metaURL("")
-		if r.URL.Path == "/mcp" {
-			aud, meta = a.resource+"/mcp", metaURL("/mcp")
+		if r.URL.Path == mcpPath {
+			aud, meta = a.resource+mcpPath, metaURL(mcpPath)
 		}
 		// The visitor is decided by the absence of the header and nothing else: another scheme, an empty value and a malformed one
 		// are refused below, never let in. The request keeps no Authorization header, so the cache rule is set on the way out.
 		headers := r.Header.Values("Authorization")
 		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0}
-		if a.anon && len(headers) == 0 && r.URL.Path != "/mcp" {
+		if a.anon && len(headers) == 0 && r.URL.Path != mcpPath {
 			ctx := rest.WithMetadata(model.WithActor(r.Context(), model.Actor{Anonymous: true}), meta)
 			next.ServeHTTP(w, stripped(r, ctx))
 			return

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // Event is what a write did, handed to the handler of [WithHandler]. It holds ids and metadata, never the record's data: the
@@ -40,6 +41,9 @@ func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err
 
 // handlerGrace is how long a stopping App waits for the handler in flight; after it the message stays claimed, and its lease ends.
 var handlerGrace = 30 * time.Second
+
+// tuneOutbox, when a test sets it, adjusts the runner (its lease and poll) before it starts.
+var tuneOutbox func(*outbox.Runner)
 
 // Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental). Fields may be added: build it with field names.
 type Handler struct {
