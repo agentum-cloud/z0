@@ -57,7 +57,13 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	defer stopB()
 	for end := time.Now().Add(5 * time.Second); !strings.Contains(lg.String(), "lease ended") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}
-	if !strings.Contains(lg.String(), `err="handler slow_charge: context deadline exceeded"`) {
-		t.Error("the lease warning does not name the handler")
+	var warn string // the line of the warning itself: the "delivery failed" line of the other runner names the handler too
+	for _, l := range strings.Split(lg.String(), "\n") {
+		if strings.Contains(l, "lease ended") {
+			warn = l
+		}
+	}
+	if !strings.Contains(warn, `err="handler slow_charge: context deadline exceeded"`) {
+		t.Errorf("the lease warning does not name the handler and its error: %q", warn)
 	}
 }

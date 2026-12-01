@@ -372,6 +372,8 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return exitCode(err)
 	}
+	// the stdio server reaches the API in process, never through an HTTP /mcp
+	c.noMCP = true
 	app, err := assemble(ctx, rs, getenv, stderr, c) // the same chain of middleware and purge of keys as HTTP; no Host check, no listener
 	if err != nil {
 		return fail(err)

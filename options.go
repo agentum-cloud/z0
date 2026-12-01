@@ -265,6 +265,13 @@ func (c config) check(rs []model.Resource) error {
 			return nil
 		},
 		c.handlerFault,
+		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
+			if len(c.handlers) == 0 {
+				return nil
+			}
+			_, err := model.EnableOutbox(rs, c.handlerFor())
+			return err
+		},
 		func() error {
 			if slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }) {
 				return errors.New("WithMiddleware is given a nil function")
