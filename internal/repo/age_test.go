@@ -1,0 +1,150 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package repo
+
+import (
+	"maps"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// docs/stability.md promises that an Experimental row is promoted or deleted within two minor releases. The test reads the tags of
+// git history, finds for every Experimental row the first tag at which the row was Experimental (a row that no tag has is as old as
+// the version in the making), and fails when the version in the making is two minors or more after it, unless the row is listed in
+// clockExceptions with its reason and the release that must close it. An exception that is not needed, or that is due, fails too.
+//
+// ponytail: a row that was Experimental, promoted and Experimental again counts from its first tag; a row renamed counts as new.
+
+// clockException is a row whose clock was reset by the owner: Reason says why, Close is the release (major*1000+minor) at which it
+// must be promoted or deleted, so the row is excused while the version in the making is before it.
+type clockException struct {
+	Reason string
+	Close  int
+}
+
+var clockExceptions = map[string]clockException{
+	"`Z0_TOKEN`": {"the token follows the kind of principal, which will grow", 5},
+	"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": {"the principal kind and its grants add members", 5},
+	"The authentication in OpenAPI and the explorer":            {"it follows the authentication API", 5},
+	"InsufficientScope": {"it follows the authentication API", 5},
+	"Event members":     {"the delivery adds members, one per handler", 5},
+	"WithHandler":       {"the handler gains a lease and runners", 5},
+}
+
+var (
+	tagVersion       = regexp.MustCompile(`^v(\d+)\.(\d+)\.\d+$`)
+	changelogVersion = regexp.MustCompile(`(?m)^## v(\d+)\.(\d+)\.\d+`)
+)
+
+// experimentalRows returns the first cell of every Experimental row of a stability.md.
+func experimentalRows(doc string) []string {
+	var rows []string
+	for _, row := range strings.Split(doc, "\n") {
+		if cells := strings.Split(strings.Trim(row, "| "), " | "); strings.HasPrefix(row, "| ") && len(cells) == 4 && cells[1] == "Experimental" {
+			rows = append(rows, cells[0])
+		}
+	}
+	return rows
+}
+
+// oldRows lists the problems of the clock: docs is stability.md at each tag (by version key major*1000+minor, oldest taken when two
+// tags share one), now the current doc, current the version in the making.
+func oldRows(docs map[int]string, now string, current int, exceptions map[string]clockException) []string {
+	first := map[string]int{}
+	for _, v := range slices.Sorted(maps.Keys(docs)) {
+		for _, r := range experimentalRows(docs[v]) {
+			if _, ok := first[r]; !ok {
+				first[r] = v
+			}
+		}
+	}
+	var out []string
+	live := map[string]bool{}
+	for _, r := range experimentalRows(now) {
+		live[r] = true
+		v, ok := first[r]
+		if !ok {
+			v = current
+		}
+		ex, excused := exceptions[r]
+		switch {
+		case current < v+2:
+			if excused {
+				out = append(out, "exception not needed: "+r)
+			}
+		case !excused:
+			out = append(out, "Experimental since "+strconv.Itoa(v)+", two minors or more: "+r)
+		case current >= ex.Close:
+			out = append(out, "exception is due ("+ex.Reason+"): "+r)
+		}
+	}
+	for r := range exceptions {
+		if !live[r] {
+			out = append(out, "exception for a row that is not Experimental: "+r)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestAnExperimentalRowIsSettledWithinTwoMinors(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	out, err := exec.Command("git", "tag", "-l", "v*").Output()
+	if err != nil || len(strings.Fields(string(out))) == 0 {
+		t.Skip("no git history with tags (a shallow clone or an export): the age of the rows cannot be known")
+	}
+	docs := map[int]string{}
+	for _, tag := range slices.Sorted(slices.Values(strings.Fields(string(out)))) {
+		m := tagVersion.FindStringSubmatch(tag)
+		if m == nil {
+			continue
+		}
+		major, _ := strconv.Atoi(m[1])
+		minor, _ := strconv.Atoi(m[2])
+		doc, err := exec.Command("git", "show", tag+":docs/stability.md").Output()
+		if err != nil {
+			continue // a tag from before the file
+		}
+		if k := major*1000 + minor; docs[k] == "" {
+			docs[k] = string(doc)
+		}
+	}
+	m := changelogVersion.FindStringSubmatch(read(t, "CHANGELOG.md"))
+	if m == nil {
+		t.Fatal("CHANGELOG.md has no version heading")
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	for _, p := range oldRows(docs, read(t, "docs/stability.md"), major*1000+minor, clockExceptions) {
+		t.Error(p)
+	}
+}
+
+// TestTheClockOfTheRowsIsKept is the mutation of the test above on made-up history: a row dropped from the exceptions fails, a row
+// promoted since passes, a row of the version in the making is young.
+func TestTheClockOfTheRowsIsKept(t *testing.T) {
+	row := func(name, tier string) string { return "| " + name + " | " + tier + " | TestX | a note |\n" }
+	old := row("Old", "Experimental") + row("Gone", "Experimental")
+	docs := map[int]string{1: old, 2: old}
+	now := row("Old", "Experimental") + row("Gone", "Promised") + row("Young", "Experimental")
+	ex := map[string]clockException{"Old": {"reset", 5}}
+	if got := oldRows(docs, now, 3, ex); len(got) != 0 {
+		t.Errorf("an excused old row, a promoted row and a young row must pass: %v", got)
+	}
+	if got := oldRows(docs, now, 3, nil); len(got) != 1 || !strings.HasSuffix(got[0], "Old") {
+		t.Errorf("an old row with no exception must fail: %v", got)
+	}
+	if got := oldRows(docs, now, 5, ex); len(got) != 1 || !strings.HasPrefix(got[0], "exception is due") {
+		t.Errorf("an exception must expire at its release: %v", got)
+	}
+	if got := oldRows(docs, now, 3, map[string]clockException{"Old": {"reset", 5}, "Gone": {"x", 5}}); len(got) != 1 {
+		t.Errorf("an exception for a promoted row must fail: %v", got)
+	}
+}
