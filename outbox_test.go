@@ -508,3 +508,16 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 	}
 	a.Close()
 }
+
+// The error of a failing delivery, which the runner logs, names the handler, for an error and for a panic.
+func TestAFailingHandlerIsNamedInItsError(t *testing.T) {
+	for what, f := range map[string]func(context.Context, http.Handler, Event) error{
+		"error": func(context.Context, http.Handler, Event) error { return errors.New("boom") },
+		"panic": func(context.Context, http.Handler, Event) error { panic("boom") },
+	} {
+		err := callHandler(context.Background(), Handler{Name: "charge", Func: f}, nil, Event{})
+		if err == nil || !strings.Contains(err.Error(), "handler charge:") || !strings.Contains(err.Error(), "boom") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}

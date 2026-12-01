@@ -67,13 +67,13 @@ See [stability.md](stability.md) "The retry budget of a write", [README.md](../R
 ## 5. After the commit
 
 Charging the card is not part of the write: if the program does it before the commit and the write rolls back, the customer
-paid for nothing. `z0.WithHandler(h, "order")` leaves one message in the transaction of each write and delivers it to `h` from
+paid for nothing. `z0.WithHandler(z0.Handler{Name: "charge", Func: h, Resources: []string{"order"}})` leaves one message in the transaction of each write and delivers it to `h` from
 the running app, again after a back-off if `h` fails, at least once. The `Event` holds ids, the `Op`, the move (`Move`) and the
 version, not the record: `h` reads it through the app's own `api`.
 
 Give `WithHandler` several times and each handler gets each event; the message is done when all return nil, and when one fails
 **all** get it again. So a handler must do each **step** (one external effect) once per event: key it
-`Event.ID:<handler>:<step>`, send that key to the provider, and keep the key and the answer in your own table. Not `Event.ID`
+`Event.ID:<Name>:<step>`, send that key to the provider, and keep the key and the answer in your own table. Not `Event.ID`
 alone: a second step with the same key looks like a replay of the first. See [outbox.md](outbox.md) "One key for each step".
 
 Something that must happen **in the same commit** is not a message but a write: a hook may write other records through

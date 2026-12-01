@@ -2,12 +2,13 @@
 
 A write often has a consequence outside the database: send an email, call a provider, update a search index. If the
 program does it after the commit and crashes between the two, the consequence is lost; if it does it before and the
-transaction rolls back, it was done for nothing. The outbox settles it: with `z0.WithHandler(h)`, **every successful write
+transaction rolls back, it was done for nothing. The outbox settles it: with `z0.WithHandler(z0.Handler{Name: "mail", Func: h})`, **every successful write
 leaves one message in the same transaction as the write**, and z0 delivers each message to `h` from the running app, until
-`h` says it is done. `z0.WithHandler(h, "order", "invoice")` does it for the writes of those resources only.
+`h` says it is done. `Resources: []string{"order", "invoice"}` in the `Handler` does it for the writes of those resources only.
 
 ```text
-func WithHandler(h func(ctx context.Context, api http.Handler, e z0.Event) error, resources ...string) z0.Option
+func WithHandler(h z0.Handler) z0.Option
+type Handler struct { Name string; Func func(ctx context.Context, api http.Handler, e z0.Event) error; Resources []string }
 type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Move, RequestID string }
 ```
 
@@ -27,7 +28,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
   `Idempotency-Key` writes nothing, so it leaves nothing. A write a Hook makes through its `Writer` leaves its own message in the same commit, with the `RequestID` of the write that asked for it. A delete is the op `delete` and its undoing is `restore`.
 - **At least once.** A message is delivered until `h` returns nil. `h` may be called twice for one message (it finished but
   the app died before the message was marked, or it ran longer than its lease), so **`h` must do each effect once per
-  event**: key every step by `Event.ID:<handler>:<step>` (see "One key for each step"). z0 cannot give exactly once at the
+  event**: key every step by `Event.ID:<Name>:<step>` (see "One key for each step"). z0 cannot give exactly once at the
   provider.
 - **Ids and metadata only.** An `Event` names the resource, the record id, the op, the version of the record after the write,
   the actor, the time, the name of the move the write was (`Move`, "" for none) and the id of the request (`RequestID`, the
@@ -68,7 +69,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
 
 ## Several handlers
 
-`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(billing), z0.WithHandler(search, "order"))`. An event goes, with the same `Event`, to each handler whose resources include its own (all
+`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(z0.Handler{Name: "billing", Func: billing}), z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}}))`. An event goes, with the same `Event`, to each handler whose resources include its own (all
 when it named none), one after another in the order the options were given. The message is delivered when **all** of them return nil. When
 one returns an error or panics, the others of that delivery still run, and the whole message is delivered again later (the back-off above), to
 every handler: **each handler must therefore do each step once per event**, also towards the steps that succeeded the first time. All the handlers of one message share its 60 second lease (one context, run one after another, so a slow handler uses the time of
@@ -97,7 +98,7 @@ handler that creates keeps its own record of the key.
 ## One key for each step
 
 One event may make a handler do several things: charge a card, send the receipt, write back to z0. Each is a **step**, one
-external effect of one handler. Key each by `Event.ID:<handler>:<step>`, for example `7b1f...:charge:1`, whether the key goes to a
+external effect of one handler. Key each by `Event.ID:<Name>:<step>` (`Name` is that of the `Handler`), for example `7b1f...:charge:1`, whether the key goes to a
 provider, to z0 as `Idempotency-Key` or to your own table. The key must name the step, not only the event: a second step sent
 with the key of the first looks to the provider like a replay of it, and gets the first answer back, so the receipt is never sent
 and nothing says so. The handler's name keeps two handlers of one event apart (they share the actor's keys), and the step is a
@@ -179,9 +180,9 @@ type Effects struct {
 	seen map[string]string
 }
 
-// Handle is the handler to give z0.WithHandler(fx.Handle, "task"). Delivery is at least once, so a second delivery of the same
+// Handle is the handler to give z0.WithHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}). Delivery is at least once, so a second delivery of the same
 // Event.ID changes nothing: its effect here is a write back to the task through api, as Bot, with the key of the step
-// (Event.ID:handler:step) as the Idempotency-Key, so the write-back is made once however often the event comes. The event holds
+// (Event.ID:task_handler:step) as the Idempotency-Key, so the write-back is made once however often the event comes. The event holds
 // ids only: a handler that needs the record reads it through api.
 func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) error {
 	if e.Actor == Bot { // the write-back below leaves an event too: a handler that answered it would write for ever

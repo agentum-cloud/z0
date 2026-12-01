@@ -141,6 +141,14 @@ func Gt(field string, v any) Filter
 
 func Gte(field string, v any) Filter
 
+type Handler struct {
+	Name string
+
+	Func func(ctx context.Context, api http.Handler, e Event) error
+
+	Resources []string
+}
+
 func HoldsScope(held []string, want string) bool
 
 type Hook = model.Hook
@@ -274,7 +282,7 @@ func WithBasePath(path string) Option
 
 func WithDocs(fragment []byte) Option
 
-func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option
+func WithHandler(h Handler) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
