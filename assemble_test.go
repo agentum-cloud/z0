@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // stdioSession runs `z0 mcp` on in and returns what it wrote, until it has answered the three lines of the session.
@@ -69,5 +71,37 @@ func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
 		if code != 2 || !strings.Contains(e.String(), want) {
 			t.Errorf("%v: exit %d: %s", cmd, code, e.String())
 		}
+	}
+}
+
+// A z0 mcp session purges the Idempotency-Keys as the HTTP server does.
+func TestStdioPurgesTheKeys(t *testing.T) {
+	oldEvery, oldPurge := purgeEvery, purgeStore
+	defer func() { purgeEvery, purgeStore = oldEvery, oldPurge }()
+	purgeEvery = 5 * time.Millisecond
+	ran := make(chan struct{}, 1)
+	purgeStore = func(context.Context, model.Store, time.Time) (int, error) {
+		select {
+		case ran <- struct{}{}:
+		default:
+		}
+		return 0, nil
+	}
+	var o, e syncBuffer
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pr, pw := io.Pipe()
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Order{}})
+	}()
+	select {
+	case <-ran:
+	case <-time.After(10 * time.Second):
+		t.Error("the keys were not purged during a z0 mcp session")
+	}
+	_ = pw.Close()
+	if code := <-done; code != 0 {
+		t.Errorf("exit %d: %s", code, e.String())
 	}
 }

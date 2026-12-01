@@ -248,8 +248,11 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 	return rest.Handler(rs, store, ropts...)
 }
 
-// Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery.
-const purgeEvery = time.Hour
+// Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery. A test sets both variables.
+var (
+	purgeEvery = time.Hour
+	purgeStore = rest.PurgeKeys
+)
 
 // purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
 func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr io.Writer) {
@@ -260,7 +263,7 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := rest.PurgeKeys(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
+			if _, err := purgeStore(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
 			}
 		}
