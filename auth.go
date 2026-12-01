@@ -17,11 +17,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/oauthex"
-
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
 
 // Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
@@ -61,41 +60,6 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
-// WithAuth makes z0 an OAuth resource server: every path but the public ones needs "Authorization: Bearer <token>", which verify
-// decides on. It has no login, no user store and no token issuing: an authorization server (an IdP) issues the tokens, issuers are
-// the ones that do, and verify checks them.
-//
-// resource is the public address of the service, such as https://api.example.com: no trailing slash, https (http only on a loopback
-// host, for local development). A token must name it in Principal.Audience, or <resource>/mcp for the path /mcp exactly (RFC 8707:
-// a token for the API is refused on /mcp and the reverse; the compare is equality, once a trailing slash is cut from each side).
-// New and Run refuse (exit 2) an empty resource, one that is not in canonical form (as an IdP writes it in an audience: lower-case
-// scheme and host, no :443), an issuer that is not, a nil verify, no issuer and a second WithAuth.
-//
-// The pipeline runs inside the Host and Origin check and the 30 second deadline, before every [WithMiddleware] function (which
-// sees the [Principal], and may call [WithActor] again: then its actor wins). The public paths, compared to the path of the request
-// exactly (no prefix, no case folding, no cleaning), are /healthz, /_explorer (the page: what it fetches is not public) and the two
-// metadata documents of RFC 9728 at /.well-known/oauth-protected-resource and /.well-known/oauth-protected-resource/mcp, which
-// answer from resource and issuers, never from the Host. A public path runs with no verifier call and no Authorization header
-// (a token sent to it is ignored). /openapi.json is not public.
-//
-// The header is read as RFC 6750 says: one Authorization line, the scheme Bearer in any case, one or more spaces, a token of at
-// most 8192 bytes made of the characters of a b64token; the URL and cookies are never read. No header, or another scheme, answers
-// 401 with WWW-Authenticate: Bearer resource_metadata="...". A header that is not one Bearer token answers 400 invalid_header. A
-// token verify refuses, or whose Audience lacks the address of the path, answers 401 invalid_token. A verifier that fails, or is
-// not done at the deadline, answers 503 with Retry-After; one that panics, or accepts a token with an empty or invalid actor,
-// answers 500, and the log (error level) never holds the token. Every answer is a problem with Cache-Control: no-store; the 401
-// ones have the code unauthorized.
-//
-// On success the handlers see the actor of the principal ([WithActor]), the principal ([PrincipalFrom]) and no Authorization
-// header. /mcp keeps no session, so the hop of its tools to the API carries the same actor and principal.
-//
-// With no [Rule] declared, every holder of a token can read and delete every record: Run warns on stderr.
-func WithAuth(resource string, verify Verifier, issuers ...string) Option {
-	return func(c *config) {
-		c.auth, c.auths = &authConfig{resource: resource, verify: verify, issuers: issuers}, c.auths+1
-	}
-}
-
 type authConfig struct {
 	resource string
 	verify   Verifier
@@ -107,14 +71,6 @@ const (
 	wellKnown = "/.well-known/oauth-protected-resource"
 	maxToken  = 8192 // bytes: z0's limit against header abuse, below the 1 MiB of net/http
 )
-
-// WithAnonymous lets a request with no Authorization header reach the reads that a resource names in its method Public() []z0.Op
-// (OpGet, OpList): the visitor. Both keys are needed, this option and the method; the rule of the resource still decides which
-// records, and sees Request.Anonymous true, Actor "" and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
-// challenge of WithAuth: a write, /batch, /mcp, a read of a resource with no Public, include_deleted (400) and Idempotency-Key
-// (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.
-// An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
-func WithAnonymous() Option { return func(c *config) { c.anon = true } }
 
 // anonErr is the declaration error of WithAnonymous, nil when it was not given or is right.
 func (c config) anonErr(rs []model.Resource) error {

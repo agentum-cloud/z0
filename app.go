@@ -5,18 +5,29 @@ package z0
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/agentum-cloud/z0/internal/explorer"
+	"github.com/agentum-cloud/z0/internal/mcp"
+	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // App is the service of a set of schemas: the API, /openapi.json, the explorer and /mcp (unless [WithoutMCP]) behind one
@@ -154,10 +165,234 @@ func WithActor(ctx context.Context, id string) context.Context {
 	return model.WithActor(ctx, model.Actor{ID: id})
 }
 
-// WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. It cannot be used with
-// [InMemory] or Z0_STORE. A pool you build lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request closes
-// its connection instead of keeping it.
-func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = pool } }
+// newHandler serves the API (see newAPI) and, unless WithoutMCP says not, the MCP server at /mcp. The MCP server reaches the API
+// itself, in this process, never through /mcp, and /mcp is no resource of the API. /mcp keeps no session (the two tools need no stream),
+// so a GET of it answers 405. The SDK's own Host check of /mcp is off: newApp puts rest.Guard in front of every path, with the same
+// rule and the names of Z0_ALLOWED_HOSTS, which the SDK would refuse.
+func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
+	api, err := newAPI(rs, store, c)
+	if err != nil || c.noMCP {
+		return api, err
+	}
+	srv, err := newMCP(api, c)
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	// Vary: the SDK answers 400 unless Accept lists both application/json and text/event-stream, so the answer of /mcp depends on Accept.
+	// The other answers outside the router do not: the refusals of the Host and Origin check (rest.Guard) and of the authentication
+	// pipeline, and the metadata documents, are the same whatever Accept says, so they carry no Vary (RFC 9110 12.5.5).
+	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
+	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Vary", "Accept")
+		mcpHandler.ServeHTTP(w, r)
+	}))
+	mux.Handle("/", api)
+	return mux, nil
+}
 
-// InMemory makes the App keep its records in memory, lost at exit: for tests and trials. It cannot be used with [WithPool].
-func InMemory() Option { return func(c *config) { c.memory = true } }
+// newMCP makes the MCP server over api, the handler a reverse proxy at the base path would call.
+func newMCP(api http.Handler, c config) (*sdk.Server, error) {
+	return mcp.New(mcp.InProcessURL+strings.TrimRight(c.basePath, "/")+"/", mcp.InProcess(api))
+}
+
+// newAPI serves the resources over store, and their OpenAPI document at /openapi.json.
+func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
+	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
+	if c.requestID {
+		ropts = append(ropts, rest.WithRequestIDHeader())
+	}
+	if len(c.handlers) > 0 {
+		var err error
+		if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
+			return nil, err
+		}
+	}
+	if !c.noExplorer {
+		page := explorer.Page
+		if c.auth != nil {
+			page = explorer.AuthPage
+		}
+		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", page))
+	}
+	spec, err := rest.OpenAPI(rs, c.specOptions()...)
+	if err != nil {
+		return nil, err
+	}
+	ropts = append(ropts, rest.WithPage("service-desc", "GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(spec)
+	}))
+	return rest.Handler(rs, store, ropts...)
+}
+
+// Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery.
+const purgeEvery = time.Hour
+
+// purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
+func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr io.Writer) {
+	t := time.NewTicker(period)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := rest.PurgeKeys(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
+			}
+		}
+	}
+}
+
+// openStore returns the store and what closes it. The options name it first: WithPool (the caller's pool, which stays open) or InMemory.
+// Else the environment does: DATABASE_URL and Z0_STORE=memory are two answers to one question, and both set, or none, is an error.
+// A pool of the options with Z0_STORE set, or both options, is the same error.
+func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (model.Store, func(), error) {
+	url, kind := getenv("DATABASE_URL"), getenv("Z0_STORE")
+	mode := getenv("Z0_SCHEMA_CHECK")
+	if len(c.handlers) > 0 {
+		if _, err := model.EnableOutbox(rs, c.handlerFor()); err != nil {
+			return nil, nil, wrongSetup(err)
+		}
+	}
+	if err := c.authErr(); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	if err := c.anonErr(rs); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	if err := c.publicFault(rs); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	if err := c.docsFault(rs); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	switch {
+	case mode != "" && mode != "warn":
+		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
+	case c.pool != nil && c.memory:
+		return nil, nil, wrongSetup(errors.New("WithPool and InMemory are both given: choose one"))
+	case c.pool != nil && kind != "":
+		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
+	case c.handlerFault() != nil:
+		return nil, nil, wrongSetup(c.handlerFault())
+	case slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }):
+		return nil, nil, wrongSetup(errors.New("WithMiddleware is given a nil function"))
+	case c.memory:
+		return memstore.New(rs...), func() {}, nil
+	case c.pool != nil:
+	case url != "" && kind != "":
+		return nil, nil, wrongSetup(errors.New("DATABASE_URL and Z0_STORE are both set: choose one"))
+	case kind == "memory":
+		return memstore.New(rs...), func() {}, nil
+	case kind != "":
+		return nil, nil, wrongSetup(fmt.Errorf("Z0_STORE=%q: only memory is known", kind))
+	case url == "":
+		return nil, nil, wrongSetup(errors.New("no store: set DATABASE_URL, or Z0_STORE=memory to keep the records in memory"))
+	}
+	pool, closePool := c.pool, func() {}
+	if pool == nil {
+		cfg, err := postgres.Config(url)
+		if err != nil {
+			return nil, nil, wrongSetup(err)
+		}
+		pool, err = pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		closePool = pool.Close
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := pool.Ping(cctx); err != nil {
+		closePool()
+		return nil, nil, fmt.Errorf("the database does not answer: %w", err)
+	}
+	if err := checkSchema(cctx, pool, rs, c.extra(), mode == "warn", stderr); err != nil {
+		closePool()
+		return nil, nil, err
+	}
+	warnUnboundedTimeouts(cctx, pool, stderr)
+	s, err := postgres.New(ctx, pool, rs, c.extra()...)
+	if err != nil {
+		closePool()
+		return nil, nil, err
+	}
+	return s, closePool, nil
+}
+
+// checkSchema reads the database and compares it to the declarations. What would make a request fail is an error, unless warn says to go on; the rest is a line on stderr.
+func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, warn bool, stderr io.Writer) error {
+	db := stdlib.OpenDBFromPool(pool) // closing db releases its connections; the pool stays open
+	defer func() { _ = db.Close() }()
+	ds, err := migrate.Drift(ctx, db, rs, extra...)
+	if err != nil {
+		return fmt.Errorf("the database cannot be checked: %w", err)
+	}
+	var blocking []string
+	for _, d := range ds {
+		if d.Kind.Blocking() && (!warn || d.Kind.Unwaivable()) {
+			blocking = append(blocking, "  "+d.Text)
+			continue
+		}
+		_, _ = fmt.Fprintln(stderr, "z0: warning:", d.Text)
+	}
+	if len(blocking) > 0 {
+		return fmt.Errorf("the database does not match the declarations:\n%s\nrun `<app> ddl` and apply it, or `<app> migrate diff NAME` and apply the file (Z0_SCHEMA_CHECK=warn starts anyway, except where a unique index is missing or a table is hidden by the search_path)", strings.Join(blocking, "\n"))
+	}
+	return nil
+}
+
+// warnUnboundedTimeouts prints one line on stderr for each of statement_timeout, idle_in_transaction_session_timeout and lock_timeout that
+// is 0 (unbounded) for the role and database of a fresh connection, with the statement that bounds it. It never refuses: PostgreSQL's
+// default is 0, and a failed read is silent (the start check has just talked to the same database).
+func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Writer) {
+	var role, db string
+	var values [3]string
+	names := [3]string{"statement_timeout", "idle_in_transaction_session_timeout", "lock_timeout"}
+	err := pool.QueryRow(ctx, `SELECT current_user, current_database(), current_setting('statement_timeout'),
+		current_setting('idle_in_transaction_session_timeout'), current_setting('lock_timeout')`).Scan(&role, &db, &values[0], &values[1], &values[2])
+	if err != nil {
+		return
+	}
+	for i, v := range values {
+		if v == "0" {
+			_, _ = fmt.Fprintf(stderr, "z0: warning: %s is 0 (unbounded): ALTER ROLE %s IN DATABASE %s SET %s = '30s'\n",
+				names[i], pgx.Identifier{role}.Sanitize(), pgx.Identifier{db}.Sanitize(), names[i])
+		}
+	}
+}
+
+// startOutbox starts the runner of c's handlers over s, if there are any, and returns what stops it: it tells the runner to stop,
+// waits for the handler in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
+// the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
+func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
+	if len(c.handlers) == 0 {
+		return func() {}
+	}
+	r := outbox.New(s, func(ctx context.Context, m model.Message) error {
+		e := m.Event
+		var errs []error
+		for _, h := range c.handlers {
+			if len(h.Resources) == 0 || slices.Contains(h.Resources, e.Resource) {
+				errs = append(errs, callHandler(ctx, h, api, e))
+			}
+		}
+		return errors.Join(errs...) // all of them ran: the message is delivered again to every one when any failed
+	})
+	if c.tune != nil {
+		c.tune(r)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); r.Run(ctx) }()
+	return func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(handlerGrace):
+			slog.Warn("outbox: the handler did not end in time; its message stays claimed until the lease ends")
+		}
+	}
+}

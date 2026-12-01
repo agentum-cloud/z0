@@ -176,7 +176,7 @@ func surfaces(t *testing.T) map[string]string {
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
 							add("suffix", str(e))
 						}
-					case id.Name == "commands" && in("commands.go"):
+					case id.Name == "commands" && in("cli.go"):
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
 							var cmd []string // "migrate diff NAME" is migrate diff: NAME is an argument
 							for _, w := range strings.Fields(strings.Trim(str(e.(*ast.CompositeLit).Elts[0]), "[]")) {

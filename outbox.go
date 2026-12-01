@@ -5,15 +5,12 @@ package z0
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
-	"slices"
+	"regexp"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // Event is what a write did, handed to the handler of [WithHandler]. It holds ids and metadata, never the record's data: the
@@ -44,35 +41,50 @@ func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err
 // handlerGrace is how long a stopping App waits for the handler in flight; after it the message stays claimed, and its lease ends.
 var handlerGrace = 30 * time.Second
 
-// startOutbox starts the runner of c's handlers over s, if there are any, and returns what stops it: it tells the runner to stop,
-// waits for the handler in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
-// the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
-func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
-	if len(c.handlers) == 0 {
-		return func() {}
-	}
-	r := outbox.New(s, func(ctx context.Context, m model.Message) error {
-		e := m.Event
-		var errs []error
-		for _, h := range c.handlers {
-			if len(h.Resources) == 0 || slices.Contains(h.Resources, e.Resource) {
-				errs = append(errs, callHandler(ctx, h, api, e))
+// Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental). Fields may be added: build it with field names.
+type Handler struct {
+	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
+	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
+	Name string
+	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func is refused.
+	Func func(ctx context.Context, api http.Handler, e Event) error
+	// Resources are the resources whose writes this handler is for; every resource when empty.
+	Resources []string
+}
+
+var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+// handlerFault is why the handlers are refused, nil when none is: a nil Func, a Name that is not allowed or is used twice.
+func (c config) handlerFault() error {
+	seen := map[string]bool{}
+	for i, h := range c.handlers {
+		switch {
+		case h.Func == nil:
+			who := fmt.Sprintf("handler %d", i+1)
+			if h.Name != "" {
+				who = fmt.Sprintf("handler %q", h.Name)
 			}
+			return fmt.Errorf("WithHandler is given a nil Func (%s)", who)
+		case h.Name == "":
+			return fmt.Errorf("WithHandler: the Name of handler %d is required", i+1)
+		case !handlerName.MatchString(h.Name):
+			return fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1)
+		case seen[h.Name]:
+			return fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name)
 		}
-		return errors.Join(errs...) // all of them ran: the message is delivered again to every one when any failed
-	})
-	if c.tune != nil {
-		c.tune(r)
+		seen[h.Name] = true
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); r.Run(ctx) }()
-	return func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(handlerGrace):
-			slog.Warn("outbox: the handler did not end in time; its message stays claimed until the lease ends")
+	return nil
+}
+
+// handlerFor is the resources whose writes leave an event: every one when a handler is for every one, else the names of all.
+func (c config) handlerFor() []string {
+	var all []string
+	for _, h := range c.handlers {
+		if len(h.Resources) == 0 {
+			return nil
 		}
+		all = append(all, h.Resources...)
 	}
+	return all
 }

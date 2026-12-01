@@ -4,29 +4,18 @@
 package z0
 
 import (
-	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
-	"os"
-	"os/signal"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 
-	"github.com/agentum-cloud/z0/internal/explorer"
-	"github.com/agentum-cloud/z0/internal/mcp"
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/jackc/pgx/v5/pgxpool"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Option changes what [Run] serves.
@@ -57,54 +46,6 @@ func (c config) extra() []model.Table {
 		return nil
 	}
 	return []model.Table{model.OutboxTable}
-}
-
-// Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental). Fields may be added: build it with field names.
-type Handler struct {
-	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
-	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
-	Name string
-	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func is refused.
-	Func func(ctx context.Context, api http.Handler, e Event) error
-	// Resources are the resources whose writes this handler is for; every resource when empty.
-	Resources []string
-}
-
-var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
-
-// handlerFault is why the handlers are refused, nil when none is: a nil Func, a Name that is not allowed or is used twice.
-func (c config) handlerFault() error {
-	seen := map[string]bool{}
-	for i, h := range c.handlers {
-		switch {
-		case h.Func == nil:
-			who := fmt.Sprintf("handler %d", i+1)
-			if h.Name != "" {
-				who = fmt.Sprintf("handler %q", h.Name)
-			}
-			return fmt.Errorf("WithHandler is given a nil Func (%s)", who)
-		case h.Name == "":
-			return fmt.Errorf("WithHandler: the Name of handler %d is required", i+1)
-		case !handlerName.MatchString(h.Name):
-			return fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1)
-		case seen[h.Name]:
-			return fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name)
-		}
-		seen[h.Name] = true
-	}
-	return nil
-}
-
-// handlerFor is the resources whose writes leave an event: every one when a handler is for every one, else the names of all.
-func (c config) handlerFor() []string {
-	var all []string
-	for _, h := range c.handlers {
-		if len(h.Resources) == 0 {
-			return nil
-		}
-		all = append(all, h.Resources...)
-	}
-	return all
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
@@ -252,111 +193,6 @@ func (c config) publicFault(rs []model.Resource) error {
 	return err
 }
 
-// Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
-// types such as schema.All, and exits with 0 when it went well (help, -h and --help print the usage on stdout and exit 0), 1 when it failed on
-// contact (a database that does not answer, a start check that failed), a declaration error, or found something (migrate lint or check), 2 when it was refused
-// before any contact because the command line or the environment is wrong (an unknown command or flag, a variable with a bad value,
-// two variables in conflict).
-//
-// The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check and migrate hash.
-//
-// The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
-// output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
-// PORT says the port of localhost (localhost:8080 when it is not set); Z0_LISTEN=host:port binds as given (":8080" is every interface,
-// and says on stderr that nobody is authenticated; with PORT too, Z0_LISTEN wins); Z0_SCHEMA_CHECK=warn lets serve start on a database that
-// differs from the declarations (but not on one that lacks a unique index); Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
-func Run(schemas []Interface, opts ...Option) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr, schemas, opts...)
-	stop()
-	os.Exit(code)
-}
-
-func run(ctx context.Context, args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, schemas []Interface, opts ...Option) int {
-	cmd, rest := "serve", args
-	if len(args) > 0 {
-		cmd, rest = args[0], args[1:]
-	}
-	if isHelp(cmd) {
-		_, _ = io.WriteString(stdout, usage())
-		return 0
-	}
-	if cmd == "migrate" {
-		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
-	}
-	if !known(cmd) {
-		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
-		return usageError(stderr)
-	}
-	if code, done := parseFlags(flagSet(cmd, stderr), rest, 0, stdout, stderr); done {
-		return code
-	}
-	rs, err := resources(schemas)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if cmd == "ddl" {
-		ddl, err := migrate.DDL(rs, newConfig(opts).extra()...)
-		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "z0:", err)
-			return 1
-		}
-		_, _ = io.WriteString(stdout, ddl)
-		return 0
-	}
-	if cmd == "mcp" {
-		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, newConfig(opts))
-	}
-	if cmd != "serve" {
-		return usageError(stderr)
-	}
-	return serve(ctx, rs, getenv, stdout, stderr, newConfig(opts))
-}
-
-func flagSet(name string, stderr io.Writer) *flag.FlagSet {
-	f := flag.NewFlagSet(name, flag.ContinueOnError)
-	f.SetOutput(stderr)
-	f.Usage = func() {}
-	return f
-}
-
-// setupError is an error of the command line or the environment, not of the work: the exit code is 2.
-type setupError struct{ error }
-
-func (e setupError) Unwrap() error { return e.error }
-
-func wrongSetup(err error) error { return setupError{err} }
-
-// exitCode is 2 for a setup error (a bad or conflicting variable, option or flag), else 1.
-func exitCode(err error) int {
-	if errors.As(err, new(setupError)) {
-		return 2
-	}
-	return 1
-}
-
-func isHelp(w string) bool { return w == "help" || w == "-h" || w == "--help" }
-
-// parseFlags parses args, which must leave nargs words. done says the command ends here: 0 after -h (the usage on stdout), 2 for a wrong
-// command line (the usage on stderr).
-func parseFlags(f *flag.FlagSet, args []string, nargs int, stdout, stderr io.Writer) (code int, done bool) {
-	switch err := f.Parse(args); {
-	case errors.Is(err, flag.ErrHelp):
-		_, _ = io.WriteString(stdout, usage())
-		return 0, true
-	case err != nil || f.NArg() != nargs:
-		return usageError(stderr), true
-	}
-	return 0, false
-}
-
-func usageError(stderr io.Writer) int {
-	_, _ = io.WriteString(stderr, usage())
-	return 2
-}
-
 func newConfig(opts []Option) config {
 	var c config
 	for _, o := range opts {
@@ -365,63 +201,53 @@ func newConfig(opts []Option) config {
 	return c
 }
 
-// newHandler serves the API (see newAPI) and, unless WithoutMCP says not, the MCP server at /mcp. The MCP server reaches the API
-// itself, in this process, never through /mcp, and /mcp is no resource of the API. /mcp keeps no session (the two tools need no stream),
-// so a GET of it answers 405. The SDK's own Host check of /mcp is off: newApp puts rest.Guard in front of every path, with the same
-// rule and the names of Z0_ALLOWED_HOSTS, which the SDK would refuse.
-func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
-	api, err := newAPI(rs, store, c)
-	if err != nil || c.noMCP {
-		return api, err
+// WithAuth makes z0 an OAuth resource server: every path but the public ones needs "Authorization: Bearer <token>", which verify
+// decides on. It has no login, no user store and no token issuing: an authorization server (an IdP) issues the tokens, issuers are
+// the ones that do, and verify checks them.
+//
+// resource is the public address of the service, such as https://api.example.com: no trailing slash, https (http only on a loopback
+// host, for local development). A token must name it in Principal.Audience, or <resource>/mcp for the path /mcp exactly (RFC 8707:
+// a token for the API is refused on /mcp and the reverse; the compare is equality, once a trailing slash is cut from each side).
+// New and Run refuse (exit 2) an empty resource, one that is not in canonical form (as an IdP writes it in an audience: lower-case
+// scheme and host, no :443), an issuer that is not, a nil verify, no issuer and a second WithAuth.
+//
+// The pipeline runs inside the Host and Origin check and the 30 second deadline, before every [WithMiddleware] function (which
+// sees the [Principal], and may call [WithActor] again: then its actor wins). The public paths, compared to the path of the request
+// exactly (no prefix, no case folding, no cleaning), are /healthz, /_explorer (the page: what it fetches is not public) and the two
+// metadata documents of RFC 9728 at /.well-known/oauth-protected-resource and /.well-known/oauth-protected-resource/mcp, which
+// answer from resource and issuers, never from the Host. A public path runs with no verifier call and no Authorization header
+// (a token sent to it is ignored). /openapi.json is not public.
+//
+// The header is read as RFC 6750 says: one Authorization line, the scheme Bearer in any case, one or more spaces, a token of at
+// most 8192 bytes made of the characters of a b64token; the URL and cookies are never read. No header, or another scheme, answers
+// 401 with WWW-Authenticate: Bearer resource_metadata="...". A header that is not one Bearer token answers 400 invalid_header. A
+// token verify refuses, or whose Audience lacks the address of the path, answers 401 invalid_token. A verifier that fails, or is
+// not done at the deadline, answers 503 with Retry-After; one that panics, or accepts a token with an empty or invalid actor,
+// answers 500, and the log (error level) never holds the token. Every answer is a problem with Cache-Control: no-store; the 401
+// ones have the code unauthorized.
+//
+// On success the handlers see the actor of the principal ([WithActor]), the principal ([PrincipalFrom]) and no Authorization
+// header. /mcp keeps no session, so the hop of its tools to the API carries the same actor and principal.
+//
+// With no [Rule] declared, every holder of a token can read and delete every record: Run warns on stderr.
+func WithAuth(resource string, verify Verifier, issuers ...string) Option {
+	return func(c *config) {
+		c.auth, c.auths = &authConfig{resource: resource, verify: verify, issuers: issuers}, c.auths+1
 	}
-	srv, err := newMCP(api, c)
-	if err != nil {
-		return nil, err
-	}
-	mux := http.NewServeMux()
-	// Vary: the SDK answers 400 unless Accept lists both application/json and text/event-stream, so the answer of /mcp depends on Accept.
-	// The other answers outside the router do not: the refusals of the Host and Origin check (rest.Guard) and of the authentication
-	// pipeline, and the metadata documents, are the same whatever Accept says, so they carry no Vary (RFC 9110 12.5.5).
-	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
-	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Vary", "Accept")
-		mcpHandler.ServeHTTP(w, r)
-	}))
-	mux.Handle("/", api)
-	return mux, nil
 }
 
-// newMCP makes the MCP server over api, the handler a reverse proxy at the base path would call.
-func newMCP(api http.Handler, c config) (*sdk.Server, error) {
-	return mcp.New(mcp.InProcessURL+strings.TrimRight(c.basePath, "/")+"/", mcp.InProcess(api))
-}
+// WithAnonymous lets a request with no Authorization header reach the reads that a resource names in its method Public() []z0.Op
+// (OpGet, OpList): the visitor. Both keys are needed, this option and the method; the rule of the resource still decides which
+// records, and sees Request.Anonymous true, Actor "" and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
+// challenge of WithAuth: a write, /batch, /mcp, a read of a resource with no Public, include_deleted (400) and Idempotency-Key
+// (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.
+// An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
+func WithAnonymous() Option { return func(c *config) { c.anon = true } }
 
-// newAPI serves the resources over store, and their OpenAPI document at /openapi.json.
-func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, error) {
-	ropts := []rest.Option{rest.WithBasePath(c.basePath)}
-	if c.requestID {
-		ropts = append(ropts, rest.WithRequestIDHeader())
-	}
-	if len(c.handlers) > 0 {
-		var err error
-		if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
-			return nil, err
-		}
-	}
-	if !c.noExplorer {
-		page := explorer.Page
-		if c.auth != nil {
-			page = explorer.AuthPage
-		}
-		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", page))
-	}
-	spec, err := rest.OpenAPI(rs, c.specOptions()...)
-	if err != nil {
-		return nil, err
-	}
-	ropts = append(ropts, rest.WithPage("service-desc", "GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(spec)
-	}))
-	return rest.Handler(rs, store, ropts...)
-}
+// WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. It cannot be used with
+// [InMemory] or Z0_STORE. A pool you build lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request closes
+// its connection instead of keeping it.
+func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = pool } }
+
+// InMemory makes the App keep its records in memory, lost at exit: for tests and trials. It cannot be used with [WithPool].
+func InMemory() Option { return func(c *config) { c.memory = true } }
