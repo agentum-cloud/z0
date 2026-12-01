@@ -58,7 +58,7 @@ func sameFilter(a, b Where) bool {
 func toText(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
-	long := make([]any, MaxLimit+1)
+	long := make([]any, MaxIn+1)
 	for i := range long {
 		long[i] = "a"
 	}
@@ -87,7 +87,7 @@ func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	if _, err := scopeFixture.Scope([]Cond{CondIn("team", long[:MaxLimit]...)}); err != nil {
+	if _, err := scopeFixture.Scope([]Cond{CondIn("team", long[:MaxIn]...)}); err != nil {
 		t.Errorf("200 values: %v", err)
 	}
 }
@@ -229,7 +229,7 @@ func TestInOwnerScope(t *testing.T) {
 	for name, c := range map[string]Cond{
 		"an int":       CondIn("created_by", 1),
 		"no value":     CondIn("updated_by"),
-		"over the cap": CondIn("created_by", make([]any, MaxLimit+1)...),
+		"over the cap": CondIn("created_by", make([]any, MaxIn+1)...),
 		"deleted_by":   CondIn("deleted_by", "x"),
 	} {
 		if _, err := scopeFixture.Scope([]Cond{c}); err == nil {

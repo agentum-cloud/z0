@@ -230,6 +230,7 @@ var optionalMethods = []struct {
 	{"Policy", "Policy() z0.Rule", hasMethod[interface{ Policy() Rule }]},
 	{"Public", "Public() []z0.Op", hasMethod[interface{ Public() []Op }]},
 	{"Writers", "Writers() bool", hasMethod[interface{ Writers() bool }]},
+	{"Moves", "Moves() []z0.Move", hasMethod[interface{ Moves() []Move }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},
 	{"Indexes", "Indexes() []z0.Index", hasMethod[interface{ Indexes() []Index }]},
 }

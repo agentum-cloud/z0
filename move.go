@@ -53,10 +53,7 @@ func (m Move) HighImpact() Move { m.m.HighImpact = true; return m }
 func moves(v any, resource string, w where) (out []model.Move, errs []error) {
 	k, ok := v.(interface{ Moves() []Move })
 	if !ok {
-		if msg := methodFault(v, resource, "Moves", "Moves() []z0.Move"); msg != "" {
-			errs = append(errs, w.at("", msg))
-		}
-		return nil, errs
+		return nil, nil // the wrong-signature fault is a row of optionalMethods
 	}
 	for _, m := range k.Moves() {
 		out = append(out, m.m)

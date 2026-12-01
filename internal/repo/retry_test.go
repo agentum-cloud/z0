@@ -4,6 +4,7 @@
 package repo
 
 import (
+	"maps"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -29,14 +30,14 @@ var retryCopies = []retryCopy{
 	{"contrib/identity", []string{"serializable", "once", "retryable", "conflict", "lostConn"}, ""},
 }
 
-// load reads the named functions of the non-test files of c.dir, joined, and fills c.budget with the value of its retryBudget.
-func (c *retryCopy) load(t *testing.T) string {
+// load reads the named functions of the non-test files of c.dir by name, and fills c.budget with the value of its retryBudget.
+func (c *retryCopy) load(t *testing.T) map[string]string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join("../..", c.dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var src []string
+	src := map[string]string{}
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {
 			continue
@@ -55,7 +56,7 @@ func (c *retryCopy) load(t *testing.T) string {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
 				if slices.Contains(c.funcs, d.Name.Name) {
-					src = append(src, text(d))
+					src[d.Name.Name] = text(d)
 				}
 			case *ast.GenDecl:
 				for _, s := range d.Specs {
@@ -66,42 +67,72 @@ func (c *retryCopy) load(t *testing.T) string {
 			}
 		}
 	}
-	return strings.Join(src, "\n")
+	return src
+}
+
+func join(src map[string]string) string {
+	var all []string
+	for _, k := range slices.Sorted(maps.Keys(src)) {
+		all = append(all, src[k])
+	}
+	return strings.Join(all, "\n")
 }
 
 var (
-	retryPause   = regexp.MustCompile(`rand\.IntN\(1<<min\(\w+, (\d+)\)\)\+1\) \* time\.(\w+)`)
-	retryLiteral = regexp.MustCompile(`"[0-9A-Z]{2,5}"`) // the SQLSTATEs, their class "08" and the severity "FATAL"
+	retryPause = regexp.MustCompile(`rand\.IntN\(1<<min\(\w+, (\d+)\)\)\+1\) \* time\.(\w+)`)
+	retryCase  = regexp.MustCompile(`case ("[0-9A-Z]{5}"(?:, "[0-9A-Z]{5}")*):`) // a clause of the switch on pe.Code
+	retryCode  = regexp.MustCompile(`"[0-9A-Z]{5}"`)
 )
 
+// codes are the SQLSTATE literals of one class, sorted.
+func codes(s string) string {
+	c := retryCode.FindAllString(s, -1)
+	slices.Sort(c)
+	return strings.Join(c, " ")
+}
+
+// body is a function from its opening brace: the same text in both copies, whatever the names around it.
+func body(s string) string { return s[strings.Index(s, "{"):] }
+
+// Each class is compared on its own, so a code that moves from one class to the other fails: the serialization failure and the
+// deadlock (run again, with a pause, within the budget) and the unique and exclusion violation (run again once).
 func TestTheTwoRetryLoopsHoldTheSameConstants(t *testing.T) {
-	var budgets, pauses, literals []string
-	for i := range retryCopies {
-		c := &retryCopies[i]
-		src := c.load(t)
+	pg, id := &retryCopies[0], &retryCopies[1]
+	ps, is := pg.load(t), id.load(t)
+	for _, c := range retryCopies {
 		if c.budget == "" {
 			t.Fatalf("%s: no retryBudget", c.dir)
 		}
-		pause := retryPause.FindString(src)
-		lits := retryLiteral.FindAllString(src, -1)
-		slices.Sort(lits)
-		if pause == "" || len(lits) < 7 {
-			t.Fatalf("%s: the pause (%q) or the SQLSTATE literals (%q) are not where the test looks", c.dir, pause, lits)
-		}
-		budgets, pauses, literals = append(budgets, c.budget), append(pauses, pause), append(literals, strings.Join(lits, " "))
 	}
-	if budgets[0] != budgets[1] || pauses[0] != pauses[1] || literals[0] != literals[1] {
-		t.Errorf("the two retry loops differ:\nbudget  %q\npause   %q\nSQLSTATE %q", budgets, pauses, literals)
+	cases := retryCase.FindAllStringSubmatch(ps["run"], -1)
+	if len(cases) != 2 {
+		t.Fatalf("%s: run has %d case clauses on a SQLSTATE, want 2 (the serialization class and the unique class)", pg.dir, len(cases))
+	}
+	for _, c := range []struct{ class, pg, id string }{
+		{"serialization failure and deadlock", codes(cases[0][1]), codes(is["retryable"])},
+		{"unique and exclusion violation", codes(cases[1][1]), codes(is["conflict"])},
+	} {
+		if c.pg == "" || c.pg != c.id {
+			t.Errorf("%s, %s: %q; %s: %q", c.class, pg.dir, c.pg, id.dir, c.id)
+		}
+	}
+	if body(ps["lostConn"]) != body(is["lostConn"]) {
+		t.Errorf("lostConn differs:\n%s: %s\n%s: %s", pg.dir, ps["lostConn"], id.dir, is["lostConn"])
+	}
+	if pp, ip := retryPause.FindString(ps["run"]), retryPause.FindString(join(is)); pp == "" || pp != ip {
+		t.Errorf("the pause: %s %q, %s %q", pg.dir, pp, id.dir, ip)
+	}
+	if pg.budget != id.budget {
+		t.Errorf("the retry budget: %s %s, %s %s", pg.dir, pg.budget, id.dir, id.budget)
 	}
 	// The one run again after a unique or exclusion violation: a counter below 2 in the core, a flag in the module.
-	pg, id := retryCopies[0], retryCopies[1]
-	if src := pg.load(t); !strings.Contains(src, "unique < 2") {
+	if !strings.Contains(ps["run"], "unique < 2") {
 		t.Errorf("%s: the single retry after 23505 and 23P01 is not `unique < 2`", pg.dir)
 	}
-	if src := id.load(t); !strings.Contains(src, "conflicted || !conflict(err)") {
+	if !strings.Contains(join(is), "conflicted || !conflict(err)") {
 		t.Errorf("%s: the single retry after 23505 and 23P01 is not the one flag `conflicted`", id.dir)
 	}
-	if want := "2 * time.Second"; budgets[0] != want {
-		t.Errorf("the retry budget is %s, the tests and docs say %s", budgets[0], want)
+	if want := "2 * time.Second"; pg.budget != want {
+		t.Errorf("the retry budget is %s, the tests and docs say %s", pg.budget, want)
 	}
 }

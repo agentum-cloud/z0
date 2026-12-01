@@ -38,7 +38,7 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 			return model.Allow(model.CondAny(model.CondEq("owner", me), model.CondEq("public", true),
 				model.CondExists("grant", "doc_id", model.CondEq("grantee", me)))), nil
 		}
-		gs, err := rd.List("grant", model.MaxLimit, model.CondEq("grantee", me)) // the id list: it stops at 200 and it is in the cursor
+		gs, err := rd.List("grant", min(model.MaxLimit, model.MaxIn), model.CondEq("grantee", me)) // the id list: it stops at 200 and it is in the cursor
 		if err != nil {
 			return model.Deny(), err
 		}

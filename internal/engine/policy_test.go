@@ -87,7 +87,7 @@ func (a *app) docRule(_ context.Context, rd model.Reader, req model.Request) (mo
 	case a.deny[req.Op], a.hideDeleted && req.IncludeDeleted:
 		return model.Deny(), nil
 	}
-	rows, err := rd.List("member", model.MaxLimit, model.CondEq("user", req.Actor))
+	rows, err := rd.List("member", min(model.MaxLimit, model.MaxIn), model.CondEq("user", req.Actor))
 	if err != nil {
 		return model.Decision{}, err
 	}
@@ -575,7 +575,7 @@ func TestBadRuleAnswersRefuse(t *testing.T) {
 			return model.Allow(model.CondEq("team", 5)), nil
 		},
 		"too many values": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
-			return model.Allow(model.CondIn("team", make([]any, model.MaxLimit+1)...)), nil
+			return model.Allow(model.CondIn("team", make([]any, model.MaxIn+1)...)), nil
 		},
 		"in on a text": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
 			return model.Allow(model.CondIn("title", "x")), nil
