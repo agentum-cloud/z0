@@ -445,7 +445,7 @@ func runProbeExists(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 		{Name: "mab", Field: "status", To: "b", From: []string{"a"}},
 		{Name: "mac", Field: "status", To: "c", From: []string{"a"}},
 	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-		if req.Op == model.ActionGet || req.Op == model.ActionList || req.Actor == "admin" {
+		if req.Op == model.OpGet || req.Op == model.OpList || req.Actor == "admin" {
 			return model.Allow(), nil
 		}
 		return model.Allow(model.CondExists("peer", "item_id", model.CondEq("label", "t1"))), nil

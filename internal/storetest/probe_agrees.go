@@ -33,12 +33,12 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 			s, _ := rec["status"].(string)
 			return rec != nil && slices.Contains(in, s)
 		}
-		if req.Op == model.ActionGet || req.Op == model.ActionList {
+		if req.Op == model.OpGet || req.Op == model.OpList {
 			return model.Allow(), nil
 		}
 		switch kind {
 		case "patchonly": // a move is a patch
-			if req.Move != "" && req.Op != model.ActionPatch {
+			if req.Move != "" && req.Op != model.OpPatch {
 				return model.Deny(), nil
 			}
 		case "edit": // a plain edit must set the note to "ok"; a move alone is let through
