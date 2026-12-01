@@ -51,11 +51,10 @@ The handler's root. `item` lists the resources of the service, each with its `na
   "_controls": { "batch": { "method": "POST", "href": "/batch", "type": "application/json" } } }
 ```
 
-`item` is the relation of RFC 6573, "a member of what this document represents"; here, a resource of the service.
-`name` is the resource's name as declared. The entry URL is the one the client was given; `/` is an example.
+`item` is the relation of RFC 6573 (a member of what this document represents): a resource.
+`name` is the resource's name as declared. The entry URL is the one the client was given.
 
-`batch` is the one control of the entry: it makes up to 100 changes to any of the resources in one transaction, all of them
-or none (§6.2).
+`batch` is the one control of the entry (§6.2).
 
 The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
 and `service-doc` the explorer, which the service leaves out when it is told to. A browser that asks the entry for
@@ -181,8 +180,7 @@ In a query string a value is its JSON form as text: a number in decimal, `true` 
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the media type of the body, absent when
-there is none), `headers` (§2.3), and `fields` for a control whose values go in a query string. The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type; absent without one), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` only on a control that pays, deletes or sends outside). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
@@ -194,14 +192,12 @@ there is none), `headers` (§2.3), and `fields` for a control whose values go in
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
-A write control is left out when the rule would deny it now; a rule that fails or asks for a step-up leaves it in, and an offered control may still be refused.
+A write control is left out when the rule would deny it now; a rule that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission. A client that rejects unknown control members must accept it; one that ignores them needs no change, and a resource with no high-impact operation answers the same bytes as before.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
-that changed is refused with 412 and the client reads the record again, from its `self` (or from the page it
-came from), and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
-(`precondition_required`) and writes nothing (answering 428 for `*` is a deliberate narrowing of RFC 9110 13.1.1); a client sends every header it was given (§2.3). A batch operation
-that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers`, being the client's
-to choose, and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
+that changed is refused with 412 and the client reads the record again, from its `self`, and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
+(`precondition_required`) and writes nothing (`*` is refused on purpose, narrower than RFC 9110 13.1.1); a client sends every header it was given (§2.3). A batch operation
+that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers` (the client chooses it) and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
 
 ### 6.1 Search
 
@@ -211,17 +207,17 @@ of its field, `sort` (its `options` are the sort keys and the same with `-` in f
 `list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
 filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list, `name_in=a,b,c`. The client builds the query string from the values it holds, each as
 `name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
-twice. The `cursor` is not a field, and is only inside `next`.
+twice. The `cursor` is only inside `next`, not a field.
 
 ### 6.2 Batch
 
-The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON in and out. An operation has
+The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has
 `resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete` or `restore`),
 `body` (all but `delete` and `restore`) and, for all but `create`, the `id` of the record and `if_match`, its version. Each
 operation does what the control of the same name does, in order, so one may name a record an earlier one made (a customer
 and the order that names it, in that order; the other way round is `unknown_reference`). The answer is
 `{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
-Either all the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
+All the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
 `errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
 
 ## 7. Errors

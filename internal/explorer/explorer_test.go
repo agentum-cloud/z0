@@ -165,3 +165,22 @@ func TestAControlThatNamesItsFieldsDrawsThoseAndStartsThemEmpty(t *testing.T) {
 		}
 	}
 }
+
+// TestAHighImpactControlAsksBeforeItRuns: the page asks only for a control that carries `high_impact: true`
+// (the server's flag, read from the control and nowhere else), and asks before anything is sent. The page is not
+// run here: the test holds the lines that say it, and that no other member decides it.
+func TestAHighImpactControlAsksBeforeItRuns(t *testing.T) {
+	page := string(pageHTML)
+	ask := `if (c.high_impact === true && !confirm(name + " (" + c.method + " " + c.href + ") pays, deletes or sends outside. Run it?")) return;`
+	send := `const r = await send(c.method, href,`
+	i, j := strings.Index(page, ask), strings.Index(page, send)
+	if i < 0 || j < 0 || i > j {
+		t.Fatalf("the confirm must come before the send: confirm at %d, send at %d", i, j)
+	}
+	if n := strings.Count(page, "confirm("); n != 1 {
+		t.Errorf("%d confirm calls, want one (only for a high-impact control)", n)
+	}
+	if !strings.Contains(page, `if (c.high_impact === true) card.append(`) {
+		t.Error("the card does not name a high-impact control")
+	}
+}

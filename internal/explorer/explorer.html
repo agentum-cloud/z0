@@ -245,6 +245,7 @@ const READ_ONLY_ON = ["PUT", "PATCH"]; // the controls where an immutable field 
 function controlView(name, c, doc, fields) {
   const card = el("div", { class: "card" });
   card.append(el("div", { class: "row" }, el("strong", {}, name), el("span", { class: "badge" }, c.method), el("code", {}, c.href)));
+  if (c.high_impact === true) card.append(el("span", { class: "badge" }, "high impact"));
   if (c.headers) card.append(el("div", { class: "muted" }, "headers: " + Object.entries(c.headers).map(([k, v]) => k + ": " + v).join("; ")));
   const asQuery = c.method === "GET";
   const fs = c.fields || (!asQuery && c.type ? fields || [] : []); // a control that names its fields (a search, a move) draws those and no others
@@ -260,6 +261,7 @@ function controlView(name, c, doc, fields) {
   form.append(el("button", {}, "Run " + name), result);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (c.high_impact === true && !confirm(name + " (" + c.method + " " + c.href + ") pays, deletes or sends outside. Run it?")) return; // the server's flag; the page only asks
     result.replaceChildren();
     try {
       let href = c.href;

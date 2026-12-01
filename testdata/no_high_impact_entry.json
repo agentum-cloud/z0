@@ -1,0 +1,1 @@
+{"_controls":{"batch":{"href":"/batch","method":"POST","type":"application/json"}},"_links":{"item":[{"href":"/plains","name":"plain"}],"self":{"href":"/"},"service-desc":{"href":"/openapi.json"},"service-doc":{"href":"/_explorer"}}}

@@ -168,6 +168,9 @@ func codesOf(codes, omit []string) []string {
 // and the Unique fields of r.
 func specOperation(r model.Resource, op operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
+	if op.Effect == model.EffectHighImpact {
+		o["x-z0-high-impact"] = true
+	}
 
 	var params []obj
 	if op.Result == model.ResultPage {

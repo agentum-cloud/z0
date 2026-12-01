@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -160,11 +161,25 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	}
 }
 
+// highTicketServer is the ticket with its delete declared high impact: its record's delete control carries `high_impact`.
+func highTicketServer(t *testing.T) http.Handler {
+	t.Helper()
+	hi := ticket
+	hi.HighImpact = []model.Op{model.OpDelete}
+	h, err := Handler([]model.Resource{hi}, memstore.New(hi))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return versioned(h)
+}
+
 func TestEveryMemberTheDocumentsHaveIsInTheText(t *testing.T) {
 	text := spec(t)
 	h := twoResources(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
+	hi := highTicketServer(t)
 	docs := []map[string]any{
+		doc(t, call(hi, "GET", "/tickets/"+createTicket(t, hi, `{"title":"abc"}`), "", asHyper)),
 		doc(t, call(h, "GET", "/", "", asHyper)),
 		doc(t, call(h, "GET", "/tickets/"+id, "", asHyper)),
 		doc(t, call(h, "GET", "/tickets?limit=1", "", asHyper)),

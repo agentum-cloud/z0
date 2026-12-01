@@ -24,7 +24,7 @@ every request is checked on its own token. The `mcp` command verifies `Z0_TOKEN`
 
 ## 2. Two tools
 
-The server's `instructions` (what an agent reads first) are the constant `Instructions` in `internal/mcp/server.go`.
+The server's `instructions` (what an agent reads first) are the constant `Instructions` in `internal/mcp/server.go`. They tell an agent that a control with `high_impact: true` (hypermedia.md §6) pays, deletes or sends outside, and to ask the person before it runs one, or before it sends that operation in a batch (the `batch` control itself carries no mark; in the OpenAPI document its high-impact variants have `x-z0-high-impact`); `open` shows the member as the document has it. This is advice to the agent: the server asks nobody and refuses nothing because of the mark.
 
 ### `open` (read-only, not open-world)
 

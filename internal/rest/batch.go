@@ -277,7 +277,11 @@ func batchRequestBody(rs []model.Resource) obj {
 			if row.Body != model.BodyNone {
 				required = append(required, "body")
 			}
-			ops = append(ops, obj{"type": "object", "properties": props, "required": required, "additionalProperties": false})
+			variant := obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+			if row.Effect == model.EffectHighImpact { // as on the operation's own path: the catalogue row is the one source
+				variant["x-z0-high-impact"] = true
+			}
+			ops = append(ops, variant)
 		}
 	}
 	return obj{"required": true, "content": obj{"application/json": obj{"schema": obj{

@@ -40,6 +40,7 @@ const Instructions = `This server drives one z0 service by its own documents. Ca
 	`Every document lists _controls (what you may do now) and _links (where you may go). ` +
 	`Never build an address: use only an href a document gave, copied exactly. ` +
 	`To change data, call run with the href of the record or collection that shows the control, and the control's name. ` +
+	`A control with high_impact: true pays, deletes or sends outside: ask the person before you run it, or before you send its operation in a batch. ` +
 	`A write to a record needs version: the etag of your last open or run of it. ` +
 	`If a refusal says the record changed, open it again, look at what changed, then retry with the new etag. ` +
 	`A string over 2000 characters is cut in what you read, and the field is named in cut: never write it back. ` +

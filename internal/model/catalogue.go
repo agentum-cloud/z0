@@ -137,7 +137,7 @@ type Effect string
 const (
 	EffectRead       Effect = "read"        // it changes nothing
 	EffectWrite      Effect = "write"       // it changes records of the application, and a restore can take it back
-	EffectHighImpact Effect = "high_impact" // a move that pays, deletes or sends outside (Move.HighImpact)
+	EffectHighImpact Effect = "high_impact" // a move declared HighImpact, or a delete the schema lists in HighImpact()
 	EffectExternal   Effect = "external"    // reserved: a call that leaves the transaction and needs an idempotency key; no declaration sets it yet
 	EffectPure       Effect = "pure"        // reserved: no authority, no write, no outside call, no clock, the same output for the same input; no declaration sets it yet
 )
@@ -171,7 +171,7 @@ func (op *Operation) describe(r Resource, edge bool) {
 	if op.Writes {
 		op.Effect = EffectWrite
 	}
-	if op.Move != nil && op.Move.HighImpact {
+	if op.Move != nil && op.Move.HighImpact || op.Move == nil && op.Name == string(OpDelete) && slices.Contains(r.HighImpact, OpDelete) {
 		op.Effect = EffectHighImpact
 	}
 	var codes []string

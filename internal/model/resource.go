@@ -28,6 +28,9 @@ type Resource struct {
 	AnyPolicy bool
 	// Public is the read operations (get, list) a visitor may ask of the resource; the rule decides which records. Nil for none.
 	Public []Op
+	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the
+	// Effect of that row (Catalogue); nothing else reads it.
+	HighImpact []Op
 	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
 	Hook  Hook
 	Peers map[string]Resource

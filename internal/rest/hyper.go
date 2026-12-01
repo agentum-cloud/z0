@@ -124,6 +124,9 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
 		}
+		if op.Effect == model.EffectHighImpact { // the catalogue row is the one source; the member is information, no permission
+			c["high_impact"] = true
+		}
 		controls[op.Name] = c
 	}
 	doc["_links"], doc["_controls"] = links, controls
