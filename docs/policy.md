@@ -207,7 +207,7 @@ The check of a token's scopes by z0 is **off by default** (the scope names of an
 
 - A write needs the scope of what it is: `create`, `update` (a PUT and a PATCH), `delete`, `restore`, and for a move its name, by the route or by a PATCH that makes the edge. A move and another edit ask the Rule twice, and need the move's scope and `update`.
 - Any scope of a resource gives `<plural>:read`, so a token that holds only `orders:pay` can read the order it pays; no second `orders:read` is needed. `<plural>:create` gives the read only of the records its actor created (`created_by`), so a clerk sees their own orders at once and not the others; with any other scope of the resource the read is whole. No scope reads a Secret, which is in no answer.
-- A key a module mints may carry the read an action scope implies: `z0.HoldsScope(held, "orders:read")` is true for a holder of `orders:pay`, so the subset check counts it.
+- `z0.HoldsScope(held, "orders:read")` is true for a holder of `orders:pay`: it answers whether ONE token satisfies ONE required scope, where the implied read counts. Do not use it to compare a key's scopes with the scopes of the token that mints it: a key may carry only scopes its maker holds exactly, or a maker refused the read would mint a key that reads.
 - A key's scope narrows what the key may do **only when a Rule reads scopes or the verifier sets `Principal.CheckScopes`**: with neither, a key with only `notes:read` can delete under a Rule that ignores scopes, because z0 carries `Principal.Scopes` and nothing else reads them.
 
 ## An example
