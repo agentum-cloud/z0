@@ -136,8 +136,13 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	if p, ok := v.(interface{ Plural() string }); ok {
 		r.Plural = p.Plural()
-	} else if msg := methodFault(v, r.Name, "Plural", "Plural() string"); msg != "" {
-		errs = append(errs, w.at("", msg))
+	}
+	for _, m := range optionalMethods {
+		if !m.has(v) {
+			if msg := methodFault(v, r.Name, m.name, m.sig); msg != "" {
+				errs = append(errs, w.at("", msg))
+			}
+		}
 	}
 	fields := v.Fields()
 	for i, f := range fields {
@@ -155,25 +160,10 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		}
 		r.Fields = append(r.Fields, mf)
 	}
-	if _, ok := v.(interface{ Edges() []Edge }); !ok {
-		if msg := methodFault(v, r.Name, "Edges", "Edges() []z0.Edge"); msg != "" {
-			errs = append(errs, w.at("", msg))
-		}
-	}
-	if _, ok := v.(interface{ Policy() Rule }); !ok {
-		if msg := methodFault(v, r.Name, "Policy", "Policy() z0.Rule"); msg != "" {
-			errs = append(errs, w.at("", msg))
-		}
-	}
 	if p, ok := v.(interface{ Policy() Rule }); ok {
 		r.Policy = p.Policy()
 		if r.Policy == nil {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy() returned no rule", r.Name)))
-		}
-	}
-	if _, ok := v.(interface{ Public() []Op }); !ok {
-		if msg := methodFault(v, r.Name, "Public", "Public() []z0.Op"); msg != "" {
-			errs = append(errs, w.at("", msg))
 		}
 	}
 	if p, ok := v.(interface{ Public() []Op }); ok {
@@ -190,21 +180,11 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			}
 		}
 	}
-	if _, ok := v.(interface{ Writers() bool }); !ok {
-		if msg := methodFault(v, r.Name, "Writers", "Writers() bool"); msg != "" {
-			errs = append(errs, w.at("", msg))
-		}
-	}
 	if k, ok := v.(interface{ Writers() bool }); ok {
 		r.Writers = k.Writers()
 	}
 	ms, merrs := moves(v, r.Name, w)
 	r.Moves, errs = ms, append(errs, merrs...)
-	if _, ok := v.(interface{ Hook() Hook }); !ok {
-		if msg := methodFault(v, r.Name, "Hook", "Hook() z0.Hook"); msg != "" {
-			errs = append(errs, w.at("", msg))
-		}
-	}
 	if h, ok := v.(interface{ Hook() Hook }); ok {
 		r.Hook = h.Hook()
 		if r.Hook == nil {
@@ -231,11 +211,6 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	if len(fields) == 0 && len(r.Fields) == 0 { // an edge is a field, so a join resource of edges has no Fields
 		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Fields() returned no field and Edges() no edge", r.Name)))
 	}
-	if _, ok := v.(interface{ Indexes() []Index }); !ok {
-		if msg := methodFault(v, r.Name, "Indexes", "Indexes() []z0.Index"); msg != "" {
-			errs = append(errs, w.at("", msg))
-		}
-	}
 	if ix, ok := v.(interface{ Indexes() []Index }); ok {
 		for _, x := range ix.Indexes() {
 			r.Uniques = append(r.Uniques, x.names)
@@ -243,6 +218,23 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	return r, w, errors.Join(errs...)
 }
+
+// optionalMethods lists the optional methods of a schema with the signature each must have: one with another signature,
+// or hidden by embedding, is a fault. A new optional method is one more row.
+var optionalMethods = []struct {
+	name, sig string
+	has       func(any) bool
+}{
+	{"Plural", "Plural() string", hasMethod[interface{ Plural() string }]},
+	{"Edges", "Edges() []z0.Edge", hasMethod[interface{ Edges() []Edge }]},
+	{"Policy", "Policy() z0.Rule", hasMethod[interface{ Policy() Rule }]},
+	{"Public", "Public() []z0.Op", hasMethod[interface{ Public() []Op }]},
+	{"Writers", "Writers() bool", hasMethod[interface{ Writers() bool }]},
+	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},
+	{"Indexes", "Indexes() []z0.Index", hasMethod[interface{ Indexes() []Index }]},
+}
+
+func hasMethod[T any](v any) bool { _, ok := v.(T); return ok }
 
 // Index is a unique constraint over several fields, made by [Unique]. A schema declares its indexes with a method Indexes() []Index.
 type Index struct{ names []string }
