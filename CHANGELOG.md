@@ -50,6 +50,12 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `WithHandler` may be given several times (it was refused the second time): each handler whose resources include the event's is called, one after another in the order given, with the same `Event`; the message is delivered when all return nil, and when one fails the others still run and the message is delivered again to every one, so each handler must be idempotent by `Event.ID`. A module that writes back keys the write by `Event.ID` and its own name. docs/outbox.md (Several handlers), docs/stability.md.
 - The retry of a write is a time budget, not ten runs: a transaction that PostgreSQL cannot serialize (40001, 40P01) is run again, with a short random pause, while 2 s from its first run last and never past the request's deadline; then the answer is the same 409 `contention`. On a small table SERIALIZABLE's index read locks cover a page, so writers of different records abort each other: 20 such writers ended 7 to 15% of their writes in 409 after ten runs and none under the budget. The same budget is in `contrib/identity` (its lost COMMIT is still 503 `outcome_unknown`). docs/stability.md (The retry budget of a write).
 
+### Stability
+
+- Promoted to Promised: `GET /_explorer`, `Vary`, `Cache-Control`, `expand`, `z0_document`, the wire code `insufficient_scope` and `Hook` (what it gets, and what it may do: complete or refuse, and the writes of `WriterFrom(ctx)` after the write is stored; on a delete and a restore it only refuses).
+- Experimental with the clock reset at 0.3.0, each to be promoted or deleted by v0.5.0: `Z0_TOKEN` (the token follows the kind of principal, which will grow); `WithAuth`, `Verifier`, `Principal`, `PrincipalFrom` and `ErrInvalidToken` (the principal kind and its grants add members); the authentication in OpenAPI and the explorer, and the Go name `InsufficientScope` (both follow the authentication API); the `Event` members (the delivery adds members, one per handler); `WithHandler` (the handler gains a lease and runners).
+- A test (`internal/repo`) fails when an Experimental row is two minor releases old, unless it is excused with a reason and the release that closes it. The rows added since v0.1.0 start their clock at 0.3.0.
+
 ## v0.2.0 - 2026-11-30
 
 ### Added
