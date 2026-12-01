@@ -481,9 +481,12 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		"empty":     {{Func: nop}},
 		"upper":     {{Name: "Charge", Func: nop}},
 		"digit":     {{Name: "1a", Func: nop}},
+		"upper in":  {{Name: "cHarge", Func: nop}},
+		"underline": {{Name: "_a", Func: nop}},
 		"dash":      {{Name: "a-b", Func: nop}},
 		"too long":  {{Name: "a" + strings.Repeat("b", 40), Func: nop}},
 		"duplicate": {{Name: "a", Func: nop}, {Name: "a", Func: nop}},
+		"far twin":  {{Name: "a", Func: nop}, {Name: "b", Func: nop}, {Name: "a", Func: nop}},
 	} {
 		opts := []Option{}
 		for _, h := range hs {
@@ -511,7 +514,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		a.Close()
 	}
 	_, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Func: nop}))
-	if err == nil || !strings.Contains(err.Error(), "required") {
+	if err == nil || !strings.Contains(err.Error(), "of handler 1 is required") {
 		t.Errorf("an empty Name: %v", err)
 	}
 	_, err = New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: "mail"}))
