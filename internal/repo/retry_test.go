@@ -4,10 +4,10 @@
 package repo
 
 import (
-	"maps"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
