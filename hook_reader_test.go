@@ -127,6 +127,9 @@ func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
 	if _, _, err := spied.Get("spy", "x"); err == nil {
 		t.Error("a kept Reader answered after the hook returned")
 	}
+	if _, err := spied.List("spy", 1); err == nil {
+		t.Error("a kept Reader listed after the hook returned")
+	}
 	if _, err := ReaderFrom(context.Background()).List("spy", 1); err == nil {
 		t.Error("the Reader of a plain context answered")
 	}

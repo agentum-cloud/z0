@@ -486,6 +486,19 @@ func TestLocationAndCacheControl(t *testing.T) {
 	if w := do(h, "GET", "/orders", ""); w.Header().Get("Cache-Control") != "private, no-cache" {
 		t.Errorf("list Cache-Control %q", w.Header().Get("Cache-Control"))
 	}
+	// without WithAuth an error answer is private, no-cache too, and a Cache-Control set before the answer is kept
+	for _, path := range []string{"/orders/00000000-0000-4000-8000-000000000000", "/nope"} {
+		if w := do(h, "GET", path, ""); w.Code != 404 || w.Header().Get("Cache-Control") != "private, no-cache" {
+			t.Errorf("%s: %d Cache-Control %q", path, w.Code, w.Header().Get("Cache-Control"))
+		}
+	}
+	set := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		h.ServeHTTP(w, r)
+	})
+	if w := do(set, "GET", "/orders", ""); w.Header().Get("Cache-Control") != "public, max-age=60" {
+		t.Errorf("a Cache-Control set before the answer: %q", w.Header().Get("Cache-Control"))
+	}
 }
 
 func TestSpecDocumentsEveryAnswer(t *testing.T) {

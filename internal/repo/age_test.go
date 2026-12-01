@@ -59,7 +59,11 @@ func oldRows(docs map[int]string, now string, current int, exceptions map[string
 	for _, v := range slices.Sorted(maps.Keys(docs)) {
 		for _, r := range experimentalRows(docs[v]) {
 			if _, ok := first[r]; !ok {
+				// a row that was not Experimental at v0.1.0 starts its clock at v0.3.0 (docs/stability.md, line 5)
 				first[r] = v
+				if v != 1 {
+					first[r] = max(v, 3)
+				}
 			}
 		}
 	}
@@ -122,8 +126,47 @@ func TestAnExperimentalRowIsSettledWithinTwoMinors(t *testing.T) {
 	}
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
-	for _, p := range oldRows(docs, read(t, "docs/stability.md"), major*1000+minor, clockExceptions) {
+	now := read(t, "docs/stability.md")
+	if n := strings.Count(now, "| Experimental |"); n == 0 || len(experimentalRows(now)) != n {
+		t.Fatalf("found %d Experimental rows of %d: a row the test cannot parse", len(experimentalRows(now)), n)
+	}
+	for _, p := range oldRows(docs, now, major*1000+minor, clockExceptions) {
 		t.Error(p)
+	}
+	for name := range clockExceptions {
+		if !strings.Contains(now, "| "+name+" | Experimental | ") || !strings.Contains(rowOf(now, name), "clock reset at 0.3.0: ") {
+			t.Errorf("the row of an exception must say \"clock reset at 0.3.0: <reason>\": %s", name)
+		}
+	}
+}
+
+// rowOf returns the line of docs/stability.md whose first cell is name.
+func rowOf(doc, name string) string {
+	for _, row := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(row, "| "+name+" | ") {
+			return row
+		}
+	}
+	return ""
+}
+
+// TestTheExceptionsAreTheOnesTheOwnerSet pins the release of every exception: moving one is a decision, so it is made here and in the
+// decision record, never by the edit of a number.
+func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
+	want := map[string]int{
+		"`Z0_TOKEN`": 5,
+		"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": 5,
+		"The authentication in OpenAPI and the explorer":            5,
+		"InsufficientScope": 5,
+		"Event members":     5,
+		"WithHandler":       5,
+	}
+	got := map[string]int{}
+	for r, ex := range clockExceptions {
+		got[r] = ex.Close
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("the exceptions changed: %v, want %v", got, want)
 	}
 }
 
@@ -146,5 +189,14 @@ func TestTheClockOfTheRowsIsKept(t *testing.T) {
 	}
 	if got := oldRows(docs, now, 3, map[string]clockException{"Old": {"reset", 5}, "Gone": {"x", 5}}); len(got) != 1 {
 		t.Errorf("an exception for a promoted row must fail: %v", got)
+	}
+	// a row that was Experimental at v0.2.0 but not at v0.1.0 starts at v0.3.0: it is young at v0.4.0 and old at v0.5.0
+	late := map[int]string{1: row("Old", "Experimental"), 2: row("Old", "Experimental") + row("Late", "Experimental")}
+	lateNow := row("Old", "Experimental") + row("Late", "Experimental")
+	if got := oldRows(late, lateNow, 4, map[string]clockException{"Old": {"reset", 9}}); len(got) != 0 {
+		t.Errorf("a row added at v0.2.0 is young at v0.4.0: %v", got)
+	}
+	if got := oldRows(late, lateNow, 5, map[string]clockException{"Old": {"reset", 9}}); len(got) != 1 || !strings.HasSuffix(got[0], "Late") {
+		t.Errorf("a row added at v0.2.0 is old at v0.5.0: %v", got)
 	}
 }

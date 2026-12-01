@@ -187,7 +187,7 @@ func table(r model.Resource) []operation {
 			Needs:   stateLive, Writes: true, Body: bodyPatch, Hooked: true, Result: resultRecord, Success: 200, SuccessMsg: "patched", Version: true, Idempotent: true, run: engine.OpPatch,
 			Outcomes: []outcome{{400, textInvalid, always}, notFound, {409, textClash, ifUnique}, {409, textBusy, ifNotUnique}},
 		}),
-		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", operation{
+		op("delete", "delete_"+r.Name, http.MethodDelete, "/{id}", operation{ //nolint:dupl // one row per verb: the two rows repeat by design
 			Summary: "hide the record; restore brings it back",
 			Needs:   stateLive, Writes: true, Hooked: true, Result: resultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
 			run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
@@ -195,7 +195,7 @@ func table(r model.Resource) []operation {
 			},
 			Outcomes: []outcome{{400, textBadHeader, always}, notFound, {409, textReferenced, ifReferenced}},
 		}),
-		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", operation{
+		op("restore", "restore_"+r.Name, http.MethodPost, "/{id}/restore", operation{ //nolint:dupl // one row per verb: the two rows repeat by design
 			Summary: "bring a deleted record back",
 			Needs:   stateDeleted, Writes: true, Hooked: true, Result: resultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
 			run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
