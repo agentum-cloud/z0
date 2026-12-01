@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -103,5 +104,15 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 	_ = pw.Close()
 	if code := <-done; code != 0 {
 		t.Errorf("exit %d: %s", code, e.String())
+	}
+}
+
+// The test hook of the outbox runner is a variable of the tests, never a field of the config a user fills with options.
+func TestTheConfigCarriesNoRunnerHook(t *testing.T) {
+	ct := reflect.TypeOf(config{})
+	for i := range ct.NumField() {
+		if f := ct.Field(i); strings.Contains(f.Type.String(), "outbox.") {
+			t.Errorf("config.%s is %s: a test hook does not belong in the production config", f.Name, f.Type)
+		}
 	}
 }

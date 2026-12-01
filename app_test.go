@@ -147,7 +147,7 @@ func TestTheStoreOptionsAreRefusedTogetherAndAgainstTheEnvironment(t *testing.T)
 		env  map[string]string
 		want string
 	}{
-		"WithPool and InMemory": {[]Option{WithPool(pool), InMemory()}, nil, "WithPool and InMemory"},
+		"WithPool and InMemory": {[]Option{WithPool(pool), InMemory()}, nil, "WithPool and InMemory are both given: choose one"},
 		"WithPool and Z0_STORE": {[]Option{WithPool(pool)}, map[string]string{"Z0_STORE": "memory"}, "WithPool is given and Z0_STORE"},
 		"no store at all":       {nil, nil, "no store"},
 	} {
