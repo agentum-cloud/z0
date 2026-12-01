@@ -118,7 +118,7 @@ func TestEnforcerErrorRefuses(t *testing.T) {
 
 // TestTheActionsAreTheActsOfAPolicyFile: the act of a Casbin line is the action string of the operation, spelled as
 // docs/stability.md promises: with one act granted and no other, the operation of that act is allowed, so a change of the
-// spelling of any of the seven Actions fails here. root may do every operation (it prepares the record).
+// spelling of any of the seven Ops fails here. root may do every operation (it prepares the record).
 func TestTheActionsAreTheActsOfAPolicyFile(t *testing.T) {
 	for _, c := range []struct{ act, method, path, body string }{
 		{"get", "GET", "/docs/{id}", ""},

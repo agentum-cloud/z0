@@ -168,7 +168,7 @@ func surfaces(t *testing.T) map[string]string {
 					switch {
 					case codeName.MatchString(id.Name):
 						add("code", v)
-					case typeName(n.Type) == "Action":
+					case typeName(n.Type) == "Op":
 						add("action", v)
 					case typeName(n.Type) == "Cmp" && v != "eq":
 						add("suffix", "_"+v)

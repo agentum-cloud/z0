@@ -31,7 +31,7 @@ edge): the Rule of `reopen` decides, an admin gets 200 and a clerk 403. Without 
 is a 400 `move_refused`.
 
 To the rule, a move is a write whose `Request.Move` is `pay`: "a manager approves" is a rule on that name. To the outbox it is
-`Event.Action`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Moves", [policy.md](policy.md) "The
+`Event.Move`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Moves", [policy.md](policy.md) "The
 move and the request id" and "Scopes".
 
 ## 2. Controls that show what you may do now
@@ -68,7 +68,7 @@ See [stability.md](stability.md) "The retry budget of a write", [README.md](../R
 
 Charging the card is not part of the write: if the program does it before the commit and the write rolls back, the customer
 paid for nothing. `z0.WithHandler(h, "order")` leaves one message in the transaction of each write and delivers it to `h` from
-the running app, again after a back-off if `h` fails, at least once. The `Event` holds ids, the `Op`, the move (`Action`) and the
+the running app, again after a back-off if `h` fails, at least once. The `Event` holds ids, the `Op`, the move (`Move`) and the
 version, not the record: `h` reads it through the app's own `api`.
 
 Give `WithHandler` several times and each handler gets each event; the message is done when all return nil, and when one fails
