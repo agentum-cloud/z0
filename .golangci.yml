@@ -1,7 +1,36 @@
 version: "2"
 
-# The default linters (errcheck, govet, ineffassign, staticcheck, unused), and every
-# finding shown, not the first three of a kind.
+# The default linters (errcheck, govet, ineffassign, staticcheck, unused), plus the
+# quality gate: gocyclo, funlen and dupl on production code. Tests and the shared
+# store suite (internal/storetest, test code in a package) are excluded.
+#
+# The thresholds are today's maxima, rounded up, and only go down: lower gocyclo by
+# 5 and funlen (lines by 10, statements by 5) with each minor release, as the
+# functions that hold them are split; never raise them for new code.
+#   gocyclo 60: (Field).validateRules is 57, resourceOf 44
+#   funlen 125 lines / 85 statements: resourceOf is 121 lines and 84 statements
+linters:
+  enable:
+    - gocyclo
+    - funlen
+    - dupl
+  settings:
+    gocyclo:
+      min-complexity: 60
+    funlen:
+      lines: 125
+      statements: 85
+    dupl:
+      threshold: 100
+  exclusions:
+    rules:
+      - path: (_test\.go|internal/storetest/)
+        linters: [gocyclo, funlen, dupl]
+      # The two operation rows of the table repeat by design: one row per verb.
+      - path: internal/rest/operations\.go
+        linters: [dupl]
+
+# Every finding shown, not the first three of a kind.
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
