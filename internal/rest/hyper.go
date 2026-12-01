@@ -135,7 +135,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.
 func controlName(op operation) string {
-	if op.Name == "list" {
+	if op.Result == resultPage {
 		return "search"
 	}
 	return op.Name
@@ -234,7 +234,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Name == "list" {
+		if op.Result == resultPage {
 			c["fields"] = h.searchDocs
 		}
 		controls[controlName(op)] = c

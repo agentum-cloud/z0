@@ -173,7 +173,7 @@ func specOperation(r model.Resource, op operation) obj {
 	if op.Result == resultPage {
 		params = listParams(r)
 	}
-	if q := expandParam(r); q != nil && op.Name == "get" {
+	if q := expandParam(r); q != nil && op.Result == resultRecord && !op.Writes { // the get row
 		params = append(params, q)
 	}
 	if op.Version {
