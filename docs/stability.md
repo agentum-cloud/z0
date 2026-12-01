@@ -2,7 +2,7 @@
 
 **Frozen at v0.1.0 (2026-11-29).** The owner froze this file with the first tag. What it lists as Promised changes only as the rule below says.
 
-This file lists what z0 promises not to break, and how firmly. The rule: before v1.0.0 a Promised item changes only in a minor release, under Breaking in CHANGELOG.md, never in a patch; after v1.0.0 only in a major; an Experimental item may change in any minor with a line in the release notes and must be promoted or deleted within two minors; anything not listed is not promised. The rows added after v0.1.0 start their two minors at v0.3.0; a row whose clock was reset says so and why in its text. The rule is checked by `internal/repo/clock_test.go`. The Go API is not promised before v1.0.0, except the Go names this file lists as Promised. Each Breaking item goes into CHANGELOG.md.
+This file lists what z0 promises not to break, and how firmly. The rule: before v1.0.0 a Promised item changes only in a minor release, under Breaking in CHANGELOG.md, never in a patch; after v1.0.0 only in a major; an Experimental item may change in any minor with a line in the release notes and must be promoted or deleted within two minors; anything not listed is not promised. The rows added after v0.1.0 start their two minors at v0.3.0; a row whose clock was reset says so and why in its text. The rule is checked by `internal/repo/age_test.go`. The Go API is not promised before v1.0.0, except the Go names this file lists as Promised. Each Breaking item goes into CHANGELOG.md.
 
 A thing is Promised when all of these hold:
 1. something outside the process depends on it (an operator, a client, a trigger, a user's Casbin file or migration);
