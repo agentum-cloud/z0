@@ -20,7 +20,7 @@ func TestCommandListIsTheSameEverywhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := parser.ParseFile(token.NewFileSet(), "run.go", nil, parser.ParseComments)
+	f, err := parser.ParseFile(token.NewFileSet(), "cli.go", nil, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
 	}
