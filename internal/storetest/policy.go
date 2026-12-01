@@ -28,6 +28,7 @@ func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	t.Run("Probe", func(t *testing.T) { runProbeAPI(t, mk) })
 	t.Run("ProbeAgrees", func(t *testing.T) { runProbeAgrees(t, mk) })
 	t.Run("ProbeMemo", func(t *testing.T) { runProbeMemo(t, mk) })
+	t.Run("ProbeExists", func(t *testing.T) { runProbeExists(t, mk) })
 	t.Run("ProbeCut", func(t *testing.T) { runProbeCut(t, mk) })
 	t.Run("ProbeSecret", func(t *testing.T) { runProbeSecret(t, mk) })
 }

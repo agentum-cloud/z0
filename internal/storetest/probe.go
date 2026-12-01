@@ -436,6 +436,58 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	}
 }
 
+// runProbeExists: an Exists of the scope is one read for each record of a document however many controls ask it, and a page of
+// four records reads it four times (the write's own admits reads it through the transaction, raw).
+func runProbeExists(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{
+		{Name: "status", Type: model.String, MaxLength: 5, Enum: []string{"a", "b", "c"}, Default: "a", Filter: true},
+	}, Moves: []model.Move{
+		{Name: "mab", Field: "status", To: "b", From: []string{"a"}},
+		{Name: "mac", Field: "status", To: "c", From: []string{"a"}},
+	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		if req.Op == model.ActionGet || req.Op == model.ActionList || req.Actor == "admin" {
+			return model.Allow(), nil
+		}
+		return model.Allow(model.CondExists("peer", "item_id", model.CondEq("label", "t1"))), nil
+	}}
+	peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{
+		{Name: "item_id", Type: model.Ref, Target: "item", Filter: true},
+		{Name: "label", Type: model.String, MaxLength: 5, Filter: true},
+	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	rs := model.Link([]model.Resource{item, peer})
+	var reads atomic.Int64
+	var fail atomic.Bool
+	h, err := rest.Handler(rs, countingStore{mk(t, rs), &reads, &fail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := as(h, "admin")
+	var ids []string
+	for range 3 {
+		id := mustCreate(t, admin, "items", `{}`).rec["id"].(string)
+		mustCreate(t, admin, "peers", `{"item_id":"`+id+`","label":"t1"}`)
+		ids = append(ids, id)
+	}
+	reads.Store(0)
+	d := call(as(h, "u"), "GET", "/items/"+ids[0], "", "Accept", hyperType)
+	if got := controlsOf(d.rec); got != "delete mab mac patch update" {
+		t.Errorf("the controls of the document: %q, want every control (the scope holds)", got)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("a document with 5 controls read the Exists %d times, want 1 (one for the record, shared by its controls)", n)
+	}
+	mustCreate(t, admin, "items", `{}`) // no peer: its scope is empty, and an empty answer is shared as well
+	reads.Store(0)
+	call(as(h, "u"), "GET", "/items", "", "Accept", hyperType)
+	if n := reads.Load(); n != 4 {
+		t.Errorf("a list of 4 records read the Exists %d times, want 4", n)
+	}
+	fail.Store(true)
+	if r := call(as(h, "u"), "GET", "/items/"+ids[0], "", "Accept", hyperType); r.code != 500 {
+		t.Errorf("a document whose probe meets a database error in an Exists: %d, want 500", r.code)
+	}
+}
+
 // versionOfRow is the version of record id of rows, by a get.
 func versionOfRow(t *testing.T, h http.Handler, id string) string {
 	t.Helper()

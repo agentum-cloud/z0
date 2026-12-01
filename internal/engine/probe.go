@@ -129,8 +129,8 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Action, 
 		rec = old
 	}
 	rd := &reader{tx: p.tx, peers: r.Peers, memo: p.memo, panicked: &p.panicked}
-	// ponytail: each Exists of the scope that this reaches is one read of the transaction, for each record and each control of a page
-	// (the memo shares only equal reads); judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
+	// ponytail: an Exists of the scope is one read of the transaction for each record of a page, shared by its controls (memoTx);
+	// judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)
 	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
 		req.Op, req.Move = model.ActionPatch, m.Name

@@ -90,7 +90,7 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 		return false, err
 	}
 	if rec != nil {
-		if in, err := model.Matches(rd.tx, fs, rec); err != nil || !in {
+		if in, err := model.Matches(rd.readTx(), fs, rec); err != nil || !in {
 			if err == nil {
 				err = &model.Refusal{Resource: r.Name}
 			}
@@ -100,7 +100,7 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 	if old == nil {
 		return true, nil
 	}
-	return model.Matches(rd.tx, fs, old)
+	return model.Matches(rd.readTx(), fs, old)
 }
 
 // checkToken is the automatic check of the scopes of the token, run AFTER the rule and only when the rule allowed (a denial stays a
@@ -191,6 +191,42 @@ type memo struct {
 type getAnswer struct {
 	rec map[string]any
 	ok  bool
+}
+
+// readTx is the Tx an Exists of the scope reads through: the transaction itself, and for a probe the transaction behind its memo, so
+// that each Exists is one read for each record however many controls ask it.
+func (rd *reader) readTx() model.Tx {
+	if rd.memo == nil {
+		return rd.tx
+	}
+	return memoTx{rd.tx, rd.memo}
+}
+
+// memoTx answers a List an equal query already made from the memo of the probe.
+type memoTx struct {
+	model.Tx
+	m *memo
+}
+
+func (t memoTx) List(resource string, q model.Query) ([]model.Record, error) {
+	key := fmt.Sprintf("tx %s %#v", resource, q) // "tx": apart from the keys of rd.List, which have no such word first
+	if out, hit := t.m.list(key); hit {
+		recs := make([]model.Record, len(out))
+		for i, rec := range out {
+			recs[i] = rec
+		}
+		return recs, nil
+	}
+	recs, err := t.Tx.List(resource, q)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, len(recs))
+	for i, rec := range recs {
+		out[i] = rec
+	}
+	t.m.putList(key, out)
+	return recs, nil
 }
 
 func (rd *reader) fail(err error) {
