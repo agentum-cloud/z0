@@ -4,9 +4,23 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## v0.4.0 - Unreleased
 
+### Breaking
+
+- The table `z0_outbox` (Promised) changes for an app with a handler: its primary key goes from `(id)` to `(id, handler)`, it gains the column `handler text NOT NULL` with no default, and the index `z0_outbox_due_idx` goes from `(due_at, id)` to `(handler, due_at, id)`. One row is now one message of one handler. Stop every instance of the old version before the migration (an old instance on the new table answers 500 to every write of a resource with a handler), and convert the rows with the SQL of docs/outbox.md "Upgrading from v0.3.0": the messages in flight and the dead ones become rows of each handler and are delivered again, so a handler must be idempotent, as it always had to be. `migrate diff` alone writes a migration that fails on a table that has rows.
+
+### Changed
+
+- A failing handler no longer makes the others be called again: a write leaves one outbox row for each handler, and each row has its own attempts, back-off and lease.
+
 ### Added
 
 - `z0.Setting[T]`, `AnySetting`, `WithSettings` and `CheckSetting` (Experimental): the registry of the settings an administrator may change, declared once in Go with a type, bounds, a default, `Live`, a `Scope`, `HighImpact` and `Redacted`; `Get(ctx)` answers the default when nothing is stored and never a value outside the bounds declared now. `/openapi.json` lists them in `x-z0-settings` (declarations only, no value, no default for a Redacted one). Core creates no table. docs/settings.md.
+- `Handler.Runners` and `Handler.Lease` (Experimental): the runners of a handler (0 means 1, at most 16) and its time for one delivery (0 means 60 s, 1 s to 1 h). A slow handler no longer delays another.
+- `z0.RetryAt(t)` (Experimental): a handler returns it to be called again at `t` without spending an attempt; a `t` that is not in the future, the zero time too, means after one poll. `Event.Attempt` (Experimental): which delivery of its row this is. docs/outbox.md "Coming back later".
+
+### Database
+
+- `z0_outbox` gains `handler text NOT NULL`, its key is `(id, handler)` and the index of the rows to deliver is `(handler, due_at, id)` (see Breaking). The conversion of the rows of v0.3.0 is SQL in docs/outbox.md; `migrate diff` does not write it.
 
 ## v0.3.0 - 2026-12-01
 

@@ -28,7 +28,7 @@ func TestOutboxTableExistsOnlyWhenAskedFor(t *testing.T) {
 	if strings.Contains(plain, "z0_outbox") {
 		t.Errorf("the DDL of an app with no handler has the outbox:\n%s", plain)
 	}
-	for _, want := range []string{`CREATE TABLE "z0_outbox"`, `"status" text NOT NULL`, `"attempts" integer NOT NULL`, `"due_at" timestamptz NOT NULL`, `"claimed_by" text NULL`, `"claimed_until" timestamptz NULL`, `CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`} {
+	for _, want := range []string{`CREATE TABLE "z0_outbox"`, `"status" text NOT NULL`, `"attempts" integer NOT NULL`, `"due_at" timestamptz NOT NULL`, `"claimed_by" text NULL`, `"claimed_until" timestamptz NULL`, `CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`} {
 		if !strings.Contains(with, want) {
 			t.Errorf("no %q in\n%s", want, with)
 		}

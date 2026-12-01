@@ -19,14 +19,14 @@ const (
 var OutboxTable = Table{
 	Name: "z0_outbox",
 	Columns: []Column{
-		{"id", "uuid", false}, {"resource", "text", false}, {"record_id", "uuid", false}, {"op", "text", false},
+		{"id", "uuid", false}, {"handler", "text", false}, {"resource", "text", false}, {"record_id", "uuid", false}, {"op", "text", false},
 		{"version", "bigint", false}, {"actor", "text", true}, {"created_at", "timestamptz", false},
 		{"status", "text", false}, {"attempts", "integer", false}, {"due_at", "timestamptz", false},
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
 		{"action", "text", true}, {"request_id", "text", true},
 	},
-	PrimaryKey: []string{"id"},
-	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"due_at", "id"},
+	PrimaryKey: []string{"id", "handler"},
+	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"handler", "due_at", "id"},
 		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}}, // the rows still to deliver: the table's tail
 }
 
@@ -44,12 +44,16 @@ type Event struct {
 	At        time.Time // when the write committed (created_at)
 	Move      string    // the name of the declared move the write was, "" for none; stored in the column action
 	RequestID string    // the id of the request that made the write ("" when none was set)
+	Attempt   int       // which delivery of this row this is, 1 for the first; a wait does not count; set by the runner, not stored
 }
 
 // Message is one row of the outbox: what a write did (the Event, written by the engine), never the record's data, and the
-// delivery state a Store fills.
+// delivery state a Store fills. A write leaves one row per handler of the resource, all with the same Event.ID: the row is
+// (ID, Handler), so a handler's failure, wait or lease never touches the row of another.
 type Message struct {
 	Event
+
+	Handler string // the name of the handler this row is for
 
 	Status       string // one of the Msg* constants
 	Attempts     int    // claims made so far
@@ -60,26 +64,29 @@ type Message struct {
 }
 
 // OutboxTx is the part of a Tx that keeps the outbox. Every time is a parameter, never the database's clock, so a test
-// controls it.
+// controls it. A row is named by (id, handler) everywhere.
 type OutboxTx interface {
-	// Enqueue writes m (its ID set by the caller) as pending with no attempt, due at m.At, in this transaction.
+	// Enqueue writes m (its ID and Handler set by the caller) as pending with no attempt, due at m.At, in this transaction.
 	Enqueue(m Message) error
-	// Claim takes the one message that is pending and due, or claimed with a lease that ended, earliest due first. It
-	// sets claimed, the runner, the lease end now+lease and one more attempt. It counts attempts and never limits them:
-	// the caller buries the message that has made too many. Two runners never get the same message from two overlapping
-	// transactions.
-	Claim(runner string, now time.Time, lease time.Duration) (m Message, ok bool, err error)
-	// Done marks the message delivered, whatever its status and whoever holds it: a success is never lost, even when the
-	// lease ended, or the message was retried or buried meanwhile. It changes nothing (held is false) when the message is
+	// Claim takes the one row of handler that is pending and due, or claimed with a lease that ended, earliest due first.
+	// It sets claimed, the runner, the lease end now+lease and one more attempt. It counts attempts and never limits them:
+	// the caller buries the message that has made too many. Two runners never get the same row from two overlapping
+	// transactions, and a row of another handler never.
+	Claim(runner, handler string, now time.Time, lease time.Duration) (m Message, ok bool, err error)
+	// Done marks the row delivered, whatever its status and whoever holds it: a success is never lost, even when the
+	// lease ended, or the row was retried or buried meanwhile. It changes nothing (held is false) when the row is
 	// delivered already or is gone. runner is the caller, kept for symmetry with Retry and Bury.
-	Done(id, runner string) (held bool, err error)
-	// Retry puts the claimed message back to pending, due at due, with the error of the failed delivery; held is false
+	Done(id, handler, runner string) (held bool, err error)
+	// Retry puts the claimed row back to pending, due at due, with the error of the failed delivery; held is false
 	// when the runner no longer holds it.
-	Retry(id, runner string, due time.Time, lastErr string) (held bool, err error)
-	// Bury marks the claimed message dead: it is never claimed again.
-	Bury(id, runner, lastErr string) (held bool, err error)
-	// Message returns the message with id, whatever its status.
-	Message(id string) (m Message, ok bool, err error)
-	// PurgeOutbox forgets the delivered messages written before the given time and says how many.
+	Retry(id, handler, runner string, due time.Time, lastErr string) (held bool, err error)
+	// Wait puts the claimed row back to pending, due at due, and gives the attempt of the claim back: a handler that
+	// asked to be called again later has not failed. held is false when the runner no longer holds it.
+	Wait(id, handler, runner string, due time.Time) (held bool, err error)
+	// Bury marks the claimed row dead: it is never claimed again.
+	Bury(id, handler, runner, lastErr string) (held bool, err error)
+	// Message returns the row (id, handler), whatever its status.
+	Message(id, handler string) (m Message, ok bool, err error)
+	// PurgeOutbox forgets the delivered rows written before the given time and says how many.
 	PurgeOutbox(before time.Time) (int, error)
 }

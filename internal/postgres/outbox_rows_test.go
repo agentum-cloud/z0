@@ -5,6 +5,7 @@ package postgres_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,20 +14,62 @@ import (
 )
 
 // TestRowsOfTheFirstReleaseBehaveAsDocumented: testdata/outbox-v0.1.0.sql holds a row of z0_outbox in each status, as v0.1.0
-// wrote them; a later version must still claim, retry, bury, deliver and purge them as docs/outbox.md says.
+// wrote them (never regenerated). v0.4.0 changed the table (a Breaking entry of CHANGELOG), so the rows are first run through the SQL
+// of docs/outbox.md "Upgrading from v0.3.0" (testdata/upgrade-v0.3.0.sql, the same text: internal/repo checks it), on a table in the shape of v0.3.0; after it the store must claim, retry, bury,
+// deliver and purge them as the page says.
 func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	db := newDB(t, storetest.Resources())
-	sql, err := os.ReadFile("testdata/outbox-v0.1.0.sql")
+	const indexdef = `SELECT indexdef FROM pg_indexes WHERE indexname = 'z0_outbox_due_idx'`
+	var want string
+	if err := db.QueryRow(t.Context(), indexdef).Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	const keydef = `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'z0_outbox'::regclass AND contype = 'p'`
+	var wantKey string
+	if err := db.QueryRow(t.Context(), keydef).Scan(&wantKey); err != nil {
+		t.Fatal(err)
+	}
+	// the table as v0.3.0 made it: key (id), no handler column, the index on (due_at, id)
+	if _, err := db.Exec(t.Context(), `DROP INDEX z0_outbox_due_idx;
+		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, ADD PRIMARY KEY (id);
+		CREATE INDEX z0_outbox_due_idx ON z0_outbox (due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`); err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := os.ReadFile("testdata/outbox-v0.1.0.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(t.Context(), string(sql)); err != nil {
+	if _, err := db.Exec(t.Context(), string(fixture)); err != nil {
 		t.Fatal(err)
 	}
+	// the SQL of the page (internal/repo checks that this file is its block)
+	upgrade, err := os.ReadFile("testdata/upgrade-v0.3.0.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the page: the INSERT is repeated for each handler (here "h" and "g"), the rest runs once
+	i := strings.Index(string(upgrade), "INSERT INTO")
+	j := i + strings.Index(string(upgrade)[i:], ";\n") + 1
+	insert, repeat := string(upgrade)[i:j], "-- repeat the INSERT for each other handler, then:"
+	if i < 0 || j <= i || !strings.Contains(string(upgrade), repeat) {
+		t.Fatal("testdata/upgrade-v0.3.0.sql lost its INSERT or the line that says to repeat it")
+	}
+	sql := strings.Replace(string(upgrade), repeat, strings.ReplaceAll(insert, "<handler>", "g"), 1)
+	if _, err := db.Exec(t.Context(), strings.ReplaceAll(sql, "<handler>", "h")); err != nil {
+		t.Fatalf("the documented upgrade: %v", err)
+	}
+	if got := ""; db.QueryRow(t.Context(), keydef).Scan(&got) != nil || got != wantKey {
+		t.Errorf("the primary key after the documented upgrade is %s, the DDL of z0 makes %s", got, wantKey)
+	}
+	if got := ""; db.QueryRow(t.Context(), indexdef).Scan(&got) != nil || got != want {
+		t.Errorf("the index after the documented upgrade is\n%s\nthe DDL of z0 makes\n%s", got, want)
+	}
+
 	s := newStoreOver(t, db)
 	const pending, expired, running, delivered, dead = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
 		"00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005"
 	at := func(h, m int) time.Time { return time.Date(2026, 11, 28, h, m, 0, 0, time.UTC) }
+	now := time.Now()
 	do := func(fn func(tx model.Tx)) {
 		t.Helper()
 		if err := s.Do(t.Context(), func(tx model.Tx) error { fn(tx); return nil }); err != nil {
@@ -37,58 +80,69 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 		t.Helper()
 		do(func(tx model.Tx) {
 			var ok bool
-			if m, ok, err = tx.Message(id); !ok || err != nil {
+			if m, ok, err = tx.Message(id, "h"); !ok || err != nil {
 				t.Fatalf("message %s: %v %v", id, ok, err)
 			}
 		})
 		return m
 	}
-	claim := func(now time.Time) (m model.Message, ok bool) {
+	claim := func(at time.Time) (m model.Message, ok bool) {
 		t.Helper()
 		do(func(tx model.Tx) {
-			if m, ok, err = tx.Claim("r1", now, time.Minute); err != nil {
+			if m, ok, err = tx.Claim("r1", "h", at, time.Minute); err != nil {
 				t.Fatal(err)
 			}
 		})
 		return m, ok
 	}
 
-	// the columns read as written: NULL actor and error are "", the times are what the row holds
-	if m := get(pending); m.Status != model.MsgPending || m.Op != "create" || m.Version != 1 || m.Actor != "alice" || m.Attempts != 0 || !m.At.Equal(at(11, 0)) || !m.Due.Equal(at(11, 0)) || m.ClaimedBy != "" {
+	// the columns read as written (a NULL actor is ""), what was in flight is pending with no attempt spent, a dead row stays dead, a delivered one is gone
+	if m := get(pending); m.Status != model.MsgPending || m.Op != "create" || m.Version != 1 || m.Actor != "alice" || m.Attempts != 0 || !m.At.Equal(at(11, 0)) || m.ClaimedBy != "" {
 		t.Errorf("pending row: %+v", m)
 	}
-	if m := get(expired); m.Actor != "" || m.ClaimedBy != "old" || !m.ClaimedUntil.Equal(at(11, 2)) || m.Attempts != 1 {
-		t.Errorf("claimed row: %+v", m)
+	if m := get(expired); m.Status != model.MsgPending || m.Actor != "" || m.Attempts != 0 || m.ClaimedBy != "" {
+		t.Errorf("row that was claimed: %+v", m)
 	}
 	if m := get(dead); m.Status != model.MsgDead || m.LastError != "boom" || m.Attempts != 10 {
 		t.Errorf("dead row: %+v", m)
 	}
+	do(func(tx model.Tx) {
+		for _, h := range []string{"h", "g"} {
+			if _, ok, _ := tx.Message(delivered, h); ok {
+				t.Errorf("a delivered row survived the upgrade for %s", h)
+			}
+		}
+		// the second handler has its own row of each message that was in flight or dead
+		for _, id := range []string{pending, expired, running, dead} {
+			m, ok, err := tx.Message(id, "g")
+			if err != nil || !ok || (id != dead && m.Status != model.MsgPending) || (id == dead && m.Status != model.MsgDead) {
+				t.Errorf("handler g, message %s: %v %v %+v", id, ok, err, m)
+			}
+		}
+	})
 
-	// claim at 12:00: the pending one, then the claimed one whose lease ended, in due order; not the one whose lease runs, a delivered or a dead one
-	first, ok := claim(at(12, 0))
-	if !ok || first.ID != pending || first.Status != model.MsgClaimed || first.Attempts != 1 || first.ClaimedBy != "r1" {
-		t.Fatalf("first claim: %v %+v", ok, first)
+	// the three that were in flight are claimed in order; a dead one is not
+	for i, want := range []string{pending, expired, running} {
+		if m, ok := claim(now.Add(time.Hour)); !ok || m.ID != want || m.Attempts != 1 || m.ClaimedBy != "r1" {
+			t.Fatalf("claim %d: %v %+v, want %s", i+1, ok, m, want)
+		}
 	}
-	second, ok := claim(at(12, 0))
-	if !ok || second.ID != expired || second.Attempts != 2 || second.ClaimedBy != "r1" || !second.ClaimedUntil.Equal(at(12, 1)) {
-		t.Fatalf("second claim, a lease that ended: %v %+v", ok, second)
-	}
-	if m, ok := claim(at(12, 0)); ok {
-		t.Fatalf("a third claim took %+v: a lease that runs, a delivered and a dead message are not claimed", m)
+	if m, ok := claim(now.Add(time.Hour)); ok {
+		t.Fatalf("a fourth claim took %+v: a dead message is not claimed", m)
 	}
 	// retry, bury and done of the holder; a late success delivers a dead message
 	do(func(tx model.Tx) {
-		if ok, err := tx.Retry(pending, "r1", at(14, 0), "later"); !ok || err != nil {
+		if ok, err := tx.Retry(pending, "h", "r1", now.Add(3*time.Hour), "later"); !ok || err != nil {
 			t.Fatalf("retry: %v %v", ok, err)
 		}
-		if ok, err := tx.Bury(expired, "r1", "gave up"); !ok || err != nil {
+		if ok, err := tx.Bury(expired, "h", "r1", "gave up"); !ok || err != nil {
 			t.Fatalf("bury: %v %v", ok, err)
 		}
-		if ok, err := tx.Done(dead, "r1"); !ok || err != nil {
+		if ok, err := tx.Done(dead, "h", "r1"); !ok || err != nil {
 			t.Fatalf("done of a dead message: %v %v", ok, err)
 		}
 	})
-	if m := get(pending); m.Status != model.MsgPending || !m.Due.Equal(at(14, 0)) || m.LastError != "later" || m.ClaimedBy != "" {
+	if m := get(pending); m.Status != model.MsgPending || m.LastError != "later" || m.ClaimedBy != "" {
 		t.Errorf("retried: %+v", m)
 	}
 	if m := get(expired); m.Status != model.MsgDead || m.LastError != "gave up" {
@@ -98,25 +152,17 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 		t.Errorf("late success: %+v", m)
 	}
 
-	// the lease of the third ended at 13:00; the first, retried, is due at 14:00
-	if m, ok := claim(at(13, 1)); !ok || m.ID != running || m.Attempts != 2 {
-		t.Errorf("after the lease: %v %+v", ok, m)
-	}
-
-	// the housekeeping deletes delivered messages: the fixture's and the late success, no other
+	// the housekeeping deletes delivered messages, here the late success, no other
 	do(func(tx model.Tx) {
-		if n, err := tx.PurgeOutbox(at(23, 0)); n != 2 || err != nil {
-			t.Errorf("purge: %d %v, want the 2 delivered", n, err)
-		}
-		if _, ok, _ := tx.Message(delivered); ok {
-			t.Error("a delivered row stayed")
+		if n, err := tx.PurgeOutbox(now); n != 1 || err != nil {
+			t.Errorf("purge: %d %v, want the 1 delivered", n, err)
 		}
 	})
 	// the documented SQL that runs a dead message again (docs/outbox.md)
-	if _, err := db.Exec(t.Context(), `UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = $1, claimed_by = NULL, claimed_until = NULL WHERE status = 'dead'`, at(10, 0)); err != nil {
+	if _, err := db.Exec(t.Context(), `UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = $1, claimed_by = NULL, claimed_until = NULL WHERE id = $2 AND handler = 'h'`, at(10, 0), expired); err != nil {
 		t.Fatal(err)
 	}
-	if m, ok := claim(at(15, 0)); !ok || m.ID != expired || m.Attempts != 1 {
+	if m, ok := claim(now.Add(time.Hour)); !ok || m.ID != expired || m.Attempts != 1 {
 		t.Errorf("a dead message run again: %v %+v", ok, m)
 	}
 }

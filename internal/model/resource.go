@@ -31,10 +31,10 @@ type Resource struct {
 	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
 	Hook  Hook
 	Peers map[string]Resource
-	// Outbox says the app has a handler for the messages of the outbox, so every write of this resource enqueues one in its
-	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
+	// Outbox names the handlers that hold this resource, so every write of it enqueues one row for each in its transaction
+	// (set by EnableOutbox; Link keeps it). Without one the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
-	Outbox bool
+	Outbox []string
 	// Moves are the named steps of the Enum fields of the resource (see Move).
 	Moves []Move
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
@@ -77,17 +77,31 @@ func Link(rs []Resource) []Resource {
 	return out
 }
 
-// EnableOutbox returns rs, linked, with the outbox on for the resources a handler is registered for: those named in only, every
-// resource when only is empty. A name that is no resource is an error. It leaves rs alone.
-func EnableOutbox(rs []Resource, only []string) ([]Resource, error) {
+// OutboxHandler is a handler as the outbox knows it: its name and the resources it is for (every resource when none).
+type OutboxHandler struct {
+	Name      string
+	Resources []string
+}
+
+// EnableOutbox returns rs, linked, with the outbox on for the resources the handlers are registered for: the Outbox of a
+// resource lists the names of the handlers that hold it, in the order of hs, so a write leaves one row for each. A name that
+// is no resource is an error. It leaves rs alone.
+func EnableOutbox(rs []Resource, hs []OutboxHandler) ([]Resource, error) {
 	out := slices.Clone(rs)
-	for _, n := range only {
-		if !slices.ContainsFunc(out, func(r Resource) bool { return r.Name == n }) {
-			return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+	for _, h := range hs {
+		for _, n := range h.Resources {
+			if !slices.ContainsFunc(out, func(r Resource) bool { return r.Name == n }) {
+				return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+			}
 		}
 	}
 	for i := range out {
-		out[i].Outbox = len(only) == 0 || slices.Contains(only, out[i].Name)
+		out[i].Outbox = nil
+		for _, h := range hs {
+			if len(h.Resources) == 0 || slices.Contains(h.Resources, out[i].Name) {
+				out[i].Outbox = append(out[i].Outbox, h.Name)
+			}
+		}
 	}
 	return Link(out), nil
 }

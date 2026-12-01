@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -116,7 +115,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	ers := rs // the resources with the tables of the handlers, which only the API serves
 	if len(c.handlers) > 0 {
 		var err error
-		if ers, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
+		if ers, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
 			return nil, wrongSetup(err)
 		}
 	}
@@ -381,32 +380,36 @@ func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Wr
 	}
 }
 
-// startOutbox starts the runner of c's handlers over s, if there are any, and returns what stops it: it tells the runner to stop,
-// waits for the handler in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
+// startOutbox starts a runner for each of c's handlers over s, if there are any, and returns what stops them: it tells them to stop,
+// waits for the handlers in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
 // the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
 func startOutbox(s model.Store, api http.Handler, c config, snap *settingSnap) (stop func()) {
 	if len(c.handlers) == 0 {
 		return func() {}
 	}
-	r := outbox.New(s, func(ctx context.Context, m model.Message) error {
-		e := m.Event
-		if snap != nil {
-			ctx = withSettings(ctx, snap)
-		}
-		var errs []error
-		for _, h := range c.handlers {
-			if len(h.Resources) == 0 || slices.Contains(h.Resources, e.Resource) {
-				errs = append(errs, callHandler(ctx, h, api, e))
-			}
-		}
-		return errors.Join(errs...) // all of them ran: the message is delivered again to every one when any failed
-	})
-	if tuneOutbox != nil {
-		tuneOutbox(r)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	for i, h := range c.handlers {
+		for k := range max(h.Runners, 1) {
+			r := outbox.New(s, h.Name, func(ctx context.Context, m model.Message) error {
+				if snap != nil {
+					ctx = withSettings(ctx, snap)
+				}
+				return callHandler(ctx, h, api, m.Event)
+			})
+			r.Purge = i == 0 && k == 0 // one runner of the app forgets the delivered rows
+			if h.Lease != 0 {
+				r.Lease = h.Lease
+			}
+			if tuneOutbox != nil {
+				tuneOutbox(r)
+			}
+			wg.Add(1)
+			go func() { defer wg.Done(); r.Run(ctx) }()
+		}
+	}
 	done := make(chan struct{})
-	go func() { defer close(done); r.Run(ctx) }()
+	go func() { wg.Wait(); close(done) }()
 	return func() {
 		cancel()
 		select {

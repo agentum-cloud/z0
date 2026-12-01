@@ -165,3 +165,15 @@ func TestRelationsDocIsTheExample(t *testing.T) {
 		}
 	}
 }
+
+// TestTheUpgradeSQLOfTheOutboxPageIsTheOneTheStoreTestRuns: v0.4.0 changed z0_outbox (Breaking), and the page tells an operator the
+// SQL that converts the rows of v0.3.0; internal/postgres runs the same text on the rows of the first release.
+func TestTheUpgradeSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
+	block := regexp.MustCompile("(?s)## Upgrading from v0.3.0.*?```sql\n(.*?)```").FindStringSubmatch(read(t, "docs/outbox.md"))
+	if block == nil {
+		t.Fatal(`docs/outbox.md has no "Upgrading from v0.3.0" with a sql block`)
+	}
+	if got := read(t, "internal/postgres/testdata/upgrade-v0.3.0.sql"); got != block[1] {
+		t.Errorf("internal/postgres/testdata/upgrade-v0.3.0.sql is not the sql block of docs/outbox.md; copy the block:\n%s", block[1])
+	}
+}

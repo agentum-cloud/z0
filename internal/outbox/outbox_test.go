@@ -19,14 +19,14 @@ import (
 func TestRunDeliversAndStops(t *testing.T) {
 	s := memstore.New()
 	var got atomic.Int32
-	r := outbox.New(s, func(context.Context, model.Message) error { got.Add(1); return nil })
+	r := outbox.New(s, "h", func(context.Context, model.Message) error { got.Add(1); return nil })
 	r.Poll = time.Millisecond
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
 	if err := s.Do(ctx, func(tx model.Tx) error {
 		for range 3 {
-			if err := tx.Enqueue(model.Message{ID: model.NewID(), Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}); err != nil {
+			if err := tx.Enqueue(model.Message{ID: model.NewID(), Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}); err != nil {
 				return err
 			}
 		}
@@ -61,11 +61,39 @@ func (c *contended) Do(context.Context, func(model.Tx) error) error {
 // one transaction is one call of Store.Do: the Store retries inside, the runner does not run it again (it was up to 20 times).
 func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
 	c := &contended{Store: memstore.New()}
-	r := outbox.New(c, func(context.Context, model.Message) error { return nil })
+	r := outbox.New(c, "h", func(context.Context, model.Message) error { return nil })
 	if worked, err := r.Step(t.Context()); worked || !errors.Is(err, model.ErrContention) {
 		t.Fatalf("Step = %v, %v; want false and ErrContention", worked, err)
 	}
 	if n := c.calls.Load(); n != 1 {
 		t.Errorf("Store.Do called %d times for one claim, want 1", n)
+	}
+}
+
+// A runner purges the delivered rows only when Purge says so: one runner of an app does, the others cost nothing.
+func TestARunnerPurgesOnlyWhenAsked(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		s := memstore.New()
+		id := model.NewID()
+		if err := s.Do(t.Context(), func(tx model.Tx) error {
+			return tx.Enqueue(model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var calls atomic.Int32
+		r := outbox.New(s, "h", func(context.Context, model.Message) error { calls.Add(1); return nil })
+		r.Poll, r.Purge = time.Millisecond, purge
+		r.Now = func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }             // the message is a month old: past what is kept
+		if worked, err := r.Step(t.Context()); !worked || err != nil || calls.Load() != 1 { // delivered before Run: its first act is the purge
+			t.Fatalf("step: %v %v, %d calls", worked, err, calls.Load())
+		}
+		ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		r.Run(ctx)
+		stop()
+		var kept bool
+		_ = s.View(t.Context(), func(tx model.Tx) (err error) { _, kept, err = tx.Message(id, "h"); return err })
+		if kept == purge {
+			t.Errorf("Purge = %v: the delivered row kept = %v", purge, kept)
+		}
 	}
 }

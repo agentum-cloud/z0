@@ -48,7 +48,7 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	stopA := startOutbox(s, nil, c, nil)
 	defer stopA()
 	if err := s.Do(context.Background(), func(tx model.Tx) error {
-		return tx.Enqueue(model.Message{ID: model.NewID(), Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
+		return tx.Enqueue(model.Message{ID: model.NewID(), Handler: "slow_charge", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
 	}); err != nil {
 		t.Fatal(err)
 	}

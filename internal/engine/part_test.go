@@ -40,7 +40,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 		}}
 	part := model.Resource{Name: "part", Plural: "parts", Fields: []model.Field{{Name: "whole_id", Type: model.Ref, Target: "whole", Part: true, Optional: true}},
 		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
-	rs, err := model.EnableOutbox([]model.Resource{whole, part}, nil)
+	rs, err := model.EnableOutbox([]model.Resource{whole, part}, []model.OutboxHandler{{Name: "h"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 		var m model.Message
 		var ok bool
 		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-			m, ok, err = tx.Claim("r", at.AddDate(10, 0, 0), time.Minute)
+			m, ok, err = tx.Claim("r", "h", at.AddDate(10, 0, 0), time.Minute)
 			return err
 		}); err != nil {
 			t.Fatal(err)

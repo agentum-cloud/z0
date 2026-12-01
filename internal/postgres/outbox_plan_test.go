@@ -32,7 +32,7 @@ func TestAClaimDoesNotScanTheOutboxTable(t *testing.T) {
 		if err := tx.QueryRow(t.Context(), seq).Scan(&before); err != nil {
 			return err
 		}
-		if _, ok, err := s.ClaimForTest(t.Context(), tx, "r1", time.Now(), time.Minute); err != nil || !ok {
+		if _, ok, err := s.ClaimForTest(t.Context(), tx, "r1", "h", time.Now(), time.Minute); err != nil || !ok {
 			return errors.Join(errors.New("claim failed"), err)
 		}
 		if err := tx.QueryRow(t.Context(), seq).Scan(&scans); err != nil {
@@ -52,8 +52,8 @@ func TestAClaimDoesNotScanTheOutboxTable(t *testing.T) {
 // seedOutbox is the INSERT of 100,000 pending messages due at dueAt (an expression of g, the number of the row). It names its
 // columns, so a column added to the table does not break it.
 func seedOutbox(dueAt string) string {
-	return `INSERT INTO z0_outbox (id, resource, record_id, op, version, created_at, status, attempts, due_at)
-		SELECT gen_random_uuid(), 'order', gen_random_uuid(), 'create', 1, now(), 'pending', 0, ` + dueAt + ` FROM generate_series(1, 100000) g`
+	return `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at)
+		SELECT gen_random_uuid(), 'h', 'order', gen_random_uuid(), 'create', 1, now(), 'pending', 0, ` + dueAt + ` FROM generate_series(1, 100000) g`
 }
 
 // A claim with many messages due at the same instant (a bulk "run the dead messages again" sets one due time to all of them)
@@ -71,7 +71,7 @@ func TestAClaimOfManyEqualDueTimesSortsNothing(t *testing.T) {
 			return err
 		}
 		now := time.Now()
-		rows, err := tx.Query(t.Context(), `EXPLAIN `+postgres.ClaimSQLForTest(), "r1", now.Add(time.Minute), now)
+		rows, err := tx.Query(t.Context(), `EXPLAIN `+postgres.ClaimSQLForTest(), "r1", now.Add(time.Minute), now, "h")
 		if err != nil {
 			return err
 		}

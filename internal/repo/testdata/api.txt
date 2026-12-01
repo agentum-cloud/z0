@@ -89,6 +89,7 @@ type Event struct {
 	At        time.Time
 	Move      string
 	RequestID string
+	Attempt   int
 	// contains filtered or unexported fields
 }
 
@@ -153,6 +154,10 @@ type Handler struct {
 	Func func(ctx context.Context, api http.Handler, e Event) error
 
 	Resources []string
+
+	Runners int
+
+	Lease time.Duration
 }
 
 func HoldsScope(held []string, want string) bool
@@ -253,6 +258,8 @@ type Request struct {
 	Writers        []Author
 	Outer          *Request
 }
+
+func RetryAt(t time.Time) error
 
 type Rule = model.Rule
 

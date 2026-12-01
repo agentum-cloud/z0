@@ -44,15 +44,18 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 	return err
 }
 
-// emit enqueues the message of a write that succeeded, in the transaction of the write: it is the one place the outbox is
+// emit enqueues the rows of a write that succeeded, in the transaction of the write: it is the one place the outbox is
 // written, so every Op below ends with it and a refused write (which returns before) leaves nothing. The message holds
-// ids and metadata, never the record's data. It does nothing when no handler is registered (the resource says so).
+// ids and metadata, never the record's data. It does nothing when no handler holds the resource (the resource says so).
 func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, rec model.Record, by model.Stamp) error {
-	if !r.Outbox {
-		return nil
-	}
 	id, _ := rec["id"].(string)
-	return tx.Enqueue(model.Message{Event: model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}})
+	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
+	for _, h := range r.Outbox { // one row per handler, all of the one event: a handler's fate is its own
+		if err := tx.Enqueue(model.Message{Event: e, Handler: h}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers

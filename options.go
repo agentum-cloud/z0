@@ -154,7 +154,7 @@ func (c config) docsFault(rs []model.Resource) error {
 	if len(errs) == 0 {
 		var err error
 		if len(c.handlers) > 0 {
-			if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
+			if rs, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
 				return err
 			}
 		}
@@ -275,7 +275,7 @@ func (c config) check(rs []model.Resource) error {
 			if len(c.handlers) == 0 {
 				return nil
 			}
-			_, err := model.EnableOutbox(rs, c.handlerFor())
+			_, err := model.EnableOutbox(rs, c.outboxHandlers())
 			return err
 		},
 		func() error {

@@ -102,7 +102,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for i := range 2 {
-			if err := tx.Enqueue(model.Message{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}); err != nil {
+			if err := tx.Enqueue(model.Message{ID: model.NewID(), Handler: "h", Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}); err != nil {
 				return err
 			}
 		}
@@ -113,7 +113,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	holding, release, done := make(chan string, 8), make(chan struct{}), make(chan error) // a transaction PostgreSQL cannot serialize runs again: its sends must not block
 	go func() {
 		done <- s.Do(t.Context(), func(tx model.Tx) error {
-			m, ok, err := tx.Claim("a", at, time.Minute)
+			m, ok, err := tx.Claim("a", "h", at, time.Minute)
 			if err != nil || !ok {
 				return fmt.Errorf("first claim: %v %v", ok, err)
 			}
@@ -126,7 +126,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	got := make(chan model.Message, 8)
 	go func() {
 		_ = s.Do(t.Context(), func(tx model.Tx) error {
-			m, ok, err := tx.Claim("b", at, time.Minute)
+			m, ok, err := tx.Claim("b", "h", at, time.Minute)
 			if err != nil || !ok {
 				m = model.Message{}
 			}

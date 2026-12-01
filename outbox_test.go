@@ -229,7 +229,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	first := <-in
 	got := make(chan string, 1)
-	b, err := New([]Interface{Order{}}, WithHandler(th("h9", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))
+	b, err := New([]Interface{Order{}}, WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil }))) // the same handler: the row is its
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,14 +344,14 @@ func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
 	o.wait(t, 9)
 	time.Sleep(100 * time.Millisecond) // a delivery that repeats would show by now
 	got := o.wait(t, 9)
-	if want := "a:order b:order c:order a:order b:order c:order a:order b:order c:order"; strings.Join(got, " ") != want {
+	slices.Sort(got) // each handler has its own runner: the order between handlers is not fixed
+	if want := "a:order a:order a:order b:order b:order b:order c:order c:order c:order"; strings.Join(got, " ") != want {
 		t.Errorf("calls %v, want %s", got, want)
 	}
 }
 
-// One failing handler makes the message delivered again to every handler, whichever of them fails (the second too, the first having
-// succeeded); the others of that delivery still run, and a panic is a failure.
-func TestAFailingHandlerMakesTheMessageDeliveredAgainToAll(t *testing.T) {
+// A failing handler is called again and its sibling is not, whichever of them fails: each has its own row; a panic is a failure.
+func TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot(t *testing.T) {
 	failures := map[string]func(int) error{
 		"error": func(n int) error {
 			if n == 1 {
@@ -378,8 +378,15 @@ func TestAFailingHandlerMakesTheMessageDeliveredAgainToAll(t *testing.T) {
 				if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 					t.Fatalf("create: %d %s", c, b)
 				}
-				got := o.wait(t, 4)
-				if want := "a:order b:order a:order b:order"; strings.Join(got, " ") != want {
+				o.wait(t, 3)
+				time.Sleep(100 * time.Millisecond) // a repeat of the sibling would show by now
+				got := o.wait(t, 3)
+				slices.Sort(got)
+				want := "a:order a:order b:order" // only the handler that failed is called again: the other has its own row
+				if second {
+					want = "a:order b:order b:order"
+				}
+				if strings.Join(got, " ") != want {
 					t.Errorf("calls %v, want %s", got, want)
 				}
 			})
@@ -423,7 +430,8 @@ func TestSeveralHandlersGetTheEventsOfTheirOwnResources(t *testing.T) {
 	o.wait(t, 4)
 	time.Sleep(100 * time.Millisecond)
 	got := o.wait(t, 4)
-	if want := "b:note all:note a:order all:order"; strings.Join(got, " ") != want {
+	slices.Sort(got) // each handler has its own runner: the order between handlers is not fixed
+	if want := "a:order all:note all:order b:note"; strings.Join(got, " ") != want {
 		t.Errorf("calls %v, want %s", got, want)
 	}
 }
@@ -434,12 +442,13 @@ func TestTheOutboxHoldsTheEventsOfTheNamedResourcesOfAllHandlers(t *testing.T) {
 	for _, o := range []Option{WithHandler(th("h24", nopHandler, "order")), WithHandler(th("h25", nopHandler, "note"))} {
 		o(&c)
 	}
-	if got := c.handlerFor(); !slices.Equal(got, []string{"order", "note"}) {
-		t.Errorf("events for %v, want order and note", got)
+	want := []model.OutboxHandler{{Name: "h24", Resources: []string{"order"}}, {Name: "h25", Resources: []string{"note"}}}
+	if got := c.outboxHandlers(); !slices.EqualFunc(got, want, func(a, b model.OutboxHandler) bool { return a.Name == b.Name && slices.Equal(a.Resources, b.Resources) }) {
+		t.Errorf("handlers %v, want %v", got, want)
 	}
 	WithHandler(th("h26", nopHandler))(&c)
-	if got := c.handlerFor(); got != nil {
-		t.Errorf("a handler for every resource: events for %v, want all", got)
+	if got := c.outboxHandlers(); len(got) != 3 || len(got[2].Resources) != 0 {
+		t.Errorf("a handler for every resource: %v", got)
 	}
 }
 
