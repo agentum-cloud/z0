@@ -29,13 +29,16 @@ import (
 type Event = model.Event
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.
-func callHandler(ctx context.Context, h func(context.Context, http.Handler, Event) error, api http.Handler, e Event) (err error) {
+func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("the handler panicked: %v", p)
 		}
+		if err != nil {
+			err = fmt.Errorf("handler %s: %w", h.Name, err)
+		}
 	}()
-	return h(ctx, api, e)
+	return h.Func(ctx, api, e)
 }
 
 // handlerGrace is how long a stopping App waits for the handler in flight; after it the message stays claimed, and its lease ends.
@@ -52,8 +55,8 @@ func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
 		e := m.Event
 		var errs []error
 		for _, h := range c.handlers {
-			if len(h.resources) == 0 || slices.Contains(h.resources, e.Resource) {
-				errs = append(errs, callHandler(ctx, h.fn, api, e))
+			if len(h.Resources) == 0 || slices.Contains(h.Resources, e.Resource) {
+				errs = append(errs, callHandler(ctx, h, api, e))
 			}
 		}
 		return errors.Join(errs...) // all of them ran: the message is delivered again to every one when any failed

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -39,8 +40,7 @@ type config struct {
 	pool       *pgxpool.Pool
 	memory     bool
 	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handlers   []eventHandler                    // WithHandler, in the order given
-	nilHandler bool                              // a nil function was given to WithHandler: refused by openStore
+	handlers   []Handler                         // WithHandler, in the order given; checked by openStore
 	tune       func(*outbox.Runner)              // a test sets the lease and the clock of the runner
 	auth       *authConfig                       // WithAuth; checked by openStore
 	auths      int                               // how many WithAuth options were given: more than one is refused
@@ -59,20 +59,44 @@ func (c config) extra() []model.Table {
 	return []model.Table{model.OutboxTable}
 }
 
-// eventHandler is one WithHandler: its function and the resources it is for (every one when empty).
-type eventHandler struct {
-	fn        func(context.Context, http.Handler, Event) error
-	resources []string
+// Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental).
+type Handler struct {
+	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
+	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
+	Name string
+	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func is refused.
+	Func func(ctx context.Context, api http.Handler, e Event) error
+	// Resources are the resources whose writes this handler is for; every resource when empty.
+	Resources []string
+}
+
+var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+// handlerFault is why the handlers are refused, nil when none is: a nil Func, a Name that is not allowed or is used twice.
+func (c config) handlerFault() error {
+	seen := map[string]bool{}
+	for i, h := range c.handlers {
+		switch {
+		case h.Func == nil:
+			return fmt.Errorf("WithHandler is given a nil Func (handler %d)", i+1)
+		case !handlerName.MatchString(h.Name):
+			return fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1)
+		case seen[h.Name]:
+			return fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name)
+		}
+		seen[h.Name] = true
+	}
+	return nil
 }
 
 // handlerFor is the resources whose writes leave an event: every one when a handler is for every one, else the names of all.
 func (c config) handlerFor() []string {
 	var all []string
 	for _, h := range c.handlers {
-		if len(h.resources) == 0 {
+		if len(h.Resources) == 0 {
 			return nil
 		}
-		all = append(all, h.resources...)
+		all = append(all, h.Resources...)
 	}
 	return all
 }
@@ -93,30 +117,24 @@ func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 // There is no authentication yet, so /mcp has the same exposure as the API.
 func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 
-// WithHandler makes every successful write of the named resources (of every resource when none is named) leave an [Event] in the
+// WithHandler makes every successful write of h.Resources (of every resource when none is named) leave an [Event] in the
 // outbox, in the transaction of the write, and delivers each to h from the running App (see [New], [Run]) at least once: h must do
-// each step of its effect once per [Event.ID], under its own key (Event.ID:<handler>:<step>). A name that is no resource of the app is refused, by [New] and by [Run] (exit 2). Without it nothing
+// each step of its effect once per [Event.ID], under its own key (Event.ID:<h.Name>:<step>). A name that is no resource of the app is refused, by [New] and by [Run] (exit 2). Without it nothing
 // changes: no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff
 // then hold (docs/outbox.md).
 //
 // api is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of requests from
 // outside. h writes back through it as a request like any other, as an actor it picks with [WithActor] (the anonymous actor else),
 // and the policy decides what that actor may do; h has no standing of its own. Give the write-back the Idempotency-Key of its step,
-// Event.ID:<handler>:<step>: then it is made once however often the event is delivered.
+// Event.ID:<h.Name>:<step>: then it is made once however often the event is delivered.
 //
 // WithHandler may be given several times, so that several modules each react to a write. An event goes to every handler whose resources
 // include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
 // one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
-// effect once per event. A handler keys each step it writes back or sends by [Event.ID], its own name and the step ("<Event.ID>:<handler>:<step>"), or
-// two handlers that write back for one event would collide on the Idempotency-Key. A nil h is refused.
-func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option {
-	return func(c *config) {
-		if h == nil {
-			c.nilHandler = true
-			return
-		}
-		c.handlers = append(c.handlers, eventHandler{h, resources})
-	}
+// effect once per event. A handler keys each step it writes back or sends by [Event.ID], the Name of its [Handler] and the step ("<Event.ID>:<Name>:<step>"), or
+// two handlers that write back for one event would collide on the Idempotency-Key. A nil Func, a Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
+func WithHandler(h Handler) Option {
+	return func(c *config) { c.handlers = append(c.handlers, h) }
 }
 
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second

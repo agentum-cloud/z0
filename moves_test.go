@@ -102,7 +102,7 @@ func orderStatus(t *testing.T, body string) (status string, version string) {
 func TestTheOrderLifecycleIsMoves(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		_, ts := mk(t, []Interface{Purchase{}}, WithHandler(s.handle), quick)
+		_, ts := mk(t, []Interface{Purchase{}}, WithHandler(th("h1", s.handle)), quick)
 		url := ts.URL + "/purchases"
 		c, _, b := hdo(t, "POST", url, `{}`)
 		var o struct{ ID string }

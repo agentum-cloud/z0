@@ -134,8 +134,8 @@ func Options(fx *Effects) []z0.Option {
 	return []z0.Option{
 		z0.WithAuth(API, Verify, "https://idp.example.com"),
 		z0.WithAnonymous(),
-		z0.WithHandler(fx.Charge, "order"),
-		z0.WithHandler(fx.Notify, "order"),
+		z0.WithHandler(z0.Handler{Name: "charge", Func: fx.Charge, Resources: []string{"order"}}),
+		z0.WithHandler(z0.Handler{Name: "notify", Func: fx.Notify, Resources: []string{"order"}}),
 	}
 }
 

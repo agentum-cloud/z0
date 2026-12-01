@@ -152,10 +152,10 @@ func eachStore(t *testing.T, configure func(*env), f func(t *testing.T, e *env))
 				configure(e)
 			}
 			opts := flow.Options(e.fx)
-			opts = append(opts, z0.WithHandler(func(_ context.Context, api http.Handler, _ z0.Event) error {
+			opts = append(opts, z0.WithHandler(z0.Handler{Name: "probe", Resources: []string{"order"}, Func: func(_ context.Context, api http.Handler, _ z0.Event) error {
 				e.api.Store(&api)
 				return nil
-			}, "order"))
+			}}))
 			if store == "memory" {
 				opts = append(opts, z0.InMemory())
 			} else {

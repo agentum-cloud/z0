@@ -178,8 +178,8 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		return nil, nil, wrongSetup(errors.New("WithPool and InMemory are both given: choose one"))
 	case c.pool != nil && kind != "":
 		return nil, nil, wrongSetup(errors.New("WithPool is given and Z0_STORE is set: choose one"))
-	case c.nilHandler:
-		return nil, nil, wrongSetup(errors.New("WithHandler is given a nil handler"))
+	case c.handlerFault() != nil:
+		return nil, nil, wrongSetup(c.handlerFault())
 	case slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }):
 		return nil, nil, wrongSetup(errors.New("WithMiddleware is given a nil function"))
 	case c.memory:

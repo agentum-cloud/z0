@@ -29,7 +29,7 @@ func writeBack(ctx context.Context, api http.Handler, actor string, e Event, bod
 // A handler given the name of one resource gets the events of it and of no other.
 func TestAHandlerForOneResourceGetsItsEventsOnly(t *testing.T) {
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, WithHandler(s.handle, "order"), quick)
+	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, WithHandler(th("h1", s.handle, "order")), quick)
 	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
 		t.Fatalf("note: %d %s", c, b)
 	}
@@ -46,7 +46,7 @@ func TestAHandlerForOneResourceGetsItsEventsOnly(t *testing.T) {
 func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for _, names := range [][]string{{"nope"}, {"order", "nope"}, {"orders"}} { // the plural is no name either
-		opt := WithHandler(nop, names...)
+		opt := WithHandler(th("h2", nop, names...))
 		a, err := New([]Interface{Order{}}, InMemory(), opt)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "WithHandler") {
 			if a != nil {
@@ -93,7 +93,7 @@ func TestAHandlerWritesBackOnceThroughTheAPI(t *testing.T) {
 	count := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); next.ServeHTTP(w, r) })
 	}
-	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(h), WithMiddleware(count), quick)
+	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(th("h3", h)), WithMiddleware(count), quick)
 	c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, "")
 	if c != 201 {
 		t.Fatalf("create: %d %s", c, b)
@@ -158,7 +158,7 @@ func TestAPolicyThatRefusesTheHandlersActorRefusesItsWriteBack(t *testing.T) {
 		codes <- [2]int{req("bot"), req("clerk")}
 		return nil
 	}
-	_, ts := memoryApp(t, []Interface{Ward{}}, WithHandler(h), quick)
+	_, ts := memoryApp(t, []Interface{Ward{}}, WithHandler(th("h4", h)), quick)
 	if c, b := send(t, "POST", ts.URL+"/wards", `{"title":"a"}`, ""); c != 201 {
 		t.Fatalf("create: %d %s", c, b)
 	}

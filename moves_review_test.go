@@ -17,7 +17,7 @@ import (
 func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithHandler(s.handle), quick)
+		f := newScoped(t, mk, []Interface{Purchase{}}, WithHandler(th("h1", s.handle)), quick)
 		fresh := func() string {
 			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 			return "/purchases/" + idOf(t, b)
@@ -105,7 +105,7 @@ func (Steered) Policy() Rule {
 func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 	onBothStores(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		_, ts := mk(t, []Interface{Steered{}}, WithHandler(s.handle), quick)
+		_, ts := mk(t, []Interface{Steered{}}, WithHandler(th("h2", s.handle)), quick)
 		fresh := func() string {
 			_, _, b := hdo(t, "POST", ts.URL+"/steereds", `{}`)
 			return ts.URL + "/steereds/" + idOf(t, b)
