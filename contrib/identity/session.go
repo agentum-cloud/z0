@@ -157,7 +157,7 @@ func form(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return nil, false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil {
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return nil, false
