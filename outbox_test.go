@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -502,11 +503,25 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
 		}
 	}
-	a, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: "a" + strings.Repeat("b", 39), Func: func(context.Context, http.Handler, Event) error { return nil }}))
-	if err != nil {
-		t.Fatalf("a Name of 40 characters: %v", err)
+	for _, n := range []string{"a", "a_1", "a" + strings.Repeat("b", 39)} { // one character, digit and underscore, 40 characters
+		a, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: n, Func: nop}))
+		if err != nil {
+			t.Fatalf("the Name %q: %v", n, err)
+		}
+		a.Close()
 	}
-	a.Close()
+	_, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Func: nop}))
+	if err == nil || !strings.Contains(err.Error(), "required") {
+		t.Errorf("an empty Name: %v", err)
+	}
+	_, err = New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: "mail"}))
+	if err == nil || !strings.Contains(err.Error(), `"mail"`) {
+		t.Errorf("a nil Func names its handler: %v", err)
+	}
+	_, err = New([]Interface{Order{}}, InMemory(), WithHandler(Handler{}))
+	if err == nil || !strings.Contains(err.Error(), "handler 1") {
+		t.Errorf("a nil Func without a Name names its position: %v", err)
+	}
 }
 
 // The error of a failing delivery, which the runner logs, names the handler, for an error and for a panic.
@@ -519,5 +534,9 @@ func TestAFailingHandlerIsNamedInItsError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "handler charge:") || !strings.Contains(err.Error(), "boom") {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+	err := callHandler(context.Background(), Handler{Name: "charge", Func: func(context.Context, http.Handler, Event) error { return fs.ErrNotExist }}, nil, Event{})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the wrap hides the cause: %v", err)
 	}
 }

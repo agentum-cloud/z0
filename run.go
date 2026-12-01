@@ -59,7 +59,7 @@ func (c config) extra() []model.Table {
 	return []model.Table{model.OutboxTable}
 }
 
-// Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental).
+// Handler is one reaction to the writes of an app, given to [WithHandler] (Experimental). Fields may be added: build it with field names.
 type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
 	// characters. It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
@@ -78,7 +78,13 @@ func (c config) handlerFault() error {
 	for i, h := range c.handlers {
 		switch {
 		case h.Func == nil:
-			return fmt.Errorf("WithHandler is given a nil Func (handler %d)", i+1)
+			who := fmt.Sprintf("handler %d", i+1)
+			if h.Name != "" {
+				who = fmt.Sprintf("handler %q", h.Name)
+			}
+			return fmt.Errorf("WithHandler is given a nil Func (%s)", who)
+		case h.Name == "":
+			return fmt.Errorf("WithHandler: the Name of handler %d is required", i+1)
 		case !handlerName.MatchString(h.Name):
 			return fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1)
 		case seen[h.Name]:
