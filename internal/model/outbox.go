@@ -23,22 +23,33 @@ var OutboxTable = Table{
 		{"version", "bigint", false}, {"actor", "text", true}, {"created_at", "timestamptz", false},
 		{"status", "text", false}, {"attempts", "integer", false}, {"due_at", "timestamptz", false},
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
+		{"action", "text", true}, {"request_id", "text", true},
 	},
 	PrimaryKey: []string{"id"},
 	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"due_at", "id"},
 		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}}, // the rows still to deliver: the table's tail
 }
 
-// Message is one row of the outbox: what a write did, never the record's data. The first block is written by the
-// engine; a Store fills the second.
+// Event is what a write did: ids and metadata, never the record's data. It is the first block of a Message, and the public
+// z0.Event is an alias of it, so a new member is written here once. Build one with keyed literals only and never compare
+// two: the struct is not comparable on purpose, so a slice or a map member later is no breaking change.
+type Event struct {
+	_         [0]func()
+	ID        string    // a UUID v4, stable across redeliveries: the handler deduplicates by it
+	Resource  string    // the resource name
+	RecordID  string    // the id of the record the write touched
+	Op        Op        // create, update, patch, delete or restore
+	Version   int64     // the record's version after the write
+	Actor     string    // who wrote ("" when no actor)
+	At        time.Time // when the write committed (created_at)
+	Move      string    // the name of the declared move the write was, "" for none; stored in the column action
+	RequestID string    // the id of the request that made the write ("" when none was set)
+}
+
+// Message is one row of the outbox: what a write did (the Event, written by the engine), never the record's data, and the
+// delivery state a Store fills.
 type Message struct {
-	ID       string    // a UUID v4, the Event.ID the handler deduplicates by
-	Resource string    // the resource name
-	RecordID string    // the id of the record the write touched
-	Op       string    // create, update, patch, delete or restore
-	Version  int64     // the record's version after the write
-	Actor    string    // who wrote ("" when no actor)
-	At       time.Time // when the write committed (created_at)
+	Event
 
 	Status       string // one of the Msg* constants
 	Attempts     int    // claims made so far

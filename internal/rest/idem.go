@@ -45,12 +45,12 @@ const maxKey = 255
 
 var validKey = regexp.MustCompile(fmt.Sprintf(`^[\x21-\x7e]{1,%d}$`, maxKey))
 
-// idemKey reads the Idempotency-Key of a POST or a PATCH ("" for none; other
-// methods are idempotent already and ignore it). It answers 400 itself when the
+// idemKey reads the Idempotency-Key of a request whose row takes it ("" for none; the other rows are idempotent already and
+// ignore it). It answers 400 itself when the
 // key cannot be used. The header is a quoted string in the draft and a bare one
 // in Stripe's API; both are taken, and they name the same key.
-func idemKey(w http.ResponseWriter, req *http.Request) (string, bool) {
-	if req.Method != http.MethodPost && req.Method != http.MethodPatch {
+func idemKey(w http.ResponseWriter, req *http.Request, takes bool) (string, bool) {
+	if !takes {
 		return "", true
 	}
 	k := strings.TrimSpace(req.Header.Get("Idempotency-Key"))
@@ -86,11 +86,14 @@ type response struct {
 	location string
 	rec      model.Record
 	embedded map[string]any // _embedded of a get with expand
+	denied   engine.Denied  // the controls the rule denies now, as the probe found them
+	// requestID is the id of the request that made the answer: a replay answers with it, not with the id of the request that replays.
+	requestID string
 }
 
 // respond builds the answer for rec.
 func (h resourceHandler) respond(req *http.Request, code int, rec model.Record) response {
-	res := response{code: code, rec: rec}
+	res := response{code: code, rec: rec, requestID: model.RequestIDFrom(req.Context())}
 	if code == http.StatusCreated {
 		res.location = h.collection(req) + "/" + rec["id"].(string)
 	}
@@ -106,6 +109,8 @@ type kept struct {
 	Status   int             `json:"status"`
 	Location string          `json:"location,omitempty"`
 	Body     json.RawMessage `json:"body"`
+	// RequestID is absent from an answer kept before it was added (an additive member: the version of the encoding stays 1).
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // decodeKept reads what a KeyRecord holds back into the answer it was made from.
@@ -124,13 +129,13 @@ func decodeKept(value []byte) (response, error) {
 	if err := model.Unmarshal(k.Body, &rec); err != nil {
 		return response{}, err
 	}
-	return response{code: k.Status, location: k.Location, rec: rec}, nil
+	return response{code: k.Status, location: k.Location, rec: rec, requestID: k.RequestID}, nil
 }
 
 // replayable says whether the kept answer res may be sent again: only when a GET of the kept record by the actor would be
 // answered now. The rule of the record's resource is asked once with the op get (once for each resource of a batch) and the
-// snapshot in res, not the record as it is now, is tested against the scope it gives; no row is read, so a record that was
-// deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while
+// snapshot in res, not the record as it is now, is tested against the scope it gives; no row of the record is read (an Exists of
+// the scope asks for the rows that point at it), so a record that was deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while
 // another resource has one) is an error; false is a record outside the scope. In a batch every record is tested against the
 // resource of its own operation, and one refusal refuses the whole replay, without saying which item. With no policy nothing
 // is asked, so the answer is the one kept.
@@ -154,7 +159,7 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res respon
 			}
 		}
 	}
-	scopes := map[string][]model.Filter{}
+	scopes := map[string][]model.Where{}
 	visible := true
 	for _, it := range items {
 		fs, asked := scopes[it.r.Name]
@@ -165,14 +170,18 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res respon
 			}
 			scopes[it.r.Name] = fs
 		}
-		visible = visible && model.Matches(fs, it.rec)
+		in, err := model.Matches(tx, fs, it.rec)
+		if err != nil {
+			return false, err
+		}
+		visible = visible && in
 	}
 	return visible, nil
 }
 
 // encodeKept is the Value of the KeyRecord that keeps res.
 func encodeKept(res response) []byte {
-	b, _ := json.Marshal(kept{V: keptVersion, Status: res.code, Location: res.location, Body: plainBody(res.rec)}) // plainBody ends in a newline, which Marshal compacts
+	b, _ := json.Marshal(kept{V: keptVersion, Status: res.code, Location: res.location, Body: plainBody(res.rec), RequestID: res.requestID}) // plainBody ends in a newline, which Marshal compacts
 	return b
 }
 
@@ -194,7 +203,7 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	switch {
 	case hyper:
 		var buf bytes.Buffer
-		doc := h.recordDoc(req, res.rec, true)
+		doc := h.recordDoc(req, res.rec, true, res.denied)
 		if res.embedded != nil {
 			doc["_embedded"] = res.embedded
 		}
@@ -217,6 +226,9 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 	}
 	if replayed {
 		w.Header().Set("Idempotent-Replayed", "true")
+		if res.requestID != "" {
+			w.Header().Set(headerRequestID, res.requestID)
+		}
 	}
 	writeBody(w, code, ctype, body)
 }

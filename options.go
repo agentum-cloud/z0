@@ -1,0 +1,288 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Option changes what [Run] serves.
+type Option func(*config)
+
+type config struct {
+	basePath   string
+	noExplorer bool
+	requestID  bool // WithRequestIDHeader
+	noMCP      bool
+	pool       *pgxpool.Pool
+	memory     bool
+	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
+	handlers   []Handler                         // WithHandler, in the order given; checked by openStore
+	auth       *authConfig                       // WithAuth; checked by openStore
+	auths      int                               // how many WithAuth options were given: more than one is refused
+	public     map[string]http.Handler           // WithPublic: exact path to handler
+	publicErr  error                             // a WithPublic handler or path that is refused, reported by newApp
+	docs       []rest.Docs                       // WithDocs: fragments of the OpenAPI document
+	docsErrs   []error                           // a WithDocs fragment that is refused
+	anon       bool                              // WithAnonymous
+}
+
+// extra is the tables beyond the resources': the outbox, when a handler is registered.
+func (c config) extra() []model.Table {
+	if len(c.handlers) == 0 {
+		return nil
+	}
+	return []model.Table{model.OutboxTable}
+}
+
+// WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
+func WithBasePath(path string) Option { return func(c *config) { c.basePath = path } }
+
+// WithRequestIDHeader makes the API take the id of a request from its X-Request-Id header when that is a UUID version 4 in lower
+// case, for a service behind a proxy that sets it; any other value is dropped, never logged, and replaced. Without it every request
+// gets an id of the API's own. Either way the id is [Request].ID, [Event].RequestID of what the request wrote and the X-Request-Id
+// header of the answer (of an Idempotency-Key replay: the id of the request that made the answer).
+func WithRequestIDHeader() Option { return func(c *config) { c.requestID = true } }
+
+// WithoutExplorer leaves out the page at /_explorer, which draws the links, fields and controls of what it opens.
+func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
+
+// WithoutMCP leaves out /mcp, the MCP server that lets an AI agent open and run what the API offers; it is on by default.
+// There is no authentication yet, so /mcp has the same exposure as the API.
+func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
+
+// WithHandler makes every successful write of h.Resources (of every resource when none is named) leave an [Event] in the
+// outbox, in the transaction of the write, and delivers each to h from the running App (see [New], [Run]) at least once: h must do
+// each step of its effect once per [Event.ID], under its own key (Event.ID:<h.Name>:<step>). A name that is no resource of the app is refused, by [New] and by [Run] (exit 2). Without it nothing
+// changes: no table, no message, no runner. With it the database needs the table z0_outbox, which the output of ddl and migrate diff
+// then hold (docs/outbox.md).
+//
+// api is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of requests from
+// outside. h writes back through it as a request like any other, as an actor it picks with [WithActor] (the anonymous actor else),
+// and the policy decides what that actor may do; h has no standing of its own. Give the write-back the Idempotency-Key of its step,
+// Event.ID:<h.Name>:<step>: then it is made once however often the event is delivered.
+//
+// WithHandler may be given several times, so that several modules each react to a write. An event goes to every handler whose resources
+// include its own, one after another in the order given, with the same [Event]. It is delivered when all of them return nil. When
+// one fails (an error, a panic) the others still run, and the event is delivered again to all of them, so every handler must do each step of its
+// effect once per event. A handler keys each step it writes back or sends by [Event.ID], the Name of its [Handler] and the step ("<Event.ID>:<Name>:<step>"), or
+// two handlers that write back for one event would collide on the Idempotency-Key. A nil Func, a Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the log line of a failing delivery.
+func WithHandler(h Handler) Option {
+	return func(c *config) { c.handlers = append(c.handlers, h) }
+}
+
+// WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
+// deadline and the Host and Origin check, so a request of a foreign Host never reaches it. Given several, the first given is the
+// outermost. The routes of [WithPublic] are wrapped too, by the same functions, and a middleware there sees no Authorization header
+// and no [Principal] (an actor a handler in front of the App set is still there). The in-process hop of /mcp to the API does
+// not run it again; the actor it set with [WithActor] still arrives.
+// A Cache-Control it sets before the answer of a record is kept: z0 sets its own ("private, no-cache") only when there is none.
+func WithMiddleware(mw func(http.Handler) http.Handler) Option {
+	return func(c *config) { c.mw = append(c.mw, mw) }
+}
+
+// WithPublic serves h at each of paths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with no
+// token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
+// and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
+// see no Authorization header and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
+// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer,
+// .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
+// size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
+func WithPublic(h http.Handler, paths ...string) Option {
+	return func(c *config) {
+		if c.public == nil {
+			c.public = map[string]http.Handler{}
+		}
+		if h == nil || len(paths) == 0 {
+			c.publicErr = errors.Join(c.publicErr, errors.New("WithPublic needs a handler and at least one path"))
+		}
+		for _, p := range paths {
+			if _, twice := c.public[p]; twice {
+				c.publicErr = errors.Join(c.publicErr, fmt.Errorf("WithPublic: %q is given twice", p))
+			}
+			c.public[p] = h
+		}
+	}
+}
+
+// WithDocs describes in /openapi.json the routes a module serves with [WithPublic], so a client generated from the document and an AI
+// agent see them. fragment is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member
+// optional and no other allowed; z0 merges it into the document it makes, and the document without any fragment does not change. Only
+// public routes are described: every path must be exactly a path given to WithPublic, so a module cannot redefine a resource or invent a
+// protected route. An operation states security: [] (z0 adds it when absent, so the route does not inherit the bearer requirement of the
+// document; any other requirement is refused). The only $ref allowed are #/components/schemas/<name>, of a schema of the fragment or one
+// z0 generates. A path or a schema name that z0 generates or that is given twice, a fragment that is not valid JSON or has another
+// member, and a path that is no WithPublic path are refused by [New], [Run] and the mcp command (exit 2), with a text that does not
+// depend on the order of the options. The entry document and /mcp are not changed: an agent follows the links of the resources.
+func WithDocs(fragment []byte) Option {
+	return func(c *config) {
+		d, err := rest.ParseDocs(fragment)
+		if err != nil {
+			c.docsErrs = append(c.docsErrs, err)
+			return
+		}
+		c.docs = append(c.docs, d)
+	}
+}
+
+// docsFault is the declaration error of the WithDocs fragments against the WithPublic paths and the document of rs, nil when none.
+func (c config) docsFault(rs []model.Resource) error {
+	if len(c.docs) == 0 && len(c.docsErrs) == 0 {
+		return nil
+	}
+	errs := slices.Clone(c.docsErrs)
+	for _, d := range c.docs {
+		for p := range d.Paths {
+			if _, ok := c.public[p]; !ok {
+				errs = append(errs, fmt.Errorf("WithDocs: path %q is not a path given to WithPublic: only public routes are described", p))
+			}
+		}
+	}
+	if len(errs) == 0 {
+		var err error
+		if len(c.handlers) > 0 {
+			if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
+				return err
+			}
+		}
+		_, err = rest.OpenAPI(rs, c.specOptions()...)
+		return err
+	}
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+	return errors.Join(errs...)
+}
+
+// specOptions are the options of the OpenAPI document of the service.
+func (c config) specOptions() []rest.Option {
+	o := []rest.Option{rest.WithBasePath(c.basePath)}
+	if c.auth != nil {
+		o = append(o, rest.WithBearer())
+	}
+	for _, d := range c.docs {
+		o = append(o, rest.WithDocs(d))
+	}
+	return o
+}
+
+// publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
+func (c config) publicFault(rs []model.Resource) error {
+	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true}
+	for _, r := range rs {
+		taken[r.Plural] = true
+	}
+	err := c.publicErr
+	for _, p := range slices.Sorted(maps.Keys(c.public)) {
+		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
+			err = errors.Join(err, fmt.Errorf("WithPublic: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", p))
+		}
+	}
+	return err
+}
+
+func newConfig(opts []Option) config {
+	var c config
+	for _, o := range opts {
+		o(&c)
+	}
+	return c
+}
+
+// WithAuth makes z0 an OAuth resource server: every path but the public ones needs "Authorization: Bearer <token>", which verify
+// decides on. It has no login, no user store and no token issuing: an authorization server (an IdP) issues the tokens, issuers are
+// the ones that do, and verify checks them.
+//
+// resource is the public address of the service, such as https://api.example.com: no trailing slash, https (http only on a loopback
+// host, for local development). A token must name it in Principal.Audience, or <resource>/mcp for the path /mcp exactly (RFC 8707:
+// a token for the API is refused on /mcp and the reverse; the compare is equality, once a trailing slash is cut from each side).
+// New and Run refuse (exit 2) an empty resource, one that is not in canonical form (as an IdP writes it in an audience: lower-case
+// scheme and host, no :443), an issuer that is not, a nil verify, no issuer and a second WithAuth.
+//
+// The pipeline runs inside the Host and Origin check and the 30 second deadline, before every [WithMiddleware] function (which
+// sees the [Principal], and may call [WithActor] again: then its actor wins). The public paths, compared to the path of the request
+// exactly (no prefix, no case folding, no cleaning), are /healthz, /_explorer (the page: what it fetches is not public) and the two
+// metadata documents of RFC 9728 at /.well-known/oauth-protected-resource and /.well-known/oauth-protected-resource/mcp, which
+// answer from resource and issuers, never from the Host. A public path runs with no verifier call and no Authorization header
+// (a token sent to it is ignored). /openapi.json is not public.
+//
+// The header is read as RFC 6750 says: one Authorization line, the scheme Bearer in any case, one or more spaces, a token of at
+// most 8192 bytes made of the characters of a b64token; the URL and cookies are never read. No header, or another scheme, answers
+// 401 with WWW-Authenticate: Bearer resource_metadata="...". A header that is not one Bearer token answers 400 invalid_header. A
+// token verify refuses, or whose Audience lacks the address of the path, answers 401 invalid_token. A verifier that fails, or is
+// not done at the deadline, answers 503 with Retry-After; one that panics, or accepts a token with an empty or invalid actor,
+// answers 500, and the log (error level) never holds the token. Every answer is a problem with Cache-Control: no-store; the 401
+// ones have the code unauthorized.
+//
+// On success the handlers see the actor of the principal ([WithActor]), the principal ([PrincipalFrom]) and no Authorization
+// header. /mcp keeps no session, so the hop of its tools to the API carries the same actor and principal.
+//
+// With no [Rule] declared, every holder of a token can read and delete every record: Run warns on stderr.
+func WithAuth(resource string, verify Verifier, issuers ...string) Option {
+	return func(c *config) {
+		c.auth, c.auths = &authConfig{resource: resource, verify: verify, issuers: issuers}, c.auths+1
+	}
+}
+
+// WithAnonymous lets a request with no Authorization header reach the reads that a resource names in its method Public() []z0.Op
+// (OpGet, OpList): the visitor. Both keys are needed, this option and the method; the rule of the resource still decides which
+// records, and sees Request.Anonymous true, Actor "" and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
+// challenge of WithAuth: a write, /batch, /mcp, a read of a resource with no Public, include_deleted (400) and Idempotency-Key
+// (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.
+// An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
+func WithAnonymous() Option { return func(c *config) { c.anon = true } }
+
+// WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. It cannot be used with
+// [InMemory] or Z0_STORE. A pool you build lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request closes
+// its connection instead of keeping it.
+func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = pool } }
+
+// InMemory makes the App keep its records in memory, lost at exit: for tests and trials. It cannot be used with [WithPool].
+func InMemory() Option { return func(c *config) { c.memory = true } }
+
+// check is every fault of the options that needs no environment and no store, in the order they are told: the one place that
+// refuses a wrong option, for every command that takes them (serve, mcp, ddl, migrate) and for [New]. A fault is a setup error (exit 2).
+func (c config) check(rs []model.Resource) error {
+	faults := []func() error{
+		c.authErr,
+		func() error { return c.anonErr(rs) },
+		func() error { return c.publicFault(rs) },
+		func() error { return c.docsFault(rs) },
+		func() error {
+			if c.pool != nil && c.memory {
+				return errors.New("WithPool and InMemory are both given: choose one")
+			}
+			return nil
+		},
+		c.handlerFault,
+		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
+			if len(c.handlers) == 0 {
+				return nil
+			}
+			_, err := model.EnableOutbox(rs, c.handlerFor())
+			return err
+		},
+		func() error {
+			if slices.ContainsFunc(c.mw, func(mw func(http.Handler) http.Handler) bool { return mw == nil }) {
+				return errors.New("WithMiddleware is given a nil function")
+			}
+			return nil
+		},
+	}
+	for _, f := range faults {
+		if err := f(); err != nil {
+			return wrongSetup(err)
+		}
+	}
+	return nil
+}

@@ -4,9 +4,7 @@
 package rest
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -16,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -98,20 +95,16 @@ func TestEnumFilterHasOneHome(t *testing.T) {
 	}
 }
 
-// A write operation of the table that the batch has no case for would be refused by name
-// at parse time, or worse, run as nothing: runBatch must have a case for each row batchRows gives.
+// A write row carries what it does, the same function the route and the batch call: a row with none is refused when the Handler
+// is made, so the batch cannot meet one.
 func TestBatchCoversWrites(t *testing.T) {
-	for _, row := range batchRows(ticket) {
-		op := batchOp{r: ticket, op: row.Name, id: "6f9619ff-8b86-4011-b42d-00c04fc964ff", ifMatch: 1, body: model.Record{"title": "abc"}, status: row.Success}
-		err := memstore.New(ticket).Do(context.Background(), func(tx model.Tx) error {
-			_, _, err := runBatch(t.Context(), tx, []batchOp{op}, model.Stamp{})
-			return err
-		})
-		if errors.Is(err, errNoBatchCase) {
-			t.Errorf("the write operation %q of the table has no case in runBatch", row.Name)
+	rows := batchRows(operations(ticket))
+	for _, row := range rows {
+		if row.run == nil {
+			t.Errorf("the write operation %q of the table has no run", row.Name)
 		}
 	}
-	if got := batchNames(ticket); !slices.Equal(got, []string{"create", "update", "patch", "delete", "restore"}) {
+	if got := batchNames(operations(ticket)); !slices.Equal(got, []string{"create", "update", "patch", "delete", "restore"}) {
 		t.Errorf("the batch holds %v", got)
 	}
 }

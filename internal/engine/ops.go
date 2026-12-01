@@ -47,33 +47,102 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 // emit enqueues the message of a write that succeeded, in the transaction of the write: it is the one place the outbox is
 // written, so every Op below ends with it and a refused write (which returns before) leaves nothing. The message holds
 // ids and metadata, never the record's data. It does nothing when no handler is registered (the resource says so).
-func emit(tx model.Tx, r model.Resource, op model.Action, rec model.Record, by model.Stamp) error {
+func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, rec model.Record, by model.Stamp) error {
 	if !r.Outbox {
 		return nil
 	}
 	id, _ := rec["id"].(string)
-	return tx.Enqueue(model.Message{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: string(op), Version: model.Version(rec), Actor: by.By, At: by.At})
+	return tx.Enqueue(model.Message{Event: model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}})
+}
+
+// bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers
+// when the parent keeps them. It is a write of the parent in the transaction of the child, and nothing else: no hook, no rule
+// and no outbox message (the message of the child says what was written), and it does not look at deleted_at. It returns the
+// parent as stored.
+func bump(tx model.Tx, parent model.Resource, id string, w model.Author, by model.Stamp) (model.Record, error) {
+	old, ok, err := tx.Get(parent.Name, id)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("engine: the %s record that a part of it names is gone", parent.Name)
+	}
+	rec := model.StampBump(old, by)
+	if parent.Writers {
+		model.WithWriter(rec, old, w)
+	}
+	return rec, update(tx, parent.Name, rec)
+}
+
+// bumpParents bumps the records that the Part edges of r name in old or in rec (a write that moves the edge bumps the record it
+// leaves and the record it joins), and then, the same way, the records that those are a part of, and so on up: an order, its lines and
+// the options of a line are one chain, and a write of an option reaches the order. seen holds the records bumped by this write,
+// the written one first, so each is bumped once (a /batch of three lines of one order bumps the order three times: one write, one
+// version) and a chain that comes back to a record, through other resources or by two edges, ends there.
+func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource, old, rec model.Record, w model.Author, by model.Stamp, seen map[[2]string]bool) error {
+	for _, f := range r.Fields {
+		if !f.Part {
+			continue
+		}
+		for _, side := range []model.Record{old, rec} {
+			id, _ := side[f.Name].(string)
+			if id == "" || seen[[2]string{f.Target, id}] {
+				continue
+			}
+			seen[[2]string{f.Target, id}] = true
+			parent, err := bump(tx, peers[f.Target], id, w, by)
+			if err != nil {
+				return err
+			}
+			if err := bumpParents(tx, peers, peers[f.Target], parent, parent, w, by, seen); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // commit is the one end of every write: the new record rec names only records the actor can see (not for a delete), and
-// is then stored (inserted for a create, else updated) and its message enqueued. The scope has been tested by then: by
-// OpCreate for a create, by target for the others.
-func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, rec model.Record, by model.Stamp) (model.Record, error) {
-	if op != model.ActionDelete {
+// is then stored (inserted for a create, else updated), the records it is a part of are bumped and its message enqueued. old is
+// the record as stored, nil for a create. The scope has been tested by then: by OpCreate for a create, by target for the others.
+func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp) (model.Record, error) {
+	if op != model.OpDelete {
 		if err := checkTargets(ctx, tx, r, rec); err != nil {
 			return nil, err
 		}
 	}
+	w := model.Author{Actor: by.By, Via: model.ActorFrom(ctx).Via}
+	if r.Writers {
+		model.WithWriter(rec, old, w)
+	}
 	var err error
-	if op == model.ActionCreate {
+	if op == model.OpCreate {
 		err = tx.Insert(r.Name, rec)
 	} else {
 		err = update(tx, r.Name, rec)
 	}
+	if err == nil {
+		id, _ := rec["id"].(string)
+		err = bumpParents(tx, r.Peers, r, old, rec, w, by, map[[2]string]bool{{r.Name, id}: true})
+	}
 	if err != nil {
 		return nil, err
 	}
-	return model.Hide(r, rec), emit(tx, r, op, rec, by) // the answer holds no Secret; the hook, the rule and the store had it
+	out := model.Hide(r, rec) // the answer holds no Secret; the hook, the rule and the store had it
+	if err := emit(ctx, tx, r, op, derived(ctx, r, old, rec), rec, by); err != nil {
+		return out, err
+	}
+	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {
+		return nil, err
+	} else if ran { // an inner write of a Part child bumps this record: the answer is what a GET right after returns
+		id, _ := rec["id"].(string)
+		if cur, ok, err := tx.Get(r.Name, id); err != nil || !ok {
+			return nil, errors.Join(err, model.ErrNotFound)
+		} else {
+			out = model.Hide(r, cur)
+		}
+	}
+	return out, nil
 }
 
 // done is the answer of an operation on a record that exists: what its commit returned, and true when it returned the record
@@ -84,28 +153,40 @@ func done(rec model.Record, err error) (model.Record, bool, error) {
 
 // OpCreate stamps rec as new, runs the hook on it, asks the rule with the result (there is no old record) and commits it.
 func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
-	rec, err := runHook(ctx, r, model.ActionCreate, nil, model.StampCreate(rec, by))
+	ctx = begin(ctx, by)
+	req := request(ctx, r, model.OpCreate)
+	if err := checkGenerated(r, nil, rec); err != nil {
+		return nil, err
+	}
+	rec, err := runHook(ctx, tx, r, req, model.StampCreate(rec, by))
 	if err != nil {
 		return nil, err
 	}
-	sc, err := scope(ctx, tx, r, model.ActionCreate, false, nil, rec)
+	req.New = rec
+	sc, err := scope(ctx, tx, r, req)
 	if err != nil {
 		return nil, err
 	}
-	if !model.Matches(sc, rec) {
+	if in, err := model.Matches(tx, sc, rec); err != nil || !in {
+		if err != nil {
+			return nil, err
+		}
 		return nil, &model.Refusal{Resource: r.Name}
 	}
-	return commit(ctx, tx, r, model.ActionCreate, rec, by)
+	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
+		return nil, err
+	}
+	return commit(ctx, tx, r, model.OpCreate, nil, rec, by)
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
-// and a restore) and the hook of r leaves (a delete and a restore run none). The rule is asked once, with both, and then the new record must be within its scope (else a refusal) and
+// and a restore) and the hook of r leaves (a delete and a restore give the hook the stored record, to refuse only). The rule is asked once, with both, and then the new record must be within its scope (else a refusal) and
 // the old one too (else not found). ok is false when there is no live record (for a restore, any) or the old record is outside
 // the scope. A refusal, and a failure of mk or of the hook, on a record the actor cannot get are not found as well: the answer does not
 // tell a record the actor may not see from an absent id. "Can get" is what a GET of the record answers: a live record is
 // asked of the get scope, a deleted one of the get scope with IncludeDeleted. The rule is not asked about an absent id.
-func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, id string, mk func(model.Record) (model.Record, error)) (old, rec model.Record, ok bool, err error) {
-	if op == model.ActionRestore {
+func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, mk func(model.Record) (model.Record, error)) (old, rec model.Record, ok bool, err error) {
+	if op == model.OpRestore {
 		old, ok, err = tx.Get(r.Name, id)
 	} else {
 		old, ok, err = GetLive(tx, r.Name, id)
@@ -113,6 +194,8 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 	if err != nil || !ok {
 		return nil, nil, false, err
 	}
+	req := request(ctx, r, op)
+	req.Old = old
 	hide := func(err error) (model.Record, model.Record, bool, error) { // the answer to a refusal of this record
 		_, can, gerr := get(ctx, tx, r, id, !model.IsLive(old)) // what a GET of this record would return
 		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
@@ -130,52 +213,90 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Action,
 		}
 		return nil, nil, false, err
 	}
-	if mk != nil {
-		if rec, err = mk(old); err != nil {
-			return hide(err)
+	// fault is hide for what the record or the hook caused (a refusal, an invalid record) and nothing else: any other error is the
+	// database's (a 40001 the Reader of the hook met), and the transaction it aborted could not answer hide's get, which would put
+	// 25P02 in its place and make the write unretryable.
+	fault := func(err error) (model.Record, model.Record, bool, error) {
+		if _, refused := errors.AsType[*HookRefusal](err); !refused {
+			if _, invalid := errors.AsType[*Invalid](err); !invalid {
+				return nil, nil, false, err
+			}
 		}
-		if rec, err = runHook(ctx, r, op, old, rec); err != nil {
-			return hide(err)
-		}
-		if err := checkImmutable(r, old, rec); err != nil {
-			return hide(err)
+		return hide(err)
+	}
+	if mk == nil && (op != model.OpRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse
+		if err := refuseHook(ctx, tx, r, req, old); err != nil {
+			return fault(err)
 		}
 	}
-	sc, err := scope(ctx, tx, r, op, false, old, rec)
+	if mk != nil {
+		if rec, err = mk(old); err != nil {
+			return fault(err)
+		}
+		req.Move = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
+		if rec, err = runHook(ctx, tx, r, req, rec); err != nil {
+			return fault(err)
+		}
+		if err := checkImmutable(r, old, rec); err != nil {
+			return fault(err)
+		}
+		req.Move = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
+	}
+	in, err := admits(ctx, &reader{tx: tx, peers: r.Peers}, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
 		return hide(err)
 	}
-	if err != nil {
+	if err != nil || !in {
 		return nil, nil, false, err
-	}
-	if rec != nil && !model.Matches(sc, rec) {
-		return hide(&model.Refusal{Resource: r.Name})
-	}
-	if !model.Matches(sc, old) {
-		return nil, nil, false, nil
 	}
 	return old, rec, true, nil
 }
 
-// OpUpdate makes rec (the new user fields) the record id; ok is false when
-// there is no live record the actor can see.
-func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, rec, ok, err := target(ctx, tx, r, model.ActionUpdate, id, func(old model.Record) (model.Record, error) {
-		return keepSecrets(r, old, model.StampUpdate(old, rec, by)), nil
-	})
+// finish is the one body of an update, a patch, a delete and a restore: the record, the hook and the rule (target), the If-Match test,
+// then end, what each does with the record it found and what target left of it (nil for a delete and a restore).
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record) (model.Record, bool, error)) (model.Record, bool, error) {
+	old, rec, ok, err := target(ctx, tx, r, op, id, mk)
 	if err != nil || !ok {
 		return nil, false, err
 	}
 	if err := checkVersion(old, ifMatch); err != nil {
 		return nil, false, err
 	}
-	return done(commit(ctx, tx, r, model.ActionUpdate, rec, by))
+	if rec != nil {
+		if err := checkMoves(ctx, r, old, rec); err != nil {
+			return nil, false, err
+		}
+	}
+	return end(old, rec)
+}
+
+// stored is the end of an update and a patch: the record target left is committed.
+func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by model.Stamp) func(old, rec model.Record) (model.Record, bool, error) {
+	return func(old, rec model.Record) (model.Record, bool, error) {
+		return done(commit(ctx, tx, r, op, old, rec, by))
+	}
+}
+
+// OpUpdate makes rec (the new user fields) the record id; ok is false when
+// there is no live record the actor can see.
+func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	ctx = begin(ctx, by)
+	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, func(old model.Record) (model.Record, error) {
+		if err := checkGenerated(r, old, rec); err != nil {
+			return nil, err
+		}
+		return keepSecrets(r, old, model.StampUpdate(old, rec, by)), nil
+	}, stored(ctx, tx, r, model.OpUpdate, by))
 }
 
 // OpPatch applies a merge patch to the live record id. The merged record
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, rec, ok, err := target(ctx, tx, r, model.ActionPatch, id, func(old model.Record) (model.Record, error) {
+	ctx = begin(ctx, by)
+	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
+		if err := checkGenerated(r, old, patch); err != nil {
+			return nil, err
+		}
 		merged := model.Record(MergePatch(old, patch, true))                                                                      // a copy: a stored record is never changed in place
 		model.StripSystem(merged)                                                                                                 // the stamp sets them again
 		if err := check(r, merged, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }); err != nil { // a stored Secret is not held to limits that changed since
@@ -187,46 +308,31 @@ func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patc
 			}
 		}
 		return model.StampUpdate(old, merged, by), nil
-	})
-	if err != nil || !ok {
-		return nil, false, err
-	}
-	if err := checkVersion(old, ifMatch); err != nil {
-		return nil, false, err
-	}
-	return done(commit(ctx, tx, r, model.ActionPatch, rec, by))
+	}, stored(ctx, tx, r, model.OpPatch, by))
 }
 
 // OpDelete hides the live record id.
 func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, _, ok, err := target(ctx, tx, r, model.ActionDelete, id, nil)
-	if err != nil || !ok {
-		return nil, false, err
-	}
-	if err := checkVersion(old, ifMatch); err != nil {
-		return nil, false, err
-	}
-	if err := checkNotNamed(tx, r, id); err != nil {
-		return nil, false, err
-	}
-	return done(commit(ctx, tx, r, model.ActionDelete, model.StampDelete(old, by), by))
+	ctx = begin(ctx, by)
+	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record) (model.Record, bool, error) {
+		if err := checkNotNamed(tx, r, id); err != nil {
+			return nil, false, err
+		}
+		return done(commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by))
+	})
 }
 
 // OpRestore brings a deleted record back. A record that is not deleted is
 // returned as it is: asking again for what is already so is not an error. The record it makes live
 // is not tested against the scope: the actor has to see the deleted one.
 func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	old, _, ok, err := target(ctx, tx, r, model.ActionRestore, id, nil)
-	if err != nil || !ok {
-		return nil, false, err
-	}
-	if err := checkVersion(old, ifMatch); err != nil {
-		return nil, false, err
-	}
-	if model.IsLive(old) {
-		return model.Hide(r, old), true, nil
-	}
-	return done(commit(ctx, tx, r, model.ActionRestore, model.StampRestore(old, by), by))
+	ctx = begin(ctx, by)
+	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record) (model.Record, bool, error) {
+		if model.IsLive(old) {
+			return model.Hide(r, old), true, nil
+		}
+		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by))
+	})
 }
 
 // MergePatch applies the JSON Merge Patch of RFC 7396 to target and returns the

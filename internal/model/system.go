@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 	"strconv"
 	"time"
 	"uuid"
@@ -47,11 +48,91 @@ var SystemFields = []systemField{
 	systemOf("deleted_by", String, true),
 }
 
-// StripSystem removes the system fields a client sent; they are read-only.
+// WritersField is the column of a resource that keeps its writers (Resource.Writers): a jsonb that may be NULL, which is the empty
+// set, holding an array of Writer. It is not a system field of every table: only a resource that asks has it, and no answer holds
+// it (see Hide).
+const WritersField = "z0_writers"
+
+// Author is one of the writers of a record: Actor is the person or program the write is made for (what created_by holds), and Via
+// the agent that made it for them, "" when the actor made it themselves. Two writers are the same when both are equal, so a person
+// who wrote and an agent that wrote for the person are two elements, and a rule may count them or not.
+type Author struct {
+	Actor string `json:"actor"`
+	Via   string `json:"via,omitempty"`
+}
+
+// writersCodec holds the set as a jsonb: a []any of {"actor", "via"} maps in the Record, a []Writer for the driver.
+var writersCodec = codec{
+	enc: func(v any) any { return WritersOf(Record{WritersField: v}) },
+	dec: func(v any) any {
+		set := WritersOf(Record{WritersField: v})
+		if set == nil {
+			return nil
+		}
+		return writersValue(set)
+	},
+}
+
+// writersValue is the Record form of a set.
+func writersValue(set []Author) []any {
+	out := make([]any, len(set))
+	for i, w := range set {
+		m := map[string]any{"actor": w.Actor}
+		if w.Via != "" {
+			m["via"] = w.Via
+		}
+		out[i] = m
+	}
+	return out
+}
+
+// WritersOf is the set of writers rec holds, nil when it holds none.
+func WritersOf(rec Record) []Author {
+	switch v := rec[WritersField].(type) {
+	case []Author:
+		return v
+	case []any:
+		out := make([]Author, 0, len(v))
+		for _, a := range v {
+			if m, ok := a.(map[string]any); ok {
+				actor, _ := m["actor"].(string)
+				via, _ := m["via"].(string)
+				out = append(out, Author{actor, via})
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// WithWriter sets in rec the writers of old and w, kept once and in the order of the first write; an anonymous write (an Actor of "")
+// adds none. It never changes the slice old holds.
+func WithWriter(rec, old Record, w Author) {
+	set := WritersOf(old)
+	if w.Actor != "" && !slices.Contains(set, w) {
+		set = append(slices.Clone(set), w)
+	}
+	if set == nil {
+		delete(rec, WritersField)
+		return
+	}
+	rec[WritersField] = writersValue(set)
+}
+
+// StripSystem removes the system fields a client sent; they are read-only. The set of writers goes with them.
 func StripSystem(rec Record) {
 	for _, f := range SystemFields {
 		delete(rec, f.Name)
 	}
+	delete(rec, WritersField)
+}
+
+// StampBump is old as the write of a Part child leaves it: one version more and updated_* set. It changes nothing else.
+func StampBump(old Record, by Stamp) Record {
+	rec := copyRecord(old)
+	setVersion(rec, Version(old)+1)
+	by.set(rec, "updated")
+	return rec
 }
 
 // Stamp says who changed a record and when; the Store writes it into the system fields.
@@ -68,6 +149,12 @@ type actorKey struct{}
 // and deleted_by hold, and the owner of an Idempotency-Key.
 type Actor struct {
 	ID string
+	// Via is the agent that acts for ID, "" when ID acts themselves. z0 reads it from Principal.Via; it is kept in the
+	// set of the writers of a record (Writers) and nowhere else.
+	Via string
+	// Anonymous marks a visitor: a request with no Authorization header under WithAnonymous. ID is "" then, as it is for stdio and for an
+	// app with no middleware, which are not visitors.
+	Anonymous bool
 }
 
 // WithActor returns a context that names who is acting. Authentication
@@ -80,6 +167,42 @@ func WithActor(ctx context.Context, a Actor) context.Context {
 func ActorFrom(ctx context.Context) Actor {
 	a, _ := ctx.Value(actorKey{}).(Actor)
 	return a
+}
+
+type atKey struct{}
+
+// WithAt returns a context that carries the time of the request: the one it already carries, else now. The handler calls it
+// once for each request, so the probe that draws a document and the write that answers with it read one instant.
+func WithAt(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(atKey{}).(time.Time); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, atKey{}, time.Now())
+}
+
+// AtFrom returns the time of the request that ctx carries, and now for a context that carries none.
+func AtFrom(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(atKey{}).(time.Time); ok {
+		return t
+	}
+	return time.Now()
+}
+
+type requestIDKey struct{}
+
+// WithRequestID returns a context that carries the id of the request: the one it already carries, else id. The handler calls it
+// once for each request; the hook, the rule and the outbox message of every write of it see that one id.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	if _, ok := ctx.Value(requestIDKey{}).(string); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+// RequestIDFrom returns the id of the request that ctx carries, "" when it carries none.
+func RequestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
 }
 
 // set writes prefix_at and prefix_by ("created", "updated", "deleted") into rec.

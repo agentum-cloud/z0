@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -21,15 +22,123 @@ import (
 // allows the operation: none declared while another resource has one (closed by default), a denial, an error of the rule
 // or a scope that does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as
 // it is: it is not a refusal.
-func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, withDeleted bool, old, rec model.Record) ([]model.Filter, error) {
+func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) ([]model.Where, error) {
+	return scopeWith(ctx, &reader{tx: tx, peers: r.Peers}, r, req)
+}
+
+// request is the model.Request of op on r for the actor and the instant of ctx: the one place a Request is made. A write sets
+// Old on it once, gives it to its hook, then sets New and gives it to the rule.
+func request(ctx context.Context, r model.Resource, op model.Op) model.Request {
+	a := model.ActorFrom(ctx)
+	return model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx), Outer: outerFrom(ctx)}
+}
+
+// outerFrom is the request of the write a hook is making this one for, nil for a client's write.
+func outerFrom(ctx context.Context) *model.Request {
+	o, _ := ctx.Value(outerKey{}).(*model.Request)
+	return o
+}
+
+// copyOuter is o with its Old and New (and those of the requests above it) copied, as asked copies its own: a rule may change them.
+func copyOuter(o *model.Request) *model.Request {
+	if o == nil {
+		return nil
+	}
+	c := *o
+	c.Old, c.New, c.Writers = maps.Clone(o.Old), maps.Clone(o.New), slices.Clone(o.Writers)
+	c.Outer = copyOuter(o.Outer)
+	return &c
+}
+
+// asked is req as a rule or a hook gets it: copies of Old and New, which they may keep or change, with the set of writers cut out
+// of Old (and of New) and given as Writers.
+func asked(req model.Request) model.Request {
+	req.Old, req.New = maps.Clone(req.Old), maps.Clone(req.New)
+	req.Writers = slices.Clone(model.WritersOf(req.Old))
+	delete(req.Old, model.WritersField)
+	delete(req.New, model.WritersField)
+	req.Outer = copyOuter(req.Outer)
+	return req
+}
+
+// scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes).
+func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
+	fs, err := ruleScope(ctx, rd, r, req)
+	if err != nil {
+		return nil, err
+	}
+	return checkToken(ctx, r, req, fs)
+}
+
+// admits is the one test of a write against the rule: the scope of req for old and rec (the record the write leaves; nil for a create,
+// a delete and a restore), the move and another edit asked of the rule twice, then rec in the scope and old in the scope, in that
+// order. The write (target) and the probe of the controls (denies) both call it, so a control offered is a write accepted. A scope
+// that fails, and a rec the scope leaves out, are a *model.Refusal; an old the scope leaves out is (false, nil); old is nil for a create.
+func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request, old, rec model.Record) (bool, error) {
+	req.Old, req.New = old, rec
+	fs, err := scopeWith(ctx, rd, r, req)
+	if m, ok := r.MoveByName(req.Move); ok && err == nil && rec != nil && len(edits(r, m, old, rec)) > 0 {
+		// the move and another edit: the rule is asked for the edits as well, and the record must be in both scopes
+		plain := req
+		plain.Move = ""
+		var more []model.Where
+		if more, err = scopeWith(ctx, rd, r, plain); err == nil {
+			fs = append(slices.Clone(fs), more...)
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	if rec != nil {
+		if in, err := model.Matches(rd.readTx(), fs, rec); err != nil || !in {
+			if err == nil {
+				err = &model.Refusal{Resource: r.Name}
+			}
+			return false, err
+		}
+	}
+	if old == nil {
+		return true, nil
+	}
+	return model.Matches(rd.readTx(), fs, old)
+}
+
+// checkToken is the automatic check of the scopes of the token, run AFTER the rule and only when the rule allowed (a denial stays a
+// denial, so a probe never offers a control to a token whose user the rule refuses). A request with no token, or whose token is not
+// checked, is let through. A token that lacks the scope the request needs is refused with it, which answers 403 insufficient_scope
+// for a record the actor can get; a token that holds only the create of a resource reads only the records its actor created.
+func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []model.Where) ([]model.Where, error) {
+	held, ok := model.ScopeCheckFrom(ctx)
+	if !ok {
+		return fs, nil
+	}
+	need, own := r.CheckScopes(held, req)
+	if len(need) > 0 {
+		return nil, &model.Refusal{Resource: r.Name, Scopes: need}
+	}
+	if own {
+		mine, err := r.Scope([]model.Cond{model.CondEq("created_by", model.ActorFrom(ctx).ID)})
+		if err != nil {
+			return nil, &model.Refusal{Cause: err, Resource: r.Name}
+		}
+		fs = append(slices.Clone(fs), mine...)
+	}
+	return fs, nil
+}
+
+// ruleScope is scopeWith without the check of the token: what the rule of r allows.
+func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
+	if req.Anonymous && !slices.Contains(r.Public, req.Op) { // before the rule: a rule that allows everyone opens nothing for a visitor
+		return nil, &model.Refusal{Resource: r.Name}
+	}
 	if r.Policy == nil {
 		if r.AnyPolicy {
 			return nil, &model.Refusal{Resource: r.Name}
 		}
 		return nil, nil
 	}
-	rd := &reader{tx: tx, peers: r.Peers}
-	d, err := ask(ctx, r, rd, model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, IncludeDeleted: withDeleted, Old: maps.Clone(old), New: maps.Clone(rec)})
+	req = asked(req)
+	d, err := ask(ctx, r, rd, req)
 	if rd.dbErr != nil { // whatever the rule did with it: the transaction is to be run again, or to answer 5xx
 		return nil, rd.dbErr
 	}
@@ -49,10 +158,15 @@ func scope(ctx context.Context, tx model.Tx, r model.Resource, op model.Action, 
 
 // ask calls the rule of r. A rule that panics is a rule that refuses (the panic is logged, never shown): the answer to a
 // request must not depend on a panic, which would tell a record the actor cannot see from an absent id.
-func ask(ctx context.Context, r model.Resource, rd model.Reader, req model.Request) (d model.Decision, err error) {
+func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (d model.Decision, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "op", req.Op, "panic", p)
+			if rd.panicked == nil || !*rd.panicked { // a probe asks a rule once for each control of each record: it logs the first panic only
+				slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "op", req.Op, "panic", p)
+			}
+			if rd.panicked != nil {
+				*rd.panicked = true
+			}
 			d, err = model.Decision{}, fmt.Errorf("the rule panicked: %v", p)
 		}
 	}()
@@ -61,9 +175,58 @@ func ask(ctx context.Context, r model.Resource, rd model.Reader, req model.Reque
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.
 type reader struct {
-	tx    model.Tx
-	peers map[string]model.Resource
-	dbErr error // the first error of the transaction
+	tx       model.Tx
+	peers    map[string]model.Resource
+	dbErr    error // the first error of the transaction
+	memo     *memo // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
+	panicked *bool // set by a probe: whether a rule of the call has panicked (and been logged) already
+}
+
+// memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it.
+type memo struct {
+	gets  map[[2]string]getAnswer
+	lists map[string][]map[string]any
+}
+
+type getAnswer struct {
+	rec map[string]any
+	ok  bool
+}
+
+// readTx is the Tx an Exists of the scope reads through: the transaction itself, and for a probe the transaction behind its memo, so
+// that each Exists is one read for each record however many controls ask it.
+func (rd *reader) readTx() model.Tx {
+	if rd.memo == nil {
+		return rd.tx
+	}
+	return memoTx{rd.tx, rd.memo}
+}
+
+// memoTx answers a List an equal query already made from the memo of the probe.
+type memoTx struct {
+	model.Tx
+	m *memo
+}
+
+func (t memoTx) List(resource string, q model.Query) ([]model.Record, error) {
+	key := fmt.Sprintf("tx %s %#v", resource, q) // "tx": apart from the keys of rd.List, which have no such word first
+	if out, hit := t.m.list(key); hit {
+		recs := make([]model.Record, len(out))
+		for i, rec := range out {
+			recs[i] = rec
+		}
+		return recs, nil
+	}
+	recs, err := t.Tx.List(resource, q)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, len(recs))
+	for i, rec := range recs {
+		out[i] = rec
+	}
+	t.m.putList(key, out)
+	return recs, nil
 }
 
 func (rd *reader) fail(err error) {
@@ -77,6 +240,7 @@ func (rd *reader) peer(name string) (model.Resource, error) {
 	if !ok {
 		return r, fmt.Errorf("the rule reads %q, which is not a resource of the app", name)
 	}
+	r.Peers = rd.peers // a peer has none of its own: an Exists of the filters it is given names the others
 	return r, nil
 }
 
@@ -84,11 +248,16 @@ func (rd *reader) Get(resource, id string) (map[string]any, bool, error) {
 	if _, err := rd.peer(resource); err != nil {
 		return nil, false, err
 	}
-	rec, ok, err := GetLive(rd.tx, resource, model.CanonicalID(id))
+	id = model.CanonicalID(id)
+	if a, hit := rd.memo.get(resource, id); hit {
+		return maps.Clone(a.rec), a.ok, nil
+	}
+	rec, ok, err := GetLive(rd.tx, resource, id)
 	if err != nil {
 		rd.fail(err)
 		return nil, false, err
 	}
+	rd.memo.putGet(resource, id, getAnswer{maps.Clone(rec), ok})
 	return maps.Clone(rec), ok, nil
 }
 
@@ -103,6 +272,10 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	fs, err := r.Scope(conds)
 	if err != nil {
 		return nil, err
+	}
+	key := fmt.Sprintf("%s %d %#v", resource, limit, conds)
+	if out, hit := rd.memo.list(key); hit {
+		return out, nil
 	}
 	recs, err := rd.tx.List(resource, model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: limit})
 	if err != nil {
@@ -123,7 +296,45 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	for i, rec := range recs {
 		out[i] = maps.Clone(rec)
 	}
-	return out, nil
+	rd.memo.putList(key, out)
+	return cloneAll(out), nil
+}
+
+func cloneAll(recs []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(recs))
+	for i, rec := range recs {
+		out[i] = maps.Clone(rec)
+	}
+	return out
+}
+
+// The methods of a nil *memo remember nothing, so a request that writes uses the reader unchanged.
+func (m *memo) get(resource, id string) (getAnswer, bool) {
+	if m == nil {
+		return getAnswer{}, false
+	}
+	a, hit := m.gets[[2]string{resource, id}]
+	return a, hit
+}
+
+func (m *memo) putGet(resource, id string, a getAnswer) {
+	if m != nil {
+		m.gets[[2]string{resource, id}] = a
+	}
+}
+
+func (m *memo) list(key string) ([]map[string]any, bool) {
+	if m == nil {
+		return nil, false
+	}
+	recs, hit := m.lists[key]
+	return cloneAll(recs), hit
+}
+
+func (m *memo) putList(key string, recs []map[string]any) {
+	if m != nil {
+		m.lists[key] = recs
+	}
 }
 
 func listSize(recs []model.Record) (n int) {
@@ -136,14 +347,14 @@ func listSize(recs []model.Record) (n int) {
 // ReplayScope is the scope a kept answer of r is tested with before it is sent again: the one a Get of r is answered with,
 // asked once (op get, deleted records not included, no Old or New). No rule is asked, and nothing read, when the app has
 // no policy. A *model.Refusal is a denial, an error of the rule, or no rule while another resource has one.
-func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Filter, error) {
-	return scope(ctx, tx, r, model.ActionGet, false, nil, nil)
+func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Where, error) {
+	return scope(ctx, tx, r, request(ctx, r, model.OpGet))
 }
 
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
 // A refusal means the actor can get none of its records.
-func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Filter, bool, error) {
-	fs, err := scope(ctx, tx, t, model.ActionGet, false, nil, nil)
+func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Where, bool, error) {
+	fs, err := scope(ctx, tx, t, request(ctx, t, model.OpGet))
 	if ref, ok := errors.AsType[*model.Refusal](err); ok {
 		if ref.Cause != nil { // the actor never learns of it: the log is where a broken rule shows
 			slog.ErrorContext(ctx, "z0: policy error", "resource", t.Name, "error", ref.Cause)

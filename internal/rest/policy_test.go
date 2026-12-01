@@ -25,7 +25,7 @@ func policyApp(rule model.Rule) []model.Resource {
 }
 
 func noDelete(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-	if req.Op == model.ActionDelete {
+	if req.Op == model.OpDelete {
 		return model.Deny(), nil
 	}
 	return model.Allow(), nil

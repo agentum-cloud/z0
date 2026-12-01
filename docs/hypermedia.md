@@ -1,10 +1,10 @@
 # z0 Hypermedia
 
-Media type `application/vnd.z0+json`, not registered. This file says what z0 answers.
+Media type `application/vnd.z0+json`, not registered; this file says what z0 answers.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
 find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
-no URL and needs no other description of the service. The plain JSON API and its OpenAPI document stay as they are.
+no URL and needs no other description of the service.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
@@ -194,6 +194,8 @@ there is none), `headers` (§2.3), and `fields` for a control whose values go in
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
+A write control is left out when the rule would deny it now; a rule that fails or asks for a step-up leaves it in, and an offered control may still be refused.
+
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self` (or from the page it
 came from), and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
@@ -207,8 +209,7 @@ to choose, and is for a `POST` or a `PATCH`: a request sent again with the same 
 of its field, `sort` (its `options` are the sort keys and the same with `-` in front), `limit` (`minimum` 1, `maximum`
 200, `default` 50), `include_deleted` (`default` false) and, for a resource that has an edge, `expand` (`options` are its edges,
 `list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
-filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`;
-the document lists exactly those. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list, `name_in=a,b,c`. The client builds the query string from the values it holds, each as
+filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list, `name_in=a,b,c`. The client builds the query string from the values it holds, each as
 `name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
 twice. The `cursor` is not a field, and is only inside `next`.
 
@@ -236,8 +237,8 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `immutable` (a replace or a patch that would change an `Immutable` field; in the OpenAPI document only for a service that has one), `invalid_id` (the `id` of a create is not a lower-case UUID version 4), `unknown_reference` (a `ref` field that names no live record; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
-bidirectional override or isolate; its `detail` names the code point, `contains U+202E (bidirectional control)`); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
+`too_large`, `immutable` (a replace or a patch that would change an `Immutable` field), `generated` (a `Generated` field given another value), `move_refused` (a write that is no declared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` field that names no live record; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
+bidirectional override or isolate; its `detail` names the code point); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
 the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a
 query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
@@ -266,5 +267,4 @@ correctly.
 ## 10. Taken from
 
 Fielding's rules for a hypermedia API (2008); `_links` and relations from HAL and RFC 8288; controls with a method,
-a target and fields from Siren and HAL-FORMS, here with `headers`, typed values and a state-driven set; problems from
-RFC 9457. It is none of them.
+a target and fields from Siren and HAL-FORMS; problems from RFC 9457.

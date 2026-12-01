@@ -21,6 +21,25 @@ import (
 // and [Enum] only.
 type Field interface {
 	build() (model.Field, pos, error)
+	// Info says what a module may ask of a field: its name, its kind and whether it is Secret, so that code that copies the columns
+	// of a record (an audit trigger) leaves a Secret one out.
+	Info() FieldInfo
+}
+
+// FieldInfo is what [Field.Info] says of a field. Kind is the name of its type as the hypermedia API gives it: "string", "int",
+// "bool", "time", "text", "date", "decimal", "ip", "cidr", "email", "phone", "url", "domain" (an [Enum] is a "string").
+type FieldInfo struct {
+	Name   string
+	Kind   string
+	Secret bool
+}
+
+// Info is the [FieldInfo] of the field; a nil builder has the zero one.
+func (b *FieldBuilder) Info() FieldInfo {
+	if b == nil {
+		return FieldInfo{}
+	}
+	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret}
 }
 
 // pos is a place in the user's source: where a builder was called, or where a Fields method begins.
@@ -158,6 +177,15 @@ func (b *FieldBuilder) Comment(text string) *FieldBuilder {
 // (a hook's change counts) answers 400 invalid_record, and one that repeats the value or, in a patch, leaves it out is fine.
 func (b *FieldBuilder) Immutable() *FieldBuilder { b.f.Immutable = true; return b }
 
+// Generated says the database provides the value of the field: a column default, a trigger or a PostgreSQL generated column
+// (a number given by a BEFORE INSERT trigger, a total computed from the same row). A client cannot write it (a body that names
+// it with a value other than the stored one answers 400 invalid_record, code generated), z0 leaves it out of its INSERT and UPDATE so
+// the database provides it, and every answer (a create, a replace, a patch, a get, a list) holds the value the database stored: a
+// write reads its row back. A replace or a patch never clears it, a create does not require it (it is Optional), and the memory
+// store runs no trigger, so the field stays empty there. It cannot be Secret or have a Default. There is no ReadOnly: a field the
+// client cannot write and the database does not provide is a field a Hook or a Rule keeps, and Generated is the one case z0 needs.
+func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional = true, true; return b }
+
 // Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 
@@ -172,6 +200,13 @@ func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
 
 // Max sets the largest value an Int field may hold; a larger one answers 400.
 func (b *FieldBuilder) Max(n int64) *FieldBuilder { b.f.Max = &n; return b }
+
+// Strict, on an Enum with a Default and a move, says the field changes only by the edges its moves declare: a record starts at the
+// Default (a create with another value answers 400 invalid_record, code move_refused), a replace or a patch that ends with a
+// value no move leads to is refused the same way, and a value that is no longer among Values may go back to the Default and
+// nowhere else. A replace that leaves the field out sets the Default, and is a step like any other. A delete and a restore keep
+// the value. It is an error of the schema on a field that is not an Enum, has no Default or no move, or is Optional or Immutable.
+func (b *FieldBuilder) Strict() *FieldBuilder { b.f.Strict = true; return b }
 
 // Values lists the values of an [Enum]; on any other field it is an error of the schema.
 func (b *FieldBuilder) Values(v ...string) *FieldBuilder {

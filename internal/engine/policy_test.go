@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/memstore"
@@ -29,15 +30,15 @@ type app struct {
 	tag    model.Resource
 	id     map[string]string // seeded records by label
 	// what the doc rule does
-	deny        map[model.Action]bool // operations it refuses
-	hideDeleted bool                  // it refuses a request that includes deleted records
-	failWith    error                 // it returns this error
-	seen        []model.Request       // the requests it was asked
+	deny        map[model.Op]bool // operations it refuses
+	hideDeleted bool              // it refuses a request that includes deleted records
+	failWith    error             // it returns this error
+	seen        []model.Request   // the requests it was asked
 }
 
 func newApp(t *testing.T, withPolicy bool) *app {
 	t.Helper()
-	a := &app{id: map[string]string{}, deny: map[model.Action]bool{}}
+	a := &app{id: map[string]string{}, deny: map[model.Op]bool{}}
 	team := model.Field{Name: "team", Type: model.String, Enum: teams, Filter: true}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "title", Type: model.String}, team}}
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, Filter: true}, team}}
@@ -86,7 +87,7 @@ func (a *app) docRule(_ context.Context, rd model.Reader, req model.Request) (mo
 	case a.deny[req.Op], a.hideDeleted && req.IncludeDeleted:
 		return model.Deny(), nil
 	}
-	rows, err := rd.List("member", model.MaxLimit, model.CondEq("user", req.Actor))
+	rows, err := rd.List("member", min(model.MaxLimit, model.MaxIn), model.CondEq("user", req.Actor))
 	if err != nil {
 		return model.Decision{}, err
 	}
@@ -345,7 +346,11 @@ func TestRuleSeesTheRequest(t *testing.T) {
 		t.Errorf("a list with the deleted: %v, want a refusal", err)
 	}
 	last := a.seen[len(a.seen)-1]
-	if !reflect.DeepEqual(last, model.Request{Resource: "doc", Actor: "alice", Op: model.ActionList, IncludeDeleted: true}) {
+	if last.At.IsZero() {
+		t.Error("the rule was given no time of the request")
+	}
+	last.At = time.Time{}
+	if !reflect.DeepEqual(last, model.Request{Resource: "doc", Actor: "alice", Op: model.OpList, IncludeDeleted: true}) {
 		t.Errorf("the rule was asked %+v", last)
 	}
 }
@@ -443,7 +448,7 @@ func TestReferencesReadTheGetScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the get scope decides, not the scope of the write: a rule that lets alice read but not write docs of team a
-	a.deny[model.ActionCreate], a.deny[model.ActionUpdate] = true, true // docs only; the comment rule is open
+	a.deny[model.OpCreate], a.deny[model.OpUpdate] = true, true // docs only; the comment rule is open
 	err = a.do(ctx, func(tx model.Tx) error {
 		if _, err := engine.OpCreate(ctx, tx, a.cmt, model.Record{"doc_id": a.id["da"]}, model.Stamp{}); err != nil {
 			t.Errorf("a comment on a doc she can get but not write: %v", err)
@@ -454,7 +459,7 @@ func TestReferencesReadTheGetScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	// a get that is refused hides every target
-	a.deny[model.ActionGet] = true
+	a.deny[model.OpGet] = true
 	err = a.do(ctx, func(tx model.Tx) error {
 		if _, err := engine.OpCreate(ctx, tx, a.cmt, model.Record{"doc_id": a.id["da"]}, model.Stamp{}); !unknown(err) {
 			t.Errorf("a comment on a doc when the get is refused: %v", err)
@@ -570,7 +575,7 @@ func TestBadRuleAnswersRefuse(t *testing.T) {
 			return model.Allow(model.CondEq("team", 5)), nil
 		},
 		"too many values": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
-			return model.Allow(model.CondIn("team", make([]any, model.MaxLimit+1)...)), nil
+			return model.Allow(model.CondIn("team", make([]any, model.MaxIn+1)...)), nil
 		},
 		"in on a text": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
 			return model.Allow(model.CondIn("title", "x")), nil

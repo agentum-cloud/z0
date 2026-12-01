@@ -17,21 +17,27 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/oauthex"
-
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
 
-// Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. Scopes are the scopes
-// of the token, which z0 carries and never checks: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs
-// is missing. Audience is what the token was issued for; z0 requires its own address in it. Claims is what else the verifier keeps.
+// Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
+// a person, Actor is the person and Via names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
+// of the token, which z0 carries: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs is missing, and z0
+// checks them itself against the names of the schema ([Scopes]) only when CheckScopes is true (Experimental), after the [Rule] and only
+// for a request that has a Principal. CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity
+// module's do; a verifier that wants every token checked sets it on each Principal it returns, and a token of an outside IdP leaves it
+// false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
+// address in it. Claims is what else the verifier keeps.
 type Principal struct {
-	Actor    string
-	Scopes   []string
-	Audience []string
-	Claims   map[string]any
+	Actor       string
+	Via         string // the agent that acts for Actor, "" when none (Experimental)
+	Scopes      []string
+	Audience    []string
+	Claims      map[string]any
+	CheckScopes bool
 }
 
 // A Verifier says who holds token, which is only its text (the request is not given). It returns an error that wraps
@@ -54,49 +60,30 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	return p, ok
 }
 
-// WithAuth makes z0 an OAuth resource server: every path but the public ones needs "Authorization: Bearer <token>", which verify
-// decides on. It has no login, no user store and no token issuing: an authorization server (an IdP) issues the tokens, issuers are
-// the ones that do, and verify checks them.
-//
-// resource is the public address of the service, such as https://api.example.com: no trailing slash, https (http only on a loopback
-// host, for local development). A token must name it in Principal.Audience, or <resource>/mcp for the path /mcp exactly (RFC 8707:
-// a token for the API is refused on /mcp and the reverse; the compare is equality, once a trailing slash is cut from each side).
-// New and Run refuse (exit 2) an empty resource, one that is not in canonical form (as an IdP writes it in an audience: lower-case
-// scheme and host, no :443), an issuer that is not, a nil verify, no issuer and a second WithAuth.
-//
-// The pipeline runs inside the Host and Origin check and the 30 second deadline, before every [WithMiddleware] function (which
-// sees the [Principal], and may call [WithActor] again: then its actor wins). The public paths, compared to the path of the request
-// exactly (no prefix, no case folding, no cleaning), are /healthz, /_explorer (the page: what it fetches is not public) and the two
-// metadata documents of RFC 9728 at /.well-known/oauth-protected-resource and /.well-known/oauth-protected-resource/mcp, which
-// answer from resource and issuers, never from the Host. A public path runs with no verifier call and no Authorization header
-// (a token sent to it is ignored). /openapi.json is not public.
-//
-// The header is read as RFC 6750 says: one Authorization line, the scheme Bearer in any case, one or more spaces, a token of at
-// most 8192 bytes made of the characters of a b64token; the URL and cookies are never read. No header, or another scheme, answers
-// 401 with WWW-Authenticate: Bearer resource_metadata="...". A header that is not one Bearer token answers 400 invalid_header. A
-// token verify refuses, or whose Audience lacks the address of the path, answers 401 invalid_token. A verifier that fails, or is
-// not done at the deadline, answers 503 with Retry-After; one that panics, or accepts a token with an empty or invalid actor,
-// answers 500, and the log (error level) never holds the token. Every answer is a problem with Cache-Control: no-store; the 401
-// ones have the code unauthorized.
-//
-// On success the handlers see the actor of the principal ([WithActor]), the principal ([PrincipalFrom]) and no Authorization
-// header. /mcp keeps no session, so the hop of its tools to the API carries the same actor and principal.
-//
-// With no [Rule] declared, every holder of a token can read and delete every record: Run warns on stderr.
-func WithAuth(resource string, verify Verifier, issuers ...string) Option {
-	return func(c *config) { c.auth, c.auths = &authConfig{resource, verify, issuers}, c.auths+1 }
-}
-
 type authConfig struct {
 	resource string
 	verify   Verifier
 	issuers  []string
+	anon     bool // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
 }
 
 const (
 	wellKnown = "/.well-known/oauth-protected-resource"
 	maxToken  = 8192 // bytes: z0's limit against header abuse, below the 1 MiB of net/http
 )
+
+// anonErr is the declaration error of WithAnonymous, nil when it was not given or is right.
+func (c config) anonErr(rs []model.Resource) error {
+	switch {
+	case !c.anon:
+		return nil
+	case c.auths == 0:
+		return errors.New("WithAnonymous needs WithAuth: a visitor is a request with no token, in an app that asks for one")
+	case !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Public) > 0 }):
+		return errors.New("WithAnonymous is given and no resource declares Public(): name the reads a visitor may make, or drop the option")
+	}
+	return nil
+}
 
 // authErr is the declaration error of WithAuth, nil when it was not given or is right.
 func (c config) authErr() error {
@@ -110,7 +97,7 @@ func (c config) authErr() error {
 	case a.resource == "":
 		return errors.New("WithAuth is given an empty resource: give the public address of the service, such as https://api.example.com")
 	case strings.HasSuffix(a.resource, "/"):
-		return fmt.Errorf("WithAuth: the resource %q ends in a slash: the audience of /mcp would be %q", a.resource, a.resource+"/mcp")
+		return fmt.Errorf("WithAuth: the resource %q ends in a slash: the audience of /mcp would be %q", a.resource, a.resource+mcpPath)
 	case !canonicalURL(a.resource):
 		return fmt.Errorf("WithAuth: the resource %q is not an absolute https URL in canonical form: lower-case scheme and host, no default port (:443), no query or fragment (http is allowed for localhost, 127.0.0.1 and ::1)", a.resource)
 	case a.verify == nil:
@@ -245,9 +232,13 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 	return p, 0
 }
 
-// into is ctx with the principal and its actor.
-func into(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(WithActor(ctx, p.Actor), principalKey{}, p)
+// into is ctx with the principal and its actor, and the scopes to check when the token is to be checked.
+func (a authConfig) into(ctx context.Context, p Principal) context.Context {
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via})
+	if p.CheckScopes {
+		ctx = model.WithScopeCheck(ctx, p.Scopes)
+	}
+	return context.WithValue(ctx, principalKey{}, p)
 }
 
 // stdio verifies the Z0_TOKEN of the mcp command, once: the same shape and the same admission as the header of a request, for the
@@ -256,7 +247,7 @@ func (a authConfig) stdio(ctx context.Context, token string) (Principal, error) 
 	if !b64token(token) {
 		return Principal{}, errors.New("Z0_TOKEN is not set, or is not a bearer token (a space or a newline in it refuses it)")
 	}
-	p, status := a.admit(ctx, token, a.resource+"/mcp")
+	p, status := a.admit(ctx, token, a.resource+mcpPath)
 	if status != 0 {
 		return p, fmt.Errorf("Z0_TOKEN is not accepted (%d)", status)
 	}
@@ -287,9 +278,9 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	// The metadata paths follow the path of the resource (RFC 9728 §3.1), which is what metaURL advertises.
 	public := map[string]http.Handler{"/healthz": next, "/_explorer": next, wellKnown + u.Path: metadata("")}
 	if mcp {
-		public[wellKnown+u.Path+"/mcp"] = metadata("/mcp")
+		public[wellKnown+u.Path+mcpPath] = metadata(mcpPath)
 	} else {
-		public[wellKnown+u.Path+"/mcp"] = next
+		public[wellKnown+u.Path+mcpPath] = next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, ok := public[r.URL.Path]; ok {
@@ -297,8 +288,17 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			return
 		}
 		aud, meta := a.resource, metaURL("")
-		if r.URL.Path == "/mcp" {
-			aud, meta = a.resource+"/mcp", metaURL("/mcp")
+		if r.URL.Path == mcpPath {
+			aud, meta = a.resource+mcpPath, metaURL(mcpPath)
+		}
+		// The visitor is decided by the absence of the header and nothing else: another scheme, an empty value and a malformed one
+		// are refused below, never let in. The request keeps no Authorization header, so the cache rule is set on the way out.
+		headers := r.Header.Values("Authorization")
+		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0}
+		if a.anon && len(headers) == 0 && r.URL.Path != mcpPath {
+			ctx := rest.WithMetadata(model.WithActor(r.Context(), model.Actor{Anonymous: true}), meta)
+			next.ServeHTTP(w, stripped(r, ctx))
+			return
 		}
 		refuse := func(status int, param, detail string) {
 			h := w.Header()
@@ -327,7 +327,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		p, status := a.admit(r.Context(), token, aud)
 		switch status {
 		case 0:
-			next.ServeHTTP(w, stripped(r, into(rest.WithMetadata(r.Context(), meta), p)))
+			next.ServeHTTP(w, stripped(r, a.into(rest.WithMetadata(r.Context(), meta), p)))
 		case http.StatusUnauthorized:
 			refuse(status, "invalid_token", "the access token is not accepted for this path")
 		case http.StatusServiceUnavailable:
@@ -337,6 +337,46 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		}
 	})
 }
+
+// cacheWriter adds Vary: Authorization to every answer of a path that takes a token, and makes the answer to a request that
+// carried one Cache-Control private, no-cache (no-store stays), and every error answer no-store: a shared cache never serves it to another reader, whatever a
+// middleware set. The answer to a visitor keeps the Cache-Control the handler gave it, private, no-cache by default.
+type cacheWriter struct {
+	http.ResponseWriter
+	private, sent bool
+}
+
+func (c *cacheWriter) fix(code int) {
+	if c.sent || code < 200 { // a 1xx (103 Early Hints) is not the answer: the headers are fixed at the final one
+		return
+	}
+	c.sent = true
+	h := c.Header()
+	h.Add("Vary", "Authorization")
+	switch {
+	case code >= 400: // an error answer is stored by no cache, whoever asked
+		h.Set("Cache-Control", "no-store")
+	case c.private && !strings.Contains(h.Get("Cache-Control"), "no-store"):
+		h.Set("Cache-Control", "private, no-cache")
+	}
+}
+
+func (c *cacheWriter) WriteHeader(code int) {
+	c.fix(code)
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *cacheWriter) Write(b []byte) (int, error) {
+	c.fix(http.StatusOK)
+	return c.ResponseWriter.Write(b)
+}
+
+func (c *cacheWriter) Flush() {
+	c.fix(http.StatusOK)
+	_ = http.NewResponseController(c.ResponseWriter).Flush()
+}
+
+func (c *cacheWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // stripped is r with ctx and without its Authorization header: what a handler sees.
 func stripped(r *http.Request, ctx context.Context) *http.Request {

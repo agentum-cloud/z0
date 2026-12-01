@@ -58,12 +58,12 @@ func newExpandApp(t *testing.T, customerRule func(req model.Request) (model.Deci
 	a := &expandApp{}
 	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 		switch req.Op {
-		case model.ActionGet:
+		case model.OpGet:
 			a.getAsked.Add(1)
-		case model.ActionList:
+		case model.OpList:
 			a.listAsked.Add(1)
 		}
-		if req.Actor == "admin" || req.Op == model.ActionList {
+		if req.Actor == "admin" || req.Op == model.OpList {
 			return model.Allow(), nil
 		}
 		if customerRule != nil {

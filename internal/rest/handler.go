@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -30,7 +29,7 @@ import (
 
 // stampOf is the time and the actor that a write of req is stamped with.
 func stampOf(req *http.Request) model.Stamp {
-	return model.Stamp{At: time.Now(), By: model.ActorFrom(req.Context()).ID}
+	return model.Stamp{At: model.AtFrom(req.Context()), By: model.ActorFrom(req.Context()).ID}
 }
 
 // maxBody is the largest request body: a Text of its MaxText characters takes 4 bytes each in UTF-8 (4 MiB), and the rest of the
@@ -47,7 +46,7 @@ const maxBody = 4*model.MaxText + 64<<10
 // records too. Every error is an RFC 9457 problem, the router's own included.
 //
 // ponytail: text fields cannot be sorted; there is no If-None-Match (304; never for a request with expand, whose ETag is the
-// source record's version and does not cover _embedded), and no way to erase a record for good (personal-data erasure needs
+// source record's version and does not cover _embedded, nor for a document with controls, which the rule's answer of now decides), and no way to erase a record for good (personal-data erasure needs
 // one); each is added when a module needs it.
 func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handler, error) {
 	if err := model.ValidateAll(rs); err != nil {
@@ -64,14 +63,13 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	}
 	mux := http.NewServeMux()
 	handlers := map[string]resourceHandler{}
-	byPlural := map[string]model.Resource{}
-	for _, r := range rs {
-		byPlural[r.Plural] = r
+	offers := func(resource string, rec model.Record) []model.Op {
+		return handlers[resource].controlOps[offerKind(rec)] // recordDoc keeps the move a record cannot take out of the controls
 	}
+	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
-	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural}.batch)
 	for _, r := range rs {
-		h := resourceHandler{r: r, store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
+		h := resourceHandler{r: r, ops: operations(r), store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -79,12 +77,15 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			h.sorts[k.Name] = k
 			h.sortNames = append(h.sortNames, k.Name)
 		}
-		handlers[r.Name] = h
-		handle := map[string]http.HandlerFunc{"list": h.list, "create": h.create, "get": h.get, "update": h.update,
-			"patch": h.patch, "delete": h.delete, "restore": h.restore}
-		literal := map[string][]string{}   // a path that is no {id}, beside the {id} routes, and its methods
-		for _, op := range operations(r) { // the routes are the rows of the table
-			mux.HandleFunc(op.Method+" /"+r.Plural+op.Path, handle[op.Name])
+		h.offers, h.controlOps = offers, controlOps(h.ops)
+		handlers[r.Name], byPlural[r.Plural] = h, h
+		literal := map[string][]string{} // a path that is no {id}, beside the {id} routes, and its methods
+		for _, op := range h.ops {       // the routes are the rows of the table
+			serve, err := h.route(op)
+			if err != nil {
+				return nil, err
+			}
+			mux.HandleFunc(op.Method+" /"+r.Plural+op.Path, serve)
 			if op.Path != "" && !strings.Contains(op.Path, "{") {
 				literal[op.Path] = append(literal[op.Path], op.Method)
 			}
@@ -101,20 +102,46 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			}
 		}
 	}
+	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural}.batch)
 	mux.HandleFunc("GET /{$}", entry(rs, o.basePath, o.pages))
 	for pattern, p := range o.pages {
 		mux.HandleFunc(pattern, p.h)
 	}
 	router := problemRouter(mux)
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	reads := map[string][]model.Op{} // by plural: what a visitor may do
+	for _, r := range rs {
+		reads[r.Plural] = r.Public
+	}
+	return RequestID(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
 		// PostgreSQL (and pass the memory store), and the id is never altered to make it fit.
-		if id := model.ActorFrom(req.Context()).ID; !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
+		a := model.ActorFrom(req.Context())
+		if bad := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsRune(s, 0) }; bad(a.ID) || bad(a.Via) {
 			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte or invalid UTF-8)")
 			return
 		}
-		router.ServeHTTP(w, req)
-	}), nil
+		if a.Anonymous && !visitorMay(w, req, reads) {
+			return
+		}
+		router.ServeHTTP(w, req.WithContext(model.WithAt(req.Context()))) // one instant for every rule and hook of the request
+	}), o.trustID), nil
+}
+
+// RequestID gives every request that passes through h its id, on its context and in the X-Request-Id header of the answer: the one
+// it already carries (an outer RequestID has set it, so that the answers of an authentication layer in front have it too), else a
+// valid X-Request-Id of the request when trust, else a new one. The id is not altered once set.
+func RequestID(h http.Handler, trust bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		id := model.RequestIDFrom(req.Context())
+		if id == "" {
+			id = model.NewID()
+			if given, ok := model.ClientID(req.Header.Get(headerRequestID)); ok && trust {
+				id = given
+			}
+		}
+		w.Header().Set(headerRequestID, id)
+		h.ServeHTTP(w, req.WithContext(model.WithRequestID(req.Context(), id)))
+	})
 }
 
 // problemRouter makes the answers the router gives on its own (404 for a path
@@ -167,6 +194,9 @@ type resourceHandler struct {
 	sortNames  []string
 	batched    []model.Resource           // for /batch: the resource of each operation, to test a replayed result
 	handlers   map[string]resourceHandler // every resource's handler by name, which draws the target an expand embeds
+	offers     engine.Offers              // the write controls of a document, by the table of operations: what the probe asks the rule about
+	ops        []operation                // the table of the resource, made once
+	controlOps [3][]model.Op              // the write operations of the table that a live record, a deleted one and the collection offer
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -182,7 +212,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
-	recs, bound, emb, err := engine.ListExpand(req.Context(), h.store, h.r, q, cursor, edges)
+	recs, bound, emb, err := engine.ListExpand(req.Context(), h.store, h.r, q, cursor, edges, h.offersFor(req))
 	if bad, ok := errors.AsType[*engine.InvalidCursor](err); ok {
 		problem(w, http.StatusBadRequest, codeInvalidQuery, bad.Error())
 		return
@@ -224,87 +254,67 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	// a deleted record is a document too, which offers restore
-	rec, ok, emb, err := engine.GetExpand(req.Context(), h.store, h.r, h.id(req), wantsHyper(req), edges)
+	rec, ok, emb, err := engine.GetExpand(req.Context(), h.store, h.r, h.id(req), wantsHyper(req), edges, h.offersFor(req))
 	switch {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
 		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
-		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb)}, false)
+		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb), denied: emb.Denied}, false)
 	}
 }
 
-func (h resourceHandler) create(w http.ResponseWriter, req *http.Request) {
-	rec, ok := h.body(w, req, true)
-	if !ok {
-		return
+// run serves a write row of the table, for every write: If-Match when the row takes it, then the body its kind says, then the row's
+// run in a transaction (write). A row is a handler by being a row.
+func (h resourceHandler) run(op operation) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		var cond int64
+		if op.Version {
+			var ok bool
+			if cond, ok = ifMatch(w, req); !ok {
+				return
+			}
+		}
+		var body model.Record
+		var payload any // what the request asked for, to tell the same request from another under one Idempotency-Key
+		if op.Body != bodyNone {
+			if op.Body == bodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
+				body = model.Record{}
+			} else if b, ok := readObject(w, req); !ok {
+				return
+			} else {
+				body = b
+			}
+			if err := op.prepare(h.r, body); err != nil {
+				if op.Body == bodyPatch || op.Body == bodyMove { // a patch is not checked here: what Prepare says is the server's to classify
+					h.fail(w, req, err)
+				} else {
+					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
+				}
+				return
+			}
+			payload = body
+		}
+		by := stampOf(req)
+		h.write(w, req, op, payload, func(tx model.Tx) (model.Record, bool, error) {
+			return op.run(req.Context(), tx, h.r, h.id(req), body, by, cond)
+		})
 	}
-	by := stampOf(req)
-	h.write(w, req, http.StatusCreated, rec, func(tx model.Tx) (model.Record, bool, error) {
-		rec, err := engine.OpCreate(req.Context(), tx, h.r, rec, by)
-		return rec, true, err
-	})
 }
 
-func (h resourceHandler) update(w http.ResponseWriter, req *http.Request) {
-	cond, ok := ifMatch(w, req)
-	if !ok {
-		return
+// route is the handler of a row: its run, or its serve.
+func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
+	switch {
+	case op.run != nil:
+		return h.run(op), nil
+	case op.serve != nil:
+		return func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }, nil
 	}
-	rec, ok := h.body(w, req, false)
-	if !ok {
-		return
-	}
-	by := stampOf(req)
-	h.write(w, req, http.StatusOK, rec, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpUpdate(req.Context(), tx, h.r, h.id(req), rec, by, cond)
-	})
+	return nil, fmt.Errorf("z0: the operation %s of %s has no run and no serve", op.Name, h.r.Name)
 }
 
-// patch applies a JSON Merge Patch (RFC 7396): a present field is set, null
-// removes it, an absent one is kept, an object is merged. The merged record
-// must pass check, so a required field cannot be removed. The read, the merge
-// and the write are one transaction, so a patch made at the same time as
-// another is made again on the result of it, not on a stale copy.
-func (h resourceHandler) patch(w http.ResponseWriter, req *http.Request) {
-	cond, ok := ifMatch(w, req)
-	if !ok {
-		return
-	}
-	patch, ok := h.decode(w, req)
-	if !ok {
-		return
-	}
-	by := stampOf(req)
-	h.write(w, req, http.StatusOK, patch, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpPatch(req.Context(), tx, h.r, h.id(req), patch, by, cond)
-	})
-}
-
-func (h resourceHandler) restore(w http.ResponseWriter, req *http.Request) {
-	cond, ok := ifMatch(w, req)
-	if !ok {
-		return
-	}
-	by := stampOf(req)
-	h.write(w, req, http.StatusOK, nil, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpRestore(req.Context(), tx, h.r, h.id(req), by, cond)
-	})
-}
-
-func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
-	cond, ok := ifMatch(w, req)
-	if !ok {
-		return
-	}
-	by := stampOf(req)
-	h.write(w, req, http.StatusNoContent, nil, func(tx model.Tx) (model.Record, bool, error) {
-		return engine.OpDelete(req.Context(), tx, h.r, h.id(req), by, cond)
-	})
-}
-
-// write runs one change in a transaction and answers for it. do may run more
+// write runs one change of the row op in a transaction and answers for it, with the row's success status. do may run more
 // than once; it says which record the change made and whether there was one to
 // change. payload is what the request asked for, so an Idempotency-Key can tell
 // the same request from another. A 204 has no body.
@@ -312,18 +322,18 @@ func (h resourceHandler) delete(w http.ResponseWriter, req *http.Request) {
 // With an Idempotency-Key, the key and the answer are read and kept in the same
 // transaction as the change (see idem.go): a request whose key has an answer gets
 // that answer and changes nothing.
-func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code int, payload any, do func(tx model.Tx) (model.Record, bool, error)) {
-	key, ok := idemKey(w, req)
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, payload any, do func(tx model.Tx) (model.Record, bool, error)) {
+	key, ok := idemKey(w, req, op.Idempotent)
 	if !ok {
 		return
 	}
-	by := stampOf(req).By
+	st := stampOf(req) // the instant of the request: a rerun after 40001 has the same window and the same At
+	by, since := st.By, st.At.Add(-KeyTTL)
 	fp := fingerprint(req, payload)
 	var res response
 	var found, replayed bool
 	err := h.store.Do(req.Context(), func(tx model.Tx) error {
 		found, replayed = false, false
-		since := time.Now().Add(-KeyTTL)
 		if key != "" {
 			k, kept, err := tx.LoadKey(by, key, since)
 			if err != nil {
@@ -350,9 +360,9 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 			return err
 		}
 		found = true
-		res = h.respond(req, code, rec)
+		res = h.respond(req, op.Success, rec)
 		if key != "" {
-			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res), At: time.Now()}, since)
+			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res), At: st.At}, since)
 		}
 		return nil
 	})
@@ -375,6 +385,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, code in
 	case !found:
 		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
 	default:
+		res.denied = h.deniedAfterWrite(req, res)
 		h.send(w, req, res, replayed)
 	}
 }
@@ -394,20 +405,6 @@ func oneHeader(w http.ResponseWriter, req *http.Request, name string) bool {
 func jsonBody(req *http.Request) bool {
 	mt, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	return err == nil && (mt == "application/json" || req.Method == http.MethodPatch && mt == "application/merge-patch+json")
-}
-
-// decode reads the request body as a record for a PATCH: the object of readObject,
-// prepared by engine.Prepare (the checks wait until it is merged).
-func (h resourceHandler) decode(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
-	rec, ok := readObject(w, req)
-	if !ok {
-		return nil, false
-	}
-	if err := engine.Prepare(h.r, rec, true); err != nil { // a patch is never checked here
-		h.fail(w, req, err)
-		return nil, false
-	}
-	return rec, true
 }
 
 // readObject reads the request body as one JSON object; it answers 400 or 415 itself on failure.
@@ -457,25 +454,6 @@ func syntaxDetail(err error) string {
 
 // quoted matches a back-quoted snippet of the client's body in the text of a syntax error.
 var quoted = regexp.MustCompile("`[^`]*`")
-
-// body reads a body that must be a whole record: engine.Prepare, defaults and check included.
-func (h resourceHandler) body(w http.ResponseWriter, req *http.Request, create bool) (model.Record, bool) {
-	rec, ok := readObject(w, req)
-	if !ok {
-		return nil, false
-	}
-	var err error
-	if create { // a create may choose its id
-		err = engine.PrepareCreate(h.r, rec)
-	} else {
-		err = engine.PrepareReplace(h.r, rec)
-	}
-	if err != nil {
-		problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
-		return nil, false
-	}
-	return rec, true
-}
 
 // ifMatch reads the If-Match header into a Store condition: a validator that can
 // never match (a weak one, or one z0 did not issue) is -1. It answers 428 itself
@@ -559,4 +537,30 @@ func healthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+// visitorMay is the gate of a request with no token (WithAnonymous), before the router, a body or the store: only a get or a list of a
+// resource that declares it in Public passes. Everything else, a path that no resource has too, answers 401, so a visitor learns
+// nothing from the difference. A visitor's include_deleted and Idempotency-Key are refused with 400. It answers and returns false
+// when the request does not pass.
+func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]model.Op) bool {
+	plural, id, more := strings.Cut(strings.TrimPrefix(req.URL.Path, "/"), "/")
+	op := model.OpList
+	if more {
+		op = model.OpGet
+	}
+	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || strings.Contains(id, "/") || (more && id == "") ||
+		!slices.Contains(reads[plural], op) {
+		unauthenticated(w, req)
+		return false
+	}
+	if req.URL.Query().Has("include_deleted") {
+		problem(w, http.StatusBadRequest, codeInvalidQuery, "include_deleted is not offered without a token")
+		return false
+	}
+	if len(req.Header.Values("Idempotency-Key")) > 0 {
+		problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key is not offered without a token")
+		return false
+	}
+	return true
 }

@@ -26,6 +26,8 @@ type Resource struct {
 	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
 	Policy    Rule
 	AnyPolicy bool
+	// Public is the read operations (get, list) a visitor may ask of the resource; the rule decides which records. Nil for none.
+	Public []Op
 	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
 	Hook  Hook
 	Peers map[string]Resource
@@ -33,6 +35,10 @@ type Resource struct {
 	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
 	Outbox bool
+	// Moves are the named steps of the Enum fields of the resource (see Move).
+	Moves []Move
+	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
+	Writers bool
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
@@ -104,6 +110,10 @@ var ident = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 // is null, prefix, contains). A filtered field may not end in one, so adding the
 // operator later cannot turn a field that exists into a clash.
 var futureOps = []string{"_in", "_ne", "_null", "_prefix", "_contains"}
+
+// reservedQuery are the query names z0 may give to a list (a text search, a choice of fields) and does not implement yet. A filtered
+// field may not take one, as it may not take the name of a parameter a list has.
+var reservedQuery = []string{"q", "fields"}
 
 // Problem is one fault of a declaration. Resource and Field say where (Field is "" for a fault of the resource), and Error is
 // the whole text, which names both.
@@ -193,10 +203,14 @@ func (r Resource) check() (ps []*Problem) {
 		}
 	}
 	ps = append(ps, r.checkUniques()...)
+	ps = append(ps, r.checkMoves()...)
 	// the filter parameters are made from sound fields only
 	params := map[string]bool{}
 	for _, lp := range ListParams {
 		params[lp.Name] = true
+	}
+	for _, name := range reservedQuery {
+		params[name] = true
 	}
 	for _, p := range FilterParams(Resource{Fields: sound}) {
 		if params[p.Name] {
@@ -297,6 +311,7 @@ func ValidateAll(rs []Resource) error {
 	}
 	ps = append(ps, edgeProblems(rs)...)
 	ps = append(ps, schemaIDProblems(rs)...)
+	ps = append(ps, moveIDProblems(rs)...)
 	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {
 		taken[r.Plural] = true

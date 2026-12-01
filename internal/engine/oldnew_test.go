@@ -27,7 +27,7 @@ func (a *app) patchDoc(ctx context.Context, id string, rec model.Record) (ok boo
 // A denied write of a record the actor can get is a refusal; of one it cannot get, the answer of an absent id.
 func TestRefusalOfAnInvisibleRecordIsNotFound(t *testing.T) {
 	a := newApp(t, true)
-	a.deny[model.ActionPatch] = true
+	a.deny[model.OpPatch] = true
 	ctx := as(t, "alice") // team a
 	if ok, err := a.patchDoc(ctx, a.id["da"], model.Record{"title": "x"}); ok || !isRefusal(err) {
 		t.Errorf("a denied patch of a record alice can get: %v %v, want a refusal", ok, err)
@@ -35,7 +35,7 @@ func TestRefusalOfAnInvisibleRecordIsNotFound(t *testing.T) {
 	if ok, err := a.patchDoc(ctx, a.id["db"], model.Record{"title": "x"}); ok || err != nil {
 		t.Errorf("a denied patch of a record alice cannot get: %v %v, want not found", ok, err)
 	}
-	a.deny[model.ActionPatch] = false
+	a.deny[model.OpPatch] = false
 	a.failWith = nil
 	// a new record outside the scope: a refusal on a record that can be got, not found on one that cannot
 	if ok, err := a.patchDoc(ctx, a.id["da"], model.Record{"team": "b"}); ok || !isRefusal(err) {
@@ -61,7 +61,7 @@ func TestRefusalOfAnInvisibleRecordIsNotFound(t *testing.T) {
 // A create is always a refusal; a deleted record counts as one the actor can get when the get scope shows its stored row.
 func TestRefusalOfACreateAndARestore(t *testing.T) {
 	a := newApp(t, true)
-	a.deny[model.ActionCreate], a.deny[model.ActionRestore] = true, true
+	a.deny[model.OpCreate], a.deny[model.OpRestore] = true, true
 	restore := func(user string) (bool, error) {
 		ctx := as(t, user)
 		var ok bool
@@ -103,7 +103,7 @@ func TestRuleSeesOldAndNew(t *testing.T) {
 	if ok, err := a.patchDoc(ctx, a.id["da"], model.Record{"title": "new"}); !ok || err != nil {
 		t.Fatalf("patch: %v %v", ok, err)
 	}
-	if len(a.seen) != n+1 || last().Op != model.ActionPatch {
+	if len(a.seen) != n+1 || last().Op != model.OpPatch {
 		t.Fatalf("the rule was asked %d times: %+v", len(a.seen)-n, a.seen[n:])
 	}
 	if r := last(); r.Resource != "doc" || r.Actor != "alice" { // the singular name of the type, spelt by hand: it is the object of a Casbin policy
@@ -116,19 +116,19 @@ func TestRuleSeesOldAndNew(t *testing.T) {
 		if _, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"title": "c", "team": "a"}, model.Stamp{}); err != nil {
 			return err
 		}
-		if r := last(); r.Op != model.ActionCreate || r.Old != nil || r.New["title"] != "c" {
+		if r := last(); r.Op != model.OpCreate || r.Old != nil || r.New["title"] != "c" {
 			t.Errorf("create: %+v", r)
 		}
 		if _, _, err := engine.OpDelete(ctx, tx, a.doc, a.id["da2"], model.Stamp{}, 0); err != nil {
 			return err
 		}
-		if r := last(); r.Op != model.ActionDelete || r.Old["title"] != "another a doc" || r.New != nil {
+		if r := last(); r.Op != model.OpDelete || r.Old["title"] != "another a doc" || r.New != nil {
 			t.Errorf("delete: %+v", r)
 		}
 		if _, _, err := engine.OpRestore(ctx, tx, a.doc, a.id["gone"], model.Stamp{}, 0); err != nil {
 			return err
 		}
-		if r := last(); r.Op != model.ActionRestore || r.Old["title"] != "a deleted doc" || r.Old["deleted_at"] == nil || r.New != nil {
+		if r := last(); r.Op != model.OpRestore || r.Old["title"] != "a deleted doc" || r.Old["deleted_at"] == nil || r.New != nil {
 			t.Errorf("restore: %+v", r)
 		}
 		return nil
@@ -139,13 +139,13 @@ func TestRuleSeesOldAndNew(t *testing.T) {
 	if _, _, err := a.get(ctx, a.id["da"], false); err != nil {
 		t.Fatal(err)
 	}
-	if r := last(); r.Op != model.ActionGet || r.Old != nil || r.New != nil {
+	if r := last(); r.Op != model.OpGet || r.Old != nil || r.New != nil {
 		t.Errorf("get: %+v", r)
 	}
 	if _, err := a.listIDs(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	if r := last(); r.Op != model.ActionList || r.Old != nil || r.New != nil {
+	if r := last(); r.Op != model.OpList || r.Old != nil || r.New != nil {
 		t.Errorf("list: %+v", r)
 	}
 }
@@ -226,7 +226,7 @@ func TestAPanickingRuleDoesNotTellARecordFromAnAbsentId(t *testing.T) {
 	a := newApp(t, true)
 	inner := a.doc.Policy
 	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if req.Op == model.ActionPatch {
+		if req.Op == model.OpPatch {
 			var m map[string]any
 			_ = m["x"].(string) // a type assertion on a value that is not there
 		}
@@ -278,7 +278,7 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 	}
 	a.hideDeleted = true // every read that includes deleted records is refused; the live ones are as they were
 	for _, op := range []string{"restore", "update", "patch", "delete"} {
-		a.deny[model.ActionRestore], a.deny[model.ActionUpdate], a.deny[model.ActionPatch], a.deny[model.ActionDelete] = true, true, true, true
+		a.deny[model.OpRestore], a.deny[model.OpUpdate], a.deny[model.OpPatch], a.deny[model.OpDelete] = true, true, true, true
 		for _, id := range []string{a.id["gone"], absent} {
 			if ok, err := answer(op, id); ok || err != nil {
 				t.Errorf("%s of %s with every write denied: %v %v, want not found", op, id, ok, err)
@@ -286,13 +286,13 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 		}
 	}
 	// the rule allows a restore: the scope holds the record, whatever the get of deleted records says
-	a.deny = map[model.Action]bool{}
+	a.deny = map[model.Op]bool{}
 	if ok, err := answer("restore", a.id["gone"]); !ok || err != nil {
 		t.Errorf("an allowed restore: %v %v", ok, err)
 	}
 	// the get scope with the deleted shows the record, and the rule refuses the restore: a refusal
 	a = newApp(t, true)
-	a.deny[model.ActionRestore] = true
+	a.deny[model.OpRestore] = true
 	if ok, err := answer("restore", a.id["gone"]); ok || !isRefusal(err) {
 		t.Errorf("a refused restore of a deleted record the actor can get: %v %v, want a refusal", ok, err)
 	}
@@ -303,7 +303,7 @@ func TestARuleErrorUnderANotFoundIsLogged(t *testing.T) {
 	a := newApp(t, true)
 	inner := a.doc.Policy
 	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if req.Op == model.ActionPatch {
+		if req.Op == model.OpPatch {
 			return model.Decision{}, errors.New("the rule failed on the stored record")
 		}
 		return inner(ctx, rd, req)

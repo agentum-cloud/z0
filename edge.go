@@ -64,6 +64,12 @@ func (b *EdgeBuilder) Unique() *EdgeBuilder { b.f.Unique = true; return b }
 // Immutable fixes the edge at the create: a PUT or a PATCH that moves it is refused with 400 immutable.
 func (b *EdgeBuilder) Immutable() *EdgeBuilder { b.f.Immutable = true; return b }
 
+// Part says the record is a part of the record the edge names, as a line is of an order: every write of it (create, update, patch,
+// delete, restore) bumps the version and updated_at of that record in the same transaction, so an If-Match of the whole is stale
+// once a part changed. The bump is a write of the target in the transaction of the part: no hook, no rule, no outbox message, and
+// one for each write (a /batch of three lines of one order raises its version by three). The target is not deleted with its parts.
+func (b *EdgeBuilder) Part() *EdgeBuilder { b.f.Part = true; return b }
+
 // nameOf is the resource name of a schema type, as resourceOf makes it.
 func nameOf(s Interface) (string, bool) {
 	t := reflect.TypeOf(s)

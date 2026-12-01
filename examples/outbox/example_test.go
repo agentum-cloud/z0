@@ -15,7 +15,7 @@ import (
 // Three writes of a task, three events, each handled once; the first is answered by a write back, which the handler skips.
 func Example() {
 	var fx outbox.Effects
-	app, err := z0.New([]z0.Interface{outbox.Task{}}, z0.InMemory(), z0.WithHandler(fx.Handle, "task"))
+	app, err := z0.New([]z0.Interface{outbox.Task{}}, z0.InMemory(), z0.WithHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))
 	if err != nil {
 		fmt.Println(err)
 		return

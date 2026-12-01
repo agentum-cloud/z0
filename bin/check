@@ -5,10 +5,25 @@
 # bin/check: everything that must be true before a commit is pushed. Stops at the first failure.
 # Z0_TEST_PG overrides the PostgreSQL the tests use (default: a PostgreSQL 18 at 127.0.0.1:5464, user and password z0).
 # The tests that need it fail when none answers (Z0_REQUIRE_PG); a plain go test skips them.
+#
+#   bin/check                  the full gate: every static step, every test with -race, every module. The gate of every merge.
+#   bin/check --fast [<base>]  the loop between two full gates (base defaults to origin/develop): the same static steps, but the tests
+#                              of only the packages that changed since the base, those that import them, the packages whose tests
+#                              read the tree or run the go command, and the modules that import a changed package (internal/affected
+#                              plans it). It is partial and says so: never a merge gate.
+#
+# Every test runs fresh (-count=1), in both modes: Go's test cache does not see a PostgreSQL that changed, the clock, or code that a test
+# compiles through the go command (go build, go vet, go run), so a cached pass could hide a failure.
 set -eu
 export Z0_REQUIRE_PG=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
+fast=0 base=origin/develop
+case "${1:-}" in
+"") ;;
+--fast) fast=1; base=${2:-origin/develop} ;;
+*) echo "usage: bin/check [--fast [<base>]]"; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
 free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
@@ -19,15 +34,27 @@ echo "golangci-lint"; golangci-lint run ./...
 echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
 echo "licenses";      bin/licenses -check
 echo "generate";      go run ./cmd/z0 generate -check ./examples/orders/z0/schema
-echo "go test";       go test -race -count=1 ./...
+if [ "$fast" = 1 ]; then
+	plan=$(go run ./internal/affected "$base")
+	pkgs=$(echo "$plan" | awk '$1 == "run" && $2 == "pkg" {print $3}')
+	echo "$plan" | awk '{k = $1 " " $2; sub(/^github.com\/agentum-cloud\/z0\/?/, "", $3); l[k] = l[k] " " ($3 == "" ? "." : $3)}
+		END {print "fast: ran packages:" l["run pkg"]; print "fast: skipped packages:" l["skip pkg"]; print "fast: ran modules:" l["run mod"]; print "fast: skipped modules:" l["skip mod"]}'
+	echo "go test (changed)"; [ -z "$pkgs" ] || go test -race -count=1 $pkgs
+else
+	echo "go test";       go test -race -count=1 ./...
+fi
+# the tests of a module run in the full gate and when --fast says the change reaches it; its vet and lint always run
+wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
 # each module of contrib/ is a module of its own (z0 must not depend on Casbin or a JOSE library): ./... above does not reach them
 for m in casbin oidc identity; do
-	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./... && go test -race -count=1 ./...)
+	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./...)
+	if wanted "contrib/$m"; then (cd "contrib/$m" && go test -race -count=1 ./...); fi
 done
 # the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
 echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
 # the identity example likewise; its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs here too
-echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./... && go test -tags e2e -count=1 .)
+echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
+if wanted examples/identity; then (cd examples/identity && go test -tags e2e -count=1 .); fi
 # the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
 echo "examples/identity migrations"
 for f in contrib/identity/migrations/*.sql; do
@@ -35,4 +62,4 @@ for f in contrib/identity/migrations/*.sql; do
 	cmp "$f" examples/identity/z0/migrations/*_"${b#*_}"
 done
 [ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
-echo "bin/check: ok"
+if [ "$fast" = 1 ]; then echo "bin/check --fast: ok (partial: run bin/check before the merge)"; else echo "bin/check: ok"; fi

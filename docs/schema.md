@@ -113,6 +113,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Min(n)`, `Max(n)` | bound an Int |
 | `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
 | `Immutable()` | a create sets the field and no later write changes it: a replace or a patch that ends with another value (a hook's change too) is a 400 `invalid_record` with the code `immutable` at the field; the same value, or a patch that leaves it out, is fine; a delete and a restore are not affected; the explorer, `_fields` (`immutable`) and the OpenAPI description say so; z0 adds no database rule, a trigger is yours |
+| `Part()` | the record is a part of the one the edge names, as a line is of an order: every write of it bumps the version of that one, in the same transaction ([relations.md](relations.md#a-part-of-a-whole)). Experimental |
 | `Secret()` | the client writes the field and no answer holds it: see Secret below |
 | `Values(v...)` | the values of an Enum; on any other field it is an error |
 
@@ -146,7 +147,22 @@ ones it is 400), and it is not promised across releases.
 - A PUT that leaves a Secret out keeps the stored value, so the client that reads a record and sends it back loses nothing; `null` removes it, or is a 400 when the field is required. A patch checks only the Secret members it sends: a stored value is not held to a limit raised later.
 - A Secret cannot be `Filter`, `Sort`, `Unique` (alone or in an `Indexes()` tuple), `Immutable`, have a `Default` or `Values`, or be an edge: each would answer with its value, or say whether a guess is right. The schema is refused, exit 1, naming the field.
 - A rule whose scope names a Secret (`Allow(Eq("pin", ...))`) is refused with a 403: the cursor binds a digest of the filter values, so a list scoped on a PIN would be an oracle of it.
+- A module that copies the columns of a record (an audit trigger) asks each field `f.Info()`: `FieldInfo{Name, Kind, Secret}` (Experimental), and leaves a Secret one out.
 - It is not encryption at rest: the column holds the value as sent, so hash a password in a Hook before it is stored. z0 scrubs no log: a Hook or a Rule that logs `rec` logs the value, and an error message of yours that holds it is shown. A write rule that decides on a Secret leaks one bit by its 403, and a rule that computes its scope from a Secret of a record it read, or a Hook that copies one into a public member, is the app's to avoid. The text of a database error (a `detail` that quotes the row) is a separate matter.
+
+### Generated
+
+`Generated()` is for a value the database provides: a number given by a `BEFORE INSERT` trigger, a total computed from the same row, a column default. The field is a plain nullable column of the migration; the trigger (or the default) is a hand-written file (see "Rules in the database").
+
+- A client cannot write it. A create that names it (with any value, `null` too), and a replace or a patch that names it with a value other than the stored one, answer `400 invalid_record` with the field code `generated`; one that repeats the stored value is fine, so a client may send back what it read.
+- z0 leaves its column out of the `INSERT` and the `UPDATE`, so the database provides it, and every write reads its row back (`RETURNING`): the answer of a create, a replace and a patch, its `ETag` and its outbox message come from the stored row, and so do a get and a list. A trigger that numbers a record is in the `201`.
+- A replace or a patch never clears it. A create does not require it: it is `Optional()`. A Hook cannot set it: z0 puts back what it had.
+- It cannot be `Secret()` or have a `Default`: the schema is refused, exit 1, naming the field.
+- The memory store (`Z0_STORE=memory`, `InMemory()`) runs no trigger, so the field stays empty there.
+- A trigger that changes a declared column of a stored row without bumping `version` (an `AFTER` trigger, a trigger of another table, SQL run around z0) gives two bodies the same strong `ETag`. A `BEFORE` trigger on the row being written is safe: z0 sets `version` in the same write.
+- What the author gives the column survives the migrations: a trigger, a column default and a PostgreSQL generated column (`GENERATED ALWAYS AS`, with the column type z0 declares) in a hand-written file. `migrate check`, `diff` and the start check ignore the default and the generated expression of the column of a `Generated` field, so no `DROP DEFAULT` or `DROP EXPRESSION` is written. A field that is not `Generated` is still held to its declaration.
+- A Rule and a Hook see the record z0 builds, before the database changes it: a scope on a `Generated` field (`Eq("region", "eu")`) never allows a create, and a trigger that changes a column the scope names can move the row out of the actor's scope after the check, although the answer shows it. Scope on fields the client writes.
+- There is no `ReadOnly()`. A field the client cannot write and the database does not provide is kept by a Hook or a Rule, and `Generated()` is the one case z0 itself must know.
 
 ### Text
 
@@ -199,6 +215,15 @@ What z0 does with it:
 - Adding an edge to a resource that has rows: a required column cannot be added to them (`go run . migrate lint` says so,
   MF103). Declare the edge `Optional()` first, fill the column with the ids of live customers, then drop `Optional()`.
 
+### Writers
+
+A method `Writers() bool` that returns true makes the table of the resource keep who wrote each record: one more column, `z0_writers`
+(a nullable `jsonb`: an array of `{"actor", "via"}`), holds the distinct writers that created, changed, deleted or restored the record, or a record that is a `Part` of it (at any depth of the chain),
+in the order of their first write. A writer is an `actor`, the person or program the write was made for (what `created_by` holds), and a `via`, the agent that made it for them (absent when the actor acted themselves): a person and their agent are two writers, so a rule can count the person who only instructed an agent, or not. z0 takes the `via` from `Principal.Via` (a string) set by the verifier of `WithAuth` (a free claim named `via` is ignored), and records nothing else about a principal: its kind (person, agent, service) is a later seam. It is written in the same UPDATE as the write, never reset, never in an answer and never set by a
+client, and a rule or a hook reads it as `Request.Writers`
+([policy.md](policy.md#separation-of-duties-the-writers-of-a-record), as `[]z0.Author`). A resource that does not ask has no column and pays nothing. An
+existing table that asks later gets the column from `migrate diff` (nullable). Its old rows keep NULL, the empty set: the set holds the writers from the opt-in on, so a rule that needs the history of old records must not rely on it; [policy.md](policy.md#separation-of-duties-the-writers-of-a-record) gives the statement that seeds it from `created_by` and `updated_by`. Experimental.
+
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 
 A resource may have edges and no field: its `Fields()` returns nothing. A resource with neither is refused.
@@ -234,7 +259,7 @@ edge `tag` stands for its field `tag_id`). The single `Unique()` of a field is t
 
 ### Hooks
 
-A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch. Use it to
+A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch, and to refuse a delete and a restore. Use it to
 fill the owner from the actor, to derive a field from others, or to refuse across fields:
 
 ```text
@@ -255,8 +280,59 @@ The same hook is in `examples/policy`, and runs there. The contract:
 
 - `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
   it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
-  for a create). The hook has no `Reader` and changes nothing else.
-- It runs in the transaction, so it must be **pure**: a serialization failure runs it again. Side effects belong in the outbox.
+  for a create). The hook changes nothing else but through the `Writer` below.
+- It can read: `z0.ReaderFrom(ctx)` is the `Reader` a rule gets (`Get`, `List`; raw, no policy applies), in the transaction of the write,
+  so a record the write or the item before it in a `/batch` changed is read as changed (there is no memo). It is valid only inside
+  the hook call: a `Reader` the hook keeps answers an error afterwards. Return an error of the `Reader` as it is, so that a
+  serialization failure is retried (z0 returns it so, whatever the hook does with it).
+  ```text
+  lines, err := z0.ReaderFrom(ctx).List("order_line", 1, z0.Eq("order_id", rec["id"]))
+  if err == nil && len(lines) == 0 {
+  	err = errors.New("an order with no lines cannot be submitted") // 422 hook_refused, with this text
+  }
+  ```
+- The hook of a create, an update or a patch (a named move is a patch) may **write other records**: `z0.WriterFrom(ctx)` is a `Writer` with
+  `Create(resource, rec) (id, err)`, `Update(resource, id, rec)`, `Patch(resource, id, patch)`, `Delete(resource, id)` and
+  `Restore(resource, id)`, the resource by its name as the `Reader` takes it. An invoice that is submitted writes its ledger lines:
+  ```text
+  func (Invoice) Hook() z0.Hook {
+  	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+  		if req.Move != "submit" {
+  			return nil
+  		}
+  		_, err := z0.WriterFrom(ctx).Create("ledger_line", map[string]any{"invoice_id": rec["id"], "amount": rec["total"]})
+  		return err
+  	}
+  }
+  ```
+  - *When.* A call checks what it can at once (the resource exists, the body is valid, the caps below) and **queues** the write. The queue
+    runs after the write of the hook is stored, in the order of the calls, in the same transaction and as the same actor (and the same
+    agent, instant and request id). A `Create` answers the id the record gets: the one in `rec`, else a new UUID version 4.
+    A `Patch` of an edge is a move, as a client's patch is: `req.Move` of the hook of the inner resource names it, as it does for a raw
+    `PATCH` of a client; there is no `Move` method and no bulk one (a loop). A body may hold Go numbers (`int`, `int64`, `float64`...): they
+    are read as a JSON body would carry them. The Writer may be used from goroutines of the hook: its calls are serialized.
+  - *What it runs through.* Each write goes through the code a client's write does: the Hook of its resource (which may write in
+    turn), its Rule and scope (the actor needs the right to the ledger line, not only to the invoice, and a token needs the scope
+    of `ledger_line:create`), its moves and `Strict`, the `Part` bump of its parents, its writers set and its outbox message.
+    Nothing is skipped. The Rule sees the write that asked for it as `Request.Outer`
+    ([policy.md](policy.md#a-write-only-through-another-write)). There is no `If-Match` and no `Idempotency-Key` on an inner write.
+  - *What it sees.* The queue runs after the write is stored, so an inner write sees the record of the hook (a `Ref` to it resolves) and a Rule reads it.
+    The answer of the client's write is the record read again after the queue ran: a `Part` line that bumped the invoice is in its
+    `version` and `ETag`, equal to a `GET` right after.
+  - *Caps (tuning, not promised).* The writes nest at most 4 deep below the client's write, a client's write asks for at most 1,000 in all, and a
+    write to a record (resource, id) that the write already made, or an inner write already made, is refused. Each is a 422
+    `hook_refused` with a fixed text, logged once at error level.
+  - *Errors.* The first fault of an inner write fails the **whole** write, whatever the hook does with the error it gets (swallowing it
+    changes nothing), and nothing is committed: not the record, not the lines, not an outbox message. The answer is what that write would answer
+    alone: 403 (a Rule, or `insufficient_scope` with its challenge), 404, 409, or the 422 `hook_refused` of the hook of the
+    inner resource with its text. A body the hook built that is not valid, or a move the moves or `Strict` refuse, is a 422 `hook_refused`
+    "the hook wrote an invalid <resource>", not a 400: the client never sent it. A serialization failure runs the whole write again, and the lines are written once.
+  - *Where it is valid.* Only inside the call of such a hook. The `Writer` of the hook of a delete or a restore, of a Rule, of any other
+    context and one the hook kept after it returned answers `z0.ErrNoWriter` on every call. A replay of an `Idempotency-Key` runs no hook, so no line is written twice.
+  - *The outbox.* Each inner write leaves its own message in the same commit, with the `RequestID` of the write that asked for it
+    ([outbox.md](outbox.md)).
+- Besides those writes the hook has **no side effect**: it is not a pure function of its arguments, a serialization failure runs it again and what it
+  read may then differ. Other effects belong in the outbox.
 - Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
   other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
   that record must be in the scope of the rule.
@@ -266,13 +342,38 @@ The same hook is in `examples/policy`, and runs there. The contract:
   the usual 400 `invalid_record`.
 - A field the hook fills must be `Optional()` or have a `Default`: a body is checked for required fields before the engine, so it is
   a 400 before the hook runs.
-- A delete and a restore run no hook, and neither does an idempotent replay. `/batch` and the MCP `run` tool call the same code.
+- A delete and a restore run the hook **to refuse only**: `req.Op` is `z0.OpDelete` or `z0.OpRestore`, `req.Old` and `rec` are the stored record
+  (`rec` a copy), and an error is the 422 `hook_refused` with its text ("a posted invoice cannot be deleted"). A change the hook makes to
+  `rec` is refused too: a 422 `hook_refused` with the text "the hook may only refuse a delete" (or restore) and one log line at error level,
+  never a 500, so its author learns at once. Where the actor cannot get the record it is the 404 of any refusal. A restore of a record that is
+  live changes nothing and asks no hook. An idempotent replay (the same `Idempotency-Key`) runs no hook. The probe that draws a hypermedia
+  document runs no hook, so a control may be offered that the hook refuses. `/batch` and the MCP `run` tool call the same code.
+
+### Moves
+
+A schema names the steps of an Enum field with a method `Moves() []z0.Move`:
+
+```text
+func (Order) Moves() []z0.Move {
+	return []z0.Move{
+		z0.MoveTo("pay", "status", "paid").From("new"),
+		z0.MoveTo("cancel", "status", "cancelled").From("new", "paid").Input("cancel_reason").HighImpact(),
+		z0.MoveAny("reopen", "status"), // from any state, to the value of the body's `status`
+	}
+}
+```
+
+Each move is `POST /orders/{id}/pay` (a live record, `If-Match` required, an Idempotency-Key, a body of the Input fields only; no body, and no Content-Type, is the empty object, so a move with nothing to input, or only optional input, is posted bare), a control of the hypermedia document on a record whose value is in `From` (with `fields` for the input), an operation `pay` of `/batch` and a tool of MCP. A write that makes a declared edge by any route, a PATCH too, is that move: `Request.Move` names it for the Rule and the outbox (`Event.Move`), and for Casbin the act is the move's name instead of `patch`. A write that makes the moves of two fields, or is not the move a route names, is a 400 `invalid_record` with the field code `move_refused`; a move plus an edit of another field asks the Rule twice (the move, then the plain `patch`) and needs both. A reason is a field (`cancel_reason`), named by `Input`. Refused at start: a name among `create get list update patch delete restore read search batch mcp healthz` or one that makes another operation's id, two moves with one name or one (field, from, to), a move that goes nowhere, a value outside the Enum, and an Input that is not a mutable field of the record, is the move's own field or is another move's. `HighImpact()` marks a move that pays, deletes or sends outside, for the code that activates and approves.
+
+`Enum("status").Values(...).Default("new").Strict()` closes the field: a record starts at the Default (a create with another value is refused) and the value then changes only by an edge a move declares (a `MoveAny` is every edge) or, from a value that is no longer in `Values`, back to the Default. A PATCH or a PUT that ends in any other value is the same 400 `move_refused`, said after the version, the Hook and the Rule; a PUT that leaves the field out sets the Default, so it is refused unless the record is at the Default or an edge leads there. A delete and a restore keep the value, and a `/batch` judges its items in order. Under two racing writes the loser is run again on the state the winner left: 412 with its `If-Match`, else `move_refused` or a legal second step. Strict is refused at start without a Default or a move, and on an Optional, Immutable or Generated field.
+
+How the status, the moves, the controls, anonymous reads, the retry and the outbox fit together is told in [lifecycle.md](lifecycle.md).
 
 ## 3. Run
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.
 
-To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns an `*App`: an `http.Handler` (the API, `/openapi.json`, the explorer and `/mcp`, behind the guard below) that you mount on your own server. `Close` stops what `New` started. `WithPool(pool)` hands it your `*pgxpool.Pool` (`Close` leaves it open) and `InMemory()` keeps the records in memory; with neither, the environment decides, and both are refused. `z0.WithActor(ctx, id)` puts the actor on a request context, in a middleware of yours: it fills `created_by` and `updated_by` and owns the `Idempotency-Key`s. A resource declares who may do what with a `Policy() z0.Rule` method: [policy.md](policy.md). `z0.WithHandler(h, resources...)` hands every successful write of those resources (all when none is named) to your function as an event, from the transaction of the write, at least once, with the API to write back through: [outbox.md](outbox.md).
+To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns an `*App`: an `http.Handler` (the API, `/openapi.json`, the explorer and `/mcp`, behind the guard below) that you mount on your own server. `Close` stops what `New` started. `WithPool(pool)` hands it your `*pgxpool.Pool` (`Close` leaves it open) and `InMemory()` keeps the records in memory; with neither, the environment decides, and both are refused. `z0.WithActor(ctx, id)` puts the actor on a request context, in a middleware of yours: it fills `created_by` and `updated_by` and owns the `Idempotency-Key`s. A resource declares who may do what with a `Policy() z0.Rule` method: [policy.md](policy.md). `z0.WithHandler(z0.Handler{Name: "mail", Func: h, Resources: []string{"order"}})` hands every successful write of those resources (all when `Resources` is empty) to your function as an event, from the transaction of the write, at least once, with the API to write back through: [outbox.md](outbox.md).
 
 | Command | Does |
 |---|---|
@@ -294,7 +395,7 @@ The environment says where the records are kept:
 | Variable | Meaning |
 |---|---|
 | `DATABASE_URL` | a PostgreSQL whose tables your team made from `ddl` or the migrations |
-| `Z0_STORE=memory` | keeps the records in memory, lost at exit |
+| `Z0_STORE=memory` | development only: keeps the records in memory, lost at exit; it runs no trigger, so a rule that lives in a trigger does not run on it |
 | `PORT` | binds `localhost:PORT` (`localhost:8080` when neither this nor `Z0_LISTEN` is set) |
 | `Z0_LISTEN=host:port` | binds as given (`:8080` is every interface); with `PORT` too, `Z0_LISTEN` wins (a PaaS presets `PORT`) and `serve` says so on stderr |
 | `Z0_ALLOWED_HOSTS` | comma list of the names accepted as `Host` besides `localhost` and IP addresses (the public name of a deployment behind a proxy that forwards it); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`); an entry that is not a plain name, only letters, digits, `-`, `_` and `.` (a wildcard, a port, a URL), is refused at start, exit 2, naming the entry |

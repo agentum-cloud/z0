@@ -14,45 +14,78 @@ import (
 	"time"
 )
 
-// Action is what a request does to a resource: the operation a Rule is asked about.
-type Action string
+// Op is what a request does to a resource: the operation a Rule is asked about.
+type Op string
 
 const (
-	ActionGet     Action = "get"
-	ActionList    Action = "list"
-	ActionCreate  Action = "create"
-	ActionUpdate  Action = "update"
-	ActionPatch   Action = "patch"
-	ActionDelete  Action = "delete"
-	ActionRestore Action = "restore"
+	OpGet     Op = "get"
+	OpList    Op = "list"
+	OpCreate  Op = "create"
+	OpUpdate  Op = "update"
+	OpPatch   Op = "patch"
+	OpDelete  Op = "delete"
+	OpRestore Op = "restore"
 )
+
+// Ops lists every Op: a move may not take any of these names (ReservedMoves), and TestEveryOpIsReservedForMoves fails when
+// a constant above is added and not listed here.
+var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}
 
 // Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and
-// after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form.
+// after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form. At is the
+// time of the request, set once by the handler: the rules and hooks of one request, and of the probe that draws a document, see
+// one instant. Writers is the stored set of the actors that wrote the record of Old, or a part of it (an edge with Part), for a resource
+// that keeps one (a method Writers() bool that returns true); nil for a create, a get, a list and a resource that keeps none.
+// Move is the name of the declared move the write is ("" for none): the one a route names, or else the edge the final Old and New
+// make, whichever route the write came by. ID is the id of the request, set once by the caller of the engine ("" when none is set).
+// Outer is nil for a client's write; for a write a Hook made through its Writer it is the request of the write that hook belongs to,
+// as its Rule saw it (its own Outer goes up the chain), so a Rule can allow a write only through another one.
 type Request struct {
 	Resource, Actor string
-	Op              Action
-	IncludeDeleted  bool
-	Old, New        map[string]any
+	// Anonymous is true for a visitor: a request with no Authorization header, let in by WithAnonymous and by the resource's Public.
+	// Actor is "" then, and there is no Principal.
+	Anonymous      bool
+	Op             Op
+	Move           string
+	ID             string
+	IncludeDeleted bool
+	Old, New       map[string]any
+	At             time.Time
+	Writers        []Author
+	Outer          *Request
 }
 
-// Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have. Its members are
-// not exported, so it can be made only by CondEq and CondIn; Resource.Scope turns it into a Filter of the field's type.
+// Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
+// tree (Any, All, Exists) with its own conditions. Its members are not exported, so it can be made only by the Cond functions;
+// Resource.Scope turns it into a Where of the field's type.
 type Cond struct {
 	field string
-	op    Op
+	op    Cmp
 	vals  []any
+	subs  []Cond // a node's conditions
+	res   string // Exists: the resource whose records are asked; field is its Ref to this one
 }
 
 // CondEq is the condition field = v.
-func CondEq(field string, v any) Cond { return Cond{field, Eq, []any{v}} }
+func CondEq(field string, v any) Cond { return Cond{field: field, op: Eq, vals: []any{v}} }
 
 // CondIn is the condition that field is one of vs (one to MaxLimit values).
-func CondIn(field string, vs ...any) Cond { return Cond{field, In, slices.Clone(vs)} }
+func CondIn(field string, vs ...any) Cond { return Cond{field: field, op: In, vals: slices.Clone(vs)} }
 
 // CondCmp is the condition field op v, op being Gt, Gte, Lt or Lte; Scope refuses it on a field whose type has no order.
-func CondCmp(field string, op Op, v any) Cond { return Cond{field, op, []any{v}} }
+func CondCmp(field string, op Cmp, v any) Cond { return Cond{field: field, op: op, vals: []any{v}} }
+
+// CondAny is the condition that at least one of cs holds: false for none.
+func CondAny(cs ...Cond) Cond { return Cond{op: Any, subs: slices.Clone(cs)} }
+
+// CondAll is the condition that every one of cs holds: true for none.
+func CondAll(cs ...Cond) Cond { return Cond{op: All, subs: slices.Clone(cs)} }
+
+// CondExists is the condition that a live record of resource, whose field (a Ref to the record asked) holds its id, satisfies every c.
+func CondExists(resource, field string, cs ...Cond) Cond {
+	return Cond{field: field, op: Exists, res: resource, subs: slices.Clone(cs)}
+}
 
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
 // refuses.
@@ -86,7 +119,7 @@ type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
 // A Hook completes or refuses the record of a create, an update and a patch, before the rule is asked about it: req has the
 // Resource, the Actor, the Op and Old (the stored record; nil for a create), and rec is a copy of the new record, with its system
 // fields, in the Record form. The hook changes rec (the engine takes it back when the hook returns nil); an error refuses the write.
-// It must be pure: the transaction may run again, and the hook with it. It has no Reader.
+// It reads through ReaderFrom(ctx) and has no side effect: the transaction may run again, and the hook with it.
 type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
 // ErrForbidden matches the error of a request a policy refused; the error itself is a *Refusal.
@@ -149,9 +182,28 @@ const MaxScopes = 32
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
 // a Ref nor an Enum nor id, created_by or updated_by, is an error: a scope is never guessed.
-func (r Resource) Scope(conds []Cond) ([]Filter, error) {
-	var fs []Filter
+func (r Resource) Scope(conds []Cond) ([]Where, error) { return r.scope(conds, 0, &scopeSize{}) }
+
+// scopeSize is what a tree has used of its bounds.
+type scopeSize struct{ nodes, exists int }
+
+func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
+	var fs []Where
 	for _, c := range conds {
+		node := c.op == Any || c.op == All || c.op == Exists
+		if node || depth > 0 { // the conditions of a tree are counted; the filters of a flat AND, as before, are not
+			if size.nodes++; size.nodes > MaxScopeNodes {
+				return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
+			}
+		}
+		if node {
+			f, err := r.node(c, depth, size)
+			if err != nil {
+				return nil, err
+			}
+			fs = append(fs, f)
+			continue
+		}
 		t, enum, ok := r.fieldType(c.field)
 		if !ok {
 			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
@@ -159,14 +211,14 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 		if f, _ := r.Field(c.field); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
 			return nil, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, c.field)
 		}
-		if !Ops[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
+		if !Cmps[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, c.field)
 		}
 		if slices.Contains(rangeOps, c.op) && !ordered(t) {
-			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Ops[c.op].Words)
+			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Cmps[c.op].Words)
 		}
-		if c.op == In && (len(c.vals) == 0 || len(c.vals) > MaxLimit) {
-			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxLimit)
+		if c.op == In && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
+			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
 		}
 		vals := make([]any, len(c.vals))
 		for i, v := range c.vals {
@@ -176,7 +228,7 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 			}
 			vals[i] = x
 		}
-		f := Filter{Field: c.field, Type: t, Op: c.op}
+		f := Where{Field: c.field, Type: t, Cmp: c.op}
 		if c.op == In {
 			f.Value = vals
 		} else {
@@ -185,6 +237,31 @@ func (r Resource) Scope(conds []Cond) ([]Filter, error) {
 		fs = append(fs, f)
 	}
 	return fs, nil
+}
+
+// node is Scope of an Any, an All or an Exists: its conditions are those of r, or of the resource an Exists asks.
+func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
+	if depth++; depth > MaxScopeDepth {
+		return Where{}, fmt.Errorf("the scope of %s nests Any, All and Exists deeper than %d", r.Name, MaxScopeDepth)
+	}
+	w, in := Where{Cmp: c.op}, r
+	if c.op == Exists {
+		t, ok := r.Peers[c.res]
+		if !ok {
+			return Where{}, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", c.res)
+		}
+		if f, ok := t.Field(c.field); !ok || f.Type != Ref || f.Target != r.Name {
+			return Where{}, fmt.Errorf("the scope asks for %s records by %q, which is not a Ref to %s", t.Name, c.field, r.Name)
+		}
+		if size.exists++; size.exists > MaxScopeExists {
+			return Where{}, fmt.Errorf("the scope of %s has more than %d Exists", r.Name, MaxScopeExists)
+		}
+		t.Peers = r.Peers // a peer has none of its own
+		w.Field, w.Type, w.Resource, in = c.field, Ref, t.Name, t
+	}
+	sub, err := in.scope(c.subs, depth, size)
+	w.Sub = sub
+	return w, err
 }
 
 // fieldType is the type of a field of r, and whether it has an Enum.
@@ -241,25 +318,114 @@ func recordValue(t Type, v any) (any, bool) {
 	return ParamValue(t, s)
 }
 
-// Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing. It is the one place a filter is
-// tested in memory: a Store keeps its own list, and the engine uses this for the record it has in hand.
-func Matches(fs []Filter, rec Record) bool {
+// Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing, which for a tree of Any and All (no
+// Not) is what SQL's three-valued logic decides too. It is the one place a filter is tested in memory: a Store keeps its own
+// list, and the engine uses this for the record it has in hand. An Exists asks tx, so tx may be nil only for filters that have none;
+// the answer is that of a List with the same filters, deleted records out.
+func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
 	for _, f := range fs {
-		v := rec[f.Field]
-		if v == nil {
-			return false
-		}
-		op := Ops[f.Op]
-		if !op.List {
-			if !op.Holds(Compare(f.Type, v, f.Value)) {
-				return false
-			}
-			continue
-		}
-		xs, _ := f.Value.([]any)
-		if !slices.ContainsFunc(xs, func(x any) bool { return op.Holds(Compare(f.Type, v, x)) }) {
-			return false
+		if ok, err := holds(tx, f, rec); err != nil || !ok {
+			return false, err
 		}
 	}
-	return true
+	return true, nil
+}
+
+func holds(tx Tx, f Where, rec Record) (bool, error) {
+	switch f.Cmp {
+	case Any:
+		for _, s := range f.Sub {
+			if ok, err := holds(tx, s, rec); err != nil || ok {
+				return ok, err
+			}
+		}
+		return false, nil
+	case All:
+		return Matches(tx, f.Sub, rec)
+	case Exists:
+		id, _ := rec["id"].(string)
+		if id == "" { // a record with no id has nothing that points at it
+			return false, nil
+		}
+		if tx == nil {
+			return false, errors.New("an Exists needs the transaction")
+		}
+		recs, err := tx.List(f.Resource, Query{
+			Filters:   []Where{{Field: f.Field, Type: Ref, Cmp: Eq, Value: id}, {Cmp: All, Sub: f.Sub}},
+			SortField: "created_at", SortType: Time, Limit: 1,
+		})
+		return len(recs) > 0, err
+	}
+	v := rec[f.Field]
+	if v == nil {
+		return false, nil
+	}
+	op := Cmps[f.Cmp]
+	if !op.List {
+		return op.Holds(Compare(f.Type, v, f.Value)), nil
+	}
+	xs, _ := f.Value.([]any)
+	return slices.ContainsFunc(xs, func(x any) bool { return op.Holds(Compare(f.Type, v, x)) }), nil
+}
+
+type readerKey struct{}
+
+// WithReader returns a context that carries rd, the Reader of the hook being called.
+func WithReader(ctx context.Context, rd Reader) context.Context {
+	return context.WithValue(ctx, readerKey{}, rd)
+}
+
+// ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.
+var ErrNoReader = errors.New("z0: ReaderFrom is valid only inside a hook call")
+
+type noReader struct{}
+
+func (noReader) Get(string, string) (map[string]any, bool, error) { return nil, false, ErrNoReader }
+func (noReader) List(string, int, ...Cond) ([]map[string]any, error) {
+	return nil, ErrNoReader
+}
+
+// ReaderFrom returns the Reader the context of a hook carries; the context of anything else gets a Reader that answers ErrNoReader.
+func ReaderFrom(ctx context.Context) Reader {
+	if rd, ok := ctx.Value(readerKey{}).(Reader); ok {
+		return rd
+	}
+	return noReader{}
+}
+
+// Writer is what a Hook writes through: the writes it asks for are queued and run after the write of the hook is stored, in the
+// transaction of the write, as the actor of the write.
+type Writer interface {
+	Create(resource string, rec map[string]any) (id string, err error)
+	Update(resource, id string, rec map[string]any) error
+	Patch(resource, id string, patch map[string]any) error
+	Delete(resource, id string) error
+	Restore(resource, id string) error
+}
+
+type writerKey struct{}
+
+// WithHookWriter returns a context that carries w, the Writer of the hook being called.
+func WithHookWriter(ctx context.Context, w Writer) context.Context {
+	return context.WithValue(ctx, writerKey{}, w)
+}
+
+// ErrNoWriter is what the Writer of a context that carries none answers: WriterFrom was called outside the hook of a create, an
+// update or a patch, or after the hook returned.
+var ErrNoWriter = errors.New("z0: WriterFrom is valid only inside the hook call of a create, an update or a patch")
+
+type noWriter struct{}
+
+func (noWriter) Create(string, map[string]any) (string, error) { return "", ErrNoWriter }
+func (noWriter) Update(string, string, map[string]any) error   { return ErrNoWriter }
+func (noWriter) Patch(string, string, map[string]any) error    { return ErrNoWriter }
+func (noWriter) Delete(string, string) error                   { return ErrNoWriter }
+func (noWriter) Restore(string, string) error                  { return ErrNoWriter }
+
+// WriterFrom returns the Writer the context of a hook carries; the context of anything else gets a Writer that answers ErrNoWriter.
+func WriterFrom(ctx context.Context) Writer {
+	if w, ok := ctx.Value(writerKey{}).(Writer); ok {
+		return w
+	}
+	return noWriter{}
 }

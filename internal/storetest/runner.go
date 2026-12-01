@@ -96,7 +96,7 @@ func emissionOfTheOps(t *testing.T, s model.Store) {
 	if len(got) != 5 {
 		t.Fatalf("%d messages after five writes, want 5", len(got))
 	}
-	for i, op := range []string{"create", "update", "patch", "delete", "restore"} {
+	for i, op := range []model.Op{model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {
 		m := got[i]
 		if m.Op != op || m.Version != int64(i+1) || m.RecordID != id || m.Resource != "order" || m.Actor != "alice" || m.Attempts != 1 {
 			t.Errorf("message %d = %+v, want op %s version %d of %s", i, m, op, i+1, id)
@@ -322,7 +322,9 @@ func runnerTerminates(t *testing.T, s model.Store) {
 }
 
 // runnerRace: eight runners take 200 messages, and a handler that counts the ids it gets sees every id once (each message
-// is held by one runner), as a handler that deduplicates by id would under repeated delivery.
+// is held by one runner), as a handler that deduplicates by id would under repeated delivery. A claim that PostgreSQL could not
+// serialize in 10 tries answers model.ErrContention with worked false and the message still pending: Runner.Run logs it and asks again, and so does
+// this test (8 runners at one index head clash often enough to use all 10 tries in one run of five). Any other error fails it.
 func runnerRace(t *testing.T, s model.Store) {
 	const total = 200
 	var ms []model.Message
@@ -348,6 +350,9 @@ func runnerRace(t *testing.T, s model.Store) {
 		wg.Go(func() {
 			for {
 				worked, err := r.Step(t.Context())
+				if errors.Is(err, model.ErrContention) && !worked { // a Done that ran out of tries has delivered and left the message claimed: a failure
+					continue
+				}
 				if err != nil {
 					t.Error(err)
 					return

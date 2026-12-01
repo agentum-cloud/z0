@@ -25,7 +25,7 @@ func TestTheGoAPIGolden(t *testing.T) {
 	for _, g := range files(t) {
 		ast.Inspect(g.f, func(n ast.Node) bool {
 			if ts, ok := n.(*ast.TypeSpec); ok && !g.test && filepath.Dir(g.path) == "../.." && ts.Assign.IsValid() && ts.Name.IsExported() && strings.HasPrefix(types.ExprString(ts.Type), "model.") {
-				aliased[ts.Name.Name] = true
+				aliased[strings.TrimPrefix(types.ExprString(ts.Type), "model.")] = true // by the type it names: z0.Filter is model.Cond
 			}
 			return true
 		})
@@ -52,6 +52,9 @@ func TestTheGoAPIGolden(t *testing.T) {
 				key, d.Body, d.Doc = d.Name.Name, nil, nil
 				if d.Recv != nil {
 					recv := strings.TrimPrefix(types.ExprString(d.Recv.List[0].Type), "*")
+					if !ast.IsExported(recv) {
+						continue // a method of an unexported type is no API (cacheWriter.Flush)
+					}
 					key = recv + "." + key
 					if !root && !aliased[recv] {
 						continue
@@ -103,5 +106,19 @@ func TestTheGoAPIGolden(t *testing.T) {
 	}
 	if want := read(t, "internal/repo/testdata/api.txt"); got != want {
 		t.Fatal("the Go API differs from internal/repo/testdata/api.txt: review the change, then rerun with Z0_UPDATE=1")
+	}
+}
+
+// TestTheGoAPIGoldenSkipsUnexportedReceivers: the golden lists no method of an unexported type (it is not API, and a rename of
+// the type must not move the golden).
+func TestTheGoAPIGoldenSkipsUnexportedReceivers(t *testing.T) {
+	for _, l := range strings.Split(read(t, "internal/repo/testdata/api.txt"), "\n") {
+		if rest, ok := strings.CutPrefix(l, "func ("); ok {
+			recv, _, _ := strings.Cut(rest, ")") // "c *cacheWriter", "pos" or "App"
+			f := strings.Fields(recv)
+			if name := strings.TrimPrefix(f[len(f)-1], "*"); !ast.IsExported(name) {
+				t.Errorf("the golden lists a method of the unexported type %s: %s", name, l)
+			}
+		}
 	}
 }

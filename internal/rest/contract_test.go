@@ -36,7 +36,7 @@ func TestTheProblemCodesHaveTheirStatuses(t *testing.T) {
 	}{
 		{model.ErrPreconditionFailed, 412, "precondition_failed"}, {errKeyReused, 422, "key_reused"}, {errKeptLater, 503, "outcome_unknown"},
 		{model.ErrContention, 409, "contention"}, {model.ErrOutcomeUnknown, 503, "outcome_unknown"}, {model.ErrForbidden, 403, "forbidden"},
-		{model.ErrNotFound, 404, "not_found"}, {&engine.Refused{Msg: "no"}, 422, "hook_refused"}, {&engine.Invalid{Msg: "no"}, 400, "invalid_record"},
+		{model.ErrNotFound, 404, "not_found"}, {&engine.HookRefusal{Msg: "no"}, 422, "hook_refused"}, {&engine.Invalid{Msg: "no"}, 400, "invalid_record"},
 	} {
 		if status, code, _, known := problemFor(c.err); !known || status != c.status || code != c.code {
 			t.Errorf("%v: %d %q, want %d %q", c.err, status, code, c.status, c.code)

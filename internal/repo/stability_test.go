@@ -99,6 +99,16 @@ func surfaces(t *testing.T) map[string]string {
 	}
 	for _, g := range files(t) {
 		in := func(suffix string) bool { return strings.HasSuffix(g.path, suffix) }
+		consts := map[string]string{} // the string constants of the file: a route may be written by one
+		for _, d := range g.f.Decls {
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.CONST {
+				for _, sp := range gd.Specs {
+					if vs := sp.(*ast.ValueSpec); len(vs.Names) == 1 && len(vs.Values) == 1 {
+						consts[vs.Names[0].Name] = str(vs.Values[0])
+					}
+				}
+			}
+		}
 		held := map[string]bool{} // the variables that hold a Header() of the file: h := w.Header()
 		ast.Inspect(g.f, func(n ast.Node) bool {
 			switch n := n.(type) {
@@ -127,7 +137,11 @@ func surfaces(t *testing.T) map[string]string {
 					add("env", arg(0))
 				case g.test:
 				case name == "HandleFunc" || name == "Handle":
-					add("route", arg(0))
+					if id, ok := n.Args[0].(*ast.Ident); ok {
+						add("route", consts[id.Name])
+					} else {
+						add("route", arg(0))
+					}
 				case name == "WithPage" && len(n.Args) > 1:
 					add("route", arg(1))
 				case name == "op" && in("rest/operations.go"): // op(name, id, method, path, ...): a route and a control
@@ -168,15 +182,15 @@ func surfaces(t *testing.T) map[string]string {
 					switch {
 					case codeName.MatchString(id.Name):
 						add("code", v)
-					case typeName(n.Type) == "Action":
+					case typeName(n.Type) == "Op":
 						add("action", v)
-					case typeName(n.Type) == "Op" && v != "eq":
+					case typeName(n.Type) == "Cmp" && v != "eq":
 						add("suffix", "_"+v)
 					case id.Name == "futureOps": // reserved, not yet in use
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
 							add("suffix", str(e))
 						}
-					case id.Name == "commands" && in("commands.go"):
+					case id.Name == "commands" && in("cli.go"):
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
 							var cmd []string // "migrate diff NAME" is migrate diff: NAME is an argument
 							for _, w := range strings.Fields(strings.Trim(str(e.(*ast.CompositeLit).Elts[0]), "[]")) {

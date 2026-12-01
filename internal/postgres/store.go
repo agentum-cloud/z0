@@ -22,8 +22,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// maxAttempts bounds the runs of a transaction that PostgreSQL could not serialize.
-const maxAttempts = 10
+// retryBudget is how long a write that PostgreSQL could not serialize (40001, 40P01) is run again, counted from its first run and never
+// past the deadline of the request. It is a time and not a number of runs: on a small table SERIALIZABLE's index read locks cover a page,
+// so writers of different records abort each other, and ten runs left 7 to 15% of 20 such writers in contention where 30 left none. The
+// value is tuning; contrib/identity has the same number (serializable).
+const retryBudget = 2 * time.Second
 
 // Store keeps the records of the resources it was built with.
 type Store struct {
@@ -70,19 +73,28 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 			t.unique[u.Name] = u.Columns
 		}
 		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
-		var cols, marks, sets []string
+		var cols, all, marks, sets []string
+		generated := map[string]bool{}
+		for _, f := range r.Fields {
+			generated[f.Name] = f.Generated
+		}
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true
 			q := `"` + c.Name + `"`
+			all = append(all, q)
+			if generated[c.Name] { // the database provides it: neither written nor, on a read-back, left out
+				continue
+			}
+			t.written = append(t.written, i)
 			cols = append(cols, q)
-			marks = append(marks, fmt.Sprintf("$%d", i+1))
+			marks = append(marks, fmt.Sprintf("$%d", len(cols)))
 			if i > 0 { // column 0 is id
-				sets = append(sets, fmt.Sprintf("%s = $%d", q, i+1))
+				sets = append(sets, fmt.Sprintf("%s = $%d", q, len(cols)))
 			}
 		}
-		t.sel = "SELECT " + strings.Join(cols, ", ") + " FROM " + t.name
-		t.insert = "INSERT INTO " + t.name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ")"
-		t.update = "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + ` WHERE "id" = $1`
+		t.sel = "SELECT " + strings.Join(all, ", ") + " FROM " + t.name
+		t.insert = "INSERT INTO " + t.name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ") RETURNING " + strings.Join(all, ", ")
+		t.update = "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + ` WHERE "id" = $1 RETURNING ` + strings.Join(all, ", ")
 		s.tables[r.Name] = t
 	}
 	return s, nil
@@ -115,7 +127,7 @@ type pgTx struct {
 }
 
 // Do runs fn in a SERIALIZABLE transaction, again from the start when PostgreSQL
-// cannot serialize it (40001, 40P01, up to maxAttempts runs) and once when a
+// cannot serialize it (40001, 40P01, while retryBudget lasts) and once when a
 // unique index says no (23505, 23P01), so a writer that lost a race to the same
 // value is told so by the second run.
 func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
@@ -159,6 +171,10 @@ func quoteLiteral(s string) string {
 // import internal/: change one, change the other.
 func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
+	deadline := time.Now().Add(retryBudget)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
 	for {
 		committing := false // fn is done: what fails next is COMMIT
 		err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}, func(tx pgx.Tx) error {
@@ -181,9 +197,10 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		}
 		switch pe.Code {
 		case "40001", "40P01":
-			if serial++; serial < maxAttempts {
-				// a short random pause, longer each time, so the writers that clashed do not clash again at once
-				pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+			// a short random pause, longer each time, so the writers that clashed do not clash again at once
+			serial++
+			pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+			if time.Now().Add(pause).Before(deadline) {
 				select {
 				case <-time.After(pause):
 					continue

@@ -18,7 +18,16 @@ type options struct {
 	bearer   bool             // the service needs a bearer token: the OpenAPI document says so
 	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
 	docs     []Docs           // WithDocs: fragments merged into the OpenAPI document
+	trustID  bool             // WithRequestIDHeader: a valid X-Request-Id is the id of the request
 }
+
+// headerRequestID is the header that carries the id of a request, in the answer and (when WithRequestIDHeader) in the request.
+const headerRequestID = "X-Request-Id"
+
+// WithRequestIDHeader makes the handler take the id of a request from its X-Request-Id header when that is a UUID version 4 in lower
+// case (any other value is dropped, never logged, and replaced by an id of the handler's own): for a service behind a proxy that
+// sets it. Without it every request gets an id of the handler's own.
+func WithRequestIDHeader() Option { return func(o *options) { o.trustID = true } }
 
 // extra is what is not a resource, served beside them and linked from the entry under rel.
 type extra struct {

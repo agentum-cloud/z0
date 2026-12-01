@@ -10,43 +10,67 @@ import (
 	"errors"
 )
 
-// Filter is one condition of a list: the field, a comparison and a value in its
+// Where is one condition of a list: the field, a comparison and a value in its
 // Record form (a string, a json.Number or a bool). A NULL never matches.
-type Filter struct {
-	Field string
-	Type  Type
-	Op    Op
-	Value any
+//
+// A Where of Cmp Any, All or Exists is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
+// holds, none is false; All: every one holds, none is true). Exists is the live records of Resource whose Field (a Ref to the
+// record in hand) holds the record's id and that satisfy every Sub. A Store reads them from the table of Cmps for a comparison
+// and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
+type Where struct {
+	Field    string
+	Type     Type
+	Cmp      Cmp
+	Value    any
+	Sub      []Where
+	Resource string
 }
 
-// Op is the comparison of a Filter. Ops is its one table: a Store, the filter parameters and OpenAPI all read it, so a
-// new Op is a row there and a constant here. A Store given an Op that is not a row fails; it never guesses.
-type Op string
+// Cmp is the comparison of a Where. Cmps is its one table: a Store, the filter parameters and OpenAPI all read it, so a
+// new Cmp is a row there and a constant here. A Store given a Cmp that is not a row fails; it never guesses.
+type Cmp string
 
 const (
-	Eq  Op = "eq"
-	Gt  Op = "gt"
-	Gte Op = "gte"
-	Lt  Op = "lt"
-	Lte Op = "lte"
-	In  Op = "in" // the value of its Filter is a []any of one to MaxLimit values of the field
+	Eq  Cmp = "eq"
+	Gt  Cmp = "gt"
+	Gte Cmp = "gte"
+	Lt  Cmp = "lt"
+	Lte Cmp = "lte"
+	In  Cmp = "in" // the value of its Where is a []any of one to MaxLimit values of the field
 )
 
-// OpInfo says what an Op means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of
-// (record value, filter value) satisfies it. For an Op with List the Filter holds a []any and a record satisfies it
+// The nodes of a scope's tree. They are not rows of Cmps (a filter parameter and an OpenAPI description never offer them), and
+// are not typed Cmp, which the stability test reads as a suffix of the wire.
+const (
+	Any    = Cmp("any")
+	All    = Cmp("all")
+	Exists = Cmp("exists")
+)
+
+// The bounds of a scope's tree (tuning, not promised): a flat OR of ANDs of the same rule grows past 65,000 terms against 52 nodes of
+// a tree, so a rule's tree is cut off at a depth and a size, and an Exists is a read of the transaction (a write asks it of the record
+// in hand), so it is counted on its own.
+const (
+	MaxScopeDepth  = 4  // nested Any, All and Exists
+	MaxScopeNodes  = 64 // every condition of the tree, leaves and nodes
+	MaxScopeExists = 8  // Exists nodes of the tree
+)
+
+// CmpInfo says what a Cmp means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of
+// (record value, filter value) satisfies it. For a Cmp with List the Where holds a []any and a record satisfies it
 // when Holds is true for one of its values.
-type OpInfo struct {
+type CmpInfo struct {
 	SQL, Words string
 	Holds      func(c int) bool
 	List       bool
 }
 
-// Allows says whether the Op can be asked of a field of type t, an Enum or not, an actor stamp (created_by, updated_by) or not:
-// a list of values (In) only of an id, a Ref, an Enum or an actor stamp. Both places that take an Op from outside, the filter
+// Allows says whether the Cmp can be asked of a field of type t, an Enum or not, an actor stamp (created_by, updated_by) or not:
+// a list of values (In) only of an id, a Ref, an Enum or an actor stamp. Both places that take a Cmp from outside, the filter
 // parameters and the scope of a rule, ask it here.
-func (o OpInfo) Allows(t Type, enum, stamp bool) bool { return !o.List || t == Ref || enum || stamp }
+func (o CmpInfo) Allows(t Type, enum, stamp bool) bool { return !o.List || t == Ref || enum || stamp }
 
-var Ops = map[Op]OpInfo{
+var Cmps = map[Cmp]CmpInfo{
 	Eq:  {"=", "equal to", func(c int) bool { return c == 0 }, false},
 	Gt:  {">", "greater than", func(c int) bool { return c > 0 }, false},
 	Gte: {">=", "greater than or equal to", func(c int) bool { return c >= 0 }, false},
@@ -65,7 +89,7 @@ type Position struct {
 // (SortField, id), both ascending or both descending, so it is total and a page
 // can continue after a Position even when the record there changed or was deleted.
 type Query struct {
-	Filters        []Filter
+	Filters        []Where
 	SortField      string // created_at, updated_at, or a field with Sort
 	SortType       Type
 	Desc           bool
@@ -91,26 +115,33 @@ type CursorToken struct {
 // an In in another order, are another list. It hashes text that does not move with the code: the field name, the name
 // of its type as the API says it ("int", not the number of the constant), the Op's text and the value. A new Type
 // between two others does not change a digest, so a cursor in flight stays valid.
-func FilterDigest(fs []Filter) string {
+func FilterDigest(fs []Where) string {
 	if len(fs) == 0 {
 		return ""
 	}
-	type wire struct { // the keys are written here, so renaming a Go field cannot change a digest
-		Field string `json:"field"`
-		Type  string `json:"type"`
-		Op    Op     `json:"op"`
-		Value any    `json:"value"`
-	}
-	ws := make([]wire, len(fs))
-	for i, f := range fs {
-		ws[i] = wire{f.Field, Types[f.Type].Name, f.Op, f.Value}
-	}
-	b, _ := json.Marshal(ws)
+	b, _ := json.Marshal(digestWire(fs))
 	sum := sha256.Sum256(b)
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-func EncodeCursor(key string, desc bool, fs []Filter, last Record) string {
+type wire struct { // the keys are written here, so renaming a Go field cannot change a digest
+	Field string `json:"field"`
+	Type  string `json:"type"`
+	Op    Cmp    `json:"op"`
+	Value any    `json:"value"`
+	Sub   []wire `json:"sub,omitempty"` // a node's conditions; a comparison writes none, so its digest is what it was before nodes
+	Res   string `json:"res,omitempty"`
+}
+
+func digestWire(fs []Where) []wire {
+	ws := make([]wire, len(fs))
+	for i, f := range fs {
+		ws[i] = wire{f.Field, Types[f.Type].Name, f.Cmp, f.Value, digestWire(f.Sub), f.Resource}
+	}
+	return ws
+}
+
+func EncodeCursor(key string, desc bool, fs []Where, last Record) string {
 	return EncodeToken(CursorToken{key, desc, last[key], last["id"].(string), FilterDigest(fs)})
 }
 
@@ -130,7 +161,7 @@ func canonicalValue(t Type, v any) bool {
 // come back from encoding what was read, the id is in lower case and a value that has a canonical
 // form is in it. A cursor is a position in the data, not a secret, so the check is of its shape;
 // one whose id was changed to another id is still a position.
-func DecodeCursor(s, key string, t Type, desc bool, fs []Filter) (*Position, error) {
+func DecodeCursor(s, key string, t Type, desc bool, fs []Where) (*Position, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	var c CursorToken
 	if err == nil {

@@ -95,6 +95,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		return nil, err
 	}
 	matchUniques(have, want)
+	matchGenerated(have, want, generatedColumns(rs))
 	changes, err := drv.SchemaDiff(have, want)
 	if err != nil {
 		return nil, err

@@ -179,16 +179,37 @@ func (tx *memTx) Update(resource string, rec model.Record) error {
 	return nil
 }
 
+// check refuses a filter the Store cannot answer: a Cmp that is not a row of the table or a node, an empty or long list (a mistake of
+// the caller, as in every Store), a node of the tree with a resource that is not here.
+func (tx *memTx) check(fs []model.Where, inTree bool) error {
+	for _, f := range fs {
+		switch f.Cmp {
+		case model.Any, model.All, model.Exists:
+			if f.Cmp == model.Exists {
+				if _, err := tx.s.table(f.Resource); err != nil {
+					return err
+				}
+			}
+			if err := tx.check(f.Sub, true); err != nil {
+				return err
+			}
+			continue
+		}
+		op, ok := model.Cmps[f.Cmp]
+		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 && !inTree || len(xs) > model.MaxIn) { // inside a tree an empty In is FALSE
+			return fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Cmp)
+		}
+	}
+	return nil
+}
+
 func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 	t, err := tx.s.table(resource)
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range q.Filters {
-		op, ok := model.Ops[f.Op]
-		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 || len(xs) > model.MaxLimit) { // an empty or long list is a mistake of the caller, as in every Store
-			return nil, fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Op)
-		}
+	if err := tx.check(q.Filters, false); err != nil {
+		return nil, err
 	}
 	var rows []model.Record
 	for _, id := range t.order {
@@ -196,7 +217,9 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 		if !q.IncludeDeleted && !model.IsLive(rec) {
 			continue
 		}
-		if !model.Matches(q.Filters, rec) {
+		if in, err := model.Matches(tx, q.Filters, rec); err != nil {
+			return nil, err
+		} else if !in {
 			continue
 		}
 		rows = append(rows, rec)

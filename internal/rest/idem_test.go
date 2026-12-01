@@ -6,6 +6,7 @@ package rest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	pathpkg "path"
@@ -374,5 +375,59 @@ func TestAReplayAtAStaleVersionAnswersTheFirstTime(t *testing.T) {
 	first, again := patch(), patch()
 	if first.Code != 200 || again.Code != 200 || again.Body.String() != first.Body.String() || again.Header().Get("Idempotent-Replayed") != "true" {
 		t.Errorf("first %d, replay %d %q\n%s\n%s", first.Code, again.Code, again.Header().Get("Idempotent-Replayed"), first.Body, again.Body)
+	}
+}
+
+// rerunStore runs every Do twice, the first time rolled back as a serialization failure rolls it back, and records the window
+// and the stored time of each attempt.
+type rerunStore struct {
+	model.Store
+	since, at []time.Time
+}
+
+type recordingTx struct {
+	model.Tx
+	s *rerunStore
+}
+
+func (t recordingTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {
+	t.s.since = append(t.s.since, since)
+	return t.Tx.LoadKey(actor, key, since)
+}
+
+func (t recordingTx) SaveKey(k model.KeyRecord, since time.Time) error {
+	t.s.at = append(t.s.at, k.At)
+	return t.Tx.SaveKey(k, since)
+}
+
+func (s *rerunStore) Do(ctx context.Context, fn func(tx model.Tx) error) error {
+	errRollback := errors.New("rolled back")
+	err := s.Store.Do(ctx, func(tx model.Tx) error {
+		if err := fn(recordingTx{tx, s}); err != nil {
+			return err
+		}
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		return err
+	}
+	time.Sleep(5 * time.Millisecond) // a clock read of the attempt would differ from the first
+	return s.Store.Do(ctx, func(tx model.Tx) error { return fn(recordingTx{tx, s}) })
+}
+
+func TestARerunOfAKeyedCreateHasOneWindowAndOneAt(t *testing.T) {
+	store := &rerunStore{Store: memstore.New(order)}
+	h, err := Handler([]model.Resource{order}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := keyed(h, "POST", "/orders", `{"number":"A"}`, "k"); w.Code != 201 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if len(store.since) != 2 || len(store.at) != 2 {
+		t.Fatalf("%d windows, %d stored times; want 2 attempts of each", len(store.since), len(store.at))
+	}
+	if !store.since[0].Equal(store.since[1]) || !store.at[0].Equal(store.at[1]) {
+		t.Errorf("the attempts differ: windows %v, stored times %v", store.since, store.at)
 	}
 }

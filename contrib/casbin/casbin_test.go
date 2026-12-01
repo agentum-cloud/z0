@@ -118,7 +118,7 @@ func TestEnforcerErrorRefuses(t *testing.T) {
 
 // TestTheActionsAreTheActsOfAPolicyFile: the act of a Casbin line is the action string of the operation, spelled as
 // docs/stability.md promises: with one act granted and no other, the operation of that act is allowed, so a change of the
-// spelling of any of the seven Actions fails here. root may do every operation (it prepares the record).
+// spelling of any of the seven Ops fails here. root may do every operation (it prepares the record).
 func TestTheActionsAreTheActsOfAPolicyFile(t *testing.T) {
 	for _, c := range []struct{ act, method, path, body string }{
 		{"get", "GET", "/docs/{id}", ""},
@@ -158,5 +158,67 @@ func TestTheActionsAreTheActsOfAPolicyFile(t *testing.T) {
 			t.Errorf("alice with only %q: %s %s answers %d, want 2xx", c.act, c.method, path, got)
 		}
 		app.Close()
+	}
+}
+
+type Memo struct{ z0.Schema }
+
+func (Memo) Fields() []z0.Field {
+	return []z0.Field{z0.Enum("state").Values("new", "approved").Default("new"), z0.String("title").MaxLen(100).Default("t")}
+}
+func (Memo) Moves() []z0.Move {
+	return []z0.Move{z0.MoveTo("approve", "state", "approved").From("new")}
+}
+func (Memo) Policy() z0.Rule { return z0casbin.Rule(enforcer) }
+
+// TestAMoveIsItsOwnActInThePolicyFile: a grant of approve is not a grant of patch, a PATCH that makes the edge is the act approve,
+// and a PATCH that also edits another field needs both grants.
+func TestAMoveIsItsOwnActInThePolicyFile(t *testing.T) {
+	e := newEnforcer(t)
+	for _, p := range [][]string{
+		{"clerk", "memo", "create"}, {"clerk", "memo", "get"},
+		{"boss", "memo", "get"}, {"boss", "memo", "approve"},
+		{"chief", "memo", "get"}, {"chief", "memo", "approve"}, {"chief", "memo", "patch"},
+	} {
+		if _, err := e.AddPolicy(p[0], p[1], p[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enforcer = e
+	app, err := z0.New([]z0.Interface{Memo{}}, z0.InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	make1 := func() string {
+		var m struct{ ID string }
+		_ = json.Unmarshal(do(app, "clerk", "POST", "/memos", `{}`, "").Body.Bytes(), &m)
+		return "/memos/" + m.ID
+	}
+	merge := func(actor, path, body string) int {
+		req := httptest.NewRequest("PATCH", path, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/merge-patch+json")
+		req.Header.Set("If-Match", `"1"`)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, req.WithContext(z0.WithActor(req.Context(), actor)))
+		return w.Code
+	}
+	if c := do(app, "boss", "POST", make1()+"/approve", "", `"1"`).Code; c != 200 {
+		t.Errorf("approve with the grant of approve: %d", c)
+	}
+	one := make1()
+	if c := merge("boss", one, `{"title":"x"}`); c != 403 {
+		t.Errorf("a plain patch with only the grant of approve: %d", c)
+	}
+	if c := merge("boss", one, `{"state":"approved","title":"x"}`); c != 403 {
+		t.Errorf("the move and an edit with only the grant of approve: %d", c)
+	}
+	if c := merge("boss", one, `{"state":"approved"}`); c != 200 {
+		t.Errorf("a raw patch that is the move, with the grant of approve: %d", c)
+	}
+	two := make1()
+	if c := merge("chief", two, `{"state":"approved","title":"x"}`); c != 200 {
+		t.Errorf("the move and an edit with both grants: %d", c)
 	}
 }

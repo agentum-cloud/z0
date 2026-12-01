@@ -158,7 +158,7 @@ func TestInvalidEmailIsThrottled(t *testing.T) {
 	}
 }
 
-// serializable runs again after 40001 and 40P01 (at most ten times) and once after 23505 and 23P01, not after anything else, and returns the last error.
+// serializable runs again after 40001 and 40P01 (while the time budget lasts) and once after 23505 and 23P01, not after anything else, and returns the last error.
 func TestSerializableRetries(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	pgErr := func(code string) error { return &pgconn.PgError{Code: code} }
@@ -176,7 +176,7 @@ func TestSerializableRetries(t *testing.T) {
 		{"a unique violation that stays: one retry only", "23505", 100, 2, true},
 		{"no retry for a foreign key violation", "23503", 1, 1, true},
 		{"no retry for a refusal", "23514", 1, 1, true},
-		{"gives up after ten", "40001", 100, 10, true},
+		{"more than ten runs are made", "40001", 25, 26, false},
 	} {
 		calls := 0
 		err := m.serializable(context.Background(), false, func(pgx.Tx) error {
@@ -193,10 +193,76 @@ func TestSerializableRetries(t *testing.T) {
 		if tc.err && !errors.As(err, &pg) {
 			t.Errorf("%s: the error is %v", tc.name, err)
 		}
-		// out of tries is the module's contention error, as the core's write returns model.ErrContention; any other error is as it came
-		if want := tc.name == "gives up after ten"; errors.Is(err, errContention) != want {
-			t.Errorf("%s: errors.Is(%v, errContention) is not %v", tc.name, err, want)
+		// only the end of the budget is the module's contention error (TestSerializableEndsInContentionAtTheBudget)
+		if errors.Is(err, errContention) {
+			t.Errorf("%s: %v is errContention", tc.name, err)
 		}
+	}
+}
+
+// A transaction that is never serialized ends in errContention (with PostgreSQL's error inside) when the 2 s budget is spent, as the core's
+// write returns model.ErrContention: not before, not much after; the deadline of the request cuts it short, and a cancelled request is its
+// own error.
+func TestSerializableEndsInContentionAtTheBudget(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	never := func(calls *int) func(pgx.Tx) error {
+		return func(pgx.Tx) error { *calls++; return &pgconn.PgError{Code: "40P01"} }
+	}
+	calls := 0
+	start := time.Now()
+	err := m.serializable(context.Background(), false, never(&calls))
+	took := time.Since(start)
+	var pg *pgconn.PgError
+	if !errors.Is(err, errContention) || !errors.As(err, &pg) || pg.Code != "40P01" {
+		t.Fatalf("err %v, want errContention with the deadlock inside", err)
+	}
+	if took < 1800*time.Millisecond || took > 3*time.Second || calls < 20 {
+		t.Errorf("gave up after %v and %d calls; the budget is 2s", took, calls)
+	}
+
+	// The deadline of the request, put inside the transaction so that the answer does not depend on timing (a deadline that falls inside
+	// BEGIN or inside the pause is the deadline's own error): the third run waits for it and clashes after it. Two clashes before are run again.
+	calls = 0
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start = time.Now()
+	err = m.serializable(ctx, false, func(pgx.Tx) error {
+		if calls++; calls == 3 {
+			<-ctx.Done()
+		}
+		return &pgconn.PgError{Code: "40P01"}
+	})
+	took = time.Since(start)
+	if !errors.Is(err, errContention) || errors.Is(err, context.DeadlineExceeded) || calls != 3 {
+		t.Errorf("at the deadline: %d calls, err %v; want 3 calls and errContention, not the deadline's error", calls, err)
+	}
+	if took < 300*time.Millisecond || took > time.Second {
+		t.Errorf("gave up after %v; the deadline is 300ms and the budget 2s", took)
+	}
+
+	// A deadline that is over before the first run is the deadline's own error, and no run starts.
+	calls = 0
+	past, cancelPast := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelPast()
+	err = m.serializable(past, false, func(pgx.Tx) error {
+		calls++
+		return &pgconn.PgError{Code: "40P01"}
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errContention) || calls != 0 {
+		t.Errorf("a deadline already past: %d calls, err %v; want none and the deadline's error", calls, err)
+	}
+
+	// A cancelled request is its own error.
+	calls = 0
+	ctx, cancel = context.WithCancel(context.Background())
+	err = m.serializable(ctx, false, func(pgx.Tx) error {
+		if calls++; calls == 3 {
+			cancel()
+		}
+		return &pgconn.PgError{Code: "40P01"}
+	})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, errContention) || calls != 3 {
+		t.Errorf("a cancelled request: %d calls, err %v; want 3 calls and context.Canceled", calls, err)
 	}
 }
 
@@ -292,7 +358,7 @@ func TestSerializableRetriesA40001RaisedAtCommit(t *testing.T) {
 		ok   bool
 	}{
 		"once":       {`IF nextval('zz_runs') = 1 THEN ` + raise40001 + ` END IF;`, 2, true},
-		"persistent": {raise40001, 10, false},
+		"persistent": {raise40001, 0, false}, // 0: run until the budget is spent
 	} {
 		t.Run(name, func(t *testing.T) {
 			pool := newDB(t, nil)
@@ -307,8 +373,8 @@ func TestSerializableRetriesA40001RaisedAtCommit(t *testing.T) {
 				_, e := tx.Exec(context.Background(), `INSERT INTO zz_t VALUES (1)`)
 				return e
 			})
-			if runs != tc.runs || (err == nil) != tc.ok || errors.Is(err, errOutcomeUnknown) || errors.Is(err, errContention) == tc.ok {
-				t.Errorf("%d runs (want %d), error %v", runs, tc.runs, err)
+			if (tc.runs != 0 && runs != tc.runs) || (tc.runs == 0 && runs < 20) || (err == nil) != tc.ok || errors.Is(err, errOutcomeUnknown) || errors.Is(err, errContention) == tc.ok {
+				t.Errorf("%d runs (want %d; 0 is at least 20), error %v", runs, tc.runs, err)
 			}
 		})
 	}

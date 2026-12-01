@@ -75,7 +75,7 @@ import (
 func main() { z0.Run(schema.All) }
 ```
 
-Run it with `Z0_STORE=memory go run .` (records in memory), or on a PostgreSQL whose tables you made from
+Run it with `Z0_STORE=memory go run .` (records in memory, for development only: no trigger runs on it), or on a PostgreSQL whose tables you made from
 `go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning when it is not loopback (without `WithAuth` nobody is authenticated). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; `z0.WithMiddleware(mw)` puts your authentication in front of every path, and `Z0_ACTOR` names the actor of the `mcp` command. A middleware that wraps the `ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back, and one that authenticates must let `/healthz` through. See `docs/schema.md`, section 3.
 
 ### Behind a pooler
@@ -113,5 +113,11 @@ To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 
 transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or
 `Z0_TEST_PGBOUNCER` to use others; `bin/check` fails when either is down, a plain `go test` skips the tests that need them.
 
-Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys),
+`bin/check` is the gate of every merge: every static step and every test, fresh (`-count=1`: Go's test cache does not see a
+changed PostgreSQL, the clock or code that a test compiles through the `go` command). While you work,
+`bin/check --fast [<base>]` (default `origin/develop`) runs the same static steps but only the tests of the packages changed
+since the base, the packages that import them, the packages whose tests read the tree or run `go`, and the modules that
+import a changed package, and says which it skipped. It ends "partial" on purpose: it never replaces `bin/check`.
+
+Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/lifecycle.md](docs/lifecycle.md) (how status, moves, controls, anonymous reads, the retry and the outbox fit), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys),
 [THIRD_PARTY.md](THIRD_PARTY.md).

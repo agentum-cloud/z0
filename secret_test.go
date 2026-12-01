@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -41,6 +42,12 @@ const (
 // skipped when none answers), and returns the store, which the test can read raw.
 func secretApp(t *testing.T, backend string, schemas ...Interface) (url string, store model.Store) {
 	t.Helper()
+	return appOver(t, backend, nil, schemas...)
+}
+
+// appOver is secretApp with a handler around the API, which a test uses to say who acts.
+func appOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler, schemas ...Interface) (url string, store model.Store) {
+	t.Helper()
 	rs, err := resources(schemas)
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +74,9 @@ func secretApp(t *testing.T, backend string, schemas ...Interface) (url string, 
 	h, err := newHandler(rs, store, newConfig(nil))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if wrap != nil {
+		h = wrap(h)
 	}
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)

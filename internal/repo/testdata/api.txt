@@ -1,6 +1,10 @@
 // The exported declarations of package z0, and the members of the types it aliases from internal/model. No comment, no body.
 
+func All(fs ...Filter) Filter
+
 func Allow(filters ...Filter) Decision
+
+func Any(fs ...Filter) Filter
 
 type App struct {
 	// contains filtered or unexported fields
@@ -10,9 +14,20 @@ func (a *App) Close()
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
+type Author = model.Author
+
+type Author struct {
+	Actor string `json:"actor"`
+	Via   string `json:"via,omitempty"`
+}
+
 func Bool(name string) *FieldBuilder
 
 func CIDR(name string) *FieldBuilder
+
+type Cond struct {
+	// contains filtered or unexported fields
+}
 
 func Date(name string) *FieldBuilder
 
@@ -40,6 +55,8 @@ func (b *EdgeBuilder) Immutable() *EdgeBuilder
 
 func (b *EdgeBuilder) Optional() *EdgeBuilder
 
+func (b *EdgeBuilder) Part() *EdgeBuilder
+
 func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
 
 func (b *EdgeBuilder) Unique() *EdgeBuilder
@@ -52,18 +69,27 @@ func Eq(field string, v any) Filter
 
 var ErrInvalidToken = errors.New("invalid token")
 
+var ErrNoWriter = model.ErrNoWriter
+
+type Event = model.Event
+
 type Event struct {
-	ID       string
-	Resource string
-	RecordID string
-	Op       Op
-	Version  int64
-	Actor    string
-	At       time.Time
+	ID        string
+	Resource  string
+	RecordID  string
+	Op        Op
+	Version   int64
+	Actor     string
+	At        time.Time
+	Move      string
+	RequestID string
 	// contains filtered or unexported fields
 }
 
+func Exists(resource, refField string, fs ...Filter) Filter
+
 type Field interface {
+	Info() FieldInfo
 	// contains filtered or unexported methods
 }
 
@@ -77,7 +103,11 @@ func (b *FieldBuilder) Default(v any) *FieldBuilder
 
 func (b *FieldBuilder) Filter() *FieldBuilder
 
+func (b *FieldBuilder) Generated() *FieldBuilder
+
 func (b *FieldBuilder) Immutable() *FieldBuilder
+
+func (b *FieldBuilder) Info() FieldInfo
 
 func (b *FieldBuilder) Max(n int64) *FieldBuilder
 
@@ -93,22 +123,33 @@ func (b *FieldBuilder) Secret() *FieldBuilder
 
 func (b *FieldBuilder) Sort() *FieldBuilder
 
+func (b *FieldBuilder) Strict() *FieldBuilder
+
 func (b *FieldBuilder) Unique() *FieldBuilder
 
 func (b *FieldBuilder) Values(v ...string) *FieldBuilder
 
-type Filter = model.Cond
-
-type Filter struct {
-	Field string
-	Type  Type
-	Op    Op
-	Value any
+type FieldInfo struct {
+	Name   string
+	Kind   string
+	Secret bool
 }
+
+type Filter = model.Cond
 
 func Gt(field string, v any) Filter
 
 func Gte(field string, v any) Filter
+
+type Handler struct {
+	Name string
+
+	Func func(ctx context.Context, api http.Handler, e Event) error
+
+	Resources []string
+}
+
+func HoldsScope(held []string, want string) bool
 
 type Hook = model.Hook
 
@@ -137,20 +178,34 @@ func Lt(field string, v any) Filter
 
 func Lte(field string, v any) Filter
 
+type Move struct {
+	// contains filtered or unexported fields
+}
+
+func (m Move) From(values ...string) Move
+
+func (m Move) HighImpact() Move
+
+func (m Move) Input(fields ...string) Move
+
+func MoveAny(name, field string) Move
+
+func MoveTo(name, field, to string) Move
+
 func New(schemas []Interface, opts ...Option) (*App, error)
 
-type Op = model.Action
+type Op = model.Op
 
 type Op string
 
 const (
-	OpGet     = model.ActionGet
-	OpList    = model.ActionList
-	OpCreate  = model.ActionCreate
-	OpUpdate  = model.ActionUpdate
-	OpPatch   = model.ActionPatch
-	OpDelete  = model.ActionDelete
-	OpRestore = model.ActionRestore
+	OpGet     = model.OpGet
+	OpList    = model.OpList
+	OpCreate  = model.OpCreate
+	OpUpdate  = model.OpUpdate
+	OpPatch   = model.OpPatch
+	OpDelete  = model.OpDelete
+	OpRestore = model.OpRestore
 )
 
 type Option func(*config)
@@ -158,10 +213,12 @@ type Option func(*config)
 func Phone(name string) *FieldBuilder
 
 type Principal struct {
-	Actor    string
-	Scopes   []string
-	Audience []string
-	Claims   map[string]any
+	Actor       string
+	Via         string
+	Scopes      []string
+	Audience    []string
+	Claims      map[string]any
+	CheckScopes bool
 }
 
 func PrincipalFrom(ctx context.Context) (Principal, bool)
@@ -173,13 +230,22 @@ type Reader interface {
 	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
 }
 
+func ReaderFrom(ctx context.Context) Reader
+
 type Request = model.Request
 
 type Request struct {
 	Resource, Actor string
-	Op              Action
-	IncludeDeleted  bool
-	Old, New        map[string]any
+
+	Anonymous      bool
+	Op             Op
+	Move           string
+	ID             string
+	IncludeDeleted bool
+	Old, New       map[string]any
+	At             time.Time
+	Writers        []Author
+	Outer          *Request
 }
 
 type Rule = model.Rule
@@ -189,6 +255,8 @@ type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
 func Run(schemas []Interface, opts ...Option)
 
 type Schema struct{}
+
+func Scopes(schemas []Interface) ([]string, error)
 
 func String(name string) *FieldBuilder
 
@@ -206,13 +274,15 @@ type Verifier func(ctx context.Context, token string) (Principal, error)
 
 func WithActor(ctx context.Context, id string) context.Context
 
+func WithAnonymous() Option
+
 func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
 func WithBasePath(path string) Option
 
 func WithDocs(fragment []byte) Option
 
-func WithHandler(h func(ctx context.Context, api http.Handler, e Event) error, resources ...string) Option
+func WithHandler(h Handler) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
@@ -220,14 +290,20 @@ func WithPool(pool *pgxpool.Pool) Option
 
 func WithPublic(h http.Handler, paths ...string) Option
 
+func WithRequestIDHeader() Option
+
 func WithoutExplorer() Option
 
 func WithoutMCP() Option
 
-func (e *declError) Error() string
+type Writer = model.Writer
 
-func (nopWriteCloser) Close() error
+type Writer interface {
+	Create(resource string, rec map[string]any) (id string, err error)
+	Update(resource, id string, rec map[string]any) error
+	Patch(resource, id string, patch map[string]any) error
+	Delete(resource, id string) error
+	Restore(resource, id string) error
+}
 
-func (p pos) String() string
-
-func (e setupError) Unwrap() error
+func WriterFrom(ctx context.Context) Writer

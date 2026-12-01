@@ -247,11 +247,11 @@ function controlView(name, c, doc, fields) {
   card.append(el("div", { class: "row" }, el("strong", {}, name), el("span", { class: "badge" }, c.method), el("code", {}, c.href)));
   if (c.headers) card.append(el("div", { class: "muted" }, "headers: " + Object.entries(c.headers).map(([k, v]) => k + ": " + v).join("; ")));
   const asQuery = c.method === "GET";
-  const fs = asQuery ? c.fields || [] : c.type ? fields || [] : [];
+  const fs = c.fields || (!asQuery && c.type ? fields || [] : []); // a control that names its fields (a search, a move) draws those and no others
   const inputs = [];
   const form = el("form", {});
   for (const f of fs) {
-    const input = inputFor(f, asQuery ? undefined : doc[f.name]);
+    const input = inputFor(f, c.fields ? undefined : doc[f.name]); // a move's inputs start empty: the record's value is not what the move sends
     if (f.immutable && READ_ONLY_ON.includes(c.method)) input[input.tagName === "SELECT" ? "disabled" : "readOnly"] = true; // a create sets it, a select has no readonly
     inputs.push([f, input]);
     form.append(el("div", { class: "row" }, el("label", {}, f.name + (f.required ? " *" : "")), input, el("span", { class: "muted" }, f.type)));

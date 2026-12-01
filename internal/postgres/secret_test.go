@@ -30,7 +30,7 @@ func TestThePageDoesNotDependOnTheSizeOfASecret(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		recs, _, _, err := engine.ListExpand(t.Context(), store, vault[0], model.Query{SortField: "created_at", SortType: model.Time, Limit: 201}, "", nil)
+		recs, _, _, err := engine.ListExpand(t.Context(), store, vault[0], model.Query{SortField: "created_at", SortType: model.Time, Limit: 201}, "", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

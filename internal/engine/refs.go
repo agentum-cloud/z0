@@ -32,7 +32,7 @@ func (e *Referenced) Error() string {
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
 	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
-		fs  []model.Filter
+		fs  []model.Where
 		can bool
 	}
 	views := map[string]view{} // asked once for each target resource
@@ -64,7 +64,11 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 			if err != nil {
 				return err
 			}
-			seen = ok && model.Matches(v.fs, target)
+			if ok {
+				if seen, err = model.Matches(tx, v.fs, target); err != nil {
+					return err
+				}
+			}
 		}
 		if !seen {
 			errs = append(errs, FieldError{"/" + f.Name, model.CodeUnknownReference, fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
@@ -83,7 +87,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 func checkNotNamed(tx model.Tx, r model.Resource, id string) error {
 	for _, in := range r.Inbound {
 		recs, err := tx.List(in.From, model.Query{
-			Filters:   []model.Filter{{Field: in.Field, Type: model.Ref, Op: model.Eq, Value: id}},
+			Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}},
 			SortField: "created_at", SortType: model.Time, Limit: 2,
 		})
 		if err != nil {

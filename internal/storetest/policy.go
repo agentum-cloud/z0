@@ -17,12 +17,20 @@ func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	t.Run("PagesUnderAFilter", func(t *testing.T) { policyPages(t, mk) })
 	t.Run("RangeAndOwnerScopes", func(t *testing.T) { policyRanges(t, mk) })
 	t.Run("InOwnerScope", func(t *testing.T) { policyOwnerIn(t, mk) })
+	t.Run("ScopeTree", func(t *testing.T) { runPolicyTreeAPI(t, mk) })
 	t.Run("Hook", func(t *testing.T) { runHookAPI(t, mk) })
 	t.Run("Immutable", func(t *testing.T) { runImmutableAPI(t, mk) })
 	t.Run("Replay", func(t *testing.T) { runReplayAPI(t, mk) })
 	t.Run("NoPartialList", func(t *testing.T) { runNoPartialList(t, mk) })
 	t.Run("Expand", func(t *testing.T) { runExpandAPI(t, mk) })
 	t.Run("InsufficientScope", func(t *testing.T) { runInsufficientScopeAPI(t, mk) })
+	t.Run("Anonymous", func(t *testing.T) { runAnonymousAPI(t, mk) })
+	t.Run("Probe", func(t *testing.T) { runProbeAPI(t, mk) })
+	t.Run("ProbeAgrees", func(t *testing.T) { runProbeAgrees(t, mk) })
+	t.Run("ProbeMemo", func(t *testing.T) { runProbeMemo(t, mk) })
+	t.Run("ProbeExists", func(t *testing.T) { runProbeExists(t, mk) })
+	t.Run("ProbeCut", func(t *testing.T) { runProbeCut(t, mk) })
+	t.Run("ProbeSecret", func(t *testing.T) { runProbeSecret(t, mk) })
 }
 
 // policyPages: a list under a rule with a filter goes past its first page, to the last, and a cursor made for the scope of one

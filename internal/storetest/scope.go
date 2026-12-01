@@ -38,23 +38,23 @@ func scopeMatchesStore(t *testing.T, s model.Store) {
 	if len(all) != 4 {
 		t.Fatalf("seeded 4 records, the Store lists %d", len(all))
 	}
-	var filters [][]model.Filter
+	var filters [][]model.Where
 	for _, f := range specimen.Fields {
 		v0, v1 := seeds[0][f.Name], seeds[1][f.Name]
-		filters = append(filters, []model.Filter{flt(f.Name, f.Type, model.Eq, v0)}, []model.Filter{flt(f.Name, f.Type, model.Eq, v1)},
-			[]model.Filter{flt(f.Name, f.Type, model.In, []any{v0, v1})}, []model.Filter{flt(f.Name, f.Type, model.In, []any{v1})})
+		filters = append(filters, []model.Where{flt(f.Name, f.Type, model.Eq, v0)}, []model.Where{flt(f.Name, f.Type, model.Eq, v1)},
+			[]model.Where{flt(f.Name, f.Type, model.In, []any{v0, v1})}, []model.Where{flt(f.Name, f.Type, model.In, []any{v1})})
 		if model.Types[f.Type].Ordered {
-			for _, op := range []model.Op{model.Gt, model.Gte, model.Lt, model.Lte} {
-				filters = append(filters, []model.Filter{flt(f.Name, f.Type, op, v0)}, []model.Filter{flt(f.Name, f.Type, op, v1)})
+			for _, op := range []model.Cmp{model.Gt, model.Gte, model.Lt, model.Lte} {
+				filters = append(filters, []model.Where{flt(f.Name, f.Type, op, v0)}, []model.Where{flt(f.Name, f.Type, op, v1)})
 			}
 		}
 	}
-	filters = append(filters, []model.Filter{flt("v_string", model.String, model.Eq, seeds[0]["v_string"]), flt("v_ref", model.Ref, model.In, []any{seeds[0]["v_ref"], seeds[1]["v_ref"]})})
+	filters = append(filters, []model.Where{flt("v_string", model.String, model.Eq, seeds[0]["v_string"]), flt("v_ref", model.Ref, model.In, []any{seeds[0]["v_ref"], seeds[1]["v_ref"]})})
 	for _, fs := range filters {
 		for _, withDeleted := range []bool{false, true} {
 			var want []string
 			for _, rec := range all {
-				if model.Matches(fs, rec) && (withDeleted || rec["deleted_at"] == nil) {
+				if in, _ := model.Matches(nil, fs, rec); in && (withDeleted || rec["deleted_at"] == nil) {
 					want = append(want, rec["id"].(string))
 				}
 			}

@@ -93,7 +93,9 @@ type Store interface {
 }
 
 // Tx is what a transaction can do. A Record handed to Insert or Update is
-// complete: id, version, created_*, updated_* and deleted_* are already set.
+// complete: id, version, created_*, updated_* and deleted_* are already set. Insert and Update leave rec as the Store
+// stored it: the PostgreSQL Store reads the row back (RETURNING), so a Generated field holds what the database gave it; the
+// memory store leaves rec as it is.
 type Tx interface {
 	// Get returns the record with id, deleted or not; ok is false when there is none.
 	Get(resource, id string) (rec Record, ok bool, err error)

@@ -19,17 +19,23 @@ import (
 // any other id, so that the refusal does not say whether a deleted record exists. A record outside the scope of the actor is not found, as one that is
 // not there.
 func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
-	rec, ok, _, err = GetExpand(ctx, s, r, id, withDeleted, nil)
+	rec, ok, _, err = GetExpand(ctx, s, r, id, withDeleted, nil, nil)
 	return
 }
 
-// GetExpand is Get with the targets of the edges, read in the same transaction (see embed).
-func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool, edges []model.Field) (rec model.Record, ok bool, emb Embedded, err error) {
+// GetExpand is Get with the targets of the edges, read in the same transaction (see embed), and with the probe of offers (see
+// Offers) on the record and its targets, before a Secret is hidden.
+func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool, edges []model.Field, offers Offers) (rec model.Record, ok bool, emb Embedded, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
 		if rec, ok, err = get(ctx, tx, r, id, withDeleted); err != nil || !ok {
 			return err
 		}
-		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges)
+		p := newProber(tx, offers)
+		if err = p.records(ctx, r, []model.Record{rec}, false); err != nil {
+			return err
+		}
+		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges, p)
+		emb.Denied = p.result()
 		rec = model.Hide(r, rec) // after embed, which reads the edges of rec
 		return err
 	})
@@ -38,7 +44,8 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 
 // get is Get in the transaction tx. It is also what "the actor can get this record" means to a write that is refused (see target).
 func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
-	sc, err := scope(ctx, tx, r, model.ActionGet, false, nil, nil)
+	req := request(ctx, r, model.OpGet)
+	sc, err := scope(ctx, tx, r, req)
 	var refusal error
 	if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
 		refusal, err = err, nil
@@ -55,7 +62,8 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 		return nil, false, err
 	}
 	if ok && !model.IsLive(rec) {
-		sc, err = scope(ctx, tx, r, model.ActionGet, true, nil, nil)
+		req.IncludeDeleted = true
+		sc, err = scope(ctx, tx, r, req)
 		if _, refused := errors.AsType[*model.Refusal](err); refused {
 			if refusal != nil {
 				return nil, false, refusal
@@ -65,14 +73,26 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 		if err != nil {
 			return nil, false, err
 		}
-		if refusal != nil && !model.Matches(sc, rec) {
-			return nil, false, refusal
+		if refusal != nil {
+			in, err := model.Matches(tx, sc, rec)
+			if err != nil {
+				return nil, false, err
+			}
+			if !in {
+				return nil, false, refusal
+			}
 		}
 	} else if refusal != nil {
 		return nil, false, refusal
 	}
-	if ok && !model.Matches(sc, rec) {
-		rec, ok = nil, false
+	if ok {
+		in, err := model.Matches(tx, sc, rec)
+		if err != nil {
+			return nil, false, err
+		}
+		if !in {
+			rec, ok = nil, false
+		}
 	}
 	return rec, ok, nil
 }
@@ -84,16 +104,18 @@ type InvalidCursor struct{ error }
 // is ""). The scope of the actor is ANDed to the filters of q, and bound, with them, into the cursor: bound is what a
 // cursor made from the page is to be bound to with model.EncodeCursor. A cursor made for other filters, a policy that has
 // changed among them, is not valid.
-func List(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string) (recs []model.Record, bound []model.Filter, err error) {
-	recs, bound, _, err = ListExpand(ctx, s, r, q, cursor, nil)
+func List(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string) (recs []model.Record, bound []model.Where, err error) {
+	recs, bound, _, err = ListExpand(ctx, s, r, q, cursor, nil, nil)
 	return
 }
 
 // ListExpand is List with the targets of the edges of the records of the page, read in the same transaction (see embed). q.Limit
-// is one more than the page: the extra record only says there is a next page, so its targets are not read.
-func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string, edges []model.Field) (recs []model.Record, bound []model.Filter, emb Embedded, err error) {
+// is one more than the page: the extra record only says there is a next page, so its targets are not read, nor is it probed.
+func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Query, cursor string, edges []model.Field, offers Offers) (recs []model.Record, bound []model.Where, emb Embedded, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		sc, err := scope(ctx, tx, r, model.ActionList, q.IncludeDeleted, nil, nil)
+		req := request(ctx, r, model.OpList)
+		req.IncludeDeleted = q.IncludeDeleted
+		sc, err := scope(ctx, tx, r, req)
 		if err != nil {
 			return err
 		}
@@ -110,10 +132,19 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		if recs, err = tx.List(r.Name, q); err != nil {
 			return err
 		}
-		defer model.HideAll(r, recs) // after embed, which reads the edges of recs
-		if len(edges) > 0 {
-			emb, err = embed(ctx, tx, r, recs[:min(len(recs), q.Limit-1)], edges)
+		defer model.HideAll(r, recs) // after embed and the probe, which read the records as stored
+		page := recs[:min(len(recs), q.Limit-1)]
+		p := newProber(tx, offers)
+		if err = p.collection(ctx, r); err == nil {
+			err = p.records(ctx, r, page, q.Answer)
 		}
+		if err != nil {
+			return err
+		}
+		if len(edges) > 0 {
+			emb, err = embed(ctx, tx, r, page, edges, p)
+		}
+		emb.Denied = p.result()
 		return err
 	})
 	return

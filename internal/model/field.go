@@ -57,10 +57,23 @@ type Field struct {
 	// Secret means a write may set the field, a Hook and a Rule see it, and no answer ever holds it (see Hide). A replace that
 	// leaves it out keeps the stored value.
 	Secret bool
+	// Generated means the database provides the value (a default, a trigger, a generated column): a client cannot write the field
+	// (CodeGenerated), z0 leaves its column out of the INSERT and the UPDATE and reads the stored row back, and a replace or a
+	// patch keeps it. It is Optional.
+	Generated bool
+	// Part, on a Ref field (an edge), says the record is a part of the record the edge names: every write of it (create, update,
+	// patch, delete, restore) bumps the version of that record, in the same transaction.
+	Part bool
+	// Strict, on an Enum with a Default and a move, says the value changes only by a declared edge or, for a value that is no longer
+	// one of Enum, back to the Default; a record starts at the Default.
+	Strict bool
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
 const ImmutableText = "Immutable: set on create, never changed."
+
+// GeneratedText is the sentence the OpenAPI description of a Generated field ends with.
+const GeneratedText = "Generated: set by the database, never by a client."
 
 // MaxComment is the most characters a field's Comment may have.
 const MaxComment = 500
@@ -202,6 +215,19 @@ func (f Field) validateRules() error {
 			return fmt.Errorf("the Enum value %q has a comma, and a filterable Enum is asked for by a list separated by commas", v)
 		}
 	}
+	if f.Strict {
+		switch {
+		case len(f.Enum) == 0:
+			return fmt.Errorf("a Strict field must be an Enum")
+		case f.Default == nil:
+			return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
+		case f.Optional || f.Immutable || f.Generated:
+			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its moves")
+		}
+	}
+	if f.Generated && f.Default != nil {
+		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
+	}
 	if f.Default != nil {
 		d := DefaultValue(f)
 		switch {
@@ -230,6 +256,8 @@ func (f Field) secretFault() error {
 		return nil
 	case f.Filter || f.Sort || f.Unique || f.Default != nil || f.Enum != nil:
 		return fmt.Errorf("a Secret field cannot be Filter, Sort, Unique, have a Default or Values: each would show its value")
+	case f.Generated:
+		return fmt.Errorf("a Secret field cannot be Generated: the database would provide a value no answer may hold")
 	case f.Immutable:
 		return fmt.Errorf("a Secret field cannot be Immutable: the refusal of a changed value would say whether a guess is right")
 	case f.Type == Ref:
@@ -273,6 +301,11 @@ func JSONSchema(f Field, patch bool) map[string]any {
 		d, _ := c["description"].(string)
 		c["description"] = strings.TrimSpace(d + " " + ImmutableText)
 	}
+	if f.Generated {
+		d, _ := c["description"].(string)
+		c["description"] = strings.TrimSpace(d + " " + GeneratedText)
+		c["readOnly"] = true
+	}
 	if !patch && f.Default != nil {
 		c["default"] = DefaultValue(f)
 	}
@@ -295,6 +328,7 @@ const (
 	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
 	CodeInvalidID    = "invalid_id"          // an id a client chose that is not a UUID version 4
 	CodeImmutable    = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
+	CodeGenerated    = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
 )
 
 // CodeUnknownReference is the code of an edge that names a record that is not there, or is deleted: the answer's own
@@ -302,4 +336,4 @@ const (
 const CodeUnknownReference = "unknown_reference"
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeMoveRefused}

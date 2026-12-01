@@ -318,6 +318,9 @@ func TestMintEscalation(t *testing.T) {
 		t.Errorf("%d %v %v", c, out, hdr)
 	}
 	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
+	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:write}' WHERE kind = 'access'`)
+	r.mint(t, acc, `{`+ok+`}`, 403)
 	// no identity:keys
 	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 403)

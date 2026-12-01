@@ -59,7 +59,7 @@ func (h resourceHandler) embedded(req *http.Request, rec model.Record, edges []m
 			if out == nil {
 				out = map[string]any{}
 			}
-			out[model.EdgeName(f)] = h.handlers[f.Target].recordDoc(req, t, false)
+			out[model.EdgeName(f)] = h.handlers[f.Target].recordDoc(req, t, false, emb.Denied)
 		}
 	}
 	return out

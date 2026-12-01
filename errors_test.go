@@ -206,6 +206,45 @@ type wrongPolicy struct{ Schema }
 func (wrongPolicy) Policy() func()  { return nil }
 func (wrongPolicy) Fields() []Field { return []Field{String("a")} }
 
+type sigPublic struct{ Schema }
+
+func (sigPublic) Public() []string { return nil }
+func (sigPublic) Fields() []Field  { return []Field{String("a")} }
+
+type sigIndexes struct{ Schema }
+
+func (sigIndexes) Indexes() []string { return nil }
+func (sigIndexes) Fields() []Field   { return []Field{String("a")} }
+
+type sigWriters struct{ Schema }
+
+func (sigWriters) Writers() int    { return 0 }
+func (sigWriters) Fields() []Field { return []Field{String("a")} }
+
+type sigMoves struct{ Schema }
+
+func (sigMoves) Moves() []string { return nil }
+func (sigMoves) Fields() []Field { return []Field{String("a")} }
+
+type twoFaults struct{ Schema }
+
+func (twoFaults) Public() []Op    { return []Op{} }
+func (twoFaults) Writers() int    { return 0 }
+func (twoFaults) Fields() []Field { return []Field{String("a")} }
+
+// Two faults of one resource are at one line, so they come in the order of the code: a method of the wrong signature
+// (the table optionalMethods) before a fault of the value a right method returns. The texts do not change with the order.
+func TestTwoFaultsOfOneResourceComeInTheOrderOfTheCode(t *testing.T) {
+	_, err := resources([]Interface{twoFaults{}})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	got := strings.Split(err.Error(), "\n")
+	if len(got) != 2 || !strings.Contains(got[0], "Writers is func") || !strings.Contains(got[1], "Public() names no operation") {
+		t.Fatalf("\n%s", err)
+	}
+}
+
 // Plural or Edges with another signature than the documented one is a fault, not a method that is silently left out.
 func TestAMethodWithTheWrongSignatureIsAFault(t *testing.T) {
 	for _, tc := range []struct {
@@ -215,9 +254,13 @@ func TestAMethodWithTheWrongSignatureIsAFault(t *testing.T) {
 		{wrongPlural{}, `resource "wrong_plural": Plural is func(*z0.wrongPlural) []string (receiver first), want func (wrongPlural) Plural() string`},
 		{wrongPolicy{}, `resource "wrong_policy": Policy is func(*z0.wrongPolicy) func() (receiver first), want func (wrongPolicy) Policy() z0.Rule`},
 		{wrongEdges{}, `resource "wrong_edges": Edges is func(*z0.wrongEdges) []*z0.EdgeBuilder (receiver first), want func (wrongEdges) Edges() []z0.Edge`},
+		{sigPublic{}, `resource "sig_public": Public is func(*z0.sigPublic) []string (receiver first), want func (sigPublic) Public() []z0.Op`},
+		{sigIndexes{}, `resource "sig_indexes": Indexes is func(*z0.sigIndexes) []string (receiver first), want func (sigIndexes) Indexes() []z0.Index`},
+		{sigWriters{}, `resource "sig_writers": Writers is func(*z0.sigWriters) int (receiver first), want func (sigWriters) Writers() bool`},
+		{sigMoves{}, `resource "sig_moves": Moves is func(*z0.sigMoves) []string (receiver first), want func (sigMoves) Moves() []z0.Move`},
 	} {
 		_, err := resources([]Interface{tc.s})
-		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "errors_test.go:") {
+		if err == nil || !strings.HasSuffix(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "errors_test.go:") {
 			t.Errorf("%T: %v", tc.s, err)
 		}
 	}

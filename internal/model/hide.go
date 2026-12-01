@@ -5,8 +5,8 @@ package model
 
 import "maps"
 
-// Hide is rec without the Secret fields of r: what every answer is made from. It returns rec itself when r has none to cut, else
-// a copy (a stored record is never changed in place).
+// Hide is rec without the Secret fields of r and without its set of writers: what every answer is made from. It returns rec itself
+// when r has none to cut, else a copy (a stored record is never changed in place).
 func Hide(r Resource, rec Record) Record {
 	var out Record
 	for _, f := range r.Fields {
@@ -16,6 +16,12 @@ func Hide(r Resource, rec Record) Record {
 			}
 			delete(out, f.Name)
 		}
+	}
+	if _, has := rec[WritersField]; has {
+		if out == nil {
+			out = maps.Clone(rec)
+		}
+		delete(out, WritersField)
 	}
 	if out == nil {
 		return rec

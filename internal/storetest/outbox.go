@@ -6,6 +6,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -45,8 +46,8 @@ func RunOutbox(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 	}
 }
 
-func message(op string, at time.Time) model.Message {
-	return model.Message{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: op, Version: 3, Actor: "alice", At: at}
+func message(op model.Op, at time.Time) model.Message {
+	return model.Message{Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: op, Version: 3, Actor: "alice", At: at, Move: "ship", RequestID: "req-1"}}
 }
 
 func enqueue(t *testing.T, s model.Store, ms ...model.Message) {
@@ -107,7 +108,7 @@ func writeHasMessage(t *testing.T, s model.Store) {
 	got := peek(t, s, m.ID)
 	want := m
 	want.Status, want.Attempts, want.Due = model.MsgPending, 0, t0
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("message = %+v, want %+v", got, want)
 	}
 	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err == nil {

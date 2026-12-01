@@ -4,12 +4,15 @@
 package rest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -325,5 +328,28 @@ func TestBatchOperationsNeedIfMatch(t *testing.T) {
 	}
 	if got := strings.Join(ordersWith(t, h), " "); got != "A" {
 		t.Errorf("nothing was done, but the orders are %s", got)
+	}
+}
+
+// Item 0 of a batch is stamped exactly At, and item i At plus i microseconds (docs/policy.md).
+func TestBatchStampsItemIAtPlusIMicroseconds(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
+	var res model.Record
+	err := memstore.New(order).Do(context.Background(), func(tx model.Tx) (err error) {
+		var ops []batchOp // operations(order)[1] is the create
+		for _, n := range []string{"A", "B", "C"} {
+			ops = append(ops, batchOp{r: order, row: operations(order)[1], body: model.Record{"number": n}})
+		}
+		res, _, err = runBatch(context.Background(), tx, ops, model.Stamp{At: at, By: "u"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range res["results"].([]any) {
+		want := model.TimeText(at.Add(time.Duration(i) * time.Microsecond))
+		if got := r.(map[string]any)["record"].(model.Record)["updated_at"]; got != want {
+			t.Errorf("item %d: updated_at %v, want %v", i, got, want)
+		}
 	}
 }

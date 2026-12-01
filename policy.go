@@ -4,13 +4,14 @@
 package z0
 
 import (
+	"context"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // A Rule decides what an actor may do with a resource. A schema type declares one with func (T) Policy() z0.Rule. The rule is
-// asked in the transaction of the request, for a get, a list and every write; it reads through the [Reader] and answers with a
+// asked in the transaction of the request, for a get, a list, every write and each control of a hypermedia document (read-only, with New equal to Old for an update and a patch, nil for a create); it reads through the [Reader] and answers with a
 // [Decision]. It must be a pure function of its arguments and its reads: a serialization failure runs the transaction again,
 // and the rule with it. An error the rule returns refuses the request (403, logged, never shown to the client; [InsufficientScope] is the one error whose scopes are shown, see docs/auth.md); an error of
 // the Reader is the database's and is not a refusal.
@@ -29,23 +30,29 @@ type Rule = model.Rule
 // Request is what a [Rule] is asked: Actor is the id given to [WithActor] ("" when anonymous), Op what is done to Resource,
 // and IncludeDeleted is set for a get or a list that asks for deleted records too. A write to an id has Old, the record as
 // stored (a restore: deleted or not), and New, the record it leaves (nil for a delete and a restore); a create has only New;
-// a get and a list have neither. The maps are copies, with the values of a record as a client sees them: an Int is a
+// a get and a list have neither. Writers is the stored set of the [Author]s of the record of Old, or of a part of it (an edge
+// with Part: a line of an order), in the order of their first write; it is there for a resource whose schema has a method
+// Writers() bool that returns true, and is nil for a create, a get, a list and any other resource. The maps are copies, with the values of a record as a client sees them: an Int is a
 // json.Number, a Time a string. The rule is not asked about an id that has no record. A write to an id that the rule refuses,
 // and whose record the actor cannot get, answers 404, as an absent id does.
 type Request = model.Request
 
+// Author is one writer of a record, as [Request.Writers] lists them: Actor is who the write was made for (what created_by holds), and
+// Via the agent that made it for them, "" when Actor made it themselves. A person and an agent acting for that person are two writers.
+type Author = model.Author
+
 // Op is what a request does to a resource.
-type Op = model.Action
+type Op = model.Op
 
 // The operations a [Rule] is asked about.
 const (
-	OpGet     = model.ActionGet
-	OpList    = model.ActionList
-	OpCreate  = model.ActionCreate
-	OpUpdate  = model.ActionUpdate
-	OpPatch   = model.ActionPatch
-	OpDelete  = model.ActionDelete
-	OpRestore = model.ActionRestore
+	OpGet     = model.OpGet
+	OpList    = model.OpList
+	OpCreate  = model.OpCreate
+	OpUpdate  = model.OpUpdate
+	OpPatch   = model.OpPatch
+	OpDelete  = model.OpDelete
+	OpRestore = model.OpRestore
 )
 
 // Decision is a rule's answer: [Allow] with a scope, or [Deny]. The zero Decision denies.
@@ -58,7 +65,7 @@ func Allow(filters ...Filter) Decision { return model.Allow(filters...) }
 // Deny refuses the request.
 func Deny() Decision { return model.Deny() }
 
-// Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt] or [Gte].
+// Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt], [Gte], [Any], [All] or [Exists].
 type Filter = model.Cond
 
 // Eq is the filter field = v.
@@ -81,6 +88,24 @@ func Gt(field string, v any) Filter { return model.CondCmp(field, model.Gt, v) }
 // Gte is the filter field >= v; see [Lt].
 func Gte(field string, v any) Filter { return model.CondCmp(field, model.Gte, v) }
 
+// Any is the filter that at least one of fs holds (an OR); with none it holds for no record. It nests with [All] and [Exists]:
+// the tree of a scope has at most 4 levels, 64 conditions and 8 [Exists], and a rule that returns a larger one is refused (403,
+// logged once). There is no Not: a scope says what is allowed, never what is not.
+func Any(fs ...Filter) Filter { return model.CondAny(fs...) }
+
+// All is the filter that every one of fs holds (an AND); with none it holds for every record. It is the AND inside an [Any]: a
+// scope's own filters are already ANDed.
+func All(fs ...Filter) Filter { return model.CondAll(fs...) }
+
+// Exists is the filter that a live record of the resource has refField, a Ref field of it to this resource, holding the id of
+// the record and satisfies every one of fs (which are filters of that resource): "an order that has a grant". It is a
+// subquery in a list and a get, and a read of the transaction for a write. The resource is read as the [Reader] reads it, raw:
+// its own Rule does not apply. A resource or a field the app does not have, or a field that is not a Ref to this resource, refuses
+// the request like any scope that does not fit. A list indexes refField to be fast.
+func Exists(resource, refField string, fs ...Filter) Filter {
+	return model.CondExists(resource, refField, fs...)
+}
+
 // Reader reads, in the transaction of the request, the live records of any resource as they are: no policy applies to it, so a
 // rule can read memberships and grants as resources of their own. List returns up to limit (1 to 200) records that satisfy every
 // filter, oldest first.
@@ -92,17 +117,41 @@ type Reader = model.Reader
 //
 // req holds the Resource, the Actor, the Op and Old, the record as stored (nil for a create); its New is nil, since rec is the new
 // record: a copy of it, with its system fields, in the Record form of a [Request]. The hook changes rec, and the engine takes it
-// back when the hook returns nil; the hook changes nothing else, and it has no [Reader]. It must be pure: a serialization failure
-// runs the transaction again, and the hook with it. The engine undoes a change of id, version and the other system fields,
+// back when the hook returns nil; the hook changes nothing else but through its [Writer]. It may read: [ReaderFrom] gives it the [Reader] a Rule gets, in the
+// transaction of the write. It is not a pure function of its arguments: a serialization failure runs the transaction again, and the hook
+// with it, so its only effects are the writes it asks of [WriterFrom], which run after its write is stored. The engine undoes a change of id, version and the other system fields,
 // removes the members the hook set to nil and holds the record to the declared fields again, as a client's record is.
 //
 // An error the hook returns refuses the write with a 422 (code hook_refused) and its text, which is sent to the client: keep
 // the data of records out of it. A refusal of a record the actor cannot get is a 404, as any refusal is, and the text is
 // then not sent. A hook that panics refuses as an error does, with the text "the hook failed"; the panic is logged at error
-// level. A delete and a restore, and an idempotent replay, run no hook.
+// level. A delete and a restore run the hook to refuse only; an idempotent replay runs none.
 //
 // A field the hook fills must be optional or have a default: the body of a create or an update is checked before the engine.
 type Hook = model.Hook
+
+// ReaderFrom returns the [Reader] of the hook whose context ctx is: the live records of any resource, raw (no policy applies),
+// in the transaction of the write, so a record the write or an earlier item of a /batch changed is read as changed. It is valid
+// only inside the hook call: a Reader the hook keeps answers an error once the hook has returned, and the Reader of any other
+// context answers an error. An error of the Reader is the database's: return it as it is, so that a serialization failure is
+// retried.
+func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
+
+// Writer is what a [Hook] of a create, an update or a patch writes other records through, as the actor of its own write:
+// [Writer.Create], Update, Patch, Delete and Restore take the resource by name, as the [Reader] does. A call checks what it can at
+// once (the resource, the body, the caps) and queues the write; the queue runs, in order, after the write of the hook is stored and
+// in its transaction, each through the operation a client's write goes through, with its own Hook, [Rule] (which sees the outer write
+// as [Request].Outer), scopes, moves, outbox message and writers. The first fault of any of them fails the whole write, whatever the
+// hook did with the error, and nothing is committed.
+type Writer = model.Writer
+
+// WriterFrom returns the [Writer] of the hook whose context ctx is. It is valid only inside the hook call of a create, an update or a
+// patch: the Writer of the hook of a delete or a restore, of a Rule, of any other context and one kept after the hook returned answers
+// [ErrNoWriter] on every call.
+func WriterFrom(ctx context.Context) Writer { return model.WriterFrom(ctx) }
+
+// ErrNoWriter is what a [Writer] answers outside the hook call it is valid in.
+var ErrNoWriter = model.ErrNoWriter
 
 // InsufficientScope is the error a [Rule] returns when the token lacks the scopes named: with WithAuth, the client can then ask
 // the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is
@@ -122,3 +171,25 @@ type Hook = model.Hook
 func InsufficientScope(scopes ...string) error {
 	return &model.ScopeError{Scopes: slices.Clone(scopes)}
 }
+
+// Scopes lists the scope names the schemas derive, in the order of the schemas: for each resource "<plural>:read", ":create",
+// ":update", ":delete", ":restore" and ":<name>" of every move it declares. They are the only names the scope check ([Principal].CheckScopes) checks, and a
+// module that mints tokens (a login, a key) takes its allowed scopes from this list instead of typing them twice. It errors as [New]
+// does for a schema that is refused (Experimental).
+func Scopes(schemas []Interface) ([]string, error) {
+	rs, err := resources(schemas)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, r := range rs {
+		out = append(out, r.ScopeNames()...)
+	}
+	return out, nil
+}
+
+// HoldsScope says the scopes held give want: want itself or, when want is "<plural>:read", any other scope of that resource but its
+// create (a create reads only the records its actor created). It is the check of ONE token against ONE required scope, as z0 does
+// for a token with CheckScopes. It does not compare two sets of scopes (a key with its minter): the implied read would let a key
+// read what its minter cannot (Experimental).
+func HoldsScope(held []string, want string) bool { return model.HoldsScope(held, want) }

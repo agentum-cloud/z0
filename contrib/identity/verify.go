@@ -72,7 +72,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var hash string
-	if reset { // before the transaction: it can run ten times
+	if reset { // before the transaction: it can run many times
 		if hash, err = m.hash.make(r.Context(), *b.Password); err != nil {
 			hashFailed(w, err)
 			return

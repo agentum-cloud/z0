@@ -48,10 +48,16 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		omit = append(omit, codeHookRefused)
 	}
 	fieldCodes := model.FieldCodes
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool {
-		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Immutable })
-	}) {
-		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeImmutable })
+	for code, has := range map[string]func(model.Field) bool{
+		model.CodeImmutable: func(f model.Field) bool { return f.Immutable },
+		model.CodeGenerated: func(f model.Field) bool { return f.Generated },
+	} {
+		if !slices.ContainsFunc(rs, func(r model.Resource) bool { return slices.ContainsFunc(r.Fields, has) }) {
+			fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == code })
+		}
+	}
+	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Moves) > 0 }) {
+		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeMoveRefused })
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
@@ -116,7 +122,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"components": obj{"schemas": schemas},
 	}
 	if cfg.bearer {
-		bearerScheme(doc, paths)
+		bearerScheme(doc, paths, rs)
 	}
 	if err := mergeDocs(doc, cfg.docs); err != nil {
 		return nil, err
@@ -127,11 +133,16 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 // bearerScheme makes the document say what the authentication of the root package does: every operation, the entry and /openapi.json
 // itself need a bearer token (one top-level security requirement covers them), and every operation of paths may answer 401. The
 // other statuses of the pipeline (400 invalid_header, 503, 500) are the default answer.
-func bearerScheme(doc, paths obj) {
+func bearerScheme(doc, paths obj, rs []model.Resource) {
+	var scopes []string
+	for _, r := range rs {
+		scopes = append(scopes, r.ScopeNames()...)
+	}
 	doc["security"] = []obj{{"bearer": []string{}}}
 	c := doc["components"].(obj)
 	c["securitySchemes"] = obj{"bearer": obj{"type": "http", "scheme": "bearer",
-		"description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service"}}
+		"description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. " +
+			"The scope names the schema derives, which the service checks for a token that asks for it (any scope of a resource gives its read, a create only the records its holder created): " + strings.Join(scopes, " ")}}
 	c["responses"] = obj{"Unauthorized": obj{"description": "no token, or a token that is refused: the WWW-Authenticate challenge names where to learn which authorization server to ask",
 		"headers": obj{"WWW-Authenticate": obj{"description": `Bearer resource_metadata="<the address of the metadata document>"`, "schema": obj{"type": "string"}}},
 		"content": obj{"application/problem+json": obj{"schema": obj{"$ref": "#/components/schemas/problem"}}}}}
@@ -162,7 +173,7 @@ func specOperation(r model.Resource, op operation) obj {
 	if op.Result == resultPage {
 		params = listParams(r)
 	}
-	if q := expandParam(r); q != nil && op.Name == "get" {
+	if q := expandParam(r); q != nil && op.Result == resultRecord && !op.Writes { // the get row
 		params = append(params, q)
 	}
 	if op.Version {
@@ -180,11 +191,12 @@ func specOperation(r model.Resource, op operation) obj {
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
 	case bodyRecord:
-		body := ref
-		if op.Name == "create" { // the one write that may carry an id
-			body = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
-		}
-		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": body}}}
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
+	case bodyCreate: // the one write that may carry an id
+		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}
+	case bodyMove:
+		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}} // no body is the empty object
 	case bodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
@@ -212,7 +224,7 @@ func specOperation(r model.Resource, op operation) obj {
 		responses["412"] = problemResp("the record changed since the If-Match version")
 		responses["428"] = problemResp("there is no If-Match, or it is *")
 	}
-	hooked := r.Hook != nil && slices.Contains([]string{"create", "update", "patch"}, op.Name)
+	hooked := r.Hook != nil && op.Hooked
 	switch {
 	case op.Idempotent && hooked:
 		responses["422"] = problemResp("the hook of the resource refused the record, or the Idempotency-Key was used with a different request")
@@ -344,6 +356,26 @@ func patchSchema(r model.Resource) obj {
 	return obj{"type": "object", "properties": props, "additionalProperties": false}
 }
 
+// moveSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
+func moveSchema(r model.Resource, m model.Move) obj {
+	all := patchSchema(r)["properties"].(obj)
+	props := obj{}
+	for _, f := range m.Input {
+		props[f] = all[f]
+	}
+	s := obj{"type": "object", "properties": props, "additionalProperties": false}
+	if m.Any {
+		props[m.Field] = model.JSONSchema(mustField(r, m.Field), true)
+		s["required"] = []string{m.Field}
+	}
+	return s
+}
+
+func mustField(r model.Resource, name string) model.Field {
+	f, _ := r.Field(name)
+	return f
+}
+
 // expandParam is the parameter expand of a list or a get of r, nil when r has no edge: z0 Hypermedia only, the names of its edges.
 func expandParam(r model.Resource) obj {
 	names := model.ExpandNames(r)
@@ -394,10 +426,10 @@ func listParams(r model.Resource) []obj {
 		if p.Enum != nil {
 			s["enum"] = p.Enum
 		}
-		q := obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Ops[p.Op].Words + " the value", "schema": s}
-		if model.Ops[p.Op].List { // ?customer_id_in=a,b,c
-			q["description"] = p.Field + " " + model.Ops[p.Op].Words + " the values"
-			q["schema"] = obj{"type": "array", "items": s, "minItems": 1, "maxItems": model.MaxLimit}
+		q := obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Cmps[p.Op].Words + " the value", "schema": s}
+		if model.Cmps[p.Op].List { // ?customer_id_in=a,b,c
+			q["description"] = p.Field + " " + model.Cmps[p.Op].Words + " the values"
+			q["schema"] = obj{"type": "array", "items": s, "minItems": 1, "maxItems": model.MaxIn}
 			q["style"], q["explode"] = "form", false
 		}
 		ps = append(ps, q)

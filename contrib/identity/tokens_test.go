@@ -643,6 +643,16 @@ func TestRevokeRoute(t *testing.T) {
 	if w.Code != 400 {
 		t.Errorf("a 1 MiB body: %d", w.Code)
 	}
+	// the limit is 16 KiB: a body of exactly that size is read, one byte more is refused
+	for n, want := range map[int]int{16 << 10: 200, 16<<10 + 1: 400} {
+		req := httptest.NewRequest("POST", "/auth/revoke", strings.NewReader("token="+strings.Repeat("a", n-len("token="))))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		m.Public().ServeHTTP(w, req)
+		if w.Code != want {
+			t.Errorf("a form body of %d bytes: %d, want %d", n, w.Code, want)
+		}
+	}
 	// the token endpoint refuses the wrong grant, a duplicate parameter and the query string
 	if code, body, _ := formPost(m, "/auth/token", "grant_type", "password", "refresh_token", "x"); code != 400 || body["error"] != "unsupported_grant_type" {
 		t.Errorf("%d %v", code, body)

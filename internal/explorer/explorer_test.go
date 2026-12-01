@@ -150,3 +150,18 @@ func TestTheTokenFieldIsOnlyForAServiceThatNeedsOne(t *testing.T) {
 		}
 	}
 }
+
+// TestAControlThatNamesItsFieldsDrawsThoseAndStartsThemEmpty: the control of a move carries `fields` (its inputs); the form draws them
+// and no field of the record, and does not fill them with the record's values (a move sends what the user typed). The page is not run
+// here: the test holds the two lines that say it.
+func TestAControlThatNamesItsFieldsDrawsThoseAndStartsThemEmpty(t *testing.T) {
+	page := string(pageHTML)
+	for _, line := range []string{
+		`const fs = c.fields || (!asQuery && c.type ? fields || [] : []);`,
+		`const input = inputFor(f, c.fields ? undefined : doc[f.name]);`,
+	} {
+		if !strings.Contains(page, line) {
+			t.Errorf("the page lacks %q", line)
+		}
+	}
+}

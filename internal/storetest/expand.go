@@ -39,7 +39,7 @@ func expandApp(withBio bool) []model.Resource {
 	customer := model.Resource{Name: "customer", Plural: "customers", Fields: customerFields,
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 			switch {
-			case req.Actor == "admin" || req.Op == model.ActionList:
+			case req.Actor == "admin" || req.Op == model.OpList:
 				return model.Allow(), nil
 			case req.Actor == "carol":
 				return model.Decision{}, errors.New("the rule of customer is broken")

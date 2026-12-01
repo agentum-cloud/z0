@@ -30,13 +30,13 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Filter{
-		{"team", String, Eq, "a"},
-		{"owner_id", Ref, In, []any{"3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"}},
-		{"pages", Int, Eq, json.Number("3")},
-		{"public", Bool, Eq, true},
-		{"created_at", Time, Eq, "2026-01-02T03:04:05Z"},
-		{"id", Ref, Eq, "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
+	want := []Where{
+		{Field: "team", Type: String, Cmp: Eq, Value: "a"},
+		{Field: "owner_id", Type: Ref, Cmp: In, Value: []any{"3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"}},
+		{Field: "pages", Type: Int, Cmp: Eq, Value: json.Number("3")},
+		{Field: "public", Type: Bool, Cmp: Eq, Value: true},
+		{Field: "created_at", Type: Time, Cmp: Eq, Value: "2026-01-02T03:04:05Z"},
+		{Field: "id", Type: Ref, Cmp: Eq, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
 	}
 	if len(fs) != len(want) {
 		t.Fatalf("%d filters, want %d: %v", len(fs), len(want), fs)
@@ -51,14 +51,14 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 	}
 }
 
-func sameFilter(a, b Filter) bool {
-	return a.Field == b.Field && a.Type == b.Type && a.Op == b.Op && strings.EqualFold(toText(a.Value), toText(b.Value))
+func sameFilter(a, b Where) bool {
+	return a.Field == b.Field && a.Type == b.Type && a.Cmp == b.Cmp && strings.EqualFold(toText(a.Value), toText(b.Value))
 }
 
 func toText(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
-	long := make([]any, MaxLimit+1)
+	long := make([]any, MaxIn+1)
 	for i := range long {
 		long[i] = "a"
 	}
@@ -87,7 +87,7 @@ func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	if _, err := scopeFixture.Scope([]Cond{CondIn("team", long[:MaxLimit]...)}); err != nil {
+	if _, err := scopeFixture.Scope([]Cond{CondIn("team", long[:MaxIn]...)}); err != nil {
 		t.Errorf("200 values: %v", err)
 	}
 }
@@ -107,11 +107,11 @@ func TestMatches(t *testing.T) {
 		"a null":        {Record{"team": "a"}, false},
 		"no conditions": {Record{}, false},
 	} {
-		if got := Matches(fs, c.rec); got != c.want {
+		if got, _ := Matches(nil, fs, c.rec); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	if !Matches(nil, Record{}) {
+	if got, _ := Matches(nil, nil, Record{}); !got {
 		t.Error("no filter is every record")
 	}
 }
@@ -169,7 +169,7 @@ func TestRangeAndOwnerScopes(t *testing.T) {
 		"above":         {rec("4", "alice"), false},
 		"another owner": {rec("2", "carol"), false},
 	} {
-		if got := Matches(fs, c.rec); got != c.want {
+		if got, _ := Matches(nil, fs, c.rec); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
@@ -183,13 +183,13 @@ func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
 	}}
 	rec := Record{"n": json.Number("7"), "d": "12.50", "at": "2026-11-28T14:24:27.821966Z", "day": "2026-11-28"}
 	for _, f := range []string{"n", "d", "at", "day"} {
-		for op, want := range map[Op]bool{Lte: true, Gte: true, Lt: false, Gt: false, Eq: true} {
+		for op, want := range map[Cmp]bool{Lte: true, Gte: true, Lt: false, Gt: false, Eq: true} {
 			fs, err := r.Scope([]Cond{CondCmp(f, op, rec[f])})
 			if err != nil {
 				t.Errorf("%s %s: %v", f, op, err)
 				continue
 			}
-			if got := Matches(fs, rec); got != want {
+			if got, _ := Matches(nil, fs, rec); got != want {
 				t.Errorf("%s %s its own value: %v, want %v", f, op, got, want)
 			}
 		}
@@ -209,7 +209,7 @@ func TestInOwnerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fs) != 2 || fs[0].Op != In || len(fs[0].Value.([]any)) != 2 {
+	if len(fs) != 2 || fs[0].Cmp != In || len(fs[0].Value.([]any)) != 2 {
 		t.Fatalf("filters %v", fs)
 	}
 	rec := func(by, upd any) Record { return Record{"created_by": by, "updated_by": upd} }
@@ -222,14 +222,14 @@ func TestInOwnerScope(t *testing.T) {
 		"no creator":                          {rec(nil, ""), false},
 		"no updater":                          {rec("bob", nil), false},
 	} {
-		if got := Matches(fs, c.rec); got != c.want {
+		if got, _ := Matches(nil, fs, c.rec); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
 	for name, c := range map[string]Cond{
 		"an int":       CondIn("created_by", 1),
 		"no value":     CondIn("updated_by"),
-		"over the cap": CondIn("created_by", make([]any, MaxLimit+1)...),
+		"over the cap": CondIn("created_by", make([]any, MaxIn+1)...),
 		"deleted_by":   CondIn("deleted_by", "x"),
 	} {
 		if _, err := scopeFixture.Scope([]Cond{c}); err == nil {

@@ -38,7 +38,7 @@ func link(href string) map[string]any { return map[string]any{"href": href} }
 // bodyType is the media type of the body an operation takes, "" for none.
 func bodyType(b bodyKind) string {
 	switch b {
-	case bodyRecord:
+	case bodyRecord, bodyCreate, bodyMove:
 		return "application/json"
 	case bodyPatch:
 		return "application/merge-patch+json"
@@ -58,7 +58,7 @@ func fieldDocs(r model.Resource, plurals map[string]string) []map[string]any {
 			d["required"] = true
 		}
 		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
-			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum", "writeOnly": "writeOnly"} {
+			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum", "writeOnly": "writeOnly", "readOnly": "readOnly"} {
 			if v, ok := s[from]; ok {
 				d[to] = v
 			}
@@ -92,8 +92,9 @@ func (h resourceHandler) fields(req *http.Request) []map[string]any {
 }
 
 // recordDoc is the document of a record: its members, its links, its fields and the
-// controls its state offers: a deleted record offers only the controls that need one.
-func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFields bool) map[string]any {
+// controls its state offers: a deleted record offers only the controls that need one, and none the rule denies now (denied is
+// what the probe of the read found: see engine.Offers).
+func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFields bool, denied engine.Denied) map[string]any {
 	doc := make(map[string]any, len(rec)+3)
 	maps.Copy(doc, rec)
 	id, _ := rec["id"].(string)
@@ -109,13 +110,16 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
 	}
 	controls := map[string]any{}
-	for _, op := range operations(h.r) {
-		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live {
+	for _, op := range h.ops {
+		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
+		}
+		if op.Move != nil && op.Body == bodyMove {
+			c["fields"] = h.moveFields(req, *op.Move)
 		}
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
@@ -131,7 +135,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.
 func controlName(op operation) string {
-	if op.Name == "list" {
+	if op.Result == resultPage {
 		return "search"
 	}
 	return op.Name
@@ -148,7 +152,7 @@ func searchDocs(r model.Resource) []map[string]any {
 		}
 		if p.Op == model.In {
 			// a comma list: the client sends `name=a,b,c`
-			d["list"], d["minItems"], d["maxItems"] = true, 1, model.MaxLimit
+			d["list"], d["minItems"], d["maxItems"] = true, 1, model.MaxIn
 		}
 		out = append(out, d)
 	}
@@ -214,22 +218,23 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	}
 	items := make([]any, len(recs))
 	for i, rec := range recs {
-		doc := h.recordDoc(req, rec, false)
+		doc := h.recordDoc(req, rec, false, emb.Denied)
 		if e := h.embedded(req, rec, edges, emb); e != nil {
 			doc["_embedded"] = e
 		}
 		items[i] = doc
 	}
+	denied := emb.Denied
 	controls := map[string]any{}
-	for _, op := range operations(h.r) {
-		if op.On != onCollection {
+	for _, op := range h.ops {
+		if op.On != onCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Name == "list" {
+		if op.Result == resultPage {
 			c["fields"] = h.searchDocs
 		}
 		controls[controlName(op)] = c
@@ -270,4 +275,77 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 // replyDoc answers with a z0 Hypermedia document.
 func replyDoc(w http.ResponseWriter, code int, d map[string]any) {
 	writeBody(w, code, mediaHyper, encode(d))
+}
+
+// The write controls a document offers, by what it draws: a live record, a deleted one, the collection.
+const (
+	forLive = iota
+	forDeleted
+	forCollection
+)
+
+// offerKind is what rec is as a document: nil is the collection.
+func offerKind(rec model.Record) int {
+	switch {
+	case rec == nil:
+		return forCollection
+	case model.IsLive(rec):
+		return forLive
+	}
+	return forDeleted
+}
+
+// controlOps reads the table of operations: the write operations of r that a live record, a deleted one and the collection
+// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change.
+func controlOps(ops []operation) (out [3][]model.Op) {
+	for _, op := range ops {
+		if !op.Writes {
+			continue
+		}
+		a := model.Op(op.Name)
+		switch {
+		case op.On == onCollection:
+			out[forCollection] = append(out[forCollection], a)
+		case op.Needs != stateDeleted:
+			out[forLive] = append(out[forLive], a)
+		}
+		if op.On == onRecord && op.Needs != stateLive {
+			out[forDeleted] = append(out[forDeleted], a)
+		}
+	}
+	return out
+}
+
+// offersFor is the probe of a read: z0 Hypermedia draws controls, plain JSON none, so only the first asks the rule.
+func (h resourceHandler) offersFor(req *http.Request) engine.Offers {
+	if wantsHyper(req) {
+		return h.offers
+	}
+	return nil
+}
+
+// deniedAfterWrite is the probe of the document of a committed write, in a View after it. The answer is a hint, not to fail
+// for the rule: an error of the View leaves every control in.
+func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engine.Denied {
+	id, _ := res.rec["id"].(string)
+	if !wantsHyper(req) || res.rec["version"] == nil || id == "" {
+		return nil
+	}
+	d, err := engine.Probe(req.Context(), h.store, h.r, id, h.offers)
+	if err != nil {
+		return nil
+	}
+	return d
+}
+
+// moveFields is the _fields of the control of a move: the Input fields (and, for a MoveAny, the field it ends in), as the resource's
+// own _fields say them.
+func (h resourceHandler) moveFields(req *http.Request, m model.Move) []map[string]any {
+	var out []map[string]any
+	for _, d := range h.fields(req) {
+		if n, _ := d["name"].(string); slices.Contains(m.Input, n) || m.Any && n == m.Field {
+			out = append(out, d)
+		}
+	}
+	return out
 }

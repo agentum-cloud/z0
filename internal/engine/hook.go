@@ -5,34 +5,47 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
+	"reflect"
+	"sync/atomic"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Refused is a write the hook of the resource refused: Msg is the text of the error it returned, which the API sends to the
+// HookRefusal is a write the hook of the resource refused: Msg is the text of the error it returned, which the API sends to the
 // client as a 422.
-type Refused struct{ Msg string }
+type HookRefusal struct{ Msg string }
 
-func (e *Refused) Error() string { return e.Msg }
+func (e *HookRefusal) Error() string { return e.Msg }
 
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
 // record it leaves, or an error: a *Refused when the hook refused (or panicked: logged, never shown, as a rule that panics is),
 // an *Invalid when the record fails its Check after the hook. The system fields are the engine's: the hook's change to any of
 // them is undone, so a hook cannot move a write to another id or version. A resource with no hook returns rec as it is.
-func runHook(ctx context.Context, r model.Resource, op model.Action, old, rec model.Record) (model.Record, error) {
+func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (model.Record, error) {
 	if r.Hook == nil {
 		return rec, nil
 	}
 	// Copies, so that the hook cannot change the stored record or keep a map that becomes it. They are shallow: no field type holds a
 	// nested value (a deep copy comes when a JSON or an array type exists).
 	next := maps.Clone(rec)
-	req := model.Request{Resource: r.Name, Actor: model.ActorFrom(ctx).ID, Op: op, Old: maps.Clone(old)}
-	if err := callHook(ctx, r, req, next); err != nil {
+	req.Old = maps.Clone(req.Old)
+	if err := callHook(ctx, tx, r, req, next); err != nil {
 		return nil, err
 	}
 	for _, f := range model.SystemFields {
+		if v, ok := rec[f.Name]; ok {
+			next[f.Name] = v
+		} else {
+			delete(next, f.Name)
+		}
+	}
+	for _, f := range r.Fields { // a Generated field is the database's: the hook's change to it is undone, as a system field's is
+		if !f.Generated {
+			continue
+		}
 		if v, ok := rec[f.Name]; ok {
 			next[f.Name] = v
 		} else {
@@ -54,15 +67,82 @@ func runHook(ctx context.Context, r model.Resource, op model.Action, old, rec mo
 	return maps.Clone(next), nil // the hook may still hold next: the record the engine stores is another map
 }
 
-func callHook(ctx context.Context, r model.Resource, req model.Request, rec model.Record) (err error) {
+// hookReader is the Reader a hook reads through: the transaction of the write, raw, with no memo (a record the write or an earlier
+// item of a /batch changed is read as changed). It is valid until the hook returns.
+type hookReader struct {
+	rd   *reader
+	done atomic.Bool
+}
+
+// errReaderClosed is what a Reader a hook kept answers once the hook has returned.
+var errReaderClosed = errors.New("the Reader of a hook is valid only inside the hook call")
+
+func (h *hookReader) Get(resource, id string) (map[string]any, bool, error) {
+	if h.done.Load() {
+		return nil, false, errReaderClosed
+	}
+	return h.rd.Get(resource, id)
+}
+
+func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]map[string]any, error) {
+	if h.done.Load() {
+		return nil, errReaderClosed
+	}
+	return h.rd.List(resource, limit, conds...)
+}
+
+// refuseHook gives the hook of r the stored record old of a delete or a restore. The hook may only refuse: an error it returns is a
+// *HookRefusal, and a change it makes to its copy of the record is refused too (a fixed text, one log line at error level, never a
+// 500), so its author learns at once that a change is not kept. A resource with no hook refuses nothing.
+func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, old model.Record) error {
+	if r.Hook == nil {
+		return nil
+	}
+	ctx = context.WithValue(ctx, queueKey{}, (*queue)(nil)) // a delete and a restore write nothing: their Writer answers ErrNoWriter
+	req.Old = old
+	old = maps.Clone(old) // without the writers, which the hook sees as req.Writers
+	delete(old, model.WritersField)
+	rec := maps.Clone(old)
+	if err := callHook(ctx, tx, r, req, rec); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(rec, old) { // shallow, as the copy is: no field type holds a nested value
+		slog.ErrorContext(ctx, "z0: the hook changed the record of a "+string(req.Op)+": it may only refuse", "resource", r.Name, "op", req.Op)
+		return &HookRefusal{Msg: "the hook may only refuse a " + string(req.Op)}
+	}
+	return nil
+}
+
+// callHook calls the hook of r with rec. An error of the Reader the hook read through is the database's: it is returned as it is
+// (the Store may run the transaction again), whatever the hook did with it.
+func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
+	req = asked(req)
+	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
+	defer hr.done.Store(true)
+	hctx := model.WithReader(ctx, hr)
+	var hw *hookWriter
+	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
+		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}
+		id, _ := rec["id"].(string)
+		q.chain.seen[[2]string{r.Name, model.CanonicalID(id)}] = true
+		hctx = model.WithHookWriter(hctx, hw)
+	}
 	defer func() {
+		if hw != nil {
+			hw.close()
+		}
 		if p := recover(); p != nil {
 			slog.ErrorContext(ctx, "z0: the hook panicked", "resource", r.Name, "op", req.Op, "panic", p)
-			err = &Refused{Msg: "the hook failed"}
+			err = &HookRefusal{Msg: "the hook failed"}
+		}
+		if hr.rd.dbErr != nil {
+			err = hr.rd.dbErr
+		} else if hw != nil && hw.fault != nil { // the hook may swallow the error of its Writer: the write fails all the same
+			err = hw.fault
 		}
 	}()
-	if err := r.Hook(ctx, req, rec); err != nil {
-		return &Refused{Msg: err.Error()}
+	if err := r.Hook(hctx, req, rec); err != nil {
+		return &HookRefusal{Msg: err.Error()}
 	}
 	return nil
 }

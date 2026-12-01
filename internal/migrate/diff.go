@@ -106,7 +106,7 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	defer ss.close()
 	dir, drv := ss.dir, ss.drv
 	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
-	p, err := migrate.NewPlanner(concurrent{drv}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
 	var (
 		clean *migrate.NotCleanError
@@ -126,9 +126,13 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 // concurrent makes the index a diff adds to a table that already exists a CREATE INDEX CONCURRENTLY, which
 // takes no lock that blocks writes, in a file that runs outside a transaction (PostgreSQL refuses the statement in one).
 // The indexes of a table the diff creates are built with it, in the same file, and stay plain.
-type concurrent struct{ migrate.Driver }
+type concurrent struct {
+	migrate.Driver
+	gen map[string][]string // the Generated columns by table: their default and expression are not z0's to change
+}
 
 func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
+	matchGenerated(from, to, d.gen)
 	changes, err := d.Driver.SchemaDiff(from, to, opts...)
 	if err != nil {
 		return nil, err

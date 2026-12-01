@@ -80,12 +80,15 @@ var KeysTable = Table{
 	Indexes:    []Index{{Name: "z0_idempotency_created_at_idx", Columns: []string{"created_at"}}},
 }
 
-// Columns lists the columns of r's table in order: system fields, then the
+// Columns lists the columns of r's table in order: system fields, the writers when r keeps them, then the
 // fields of r. SQL, Values and FromValues agree with it.
 func (r Resource) Columns() []Column {
 	var cs []Column
 	for _, sf := range SystemFields {
 		cs = append(cs, Column{sf.Name, sf.typ, sf.null})
+	}
+	if r.Writers {
+		cs = append(cs, Column{WritersField, "jsonb", true})
 	}
 	for _, f := range r.Fields {
 		cs = append(cs, Column{f.Name, columnType(f), f.Optional})
@@ -143,6 +146,9 @@ func (r Resource) Values(rec Record) []any {
 	for _, sf := range SystemFields {
 		put(sf.Name, sf.codec)
 	}
+	if r.Writers {
+		put(WritersField, writersCodec)
+	}
 	for _, f := range r.Fields {
 		put(f.Name, Types[f.Type].codec)
 	}
@@ -161,6 +167,9 @@ func (r Resource) FromValues(vals []any) Record {
 	}
 	for _, sf := range SystemFields {
 		take(sf.Name, sf.codec)
+	}
+	if r.Writers {
+		take(WritersField, writersCodec)
 	}
 	for _, f := range r.Fields {
 		take(f.Name, Types[f.Type].codec)
