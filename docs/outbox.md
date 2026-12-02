@@ -212,6 +212,20 @@ import (
 // Task is a resource; every write of it leaves an event.
 type Task struct{ z0.Schema }
 
+// Policy is the rule of a task: a signed-in actor reads and changes the tasks they created. The handler's write-back acts as Bot, which
+// has no tasks of its own, so the rule lets Bot act on every task (the standing of the handler is this one line).
+func (Task) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		switch req.Actor {
+		case "":
+			return z0.Deny(), nil
+		case Bot:
+			return z0.Allow(), nil
+		}
+		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+	}
+}
+
 // Fields lists the fields of a task.
 func (Task) Fields() []z0.Field {
 	return []z0.Field{z0.String("title").MaxLen(200), z0.String("status").Optional().MaxLen(20)}

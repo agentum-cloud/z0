@@ -529,19 +529,10 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 	}
 }
 
-func TestAuthWarnsWithoutAPolicy(t *testing.T) {
+func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
-	a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.Close()
-	if !strings.Contains(e.String(), "WithAuth without a policy: every holder of a token can read and delete every record") {
-		t.Errorf("no warning: %q", e.String())
-	}
-	e = syncBuffer{}
-	a, err = newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
+	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
 	if err != nil {
 		t.Fatal(err)
 	}

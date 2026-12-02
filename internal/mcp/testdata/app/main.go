@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"github.com/agentum-cloud/z0"
@@ -23,6 +24,11 @@ func (Ticket) Fields() []z0.Field {
 		z0.Email("reporter").MaxLen(30).Optional(),
 		z0.Bool("done").Default(false).Optional(),
 	}
+}
+
+// Policy lets every request through: the app is about the MCP transport, not about authorization.
+func (Ticket) Policy() z0.Rule {
+	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
 }
 
 func main() { z0.Run([]z0.Interface{Ticket{}}, z0.WithBasePath(os.Getenv("E2E_BASE_PATH"))) }

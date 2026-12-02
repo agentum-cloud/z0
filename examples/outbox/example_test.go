@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/agentum-cloud/z0"
@@ -29,7 +30,7 @@ func Example() {
 			req.Header.Set("If-Match", version)
 		}
 		w := httptest.NewRecorder()
-		app.ServeHTTP(w, req)
+		app.ServeHTTP(w, req.WithContext(z0.WithActor(req.Context(), "ann")))
 		return w.Body.String()
 	}
 	var rec struct{ ID string }
@@ -54,4 +55,35 @@ func Example() {
 	// create task
 	// delete task
 	// patch task
+}
+
+// A task is its creator's: another user does not see it, and no user is refused.
+func TestATaskIsItsCreators(t *testing.T) {
+	app, err := z0.New([]z0.Interface{outbox.Task{}}, z0.InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	do := func(actor, method, path, body string) (int, string) {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, req.WithContext(z0.WithActor(req.Context(), actor)))
+		return w.Code, w.Body.String()
+	}
+	if st, _ := do("", "GET", "/tasks", ""); st != 403 {
+		t.Errorf("no user: %d", st)
+	}
+	st, body := do("ann", "POST", "/tasks", `{"title":"write"}`)
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &rec); st != 201 || err != nil {
+		t.Fatalf("create: %d %s", st, body)
+	}
+	if st, _ := do("bob", "GET", "/tasks/"+rec.ID, ""); st != 404 {
+		t.Errorf("another user: %d", st)
+	}
+	if st, _ := do(outbox.Bot, "GET", "/tasks/"+rec.ID, ""); st != 200 {
+		t.Errorf("the handler's actor: %d", st)
+	}
 }

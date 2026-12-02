@@ -66,11 +66,81 @@ refused it). The text of the error and the value of a panic go to the log as the
 them. An error of the Reader is the database's and is not a refusal: it is returned as it is, so a
 serialization failure is retried and a database that fails answers 5xx. Return the Reader's error, never `Deny()` for it.
 
-## Closed once any policy exists
+## Closed by default
 
-With no `Policy` anywhere, nothing changes: every resource is open. As soon as one resource declares a rule, a resource
-**without** one refuses every request (403 `forbidden`), and so does a rule that denies. An application opts in resource by
-resource, and a forgotten one is closed, not open.
+z0 does not know who may do what in your application: that is your rule, a `Policy` of each resource. So an app with no
+`Policy` on any resource **does not start** (`serve` and `mcp` exit 2, `z0.New` returns an error). The message names the
+resources and the quickest fix, and a test of z0 produces it:
+
+```text
+z0: no resource has a Policy, so z0 does not know who may read or change anything, and will not start.
+  resources: invoices
+  fix: give each resource a rule (docs/policy.md, "Closed by default"). The quickest is the owner-only rule z0 init writes:
+         type Invoice struct{ z0.Schema; Owned }      (z0 init writes Owned in a new app; else copy it from docs/policy.md, "Closed by default")
+  only for a local experiment or a test: z0.WithUnsafeOpenAccess() opens EVERY record to EVERY caller; never deploy it
+```
+
+`ddl`, `migrate` and `generate` serve nothing and are not refused. Once one resource declares a rule, a resource **without**
+one refuses every request (403 `forbidden`), and so does a rule that denies: an application opts in resource by resource, and a
+forgotten one is closed, not open. Every start of such an app says so with one line on stderr naming them, for example
+`z0: closed, no Policy: customers`.
+
+**Many resources, one rule.** A resource has one `Policy()` method of its own, and a type that several resources embed gives
+it to all of them, so the rule is written once and each resource says one word, as `Invoice` does in `type Invoice struct{
+z0.Schema; Owned }`. A method of the resource itself wins over the embedded one, as in any Go type, so one resource can differ.
+`z0 init` writes `z0/schema/owned.go` with the rule `Owned`; an app that already exists, which `z0 init` does not touch, copies
+the file from here (a test keeps this block equal to what `z0 init` writes):
+
+```go
+package schema
+
+import (
+	"context"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Owned is a rule to embed in a resource: type Invoice struct{ z0.Schema; Owned }.
+// A signed-in user reads and changes only the records they created.
+type Owned struct{}
+
+// devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
+// It also lets through a request your own middleware passes without z0.WithActor, the mcp command without
+// Z0_ACTOR, a handler's write-back without WithActor, and anything behind a proxy on localhost.
+// Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
+// so after that no user sees them.
+const devNoLogin = true
+
+// Policy lets a user reach the records they created.
+func (Owned) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			if devNoLogin && !req.Anonymous {
+				return z0.Allow(), nil
+			}
+			return z0.Deny(), nil
+		}
+		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+	}
+}
+```
+
+A signed-in user reads and changes only the records they created; another user's record answers 404, as an absent one.
+`devNoLogin` is a constant in your code, and is true so that the quickstart runs with no login: while it is true a request with
+no user is allowed. That includes a request your own middleware passes without `z0.WithActor`, the `mcp` command without
+`Z0_ACTOR`, a handler's write-back without an actor and anything behind a proxy on the same machine; a record such a request
+creates has no owner, so no signed-in user sees it. **Set `devNoLogin` to false when you add a login** ([identity.md](identity.md)).
+Every `serve` and stdio `mcp` start without `WithAuth` warns of it: see [schema.md](schema.md) section 3. A visitor
+([auth.md](auth.md)) is never allowed by it.
+
+**Only for a local experiment or a test: `z0.WithUnsafeOpenAccess()`** opens every record of every resource to every caller,
+the behaviour of v0.3.0 with no policy, and prints `z0: warning: WithUnsafeOpenAccess: every record is open to every caller; never deploy it` at
+every start. It is refused (exit 2, `New` returns an error) with `WithAuth`, because sign-in with no rule is the case this
+closes, and when any resource declares a `Policy`, because the others are then closed and the option would mean nothing.
+Never deploy it.
+
+Reachable whatever the rules, as they are documents and transports, not resources: `/`, `/openapi.json`, `/_explorer`,
+`/healthz` and the MCP `initialize` and `tools/list`. Who may do what is always your rule: z0 has no roles of its own. A policy engine that keeps rules as data is planned and ships when its engines are complete (no version is promised); the `Policy()` of this page stays.
 
 ## What each operation does
 

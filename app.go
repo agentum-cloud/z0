@@ -88,7 +88,6 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		a := *c.auth
 		a.anon = c.anon
 		h = authenticate(h, a, !c.noMCP)
-		warnNoPolicy(rs, stderr)
 	}
 	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
 		inner := h
@@ -111,6 +110,9 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 // request id; stdio adds its own actor in front. The caller closes the App.
 func assemble(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
 	if err := c.check(rs); err != nil {
+		return nil, err
+	}
+	if err := c.checkOpen(rs, stderr); err != nil {
 		return nil, err
 	}
 	ers := rs // the resources with the tables of the handlers, which only the API serves

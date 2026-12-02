@@ -17,6 +17,13 @@ import (
 // Invoice is a resource: a type that embeds z0.Schema and lists its fields.
 type Invoice struct{ z0.Schema }
 
+// Policy lets a user read and change the invoices they created.
+func (Invoice) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+	}
+}
+
 // Fields lists the fields of an invoice.
 func (Invoice) Fields() []z0.Field {
 	return []z0.Field{

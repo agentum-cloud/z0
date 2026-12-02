@@ -159,10 +159,25 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	if err != nil {
 		return fail(1, err)
 	}
-	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() && c.auth == nil {
-		_, _ = fmt.Fprintf(stderr, "z0: warning: no authentication: anyone who reaches %s can read and delete every record\n", ln.Addr())
-	}
+	warnNoSignIn(stderr, c)
+	warnReach(stderr, c, ln.Addr())
 	return listen(ctx, app, ln, readTimeout, stdout, stderr)
+}
+
+// warnNoSignIn prints the line of every serve and stdio mcp start without WithAuth, loopback or not; New prints nothing: an embedding
+// program has its own login in its middleware.
+func warnNoSignIn(stderr io.Writer, c config) {
+	if c.auth == nil {
+		_, _ = fmt.Fprintln(stderr, "z0: warning: no sign-in (WithAuth): requests with no user reach your rules, and the rule z0 init writes allows them while devNoLogin is true")
+	}
+}
+
+// warnReach adds one line, naming the address, when serve binds one that is not loopback and there is no WithAuth: everyone who can
+// reach it acts as no user.
+func warnReach(stderr io.Writer, c config, addr net.Addr) {
+	if tcp, ok := addr.(*net.TCPAddr); ok && !tcp.IP.IsLoopback() && c.auth == nil {
+		_, _ = fmt.Fprintf(stderr, "z0: warning: anyone who reaches %s acts as no user; the rule z0 init writes allows that while devNoLogin is true\n", addr)
+	}
 }
 
 // bindAddr is where serve listens: Z0_LISTEN as given (host:port; ":8080" is every interface), or localhost:PORT, or localhost:8080.
@@ -379,6 +394,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		return fail(err)
 	}
 	defer app.Close()
+	warnNoSignIn(stderr, c)
 	api := app.h
 	if app.snap != nil { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here
 		inner := api
@@ -396,7 +412,6 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		if err != nil {
 			return fail(wrongSetup(err))
 		}
-		warnNoPolicy(rs, stderr)
 		inner := api
 		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			inner.ServeHTTP(w, r.WithContext(c.auth.into(r.Context(), p)))

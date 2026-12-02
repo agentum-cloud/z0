@@ -6,6 +6,7 @@ package z0
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"path"
@@ -39,6 +40,58 @@ type config struct {
 	settings    []AnySetting                      // WithSettings; checked by config.check
 	settingSrc  settingSource                     // where the stored values come from: none until a module gives one
 	settingsRes string                            // WithSettingsResource: the resource that holds the overrides
+	openAccess  bool                              // WithUnsafeOpenAccess
+}
+
+// WithUnsafeOpenAccess lets an app that declares no [Rule] serve: every resource is then open to every caller, as the API was
+// before an app without a Policy was refused at start. It is for a local experiment or a test, prints a warning on stderr at
+// start, and is refused when any resource declares a Policy (an app with a rule keeps every resource without one closed, so the
+// option would mean nothing there) and when WithAuth is given (sign-in with no rule is the case it must never hide). Experimental.
+func WithUnsafeOpenAccess() Option { return func(c *config) { c.openAccess = true } }
+
+// openAccessName is the option as the start messages spell it: the one place a rename touches besides the function.
+const openAccessName = "z0.WithUnsafeOpenAccess()"
+
+// plurals lists the URL names of the resources that have (ruled) or have not a Policy, in the order given.
+func plurals(rs []model.Resource, ruled bool) string {
+	var names []string
+	for _, r := range rs {
+		if (r.Policy != nil) == ruled {
+			names = append(names, r.Plural)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// checkOpen is the start rule of assemble, which ddl, migrate and generate do not run because they serve nothing: an app with no
+// Policy on any resource is refused unless WithUnsafeOpenAccess, and the option is refused with WithAuth or when one resource has a
+// Policy. Every refusal names the resources and puts the safe fix before the escape hatch.
+func (c config) checkOpen(rs []model.Resource, stderr io.Writer) error {
+	ruled := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Policy != nil })
+	switch {
+	case !ruled && !c.openAccess:
+		return wrongSetup(fmt.Errorf("no resource has a Policy, so z0 does not know who may read or change anything, and will not start.\n"+
+			"  resources: %s\n"+
+			"  fix: give each resource a rule (docs/policy.md, \"Closed by default\"). The quickest is the owner-only rule z0 init writes:\n"+
+			"         type Invoice struct{ z0.Schema; Owned }      (z0 init writes Owned in a new app; else copy it from docs/policy.md, \"Closed by default\")\n"+
+			"  only for a local experiment or a test: %s opens EVERY record to EVERY caller; never deploy it", plurals(rs, false), openAccessName))
+	case c.openAccess && c.auth != nil:
+		return wrongSetup(fmt.Errorf("%s with WithAuth would let every signed-in user read and change every record.\n"+
+			"  resources: %s\n"+
+			"  fix: remove %s and give each resource a rule (docs/policy.md, \"Closed by default\")", openAccessName, plurals(rs, ruled), openAccessName))
+	case ruled && c.openAccess:
+		return wrongSetup(fmt.Errorf("%s with a resource that has a Policy: an app with a rule keeps every resource without one closed, so the option opens nothing.\n"+
+			"  resources with a rule: %s\n"+
+			"  resources without one: %s\n"+
+			"  fix: remove %s, and give a rule to the resources without one (docs/policy.md, \"Closed by default\"); do not remove the others' rules", openAccessName, plurals(rs, true), plurals(rs, false), openAccessName))
+	case c.openAccess:
+		_, _ = fmt.Fprintln(stderr, "z0: warning: WithUnsafeOpenAccess: every record is open to every caller; never deploy it")
+	default: // an app with a rule: the resources without one answer 403 to everyone, so a forgotten one is named at start
+		if names := plurals(rs, false); names != "" {
+			_, _ = fmt.Fprintf(stderr, "z0: closed, no Policy: %s\n", names)
+		}
+	}
+	return nil
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.

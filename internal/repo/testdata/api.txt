@@ -386,6 +386,8 @@ func WithSettings(ss ...AnySetting) Option
 
 func WithSettingsResource(name string) Option
 
+func WithUnsafeOpenAccess() Option
+
 func WithoutExplorer() Option
 
 func WithoutMCP() Option

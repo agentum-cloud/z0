@@ -5,9 +5,78 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 )
+
+// ownerRule is the shape of the rule `z0 init` writes: a type with a Policy method that resources embed.
+type ownerRule struct{}
+
+func (ownerRule) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		if req.Actor == "" {
+			return Deny(), nil
+		}
+		return Allow(Eq("created_by", req.Actor)), nil
+	}
+}
+
+// Mine embeds the rule; MineOwn embeds it and declares its own, which must win by Go's method set.
+type Mine struct {
+	Schema
+	ownerRule
+}
+
+func (Mine) Fields() []Field { return []Field{String("n").MaxLen(10)} }
+
+type MineOwn struct {
+	Schema
+	ownerRule
+}
+
+func (MineOwn) Fields() []Field { return []Field{String("n").MaxLen(10)} }
+func (MineOwn) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
+}
+
+// TestAPromotedPolicyIsTheRuleAndAnOwnMethodWins: an app of embedded-rule resources starts without the open switch and enforces the
+// embedded rule (owner only: another user's record answers 404), and a resource's own Policy wins over the embedded one.
+func TestAPromotedPolicyIsTheRuleAndAnOwnMethodWins(t *testing.T) {
+	actor := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if a := r.Header.Get("X-Actor"); a != "" {
+				r = r.WithContext(WithActor(r.Context(), a))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	_, ts := memoryApp(t, []Interface{Mine{}, MineOwn{ownerRule: ownerRule{}}}, WithMiddleware(actor))
+	alice, bob := []string{"X-Actor", "alice"}, []string{"X-Actor", "bob"}
+	code, _, body := hdo(t, "POST", ts.URL+"/mines", `{"n":"a"}`, alice...)
+	var made struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &made); code != 201 || err != nil || made.ID == "" {
+		t.Fatalf("alice creates: %d %s", code, body)
+	}
+	for _, c := range []struct {
+		who  []string
+		want int
+	}{{alice, 200}, {bob, 404}} {
+		if got, _, b := hdo(t, "GET", ts.URL+"/mines/"+made.ID, "", c.who...); got != c.want {
+			t.Errorf("%v reads: %d %s, want %d", c.who, got, b, c.want)
+		}
+	}
+	if code, _, body := hdo(t, "GET", ts.URL+"/mines", "", bob...); code != 200 || strings.Contains(body, made.ID) {
+		t.Errorf("bob lists: %d %s", code, body)
+	}
+	if code, _, _ := hdo(t, "GET", ts.URL+"/mines", ""); code != 403 {
+		t.Errorf("no user: %d, want the embedded rule's deny", code)
+	}
+	if code, _, body := hdo(t, "GET", ts.URL+"/mine_owns", "", alice...); code != 403 {
+		t.Errorf("an own Policy must win over the embedded one: %d %s", code, body)
+	}
+}
 
 func denyAll(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
 

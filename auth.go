@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -146,13 +145,6 @@ func canonicalURL(s string) bool {
 }
 
 func loopback(host string) bool { return host == "localhost" || net.ParseIP(host).IsLoopback() }
-
-// warnNoPolicy says on w that no resource has a rule while WithAuth is on: a token then opens everything.
-func warnNoPolicy(rs []model.Resource, w io.Writer) {
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Policy != nil }) {
-		_, _ = fmt.Fprintln(w, "z0: warning: WithAuth without a policy: every holder of a token can read and delete every record")
-	}
-}
 
 // header says what the Authorization headers of a request hold.
 type header int

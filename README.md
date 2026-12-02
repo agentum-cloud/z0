@@ -12,7 +12,7 @@ go tool z0 init
 go generate ./...
 Z0_STORE=memory go run .
 ```
-`go tool z0 init` writes `main.go` and one resource. The files of `examples/orders` below show what a larger application
+`go tool z0 init` writes `main.go`, one resource and the owner rule it embeds. The files of `examples/orders` below show what a larger application
 looks like (in `main.go` the schema package is imported under the name of your own module).
 
 A resource embeds `z0.Schema` (`z0/schema/order.go`):
@@ -23,7 +23,10 @@ package schema
 import "github.com/agentum-cloud/z0"
 
 // Order is one order of a customer.
-type Order struct{ z0.Schema }
+type Order struct {
+	z0.Schema
+	Owned
+}
 
 // Fields lists the fields of an order.
 func (Order) Fields() []z0.Field {
@@ -42,6 +45,45 @@ func (Order) Fields() []z0.Field {
 
 // Edges lists what an order names: its customer, which must be live when the order is written.
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
+```
+
+An app with no `Policy` on any resource does not start: z0 does not know who may read or change what. `go tool z0 init` writes the
+rule `Owned` (`z0/schema/owned.go`), which a resource embeds, as `Order` does above: a signed-in user reads and changes only the
+records they created. While `devNoLogin` is true, a request with no user is allowed too, so the quickstart runs with no login;
+set it to false when you add one (`docs/identity.md`):
+
+```go
+package schema
+
+import (
+	"context"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Owned is a rule to embed in a resource: type Invoice struct{ z0.Schema; Owned }.
+// A signed-in user reads and changes only the records they created.
+type Owned struct{}
+
+// devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
+// It also lets through a request your own middleware passes without z0.WithActor, the mcp command without
+// Z0_ACTOR, a handler's write-back without WithActor, and anything behind a proxy on localhost.
+// Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
+// so after that no user sees them.
+const devNoLogin = true
+
+// Policy lets a user reach the records they created.
+func (Owned) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			if devNoLogin && !req.Anonymous {
+				return z0.Allow(), nil
+			}
+			return z0.Deny(), nil
+		}
+		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+	}
+}
 ```
 
 The `go:generate` directive in `main.go` (below) writes the list.
@@ -76,7 +118,7 @@ func main() { z0.Run(schema.All) }
 ```
 
 Run it with `Z0_STORE=memory go run .` (records in memory, for development only: no trigger runs on it), or on a PostgreSQL whose tables you made from
-`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning when it is not loopback (without `WithAuth` nobody is authenticated). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; `z0.WithMiddleware(mw)` puts your authentication in front of every path, and `Z0_ACTOR` names the actor of the `mcp` command. A middleware that wraps the `ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back, and one that authenticates must let `/healthz` through. See `docs/schema.md`, section 3.
+`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, with a warning at every start without `WithAuth` (nobody is signed in, and the rule `z0 init` writes allows a request with no user while `devNoLogin` is true). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; `z0.WithMiddleware(mw)` puts your authentication in front of every path, and `Z0_ACTOR` names the actor of the `mcp` command. A middleware that wraps the `ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back, and one that authenticates must let `/healthz` through. See `docs/schema.md`, section 3.
 
 ### Behind a pooler
 

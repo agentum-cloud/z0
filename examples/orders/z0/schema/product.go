@@ -3,7 +3,10 @@ package schema
 import "github.com/agentum-cloud/z0"
 
 // Product is one product of the catalog.
-type Product struct{ z0.Schema }
+type Product struct {
+	z0.Schema
+	Owned
+}
 
 // Fields lists the fields of a product.
 func (Product) Fields() []z0.Field {

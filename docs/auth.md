@@ -217,7 +217,7 @@ authorization server for the scope and try again. Name every scope the operation
   the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
   which are the rule author's constants.
 
-With no policy at all, every holder of a token can read and delete every record: z0 warns at start.
+An app with no policy at all does not start, so a signed-in user never reaches an open resource ([policy.md](policy.md) "Closed by default"); `WithUnsafeOpenAccess` is refused with `WithAuth`. A `serve` or stdio `mcp` start without `WithAuth` warns that requests with no user reach your rules.
 
 ## What the API tells a client
 

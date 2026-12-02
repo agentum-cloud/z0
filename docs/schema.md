@@ -17,7 +17,8 @@ Z0_STORE=memory go run .
 
 `z0 init` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
 written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All)`), `z0/schema/invoice.go` (one resource of
-four fields), `z0/schema/schemas_gen.go` and `z0/migrations/`, which holds a `.gitkeep` because git keeps no empty directory.
+four fields), `z0/schema/owned.go` (the owner-only rule `Invoice` embeds), `z0/schema/schemas_gen.go` and
+`z0/migrations/`, which holds a `.gitkeep` because git keeps no empty directory.
 Then `curl localhost:8080/invoices` lists the (empty) collection.
 
 ## 1. A resource
@@ -31,7 +32,10 @@ package schema
 import "github.com/agentum-cloud/z0"
 
 // Order is one order of a customer.
-type Order struct{ z0.Schema }
+type Order struct {
+	z0.Schema
+	Owned
+}
 
 // Fields lists the fields of an order.
 func (Order) Fields() []z0.Field {
@@ -50,6 +54,45 @@ func (Order) Fields() []z0.Field {
 
 // Edges lists what an order names: its customer, which must be live when the order is written.
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
+```
+
+A resource needs a rule: an app with no `Policy` on any resource does not start. The `Owned` type of `z0/schema/owned.go`, which
+`z0 init` writes and a resource embeds (`Order` above), is the owner-only rule: a signed-in user reads and changes only the records
+they created. While `devNoLogin` is true a request with no user is allowed, so the quickstart runs with no login; set it to false
+when you add one:
+
+```go
+package schema
+
+import (
+	"context"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Owned is a rule to embed in a resource: type Invoice struct{ z0.Schema; Owned }.
+// A signed-in user reads and changes only the records they created.
+type Owned struct{}
+
+// devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
+// It also lets through a request your own middleware passes without z0.WithActor, the mcp command without
+// Z0_ACTOR, a handler's write-back without WithActor, and anything behind a proxy on localhost.
+// Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
+// so after that no user sees them.
+const devNoLogin = true
+
+// Policy lets a user reach the records they created.
+func (Owned) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			if devNoLogin && !req.Anonymous {
+				return z0.Allow(), nil
+			}
+			return z0.Deny(), nil
+		}
+		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+	}
+}
 ```
 
 `go generate` writes the list of every such type in the package, so the program can name them (there is no registry):
@@ -405,13 +448,13 @@ The environment says where the records are kept:
 | `Z0_ACTOR` | for the command `mcp` only: the actor of every call (what `WithActor` sets for a request); unset, there is no actor and a policy refuses, as for a request with none; a value with a NUL byte or invalid UTF-8 is exit 2. It is safe because the program serves only the process that started it, over its stdin: the operating system user who starts it is the trust boundary, and one who could set the variable could run `serve` against the same database anyway |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on; a malformed URL is exit 2 |
 
-Without `WithAuth` there is no authentication. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record` (not with `WithAuth`). The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API (z0 has no setting of trusted origins). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
+Without `WithAuth` there is no authentication. Every `serve` and stdio `mcp` start without `WithAuth` prints `z0: warning: no sign-in (WithAuth): requests with no user reach your rules, and the rule z0 init writes allows them while devNoLogin is true`, on loopback too, and a `serve` on an address that is not loopback adds `z0: warning: anyone who reaches <addr> acts as no user; the rule z0 init writes allows that while devNoLogin is true` (`New` prints nothing: a program that embeds z0 has its own login in its middleware). The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API (z0 has no setting of trusted origins). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
 
 Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set; none or both is refused. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out
-the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below); `WithSettings(...)` registers the choices an administrator may change ([settings.md](settings.md)). What is served:
+the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below); `WithSettings(...)` registers the choices an administrator may change ([settings.md](settings.md)); `WithUnsafeOpenAccess()` lets an app with no `Policy` anywhere start, with every record open to every caller, for a local experiment or a test only: without it such an app does not start, and with it `WithAuth` or any `Policy` is refused ([policy.md](policy.md) "Closed by default"). What is served:
 
 | Address | What |
 |---|---|
