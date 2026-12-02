@@ -57,7 +57,7 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 	var hooked atomic.Int32
 	photo := model.Resource{Name: "photo", Plural: "photos", Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
-		{Name: "image", Type: model.File, MaxSize: 1 << 10, Accept: []string{"image/jpeg", "image/png"}, Generated: true, Optional: true},
+		{Name: "image", Type: model.File, MaxSize: 1 << 10, Accept: []string{"image/jpeg", "image/png"}, Optional: true},
 	}, Hook: func(context.Context, model.Request, map[string]any) error {
 		hooked.Add(1) // an upload writes no record: the hook has nothing to judge
 		return errors.New("the hook refuses")
@@ -212,11 +212,6 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 		answered["invalid_body"] = answered["invalid_body"] || w.Code == 400
 		if w.Code != 400 || spy.news.Load() != news+1 || spy.drops.Load() != drops+1 {
 			t.Errorf("a cut body: %d %s (rows %d, dropped %d)", w.Code, w.Body.String(), spy.news.Load()-news, spy.drops.Load()-drops)
-		}
-	})
-	t.Run("ClientCannotSetAFile", func(t *testing.T) {
-		if r := call(as(h, "ann"), "POST", "/photos", `{"title":"t","image":"0b7b2c3a-0000-4000-8000-000000000001"}`); r.code != 400 {
-			t.Errorf("a File in the body of a create: %d %s", r.code, r.body)
 		}
 	})
 	t.Run("TheCatalogueNamesEveryCodeTheRouteAnswered", func(t *testing.T) {

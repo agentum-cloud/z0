@@ -6,6 +6,7 @@ package rest
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -67,6 +68,11 @@ func attach(o model.Operation) operation {
 	if o.Body == model.BodyFile {
 		field := o.Field
 		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.upload(w, req, field) }
+		return op
+	}
+	if o.Result == model.ResultFile {
+		field, inline := o.Field, strings.HasPrefix(o.Name, "open_")
+		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.serveFile(w, req, field, inline) }
 		return op
 	}
 	switch o.Name {

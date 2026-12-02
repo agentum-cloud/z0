@@ -323,18 +323,19 @@ func JSONSchema(f Field, patch bool) map[string]any {
 
 // The codes of one field's fault, in the errors of a problem.
 const (
-	CodeRequired     = "required"            // a field that must be there is not
-	CodeWrongType    = "wrong_type"          // a value that is not of the type of its field
-	CodeUnknownField = "unknown_field"       // a member the resource does not declare
-	CodeTooShort     = "too_short"           // fewer characters than MinLength
-	codeTooLong      = "too_long"            // more characters than MaxLength
-	CodeNotInEnum    = "not_in_enum"         // a value that is not one of Enum
-	CodeTooSmall     = "too_small"           // a number below Min
-	CodeTooLarge     = "too_large"           // a number above Max
-	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
-	CodeInvalidID    = "invalid_id"          // an id a client chose that is not a UUID version 4
-	CodeImmutable    = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
-	CodeGenerated    = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
+	CodeRequired        = "required"            // a field that must be there is not
+	CodeWrongType       = "wrong_type"          // a value that is not of the type of its field
+	CodeUnknownField    = "unknown_field"       // a member the resource does not declare
+	CodeTooShort        = "too_short"           // fewer characters than MinLength
+	codeTooLong         = "too_long"            // more characters than MaxLength
+	CodeNotInEnum       = "not_in_enum"         // a value that is not one of Enum
+	CodeTooSmall        = "too_small"           // a number below Min
+	CodeTooLarge        = "too_large"           // a number above Max
+	CodeForbidden       = "forbidden_character" // a control character or a bidirectional override in text
+	CodeInvalidID       = "invalid_id"          // an id a client chose that is not a UUID version 4
+	CodeImmutable       = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
+	CodeGenerated       = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
+	CodeFileUnavailable = "file_unavailable"    // a File field that names a file the actor cannot claim, whatever the reason (in OpenAPI only for a service that has a File)
 )
 
 // CodeUnknownReference is the code of an edge that names a record that is not there, or is deleted: the answer's own
@@ -342,4 +343,4 @@ const (
 const CodeUnknownReference = "unknown_reference"
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeMoveRefused}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeMoveRefused}

@@ -309,7 +309,7 @@ func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 	switch {
 	case op.run != nil:
 		return h.run(op), nil
-	case op.serve != nil && op.Body == model.BodyFile && h.files == nil:
+	case op.serve != nil && (op.Body == model.BodyFile || op.Result == model.ResultFile) && h.files == nil:
 		return nil, fmt.Errorf("z0: %s has a File field, so the handler needs rest.WithFiles", h.r.Name)
 	case op.serve != nil:
 		return func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }, nil
@@ -556,6 +556,11 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]mod
 	op := model.OpList
 	if more {
 		op = model.OpGet
+	}
+	if i := strings.IndexByte(id, '/'); i > 0 && more { // /{id}/{field}/download or /open: the file of a record follows the get of the record
+		if parts := strings.Split(id, "/"); len(parts) == 3 && parts[1] != "" && (parts[2] == "download" || parts[2] == "open") {
+			id = id[:i]
+		}
 	}
 	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || strings.Contains(id, "/") || (more && id == "") ||
 		!slices.Contains(reads[plural], op) {

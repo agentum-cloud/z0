@@ -40,4 +40,6 @@ func TestUnknownResource(t *testing.T) {
 	}
 }
 
-func TestMemoryFiles(t *testing.T) { storetest.RunFiles(t, newMemory) }
+func TestMemoryFiles(t *testing.T)     { storetest.RunFiles(t, newMemory) }
+func TestMemoryFileClaim(t *testing.T) { storetest.RunFileClaim(t, newMemory) }
+func TestMemoryFileServe(t *testing.T) { storetest.RunFileServe(t, newMemory) }

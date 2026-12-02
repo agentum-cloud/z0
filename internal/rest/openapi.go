@@ -56,6 +56,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == code })
 		}
 	}
+	if !model.HasFile(rs) {
+		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeFileUnavailable })
+	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Moves) > 0 }) {
 		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeMoveRefused })
 	}
@@ -227,6 +230,11 @@ func specOperation(r model.Resource, op operation) obj {
 	if r.AnyPolicy || r.Hook != nil {
 		responses["403"] = problemResp(textForbidden)
 	}
+	if op.Result == model.ResultFile {
+		responses["206"] = obj{"description": "the part of the file named by Range"}
+		responses["304"] = obj{"description": "the If-None-Match names the file as it is"}
+		responses["416"] = problemResp("the Range is not satisfiable")
+	}
 	if op.Body == model.BodyFile {
 		f := mustField(r, op.Field)
 		responses["413"] = problemResp(fmt.Sprintf("the file is larger than %d bytes", f.MaxSize))
@@ -269,6 +277,16 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		return resp
 	}
 	switch op.Result {
+	case model.ResultFile: // the bytes, under the stored type: one of the types the field accepts
+		headers["ETag"] = obj{"description": "the SHA-256 of the bytes, for If-None-Match", "schema": obj{"type": "string"}}
+		headers["Content-Disposition"] = obj{"description": "attachment (download) or inline (open), with the name of the file", "schema": obj{"type": "string"}}
+		headers["X-Content-Type-Options"] = obj{"description": "nosniff", "schema": obj{"type": "string"}}
+		resp["headers"] = headers
+		content := obj{}
+		for _, t := range mustField(r, op.Field).Accept {
+			content[t] = obj{"schema": obj{"type": "string", "format": "binary"}}
+		}
+		resp["content"] = content
 	case model.ResultRecord:
 		headers["ETag"] = obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}
 		if op.Success == http.StatusCreated {

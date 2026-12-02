@@ -117,6 +117,32 @@ type FileStore interface {
 	DefaultStorage() Storage
 }
 
+// FileTx is what the Tx of a Store with files adds: the claim of a file by a record and its release, both inside the record's own
+// write. The engine asks for it only when a record has a File field.
+type FileTx interface {
+	// ClaimFile makes the record (resource, id) the owner of file, in ONE conditional statement: it changes the row only while the
+	// file is stored, has no owner, was uploaded by actor, and its stored content type is one of accept and its size at most maxSize (the
+	// claiming field's own limits, so a field never holds a file it would have refused). It says whether it did; false for every other
+	// case (another's file, one held, pending or doomed, none, or over a limit), so a caller can tell no one of them from another.
+	ClaimFile(file, actor, resource, id, field string, accept []string, maxSize int64) (bool, error)
+	// ReleaseFile sets the owner NULL and released_at, only if the record (resource, id) holds the file through field. It deletes
+	// no byte: only the sweep does.
+	ReleaseFile(file, resource, id, field string, at time.Time) error
+	// FileMeta reads the stored files among ids, by id: what a record's File field shows in every answer.
+	FileMeta(ids []string) (map[string]FileMeta, error)
+}
+
+// FileMeta is what a File field is in an answer: the id, the name, the size, the stored content type and the sha256 of the bytes.
+type FileMeta struct {
+	ID, Name, ContentType, SHA256 string
+	Size                          int64
+}
+
+// Value is the JSON object of the file in a record.
+func (m FileMeta) Value() map[string]any {
+	return map[string]any{"id": m.ID, "name": m.Name, "size": m.Size, "content_type": m.ContentType, "sha256": m.SHA256}
+}
+
 // FileFields are the File fields of r, in order.
 func (r Resource) FileFields() []Field {
 	var out []Field

@@ -157,6 +157,11 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if r.Writers {
 		model.WithWriter(rec, old, w)
 	}
+	if op != model.OpDelete {
+		if err := claimFiles(ctx, tx, r, old, rec, by); err != nil { // before the insert: its foreign key is then met
+			return nil, err
+		}
+	}
 	var err error
 	if op == model.OpCreate {
 		err = tx.Insert(r.Name, rec)
@@ -170,7 +175,10 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if err != nil {
 		return nil, err
 	}
-	out := model.Hide(r, rec) // the answer holds no Secret; the hook, the rule and the store had it
+	out, err := answer(tx, r, rec) // the answer holds no Secret; the hook, the rule and the store had it
+	if err != nil {
+		return nil, err
+	}
 	if err := emit(ctx, tx, r, op, derived(ctx, r, old, rec), old, rec, by); err != nil {
 		return out, err
 	}
@@ -181,7 +189,10 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		if cur, ok, err := tx.Get(r.Name, id); err != nil || !ok {
 			return nil, errors.Join(err, model.ErrNotFound)
 		} else {
-			out = model.Hide(r, cur)
+			out, err = answer(tx, r, cur)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -371,7 +382,8 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 	ctx = begin(ctx, by)
 	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record) (model.Record, bool, error) {
 		if model.IsLive(old) {
-			return model.Hide(r, old), true, nil
+			out, err := answer(tx, r, old)
+			return out, err == nil, err
 		}
 		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by))
 	})

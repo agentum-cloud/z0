@@ -80,7 +80,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnRecord || !op.Writes || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
+		if op.On != model.OnRecord || !op.Writes && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
@@ -103,6 +103,14 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		doc["_fields"] = h.fields(req)
 	}
 	return doc
+}
+
+// fileOffered says op is the download or the open of a File field the record has a file in (the open only for a raster stored type):
+// the two reads are controls although they write nothing. The record is readable by the one who sees this document, and so is its file.
+func fileOffered(op operation, rec model.Record) bool {
+	meta, _ := rec[op.Field].(map[string]any)
+	ct, _ := meta["content_type"].(string)
+	return op.Result == model.ResultFile && meta != nil && (!strings.HasPrefix(op.Name, "open_") || slices.Contains(raster, ct))
 }
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.

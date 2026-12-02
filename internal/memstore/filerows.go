@@ -5,7 +5,9 @@ package memstore
 
 import (
 	"context"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -19,10 +21,15 @@ type fileRows struct {
 
 type fileRow struct {
 	model.FileRow
-	state string
-	size  int64
-	sum   string
+	state    string
+	size     int64
+	sum      string
+	owner    *owner // the record that holds the file, nil until one claims it
+	released time.Time
 }
+
+// owner is the record and the field that hold a file.
+type owner struct{ resource, id, field string }
 
 var _ model.FileStore = (*memStore)(nil)
 
@@ -64,3 +71,49 @@ func (s *memStore) DropFile(ctx context.Context, id string) error {
 
 // DefaultStorage is the in-memory storage of the store.
 func (s *memStore) DefaultStorage() model.Storage { return s.fileRows().storage }
+
+var _ model.FileTx = (*memTx)(nil)
+
+// ClaimFile is one conditional change under the lock of the rows; a rollback of the transaction takes it back.
+func (tx *memTx) ClaimFile(file, actor, resource, id, field string, accept []string, maxSize int64) (bool, error) {
+	fr := tx.s.fileRows()
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	r := fr.rows[file]
+	if r == nil || r.state != model.FileStored || r.owner != nil || r.CreatedBy != actor || !slices.Contains(accept, r.ContentType) || r.size > maxSize {
+		return false, nil
+	}
+	prev := *r
+	r.owner, r.released = &owner{resource, id, field}, time.Time{}
+	tx.undos = append(tx.undos, func() { fr.mu.Lock(); *r = prev; fr.mu.Unlock() })
+	return true, nil
+}
+
+// ReleaseFile sets the owner nil and the release time, only while the record holds the file through field.
+func (tx *memTx) ReleaseFile(file, resource, id, field string, at time.Time) error {
+	fr := tx.s.fileRows()
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	r := fr.rows[file]
+	if r == nil || r.owner == nil || *r.owner != (owner{resource, id, field}) {
+		return nil
+	}
+	prev := *r
+	r.owner, r.released = nil, at
+	tx.undos = append(tx.undos, func() { fr.mu.Lock(); *r = prev; fr.mu.Unlock() })
+	return nil
+}
+
+// FileMeta reads the stored rows among ids.
+func (tx *memTx) FileMeta(ids []string) (map[string]model.FileMeta, error) {
+	fr := tx.s.fileRows()
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	out := map[string]model.FileMeta{}
+	for _, id := range ids {
+		if r := fr.rows[id]; r != nil && r.state == model.FileStored {
+			out[id] = model.FileMeta{ID: id, Name: r.Name, ContentType: r.ContentType, SHA256: r.sum, Size: r.size}
+		}
+	}
+	return out, nil
+}

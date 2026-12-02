@@ -68,12 +68,23 @@ func prepare(r model.Resource, rec model.Record, patch bool, skip func(model.Fie
 	return check(r, rec, skip)
 }
 
+// noFile names no file (the nil UUID): the claim of it never succeeds, so a malformed File value is answered as a file that is not there.
+const noFile = "00000000-0000-0000-0000-000000000000"
+
 // normalize puts the string values of rec, and the Int values, in their canonical form. An Int is written as its number:
 // -0 is 0 and +1 is 1, as PostgreSQL gives them back, so every store answers the same text. A number that is no Int
 // (1e0, a fraction, too large) is left for Check to refuse.
 func normalize(r model.Resource, rec model.Record) {
 	for _, f := range r.Fields {
 		switch v := rec[f.Name].(type) {
+		case map[string]any:
+			if f.Type == model.File { // a client that read a record and writes it back sends the metadata: only its id counts, the rest is derived
+				id, _ := v["id"].(string)
+				if _, ok := model.UUIDBytes(id); !ok {
+					id = noFile // malformed: the one answer of every file that cannot be claimed
+				}
+				rec[f.Name] = model.NormalizeValue(f, id)
+			}
 		case string:
 			rec[f.Name] = model.NormalizeValue(f, v)
 		case json.Number:

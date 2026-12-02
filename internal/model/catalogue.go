@@ -55,6 +55,7 @@ const (
 	ResultRecord                   // one record
 	ResultPage                     // a page of a list
 	ResultBatch                    // the results of a batch
+	ResultFile                     // the bytes of a file (a download or an open)
 )
 
 // Applies says when an Outcome applies to a resource.
@@ -154,7 +155,7 @@ func Catalogue(r Resource) []Operation {
 		rows = append(rows, moveRow(r, m))
 	}
 	for _, f := range r.FileFields() {
-		rows = append(rows, uploadRow(r, f))
+		rows = append(rows, uploadRow(r, f), fileReadRow(r, f, "download"), fileReadRow(r, f, "open"))
 	}
 	for i, o := range rows {
 		op, move := Op(o.Name), ""
@@ -314,4 +315,19 @@ func uploadRow(r Resource, f Field) Operation {
 		Summary: "upload the bytes of the file field " + f.Name + " (the raw body; Content-Disposition names the file)",
 		Body:    BodyFile, Field: f.Name, Success: 201, SuccessMsg: "the file is stored; its metadata",
 	}
+}
+
+// fileReadRow is the row of the download (kind "download") or the open (kind "open") of a File field: GET /{plural}/{id}/{field}/download
+// answers the bytes under the stored type as an attachment; /open shows them inline, and only a raster (the open answers 406 for any
+// other stored type). It is the get of the record first: whoever cannot read the record cannot read its file.
+func fileReadRow(r Resource, f Field, kind string) Operation {
+	row := Operation{
+		Name: kind + "_" + f.Name, ID: kind + "_" + r.Name + "_" + f.Name, Method: "GET", Path: "/{id}/" + f.Name + "/" + kind, On: OnRecord,
+		Summary: kind + " the file of the field " + f.Name, Needs: StateLive, Result: ResultFile, Success: 200, SuccessMsg: "the bytes of the file", Field: f.Name,
+		Outcomes: []Outcome{{404, TextNotFound, Always, "not_found"}},
+	}
+	if kind == "open" {
+		row.Outcomes = append(row.Outcomes, Outcome{406, "the stored type is not one a browser shows safely: use download", Always, "not_acceptable"})
+	}
+	return row
 }

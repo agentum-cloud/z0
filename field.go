@@ -142,12 +142,13 @@ func URL(name string) *FieldBuilder { return newField(name, model.URL) }
 // Domain is a domain name.
 func Domain(name string) *FieldBuilder { return newField(name, model.Domain) }
 
-// File is a file a client uploads first (POST /{plural}/{name}/upload) and the record names later. It needs MaxSize and Accept, and it is
-// read-only to a client: a write that names it answers like one that names a [FieldBuilder.Generated] field. It cannot be Filter, Sort, Unique or
-// Secret, or have a Default. Its column holds the id of the file; the bytes are held by the [Storage].
+// File is a file a client uploads first (POST /{plural}/{name}/upload) and the record names later: a write sets the field to the id of
+// a file the same actor uploaded, and the record's own write claims it (one answer, 400 file_unavailable, for a file that is another's, already held, not
+// stored or absent). It needs MaxSize and Accept. It cannot be Filter, Sort, Unique or Secret, or have a Default. Its column holds the id of the
+// file; the bytes are held by the [Storage].
 func File(name string) *FieldBuilder {
 	b := newField(name, model.File)
-	b.f.Generated, b.f.Optional = true, true
+	b.f.Optional = true
 	return b
 }
 
