@@ -167,6 +167,13 @@ record never changes, and one sent with an update is ignored. `POST /batch` make
 transaction, each operation naming its `resource` (`orders`), so a customer with its own `id` and the order that names it
 are made both or neither.
 
+A batch may say `"dry_run": true` (the default is false; any other value is a 400 `invalid_batch`) to learn what it would do before doing it. It runs as a real batch does, in its transaction, with every Rule, scope, Hook, Writer write and check, then the transaction is rolled back and the answer is `{"dry_run": true, "results": [...]}` with the records as the transaction left them. A batch that would fail answers the problem the real one answers, with the same status, code and `errors` item. Nothing is kept: no record, no outbox row (so no handler runs) and no answer under an `Idempotency-Key`, which is why a dry run that sends the header is a 400 `invalid_header`. A sequence a trigger draws from (`nextval`) still advances, because PostgreSQL never rolls a sequence back, so a dry run leaves a gap in such a numbering; a numbering kept in a table rolls back with the rest. A dry run answers nothing a real batch would not: it needs the same rights, and a refused item answers its 403 or 404. What it generates is not reserved: an id, a version or a timestamp may differ when the real batch runs, so send your own ids if you need them to match. Only `/batch` has it (a single write is a batch of one), and the MCP `run` of the `batch` control passes it through.
+
+```json
+{"dry_run":true,"operations":[{"resource":"orders","op":"create","body":{"id":"44444444-4444-4444-8444-444444444444","number":"A-1"}}]}
+{"dry_run":true,"results":[{"op":"create","record":{"created_at":"2026-12-02T10:00:00Z","id":"44444444-4444-4444-8444-444444444444","number":"A-1","updated_at":"2026-12-02T10:00:00Z","version":1},"status":201}]}
+```
+
 A deleted record is not found in plain JSON: its address answers 404, also with `include_deleted=true`. The z0 Hypermedia type shows it at the same address (200, with `deleted_at` and a `restore` control), so a client that opens a record learns it is deleted and can bring it back. This difference is deliberate (`TestADeletedRecordIsADocumentAtItsSelf`).
 
 Names: a resource is named after its type in snake case (`Order` is `order`, `APIKey` is `api_key`), and its plural comes

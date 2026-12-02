@@ -100,21 +100,40 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		problemWith(w, http.StatusBadRequest, codeInvalidBatch, msg, map[string]any{"errors": bad[:min(len(bad), engine.MaxFaults)]}) // like a record's
 		return
 	}
+	dry, _ := raw["dry_run"].(bool) // parseBatch has checked the type
+	if dry && strings.TrimSpace(req.Header.Get("Idempotency-Key")) != "" {
+		problem(w, http.StatusBadRequest, codeInvalidHeader, "a dry run keeps nothing; send it without Idempotency-Key")
+		return
+	}
 	by := stampOf(req)
 	rh := h.resourceHandler
 	for _, op := range ops {
 		rh.batched = append(rh.batched, op.r)
 	}
-	rh.write(w, req, batchOperation(nil), raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
+	rh.write(w, req, batchOperation(nil), raw, func(tx model.Tx) (model.Record, bool, error) {
+		rec, ok, err := runBatch(req.Context(), tx, ops, by)
+		if err != nil || !dry {
+			return rec, ok, err
+		}
+		return nil, false, &dryRun{model.Record{"dry_run": true, "results": rec["results"]}} // the answer is made in the transaction; the error rolls it back
+	})
 }
+
+// dryRun is the error that ends a dry run: it carries the answer and makes Store.Do roll the transaction back, as a refusal does.
+type dryRun struct{ answer model.Record }
+
+func (*dryRun) Error() string { return "z0: dry run, nothing kept" }
 
 // parseBatch checks the whole request before anything is written, so that every
 // operation that is wrong is named at once. err is a fault of the request as a
 // whole; bad lists the operations at fault.
 func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[string]any, err error) {
-	for k := range raw {
-		if k != "operations" {
-			return nil, nil, fmt.Errorf("unknown member %q; a batch has only operations", k)
+	for k, v := range raw {
+		if _, isBool := v.(bool); k == "dry_run" && !isBool {
+			return nil, nil, errors.New("dry_run must be true or false")
+		}
+		if k != "operations" && k != "dry_run" {
+			return nil, nil, fmt.Errorf("unknown member %q; a batch has only operations and dry_run", k)
 		}
 	}
 	list, ok := raw["operations"].([]any)
@@ -286,7 +305,10 @@ func batchRequestBody(rs []model.Resource) obj {
 	}
 	return obj{"required": true, "content": obj{"application/json": obj{"schema": obj{
 		"type": "object", "required": []string{"operations"}, "additionalProperties": false,
-		"properties": obj{"operations": obj{"type": "array", "minItems": 1, "maxItems": model.MaxBatch, "items": obj{"oneOf": ops}}},
+		"properties": obj{
+			"operations": obj{"type": "array", "minItems": 1, "maxItems": model.MaxBatch, "items": obj{"oneOf": ops}},
+			"dry_run":    obj{"type": "boolean", "default": false, "description": "run the whole batch, rules and hooks included, answer what it would answer and keep nothing; not with an Idempotency-Key"},
+		},
 	}}}}
 }
 
@@ -302,7 +324,7 @@ func batchResult(rs []model.Resource) obj {
 	names = slices.Compact(names)
 	return obj{
 		"type": "object", "required": []string{"results"},
-		"properties": obj{"results": obj{"type": "array", "items": obj{
+		"properties": obj{"dry_run": obj{"type": "boolean", "description": "true when the request was a dry run: the results are what the batch would answer, and nothing was kept"}, "results": obj{"type": "array", "items": obj{
 			"type": "object", "required": []string{"op", "status"},
 			"properties": obj{
 				"op":     obj{"type": "string", "enum": names},

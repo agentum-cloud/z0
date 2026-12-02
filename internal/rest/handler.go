@@ -366,6 +366,11 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 		}
 		return nil
 	})
+	var dry *dryRun
+	if errors.As(err, &dry) { // a dry run: the answer was made inside the transaction, which was rolled back; nothing after it reads the database
+		h.send(w, req, response{code: http.StatusOK, rec: dry.answer, requestID: model.RequestIDFrom(req.Context())}, false)
+		return
+	}
 	if status, code, detail, known := problemFor(err); known {
 		if status == http.StatusForbidden {
 			h.forbidden(w, req, err)
