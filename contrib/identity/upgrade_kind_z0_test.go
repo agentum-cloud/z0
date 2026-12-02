@@ -17,6 +17,7 @@ import (
 // migration file applied makes New work; the key minted before reads as unknown and never approves; a key minted again says its kind,
 // the old one is deleted and then refused.
 func TestTheDocumentedUpgradeOfTheKeyKind(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	_, tk := r.user(t, "up@example.com")
@@ -66,6 +67,7 @@ func TestTheDocumentedUpgradeOfTheKeyKind(t *testing.T) {
 // The mint asks the kind of the principal as well as the kind of the token: an access token that an app's own wrapper lowered to an
 // agent makes no key.
 func TestALoweredLoginMintsNoKey(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "low@example.com")
 	acc := s(tk, "access_token")

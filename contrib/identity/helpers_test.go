@@ -161,6 +161,32 @@ func cr(email, password string) creds { return creds{"email": email, "password":
 
 const goodPassword = "correct horse battery"
 
+// hashed is the stored hash of a password, made once per test binary at the production cost: a test that only needs a user who
+// has a password stored (signed) shares it, and the tests whose subject is hashing (password_test.go, the login, signup and
+// change paths) still run argon2id at that cost through the module.
+var hashed struct {
+	sync.Mutex
+	by map[string]string
+}
+
+func hashedOnce(t *testing.T, m *Module, password string) string {
+	t.Helper()
+	hashed.Lock()
+	defer hashed.Unlock()
+	if h, ok := hashed.by[password]; ok {
+		return h
+	}
+	h, err := m.hash.make(context.Background(), password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hashed.by == nil {
+		hashed.by = map[string]string{}
+	}
+	hashed.by[password] = h
+	return h
+}
+
 // signed makes a user with a password, verified or not, and returns its id.
 func signed(t *testing.T, m *Module, email, password string, verified bool) string {
 	t.Helper()
@@ -168,11 +194,7 @@ func signed(t *testing.T, m *Module, email, password string, verified bool) stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := m.hash.make(context.Background(), password)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, made, err := m.insertUser(context.Background(), email, key, h, verified)
+	id, made, err := m.insertUser(context.Background(), email, key, hashedOnce(t, m, password), verified)
 	if err != nil || !made {
 		t.Fatalf("insertUser: %v %v", made, err)
 	}

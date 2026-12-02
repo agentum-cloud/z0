@@ -264,6 +264,7 @@ func TestAddressAndAccountKeys(t *testing.T) {
 
 // A stranger who is refused by the pair or the address cannot spend the account budget (which would stop its owner's password).
 func TestRefusedStrangerDoesNotSpendTheAccount(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for i := 0; i < 40; i++ {

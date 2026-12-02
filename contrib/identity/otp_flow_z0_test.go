@@ -67,6 +67,7 @@ func (r *tokRig) userID(t *testing.T, email string) (id string) {
 
 // The honest sign-up: the code of the mail verifies the address and answers a login; the password of the sign-up works.
 func TestHonestSignupThenVerify(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	ch, code := r.signup(t, mails, "ann@example.com", "my own password 1")
@@ -88,6 +89,7 @@ func TestHonestSignupThenVerify(t *testing.T) {
 
 // A reset: new password, address verified, every token and key of before dead, every other open code ended, a login of its own.
 func TestResetEndsEverythingOfBefore(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	id, tk := r.user(t, "ann@example.com")
@@ -133,6 +135,7 @@ func TestResetEndsEverythingOfBefore(t *testing.T) {
 // The pre-hijack: a stranger signs up with the address of the owner and a password of their own. The owner proves the address through
 // a code of their own: the stranger's password and tokens die, and the stranger's challenge is not completed by the owner's code.
 func TestPreHijackIsCleared(t *testing.T) {
+	t.Parallel()
 	for _, allow := range []bool{false, true} {
 		mails := make(inbox, 20)
 		r := newCfgRig(t, func(c *identity.Config) { c.AllowUnverifiedLogin = allow }, mails.send)
@@ -172,6 +175,7 @@ func TestPreHijackIsCleared(t *testing.T) {
 // A change of address: the code goes to the new address, the proof swaps the address of the user who asked, answers 204 with no session,
 // tells the old address, and ends the other open codes (a reset for the old address included).
 func TestChangeOfAddress(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	id, tk := r.user(t, "ann@example.com")
@@ -222,6 +226,7 @@ func TestChangeOfAddress(t *testing.T) {
 
 // A change to an address that another user took in the meantime answers 409 only after the code proved the mailbox, and the code is spent.
 func TestChangeFindsTheAddressTaken(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	id, tk := r.user(t, "ann@example.com")
@@ -257,6 +262,7 @@ func wrongCode(code string) string {
 // A stranger who signed up with the owner's address and asked for a change to an address of their own holds a challenge that dies when the
 // owner proves the address: the owner's proof ends every open code and every session.
 func TestStrangersChangeDiesWithTheOwnersProof(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newCfgRig(t, func(c *identity.Config) { c.AllowUnverifiedLogin = true }, mails.send)
 	r.signup(t, mails, "bob@example.com", "the strangers password")
@@ -284,6 +290,7 @@ func TestStrangersChangeDiesWithTheOwnersProof(t *testing.T) {
 // A change code is judged only while the session that asked for it lives: revoke the session and the right code is refused and not even
 // counted.
 func TestChangeNeedsItsSession(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	r.user(t, "ann@example.com")
@@ -309,6 +316,7 @@ func TestChangeNeedsItsSession(t *testing.T) {
 // A change clears nothing, even for a user whose address was not verified: the one who asks is logged in and proves the NEW mailbox, so
 // the password and the session stay; only the other open codes end.
 func TestChangeOnAnUnverifiedUserClearsNothing(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newCfgRig(t, func(c *identity.Config) { c.AllowUnverifiedLogin = true }, mails.send)
 	r.signup(t, mails, "bob@example.com", "the strangers password")
@@ -339,6 +347,7 @@ func TestChangeOnAnUnverifiedUserClearsNothing(t *testing.T) {
 
 // The proof of one change ends the other change challenges of the user.
 func TestChangeEndsTheOtherChanges(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	_, tk := r.user(t, "ann@example.com")

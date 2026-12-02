@@ -178,6 +178,7 @@ func (r *tokRig) mint(t *testing.T, token, body string, want int) map[string]any
 // A key as the Bearer token of a real app, end to end: the scopes of the key are the scopes a Rule reads, the audience decides /mcp,
 // and the key is listed without itself.
 func TestKeyAsBearerEndToEnd(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	id, tk := r.user(t, "ann@example.com")
@@ -279,6 +280,7 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 
 // The mint route: what a caller may not do.
 func TestMintEscalation(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	id, tk := r.user(t, "ann@example.com")
@@ -357,6 +359,7 @@ func TestMintEscalation(t *testing.T) {
 // A token revoked after the Verifier accepted it and before the route wrote: the route reads the minter in its own transaction and
 // makes no key.
 func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
@@ -383,6 +386,7 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 
 // A stopped pool is a 503 through the app, never anonymous and never a 401; /token and /revoke are in the OpenAPI document.
 func TestStoppedPoolAnd503AndDocs(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	c, doc, _ := r.do(t, "GET", "/openapi.json", s(tk, "access_token"), "")
@@ -411,6 +415,7 @@ func TestStoppedPoolAnd503AndDocs(t *testing.T) {
 
 // A key needs a login within 10 minutes: an old session, even one refreshed (a refresh copies auth_time), is told to log in again.
 func TestKeyNeedsAFreshLogin(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	body := `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`
@@ -436,6 +441,7 @@ func TestKeyNeedsAFreshLogin(t *testing.T) {
 
 // A key records the family it came from, and outlives it: revoking the family (a logout) does not revoke the key.
 func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
@@ -487,6 +493,7 @@ func TestMaxKeyTTL(t *testing.T) {
 // A Principal another verifier made (an identity provider copies every claim of its JWT) with token_kind and token_id of a user's access
 // token is not that user: the module trusts the claims only when the row they name has the actor of the Principal.
 func TestMintRefusesForeignClaims(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	_, _ = r.user(t, "ann@example.com")
@@ -520,6 +527,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 
 // Rename and delete of a key need the scope identity:keys: a key with only notes:read lists and reads its owner's keys and changes none.
 func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
@@ -554,6 +562,7 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 
 // POST /keys reads at most 16 KiB.
 func TestMintBodyCap(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	c, out, _ := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
@@ -565,6 +574,7 @@ func TestMintBodyCap(t *testing.T) {
 // The Location of a new key is a reference relative to the request URL, so it is right whatever the path in front of the module is: here
 // a proxy that removes /api (the module cannot see it), where the absolute "/api_keys/<id>" it used to send was a 404.
 func TestMintLocationFollowsTheBasePath(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")

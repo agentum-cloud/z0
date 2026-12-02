@@ -12,6 +12,7 @@ import (
 // An unverified user with the right password is refused with the very answer of a wrong password: a pre-hijack (signing up with a
 // victim's address and a password of one's own) gets no token, and the answer tells nothing.
 func TestLoginRequiresAVerifiedEmail(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	signed(t, m, "unverified@example.com", goodPassword, false)
@@ -38,6 +39,7 @@ func TestLoginOfAnUnverifiedUserWhenAllowed(t *testing.T) {
 
 // A signup through the route leaves an unverified user: it cannot log in until its address is verified.
 func TestSignupLeavesAnUnverifiedUser(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	if c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr("new@example.com", goodPassword)); c != 202 {
 		t.Fatalf("%d %s", c, body)

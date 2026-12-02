@@ -215,6 +215,7 @@ func mintDirect(t *testing.T, m *Module, acc string) string {
 
 // Reuse of a used refresh token: refused inside the grace, the family revoked after it.
 func TestReuseAfterTheGrace(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		age     string // how long ago the token was used
 		revoked bool
@@ -303,6 +304,7 @@ func TestConcurrentRefresh(t *testing.T) {
 // A refresh decided before a revoke and written after it inserts nothing: here the revoke is first, and the statement of the rotation
 // finds nothing to update.
 func TestRefreshAfterRevokeWritesNothing(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	_, tk := loginAs(t, m, "ann@example.com")
@@ -717,6 +719,7 @@ func TestPruneTokens(t *testing.T) {
 }
 
 // The digest and the token never reach a log or an answer other than the one that makes them.
+// It swaps slog.Default, so it stays serial (see logs in otp_test.go).
 func TestNoSecretInLogsOrOutput(t *testing.T) {
 	var logs bytes.Buffer
 	old := slog.Default()
