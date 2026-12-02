@@ -453,6 +453,8 @@ func URL(name string) *FieldBuilder
 
 func Unique(names ...string) Index
 
+func Unless(allow, deny Filter) Filter
+
 type Verifier func(ctx context.Context, token string) (Principal, error)
 
 func WithActor(ctx context.Context, id string) context.Context

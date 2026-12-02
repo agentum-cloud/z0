@@ -106,6 +106,12 @@ func Exists(resource, refField string, fs ...Filter) Filter {
 	return model.CondExists(resource, refField, fs...)
 }
 
+// Unless is the filter of the records that satisfy allow and are definitely not denied by deny: "the orders I may see, unless I
+// created them" is Unless(allow, Eq("created_by", me)). A record whose deny field is empty (NULL) is denied, so a deny can never
+// let a record through for want of a value. The deny side may hold [Any], [All] and conditions on the fields, never an [Exists] or
+// another Unless; the allow side is any filter. Both sides count in the bounds of the tree. It may stand wherever a filter may.
+func Unless(allow, deny Filter) Filter { return model.CondUnless(allow, deny) }
+
 // Reader reads, in the transaction of the request, the live records of any resource as they are: no policy applies to it, so a
 // rule can read memberships and grants as resources of their own. List returns up to limit (1 to 200) records that satisfy every
 // filter, oldest first.

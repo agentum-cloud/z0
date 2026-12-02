@@ -13,8 +13,9 @@ import (
 // Where is one condition of a list: the field, a comparison and a value in its
 // Record form (a string, a json.Number or a bool). A NULL never matches.
 //
-// A Where of Cmp Any, All or Exists is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
-// holds, none is false; All: every one holds, none is true). Exists is the live records of Resource whose Field (a Ref to the
+// A Where of Cmp Any, All, Unless or Exists is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
+// holds, none is false; All: every one holds, none is true; Unless: two, the allow side and the deny side, and a record is kept when
+// the first holds and the second is definitely false, a NULL on the deny side denying). Exists is the live records of Resource whose Field (a Ref to the
 // record in hand) holds the record's id and that satisfy every Sub. A Store reads them from the table of Cmps for a comparison
 // and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
 type Where struct {
@@ -45,13 +46,14 @@ const (
 	Any    = Cmp("any")
 	All    = Cmp("all")
 	Exists = Cmp("exists")
+	Unless = Cmp("unless") // its two Sub are the allow side and the deny side: a record is kept when the first holds and the second is definitely false
 )
 
 // The bounds of a scope's tree (tuning, not promised): a flat OR of ANDs of the same rule grows past 65,000 terms against 52 nodes of
 // a tree, so a rule's tree is cut off at a depth and a size, and an Exists is a read of the transaction (a write asks it of the record
 // in hand), so it is counted on its own.
 const (
-	MaxScopeDepth  = 4  // nested Any, All and Exists
+	MaxScopeDepth  = 4  // nested Any, All, Unless and Exists
 	MaxScopeNodes  = 64 // every condition of the tree, leaves and nodes
 	MaxScopeExists = 8  // Exists nodes of the tree
 )

@@ -4,14 +4,17 @@
 package storetest
 
 import (
+	"fmt"
+	"math/big"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// scopeTreeMatchesStore is the law of a scope compiled to SQL: the records a Store lists under a tree of Any, All and Exists are
+// scopeTreeMatchesStore is the law of a scope compiled to SQL: the records a Store lists under a tree of Any, All, Unless and Exists are
 // the records of a reference evaluator over the same rows, and the records model.Matches accepts in the transaction (the Go
 // evaluator of a write). A few thousand random trees run over rows with NULLs, soft-deleted rows, a Ref to another row, an empty Any (false)
 // and an empty All (true), nested to the depth a rule may use.
@@ -29,8 +32,13 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 		return samples[typ(name)][0]
 	}
 	var gen func(depth int) model.Where
+	inDeny := false // the deny side of an Unless holds no Exists and no Unless
 	gen = func(depth int) model.Where {
-		switch k := rng.IntN(10); {
+		k := rng.IntN(12)
+		if inDeny && k >= 9 {
+			k = 7
+		}
+		switch {
 		case k < 5 || depth >= 4:
 			name := fields[rng.IntN(len(fields))]
 			ty, ops := typ(name), []model.Cmp{model.Eq, model.In}
@@ -48,9 +56,42 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 			return model.Where{Cmp: model.Any, Sub: genList(rng, depth+1, gen, 4)}
 		case k < 9:
 			return model.Where{Cmp: model.All, Sub: genList(rng, depth+1, gen, 4)}
-		default:
+		case k < 10:
 			return model.Where{Field: "v_ref", Type: model.Ref, Cmp: model.Exists, Resource: "specimen", Sub: genList(rng, depth+1, gen, 3)}
+		default:
+			allow := model.Where{Cmp: model.All, Sub: genList(rng, depth+1, gen, 3)}
+			inDeny = true
+			var deny model.Where
+			switch rng.IntN(3) {
+			case 0: // a bare condition, or a node, as gen draws it
+				deny = gen(depth + 1)
+			case 1:
+				deny = model.Where{Cmp: model.Any, Sub: genList(rng, depth+1, gen, 3)}
+			default:
+				deny = model.Where{Cmp: model.All, Sub: genList(rng, depth+1, gen, 3)}
+			}
+			inDeny = false
+			return model.Where{Cmp: model.Unless, Sub: []model.Where{allow, deny}}
 		}
+	}
+	// refDeny is the reference of a deny side in SQL's three-valued logic: 0 false, 1 unknown, 2 true
+	var refDeny func(w model.Where, rec model.Record) int
+	refDeny = func(w model.Where, rec model.Record) int {
+		switch w.Cmp {
+		case model.Any:
+			out := 0
+			for _, x := range w.Sub {
+				out = max(out, refDeny(x, rec))
+			}
+			return out
+		case model.All:
+			out := 2
+			for _, x := range w.Sub {
+				out = min(out, refDeny(x, rec))
+			}
+			return out
+		}
+		return leaf3(w, rec)
 	}
 	var ref func(w model.Where, rec model.Record) bool // the reference evaluator, over the rows of all and nothing else
 	ref = func(w model.Where, rec model.Record) bool {
@@ -59,13 +100,14 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 			return slices.ContainsFunc(w.Sub, func(x model.Where) bool { return ref(x, rec) })
 		case model.All:
 			return !slices.ContainsFunc(w.Sub, func(x model.Where) bool { return !ref(x, rec) })
+		case model.Unless:
+			return ref(w.Sub[0], rec) && refDeny(w.Sub[1], rec) == 0
 		case model.Exists:
 			return slices.ContainsFunc(all, func(c model.Record) bool {
 				return model.IsLive(c) && c[w.Field] == rec["id"] && !slices.ContainsFunc(w.Sub, func(x model.Where) bool { return !ref(x, c) })
 			})
 		}
-		in, _ := model.Matches(nil, []model.Where{w}, rec)
-		return in
+		return leaf3(w, rec) == 2
 	}
 	for n := range 3000 {
 		fs := genList(rng, 0, gen, 3)
@@ -138,4 +180,123 @@ func genList(rng *rand.Rand, depth int, gen func(int) model.Where, most int) []m
 		out = append(out, gen(depth))
 	}
 	return out
+}
+
+// scopeUnlessKeepsWhatTheDenyDoesNotDeny is the directed law of Unless(allow, deny) on the 30 seeded rows: a record is kept when the
+// allow side holds and the deny side is definitely false, so a NULL on a deny atom denies. The hand-counted lists below are of
+// the rows, not of an evaluator; the random trees of scopeTreeMatchesStore cover the rest.
+func scopeUnlessKeepsWhatTheDenyDoesNotDeny(t *testing.T, s model.Store) {
+	all := seedSpecimen(t, s, rand.New(rand.NewPCG(5, 9)))
+	apple, five := flt("v_string", model.String, model.Eq, samples[model.String][0]), flt("v_int", model.Int, model.Eq, samples[model.Int][0])
+	everything := model.Where{Cmp: model.All}
+	unless := func(allow, deny model.Where) []model.Where {
+		return []model.Where{{Cmp: model.Unless, Sub: []model.Where{allow, deny}}}
+	}
+	ask := func(fs []model.Where) (ids []string) {
+		t.Helper()
+		err := s.View(ctx, func(tx model.Tx) error {
+			recs, err := tx.List("specimen", model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: 100})
+			for _, rec := range recs {
+				ids = append(ids, rec["id"].(string))
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatalf("%+v: %v", fs, err)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	// count lists the live rows for which keep says yes, by hand
+	count := func(keep func(r model.Record) bool) (ids []string) {
+		for _, r := range all {
+			if model.IsLive(r) && keep(r) {
+				ids = append(ids, r["id"].(string))
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	equal := func(r model.Record, f string, w model.Where) bool {
+		return r[f] != nil && model.Compare(w.Type, r[f], w.Value) == 0
+	}
+	nulls := 0
+	for _, r := range all {
+		if model.IsLive(r) && (r["v_string"] == nil || r["v_int"] == nil) {
+			nulls++
+		}
+	}
+	if nulls == 0 {
+		t.Fatal("the seed has no NULL on the fields a deny asks")
+	}
+	for name, c := range map[string]struct {
+		fs   []model.Where
+		want []string
+	}{
+		"a deny on one atom keeps the rows that are not apple, and drops a NULL": {
+			unless(everything, apple), count(func(r model.Record) bool { return r["v_string"] != nil && !equal(r, "v_string", apple) })},
+		"a deny that is an OR of two atoms (a misparse would keep a row Go drops)": {
+			unless(everything, model.Where{Cmp: model.Any, Sub: []model.Where{apple, five}}),
+			count(func(r model.Record) bool {
+				return r["v_string"] != nil && r["v_int"] != nil && !equal(r, "v_string", apple) && !equal(r, "v_int", five)
+			})},
+		"a deny that is an AND keeps a row where one atom is false and the other NULL": {
+			unless(everything, model.Where{Cmp: model.All, Sub: []model.Where{apple, five}}),
+			count(func(r model.Record) bool {
+				a, b := r["v_string"] != nil && !equal(r, "v_string", apple), r["v_int"] != nil && !equal(r, "v_int", five)
+				return a || b || r["v_string"] != nil && r["v_int"] != nil
+			})},
+		"an empty allow keeps everything not denied, an empty deny Any denies nothing": {
+			unless(everything, model.Where{Cmp: model.Any}), count(func(model.Record) bool { return true })},
+		"an empty deny All denies everything": {unless(everything, model.Where{Cmp: model.All}), nil},
+		"an empty In in a deny is false, a NULL row too": {
+			unless(everything, flt("v_string", model.String, model.In, []any{})), count(func(model.Record) bool { return true })},
+		"the allow side narrows": {
+			unless(five, apple), count(func(r model.Record) bool {
+				return equal(r, "v_int", five) && r["v_string"] != nil && !equal(r, "v_string", apple)
+			})},
+	} {
+		if got := ask(c.fs); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\nthe Store lists %v\nwant            %v", name, got, c.want)
+		}
+	}
+}
+
+// leaf3 is a comparison in SQL's three-valued logic (0 false, 1 unknown, 2 true), written here and not taken from model.Matches, so the
+// reference does not share its mistakes: an empty In is false, a NULL is unknown, a number is compared as a rational, any other value as text
+// (a time and a date are stored in one canonical form), a bool and a ref only for equality.
+func leaf3(w model.Where, rec model.Record) int {
+	vals := []any{w.Value}
+	if w.Cmp == model.In {
+		vals, _ = w.Value.([]any)
+		if len(vals) == 0 {
+			return 0
+		}
+	}
+	v := rec[w.Field]
+	if v == nil {
+		return 1
+	}
+	order := func(a, b any) int {
+		if w.Type == model.Int || w.Type == model.Decimal {
+			x, _ := new(big.Rat).SetString(fmt.Sprint(a))
+			y, _ := new(big.Rat).SetString(fmt.Sprint(b))
+			return x.Cmp(y)
+		}
+		if s, ok := a.(string); ok {
+			return strings.Compare(s, b.(string))
+		}
+		if a == b {
+			return 0
+		}
+		return 2 // a bool has no order: only equality asks
+	}
+	for _, x := range vals {
+		c := order(v, x)
+		if w.Cmp == model.Eq && c == 0 || w.Cmp == model.In && c == 0 || w.Cmp == model.Gt && c == 1 || w.Cmp == model.Gte && (c == 0 || c == 1) ||
+			w.Cmp == model.Lt && c == -1 || w.Cmp == model.Lte && (c == 0 || c == -1) {
+			return 2
+		}
+	}
+	return 0
 }

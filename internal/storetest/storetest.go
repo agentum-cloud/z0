@@ -195,6 +195,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"EveryType":           everyType,
 		"ScopeMatches":        scopeMatchesStore,
 		"ScopeTree":           scopeTreeMatchesStore,
+		"ScopeUnless":         scopeUnlessKeepsWhatTheDenyDoesNotDeny,
 		"BoundCondition":      boundConditionMatchesStore,
 		"BoundConditionEdges": boundConditionEdges,
 		"UnknownOp":           unknownOp,

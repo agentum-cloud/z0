@@ -60,6 +60,20 @@ func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) st
 				out = append(out, "("+strings.Join(parts, sep)+")")
 			}
 			continue
+		case model.Unless:
+			if len(f.Sub) != 2 {
+				return nil, fmt.Errorf("postgres: an Unless has %d sides, want 2", len(f.Sub))
+			}
+			a, err := s.conds(t, alias, f.Sub[:1], arg, n, true)
+			if err != nil {
+				return nil, err
+			}
+			d, err := s.conds(t, alias, f.Sub[1:], arg, n, true)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, "(("+a[0]+") AND (("+d[0]+") IS FALSE))")
+			continue
 		case model.Exists:
 			e, err := s.table(f.Resource)
 			if err != nil {

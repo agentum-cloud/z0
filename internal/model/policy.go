@@ -92,6 +92,10 @@ func CondExists(resource, field string, cs ...Cond) Cond {
 	return Cond{field: field, op: Exists, res: resource, subs: slices.Clone(cs)}
 }
 
+// CondUnless is the condition that allow holds and deny is definitely false: a record whose deny field is empty (NULL) is denied.
+// The deny side holds no Exists and no Unless; Scope refuses one.
+func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{allow, deny}} }
+
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
 // refuses.
 type Decision struct {
@@ -190,18 +194,24 @@ const MaxScopes = 32
 func (r Resource) Scope(conds []Cond) ([]Where, error) { return r.scope(conds, 0, &scopeSize{}) }
 
 // scopeSize is what a tree has used of its bounds.
-type scopeSize struct{ nodes, exists int }
+type scopeSize struct {
+	nodes, exists int
+	deny          bool // inside the deny side of an Unless, which reads no data and does not nest
+}
 
 func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
 	var fs []Where
 	for _, c := range conds {
-		node := c.op == Any || c.op == All || c.op == Exists
+		node := c.op == Any || c.op == All || c.op == Exists || c.op == Unless
 		if node || depth > 0 { // the conditions of a tree are counted; the filters of a flat AND, as before, are not
 			if size.nodes++; size.nodes > MaxScopeNodes {
 				return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
 			}
 		}
 		if node {
+			if size.deny && (c.op == Exists || c.op == Unless) {
+				return nil, fmt.Errorf("the scope of %s has an %s on the deny side of an Unless: a deny reads no other record and does not nest", r.Name, c.op)
+			}
 			f, err := r.node(c, depth, size)
 			if err != nil {
 				return nil, err
@@ -238,7 +248,7 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 // node is Scope of an Any, an All or an Exists: its conditions are those of r, or of the resource an Exists asks.
 func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	if depth++; depth > MaxScopeDepth {
-		return Where{}, fmt.Errorf("the scope of %s nests Any, All and Exists deeper than %d", r.Name, MaxScopeDepth)
+		return Where{}, fmt.Errorf("the scope of %s nests Any, All, Unless and Exists deeper than %d", r.Name, MaxScopeDepth)
 	}
 	w, in := Where{Cmp: c.op}, r
 	if c.op == Exists {
@@ -255,8 +265,25 @@ func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 		t.Peers = r.Peers // a peer has none of its own
 		w.Field, w.Type, w.Resource, in = c.field, Ref, t.Name, t
 	}
+	if c.op == Unless {
+		return r.unless(c, w, depth, size)
+	}
 	sub, err := in.scope(c.subs, depth, size)
 	w.Sub = sub
+	return w, err
+}
+
+// unless is node for an Unless: Sub holds the allow side, then the deny side, whose tree may not hold an Exists or an Unless.
+func (r Resource) unless(c Cond, w Where, depth int, size *scopeSize) (Where, error) {
+	allow, err := r.scope(c.subs[:1], depth, size)
+	if err != nil {
+		return Where{}, err
+	}
+	was := size.deny
+	size.deny = true
+	deny, err := r.scope(c.subs[1:], depth, size)
+	size.deny = was
+	w.Sub = append(allow, deny...)
 	return w, err
 }
 
@@ -337,7 +364,8 @@ func recordValue(t Type, v any) (any, bool) {
 }
 
 // Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing, which for a tree of Any and All (no
-// Not) is what SQL's three-valued logic decides too. It is the one place a filter is tested in memory: a Store keeps its own
+// Not) is what SQL's three-valued logic decides too. The one exception is the deny side of an Unless: a NULL there is unknown, and
+// the record is kept only when the deny side is definitely false (SQL's (D) IS FALSE). It is the one place a filter is tested in memory: a Store keeps its own
 // list, and the engine uses this for the record it has in hand. An Exists asks tx, so tx may be nil only for filters that have none;
 // the answer is that of a List with the same filters, deleted records out.
 func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
@@ -360,6 +388,15 @@ func holds(tx Tx, f Where, rec Record) (bool, error) {
 		return false, nil
 	case All:
 		return Matches(tx, f.Sub, rec)
+	case Unless:
+		if len(f.Sub) != 2 {
+			return false, errors.New("an Unless needs an allow side and a deny side")
+		}
+		if ok, err := holds(tx, f.Sub[0], rec); err != nil || !ok {
+			return false, err
+		}
+		d, err := deny(f.Sub[1], rec)
+		return d == triFalse, err
 	case Exists:
 		id, _ := rec["id"].(string)
 		if id == "" { // a record with no id has nothing that points at it
@@ -384,6 +421,51 @@ func holds(tx Tx, f Where, rec Record) (bool, error) {
 	}
 	xs, _ := f.Value.([]any)
 	return slices.ContainsFunc(xs, func(x any) bool { return op.Holds(Compare(f.Type, v, x)) }), nil
+}
+
+// tri is a three-valued answer, as SQL's: the deny side of an Unless is judged in it.
+type tri int
+
+const (
+	triFalse tri = iota
+	triUnknown
+	triTrue
+)
+
+// deny judges a filter of the deny side of an Unless in Kleene's logic: an atom on a NULL is unknown, an empty In false, Any is the
+// greatest and All the least of its parts (none: false and true), as SQL's OR and AND.
+func deny(f Where, rec Record) (tri, error) {
+	switch f.Cmp {
+	case Any, All:
+		out := triFalse
+		if f.Cmp == All {
+			out = triTrue
+		}
+		for _, s := range f.Sub {
+			d, err := deny(s, rec)
+			if err != nil {
+				return triUnknown, err
+			}
+			if f.Cmp == Any {
+				out = max(out, d)
+			} else {
+				out = min(out, d)
+			}
+		}
+		return out, nil
+	case Exists, Unless:
+		return triUnknown, errors.New("the deny side of an Unless holds no Exists and no Unless")
+	}
+	if xs, _ := f.Value.([]any); Cmps[f.Cmp].List && len(xs) == 0 {
+		return triFalse, nil
+	}
+	if rec[f.Field] == nil {
+		return triUnknown, nil
+	}
+	if ok, _ := holds(nil, f, rec); ok {
+		return triTrue, nil
+	}
+	return triFalse, nil
 }
 
 type readerKey struct{}

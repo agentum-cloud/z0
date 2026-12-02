@@ -49,6 +49,13 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
   false even for NULL), so `Any(In("id", ids...), Eq("owner", me))` with no ids is the owner's own records; at the top of a scope an `In`
   with no value is still an error. The bound of the tree (below) counts the conditions inside an `Any`, `All` or `Exists`; the filters
   of the top-level AND, as before, are not counted. See "Own, shared or covered by a grant".
+- `z0.Unless(allow, deny)` keeps a record when `allow` holds and `deny` is definitely false: "the orders I may see, unless I
+  created them" is `z0.Unless(z0.Eq("region", region), z0.Eq("created_by", req.Actor))`. A record whose deny field is empty (NULL)
+  is denied. This is the one place a NULL is not "no match": a deny that cannot be judged fires. The deny side may be a condition, or an `Any` or
+  an `All` of them, on the fields and nothing that reads another record: an `Exists` or another `Unless` there is refused when the
+  scope is built, like any scope that does not fit. `allow` is any filter; `z0.All()` for it means every record. `Unless` may
+  stand wherever a filter may, and both sides count in the bounds of the tree. A list runs it as SQL (`(A) AND ((D) IS FALSE)`),
+  a get and a write in Go, with the same answer on every record.
 
 A rule must be a **pure function** of its arguments and its reads: a serialization failure (PostgreSQL 40001) runs the
 transaction again, and the rule with it. Do not count, log to a ledger or call another service in it.
