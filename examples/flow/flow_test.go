@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/flow"
 	"github.com/agentum-cloud/z0/internal/storetest"
 )
@@ -32,8 +34,13 @@ import (
 // TestMain lets the test binary print the DDL of the app: the database of a PostgreSQL test is made from it, as a team makes theirs.
 func TestMain(m *testing.M) {
 	if os.Getenv("FLOW_DDL") != "" {
-		z0.Run(flow.All, flow.Options(&flow.Effects{})...) // exits
+		schemas, err := flow.Schemas()
+		if err != nil {
+			panic(err)
+		}
+		z0.Run(schemas, flow.Options(&flow.Effects{})...) // exits
 	}
+	_ = os.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the SQL of the policy module are not declarations of z0
 	os.Exit(m.Run())
 }
 
@@ -130,6 +137,13 @@ func postgres(t *testing.T) z0.Option {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		t.Fatalf("apply the ddl: %v", err)
 	}
+	files, _ := fs.Glob(policy.Migrations(), "*.sql") // the SQL of the policy module: the seed needs its triggers
+	for _, f := range files {
+		sql, _ := fs.ReadFile(policy.Migrations(), f)
+		if _, err := c.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
 	_ = c.Close(ctx)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -139,11 +153,11 @@ func postgres(t *testing.T) z0.Option {
 	return z0.WithPool(pool)
 }
 
-// eachStore runs f on the memory store and on PostgreSQL, each as a parallel subtest (a retried handler waits seconds). configure sets
+// eachStore runs f on PostgreSQL (the policy is read from its seed, which the memory store does not run) as a parallel subtest (a retried handler waits seconds). configure sets
 // the provider and the hooks before the app starts.
 func eachStore(t *testing.T, configure func(*env), f func(t *testing.T, e *env)) {
 	t.Parallel()
-	for _, store := range []string{"memory", "postgres"} {
+	for _, store := range []string{"postgres"} {
 		t.Run(store, func(t *testing.T) {
 			t.Parallel()
 			e := &env{fx: &flow.Effects{}, prov: &fakeProvider{seen: map[string]string{}}}
@@ -156,12 +170,12 @@ func eachStore(t *testing.T, configure func(*env), f func(t *testing.T, e *env))
 				e.api.Store(&api)
 				return nil
 			}}))
-			if store == "memory" {
-				opts = append(opts, z0.InMemory())
-			} else {
-				opts = append(opts, postgres(t))
+			opts = append(opts, postgres(t))
+			schemas, err := flow.Schemas()
+			if err != nil {
+				t.Fatal(err)
 			}
-			app, err := z0.New(flow.All, opts...)
+			app, err := z0.New(schemas, opts...)
 			if err != nil {
 				t.Fatal(err)
 			}

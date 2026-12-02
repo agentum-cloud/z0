@@ -58,7 +58,7 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 			for _, b := range blocks {
 				found = found || b[1] == f
 			}
-			if !found && !strings.HasSuffix(names[i], "/product.go") && !strings.HasSuffix(names[i], "/customer.go") { // more types, like order.go
+			if !found && !strings.HasSuffix(names[i], "/product.go") && !strings.HasSuffix(names[i], "/customer.go") && !strings.HasSuffix(names[i], "/dev.go") { // more types, like order.go; the demo login
 				t.Errorf("%s: no Go block is the bytes of %s", doc, names[i])
 			}
 		}
@@ -101,8 +101,7 @@ func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
 	}
 }
 
-// The first Go block of docs/policy.md is the owner rule of examples/orders byte for byte (which cmd/z0 keeps equal to what z0 init
-// writes, so an app that exists can copy it from the doc); the second is examples/policy/policy.go byte for byte, and its text block is the output of the example
+// The first Go block of docs/policy.md is the owner rule that z0 init writes, byte for byte (so an app that exists can copy it from the doc); the second is examples/policy/policy.go byte for byte, and its text block is the output of the example
 // that runs it (examples/policy/example_test.go), so what the document shows is what compiles and what happens.
 func TestPolicyDocIsTheExample(t *testing.T) {
 	doc := read(t, "docs/policy.md")
@@ -110,8 +109,8 @@ func TestPolicyDocIsTheExample(t *testing.T) {
 	if len(blocks) != 2 {
 		t.Fatalf("docs/policy.md has %d Go blocks, want 2", len(blocks))
 	}
-	if blocks[0][1] != read(t, "examples/orders/z0/schema/owned.go") {
-		t.Error("the first Go block of docs/policy.md is not the bytes of examples/orders/z0/schema/owned.go")
+	if !strings.Contains(read(t, "cmd/z0/init.go"), blocks[0][1]) {
+		t.Error("the first Go block of docs/policy.md is not the owner rule z0 init writes (cmd/z0/init.go)")
 	}
 	if blocks[1][1] != read(t, "examples/policy/policy.go") {
 		t.Error("the second Go block of docs/policy.md is not the bytes of examples/policy/policy.go")

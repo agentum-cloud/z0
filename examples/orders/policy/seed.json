@@ -1,0 +1,144 @@
+{
+  "meta": {
+    "classes": {
+      "meta": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "narrows": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "ordinary": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "widens": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      }
+    },
+    "person_only": [
+      "policy.approve",
+      "policy.activate"
+    ]
+  },
+  "schema": 1,
+  "tables": [
+    {
+      "columns": [
+        {
+          "field": "created_by",
+          "key": "creator",
+          "source": "record",
+          "title": "Creator"
+        }
+      ],
+      "key": "owner-only-customer",
+      "resource": "customer",
+      "rows": [
+        {
+          "effect": "allow",
+          "key": "own",
+          "title": "The creator reads and changes the record",
+          "when": {
+            "creator": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        }
+      ],
+      "title": "Owner only: a signed-in caller reaches the records they created"
+    },
+    {
+      "columns": [
+        {
+          "field": "created_by",
+          "key": "creator",
+          "source": "record",
+          "title": "Creator"
+        }
+      ],
+      "key": "owner-only-order",
+      "resource": "order",
+      "rows": [
+        {
+          "effect": "allow",
+          "key": "own",
+          "title": "The creator reads and changes the record",
+          "when": {
+            "creator": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        }
+      ],
+      "title": "Owner only: a signed-in caller reaches the records they created"
+    },
+    {
+      "columns": [
+        {
+          "field": "created_by",
+          "key": "creator",
+          "source": "record",
+          "title": "Creator"
+        }
+      ],
+      "key": "owner-only-product",
+      "resource": "product",
+      "rows": [
+        {
+          "effect": "allow",
+          "key": "own",
+          "title": "The creator reads and changes the record",
+          "when": {
+            "creator": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        }
+      ],
+      "title": "Owner only: a signed-in caller reaches the records they created"
+    }
+  ],
+  "templates": [
+    {
+      "name": "z0/owner-only",
+      "parameters": {
+        "resources": [
+          "customer",
+          "order",
+          "product"
+        ]
+      },
+      "version": 1
+    },
+    {
+      "name": "z0/person-only",
+      "parameters": {},
+      "version": 1
+    }
+  ]
+}

@@ -34,7 +34,6 @@ import "github.com/agentum-cloud/z0"
 // Order is one order of a customer.
 type Order struct {
 	z0.Schema
-	Owned
 }
 
 // Fields lists the fields of an order.
@@ -56,45 +55,10 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-A resource needs a rule: an app with no `Policy` on any resource does not start. The `Owned` type of `z0/schema/owned.go`, which
-`z0 init` writes and a resource embeds (`Order` above), is the owner-only rule: a signed-in user reads and changes only the records
-they created. While `devNoLogin` is true a request with no user is allowed, so the quickstart runs with no login; set it to false
-when you add one:
-
-```go
-package schema
-
-import (
-	"context"
-
-	"github.com/agentum-cloud/z0"
-)
-
-// Owned is a rule to embed in a resource: type Invoice struct{ z0.Schema; Owned }.
-// A signed-in user reads and changes only the records they created.
-type Owned struct{}
-
-// devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
-// It also lets through a request your own middleware passes without z0.WithActor and anything behind a proxy on
-// localhost. It refuses the system (z0.KindSystem): a handler's write-back and the mcp command without Z0_ACTOR.
-// A handler that writes back must be allowed in your own rule: if req.Kind == z0.KindSystem { ... }.
-// Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
-// so after that no user sees them.
-const devNoLogin = true
-
-// Policy lets a user reach the records they created.
-func (Owned) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			if devNoLogin && !req.Anonymous && req.Kind != z0.KindSystem {
-				return z0.Allow(), nil
-			}
-			return z0.Deny(), nil
-		}
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
-}
-```
+A resource needs a rule: an app with no `Policy` on any resource does not start. `z0 init` writes the Go rule `Owned`
+(`z0/schema/owned.go`, `docs/policy.md`) for a resource to embed. The orders example keeps its policy as data: `policy/seed.json`
+holds the tables of the templates `z0/owner-only` and `z0/person-only`, put in force at the first start (`docs/policy.md`, "Templates"),
+so its resources carry no rule.
 
 `go generate` writes the list of every such type in the package, so the program can name them (there is no registry):
 
@@ -112,17 +76,49 @@ var All = []z0.Interface{Customer{}, Order{}, Product{}}
 The program hands the list to `z0.Run`:
 
 ```go
-// Command orders serves the resources of its schema package.
+// Command orders serves the resources of its schema package. Who may do what is data: policy/seed.json, put in force at the first start.
 package main
 
 import (
+	"fmt"
+	"log"
+	"os"
+
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 )
 
 //go:generate go tool z0 generate ./z0/schema
 
-func main() { z0.Run(schema.All) }
+func main() {
+	schemas, err := policy.Schemas(schema.All) // the resources and the four of the policy
+	if err != nil {
+		log.Fatal(err)
+	}
+	opts, err := options()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "orders:", err)
+		os.Exit(2)
+	}
+	z0.Run(schemas, opts...)
+}
+
+// options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
+func options() ([]z0.Option, error) {
+	if os.Getenv("Z0_STORE") == "memory" {
+		return nil, fmt.Errorf("the policy is read from policy/seed.json at the first start, and the memory store does not run the seed: every resource would be closed. Use PostgreSQL (DATABASE_URL, see README.md)")
+	}
+	opts := policy.Options(policy.WithPopulation(people))
+	if os.Getenv("ORDERS_DEV_LOGIN") == "" {
+		return opts, nil // no login: a request with no user is refused (put z0.WithAuth here in a real application)
+	}
+	login, err := trialLogin(os.Getenv("Z0_LISTEN"))
+	if err != nil {
+		return nil, err
+	}
+	return append(opts, login...), nil
+}
 ```
 
 ## 2. Fields

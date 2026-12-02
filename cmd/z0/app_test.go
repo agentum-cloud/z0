@@ -227,35 +227,6 @@ func TestTheRuleOfInitNeverAllowsAVisitorByDevNoLogin(t *testing.T) {
 	}
 }
 
-// TestTheOrdersExampleKeepsTheRuleOfInit: the example a reader copies has the same owner rule as the one z0 init writes.
-func TestTheOrdersExampleKeepsTheRuleOfInit(t *testing.T) {
-	got, err := os.ReadFile("../../examples/orders/z0/schema/owned.go")
-	if err != nil || string(got) != ownedTemplate {
-		t.Fatalf("examples/orders/z0/schema/owned.go differs from what z0 init writes (%v)", err)
-	}
-}
-
-// TestTheOrdersAppStarts: every resource of the example embeds the owner rule, so the built example is not refused for having none.
-func TestTheOrdersAppStarts(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(t.TempDir(), "orders")
-	c := exec.Command("go", "build", "-o", exe, "./examples/orders")
-	c.Dir = root
-	if out, err := c.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	url, stop := startBinary(t, root, exe)
-	if code, body := call(t, "GET", url+"/orders", "", ""); code != 200 {
-		t.Errorf("list: %d %s", code, body)
-	}
-	if errs := stop(); strings.Contains(errs, "no resource has a Policy") || strings.Contains(errs, "z0: closed") {
-		t.Errorf("refused or a resource is closed: %s", errs)
-	}
-}
-
 // The app z0 init wrote, with devNoLogin true, refuses to listen outside loopback (exit 2, the fix first) and binds nothing.
 func TestTheInitedAppWithDevNoLoginRefusesToListenOutsideLoopback(t *testing.T) {
 	dir, exe := buildInited(t, true)

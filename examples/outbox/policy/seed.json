@@ -1,0 +1,113 @@
+{
+  "meta": {
+    "classes": {
+      "meta": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "narrows": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "ordinary": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "widens": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      }
+    },
+    "person_only": [
+      "policy.approve",
+      "policy.activate"
+    ]
+  },
+  "schema": 1,
+  "tables": [
+    {
+      "columns": [
+        {
+          "field": "created_by",
+          "key": "creator",
+          "source": "record",
+          "title": "Creator"
+        }
+      ],
+      "key": "owner-only-task",
+      "resource": "task",
+      "rows": [
+        {
+          "effect": "allow",
+          "key": "own",
+          "title": "The creator reads and changes the record",
+          "when": {
+            "creator": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        }
+      ],
+      "title": "Owner only: a signed-in caller reaches the records they created"
+    },
+    {
+      "key": "handler",
+      "title": "The handler's write-back acts as the actor tasks-bot, which has no tasks of its own",
+      "resource": "task",
+      "columns": [
+        {
+          "key": "actor",
+          "title": "Actor",
+          "source": "$actor",
+          "field": "id"
+        }
+      ],
+      "rows": [
+        {
+          "key": "bot",
+          "title": "The handler's actor acts on every task",
+          "effect": "allow",
+          "when": {
+            "actor": {
+              "eq": "tasks-bot"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "z0/owner-only",
+      "parameters": {
+        "resources": [
+          "task"
+        ]
+      },
+      "version": 1
+    },
+    {
+      "name": "z0/person-only",
+      "parameters": {},
+      "version": 1
+    }
+  ]
+}

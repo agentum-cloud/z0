@@ -12,22 +12,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Task is a resource; every write of it leaves an event.
+// Task is a resource; every write of it leaves an event. Who may read and change a task is data: policy/seed.json (a signed-in actor reads and
+// changes the tasks they created; the handler's write-back acts as Bot, which has no tasks of its own, so a row lets Bot act on every task).
 type Task struct{ z0.Schema }
-
-// Policy is the rule of a task: a signed-in actor reads and changes the tasks they created. The handler's write-back acts as Bot, which
-// has no tasks of its own, so the rule lets Bot act on every task (the standing of the handler is this one line).
-func (Task) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch req.Actor {
-		case "":
-			return z0.Deny(), nil
-		case Bot:
-			return z0.Allow(), nil
-		}
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
-}
 
 // Fields lists the fields of a task.
 func (Task) Fields() []z0.Field {

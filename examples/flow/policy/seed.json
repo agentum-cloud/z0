@@ -1,0 +1,243 @@
+{
+  "meta": {
+    "classes": {
+      "meta": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "narrows": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "ordinary": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      },
+      "widens": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ],
+        "need": 1
+      }
+    },
+    "person_only": [
+      "policy.approve",
+      "policy.activate"
+    ]
+  },
+  "schema": 1,
+  "tables": [
+    {
+      "key": "order",
+      "title": "Orders: who reads, creates, moves and writes back",
+      "resource": "order",
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "actor",
+          "title": "Actor",
+          "source": "$actor",
+          "field": "id"
+        },
+        {
+          "key": "anonymous",
+          "title": "Anonymous",
+          "source": "$request",
+          "field": "anonymous"
+        },
+        {
+          "key": "creator",
+          "title": "Creator",
+          "source": "record",
+          "field": "created_by"
+        }
+      ],
+      "rows": [
+        {
+          "key": "visitor-get",
+          "title": "A visitor gets one order (the status page)",
+          "effect": "allow",
+          "when": {
+            "anonymous": {
+              "eq": true
+            },
+            "action": {
+              "eq": "get"
+            }
+          }
+        },
+        {
+          "key": "signed-in-read",
+          "title": "A signed-in caller gets and lists orders",
+          "effect": "allow",
+          "when": {
+            "anonymous": {
+              "eq": false
+            },
+            "action": {
+              "in": [
+                "get",
+                "list"
+              ]
+            }
+          }
+        },
+        {
+          "key": "clerk-creates",
+          "title": "The clerk creates",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "create"
+            },
+            "actor": {
+              "eq": "clara"
+            }
+          }
+        },
+        {
+          "key": "manager-creates",
+          "title": "The manager creates",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "create"
+            },
+            "actor": {
+              "eq": "mona"
+            }
+          }
+        },
+        {
+          "key": "manager-pays",
+          "title": "The manager pays",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "pay"
+            },
+            "actor": {
+              "eq": "mona"
+            }
+          }
+        },
+        {
+          "key": "never-pay-your-own",
+          "title": "Nobody pays an order they created themselves (an order with no creator is refused too)",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "pay"
+            },
+            "creator": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        },
+        {
+          "key": "clerk-ships-cancels",
+          "title": "The clerk ships and cancels",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "ship",
+                "cancel"
+              ]
+            },
+            "actor": {
+              "eq": "clara"
+            }
+          }
+        },
+        {
+          "key": "manager-ships-cancels",
+          "title": "The manager ships and cancels",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "ship",
+                "cancel"
+              ]
+            },
+            "actor": {
+              "eq": "mona"
+            }
+          }
+        },
+        {
+          "key": "admin-reopen",
+          "title": "The admin reopens",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "reopen"
+            },
+            "actor": {
+              "eq": "ada"
+            }
+          }
+        },
+        {
+          "key": "handler-receipt",
+          "title": "The handlers' actor writes the receipt back and no other field",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "patch"
+            },
+            "actor": {
+              "eq": "flow-bot"
+            }
+          },
+          "fields": [
+            "receipt"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "ledger",
+      "title": "Ledger: allows all, on purpose (the example shows a visitor refused at the door, not authorization)",
+      "resource": "ledger",
+      "columns": [],
+      "rows": [
+        {
+          "key": "all",
+          "title": "Every caller that reaches the ledger",
+          "effect": "allow",
+          "when": {}
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "z0/person-only",
+      "parameters": {},
+      "version": 1
+    }
+  ]
+}

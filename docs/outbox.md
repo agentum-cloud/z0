@@ -122,7 +122,7 @@ uses the answer if the row is there; else it calls the provider with the key, th
 - **The provider forgets.** "The provider replays its first answer" holds only inside its key window (often 24 hours). A dead
   message you run again by hand after it may charge again: keep your own record of the answer, and read it first.
 
-`examples/flow` runs these cases on the memory store and on PostgreSQL: the provider that fails twice, the handler that stops after
+`examples/flow` runs these cases on PostgreSQL (its policy is read from a seed, which the memory store does not run): the provider that fails twice, the handler that stops after
 the provider answered, and two handlers of which one fails.
 
 ## Choosing the writes: Match
@@ -210,22 +210,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Task is a resource; every write of it leaves an event.
+// Task is a resource; every write of it leaves an event. Who may read and change a task is data: policy/seed.json (a signed-in actor reads and
+// changes the tasks they created; the handler's write-back acts as Bot, which has no tasks of its own, so a row lets Bot act on every task).
 type Task struct{ z0.Schema }
-
-// Policy is the rule of a task: a signed-in actor reads and changes the tasks they created. The handler's write-back acts as Bot, which
-// has no tasks of its own, so the rule lets Bot act on every task (the standing of the handler is this one line).
-func (Task) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch req.Actor {
-		case "":
-			return z0.Deny(), nil
-		case Bot:
-			return z0.Allow(), nil
-		}
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
-}
 
 // Fields lists the fields of a task.
 func (Task) Fields() []z0.Field {
@@ -287,7 +274,7 @@ func (f *Effects) Done() []string {
 
 A task is created, the handler writes back its status as `tasks-bot` and skips that write's own event; the task is then patched
 and deleted. Three events are handled once each (the order of delivery is not promised, so the example sorts); this is
-`examples/outbox`:
+`examples/outbox` (a module of its own that runs on a PostgreSQL: who may read a task is the data of `policy/seed.json`, put in force at the first start):
 
 ```text
 status after the create: seen

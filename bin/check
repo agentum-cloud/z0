@@ -38,7 +38,7 @@ echo "golangci-lint"; golangci-lint run ./...
 echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
 echo "licenses";      bin/licenses -check
 for m in storage-s3; do echo "licenses contrib/$m"; bin/licenses -check "contrib/$m"; done
-echo "generate";      go run ./cmd/z0 generate -check ./examples/orders/z0/schema
+echo "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
 if [ "$fast" = 1 ]; then
 	plan=$(go run ./internal/affected "$base")
 	pkgs=$(echo "$plan" | awk '$1 == "run" && $2 == "pkg" {print $3}')
@@ -57,6 +57,11 @@ for m in casbin oidc identity settings storage-s3 policy; do
 done
 # the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
 echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
+# the examples whose policy is data are modules of their own too (they import contrib/policy): vetted, linted and tested here
+for e in orders outbox flow; do
+	echo "examples/$e"; (cd "examples/$e" && go vet ./... && golangci-lint run ./...)
+	if wanted "examples/$e"; then (cd "examples/$e" && go test -race -count=1 ./...); fi
+done
 # the identity example likewise; its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs here too
 echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
 if wanted examples/identity; then (cd examples/identity && go test -tags e2e -count=1 .); fi

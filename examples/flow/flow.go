@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package flow is the life of one record from end to end: a purchase order whose status moves (new, paid, shipped, cancelled), a Rule
-// that says who may make each move and so which controls an actor sees, and two handlers that react to the move "pay": one charges a
+// Package flow is the life of one record from end to end: a purchase order whose status moves (new, paid, shipped, cancelled), a policy
+// (data) that says who may make each move and so which controls an actor sees, and two handlers that react to the move "pay": one charges a
 // provider and writes the receipt back, one sends a notice. Each step of a handler has a key (Event.ID:handler:step), so delivery
 // that repeats, or a handler that stops half way, never does an effect twice (docs/lifecycle.md, docs/outbox.md).
 package flow
@@ -11,14 +11,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/policy"
+	"github.com/agentum-cloud/z0/lifecycle"
 )
 
 // The actors. A token is its actor's id, to keep the example short: a real Verifier checks a signature.
@@ -32,11 +35,16 @@ const (
 // API is the audience of the tokens.
 const API = "https://api.example.com"
 
-// Verify is the Verifier: the token is the actor.
+// policyScopes are the scopes a person needs to change the policy; a login has every scope here.
+var policyScopes = []string{"policy_versions:read", "policy_versions:create", "policy_versions:update", "policy_versions:check", "policy_versions:activate",
+	"policy_versions:discard", "policy_head:read", "policy_approvals:read", "policy_approvals:create", "policy_activations:read"}
+
+// Verify is the Verifier of a TRIAL: the token is the actor, which anyone can write, so never serve it to anyone you do not trust. A real Verifier
+// checks a signature. The three are persons, so they can change the policy (the population of Options names two of them).
 func Verify(_ context.Context, token string) (z0.Principal, error) {
 	switch token {
 	case Clerk, Manager, Admin:
-		return z0.Principal{Actor: token, Audience: []string{API}}, nil
+		return z0.Principal{Actor: token, Kind: z0.KindPerson, Audience: []string{API}, Scopes: policyScopes}, nil
 	}
 	return z0.Principal{}, z0.ErrInvalidToken
 }
@@ -68,79 +76,46 @@ func (Order) Moves() []z0.Move {
 // Public is the key of a visitor: they may get one order (the status page), nothing else.
 func (Order) Public() []z0.Op { return []z0.Op{z0.OpGet} }
 
-// Policy is the rule of Order. The same answer hides a control from an actor and refuses the request when they post it.
-//
-// Clerk and Manager are named in the code here only to keep the demo short. An app of your own keeps who is who in a membership
-// resource that the rule reads through the Reader (docs/policy.md, the teams example), so a person changes role without a deploy.
+// The rule of Order and Ledger is data: policy/seed.json, put in force at the first start (a visitor gets one order; the clerk and the manager create,
+// ship and cancel; the manager pays, never an order they created; the admin reopens; the handlers' actor writes the receipt back and no other field).
+// Clerk and Manager are named in the seed here only to keep the demo short. An app of your own keeps who is who in a membership resource, so a
+// person changes role without a deploy (docs/who-is-who.md).
+
+// Policy is a stub: the declaration of Public() asks the resource for a Policy(), and the engine decides every request of the app. It refuses
+// everything, so an app that does not wire the engine has this resource closed.
 func (Order) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		a := req.Actor
-		staff := a == Clerk || a == Manager
-		switch {
-		case req.Anonymous:
-			if req.Op == z0.OpGet {
-				return z0.Allow(), nil
-			}
-		case req.Op == z0.OpGet || req.Op == z0.OpList:
-			return z0.Allow(), nil
-		case req.Op == z0.OpCreate:
-			return allowIf(staff), nil
-		case req.Move == "pay": // the person who created the order cannot approve it
-			return allowIf(a == Manager && req.Old["created_by"] != a), nil
-		case req.Move == "ship" || req.Move == "cancel":
-			return allowIf(staff), nil
-		case req.Move == "reopen":
-			return allowIf(a == Admin), nil
-		case req.Op == z0.OpPatch && req.Move == "": // the write back of a handler: the receipt and no other field
-			return allowIf(a == Bot && onlyReceipt(req.Old, req.New)), nil
-		}
-		return z0.Deny(), nil
-	}
+	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Deny(), nil }
 }
 
-// onlyReceipt is true when no field but the receipt differs between the record before and after (z0 itself moves version, updated_at
-// and updated_by).
-func onlyReceipt(old, next map[string]any) bool {
-	for _, side := range []map[string]any{old, next} { // a field the patch removes is in old only: look at both
-		for k := range side {
-			if k != "receipt" && k != "version" && k != "updated_at" && k != "updated_by" && !reflect.DeepEqual(next[k], old[k]) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func allowIf(ok bool) z0.Decision {
-	if ok {
-		return z0.Allow()
-	}
-	return z0.Deny()
-}
-
-// Ledger is a resource with no Public: a visitor is refused at the door (401), though its rule allows all.
+// Ledger is a resource with no Public: a visitor is refused at the door (401), though its row allows all.
 type Ledger struct{ z0.Schema }
 
 // Fields lists the fields of a ledger entry.
 func (Ledger) Fields() []z0.Field { return []z0.Field{z0.String("note").MaxLen(100)} }
 
-// Policy allows all, on purpose: the ledger shows a visitor refused at the door, not authorization. An app of your own gives
-// each resource a rule of its own (the Owned rule z0 init writes is the quickest).
-func (Ledger) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
-
 // All is the schema of the app.
 var All = []z0.Interface{Order{}, Ledger{}}
 
+// Schemas are All and the resources of the policy engine.
+func Schemas() ([]z0.Interface, error) { return policy.Schemas(All) }
+
+// people are the persons of the demo: the lock-out test of the seed counts them.
+func people(context.Context) ([]lifecycle.Present, error) {
+	return []lifecycle.Present{{Actor: Manager, Kind: z0.KindPerson}, {Actor: Admin, Kind: z0.KindPerson}}, nil
+}
+
 // Options are the options of the app: the tokens, visitors, and the two handlers of the resource "order".
 func Options(fx *Effects) []z0.Option {
-	return []z0.Option{
+	opts := []z0.Option{
 		z0.WithAuth(API, Verify, "https://idp.example.com"),
 		z0.WithAnonymous(),
 		z0.WithHandler(z0.Handler{Name: "charge", Func: fx.Charge, Resources: []string{"order"}}),
 		z0.WithHandler(z0.Handler{Name: "notify", Func: fx.Notify, Resources: []string{"order"}}),
 	}
+	if os.Getenv("Z0_STORE") == "memory" {
+		slog.Warn("flow: Z0_STORE=memory: the policy is read from policy/seed.json, which the memory store does not run, so every resource is closed; use PostgreSQL")
+	}
+	return append(opts, policy.Options(policy.WithPopulation(people))...)
 }
 
 // Provider is the payment provider: it is given the key of the step and must answer a key it has seen with the answer it gave.
