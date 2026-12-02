@@ -388,22 +388,6 @@ func authorizeStep(ctx context.Context, rd z0.Reader, st *state, req z0.Request)
 	return false, nil
 }
 
-// freshCheck is the check as it stands now: until the findings of a check exist it is the digest of the document, the version in force and
-// the head of the trail chain (every activation moves it, so a report made before an activation never matches again, even when the same
-// version is in force once more), with the hash of the catalogue. A stored report that differs was made against something that changed.
-func freshCheck(rd z0.Reader, old map[string]any) (map[string]any, string, error) {
-	active, trail := "", ""
-	rows, err := rd.List("policy_head", 1)
-	if err != nil {
-		return nil, "", err
-	}
-	if len(rows) > 0 {
-		active, trail = str(rows[0], "active_id"), str(rows[0], "trail_hash")
-	}
-	hash, err := catalogueHash()
-	return map[string]any{"digest": str(old, "digest"), "active": active, "trail": trail}, hash, err
-}
-
 // moveOf is the move the record makes, as z0 will name it after the hook: the edge of status, and a version that stays checked is
 // checked again.
 func moveOf(req z0.Request, rec map[string]any) string {

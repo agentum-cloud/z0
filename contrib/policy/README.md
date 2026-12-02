@@ -64,6 +64,20 @@ a second, different catalogue, and a save with none is refused. `policy.Decision
 domains, the comparison each kind takes, the bounds (12 columns, 64 rows, 8 tables of a resource, 64 conditions and 8 exists of a resource, 256 KB).
 Every fault is in the error, each with its JSON pointer and a code.
 
+## The check
+
+The `check` move runs the check and stores its report on the version (`report`, `catalogue_hash`); nothing else writes them. The report is JSON with
+no wall time: `digest`, `active` and `trail` (they bind the approvals to the version in force), `catalogue`, `findings`, `widening`, `grid`, `cases`,
+`lock_out` and `budget`. It is deterministic (sorted findings, a fixed search order): the activation runs the check again and compares.
+
+A finding is data: `code`, `severity` (`refuses`, `blocks`, `informs`), `resource`, `table`, `rows` (`table/row`), a JSON `pointer`, a `witness` built
+from the values the cells name (never from a record) and, for a narrowing, the `old` row. A `refuses` finding (`invalid`, `limit`, `dead_row`, `masked`)
+fails the check with a 422 whose text holds the report; nothing is stored. The informing findings: `duplicate`, `cut`, `deny_unused`, `nobody`,
+`null_denies` (a deny row that fires on a value it cannot judge, a NULL, where an allow row matches), `self_grant` (a principal who may create the
+related records an `exists` cell reads makes the row match for themself) and `narrows` (a request the version in force admits and this one refuses).
+The searches share a budget of 100,000 candidate requests for each resource (a starting value, not measured); one that runs out is an `incomplete`
+finding, which blocks, and never a pass.
+
 ## Tests
 
 `cd contrib/policy && go test ./...`; the trigger tests use `Z0_TEST_PG` and are skipped when no PostgreSQL answers.

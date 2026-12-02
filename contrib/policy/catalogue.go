@@ -17,11 +17,12 @@ import (
 // A Field is a column of a resource a row may test: its kind as the catalogue gives it ("string", "int", "bool", "time", "date",
 // "decimal", "ref"...), its closed domain when it has one (an Enum), and the digits after the point of a decimal.
 type Field struct {
-	Name   string
-	Kind   string
-	Enum   []string
-	Scale  int
-	System bool // id, created_at, updated_at, created_by, updated_by: a row may test them, a patch never sets them
+	Name     string
+	Kind     string
+	Enum     []string
+	Scale    int
+	Required bool // the record never holds NULL here (the schema requires it, or z0 sets it): a deny row cannot meet a NULL on it
+	System   bool // id, created_at, updated_at, created_by, updated_by: a row may test them, a patch never sets them
 }
 
 // A Resource is what a table may name of a resource of the running app: the actions a row may test and the fields of its record.
@@ -72,6 +73,7 @@ func NewCatalogue(schemas []z0.Interface) (Catalogue, error) {
 			r.Writers = w.Writers()
 		}
 		enums := map[string][]string{}
+		required := map[string]bool{}
 		for _, o := range rows {
 			if !slices.Contains(r.Actions, o.Name) {
 				r.Actions = append(r.Actions, o.Name)
@@ -82,20 +84,24 @@ func NewCatalogue(schemas []z0.Interface) (Catalogue, error) {
 						Enum   []string `json:"enum"`
 						Format string   `json:"format"`
 					} `json:"properties"`
+					Required []string `json:"required"`
 				}
 				if err := json.Unmarshal(o.OutputSchema, &sch); err != nil {
 					return nil, fmt.Errorf("policy: the record of %s: %w", name, err)
 				}
+				for _, k := range sch.Required {
+					required[k] = true
+				}
 				for k, p := range sch.Properties {
 					enums[k] = p.Enum
 					if p.Format == "uuid" { // an id or an edge
-						r.Fields[k] = Field{Name: k, Kind: "ref", System: k == "id"}
+						r.Fields[k] = Field{Name: k, Kind: "ref", System: k == "id", Required: k == "id"}
 					}
 				}
 			}
 		}
 		for _, k := range []string{"created_at", "updated_at"} {
-			r.Fields[k] = Field{Name: k, Kind: "time", System: true}
+			r.Fields[k] = Field{Name: k, Kind: "time", System: true, Required: true}
 		}
 		for _, k := range []string{"created_by", "updated_by"} {
 			r.Fields[k] = Field{Name: k, Kind: "string", System: true}
@@ -105,7 +111,7 @@ func NewCatalogue(schemas []z0.Interface) (Catalogue, error) {
 			if fi.Secret || !slices.Contains(comparableKinds, fi.Kind) {
 				continue
 			}
-			r.Fields[fi.Name] = Field{Name: fi.Name, Kind: fi.Kind, Enum: enums[fi.Name], Scale: fi.Scale}
+			r.Fields[fi.Name] = Field{Name: fi.Name, Kind: fi.Kind, Enum: enums[fi.Name], Scale: fi.Scale, Required: required[fi.Name]}
 		}
 		slices.Sort(r.Actions)
 		cat[name] = r

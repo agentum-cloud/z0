@@ -1,0 +1,240 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// budgetSteps is the work the searches of a check may do for one resource, all of it counted: building the columns, each candidate request,
+// each row judged on it. A search that stops on it is said so: the check never reads an exhausted search as a pass.
+const budgetSteps = 200_000 // ponytail: unmeasured beyond the worst valid document of the tests; measure on real documents
+
+// The severities of a finding: refuses (the check fails with 422 and stores nothing), blocks (the activation refuses), informs.
+const (
+	sevRefuses = "refuses"
+	sevBlocks  = "blocks"
+	sevInforms = "informs"
+)
+
+// severityOf is the severity of every code of a finding.
+var severityOf = map[string]string{
+	"invalid": sevRefuses, "dead_row": sevRefuses, "masked": sevRefuses, "masked_by_union": sevRefuses, "limit": sevRefuses,
+	"widens": sevBlocks, "may_widen": sevBlocks, "incomplete": sevBlocks, "case_failed": sevBlocks, "lock_out": sevBlocks, "may_lock_out": sevBlocks,
+	"duplicate": sevInforms, "not_searched": sevInforms, "cut": sevInforms, "deny_unused": sevInforms, "nobody": sevInforms, "null_denies": sevInforms,
+	"self_grant": sevInforms, "narrows": sevInforms,
+}
+
+// A finding is one thing the check says of a document, as data: its code and severity, the resource and table, the rows it is about
+// (table key / row key), a JSON pointer into the document, a witness built from column values (never from a record) and the rows of the
+// version in force (Old) and of this one (New) it compares.
+type finding struct {
+	Code     string         `json:"code"`
+	Severity string         `json:"severity"`
+	Resource string         `json:"resource,omitempty"`
+	Table    string         `json:"table,omitempty"`
+	Rows     []string       `json:"rows,omitempty"`
+	Pointer  string         `json:"pointer,omitempty"`
+	Detail   string         `json:"detail,omitempty"`
+	Witness  map[string]any `json:"witness,omitempty"`
+	Old      string         `json:"old,omitempty"`
+	New      string         `json:"new,omitempty"`
+}
+
+func (f finding) sortKey() string {
+	return strings.Join([]string{f.Code, f.Resource, f.Table, strings.Join(f.Rows, "\x00"), f.Pointer, f.Detail, f.Old, f.New}, "\x01")
+}
+
+// report is the report a check stores on a version. It holds no wall time and no map in an order: the same document, catalogue and version
+// in force give the same bytes (an activation runs the check again and compares).
+type report struct {
+	Digest    string         `json:"digest"`
+	Active    string         `json:"active"`
+	Trail     string         `json:"trail"`
+	Catalogue string         `json:"catalogue"`
+	Findings  []finding      `json:"findings"`
+	Widening  string         `json:"widening"`
+	Grid      []any          `json:"grid"`
+	Cases     []any          `json:"cases"`
+	LockOut   any            `json:"lock_out"`
+	Budget    map[string]any `json:"budget"`
+}
+
+// reportMap is the report as a store reads it back: the JSON of the report decoded to maps, lists and strings, so that two checks compare
+// with reflect.DeepEqual however the report was made.
+func reportMap(r report) (map[string]any, error) {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	return m, json.Unmarshal(b, &m)
+}
+
+// runningCatalogue is the catalogue of the app now running.
+func runningCatalogue() Catalogue {
+	runningMu.Lock()
+	defer runningMu.Unlock()
+	return running
+}
+
+// check is the check of a draft document against the running catalogue and the version in force (nil at the seed): its findings, sorted,
+// and whether a search ran out of budget. It reads nothing else and writes nothing.
+func check(cat Catalogue, draft []byte, active []byte) (fs []finding, exhausted []string) {
+	d, err := ParseDocument(draft)
+	if err != nil {
+		return faultFindings(err, nil), nil
+	}
+	if faults := d.Validate(cat); faults != nil { // a document with a fault is refused whole: nothing else is said of it
+		return faultFindings(faults, d.Tables), nil
+	}
+	var old *Document
+	if len(active) > 0 {
+		if o, err := ParseDocument(active); err == nil && o.Validate(cat) == nil {
+			old = &o
+		}
+	}
+	names := map[string]bool{}
+	for _, t := range d.Tables {
+		if _, ok := cat[t.Resource]; ok {
+			names[t.Resource] = true
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		l := newLint(cat, d, old, name)
+		l.run()
+		fs = append(fs, l.findings...)
+		if l.exhausted {
+			exhausted = append(exhausted, name)
+		}
+	}
+	slices.SortStableFunc(fs, func(a, b finding) int { return strings.Compare(a.sortKey(), b.sortKey()) })
+	return fs, exhausted
+}
+
+// faultFindings turns the faults of a document into findings: a bound is a limit, the rest invalid. A fault in a table says its resource.
+func faultFindings(err error, tables []Table) []finding {
+	var e *Error
+	if !errors.As(err, &e) {
+		return nil
+	}
+	var out []finding
+	for _, f := range e.Faults {
+		code := "invalid"
+		if f.Code == FaultTooMany {
+			code = "limit"
+		}
+		x := finding{Code: code, Severity: severityOf[code], Pointer: f.Pointer, Detail: f.Detail + " (" + f.Code + ")"}
+		if i := tableAt(f.Pointer); i >= 0 && i < len(tables) {
+			x.Resource, x.Table = tables[i].Resource, tables[i].Key
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// tableAt is the index of the table a pointer "/tables/N/..." names, or -1.
+func tableAt(ptr string) int {
+	rest, ok := strings.CutPrefix(ptr, "/tables/")
+	if !ok {
+		return -1
+	}
+	n, _, _ := strings.Cut(rest, "/")
+	i, err := strconv.Atoi(n)
+	if err != nil {
+		return -1
+	}
+	return i
+}
+
+// wideningOf is what the check says of the change as a whole. Until the widening search exists a check proves no narrowing, so the change
+// is read as the widest it can be (fail closed).
+func wideningOf() string {
+	return "may_widen" // ponytail: the search that proves a change narrower, equal or wider comes with the widening analysis
+}
+
+// freshCheck is the check as it stands now: the report of the document of old against the running catalogue and the version in force, with
+// the digest of the document, the version in force and the head of the trail chain (every activation moves it, so a report made before an
+// activation never matches again) and the hash of the catalogue. A finding that refuses is an error with the report in its text. The
+// report is deterministic, or no activation would match its own check.
+func freshCheck(rd z0.Reader, old map[string]any) (map[string]any, string, error) {
+	activeID, trail := "", ""
+	rows, err := rd.List("policy_head", 1)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(rows) > 0 {
+		activeID, trail = str(rows[0], "active_id"), str(rows[0], "trail_hash")
+	}
+	hash, err := catalogueHash()
+	if err != nil {
+		return nil, "", err
+	}
+	var activeRaw []byte
+	if st, err := loadState(rd); err != nil {
+		return nil, "", err
+	} else if st != nil {
+		activeRaw = st.raw
+	}
+	draft, err := json.Marshal(old["document"])
+	if err != nil {
+		return nil, "", err
+	}
+	fs, exhausted := check(runningCatalogue(), draft, activeRaw)
+	if exhausted != nil {
+		fs = append(fs, notSearched(exhausted)...)
+		slices.SortStableFunc(fs, func(a, b finding) int { return strings.Compare(a.sortKey(), b.sortKey()) })
+	}
+	r := report{Digest: str(old, "digest"), Active: activeID, Trail: trail, Catalogue: hash, Findings: fs, Widening: wideningOf(),
+		Grid: []any{}, Cases: []any{}, Budget: map[string]any{"limit": strconv.Itoa(budgetSteps), "exhausted": exhausted}}
+	if r.Findings == nil {
+		r.Findings = []finding{}
+	}
+	if r.Budget["exhausted"] == nil {
+		r.Budget["exhausted"] = []string{}
+	}
+	m, err := reportMap(r)
+	if err != nil {
+		return nil, "", err
+	}
+	if refusing := refusals(fs); len(refusing) > 0 {
+		b, _ := json.Marshal(m)
+		return nil, "", fmt.Errorf("the check refuses this version (%s); report: %s", strings.Join(refusing, ", "), b)
+	}
+	return m, hash, nil
+}
+
+// notSearched says a lint search stopped at its budget: the findings it would have made are not there. It informs; only the widening search
+// that proves a change narrower says incomplete (and blocks), as nothing the approvers rely on is read from a lint search.
+func notSearched(resources []string) []finding {
+	var out []finding
+	for _, r := range resources {
+		out = append(out, finding{Code: "not_searched", Severity: sevInforms, Resource: r,
+			Detail: "a search for witnesses stopped at its budget of " + strconv.Itoa(budgetSteps) + " steps: a finding it would have made may be missing"})
+	}
+	return out
+}
+
+// refusals lists the findings that refuse, as "code at pointer".
+func refusals(fs []finding) []string {
+	var out []string
+	for _, f := range fs {
+		if f.Severity == sevRefuses {
+			out = append(out, f.Code+" at "+f.Pointer)
+		}
+	}
+	return out
+}
+
+// fixedAt is the instant of every witness: a check reads no clock.
+var fixedAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
