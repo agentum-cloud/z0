@@ -457,6 +457,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout, against the same store |
 | `migrate diff [-dir D] NAME` | writes the migration that reaches the declarations; prints its path, or `no changes` |
+| `migrate down [-dir D] [-n N] [-allow-destructive] NAME` | writes `D/down/<timestamp>_NAME.down.sql`, the SQL that goes back over the last N migrations (default 1); prints its path; z0 never applies it: see Going back |
 | `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
@@ -464,7 +465,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 
 Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
 not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something
-(`migrate lint` found a finding, `migrate check` found a difference); 2 it was refused before any contact, because the command line or the environment is wrong (an unknown command or flag, a
+(`migrate lint` found a finding, `migrate check` found a difference, `migrate down` found a statement that loses data and was not allowed); 2 it was refused before any contact, because the command line or the environment is wrong (an unknown command or flag, a
 variable with a bad value, two variables in conflict, no store named). Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
 
 The environment says where the records are kept:
@@ -564,6 +565,16 @@ field that already holds a null. These only print a warning: an undeclared colum
 undeclared index, a missing plain index, a nullable column of a required field with no null in it. `Z0_SCHEMA_CHECK=warn`
 turns the first group into warnings too, except a missing unique index: without it two records may share a value the API
 promises is unique. Tables z0 does not declare are never looked at.
+
+### Going back
+
+`migrate down NAME` writes the way back over the last migrations, for an operator who must undo a release. It replays the directory on the development database as `diff` does (left as found), takes the state the files make and the state the files before the last `-n` make (the declarations are not read), and plans the change from the first to the second with the planner of `diff`. The file is `<dir>/down/<timestamp>_NAME.down.sql`, in a folder of its own: `atlas.sum` and `migrate check` do not see it and do not change. Its header names the files it undoes, newest first.
+
+z0 never applies it. Apply it with your own tool, then revert those migration files and the code that needs them, and roll back your tool's table of applied migrations with that tool: z0 keeps none. A file with `CREATE INDEX CONCURRENTLY` starts with `-- atlas:txmode none`, as the files of `diff` do; that line means nothing to a tool that wraps the file in a transaction (goose, golang-migrate), where the `CONCURRENTLY` statement then fails: run it by hand there. Two runs in one second with one `NAME` do not overwrite: the second is an error that names the file.
+
+A statement that loses or may lose data is written after a line `-- DESTRUCTIVE: <code> <reason>`. What is detected: what `migrate lint` reports (`DS`: a dropped table or column; `MF`: a statement that may fail on data already there, such as a new unique index or a column made NOT NULL; `CD`, `BC`), and every change of the type of a column (`TC101`, whatever the width: a narrowing rounds or rejects data, `timestamp` to `timestamptz` reinterprets it). Without `-allow-destructive`, if the file has one, `migrate down` writes nothing, lists them on stderr and exits 1. `-n` above the number of files, or 0, and a directory whose `atlas.sum` does not match, are exit 2.
+
+What `migrate down` does not undo, because Atlas neither inspects nor plans it: enum values (`ALTER TYPE ... ADD VALUE`), views (temporary and materialized too), functions, procedures and `DO` blocks, triggers, row-level security policies, extensions, sequences, domains, grants, and changes of data (`INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, a `WITH` that writes). When one of the last `-n` files starts a view, function, procedure, `DO` block, enum value or data statement, `migrate down` writes nothing, even with `-allow-destructive` (a file that adds a column and backfills it is refused whole), and exits 1. It exits 1 too when Atlas sees no change at all (a file that holds only a trigger, a grant, a sequence, a domain, an extension or a policy) or has no statement for the one it sees: it never says `no changes` for files it cannot read. Write that part of the way back by hand. A file it does write is the schema's way back only, and when a statement of it cannot run (a rename Atlas planned as an add, a `text` to `integer` change without `USING`) the replay on the development database fails first, nothing is written and the error says the planned undo does not apply.
 
 ### Hand-written files
 

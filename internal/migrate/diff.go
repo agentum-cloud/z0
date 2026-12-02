@@ -172,18 +172,27 @@ type session struct {
 
 // open checks the directory (atlas.sum against the files) and opens the development database.
 func open(cfg Config) (*session, error) {
-	dir, err := migrate.NewLocalDir(cfg.Dir)
+	dir, err := openDir(cfg.Dir)
 	if err != nil {
 		return nil, err
-	}
-	if err := migrate.Validate(dir); err != nil {
-		return nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", cfg.Dir, err)
 	}
 	db, drv, err := openDev(cfg.DevURL)
 	if err != nil {
 		return nil, err
 	}
 	return &session{dir, db, drv}, nil
+}
+
+// openDir opens the migration directory and checks atlas.sum against its files.
+func openDir(path string) (migrate.Dir, error) {
+	dir, err := migrate.NewLocalDir(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate.Validate(dir); err != nil {
+		return nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", path, err)
+	}
+	return dir, nil
 }
 
 func (s *session) close() { _ = s.db.Close() }

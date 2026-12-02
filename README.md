@@ -148,6 +148,7 @@ first, copy the data, then remove the old one.
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout |
 | `migrate diff NAME` | writes the migration that reaches the declarations |
+| `migrate down NAME` | writes the SQL that goes back over the last migrations (`-n N`; `-allow-destructive` for one that loses data), never applied by z0 |
 | `migrate lint` | analyzes the migrations |
 | `migrate check` | fails when the migrations do not reach the declarations |
 | `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |

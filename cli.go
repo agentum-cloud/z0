@@ -34,7 +34,7 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check, migrate hash and settings force KEY VALUE.
+// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash and settings force KEY VALUE.
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
@@ -261,6 +261,7 @@ var commands = []struct{ use, does string }{
 	{"mcp", "serve MCP on stdin and stdout"},
 	{"ddl", "print the DDL of the tables"},
 	{"migrate diff NAME", "write the migration that reaches the declarations"},
+	{"migrate down NAME", "write the SQL that goes back over the last migrations (-n N, -allow-destructive), never applied"},
 	{"migrate lint", "analyze the migrations"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
@@ -303,7 +304,7 @@ func usage() string {
 	return b.String()
 }
 
-// migrateCommand runs migrate diff NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
+// migrateCommand runs migrate diff NAME, down NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
 func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
 		_, _ = io.WriteString(stdout, usage())
@@ -316,8 +317,16 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	f := flagSet("migrate "+sub, stderr)
 	dir := f.String("dir", "z0/migrations", "")
 	want := 0
-	if sub == "diff" {
+	var (
+		undo  *int
+		allow *bool
+	)
+	if sub == "diff" || sub == "down" {
 		want = 1
+	}
+	if sub == "down" {
+		undo = f.Int("n", 1, "")
+		allow = f.Bool("allow-destructive", false, "")
 	}
 	if code, done := parseFlags(f, args[1:], want, stdout, stderr); done {
 		return code
@@ -362,6 +371,22 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 			name = filepath.Join(*dir, name)
 		}
 		_, _ = fmt.Fprintln(stdout, name)
+	case "down":
+		path, found, err := migrate.Down(ctx, cfg, f.Arg(0), *undo, *allow)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "z0:", err)
+			if errors.Is(err, migrate.ErrSetup) {
+				return 2
+			}
+			return 1
+		}
+		for _, d := range found {
+			_, _ = fmt.Fprintf(stderr, "z0: destructive, nothing written (-allow-destructive writes it, marked): %s\n", d.Text)
+		}
+		if len(found) > 0 {
+			return 1
+		}
+		_, _ = fmt.Fprintln(stdout, path)
 	case "lint":
 		ds, err := migrate.Lint(ctx, cfg, 0)
 		if err != nil {

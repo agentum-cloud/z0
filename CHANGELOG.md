@@ -7,6 +7,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - `contrib/storage-s3` and `storagetest` (Experimental): `s3storage.New(ctx, s3storage.Config{Bucket, Endpoint, Region, PathStyle})` is a `z0.Storage` over S3 or MinIO (gocloud.dev/blob, in a module of its own; the core gains no dependency); the key is the file id, credentials come only from the AWS SDK's chain; `storagetest.Run` is the contract suite every adapter passes (PostgreSQL, memory and S3 run it). `bin/licenses` writes `THIRD_PARTY.md` per module, and the gate checks every contrib module and needs MinIO (`Z0_REQUIRE_S3=1`).
+- `migrate down [-n N] [-allow-destructive] NAME` (Experimental) writes the SQL that goes back over the last N migrations to `<dir>/down/`, outside the hashed directory, never applied by z0; a statement that loses data is marked `-- DESTRUCTIVE:` and, without the flag, nothing is written (exit 1). See docs/schema.md, Going back.
 
 ## v0.4.0 - 2026-12-02
 
