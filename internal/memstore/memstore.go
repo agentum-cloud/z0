@@ -33,6 +33,7 @@ type memStore struct {
 	unique map[string][]uniq // the unique indexes of each resource
 	keys   map[[2]string]model.KeyRecord
 	outbox outbox
+	opLog  []model.OperatorLogRow
 
 	filesOnce sync.Once
 	files     *fileRows

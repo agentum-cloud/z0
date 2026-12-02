@@ -34,7 +34,7 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check and migrate hash.
+// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check, migrate hash and settings force KEY VALUE.
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
@@ -59,6 +59,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	if cmd == "migrate" {
 		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
+	}
+	if cmd == "settings" {
+		return settingsCommand(ctx, rest, getenv, stdin, stdout, stderr, schemas, newConfig(opts))
 	}
 	if !known(cmd) {
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
@@ -261,6 +264,7 @@ var commands = []struct{ use, does string }{
 	{"migrate lint", "analyze the migrations"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
+	{"settings force KEY VALUE", "set one setting as the operator, audited (-reason TEXT is required; VALUE - reads stdin)"},
 }
 
 // words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.
@@ -283,12 +287,16 @@ func known(w ...string) bool {
 // usage is the text printed for a command line that is wrong.
 func usage() string {
 	var b strings.Builder
+	width := 0
+	for _, c := range commands {
+		width = max(width, len(c.use)+2)
+	}
 	for i, c := range commands {
 		lead := "       "
 		if i == 0 {
 			lead = "usage: "
 		}
-		fmt.Fprintf(&b, "%s<app> %-24s%s\n", lead, c.use, c.does)
+		fmt.Fprintf(&b, "%s<app> %-*s%s\n", lead, width, c.use, c.does)
 	}
 	b.WriteString("migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.\n")
 	b.WriteString("help, -h and --help print this on stdout and exit 0.\n")

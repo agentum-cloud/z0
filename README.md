@@ -151,6 +151,7 @@ first, copy the data, then remove the old one.
 | `migrate lint` | analyzes the migrations |
 | `migrate check` | fails when the migrations do not reach the declarations |
 | `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
+| `settings force KEY VALUE` | sets one setting as the operator, audited (`-reason TEXT` is required; a VALUE of `-` is read from stdin) |
 
 To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer in
 transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or

@@ -460,6 +460,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
+| `settings force -reason TEXT KEY VALUE` | the operator's break-glass for an app that stores its settings in a resource (`WithSettingsResource`): writes VALUE (JSON text; `-` reads it from stdin) as the active override of KEY in one transaction, clears a pending proposal and appends one row to `z0_operator_log`; needs `DATABASE_URL`; see docs/settings.md |
 
 Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
 not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something

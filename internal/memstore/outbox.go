@@ -170,3 +170,13 @@ func (tx *memTx) PurgeOutbox(before time.Time) (int, error) {
 	}
 	return n, nil
 }
+
+func (tx *memTx) AppendOperatorLog(row model.OperatorLogRow) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	n := len(tx.s.opLog)
+	tx.undos = append(tx.undos, func() { tx.s.opLog = tx.s.opLog[:n] })
+	tx.s.opLog = append(tx.s.opLog, row)
+	return nil
+}
