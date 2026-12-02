@@ -10,16 +10,24 @@ migration files.
 mkdir shop && cd shop
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
+go get github.com/agentum-cloud/z0/contrib/policy
 go tool z0 init
 go generate ./...
-Z0_STORE=memory go run .
+createdb shop  # PostgreSQL 18 or later
+export DATABASE_URL=postgres://localhost/shop Z0_OWNER=ann  # Z0_OWNER: the actor id of the one person the first policy counts
+go run . ddl | psql "$DATABASE_URL"
+go run github.com/agentum-cloud/z0/contrib/policy/cmd/z0policy migrations | psql "$DATABASE_URL"
+go run .  # the first start puts policy/seed.json in force
 ```
 
-`z0 init` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
-written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All)`), `z0/schema/invoice.go` (one resource of
-four fields), `z0/schema/owned.go` (the owner-only rule `Invoice` embeds), `z0/schema/schemas_gen.go` and
-`z0/migrations/`, which holds a `.gitkeep` because git keeps no empty directory.
-Then `curl localhost:8080/invoices` lists the (empty) collection.
+The first policy is data, and it needs PostgreSQL: over the memory store (`Z0_STORE=memory`) no seed is put in force and the start warns that every resource is refused. A new app also has no sign-in:
+until you wire one (`z0.WithAuth`, `docs/auth.md`) every request is refused, by design; `examples/orders` shows a trial login for a local try.
+
+`z0 init [-meta person-only|four-eyes|policy-admin]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go`, `z0/` or `policy/` (exit 2, nothing
+written). It writes `main.go` (the `go:generate` directive, `policy.Schemas(schema.All)` and `z0.Run` with `policy.Options`), `z0/schema/invoice.go` (one resource of
+four fields, no rule), `z0/schema/schemas_gen.go`, `z0/migrations/` (a `.gitkeep`) and `policy/seed.json`: the expansion of the shipped templates
+`z0/owner-only` for the resource and the meta template chosen, as data. It needs `contrib/policy` in `go.mod` (`go get github.com/agentum-cloud/z0/contrib/policy`), runs the module's offline command through `go run`, and prints that a trial with no sign-in is not available until a later release.
+The first start puts the seed in force, so it needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl` and the SQL of `z0policy migrations`, the steps above) and `Z0_OWNER`, the actor id of the one person `people()` in `main.go` lists (1 to 128 characters, letters, digits and `. _ : @ | + -`; anything else stops the start). `Z0_OWNER` is only an input of the lock-out check, not a rule: a policy the people listed could not change again is refused, and who may approve and activate is in the policy (under `person-only`, any person who signs in, the owner or not). The start prints `policy population: <id> (from Z0_OWNER): ...` and says so; if nobody can sign in as a person, `policy force-activate` replaces the version in force (with no seed and no version there is nothing to force: put a seed at the absolute path the start warning names and restart). A change that needs more people than the one counted is refused ("could not be completed by the principals present"). `z0 init` and `z0 policy expand` run `go run` of the policy module as the `go.mod` of your app resolves it (a `replace` included, so run them only in a module you trust, as with any `go run`): the workspace (`GOWORK`) and the flags of the environment are switched off, nothing is downloaded, and they refuse (exit 2) with the `go get` line when the module is not required. The generated code never executes anything from the seed; add a sign-in (`docs/auth.md`). `z0 policy expand FILE` prints the document the templates named in FILE make, offline; send it to `POST /policy_versions` to import it as a draft (an import never activates).
 
 ## 1. A resource
 
@@ -55,8 +63,7 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-A resource needs a rule: an app with no `Policy` on any resource does not start. `z0 init` writes the Go rule `Owned`
-(`z0/schema/owned.go`, `docs/policy.md`) for a resource to embed. The orders example keeps its policy as data: `policy/seed.json`
+A resource needs a rule: an app with no `Policy` on any resource does not start. `z0 init` writes `policy/seed.json` (the Go rule `Owned` of `docs/policy.md` is the escape hatch). The orders example keeps its policy as data too: `policy/seed.json`
 holds the tables of the templates `z0/owner-only` and `z0/person-only`, put in force at the first start (`docs/policy.md`, "Templates"),
 so its resources carry no rule.
 

@@ -107,6 +107,9 @@ func (e *engine) rules(resource string) z0.Rule {
 		if len(tr.Audit) > 0 {
 			slog.InfoContext(ctx, "policy: audit rows would deny", "resource", resource, "op", req.Op, "move", req.Move, "version", id, "rows", tr.Audit)
 		}
+		if req.Actor == "" && !req.Anonymous && len(tr.Allow) > 0 && len(tr.Deny) == 0 { // what the start check of an app with no sign-in found: the rows that let nobody in
+			slog.InfoContext(ctx, "policy: a request with no user is let in", "resource", resource, "op", req.Op, "move", req.Move, "version", id, "allow", tr.Allow)
+		}
 		if len(tr.Allow) == 0 || len(tr.Deny) > 0 { // the answer is a refusal whatever the records: say which rows decided, never a value
 			slog.InfoContext(ctx, "policy: refused", "resource", resource, "op", req.Op, "move", req.Move, "version", id, "allow", tr.Allow, "deny", tr.Deny)
 		}
@@ -177,7 +180,7 @@ func (e *engine) start(ctx context.Context, tx pgx.Tx) error {
 	doc, err := os.ReadFile(e.seed)
 	if errors.Is(err, os.ErrNotExist) {
 		abs, _ := filepath.Abs(e.seed)
-		slog.Warn("policy: the engine is wired and no version is in force: every resource is closed, even one with a Go Policy(); put a seed at "+abs+" or run `policy force-activate`", "seed", abs)
+		slog.Warn("policy: the engine is wired and no version is in force: every resource is closed, even one with a Go Policy(); put a seed at "+abs+" and restart", "seed", abs)
 		return nil
 	}
 	if err != nil {

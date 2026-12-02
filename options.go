@@ -78,8 +78,8 @@ func (c config) checkOpen(rs []model.Resource, stderr io.Writer) error {
 	case !ruled && !c.openAccess:
 		return wrongSetup(fmt.Errorf("no resource has a Policy, so z0 does not know who may read or change anything, and will not start.\n"+
 			"  resources: %s\n"+
-			"  fix: give each resource a rule (docs/policy.md, \"Closed by default\"). The quickest is the owner-only rule z0 init writes:\n"+
-			"         type Invoice struct{ z0.Schema; Owned }      (z0 init writes Owned in a new app; else copy it from docs/policy.md, \"Closed by default\")\n"+
+			"  fix: give each resource a rule (docs/policy.md, \"Closed by default\"). The quickest is the owner-only rule (`policy/seed.json` from z0 init, or the Go rule below):\n"+
+			"         type Invoice struct{ z0.Schema; Owned }      (z0 init writes policy/seed.json in a new app; else copy it from docs/policy.md, \"Closed by default\")\n"+
 			"  only for a local experiment or a test: %s opens EVERY record to EVERY caller; never deploy it", plurals(rs, false), openAccessName))
 	case c.openAccess && c.auth != nil:
 		return wrongSetup(fmt.Errorf("%s with WithAuth would let every signed-in user read and change every record.\n"+

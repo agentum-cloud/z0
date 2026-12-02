@@ -236,7 +236,7 @@ The probe asks with no record: `New`, `Old` and `IncludeDeleted` are empty. A ru
 
 ```
 z0: invoices let a request with no user in (rule of invoice: get, list, create), and z0 would listen on 0.0.0.0:8080.
-  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make the rule refuse a request with no user (z0 init's Owned: set devNoLogin false)
+  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make the rule refuse a request with no user (docs/policy.md)
   for a trial only: Z0_ALLOW_NO_SIGN_IN=1
 ```
 

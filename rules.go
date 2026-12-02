@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -71,7 +72,7 @@ func (c config) withRules(rs []model.Resource) []model.Resource {
 
 // WithStartup runs f once at start, after the store is open and checked and before anything is served, in one SERIALIZABLE transaction
 // that is run again on a serialization failure (Experimental): a module's first write (the seed of a policy). An error stops the start.
-// It needs a PostgreSQL store; over the memory store it is not run.
+// It needs a PostgreSQL store; over the memory store it is not run, and the start says so (a warning).
 func WithStartup(f func(ctx context.Context, tx pgx.Tx) error) Option {
 	return func(c *config) { c.startup = f }
 }
@@ -96,6 +97,9 @@ type rawStore interface {
 // runStartup runs the startup function of the app, if it has one and the store is PostgreSQL.
 func (c config) runStartup(ctx context.Context, store model.Store) error {
 	raw, ok := store.(rawStore)
+	if c.startup != nil && !ok {
+		slog.Warn("z0: the memory store runs no startup: a policy seed is not put in force, so every resource a policy engine governs refuses every request; the policy engine needs PostgreSQL (DATABASE_URL)")
+	}
 	if c.startup == nil || !ok {
 		return nil
 	}

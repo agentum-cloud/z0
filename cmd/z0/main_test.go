@@ -52,7 +52,120 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// stubExpand replaces the offline command of the policy module by one that records the spec it was given and returns a small document.
+func stubExpand(t *testing.T) *[]byte {
+	t.Helper()
+	var got []byte
+	old := expand
+	expand = func(_ string, spec []byte) ([]byte, error) { got = spec; return []byte(`{"schema":1}`), nil }
+	t.Cleanup(func() { expand = old })
+	return &got
+}
+
+// TestInitWritesTheSeedAsTheExpansionOfTheTemplates: the seed is what the offline command printed for owner-only on the generated
+// resource plus the meta template chosen (person-only by default), and the generated code holds no rule and no devNoLogin.
+func TestInitWritesTheSeedAsTheExpansionOfTheTemplates(t *testing.T) {
+	spec := stubExpand(t)
+	for meta, want := range map[string]string{"": "z0/person-only", "four-eyes": "z0/four-eyes", "policy-admin": "z0/policy-admin"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"init", dir}
+		if meta != "" {
+			args = []string{"init", "-meta", meta, dir}
+		}
+		var out bytes.Buffer
+		if code := run(args, &out, io.Discard); code != 0 {
+			t.Fatalf("%q: exit %d", meta, code)
+		}
+		if !strings.Contains(string(*spec), `"z0/owner-only"`) || !strings.Contains(string(*spec), want) {
+			t.Errorf("%q: the spec was %s", meta, *spec)
+		}
+		if seed, err := os.ReadFile(filepath.Join(dir, "policy", "seed.json")); err != nil || string(seed) != "{\"schema\":1}\n" {
+			t.Errorf("%q: seed %q, %v", meta, seed, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "z0", "schema", "owned.go")); err == nil {
+			t.Errorf("%q: init still writes owned.go", meta)
+		}
+		if !strings.Contains(out.String(), "a trial with no sign-in is not available until a later release") {
+			t.Errorf("%q: no line about the trial: %q", meta, out.String())
+		}
+		if src, _ := os.ReadFile(filepath.Join(dir, "z0", "schema", "invoice.go")); strings.Contains(string(src), "Policy") || strings.Contains(string(src), "devNoLogin") {
+			t.Errorf("%q: the schema holds a rule", meta)
+		}
+	}
+}
+
+// TestInitWritesNothingWhenTheSeedCannotBeMade: an unknown -meta (exit 2), a failing expansion (exit 1) and an existing policy directory
+// (exit 2) leave the directory as it was.
+func TestInitWritesNothingWhenTheSeedCannotBeMade(t *testing.T) {
+	stubExpand(t)
+	for name, c := range map[string]struct {
+		args []string
+		pre  func(dir string)
+		code int
+	}{
+		"unknown meta":    {[]string{"init", "-meta", "open"}, func(string) {}, 2},
+		"policy exists":   {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "policy"), 0o755) }, 2},
+		"expand fails":    {[]string{"init"}, func(string) { expand = func(string, []byte) ([]byte, error) { return nil, io.EOF } }, 1},
+		"flag after args": {[]string{"init", "-nope"}, func(string) {}, 2},
+	} {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644)
+		c.pre(dir)
+		before := countFiles(t, dir)
+		if code := run(append(c.args, dir), io.Discard, io.Discard); code != c.code || countFiles(t, dir) != before {
+			t.Errorf("%s: exit %d, %d files (was %d)", name, code, countFiles(t, dir), before)
+		}
+	}
+}
+
+// TestInitRefusesAModuleThatDoesNotRequireThePolicyModule: nothing is downloaded or run, exit 2, the exact go get line, nothing written.
+func TestInitRefusesAModuleThatDoesNotRequireThePolicyModule(t *testing.T) {
+	ran := false
+	old := expand
+	expand = func(string, []byte) ([]byte, error) { ran = true; return nil, nil }
+	t.Cleanup(func() { expand = old })
+	dir := t.TempDir()
+	// a comment and a longer module path that merely starts with the name do not count
+	gomod := "module example.com/shop\n\n// require github.com/agentum-cloud/z0/contrib/policy v0.0.0\nrequire github.com/agentum-cloud/z0/contrib/policy-x v0.0.0\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var errb bytes.Buffer
+	if code := run([]string{"init", dir}, io.Discard, &errb); code != 2 || ran || countFiles(t, dir) != 1 ||
+		!strings.Contains(errb.String(), "run `go get github.com/agentum-cloud/z0/contrib/policy` first") {
+		t.Fatalf("exit %d, expand ran %v, %q", code, ran, errb.String())
+	}
+}
+
+// TestPolicyExpandPrintsWhatTheCommandPrints: `z0 policy expand FILE` writes the bytes of the offline command and nothing else.
+func TestPolicyExpandPrintsWhatTheCommandPrints(t *testing.T) {
+	spec := stubExpand(t)
+	mod := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(mod)
+	file := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(file, []byte(`{"templates":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := run([]string{"policy", "expand", file}, &out, io.Discard); code != 0 || out.String() != `{"schema":1}` || string(*spec) != `{"templates":[]}` {
+		t.Fatalf("exit %d, out %q, spec %q", code, out.String(), *spec)
+	}
+	if code := run([]string{"policy", "expand"}, io.Discard, io.Discard); code != 2 {
+		t.Errorf("no file: exit %d", code)
+	}
+	if code := run([]string{"policy", "expand", file + ".missing"}, io.Discard, io.Discard); code != 1 {
+		t.Errorf("missing file: exit %d", code)
+	}
+}
+
 func TestInitExitCodes(t *testing.T) {
+	stubExpand(t)
 	write := func(dir, name, content string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
@@ -62,7 +175,7 @@ func TestInitExitCodes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const gomod = "module example.com/shop\n\ngo 1.27\n"
+	const gomod = "module example.com/shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"
 	for _, c := range []struct {
 		name  string
 		setup func(dir string)
@@ -72,7 +185,9 @@ func TestInitExitCodes(t *testing.T) {
 		files int    // regular files in the directory afterwards
 	}{
 		{"ok", func(d string) { write(d, "go.mod", gomod) }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 6},
-		{"comment after module", func(d string) { write(d, "go.mod", "module example.com/a/v2 // the shop\n\ngo 1.27\n") }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 6},
+		{"comment after module", func(d string) {
+			write(d, "go.mod", "module example.com/a/v2 // the shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n")
+		}, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 6},
 		{"no go.mod", func(string) {}, func(d string) []string { return []string{"init", d} }, 2, "run go mod init first", 0},
 		{"main.go exists", func(d string) { write(d, "go.mod", gomod); write(d, "main.go", "package main\n") }, func(d string) []string { return []string{"init", d} }, 2, "main.go already exists", 2},
 		{"z0 exists", func(d string) { write(d, "go.mod", gomod); write(d, "z0/keep", "") }, func(d string) []string { return []string{"init", d} }, 2, "z0 already exists", 2},
@@ -96,9 +211,10 @@ func TestInitExitCodes(t *testing.T) {
 
 // TestInitQuotesTheModule: a module path is text from the user's go.mod; main.go keeps it inside its import string.
 func TestInitQuotesTheModule(t *testing.T) {
+	stubExpand(t)
 	for _, mod := range []string{"example.com/a/v2", `a"b`, `a\b`, "a`b", `a";import"os`} {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+mod+" // c\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+mod+" // c\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		run([]string{"init", dir}, io.Discard, io.Discard) // the type listing may fail on a module that is no path; main.go is written first
@@ -110,8 +226,8 @@ func TestInitQuotesTheModule(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: main.go does not parse: %v", mod, err)
 		}
-		if got, _ := strconv.Unquote(f.Imports[1].Path.Value); got != mod+"/z0/schema" {
-			t.Errorf("%q: the import is %s", mod, f.Imports[1].Path.Value)
+		if got, _ := strconv.Unquote(f.Imports[len(f.Imports)-1].Path.Value); got != mod+"/z0/schema" {
+			t.Errorf("%q: the import is %s", mod, f.Imports[len(f.Imports)-1].Path.Value)
 		}
 	}
 }
@@ -135,5 +251,31 @@ func TestAFlagMistakePrintsTheUsageOnce(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"generate", "-bogus"}, &out, &errb); code != 2 || strings.Count(errb.String(), "usage:") != 1 || !strings.Contains(errb.String(), "-bogus") {
 		t.Fatalf("exit %d: %q", code, errb.String())
+	}
+}
+
+// TestInitRequiresPolicyReadsRequireLinesOnly: a require line or block counts; an exclude, a replace, a retract and a comment do not.
+func TestInitRequiresPolicyReadsRequireLinesOnly(t *testing.T) {
+	const m = "github.com/agentum-cloud/z0/contrib/policy"
+	for gomod, want := range map[string]bool{
+		"module x\n\nrequire " + m + " v0.1.0\n":                                              true,
+		"module x\n\nrequire (\n\tgithub.com/a/b v1.0.0\n\t" + m + " v0.1.0 // indirect\n)\n": true,
+		"module x\n\nexclude (\n\t" + m + " v0.9.0\n)\n":                                      false,
+		"module x\n\nreplace " + m + " => ../policy\n":                                        false,
+		"module x\n\nretract " + m + " v0.1.0\n":                                              false,
+		"module x\n\n// require " + m + " v0.1.0\n":                                           false,
+		"module x\n\nrequire " + m + "-x v0.1.0\n":                                            false,
+	} {
+		file := filepath.Join(t.TempDir(), "go.mod")
+		if err := os.WriteFile(file, []byte(gomod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := requiresPolicy(file); got != want {
+			t.Errorf("%q: %v, want %v", gomod, got, want)
+		}
+	}
+	t.Chdir(t.TempDir())
+	if code := run([]string{"policy", "expand", "-"}, io.Discard, io.Discard); code != 2 {
+		t.Errorf("policy expand in a module without the require: exit %d", code)
 	}
 }

@@ -8,11 +8,12 @@ Quickstart, in an empty directory (the five steps of [docs/schema.md](docs/schem
 ```
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
+go get github.com/agentum-cloud/z0/contrib/policy
 go tool z0 init
 go generate ./...
-Z0_STORE=memory go run .
+# then PostgreSQL, DATABASE_URL, Z0_OWNER and a sign-in: the five steps of docs/schema.md
 ```
-`go tool z0 init` writes `main.go`, one resource and the owner rule it embeds. The files of `examples/orders` below show what a larger application
+`go tool z0 init` writes `main.go`, one resource and `policy/seed.json`, the owner-only rows of the policy engine (data, not Go). The files of `examples/orders` below show what a larger application
 looks like (in `main.go` the schema package is imported under the name of your own module).
 
 A resource embeds `z0.Schema` (`z0/schema/order.go`):
@@ -46,8 +47,8 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-An app with no `Policy` on any resource does not start: z0 does not know who may read or change what. `go tool z0 init` writes the
-Go rule `Owned` (`z0/schema/owned.go`) for a resource to embed (`docs/policy.md`). The policy of this example is data instead: the file
+An app with no `Policy` on any resource does not start: z0 does not know who may read or change what. `go tool z0 init` writes
+`policy/seed.json` too (the same rows as data); the Go rule `Owned` of `docs/policy.md` is the escape hatch. The policy of this example is data: the file
 `policy/seed.json` holds the decision tables of the templates `z0/owner-only` (a signed-in user reads and changes only the records they
 created) and `z0/person-only` (only a person approves a change of the policy), and the first start puts it in force
 (`docs/policy.md`, "Templates"). The resources carry no rule of their own.

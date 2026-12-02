@@ -82,8 +82,8 @@ resources and the quickest fix, and a test of z0 produces it:
 ```text
 z0: no resource has a Policy, so z0 does not know who may read or change anything, and will not start.
   resources: invoices
-  fix: give each resource a rule (docs/policy.md, "Closed by default"). The quickest is the owner-only rule z0 init writes:
-         type Invoice struct{ z0.Schema; Owned }      (z0 init writes Owned in a new app; else copy it from docs/policy.md, "Closed by default")
+  fix: give each resource a rule (docs/policy.md, "Closed by default"). The quickest is the owner-only rule (`policy/seed.json` from z0 init, or the Go rule below):
+         type Invoice struct{ z0.Schema; Owned }      (z0 init writes policy/seed.json in a new app; else copy it from docs/policy.md, "Closed by default")
   only for a local experiment or a test: z0.WithUnsafeOpenAccess() opens EVERY record to EVERY caller; never deploy it
 ```
 
@@ -95,8 +95,8 @@ forgotten one is closed, not open. Every start of such an app says so with one l
 **Many resources, one rule.** A resource has one `Policy()` method of its own, and a type that several resources embed gives
 it to all of them, so the rule is written once and each resource says one word, as `Invoice` does in `type Invoice struct{
 z0.Schema; Owned }`. A method of the resource itself wins over the embedded one, as in any Go type, so one resource can differ.
-`z0 init` writes `z0/schema/owned.go` with the rule `Owned`; an app that already exists, which `z0 init` does not touch, copies
-the file from here (a test keeps this block equal to what `z0 init` writes):
+`z0 init` no longer writes it: it writes `policy/seed.json`, the same answers as data (the template `z0/owner-only`, see "Templates"). The Go rule stays as an escape hatch, with
+`examples/policy` as its example: an app copies the file from here:
 
 ```go
 package schema
@@ -134,7 +134,7 @@ func (Owned) Policy() z0.Rule {
 ```
 
 A signed-in user reads and changes only the records they created; another user's record answers 404, as an absent one.
-`devNoLogin` is a constant in your code, and is true so that the quickstart runs with no login: while it is true a request with
+`devNoLogin` is a constant in this Go rule, and is true so that a trial on one machine runs with no login: while it is true a request with
 no user is allowed. That includes a request your own middleware passes without `z0.WithActor` and anything behind a proxy on
 the same machine; a record such a request creates has no owner, so no signed-in user sees it. The system is refused: a handler's
 write-back and the `mcp` command without `Z0_ACTOR` carry `z0.KindSystem`, so a handler that writes back must be allowed in your
@@ -614,6 +614,10 @@ The policy engine of `contrib/policy` ships its common tables as data, not code:
 `z0/public-read` lets every caller, a visitor or a signed-in one of any kind, get and list every record (the resource must also let a visitor read, `Public()`); with `z0/owner-only` the allows add up, so a signed-in caller reads every record and changes only their own, and a deny row of any table still wins.
 
 A template says only what a row of a table can say. A person acting through an agent is judged as the kind of the token until the source `$actor.via` exists: `z0/flow-approval` and `z0/settings-approval` test the kind, so such a caller is let through where a person is wanted (a later release adds the cell). Today `z0/owner-only` has no `dev_no_login` trial row (no row tests that the caller is absent), and the rows of `z0/settings-approval` and `z0/keys` that need the scopes or the kind of the token wait for the request sources a row can name.
+
+A new app gets its first policy from a file, not from Go. `z0 init` writes `policy/seed.json`: the expansion of `z0/owner-only` for the generated resource and one template of meta rows (`-meta person-only`, the default, `four-eyes` or `policy-admin`). The first start puts it in force, only while the head and the trail are empty; after that the policy changes through the API like any version. With no seed and no version in force every resource is closed, and the start warning names the absolute path where the seed belongs: put one there and restart (`policy force-activate` cannot help, no version exists yet).
+
+`z0 policy expand FILE` (or `-` for standard input) is offline: it reads the `templates` member of FILE (a spec such as `{"templates":[{"name":"z0/public-read","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/person-only","version":1}]}`, or a whole document) and prints the document those templates make, the bytes of `policy.Expand`. To import it, send it as the `document` of `POST /policy_versions`: an import is an ordinary draft, judged like any draft, and never activated. A trial with no sign-in is not available until a later release.
 
 ## Another engine
 

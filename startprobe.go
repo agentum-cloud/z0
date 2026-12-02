@@ -91,6 +91,6 @@ func noSignIn(open []openResource, addr, ack string) (text string, refuse bool) 
 		return fmt.Sprintf("z0: warning: %s=1: %s are open to anyone who reaches %s\n", allowNoSignIn, plurals, addr), false
 	}
 	return fmt.Sprintf("z0: %s let a request with no user in (%s), and z0 would listen on %s.\n"+
-		"  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make the rule refuse a request with no user (z0 init's Owned: set devNoLogin false)\n"+
+		"  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make the rule refuse a request with no user (docs/policy.md)\n"+
 		"  for a trial only: %s=1\n", plurals, rules, addr, allowNoSignIn), true
 }
