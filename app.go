@@ -431,6 +431,9 @@ func startOutbox(s model.Store, api http.Handler, c config, snap *settingSnap) (
 			if h.Lease != 0 {
 				r.Lease = h.Lease
 			}
+			if h.Attempts != 0 {
+				r.Max = h.Attempts
+			}
 			if tuneOutbox != nil {
 				tuneOutbox(r)
 			}

@@ -173,6 +173,8 @@ type Handler struct {
 	Runners int
 
 	Lease time.Duration
+
+	Attempts int
 }
 
 func HoldsScope(held []string, want string) bool

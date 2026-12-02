@@ -45,7 +45,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
   success. Whatever counts, alerts on or runs again `dead` messages must expect that. A failure of a runner that lost its
   lease changes nothing: the message is the new holder's to end.
 - **Back-off, then dead.** When `h` returns an error (or panics), the message goes back to `pending`, due again `attempts^4`
-  seconds after: 1 s, 16 s, 81 s, 4 min, ... After the tenth attempt it is `dead` and never claimed again. Each failure and each
+  seconds after: 1 s, 16 s, 81 s, 4 min, ... After the last attempt (the tenth unless `Handler.Attempts` says otherwise) it is `dead` and never claimed again. Each failure and each
   dead message is one `slog` line at error level with the message id and the attempt. The error text (500 characters at most)
   is kept in `last_error`: it is the text of your error, so keep record data out of it.
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
@@ -69,9 +69,9 @@ resource that is not named leaves no row in it. A restore of a record that is no
 
 ## Several handlers
 
-`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(z0.Handler{Name: "billing", Func: billing}), z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}}))`. A write leaves **one row for each handler** whose resources include its own (all when it named none), all of the same `Event`, in the transaction of the write. Each handler has its own runners and its own back-off, lease and ten attempts: one that fails (error or panic) is called again alone, later (the back-off above), and no other handler of that event is called again. A slow handler does not delay another; a handler that keeps failing buries only its own row. Each handler still does each step once per event, since its own delivery may be repeated.
+`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(z0.Handler{Name: "billing", Func: billing}), z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}}))`. A write leaves **one row for each handler** whose resources include its own (all when it named none), all of the same `Event`, in the transaction of the write. Each handler has its own runners and its own back-off, lease and attempts (ten unless `Handler.Attempts` says otherwise): one that fails (error or panic) is called again alone, later (the back-off above), and no other handler of that event is called again. A slow handler does not delay another; a handler that keeps failing buries only its own row. Each handler still does each step once per event, since its own delivery may be repeated.
 
-`Handler.Runners` (0 means 1, at most 16) is how many deliveries of that handler run at once, on this instance: two runners never take the same row, and the order between messages of one handler is not kept with more than one. `Handler.Lease` (0 means 60 seconds, from 1 second to 1 hour) is the handler's time for one delivery and its context's deadline: a payment provider that takes 90 seconds gets `Lease: 3 * time.Minute` and is not delivered twice. `Event.Attempt` is which delivery of its row this is, 1 for the first.
+`Handler.Runners` (0 means 1, at most 16) is how many deliveries of that handler run at once, on this instance: two runners never take the same row, and the order between messages of one handler is not kept with more than one. `Handler.Lease` (0 means 60 seconds, from 1 second to 1 hour) is the handler's time for one delivery and its context's deadline: a payment provider that takes 90 seconds gets `Lease: 3 * time.Minute` and is not delivered twice. `Handler.Attempts` (0 means 10, from 1 to 100) is how many times a message is handed to that handler before it is dead, and only that handler's runners use it: a handler that calls a payment provider sets `Attempts: 3`, so that a person looks at the dead row (`SELECT * FROM z0_outbox WHERE status = 'dead'`) after three tries, while a handler that sends mail sets `Attempts: 20` and the others keep ten. Any other number is refused at start (exit 2). A `RetryAt` wait is never an attempt, the back-off still grows with the attempt, and a dead row stays dead until the `UPDATE` below runs it again. The waits before a dead row are, with the default: 1 s, 16 s, 81 s, 256 s (about 4 min), 625 s, 1296 s, 2401 s, 4096 s and 6561 s (about 110 min), so the tenth failure comes about 4 hours after the first. `Event.Attempt` is which delivery of its row this is, 1 for the first.
 
 ## Coming back later
 
@@ -294,5 +294,5 @@ patch task
   instance made it worse (1 runner 2,122 a second, 2 runners 1,895, 4 runners 1,515): under SERIALIZABLE `FOR UPDATE SKIP
   LOCKED` does not keep two claims apart, and each runner met 30 to 65 serialization failures a second at the claim and at
   the commit. More instances give safety (a crashed one is recovered by another), not throughput.
-- **No data in the message, no ordering, no per-message settings.** The attempts (10) and the poll (1 s)
-  are fixed; the lease and the runners are those of each handler.
+- **No data in the message, no ordering, no per-message settings.** The poll (1 s)
+  is fixed; the attempts, the lease and the runners are those of each handler.

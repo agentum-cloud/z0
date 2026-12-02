@@ -70,13 +70,18 @@ type Handler struct {
 	// Lease is how long the handler may take for one delivery, its context's deadline: 0 means 60 seconds, at least a second and at
 	// most an hour (Experimental). After it another runner may deliver the same row again.
 	Lease time.Duration
+	// Attempts is how many times a message is handed to this handler before it is dead: 0 means 10, from 1 to 100 (Experimental). A
+	// handler that calls a payment provider may want 3, one that sends a mail 20. A [RetryAt] wait is not an attempt, and a dead row
+	// stays dead until it is run again by hand (docs/outbox.md).
+	Attempts int
 }
 
-// maxRunners and the bounds of a Handler's Lease.
+// maxRunners and the bounds of a Handler's Lease and Attempts.
 const (
-	maxRunners = 16
-	minLease   = time.Second
-	maxLease   = time.Hour
+	maxRunners  = 16
+	minLease    = time.Second
+	maxLease    = time.Hour
+	maxAttempts = 100
 )
 
 // RetryAt is the error a [Handler] returns, wrapped or not, to be called again for the same event at or after t (Experimental). It
@@ -108,6 +113,8 @@ func (c config) handlerFault() error {
 			return fmt.Errorf("WithHandler: the Runners %d of handler %q must be from 0 (one) to %d", h.Runners, h.Name, maxRunners)
 		case h.Lease != 0 && (h.Lease < minLease || h.Lease > maxLease):
 			return fmt.Errorf("WithHandler: the Lease %s of handler %q must be 0 (60 seconds) or from %s to %s", h.Lease, h.Name, minLease, maxLease)
+		case h.Attempts < 0 || h.Attempts > maxAttempts:
+			return fmt.Errorf("WithHandler: Attempts %d of handler %q must be 1 to %d (0 means %d)", h.Attempts, h.Name, maxAttempts, outbox.MaxAttempts)
 		}
 		seen[h.Name] = true
 	}
