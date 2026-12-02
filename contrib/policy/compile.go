@@ -1,0 +1,310 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package policy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Hash is the digest of the catalogue: the version of a check keeps it, and a version checked against another one still compiles (a ne is
+// expanded over the running domain) with the health line [StaleCatalogue].
+func (c Catalogue) Hash() string {
+	b, _ := json.Marshal(c) // maps are written in key order: the same catalogue, the same bytes
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// StaleCatalogue is the health line of a version whose stored catalogue hash is not the running one.
+const StaleCatalogue = "catalogue changed since check"
+
+// A Trace says which rows an answer rests on: the allow rows whose request cells hold, the deny rows that fire, and the audit rows that
+// would have denied (they decided nothing). A record cell is judged by the store, so a row named here may still leave a record out.
+type Trace struct{ Allow, Deny, Audit []string }
+
+// Compiled is a version of the policy turned into one [z0.Rule] per resource it names. It is a value of the version: the version is
+// immutable, so is this, and it is kept by the id of the version ([Cache]).
+type Compiled struct {
+	Rules         map[string]z0.Rule
+	Health        []string // a line for each closed resource, and [StaleCatalogue]
+	CatalogueHash string   // of the catalogue it was built against
+	plans         map[string]*plan
+}
+
+type plan struct {
+	res    Resource
+	cat    Catalogue
+	tables []Table
+	cols   []map[string]col
+	closed string // why the resource answers Deny to every request
+}
+
+// Compile turns the tables of doc into the Rule of each resource they name. A resource a row of which names what the running catalogue
+// lacks (a resource, an action, a field removed or retyped), or that compiles past the bounds of a scope, is CLOSED: its Rule denies, and the
+// Health says why. checked is the catalogue hash the version stored at its check ("" when none): another one adds [StaleCatalogue].
+// It reads no head and no store; Compile of the same document and catalogue is the same Rules.
+func Compile(doc Document, cat Catalogue, checked string) *Compiled {
+	c := &Compiled{Rules: map[string]z0.Rule{}, CatalogueHash: cat.Hash(), plans: map[string]*plan{}}
+	names := map[string][]Table{}
+	for _, t := range doc.Tables {
+		names[t.Resource] = append(names[t.Resource], t)
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		p := &plan{res: cat[name], cat: cat, tables: names[name]}
+		for _, t := range p.tables {
+			p.cols = append(p.cols, columns(p.res, t))
+		}
+		if err := (Document{Schema: 1, Tables: p.tables}).Validate(cat); err != nil || p.res.Name == "" { // the bounds of a scope are in it
+			p.closed = closedReason(err, name)
+		}
+		if p.closed != "" {
+			c.Health = append(c.Health, "closed: "+p.closed)
+		}
+		c.plans[name] = p
+		c.Rules[name] = c.rule(name)
+	}
+	if checked != "" && checked != c.CatalogueHash {
+		c.Health = append(c.Health, StaleCatalogue)
+	}
+	return c
+}
+
+// Decide answers one request: Deny for a closed resource, else the scope the request leaves open. Request cells ($request, $actor, the
+// writers) are judged here, once; the record cells are the filters of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
+func (c *Compiled) Decide(req z0.Request) (z0.Decision, Trace, error) {
+	p := c.plans[req.Resource]
+	if p == nil || p.closed != "" {
+		return z0.Deny(), Trace{}, nil
+	}
+	return p.decide(req)
+}
+
+func (c *Compiled) rule(name string) z0.Rule {
+	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		req.Resource = name
+		d, tr, err := c.Decide(req)
+		if len(tr.Audit) > 0 {
+			slog.InfoContext(ctx, "policy: audit rows would deny", "resource", name, "op", req.Op, "move", req.Move, "rows", tr.Audit)
+		}
+		return d, err
+	}
+}
+
+func (p *plan) decide(req z0.Request) (z0.Decision, Trace, error) {
+	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
+		req.At = time.Now()
+	}
+	f := factsOf(req, p.res)
+	env := p.env(f)
+	var tr Trace
+	var as, ds [][]z0.Filter
+	for i, t := range p.tables {
+		if t.Disabled {
+			continue
+		}
+		for _, r := range t.Rows {
+			if r.Disabled {
+				continue
+			}
+			isDeny := r.Effect == deny
+			if !isDeny && !f.fieldsOK(r) {
+				continue
+			}
+			atoms, ok, err := p.row(env, f, p.cols[i], r, isDeny)
+			if err != nil {
+				return z0.Deny(), tr, err
+			}
+			switch {
+			case !ok:
+			case !isDeny:
+				tr.Allow = append(tr.Allow, r.Key)
+				as = append(as, atoms)
+			case t.Mode == audit || r.Mode == audit:
+				tr.Audit = append(tr.Audit, r.Key)
+			default:
+				tr.Deny = append(tr.Deny, r.Key)
+				ds = append(ds, atoms)
+			}
+		}
+	}
+	sort.Strings(tr.Allow)
+	sort.Strings(tr.Deny)
+	sort.Strings(tr.Audit)
+	if len(as) == 0 || slices.ContainsFunc(ds, func(a []z0.Filter) bool { return len(a) == 0 }) {
+		return z0.Deny(), tr, nil // no row allows; or a deny row fires on the request alone
+	}
+	allowed, always := union(as)
+	if len(ds) == 0 {
+		if always {
+			return z0.Allow(), tr, nil
+		}
+		return z0.Allow(allowed), tr, nil
+	}
+	if always {
+		allowed = z0.All()
+	}
+	denied, _ := union(ds)
+	return z0.Allow(z0.Unless(allowed, denied)), tr, nil
+}
+
+// union is the OR of the rows' atoms (each row the AND of its own); always is true when a row has none: it holds for every record.
+func union(rows [][]z0.Filter) (z0.Filter, bool) {
+	var fs []z0.Filter
+	for _, atoms := range rows {
+		switch len(atoms) {
+		case 0:
+			return z0.Filter{}, true
+		case 1:
+			fs = append(fs, atoms[0])
+		default:
+			fs = append(fs, z0.All(atoms...))
+		}
+	}
+	if len(fs) == 1 {
+		return fs[0], false
+	}
+	return z0.Any(fs...), false
+}
+
+// row judges the request cells of a row and gives the filters of its record cells. For an allow row ok means every request cell holds and
+// every cell can be judged; for a deny row, that no cell is false: a record cell that cannot be judged (a reference with no actor) is
+// UNKNOWN, FOLDED here: an allow row with it is dropped, a deny row fires on it, and it is never bound to an empty In.
+func (p *plan) row(env z0.Env, f facts, cols map[string]col, r Row, isDeny bool) (atoms []z0.Filter, ok bool, err error) {
+	for _, c := range r.When {
+		cc := cols[c.Column]
+		switch cc.Source {
+		case srcRequest, srcActor:
+			if v := f.requestTri(cc, c); v == triFalse || v == triUnknown && !isDeny {
+				return nil, false, nil
+			}
+		case srcExists:
+			fl, err := p.existsFilter(env, c, cc)
+			if err != nil {
+				return nil, false, err
+			}
+			atoms = append(atoms, fl)
+		default:
+			rc := f.resolve(cc, c)
+			if rc.unknown { // folded
+				if !isDeny {
+					return nil, false, nil
+				}
+				continue
+			}
+			if rc.op == OpIn && len(rc.vals) == 0 { // an in of no value holds for no record, even a NULL one
+				return nil, false, nil
+			}
+			fs, err := p.recordFilters(env, cc, c, rc)
+			if err != nil {
+				return nil, false, err
+			}
+			atoms = append(atoms, fs...)
+		}
+	}
+	return atoms, true, nil
+}
+
+// recordFilters is a record cell as the conditions of the shared binder: ne and not_in as the in of the expansion, between as a gte and a lte.
+func (p *plan) recordFilters(env z0.Env, cc col, c Cell, rc rcell) ([]z0.Filter, error) {
+	cells := []Cell{c}
+	switch c.Op {
+	case OpNe, OpNotIn:
+		vals := make([]Value, len(rc.vals))
+		for i, x := range rc.vals {
+			vals[i] = Value{Lit: x}
+		}
+		cells = []Cell{{Column: c.Column, Op: OpIn, Vals: vals}}
+		if len(vals) == 1 { // a boolean's complement is one value, and a bool takes no in
+			cells[0].Op = OpEq
+		}
+	case OpBetween:
+		cells = []Cell{{Column: c.Column, Op: OpGte, Vals: c.Vals[:1]}, {Column: c.Column, Op: OpLte, Vals: c.Vals[1:]}}
+	}
+	var out []z0.Filter
+	for _, x := range cells {
+		node, err := condition(x, cc.Field)
+		if err != nil {
+			return nil, err
+		}
+		cond, err := z0.ParseCondition(node)
+		if err != nil {
+			return nil, err
+		}
+		fl, err := cond.Bind(env)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fl)
+	}
+	return out, nil
+}
+
+func (p *plan) existsFilter(env z0.Env, c Cell, cc col) (z0.Filter, error) {
+	rel, ref, _ := strings.Cut(cc.Field, ".")
+	node, _ := json.Marshal(map[string]any{"exists": map[string]any{"resource": rel, "field": ref, "where": c.Where}})
+	cond, err := z0.ParseCondition(node)
+	if err != nil {
+		return z0.Filter{}, err
+	}
+	slots := maps.Clone(env.Slots)
+	slots[z0.ExistsSlot(rel)] = z0.Slot{Fields: fieldInfos(p.cat[rel])}
+	return cond.Bind(z0.Env{At: env.At, Mode: env.Mode, Slots: slots})
+}
+
+// env is what the binder reads of the request: $actor.id, $request.* and the fields of the record and of the resources an exists asks.
+func (p *plan) env(f facts) z0.Env {
+	rec := map[string]any{"action": f.action, "anonymous": f.anonymous}
+	if f.kind != "" {
+		rec["kind"] = f.kind
+	}
+	if !f.at.IsZero() {
+		rec["at"] = f.at.UTC().Format(time.RFC3339Nano)
+	}
+	slots := map[string]z0.Slot{
+		z0.SubjectSlot: {Fields: fieldInfos(p.res)},
+		"actor":        {Fields: []z0.FieldInfo{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": nilIfEmpty(f.actor)}},
+		"request": {Fields: []z0.FieldInfo{{Name: "action", Kind: "string"}, {Name: "kind", Kind: "string"}, {Name: "anonymous", Kind: "bool"},
+			{Name: "at", Kind: "time"}}, Rec: rec},
+	}
+	return z0.Env{At: f.at, Mode: z0.ModeScope, Slots: slots}
+}
+
+// Cache keeps the Compiled of each version by its id: a version is immutable, so a hit is always right, and a retry of a transaction that
+// re-reads the head finds the version it names already compiled.
+type Cache struct {
+	mu sync.Mutex
+	m  map[string]*Compiled
+}
+
+// maxCached bounds the cache; the head moves rarely, so a handful of versions is the working set.
+const maxCached = 16
+
+// Get returns the Compiled of the version, building it with build on a miss.
+func (k *Cache) Get(version string, build func() (*Compiled, error)) (*Compiled, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if c, ok := k.m[version]; ok {
+		return c, nil
+	}
+	c, err := build()
+	if err != nil {
+		return nil, err
+	}
+	if k.m == nil || len(k.m) >= maxCached {
+		k.m = map[string]*Compiled{} // ponytail: a full cache is emptied; an LRU if versions turn over fast
+	}
+	k.m[version] = c
+	return c, nil
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 const (
 	MaxConditions        = 64
 	MaxExistsPerResource = 8
+	MaxDepth             = 4
 )
 
 // readActions are the actions on which a request carries no writers (a record to write is not yet there).
@@ -39,7 +41,7 @@ type col struct {
 func (d Document) Validate(cat Catalogue) error {
 	var f faults
 	perResource := map[string]int{}
-	conds, exists := map[string]int{}, map[string]int{}
+	byRes := map[string][]Table{}
 	for i, t := range d.Tables {
 		tp := fmt.Sprintf("/tables/%d", i)
 		res, ok := cat[t.Resource]
@@ -63,15 +65,10 @@ func (d Document) Validate(cat Catalogue) error {
 			}
 			cols[c.Key] = cc
 		}
+		byRes[t.Resource] = append(byRes[t.Resource], t)
 		for j, r := range t.Rows {
 			rp := fmt.Sprintf("%s/rows/%d", tp, j)
 			checkRow(&f, cat, res, r, rp, cols)
-			conds[t.Resource] += 1 + len(r.When) // the All of the row and its atoms
-			for _, c := range r.When {
-				if c.Op == OpExists {
-					exists[t.Resource]++
-				}
-			}
 			if r.HasFields {
 				for k, name := range r.Fields {
 					if fl, ok := res.Fields[name]; !ok || fl.System {
@@ -81,12 +78,9 @@ func (d Document) Validate(cat Catalogue) error {
 			}
 		}
 	}
-	for name, n := range conds {
-		if n += 2; n > MaxConditions { // the Any over the allow rows and the Unless over the deny rows
-			f.add("/tables", FaultTooMany, "the rows of %s compile to %d conditions: at most %d", name, n, MaxConditions)
-		}
-		if exists[name] > MaxExistsPerResource {
-			f.add("/tables", FaultTooMany, "the rows of %s hold %d exists: at most %d", name, exists[name], MaxExistsPerResource)
+	for _, name := range slices.Sorted(maps.Keys(byRes)) {
+		if msg := boundsFault(name, byRes[name]); msg != "" {
+			f.add("/tables", FaultTooMany, "%s", msg)
 		}
 	}
 	checkMeta(&f, d.Meta)
@@ -150,14 +144,163 @@ func resolve(res Resource, c Column) (col, string) {
 
 var ordered = []string{"int", "time", "date", "decimal"}
 
+// scopeSize is what the enabled rows of one resource compile to at most, all kept at once: the conditions of the scope tree (the Unless and
+// the Any, the All of each row, each atom: a between is two; an exists is itself and, counted all the way down, the nodes of its where), the
+// exists, and the deepest nesting (Unless, Any, All, then an exists and what its where nests). Check and compile both ask it, so what the
+// check accepts the compile does not close and core does not refuse at run time.
+func scopeSize(tables []Table) (nodes, exists, depth int) {
+	nodes = 2
+	denies, allows := 0, 0
+	type live struct {
+		r      Row
+		source map[string]string // column key to its source: only a record or exists cell is an atom of the tree, the rest is judged in Go
+	}
+	var rows []live
+	for _, t := range tables {
+		source := map[string]string{}
+		for _, c := range t.Columns {
+			source[c.Key] = c.Source
+		}
+		for _, r := range t.Rows {
+			if t.Disabled || r.Disabled {
+				continue
+			}
+			rows = append(rows, live{r, source})
+			if r.Effect == deny {
+				denies++
+			} else {
+				allows++
+			}
+		}
+	}
+	for _, l := range rows {
+		nodes++
+		atoms, below := 0, 0
+		for _, c := range l.r.When {
+			inTree := l.source[c.Column] == srcRecord
+			switch c.Op {
+			case OpExists:
+				n, e, d := whereSize(c.Where)
+				nodes += 1 + n
+				exists += 1 + e
+				atoms++
+				below = max(below, 1+d) // the Exists and what its where nests
+			case OpBetween:
+				nodes += 2
+				atoms += 2
+			default:
+				nodes++
+				atoms += b2i(inTree)
+			}
+		}
+		if below > 0 {
+			depth = max(depth, below+b2i(denies > 0)+b2i(allows > 1)+b2i(atoms > 1))
+		}
+	}
+	return nodes, exists, depth
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// whereSize counts the conditions of an exists' where, nested any, all and exists included: the nodes, the exists among them and how deep they nest.
+func whereSize(items []json.RawMessage) (nodes, exists, depth int) {
+	for _, raw := range items {
+		n, e, d := nodeSize(raw)
+		nodes, exists, depth = nodes+n, exists+e, max(depth, d)
+	}
+	return
+}
+
+func nodeSize(raw json.RawMessage) (nodes, exists, depth int) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return 1, 0, 0
+	}
+	for k, v := range m {
+		switch k {
+		case "all", "any":
+			var kids []json.RawMessage
+			if json.Unmarshal(v, &kids) == nil {
+				n, e, d := whereSize(kids)
+				return 1 + n, e, 1 + d
+			}
+		case "exists":
+			var ex struct {
+				Where []json.RawMessage `json:"where"`
+			}
+			if json.Unmarshal(v, &ex) == nil {
+				n, e, d := whereSize(ex.Where)
+				return 1 + n, 1 + e, 1 + d
+			}
+		}
+	}
+	return 1, 0, 0
+}
+
+// boundsFault says why the rows of a resource compile past the bounds of a scope tree, or "".
+func boundsFault(name string, tables []Table) string {
+	nodes, exists, depth := scopeSize(tables)
+	switch {
+	case nodes > MaxConditions:
+		return fmt.Sprintf("the rows of %s compile to %d conditions: at most %d", name, nodes, MaxConditions)
+	case exists > MaxExistsPerResource:
+		return fmt.Sprintf("the rows of %s hold %d exists: at most %d", name, exists, MaxExistsPerResource)
+	case depth > MaxDepth:
+		return fmt.Sprintf("the rows of %s nest %d levels (Unless, Any, All, an exists and what its where nests): at most %d", name, depth, MaxDepth)
+	}
+	return ""
+}
+
+func isAction(cc col) bool { return cc.Source == srcRequest && cc.Field == "action" }
+
+// literalSet is the literal values of a list as strings; on the action column "read" stands for get and list (as the compile reads it).
+func literalSet(cc col, vals []Value) []string {
+	var out []string
+	for _, v := range vals {
+		switch s := fmt.Sprint(v.Lit); {
+		case v.Lit == nil:
+		case isAction(cc) && s == "read":
+			out = append(out, "get", "list")
+		default:
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// complement is what ne and not_in leave of the closed domain of the column, the same set the compile expands them to.
+func complement(cc col, vals []Value) []string {
+	in := literalSet(cc, vals)
+	var out []string
+	for _, d := range cc.domain {
+		if !slices.Contains(in, d) && (!isAction(cc) || d != "read") {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func checkRow(f *faults, cat Catalogue, res Resource, r Row, rp string, cols map[string]col) {
 	namesWrites := false
 	for _, c := range r.When {
-		if cc, ok := cols[c.Column]; ok && cc.Source == srcRequest && cc.Field == "action" && (c.Op == OpEq || c.Op == OpIn) {
-			namesWrites = !slices.ContainsFunc(c.Vals, func(v Value) bool {
-				s, isStr := v.Lit.(string)
-				return v.Lit == nil || !isStr || slices.Contains(readActions, s)
-			})
+		cc, ok := cols[c.Column]
+		if !ok || !isAction(cc) || !allLiteral(c.Vals) {
+			continue
+		}
+		var set []string // the actions the cell admits, as the compile expands it
+		switch c.Op {
+		case OpEq, OpIn:
+			set = literalSet(cc, c.Vals)
+		case OpNe, OpNotIn:
+			set = complement(cc, c.Vals)
+		}
+		if len(set) > 0 && !slices.ContainsFunc(set, func(a string) bool { return slices.Contains(readActions, a) }) {
+			namesWrites = true
 		}
 	}
 	for _, c := range r.When {
@@ -185,7 +328,7 @@ func checkCell(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col, na
 		return
 	case OpIncludesActor:
 		if !namesWrites {
-			bad(FaultBadValue, "a row that tests the writers names its actions (an action cell of eq or in) and none of read, get, list, create: they carry no writers")
+			bad(FaultBadValue, "a row that tests the writers names write actions only: an action cell (eq, in, ne or not_in; read is get and list) that admits none of get, list and create, which carry no writers")
 		}
 		return
 	}
@@ -210,7 +353,7 @@ func checkCell(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col, na
 				bad(FaultBadValue, "%q is no value of the column (%s)", s, strings.Join(cc.domain, ", "))
 			}
 		}
-		if (c.Op == OpNe || c.Op == OpNotIn) && len(in) >= len(cc.domain) && allLiteral(c.Vals) {
+		if (c.Op == OpNe || c.Op == OpNotIn) && allLiteral(c.Vals) && len(complement(cc, c.Vals)) == 0 {
 			bad(FaultBadValue, "the complement is empty: the cell holds no value")
 		}
 	}
