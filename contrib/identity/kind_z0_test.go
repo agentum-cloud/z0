@@ -87,7 +87,7 @@ func TestKindOfAToken(t *testing.T) {
 	}
 
 	// a key says its kind: never person, never missing, never another word; the body names the member
-	for _, k := range []string{"person", "-", "robot", ""} {
+	for _, k := range []string{"person", "system", "-", "robot", ""} {
 		out := r.mint(t, acc, mintBodyOf(k), 400)
 		if out["code"] != "invalid_record" || !strings.Contains(s(out, "detail"), "/kind") {
 			t.Errorf("kind %q: %v", k, out)
@@ -131,5 +131,25 @@ func TestNewNeedsTheKindColumn(t *testing.T) {
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
 	if err == nil || !strings.Contains(err.Error(), "20261202000000_identity_key_kind.sql") {
 		t.Fatalf("New: %v", err)
+	}
+}
+
+// A stored kind that is no key kind (the CHECK of the column dropped, as a hand-edited database could have) is read by z0.ParseKind: the
+// system's word and any other are unknown, never passed on.
+func TestAStoredKindThatIsNotAKindIsUnknown(t *testing.T) {
+	r := newTokRig(t)
+	ctx := context.Background()
+	_, tk := r.user(t, "odd@example.com")
+	key := r.mint(t, s(tk, "access_token"), mintBodyOf("agent"), 201)
+	if _, err := r.pool.Exec(ctx, `ALTER TABLE identity.key_digest DROP CONSTRAINT key_digest_kind_check`); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"system", "person", "robot"} {
+		if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = $1 WHERE key_id = $2`, k, s(key, "id")); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := r.m.Verify(ctx, s(key, "key")); err != nil || p.Kind != z0.KindUnknown {
+			t.Errorf("stored %q: %+v %v", k, p, err)
+		}
 	}
 }

@@ -20,6 +20,7 @@ func TestOwnedAllowsNoUserOnlyForAPersonWhileDevNoLogin(t *testing.T) {
 	}{
 		{"no user", z0.Request{}, z0.Allow()},
 		{"a visitor", z0.Request{Anonymous: true}, z0.Deny()},
+		{"the system", z0.Request{Kind: z0.KindSystem}, z0.Deny()},
 		{"a user", z0.Request{Actor: "alice"}, z0.Allow(z0.Eq("created_by", "alice"))},
 	} {
 		d, err := rule(context.Background(), nil, c.req)

@@ -32,6 +32,7 @@ type (
 	ProbeReads  struct{ Schema } // reads, ignores the error, then allows
 	ProbeRecord struct{ Schema } // allows a create by the record's name, then refuses a request with no user
 	ProbeAssert struct{ Schema } // the same, reading the name with a type assertion that panics when there is no record
+	ProbeSystem struct{ Schema } // lets only the system in
 	ProbeFile   struct{ Schema } // has a File field and lets only a create in: the upload asks the rule for a create, so the probe names it
 )
 
@@ -50,6 +51,7 @@ func (ProbeSaw) Fields() []Field    { return probeFields() }
 func (ProbeReads) Fields() []Field  { return probeFields() }
 func (ProbeRecord) Fields() []Field { return probeFields() }
 func (ProbeAssert) Fields() []Field { return probeFields() }
+func (ProbeSystem) Fields() []Field { return probeFields() }
 func (ProbeMove) Fields() []Field {
 	return []Field{Enum("status").Values("new", "paid").Default("new")}
 }
@@ -67,6 +69,14 @@ func (ProbeFile) Policy() Rule {
 	}
 }
 func (ProbeOpen) Policy() Rule { return allowAll }
+func (ProbeSystem) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		if req.Kind == KindSystem {
+			return Allow(), nil
+		}
+		return Deny(), nil
+	}
+}
 func (ProbeClosed) Policy() Rule {
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
 		if req.Actor == "" {
@@ -258,6 +268,18 @@ func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The probe asks as a request with no user and an unknown kind, never as the system: a rule that lets only the system in is closed, and
+// serve listens anywhere in silence (the system never arrives over the network).
+func TestStartProbeNeverAsksAsTheSystem(t *testing.T) {
+	schemas := []Interface{ProbeSystem{}}
+	for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}} {
+		code, out, errs := serveOf(t, probeEnv(t, false, schemas, kv...), schemas)
+		if code != 0 || !strings.Contains(out, "serving on") || errs != "" {
+			t.Errorf("%v: %d %q %q", kv, code, out, errs)
+		}
 	}
 }
 

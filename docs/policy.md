@@ -105,8 +105,9 @@ import (
 type Owned struct{}
 
 // devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
-// It also lets through a request your own middleware passes without z0.WithActor, the mcp command without
-// Z0_ACTOR, a handler's write-back without WithActor, and anything behind a proxy on localhost.
+// It also lets through a request your own middleware passes without z0.WithActor and anything behind a proxy on
+// localhost. It refuses the system (z0.KindSystem): a handler's write-back and the mcp command without Z0_ACTOR.
+// A handler that writes back must be allowed in your own rule: if req.Kind == z0.KindSystem { ... }.
 // Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
 // so after that no user sees them.
 const devNoLogin = true
@@ -115,7 +116,7 @@ const devNoLogin = true
 func (Owned) Policy() z0.Rule {
 	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 		if req.Actor == "" {
-			if devNoLogin && !req.Anonymous {
+			if devNoLogin && !req.Anonymous && req.Kind != z0.KindSystem {
 				return z0.Allow(), nil
 			}
 			return z0.Deny(), nil
@@ -127,9 +128,10 @@ func (Owned) Policy() z0.Rule {
 
 A signed-in user reads and changes only the records they created; another user's record answers 404, as an absent one.
 `devNoLogin` is a constant in your code, and is true so that the quickstart runs with no login: while it is true a request with
-no user is allowed. That includes a request your own middleware passes without `z0.WithActor`, the `mcp` command without
-`Z0_ACTOR`, a handler's write-back without an actor and anything behind a proxy on the same machine; a record such a request
-creates has no owner, so no signed-in user sees it. **Set `devNoLogin` to false when you add a login** ([identity.md](identity.md)).
+no user is allowed. That includes a request your own middleware passes without `z0.WithActor` and anything behind a proxy on
+the same machine; a record such a request creates has no owner, so no signed-in user sees it. The system is refused: a handler's
+write-back and the `mcp` command without `Z0_ACTOR` carry `z0.KindSystem`, so a handler that writes back must be allowed in your
+own rule, for example `if req.Kind == z0.KindSystem { return z0.Allow(), nil }`; that line also admits the `mcp` command over stdio without `Z0_ACTOR`, which a rule cannot tell from the handler, so an app that wants only the handler sets `Z0_ACTOR` for `mcp` or has the handler use `WithActor` or `WithPrincipal` and allows that. **Set `devNoLogin` to false when you add a login** ([identity.md](identity.md)).
 `serve` asks the rule at start and refuses to listen outside loopback while it lets a request with no user in ([auth.md](auth.md) "A rule that lets a request with no user in").
 The probe calls your rule once for each operation and move with `Request{Actor: "", Anonymous: false}` and any `Allow`, even one that narrows to nothing, counts as open: a rule such as `Allow(Eq("created_by", req.Actor))` matches no record for the empty actor at run time, but the probe cannot know, so it says the rule *may* let a request in. Write `if req.Actor == "" { return z0.Deny(), nil }` first and the probe sees the rule closed. The probe asks with no record (`New`, `Old` and `IncludeDeleted` are empty), so a rule that lets a request with no user in only for some record is not seen, and only a rule that denies an empty actor first is reliably closed. A rule that fails or panics for the probe counts as open (the message says the rule could not be shown to deny a request with no user); an error of the database makes the start exit 1.
 ([auth.md](auth.md)) is never allowed by it.

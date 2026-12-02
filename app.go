@@ -261,7 +261,7 @@ func WithActor(ctx context.Context, id string) context.Context {
 type handlerPrincipalKey struct{}
 
 // WithPrincipal returns a context for the request a handler of [WithHandler] sends through its api: the request runs as p (its Actor, Via,
-// Scopes and CheckScopes), not as the system (Experimental). Its kind is narrowed to [KindService] at most: a handler acting later for
+// Scopes and CheckScopes), not as the system, which has no actor and [KindSystem] (Experimental). Its kind is narrowed to [KindService] at most: a handler acting later for
 // someone is a service, never a person, so it cannot approve. Its audience is not checked, since the request never left the process. Only
 // the api of a handler reads it: the public ServeHTTP of the App ignores it, so no request from the network, and no embedding app that
 // passes it, runs as p.
@@ -270,13 +270,15 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 }
 
 // handlerAPI is api as a handler gets it: a request through it runs as the Principal of WithPrincipal, kind narrowed to a service, when
-// its context carries one. Nothing outside the process can set it.
+// its context carries one, else as the actor of [WithActor], else as the system: no actor and [KindSystem]. Nothing outside the process can set it.
 func handlerAPI(api http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		if p, ok := ctx.Value(handlerPrincipalKey{}).(Principal); ok {
 			p.Kind = model.NarrowKind(p.Kind, KindService)
 			ctx = authConfig{}.into(ctx, p)
+		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: z0's own work
+			ctx = model.WithActor(ctx, model.Actor{Kind: KindSystem})
 		}
 		api.ServeHTTP(w, r.WithContext(ctx))
 	})

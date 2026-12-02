@@ -391,7 +391,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 	}
 	defer app.Close()
 	if c.auth == nil && getenv("Z0_ACTOR") == "" { // no port, so no probe: the stdio user is the one Z0_ACTOR names
-		_, _ = fmt.Fprintln(stderr, "z0: warning: Z0_ACTOR is not set: requests have no user, and records you create have no owner; set Z0_ACTOR")
+		_, _ = fmt.Fprintln(stderr, "z0: warning: Z0_ACTOR is not set: requests run as the system, with no user, and records you create have no owner; set Z0_ACTOR")
 	}
 	api := app.h
 	if app.snap != nil { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here
@@ -421,6 +421,11 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		inner := api
 		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			inner.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
+		})
+	} else { // no user at all: z0's own work, which a rule tells from a visitor and from a handler's actor by KindSystem
+		inner := api
+		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{Kind: KindSystem})))
 		})
 	}
 	srv, err := newMCP(api, c)

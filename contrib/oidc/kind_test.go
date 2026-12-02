@@ -39,6 +39,7 @@ func TestKindClaim(t *testing.T) {
 		"a number":                 {[]Option{WithKindClaim("kind")}, []any{"kind", 2}, z0.KindUnknown},
 		"a list":                   {[]Option{WithKindClaim("kind")}, []any{"kind", []any{"person"}}, z0.KindUnknown},
 		"another word":             {[]Option{WithKindClaim("kind")}, []any{"kind", "human"}, z0.KindUnknown},
+		"system":                   {[]Option{WithKindClaim("kind")}, []any{"kind", "system"}, z0.KindUnknown},
 		"another case":             {[]Option{WithKindClaim("kind")}, []any{"kind", "Person"}, z0.KindUnknown},
 		"empty name":               {[]Option{WithKindClaim("")}, []any{"", "person"}, z0.KindUnknown},
 	} {

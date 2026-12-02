@@ -93,6 +93,7 @@ handler that creates keeps its own record of the key.
 
 - **A loop.** The write-back is a write, so it leaves an event too, and a handler that writes back on every event answers its
   own writes for ever. Skip the events of the handler's own actor: `if e.Actor == "my-bot" { return nil }`.
+- **The system.** A write-back through `api` without `WithPrincipal` and without `WithActor` has no actor and the kind `z0.KindSystem`: a rule tells it from a visitor and from a request that has no user by `req.Kind`, and a rule that tests only `req.Actor == ""` still sees it as one, and a rule that reads `req.Kind` sees `z0.KindSystem` where it saw unknown before. With `WithPrincipal` it carries that principal's kind, at most a service.
 - **No timeout.** A write-back through `api` has no request deadline; the 60-second lease of the message bounds the handler. The
   write-backs share the connection pool of the app.
 

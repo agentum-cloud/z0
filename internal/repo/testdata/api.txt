@@ -265,6 +265,8 @@ const (
 	KindPerson  Kind = model.KindPerson
 	KindAgent   Kind = model.KindAgent
 	KindService Kind = model.KindService
+
+	KindSystem Kind = model.KindSystem
 )
 
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
@@ -343,6 +345,8 @@ func Operations(schemas []Interface) ([]Operation, error)
 type Option func(*config)
 
 func ParseCondition(data []byte) (Condition, error)
+
+func ParseKind(s string) Kind
 
 func Phone(name string) *FieldBuilder
 

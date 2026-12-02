@@ -72,8 +72,9 @@ func kindVerifier(_ context.Context, tok string) (Principal, error) {
 	return p, nil
 }
 
-// oddKinds are words a verifier may return that are not one of the four kinds: z0 reads each as unknown, never passes it on.
-var oddKinds = map[string]Kind{"Person": "Person", "PERSON": "PERSON", "admin": "admin", "padded": "person "}
+// oddKinds are words a verifier may return that are not person, agent or service: z0 reads each as unknown, never passes it on; the
+// system's own kind is one, since no token has it.
+var oddKinds = map[string]Kind{"Person": "Person", "PERSON": "PERSON", "admin": "admin", "padded": "person ", "system": KindSystem}
 
 func (f *authFixture) post(t *testing.T, path, body, tok string) {
 	t.Helper()
@@ -237,7 +238,7 @@ func dealPost(p *Principal, title string) apiCall {
 }
 
 // A handler's api: a request with WithPrincipal runs as p, its kind lowered to a service at most and never raised (unknown stays
-// unknown, and so does a word that is not a kind); one without runs as no one.
+// unknown, and so does a word that is not a kind, the system's included); one without runs as the system: no actor, KindSystem.
 func TestAHandlerAPIRunsAsTheWithPrincipalPrincipalAtMostAService(t *testing.T) {
 	calls := []apiCall{
 		dealPost(&Principal{Actor: "pat", Kind: KindPerson, Via: "bot"}, "p"),
@@ -247,7 +248,7 @@ func TestAHandlerAPIRunsAsTheWithPrincipalPrincipalAtMostAService(t *testing.T) 
 	want := map[string]dealAsk{
 		"p":    {"create", KindService, "bot", "pat", "p"},
 		"u":    {"create", KindUnknown, "", "pat", "u"},
-		"none": {"create", KindUnknown, "", "", "none"},
+		"none": {"create", KindSystem, "", "", "none"},
 	}
 	for w := range oddKinds {
 		title := "odd-" + w
@@ -338,7 +339,7 @@ func TestWithPrincipalIsIgnoredByServeHTTP(t *testing.T) {
 // z0 mcp over stdio: the principal of Z0_TOKEN is an agent at most.
 func TestStdioNarrowsAPersonToAnAgent(t *testing.T) {
 	a := authConfig{resource: authRes, verify: kindVerifier}
-	for tok, want := range map[string]Kind{"person": KindAgent, "agent": KindAgent, "service": KindService, "unknown": KindUnknown} {
+	for tok, want := range map[string]Kind{"person": KindAgent, "agent": KindAgent, "service": KindService, "unknown": KindUnknown, "system": KindUnknown} {
 		p, err := a.stdio(context.Background(), tok)
 		if err != nil || p.Kind != want {
 			t.Errorf("%s: %v %v", tok, p.Kind, err)
@@ -349,6 +350,16 @@ func TestStdioNarrowsAPersonToAnAgent(t *testing.T) {
 // A kind never rises: narrowing is a minimum, with unknown the lowest, and the zero Principal is unknown.
 func TestAKindNeverRises(t *testing.T) {
 	ks := []Kind{KindPerson, KindAgent, KindService, KindUnknown}
+	for _, c := range ks { // the system ranks with unknown: lowered to unknown by anything, never kept
+		if got := model.NarrowKind(KindSystem, c); got != KindUnknown {
+			t.Errorf("system narrowed to %q: %q", c, got)
+		}
+	}
+	for _, k := range ks { // a ceiling of the system raises nothing: the answer is unknown, never the system
+		if got := model.NarrowKind(k, KindSystem); got != KindUnknown {
+			t.Errorf("%q narrowed to the system: %q", k, got)
+		}
+	}
 	for i, k := range ks {
 		for j, c := range ks {
 			if got, want := model.NarrowKind(k, c), ks[max(i, j)]; got != want {
@@ -360,7 +371,89 @@ func TestAKindNeverRises(t *testing.T) {
 		t.Error("the zero Principal is not unknown")
 	}
 	// the words are wire values: the key column, the claim of oidc and the body of a mint
-	if KindPerson != "person" || KindAgent != "agent" || KindService != "service" || KindUnknown != "" {
+	if KindPerson != "person" || KindAgent != "agent" || KindService != "service" || KindUnknown != "" || KindSystem != "system" {
 		t.Errorf("the kind words changed: %q %q %q %q", KindPerson, KindAgent, KindService, KindUnknown)
+	}
+}
+
+// ParseKind is the one vocabulary: three words give their kinds, every other word, the system's and a wrong case included, is unknown.
+func TestParseKindIsTheOneVocabulary(t *testing.T) {
+	for in, want := range map[string]Kind{"person": KindPerson, "agent": KindAgent, "service": KindService, "system": KindUnknown, "": KindUnknown,
+		"Person": KindUnknown, "admin": KindUnknown, "person ": KindUnknown} {
+		if got := ParseKind(in); got != want {
+			t.Errorf("ParseKind(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A verifier that returns the system's kind gets unknown on every path: TestAWordThatIsNotAKindIsUnknown runs it over REST, /batch, MCP
+// and stdio ("system" is one of its words); here the principal a rule reads carries unknown as well.
+func TestAVerifiersSystemKindIsUnknown(t *testing.T) {
+	f := newAuth(t, func(context.Context, string) (Principal, error) {
+		return Principal{Actor: "u", Kind: KindSystem, Scopes: []string{"deals:read", "deals:write"}, Audience: bothAud}, nil
+	}, []Interface{Deal{}})
+	takeAsks()
+	f.post(t, "/deals", `{}`, "x")
+	asks := takeAsks()
+	if len(asks) == 0 {
+		t.Fatal("the rule was not asked")
+	}
+	for _, k := range asks {
+		if k.Kind != KindUnknown || k.Actor != "u" {
+			t.Errorf("%+v", k)
+		}
+	}
+}
+
+// A handler's write-back without WithPrincipal reaches the rule as the system: an empty actor and KindSystem.
+func TestAHandlersWriteBackIsTheSystem(t *testing.T) {
+	if codes := inAHandler(t, []apiCall{dealPost(nil, "wb")}); len(codes) != 1 || codes[0] != 201 {
+		t.Fatalf("%v", codes)
+	}
+	var found bool
+	for _, k := range takeAsks() {
+		if k.Title == "wb" {
+			found = true
+			if k.Kind != KindSystem || k.Actor != "" || k.Via != "" {
+				t.Errorf("%+v", k)
+			}
+		}
+	}
+	if !found {
+		t.Error("the write-back was not asked")
+	}
+}
+
+// The mcp command over stdio with neither Z0_ACTOR nor WithAuth is the system; with Z0_ACTOR it is that actor, the kind unknown as before.
+func TestStdioWithoutAnActorIsTheSystem(t *testing.T) {
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"href":"/deals","control":"create","input":{"title":"stdio"}}}}` + "\n"
+	for _, c := range []struct {
+		env   []string
+		actor string
+		kind  Kind
+	}{{nil, "", KindSystem}, {[]string{"Z0_ACTOR", "ann"}, "ann", KindUnknown}} {
+		takeAsks()
+		out, errs, code := mcpCommandRunOf(t, []Interface{Deal{}}, in, 2, envOf(append([]string{"Z0_STORE", "memory"}, c.env...)...))
+		if code != 0 {
+			t.Fatalf("exit %d %s: %s", code, errs, out)
+		}
+		warning := "z0: warning: Z0_ACTOR is not set: requests run as the system, with no user, and records you create have no owner; set Z0_ACTOR\n"
+		if got := strings.Contains(quiet(errs), warning); got != (c.actor == "") {
+			t.Errorf("%v: the warning is %v in %q", c.env, got, errs)
+		}
+		var found bool
+		for _, k := range takeAsks() {
+			if k.Title == "stdio" {
+				found = true
+				if k.Actor != c.actor || k.Kind != c.kind {
+					t.Errorf("%v: %+v", c.env, k)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%v: the create was not asked", c.env)
+		}
 	}
 }

@@ -30,12 +30,12 @@ var (
 // a service and unk has no kind; each may read and update.
 func verifyHI(_ context.Context, tok string) (z0.Principal, error) {
 	who := map[string][2]string{"ann": {"ann", ""}, "bob": {"bob", ""}, "agent7": {"ann", "agent7"}, "carol": {"carol", ""}, "biller": {"biller", ""}, "agent7id": {"agent7", ""},
-		"agentk": {"agentk", ""}, "viap": {"ann", "agent7"}, "svc": {"svc", ""}, "unk": {"unk", ""}}
+		"agentk": {"agentk", ""}, "viap": {"ann", "agent7"}, "svc": {"svc", ""}, "unk": {"unk", ""}, "sys": {"sys", ""}}
 	w, ok := who[tok]
 	if !ok {
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	kind := map[string]z0.Kind{"agent7": z0.KindAgent, "agent7id": z0.KindAgent, "agentk": z0.KindAgent, "svc": z0.KindService, "unk": z0.KindUnknown}[tok]
+	kind := map[string]z0.Kind{"agent7": z0.KindAgent, "agent7id": z0.KindAgent, "agentk": z0.KindAgent, "svc": z0.KindService, "unk": z0.KindUnknown, "sys": z0.KindSystem}[tok]
 	if kind == z0.KindUnknown && tok != "unk" {
 		kind = z0.KindPerson
 	}

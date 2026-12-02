@@ -119,7 +119,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 				slog.Warn("identity: last_used_at of a key was not written", "error", err)
 			}
 		}
-		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: z0.Kind(kind), Claims: map[string]any{
+		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: keyKind(kind), Claims: map[string]any{
 			"token_kind": "key", "token_id": id}}
 		if p.Kind == kindAgent { // its writes record the person as the actor and the key as the one behind
 			p.Via = id
@@ -127,4 +127,13 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 		return p, nil
 	}
 	return z0.Principal{}, invalidToken() // a refresh token, or none of ours: before any query
+}
+
+// keyKind is the kind a key row stores: an agent or a service, as the column allows. Any other word, a person included (a key is never a
+// person's own), is read by z0.ParseKind's rule for the unrecognised: unknown.
+func keyKind(stored string) z0.Kind {
+	if k := z0.ParseKind(stored); k == z0.KindAgent || k == z0.KindService {
+		return k
+	}
+	return z0.KindUnknown
 }

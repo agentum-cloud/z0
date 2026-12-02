@@ -18,8 +18,8 @@ import (
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
-// Only a person confirms, by every route: a person does (200, applied); an agent (Via), an agent without Via, a service and an unknown
-// kind (the zero value) are refused, under the module's Policy and under an app's own Policy that allows everyone (the Hook alone).
+// Only a person confirms, by every route: a person does (200, applied); an agent (Via), an agent without Via, a service, an unknown
+// kind (the zero value) and a verifier's system kind (lowered to unknown, never a person) are refused, under the module's Policy and under an app's own Policy that allows everyone (the Hook alone).
 func TestOnlyAPersonConfirms(t *testing.T) {
 	for name, schema := range map[string]z0.Interface{"module": settings.Setting{}, "own": Setting{}} {
 		t.Run(name, func(t *testing.T) {
@@ -83,7 +83,7 @@ func TestOnlyAPersonConfirms(t *testing.T) {
 			for _, route := range []string{"rest", "columns", "batch", "mcp"} {
 				confirm := routes[route]
 				v := strconv.Itoa(next)
-				for _, tok := range []string{"agent7", "agent7id", "agentk", "viap", "svc", "unk"} {
+				for _, tok := range []string{"agent7", "agent7id", "agentk", "viap", "svc", "unk", "sys"} {
 					if confirm(tok, rid, v) {
 						t.Fatalf("%s confirms by %s", tok, route)
 					}

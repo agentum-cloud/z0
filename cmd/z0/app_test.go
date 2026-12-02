@@ -222,7 +222,7 @@ func TestTheInitedAppAnswersTheFourAnswers(t *testing.T) {
 // TestTheRuleOfInitNeverAllowsAVisitorByDevNoLogin: the no-user branch lets a request through while devNoLogin is true, but never a
 // visitor (a request whose Public() reads were opened by WithAnonymous), so the line that says so stays in the rule.
 func TestTheRuleOfInitNeverAllowsAVisitorByDevNoLogin(t *testing.T) {
-	if !strings.Contains(ownedTemplate, "if devNoLogin && !req.Anonymous {") {
+	if !strings.Contains(ownedTemplate, "if devNoLogin && !req.Anonymous && req.Kind != z0.KindSystem {") {
 		t.Fatal("the rule of init lets a visitor through while devNoLogin is true")
 	}
 }
