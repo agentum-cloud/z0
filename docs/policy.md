@@ -130,7 +130,8 @@ A signed-in user reads and changes only the records they created; another user's
 no user is allowed. That includes a request your own middleware passes without `z0.WithActor`, the `mcp` command without
 `Z0_ACTOR`, a handler's write-back without an actor and anything behind a proxy on the same machine; a record such a request
 creates has no owner, so no signed-in user sees it. **Set `devNoLogin` to false when you add a login** ([identity.md](identity.md)).
-Every `serve` and stdio `mcp` start without `WithAuth` warns of it: see [schema.md](schema.md) section 3. A visitor
+`serve` asks the rule at start and refuses to listen outside loopback while it lets a request with no user in ([auth.md](auth.md) "A rule that lets a request with no user in").
+The probe calls your rule once for each operation and move with `Request{Actor: "", Anonymous: false}` and any `Allow`, even one that narrows to nothing, counts as open: a rule such as `Allow(Eq("created_by", req.Actor))` matches no record for the empty actor at run time, but the probe cannot know, so it says the rule *may* let a request in. Write `if req.Actor == "" { return z0.Deny(), nil }` first and the probe sees the rule closed. The probe asks with no record (`New`, `Old` and `IncludeDeleted` are empty), so a rule that lets a request with no user in only for some record is not seen, and only a rule that denies an empty actor first is reliably closed. A rule that fails or panics for the probe counts as open (the message says the rule could not be shown to deny a request with no user); an error of the database makes the start exit 1.
 ([auth.md](auth.md)) is never allowed by it.
 
 **Only for a local experiment or a test: `z0.WithUnsafeOpenAccess()`** opens every record of every resource to every caller,

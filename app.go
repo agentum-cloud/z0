@@ -34,6 +34,7 @@ import (
 // [New] and mounts it. Call [App.Close] when done.
 type App struct {
 	h            http.Handler
+	store        model.Store // what serve asks the rules through at start
 	closeStore   func()
 	stopPurge    context.CancelFunc
 	stopOutbox   func()
@@ -152,7 +153,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		h = c.mw[i](h)
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{timeout: requestTimeout, h: h, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap}
+	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap}
 	a.stopOutbox = startOutbox(store, handlerAPI(api), c, snap)
 	a.stopSettings = func() {}
 	if c.settingsRes != "" && snap != nil {

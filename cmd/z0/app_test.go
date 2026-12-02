@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -45,6 +46,13 @@ func main() {
 // on the memory store. It returns the base URL and a stop that returns what the app wrote on stderr.
 func startInited(t *testing.T, devNoLogin bool) (string, func() string) {
 	t.Helper()
+	dir, exe := buildInited(t, devNoLogin)
+	return startBinary(t, dir, exe)
+}
+
+// buildInited is startInited up to the built binary: the directory of the app and the path of its executable.
+func buildInited(t *testing.T, devNoLogin bool) (dir, exe string) {
+	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go command")
 	}
@@ -56,7 +64,7 @@ func startInited(t *testing.T, devNoLogin bool) (string, func() string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir = t.TempDir()
 	gomod := fmt.Sprintf("module example.com/shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n\nreplace github.com/agentum-cloud/z0 => %s\n", root)
 	for name, content := range map[string]string{"go.mod": gomod, "go.sum": string(sum)} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
@@ -87,7 +95,7 @@ func startInited(t *testing.T, devNoLogin bool) (string, func() string) {
 			t.Fatalf("go %v: %v\n%s", args, err, out)
 		}
 	}
-	return startBinary(t, dir, filepath.Join(dir, "app"))
+	return dir, filepath.Join(dir, "app")
 }
 
 // startBinary starts exe in dir on the memory store and a free loopback port, and waits until /healthz answers.
@@ -197,7 +205,7 @@ func TestTheInitedAppAnswersTheFourAnswers(t *testing.T) {
 	if code, body := call(t, "GET", url+"/invoices/"+made.ID, "", "alice"); code != 200 {
 		t.Errorf("the owner is created_by: a patch with no user must not take the invoice from her: %d %s", code, body)
 	}
-	if errs := stop(); !strings.Contains(errs, "z0: warning: no sign-in (WithAuth)") {
+	if errs := stop(); !strings.Contains(errs, "z0: warning: invoices let a request with no user in (rule of invoice:") {
 		t.Errorf("no warning at start: %q", errs)
 	}
 
@@ -245,5 +253,32 @@ func TestTheOrdersAppStarts(t *testing.T) {
 	}
 	if errs := stop(); strings.Contains(errs, "no resource has a Policy") || strings.Contains(errs, "z0: closed") {
 		t.Errorf("refused or a resource is closed: %s", errs)
+	}
+}
+
+// The app z0 init wrote, with devNoLogin true, refuses to listen outside loopback (exit 2, the fix first) and binds nothing.
+func TestTheInitedAppWithDevNoLoginRefusesToListenOutsideLoopback(t *testing.T) {
+	dir, exe := buildInited(t, true)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
+	_ = ln.Close()
+	var stderr bytes.Buffer
+	app := exec.Command(exe)
+	app.Dir, app.Env, app.Stderr = dir, append(os.Environ(), "Z0_STORE=memory", "Z0_LISTEN=0.0.0.0:"+port), &stderr
+	err = app.Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 {
+		t.Fatalf("want exit 2, got %v: %s", err, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "z0: invoices let a request with no user in (rule of invoice: ") || !strings.Contains(stderr.String(), "  fix: add a login") {
+		t.Errorf("the refusal: %q", stderr.String())
+	}
+	if l, err := net.Listen("tcp", "0.0.0.0:"+port); err != nil {
+		t.Errorf("the port was bound: %v", err)
+	} else {
+		_ = l.Close()
 	}
 }

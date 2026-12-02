@@ -217,7 +217,37 @@ authorization server for the scope and try again. Name every scope the operation
   the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
   which are the rule author's constants.
 
-An app with no policy at all does not start, so a signed-in user never reaches an open resource ([policy.md](policy.md) "Closed by default"); `WithUnsafeOpenAccess` is refused with `WithAuth`. A `serve` or stdio `mcp` start without `WithAuth` warns that requests with no user reach your rules.
+An app with no policy at all does not start, so a signed-in user never reaches an open resource ([policy.md](policy.md) "Closed by default"); `WithUnsafeOpenAccess` is refused with `WithAuth`. Without `WithAuth`, `serve` asks the rules whether a request with no user gets in (next section).
+
+## A rule that lets a request with no user in
+
+Before `serve` binds a port it asks the rule of every resource, once, in one read-only transaction, whether a request with no user (`Request{Actor: ""}`, not a visitor) may do anything: each operation and each move. The app is open when some rule says yes, and the start decides:
+
+- open and the address is not loopback (`localhost`, `127.0.0.0/8`, `::1`; no name is looked up): exit 2 and nothing is bound;
+- open on loopback: one warning;
+- closed: nothing is said, on any address.
+
+An app under `WithAuth` is not asked: the verifier must name an actor (an empty one is a 500) and a request with no token is a 401, so no request with no user reaches a rule. `New` and the stdio `mcp` command do not ask either. The question costs 0.26 ms on the memory store and 0.38 ms on PostgreSQL for 200 resources whose rules read nothing; a rule that reads costs one query for each distinct read, not for each call (the probe remembers what it read), so it adds nothing you can feel to a start.
+
+The probe asks with no record: `New`, `Old` and `IncludeDeleted` are empty. A rule whose answer for a request with no user depends on the record is not seen, and a rule that refuses such a request before it looks at anything else, `if req.Actor == "" { return z0.Deny(), nil }`, is the only one reliably closed. Only a `Deny` (or no rule) counts as closed: a rule that fails or panics for the probe counts as open and the message adds "the rule could not be shown to deny a request with no user". An error of the database is not a rule: the start exits 1 with it.
+
+```
+z0: invoices let a request with no user in (rule of invoice: get, list, create), and z0 would listen on 0.0.0.0:8080.
+  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make the rule refuse a request with no user (z0 init's Owned: set devNoLogin false)
+  for a trial only: Z0_ALLOW_NO_SIGN_IN=1
+```
+
+On loopback the same finding is a warning:
+
+```
+z0: warning: invoices let a request with no user in (rule of invoice: get, list, create); fine on this machine, refused outside it
+```
+
+`Z0_ALLOW_NO_SIGN_IN=1` (exactly `1`; any other value is exit 2) lets an open app listen outside loopback, as a container trial does, and warns at every start. It is an environment variable because it is a deployment's decision, not the code's:
+
+```
+z0: warning: Z0_ALLOW_NO_SIGN_IN=1: invoices are open to anyone who reaches 0.0.0.0:8080
+```
 
 ## What the API tells a client
 

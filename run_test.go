@@ -305,7 +305,7 @@ func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
 	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
 	exec(t, u, ddl, `ALTER INDEX skus_code_key RENAME TO skus_code_unique`)
 	a := start(t, envOf("DATABASE_URL", u), []Interface{Sku{}})
-	if errs := a.stderr.String(); strings.Contains(errs, "skus") {
+	if errs := a.stderr.String(); strings.Contains(errs, "skus_code") {
 		t.Errorf("a renamed index is a difference:\n%s", errs)
 	}
 	exec(t, u, `DROP INDEX skus_code_unique`, `CREATE UNIQUE INDEX skus_code_unique ON skus (code)`)

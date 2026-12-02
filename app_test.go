@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -347,106 +346,6 @@ func TestTheBindAddress(t *testing.T) {
 		if got != tc.want || (err != nil) != tc.err {
 			t.Errorf("%v: %q %v", tc.env, got, err)
 		}
-	}
-}
-
-// serveFor runs serve until the line "serving on" appears, then stops it; it returns the exit code and what it wrote.
-func serveFor(t *testing.T, getenv func(string) string) (int, string, string) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var out, errb syncBuffer
-	code := make(chan int, 1)
-	go func() { code <- run(ctx, nil, getenv, nil, &out, &errb, []Interface{Order{}}) }()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if strings.Contains(out.String(), "serving on") {
-			cancel()
-			return <-code, out.String(), errb.String()
-		}
-		select {
-		case c := <-code:
-			return c, out.String(), errb.String()
-		default:
-		}
-	}
-	t.Fatal("serve did not start")
-	return 0, "", ""
-}
-
-// A serve without WithAuth warns once, in true words, whether it binds every interface or loopback only.
-func TestServeWithoutAuthWarnsOnEveryBind(t *testing.T) {
-	const line = "z0: warning: no sign-in (WithAuth): requests with no user reach your rules, and the rule z0 init writes allows them while devNoLogin is true"
-	for _, env := range [][]string{
-		{"Z0_LISTEN", ":0"}, {"Z0_LISTEN", "127.0.0.1:0"}, {"PORT", "0"}, {"PORT", "0", "Z0_LISTEN", ":0"},
-	} {
-		code, out, errs := serveFor(t, envOf(append([]string{"Z0_STORE", "memory"}, env...)...))
-		if code != 0 || !strings.Contains(out, "serving on") || strings.Count(errs, line) != 1 {
-			t.Errorf("%v: %d %q %q", env, code, out, errs)
-		}
-		reach := strings.Count(errs, "z0: warning: anyone who reaches ")
-		if every := env[len(env)-1] == ":0"; (every && reach != 1) || (!every && reach != 0) {
-			t.Errorf("%v: the line that names the address %d times: %q", env, reach, errs)
-		}
-		if len(env) == 4 && !strings.Contains(errs, "using Z0_LISTEN") {
-			t.Errorf("both set: the line must say Z0_LISTEN wins: %q", errs)
-		}
-	}
-}
-
-// The line that names a bound address is for an address that is not loopback and a serve without WithAuth only.
-func TestWarnReachNamesANonLoopbackAddress(t *testing.T) {
-	for _, c := range []struct {
-		addr string
-		auth bool
-		want bool
-	}{
-		{"127.0.0.1:8080", false, false}, {"[::1]:8080", false, false},
-		{"0.0.0.0:8080", false, true}, {"[::]:8080", false, true}, {"10.1.2.3:8080", false, true},
-		{"0.0.0.0:8080", true, false}, {"10.1.2.3:8080", true, false},
-	} {
-		tcp, err := net.ResolveTCPAddr("tcp", c.addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var cfg config
-		if c.auth {
-			cfg.auth = &authConfig{}
-		}
-		var e syncBuffer
-		warnReach(&e, cfg, tcp)
-		if got := strings.Contains(e.String(), "anyone who reaches "+c.addr+" acts as no user"); got != c.want || (!c.want && e.String() != "") {
-			t.Errorf("%s auth %v: %q", c.addr, c.auth, e.String())
-		}
-	}
-}
-
-// An address that is not TCP (a socket the caller made) prints nothing and does not panic.
-func TestWarnReachIgnoresAnAddressThatIsNotTCP(t *testing.T) {
-	var e syncBuffer
-	warnReach(&e, config{}, &net.UnixAddr{Name: "/tmp/z0.sock", Net: "unix"})
-	if e.String() != "" {
-		t.Errorf("%q", e.String())
-	}
-}
-
-// The stdio mcp start warns the same line once; New prints nothing (an embedding program has its own login).
-func TestMCPWithoutAuthWarnsAndNewDoesNot(t *testing.T) {
-	var o, e syncBuffer
-	run(context.Background(), []string{"mcp"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Order{}})
-	if got := strings.Count(e.String(), "z0: warning: no sign-in (WithAuth)"); got != 1 {
-		t.Errorf("mcp: the warning %d times: %q", got, e.String())
-	}
-	if strings.Contains(o.String(), "warning") {
-		t.Errorf("the warning went to stdout, the MCP channel: %q", o.String())
-	}
-	var ne syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf("Z0_STORE", "memory"), &ne, newConfig([]Option{InMemory()}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	if strings.Contains(ne.String(), "no sign-in") {
-		t.Errorf("New path warned: %q", ne.String())
 	}
 }
 

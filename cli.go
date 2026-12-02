@@ -150,34 +150,30 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	if getenv("Z0_LISTEN") != "" && getenv("PORT") != "" {
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_LISTEN and PORT are both set: using Z0_LISTEN")
 	}
+	ack := getenv("Z0_ALLOW_NO_SIGN_IN")
+	if ack != "" && ack != "1" {
+		return fail(2, fmt.Sprintf("%s=%q: the only value is 1", allowNoSignIn, ack))
+	}
 	app, err := newApp(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return fail(exitCode(err), err)
 	}
 	defer app.Close()
+	// the app is open when some rule lets a request with no user in: asked before a port is bound, so a refusal binds nothing
+	open, err := app.openResources(ctx, rs, c)
+	if err != nil {
+		return fail(1, err)
+	}
+	text, refuse := noSignIn(open, addr, ack)
+	_, _ = io.WriteString(stderr, text)
+	if refuse {
+		return 2
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fail(1, err)
 	}
-	warnNoSignIn(stderr, c)
-	warnReach(stderr, c, ln.Addr())
 	return listen(ctx, app, ln, readTimeout, stdout, stderr)
-}
-
-// warnNoSignIn prints the line of every serve and stdio mcp start without WithAuth, loopback or not; New prints nothing: an embedding
-// program has its own login in its middleware.
-func warnNoSignIn(stderr io.Writer, c config) {
-	if c.auth == nil {
-		_, _ = fmt.Fprintln(stderr, "z0: warning: no sign-in (WithAuth): requests with no user reach your rules, and the rule z0 init writes allows them while devNoLogin is true")
-	}
-}
-
-// warnReach adds one line, naming the address, when serve binds one that is not loopback and there is no WithAuth: everyone who can
-// reach it acts as no user.
-func warnReach(stderr io.Writer, c config, addr net.Addr) {
-	if tcp, ok := addr.(*net.TCPAddr); ok && !tcp.IP.IsLoopback() && c.auth == nil {
-		_, _ = fmt.Fprintf(stderr, "z0: warning: anyone who reaches %s acts as no user; the rule z0 init writes allows that while devNoLogin is true\n", addr)
-	}
 }
 
 // bindAddr is where serve listens: Z0_LISTEN as given (host:port; ":8080" is every interface), or localhost:PORT, or localhost:8080.
@@ -394,7 +390,9 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		return fail(err)
 	}
 	defer app.Close()
-	warnNoSignIn(stderr, c)
+	if c.auth == nil && getenv("Z0_ACTOR") == "" { // no port, so no probe: the stdio user is the one Z0_ACTOR names
+		_, _ = fmt.Fprintln(stderr, "z0: warning: Z0_ACTOR is not set: requests have no user, and records you create have no owner; set Z0_ACTOR")
+	}
 	api := app.h
 	if app.snap != nil { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here
 		inner := api
