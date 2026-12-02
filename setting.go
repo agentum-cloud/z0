@@ -260,7 +260,7 @@ func (s *Setting[T]) what() string {
 // Get is the value in force: the stored one when the app has a settings store and it holds a value within the bounds declared now,
 // else Default. A setting that is not Live answers the value read at the start for the life of the process. A stored value that is
 // outside the bounds or does not decode is ignored, with one log line for each key and value. A context the app did not make, or
-// an app with no settings store, answers Default; so does a Setting not given to [WithSettings], with one log line.
+// an app with no settings store, answers Default; so does a valid Setting not given to [WithSettings], with one log line. A Setting not given to [WithSettings] whose declaration the start would refuse panics at its first Get.
 func (s *Setting[T]) Get(ctx context.Context) T {
 	snap := settingsFrom(ctx)
 	if snap == nil {
@@ -268,7 +268,9 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 	}
 	d, ok := snap.decls[s.Key]
 	if !ok || d.id != any(s) {
-		snap.unregistered(ctx, s.Key)
+		if err := snap.unregistered(ctx, s.Key, any(s), s.declFault); err != nil {
+			panic(err) // the declaration the start would refuse: a programming error, as at WithSettings
+		}
 		return s.Default
 	}
 	if v, ok := snap.value(s.Key, d.live); ok {
@@ -364,12 +366,12 @@ type settingSnap struct {
 
 	mu     sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
 	logged map[string]string // key: the (cut) value of the last refused value logged for it
-	unreg  map[string]bool   // the keys of a Get that is not registered, logged
+	unreg  map[any]error     // the settings of a Get that is not registered (one entry per Setting variable): their declFault, checked once
 }
 
 // newSettingSnap reads the stored values from src (none when it is nil) for the settings decls.
 func newSettingSnap(ctx context.Context, decls []settingDecl, src settingSource) (*settingSnap, error) {
-	n := &settingSnap{decls: make(map[string]settingDecl, len(decls)), logged: map[string]string{}, unreg: map[string]bool{}}
+	n := &settingSnap{decls: make(map[string]settingDecl, len(decls)), logged: map[string]string{}, unreg: map[any]error{}}
 	for _, d := range decls {
 		n.decls[d.key] = d
 	}
@@ -440,15 +442,20 @@ func (n *settingSnap) value(key string, live bool) (any, bool) {
 	return v, ok
 }
 
-// unregistered logs once for a key that a Get asks of a setting that is not registered with WithSettings.
-func (n *settingSnap) unregistered(ctx context.Context, key string) {
+// unregistered answers for a Get of a setting that is not registered with WithSettings: its declFault, checked once (id is the Setting,
+// fault its check), and one log line for the first Get of it.
+func (n *settingSnap) unregistered(ctx context.Context, key string, id any, fault func() error) error {
 	n.mu.Lock()
-	seen := n.unreg[key]
-	n.unreg[key] = true
-	n.mu.Unlock()
+	err, seen := n.unreg[id]
 	if !seen {
+		err = fault()
+		n.unreg[id] = err
+	}
+	n.mu.Unlock()
+	if !seen && err == nil {
 		slog.WarnContext(ctx, "z0: the setting is not registered with WithSettings: its default is used", "key", key)
 	}
+	return err
 }
 
 type settingsCtxKey struct{}

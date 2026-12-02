@@ -519,6 +519,8 @@ edits a line, Carol submits, Ana approves: refused. Ana edits herself: refused. 
 adds a line, Dan's agent submits, Ana approves: refused (every write is an agent's, but not all of Ana's). `TestAnApproverActingThroughAnAgentIsNotExempt`: Ana through her agent is refused even on her agent's own draft.
 The switch off is another rule: a company of one person that lets a writer approve returns `z0.Allow()` for the approval, and the set is still kept.
 
+An app with a Go `Policy` writes the four-eyes rule itself, as above; a policy engine's writers cell would fire the deny row on an empty set (a create, a get, a list), so the rule is the app's.
+
 z0 takes the `Via` from `Principal.Via` (a string) and records no other fact of a principal; the kind is not stored. The rule reads `req.Via` and `req.Kind`
 (`PrincipalFrom(ctx)` as above reads the scopes and claims too); nothing here makes only a person approve, since z0 cannot tell a person from an AI that holds
 the person's token ([auth.md](auth.md) "Who is calling"). An anonymous write (no actor) adds nobody. The set is the record of who wrote, not a promise that the

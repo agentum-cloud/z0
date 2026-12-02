@@ -524,7 +524,7 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 		h.forbidden(w, req, err)
 		return
 	}
-	if !errors.Is(err, context.Canceled) { // the client went away, nothing to look into
+	if _, ok := errors.AsType[*engine.MatchFailed](err); !ok && !errors.Is(err, context.Canceled) { // a Match failure is logged once, by the engine; a cancel: the client went away, nothing to look into
 		slog.ErrorContext(req.Context(), "z0: store error",
 			"resource", h.r.Name, "method", req.Method, "path", req.URL.Path, "error", err)
 	}

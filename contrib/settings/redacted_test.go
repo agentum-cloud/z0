@@ -191,3 +191,35 @@ func TestTheChangeEventCarriesNoValue(t *testing.T) {
 		}
 	}
 }
+
+// With the module registered, /openapi.json lists the Redacted key but none of its bounds, enum or default, and holds its OneOf value nowhere.
+func TestTheDocumentOfARedactedKeyHoldsNoBound(t *testing.T) {
+	g := newRig(t)
+	code, body := do(t, g.ts.URL, "admin", "GET", "/openapi.json", "")
+	if code != 200 || strings.Contains(body, secret) {
+		t.Fatalf("%d, the document holds the value: %v", code, strings.Contains(body, secret))
+	}
+	var doc struct {
+		S map[string]map[string]any `json:"x-z0-settings"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := doc.S["shop.net.hosts"]
+	if !ok || e["redacted"] != true {
+		t.Fatalf("the Redacted key is not listed as redacted: %v", e)
+	}
+	if _, ok := doc.S["shop.api.max_page"]["default"]; !ok {
+		t.Fatalf("an open key lost its default: %v", doc.S["shop.api.max_page"])
+	}
+	for _, m := range []string{"default", "minimum", "maximum", "enum"} {
+		if _, ok := e[m]; ok {
+			t.Errorf("the entry of a Redacted key has %q", m)
+		}
+		if s, _ := e["schema"].(map[string]any); s != nil {
+			if _, ok := s[m]; ok {
+				t.Errorf("the schema of a Redacted key has %q", m)
+			}
+		}
+	}
+}

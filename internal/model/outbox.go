@@ -4,7 +4,7 @@
 package model
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -76,7 +76,7 @@ type Message struct {
 func CheckTags(tags []string) error {
 	for _, t := range tags {
 		if strings.IndexByte(t, 0) >= 0 || !utf8.ValidString(t) {
-			return fmt.Errorf("a tag must be valid UTF-8 text without a NUL byte, got %q", t)
+			return errors.New("a tag must be valid UTF-8 text without a NUL byte")
 		}
 	}
 	return nil

@@ -37,6 +37,13 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `z0.WithUnsafeOpenAccess()` (Experimental): for a local experiment or a test, an app with no `Policy` serves with every record open to every caller, and prints `z0: warning: WithUnsafeOpenAccess: every record is open to every caller; never deploy it` at every start. Refused (exit 2, an error from `New`) together with `WithAuth` and with any resource that has a `Policy`, the text naming the resources. Never deploy it.
 - `z0 init` writes `z0/schema/owned.go`: the rule `Owned`, which a resource embeds (a method of the resource itself wins over the embedded one), and the constant `devNoLogin`, true so that the quickstart runs with no login: while it is true a request with no user is allowed, and a record it creates has no owner. Set it to false when you add a login, so that every user sees only their own records. The `examples/orders` app embeds it. docs/policy.md "Closed by default". Who may do what stays your rule; a policy engine that keeps rules as data is planned and ships when its engines are complete (no version is promised).
 
+### Fixed
+
+- A `Match` that panics or returns a tag that is not well formed is logged once, with the handler, the resource, the operation and the type of the panic, and never the panic value or the tag; the text of a refused tag no longer quotes it. It was logged twice, with the value.
+- A `Setting` not given to `WithSettings` is now checked at its first `Get` against the rules the start applies: an invalid declaration panics with the text the start would give, as a valid one answers its default and logs once, as before.
+- A test pins that a 40001 at the outbox INSERT of a write is retried with the write (the outbox INSERT was already inside the retry).
+- Tests pin that, with `contrib/settings` registered, the entry of a Redacted setting in `x-z0-settings` carries no bound, enum or default, and that under an app's own `Policy` a reset of a high-impact key stays a proposal until a person confirms it.
+
 ### Database
 
 - `z0_outbox` gains `handler text NOT NULL`, its key is `(id, handler)` and the index of the rows to deliver is `(handler, due_at, id)` (see Breaking). The conversion of the rows of v0.3.0 is SQL in docs/outbox.md; `migrate diff` does not write it.

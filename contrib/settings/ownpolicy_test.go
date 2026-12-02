@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
@@ -190,4 +191,29 @@ func TestTheRuleKeepsItsConfirmChecksUnderAnyHook(t *testing.T) {
 	if c := confirm("carol"); c != 200 {
 		t.Errorf("carol confirms: %d", c)
 	}
+}
+
+// A reset of a high-impact key stays a proposal under an app's allow-all Policy: the old value stays in force and a DELETE is refused,
+// an agent cannot confirm it, and a person does.
+func TestAResetOfAHighImpactKeyWaitsForAPersonUnderAnyPolicy(t *testing.T) {
+	h := newHIOf(t, Setting{})
+	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
+	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"50"}`)
+	h.waitProbe("50 5 false")
+	if c, m := h.call("ann", "DELETE", "/settings/"+id, ""); c != 422 {
+		t.Fatalf("a DELETE of a high-impact key in force: %d %v", c, m)
+	}
+	h.must(200, "agent7", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
+	if c, m := h.call("agent7", "PATCH", "/settings/"+id, `{"proposal":"none"}`); c != 403 && c != 422 {
+		t.Fatalf("an agent confirms a reset: %d %v", c, m)
+	}
+	time.Sleep(1300 * time.Millisecond) // the poll is a second: a reset applied by mistake would show by now
+	if got := h.probe(); got != "50 5 false" {
+		t.Fatalf("a reset in force before a person confirmed it: %q", got)
+	}
+	if _, m := h.call("carol", "GET", "/settings/"+id, ""); str(m, "proposal") != "reset" || str(m, "status") != "active" {
+		t.Fatalf("the reset did not stay pending: %v", m)
+	}
+	h.must(200, "carol", "PATCH", "/settings/"+id, `{"proposal":"none"}`)
+	h.waitProbe("10 5 false")
 }

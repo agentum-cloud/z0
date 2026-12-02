@@ -79,13 +79,22 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 	return nil
 }
 
+// MatchFailed is the failure of a handler's Match: it panicked or answered a tag the store cannot keep. match has logged it once, with
+// the handler's name and no value of the app, so the layer that answers 500 does not log it again.
+type MatchFailed struct{ Handler string }
+
+func (e *MatchFailed) Error() string {
+	return fmt.Sprintf("engine: the Match of the handler %q failed", e.Handler)
+}
+
 // match is the tags h.Match says of req: the request as a rule gets it (copies, with the writers cut out), its Old and New without
-// their Secret fields, so no handler sees what another changed and no tag is made of a Secret. A panic is an error, logged.
+// their Secret fields, so no handler sees what another changed and no tag is made of a Secret. A panic, or a tag that cannot be
+// kept, is a *MatchFailed, logged here once: the type of the panic and never its value, never a tag.
 func match(ctx context.Context, r model.Resource, h model.OutboxHandler, req model.Request) (tags []string, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			slog.ErrorContext(ctx, "z0: the Match of a handler panicked", "handler", h.Name, "resource", r.Name, "op", req.Op, "panic", p)
-			tags, err = nil, fmt.Errorf("engine: the Match of the handler %q panicked: %v", h.Name, p)
+			slog.ErrorContext(ctx, "z0: the Match of a handler panicked", "handler", h.Name, "resource", r.Name, "op", req.Op, "panic_type", fmt.Sprintf("%T", p))
+			tags, err = nil, &MatchFailed{h.Name}
 		}
 	}()
 	req = asked(req)
@@ -94,7 +103,12 @@ func match(ctx context.Context, r model.Resource, h model.OutboxHandler, req mod
 		or := r.Peers[o.Resource]
 		o.Old, o.New = model.Hide(or, o.Old), model.Hide(or, o.New)
 	}
-	return h.Match(req), nil
+	tags = h.Match(req)
+	if model.CheckTags(tags) != nil {
+		slog.ErrorContext(ctx, "z0: the Match of a handler answered a tag that cannot be stored (UTF-8 text without a NUL byte)", "handler", h.Name, "resource", r.Name, "op", req.Op)
+		return nil, &MatchFailed{h.Name}
+	}
+	return tags, nil
 }
 
 // bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers

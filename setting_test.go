@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -211,6 +212,27 @@ func TestASettingNotRegisteredAnswersItsDefault(t *testing.T) {
 	}
 	if n := strings.Count(b.String(), "not registered"); n != 2 {
 		t.Fatalf("%d lines: %s", n, b)
+	}
+}
+
+// A Setting not given to WithSettings is held to the same declaration rules at its first Get: an invalid one panics with the text the
+// start would refuse it with, a valid one answers its default.
+func TestAnInvalidUnregisteredSettingPanicsAtGet(t *testing.T) {
+	ctx := snapOf(t, nil, sMax)
+	bad := &Setting[int]{Key: "t.api.unreg", Default: 5, Min: 9, Max: 9}
+	want := bad.declFault().Error()
+	for range 2 { // the second Get answers from the cache and still panics
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), want) {
+					t.Fatalf("recovered %v, want %q", r, want)
+				}
+			}()
+			bad.Get(ctx)
+		}()
+	}
+	if v := (&Setting[int]{Key: "t.api.ok", Default: 5, Min: 1, Max: 9}).Get(ctx); v != 5 {
+		t.Fatalf("a valid unregistered setting answered %d", v)
 	}
 }
 
