@@ -179,6 +179,7 @@ authorization server for the scope and try again. Name every scope the operation
   An idempotent replay asks the get rule: a replay refused for scopes is the same 403.
 - `/mcp`: the hop to the API returns the 403 to the tool, so the agent reads the step-up in the problem document of the tool
   result (`code`, `scope`). The challenge on the HTTP response of `/mcp` itself is later (see [mcp.md](mcp.md)).
+- A `Hook` may ask for scopes too: it returns `z0.InsufficientScope` (wrapped or not) and is refused as a rule is: the 403 with the `scope` member and the challenge for a record the actor can get and on a create, the 404 of an absent id for a record the actor cannot get (the log line is the rule's). Any other error of a hook is its 422 `hook_refused`.
 - The header never appears on a hook's 422, a 400, a refused reference or an expand: a target whose rule asks for scopes is left
   out of the answer.
 - `InsufficientScope()` with no scope, or with one that is empty or holds a space, a quote, a backslash, a control character or a
@@ -194,7 +195,7 @@ Only with `WithAuth`; a service without it says nothing of this and its document
 
 - `/openapi.json` (which needs the token itself) declares `components.securitySchemes.bearer` (`type: http`, `scheme: bearer`), one top-level
   `security` that covers every operation, the response `401` of each operation (a shared `components.responses.Unauthorized`: a problem with
-  the `WWW-Authenticate` header) and `unauthorized` in the code enum (`insufficient_scope` and the `scope` member of the problem are listed with any policy, WithAuth or not; the `WWW-Authenticate` header of each 403 only with WithAuth). The 400 `invalid_header` and the 503 are the `default` answer. There is no
+  the `WWW-Authenticate` header) and `unauthorized` in the code enum (`forbidden`, `insufficient_scope` and the `scope` member of the problem, and the 403 of each write, are listed with any policy or any hook, WithAuth or not; the `WWW-Authenticate` header of each 403 only with WithAuth). The 400 `invalid_header` and the 503 are the `default` answer. There is no
   `openIdConnect` or `oauth2` scheme: z0 does not know the IdP; the 401 challenge names the metadata document, and that names the issuers.
 - The 401 carries `WWW-Authenticate: Bearer resource_metadata="<address of the RFC 9728 document>"`; the document lists `resource` and `issuers`.
 - The explorer page stays public; the server adds `<meta name="z0-auth" content="bearer">` to it, which shows a token field (a password input).

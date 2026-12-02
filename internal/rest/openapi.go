@@ -33,8 +33,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	rs = model.Link(rs)
 	edges := slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Inbound) > 0 })
-	policy := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.AnyPolicy })
-	var omit []string // the codes the service cannot answer with
+	policy := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.AnyPolicy || r.Hook != nil }) // a hook may refuse as a rule does
+	var omit []string                                                                                      // the codes the service cannot answer with
 	if !edges {
 		omit = append(omit, codeReferenced, model.CodeUnknownReference)
 	}
@@ -150,7 +150,7 @@ func bearerScheme(doc, paths obj, rs []model.Resource) {
 		for _, v := range item.(obj) {
 			if op, ok := v.(obj); ok { // "parameters" is a list, the rest are operations
 				op["responses"].(obj)["401"] = obj{"$ref": "#/components/responses/Unauthorized"}
-				if r403, ok := op["responses"].(obj)["403"].(obj); ok { // a rule that asks for scopes
+				if r403, ok := op["responses"].(obj)["403"].(obj); ok { // a rule or a hook that asks for scopes
 					r403["headers"] = obj{"WWW-Authenticate": obj{"description": `with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>"`, "schema": obj{"type": "string"}}}
 				}
 			}
@@ -215,7 +215,7 @@ func specOperation(r model.Resource, op operation) obj {
 		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",
 			"content": obj{mediaHyper: hyperContent}}
 	}
-	if r.AnyPolicy {
+	if r.AnyPolicy || r.Hook != nil {
 		responses["403"] = problemResp(textForbidden)
 	}
 	if op.Body != model.BodyNone {

@@ -247,7 +247,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 			if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Cause != nil && gerr == nil { // the 404 hides it: it is logged here, not by the API
 				cause := ref.Cause
 				if _, typed := errors.AsType[*model.ScopeError](cause); typed { // a rule may build its scopes from the hidden record: log none
-					cause = errors.New("a rule asked for scopes for a record the actor cannot get")
+					cause = errors.New("a rule or a hook asked for scopes for a record the actor cannot get")
 				}
 				slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", op, "error", cause)
 			}
@@ -255,14 +255,14 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		}
 		return nil, nil, false, err
 	}
-	// fault is hide for what the record or the hook caused (a refusal, an invalid record) and nothing else: any other error is the
+	// fault is hide for what the record or the hook caused (a refusal, a hook's scope refusal, an invalid record) and nothing else: any other error is the
 	// database's (a 40001 the Reader of the hook met), and the transaction it aborted could not answer hide's get, which would put
 	// 25P02 in its place and make the write unretryable.
 	fault := func(err error) (model.Record, model.Record, bool, error) {
-		if _, refused := errors.AsType[*HookRefusal](err); !refused {
-			if _, invalid := errors.AsType[*Invalid](err); !invalid {
-				return nil, nil, false, err
-			}
+		_, refused := errors.AsType[*HookRefusal](err)
+		_, denied := errors.AsType[*model.Refusal](err) // a hook that asks for scopes with z0.InsufficientScope
+		if _, invalid := errors.AsType[*Invalid](err); !refused && !denied && !invalid {
+			return nil, nil, false, err
 		}
 		return hide(err)
 	}

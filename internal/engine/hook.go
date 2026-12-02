@@ -21,8 +21,8 @@ type HookRefusal struct{ Msg string }
 func (e *HookRefusal) Error() string { return e.Msg }
 
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
-// record it leaves, or an error: a *Refused when the hook refused (or panicked: logged, never shown, as a rule that panics is),
-// an *Invalid when the record fails its Check after the hook. The system fields are the engine's: the hook's change to any of
+// record it leaves, or an error: a *HookRefusal when the hook refused (or panicked: logged, never shown, as a rule that panics is),
+// a *model.Refusal when it asked for scopes (see callHook), an *Invalid when the record fails its Check after the hook. The system fields are the engine's: the hook's change to any of
 // them is undone, so a hook cannot move a write to another id or version. A resource with no hook returns rec as it is.
 func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (model.Record, error) {
 	if r.Hook == nil {
@@ -92,7 +92,7 @@ func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]ma
 }
 
 // refuseHook gives the hook of r the stored record old of a delete or a restore. The hook may only refuse: an error it returns is a
-// *HookRefusal, and a change it makes to its copy of the record is refused too (a fixed text, one log line at error level, never a
+// *HookRefusal (a *model.Refusal for z0.InsufficientScope, as callHook), and a change it makes to its copy of the record is refused too (a fixed text, one log line at error level, never a
 // 500), so its author learns at once that a change is not kept. A resource with no hook refuses nothing.
 func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, old model.Record) error {
 	if r.Hook == nil {
@@ -114,7 +114,8 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 }
 
 // callHook calls the hook of r with rec. An error of the Reader the hook read through is the database's: it is returned as it is
-// (the Store may run the transaction again), whatever the hook did with it.
+// (the Store may run the transaction again), whatever the hook did with it. An error the hook returns is a *HookRefusal (a 422), but
+// z0.InsufficientScope is a *model.Refusal that names the scopes, as a rule's scope refusal is (a 403, or a 404 where the actor may not know the record).
 func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
 	req = asked(req)
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
@@ -142,6 +143,9 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		}
 	}()
 	if err := r.Hook(hctx, req, rec); err != nil {
+		if _, ok := errors.AsType[*model.ScopeError](err); ok { // z0.InsufficientScope: refused as the rule's scope refusal is
+			return &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
+		}
 		return &HookRefusal{Msg: err.Error()}
 	}
 	return nil

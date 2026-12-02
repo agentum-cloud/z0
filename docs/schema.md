@@ -281,6 +281,7 @@ The same hook is in `examples/policy`, and runs there. The contract:
 - `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
   it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
   for a create). The hook changes nothing else but through the `Writer` below.
+- An error it returns is the 422 `hook_refused` with its text. `z0.InsufficientScope(scopes...)` (wrapped or not) is the exception: it refuses as a rule that asks for scopes does (403 `insufficient_scope`, the `scope` member and the step-up challenge, [policy.md](policy.md#what-a-rule-sees-of-a-write)), and a record the actor cannot get answers the 404 of any refusal.
 - It can read: `z0.ReaderFrom(ctx)` is the `Reader` a rule gets (`Get`, `List`; raw, no policy applies), in the transaction of the write,
   so a record the write or the item before it in a `/batch` changed is read as changed (there is no memo). It is valid only inside
   the hook call: a `Reader` the hook keeps answers an error afterwards. Return an error of the `Reader` as it is, so that a
@@ -336,14 +337,14 @@ The same hook is in `examples/policy`, and runs there. The contract:
 - Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
   other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
   that record must be in the scope of the rule.
-- An error of the hook is a 422 with code `hook_refused` and the text of the error, which is sent to the client: keep data out of it. Where the
+- An error of the hook is a 422 with code `hook_refused` and the text of the error, which is sent to the client: keep data out of it (`z0.InsufficientScope` is the exception above: a 403 with its challenge). Where the
   actor cannot get the record (a write to an id) it is the 404 of any refusal, and the text is not sent. A hook that panics
   refuses with the text "the hook failed" and the panic is logged at error level, never a 500. A record that fails its fields after the hook is
   the usual 400 `invalid_record`.
 - A field the hook fills must be `Optional()` or have a `Default`: a body is checked for required fields before the engine, so it is
   a 400 before the hook runs.
 - A delete and a restore run the hook **to refuse only**: `req.Op` is `z0.OpDelete` or `z0.OpRestore`, `req.Old` and `rec` are the stored record
-  (`rec` a copy), and an error is the 422 `hook_refused` with its text ("a posted invoice cannot be deleted"). A change the hook makes to
+  (`rec` a copy), and an error is the 422 `hook_refused` with its text ("a posted invoice cannot be deleted"; `z0.InsufficientScope` is the 403 or the 404 as above). A change the hook makes to
   `rec` is refused too: a 422 `hook_refused` with the text "the hook may only refuse a delete" (or restore) and one log line at error level,
   never a 500, so its author learns at once. Where the actor cannot get the record it is the 404 of any refusal. A restore of a record that is
   live changes nothing and asks no hook. An idempotent replay (the same `Idempotency-Key`) runs no hook. The probe that draws a hypermedia

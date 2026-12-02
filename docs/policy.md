@@ -82,12 +82,12 @@ resource, and a forgotten one is closed, not open.
   *get* the record, which means that a GET of it would return it: the rule is asked once more for a live record
   (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`), and the
   scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
-  has no record to hide and is always 403 (or the 422 of its hook).
+  has no record to hide and is always 403 (or the 422 of its hook, or the 403 `insufficient_scope` of a hook that asks for scopes).
 - **a rule that asks for scopes** (`z0.InsufficientScope`, see [auth.md](auth.md)): a refusal like a denial, everywhere. Its reason
   (403 `insufficient_scope`, the `scope` member, the `WWW-Authenticate` challenge) is shown only after the rule above: a write to a
   record the actor cannot get answers 404 without it, so only a create shows it when the token lacks the read scope too. A get
   and a list ask the rule before any row is read, so a get rule that asks for scopes answers 403 for every id. When the 404 hides
-  the refusal, the log says only that a rule asked for scopes for a record the actor cannot get: a rule may build its scopes from the record.
+  the refusal, the log says only that a rule or a hook asked for scopes for a record the actor cannot get: a rule may build its scopes from the record.
 - **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
   policy's: when a rule's answer changes, the cursors made before it stop working.
@@ -104,9 +104,11 @@ resource, and a forgotten one is closed, not open.
 A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the rule, so
 the rule and its scope see the record the hook left: a hook that fills the owner from the actor is tested by the scope as filled.
 A hook that returns an error refuses the write with a 422 `hook_refused` and its text, where the actor can get the record, and
-with the 404 of any refusal where not (the text is then not sent). The hook is not asked about an absent id. On a delete and a restore it is asked
+with the 404 of any refusal where not (the text is then not sent). A hook that returns `z0.InsufficientScope` (wrapped or not)
+refuses as a rule that asks for scopes does, with the same visibility: the 403 `insufficient_scope` with the `scope` member and the
+challenge where the actor can get the record (and on a create), the 404 where not, with the log line of the rule; a scope the challenge cannot carry is the 403 `forbidden`, logged. The hook is not asked about an absent id. On a delete and a restore it is asked
 too, to refuse only (`Request.Op` is `OpDelete` or `OpRestore`, see schema.md). A resource that is closed (a policy exists elsewhere, none here) still runs its hook on a create,
-and the answer to a create its hook refuses is a 422, not the 403 of the closed resource. A record that fails its fields after
+and the answer to a create its hook refuses is a 422, not the 403 of the closed resource (the 403 `insufficient_scope` of `z0.InsufficientScope` excepted). A record that fails its fields after
 the hook is the 400 `invalid_record` of any record that fails them (a 404 where the actor cannot get it).
 
 `req.Old` is the record as it is stored, read raw (before any scope), and `req.New` the record the write would leave:
@@ -544,7 +546,7 @@ attributes (the teams of the actor) and build them.
   allow), `delete` and `restore` as the rule sees them, and `create` of the collection with `New` nil (a rule that reads `New` of
   a create must not fail on nil). A `Deny`, or a scope that leaves the record out, leaves the control out; an error, a panic
   (logged once per call) and `InsufficientScope` keep it, so a client that sends the request gets the 403 that carries the
-  step-up. The offer is no promise: the probe runs no Hook, and a hook, a unique index, a stale version or the clock can still
+  step-up. The offer is no promise: the probe runs no Hook, so a control that a hook would refuse (with a 422, or with the 403 of `z0.InsufficientScope`) is offered, and a hook, a unique index, a stale version or the clock can still
   refuse the write, so nothing here says that an offered control is accepted. A rule runs once for each control of each record,
   so a rule with a side effect has it on a read.
   Cost: each distinct row a rule reads is one round trip, so the cost of a list grows with the latency of the database. Measured

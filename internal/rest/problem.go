@@ -175,7 +175,7 @@ func WithMetadata(ctx context.Context, url string) context.Context {
 	return context.WithValue(ctx, metadataKey{}, url)
 }
 
-// forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule returned
+// forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule or a hook returned
 // z0.InsufficientScope; model.Refusal.Scopes holds them valid) is the code insufficient_scope with the member scope, and, under
 // WithAuth, the challenge of RFC 6750 section 3.1 that lets a client ask for them. The engine has already turned a refusal of a
 // record the actor cannot get into a 404, so the reason shows only here, on a record the actor can see (or on a create, a get
