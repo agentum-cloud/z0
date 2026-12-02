@@ -44,6 +44,7 @@ const (
 	BodyPatch           // a JSON Merge Patch of them
 	BodyMove            // an object of the input fields of a move (and the field it ends in, for a MoveAny)
 	BodyBatch           // a list of operations
+	BodyFile            // the raw bytes of a file (an upload)
 )
 
 // ResultKind is what an operation answers with.
@@ -122,7 +123,8 @@ type Operation struct {
 	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
 	Hooked     bool // the Hook of the resource runs on its record: a refusal is a 422
 	Outcomes   []Outcome
-	Move       *Move // the move this row is, nil for any other
+	Move       *Move  // the move this row is, nil for any other
+	Field      string // for an upload: the File field it is for
 
 	Effect Effect   // what it does to the world: read, write, high_impact (a move that carries HighImpact) or external (reserved)
 	From   []string // for a move: the values of its field it can start from (empty for a move from any value)
@@ -151,6 +153,9 @@ func Catalogue(r Resource) []Operation {
 	for _, m := range r.Moves {
 		rows = append(rows, moveRow(r, m))
 	}
+	for _, f := range r.FileFields() {
+		rows = append(rows, uploadRow(r, f))
+	}
 	for i, o := range rows {
 		op, move := Op(o.Name), ""
 		edge := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref })
@@ -160,6 +165,9 @@ func Catalogue(r Resource) []Operation {
 			rows[i].From, rows[i].To = slices.Clone(o.Move.From), o.Move.To
 		}
 		rows[i].Scope = r.scopeFor(op, move)
+		if o.Body == BodyFile {
+			rows[i].Scope = r.Plural + ":create" // or ":update": the upload route accepts either
+		}
 		rows[i].describe(r, edge)
 	}
 	return rows
@@ -168,7 +176,7 @@ func Catalogue(r Resource) []Operation {
 // describe sets what follows from the row: its Effect and its Errors. edge says its body can name a record of another resource.
 func (op *Operation) describe(r Resource, edge bool) {
 	op.Effect = EffectRead
-	if op.Writes {
+	if op.Writes || op.Body == BodyFile { // an upload writes a file, not a record: it is no row of a batch
 		op.Effect = EffectWrite
 	}
 	if op.Move != nil && op.Move.HighImpact || op.Move == nil && op.Name == string(OpDelete) && slices.Contains(r.HighImpact, OpDelete) {
@@ -186,13 +194,14 @@ func (op *Operation) describe(r Resource, edge bool) {
 		}
 	}
 	add(op.Method == "GET", "invalid_query") // a list refuses a parameter it does not know; a get answers 200 to one, but ?expand=x is refused, an edge or not
-	add(op.Body != BodyNone, "invalid_body", "unsupported_media")
+	add(op.Body != BodyNone && op.Body != BodyFile, "invalid_body", "unsupported_media")
 	add(op.Version, "precondition_failed", "precondition_required")
 	add(op.Version || op.Idempotent, "invalid_header")
 	add(op.Idempotent, "key_reused")
 	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyMove), CodeUnknownReference)
 	add(op.Hooked && r.Hook != nil, "hook_refused") // a resource with no Hook never answers it
 	add(op.Writes, "contention", "outcome_unknown", "database_refused")
+	add(op.Body == BodyFile, "invalid_body", "unsupported_media", "body_too_large", "contention", "outcome_unknown", "forbidden", "insufficient_scope")
 	add(op.Body == BodyBatch, "invalid_operation", "precondition_required", "invalid_record", "forbidden") // what the operations it holds answer
 	add(op.Body == BodyBatch && r.Hook != nil, "hook_refused")
 	add(op.Body == BodyBatch && edge, "referenced", CodeUnknownReference)
@@ -295,4 +304,14 @@ func moveRow(r Resource, m Move) Operation {
 func words(id string) string {
 	w := strings.ReplaceAll(id, "_", " ")
 	return strings.ToUpper(w[:1]) + w[1:]
+}
+
+// uploadRow is the row of the upload of a File field: POST /{plural}/{field}/upload with the raw bytes, answered 201 with the
+// file's metadata. It writes no record (Writes is false: no batch holds it, no control offers it).
+func uploadRow(r Resource, f Field) Operation {
+	return Operation{
+		Name: "upload_" + f.Name, ID: "upload_" + r.Name + "_" + f.Name, Method: "POST", Path: "/" + f.Name + "/upload", On: OnCollection,
+		Summary: "upload the bytes of the file field " + f.Name + " (the raw body; Content-Disposition names the file)",
+		Body:    BodyFile, Field: f.Name, Success: 201, SuccessMsg: "the file is stored; its metadata",
+	}
 }

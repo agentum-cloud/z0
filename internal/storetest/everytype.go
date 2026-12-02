@@ -34,6 +34,9 @@ var samples = map[model.Type][2]any{
 var specimen = func() model.Resource {
 	r := model.Resource{Name: "specimen", Plural: "specimens"}
 	for ty := range model.TypeCount {
+		if ty == model.File {
+			continue // its column holds the id of a row of z0_files (a foreign key), which the file tests of each store cover
+		}
 		f := model.Field{Name: "v_" + ty.String(), Type: ty, Optional: true}
 		switch ty {
 		case model.Decimal:

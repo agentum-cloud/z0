@@ -67,6 +67,9 @@ type Field struct {
 	// Strict, on an Enum with a Default and a move, says the value changes only by a declared edge or, for a value that is no longer
 	// one of Enum, back to the Default; a record starts at the Default.
 	Strict bool
+	// MaxSize and Accept are for a File field: the most bytes of an upload, and the exact media types it takes.
+	MaxSize int64
+	Accept  []string
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
@@ -177,6 +180,9 @@ func Violation(f Field, v any) (code, why string) {
 // validateRules returns the first fault in what the field declares beyond its type.
 func (f Field) validateRules() error {
 	if err := f.secretFault(); err != nil {
+		return err
+	}
+	if err := f.fileFault(); err != nil {
 		return err
 	}
 	if (f.Type == Ref) != (f.Target != "") || f.Inverse != "" && f.Type != Ref {

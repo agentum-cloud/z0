@@ -17,7 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Text], [Date], [Decimal], [IP], [CIDR], [Email], [Phone], [URL], [Domain]
+// Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Text], [Date], [Decimal], [IP], [CIDR], [Email], [Phone], [URL], [Domain], [File]
 // and [Enum] only.
 type Field interface {
 	build() (model.Field, pos, error)
@@ -141,6 +141,25 @@ func URL(name string) *FieldBuilder { return newField(name, model.URL) }
 
 // Domain is a domain name.
 func Domain(name string) *FieldBuilder { return newField(name, model.Domain) }
+
+// File is a file a client uploads first (POST /{plural}/{name}/upload) and the record names later. It needs MaxSize and Accept, and it is
+// read-only to a client: a write that names it answers like one that names a [FieldBuilder.Generated] field. It cannot be Filter, Sort, Unique or
+// Secret, or have a Default. Its column holds the id of the file; the bytes are held by the [Storage].
+func File(name string) *FieldBuilder {
+	b := newField(name, model.File)
+	b.f.Generated, b.f.Optional = true, true
+	return b
+}
+
+// MaxSize is the most bytes a File takes, 1 to 1 GiB (1<<30); an upload over it answers 413. It is an error of the schema on any other field.
+func (b *FieldBuilder) MaxSize(n int64) *FieldBuilder { b.f.MaxSize = n; return b }
+
+// Accept lists the exact media types a File takes, such as "image/png": no wildcard and no parameter, since image/* would let a browser
+// show an SVG inline. An upload with another Content-Type answers 415. It is an error of the schema on any other field.
+func (b *FieldBuilder) Accept(types ...string) *FieldBuilder {
+	b.f.Accept = slices.Clone(types)
+	return b
+}
 
 // Enum is a text field with a list of the only values it may have; [FieldBuilder.Values] gives the list.
 func Enum(name string) *FieldBuilder {

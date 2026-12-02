@@ -22,6 +22,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		URL:     "https://example.com",
 		Domain:  "example.com",
 		Ref:     "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
+		File:    "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
 		Text:    "a\nb",
 		Date:    "2026-11-28",
 		Decimal: "12.50",

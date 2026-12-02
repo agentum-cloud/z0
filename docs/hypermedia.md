@@ -169,18 +169,19 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `phone` | string | E.164: `+` and 2 to 15 digits, the first not 0 |
 | `url` | string | an absolute `http` or `https` URL with a host, at most 2048 bytes |
 | `domain` | string | a host name of at least two labels, at most 253 bytes, the last not all digits |
-| `text` | string | any long text, at most 1,048,576 characters unless `maxLength` says less; no index, so it is filtered by equality only and never sorted |
+| `text` | string | any long text, at most 1,048,576 characters unless `maxLength` says less; no index: filtered by equality only, never sorted |
 | `date` | string | a calendar day `YYYY-MM-DD`, years 0001 to 9999; a time or an offset in it is refused |
 | `decimal` | string | an exact number as text, such as `"12.50"`: at most the field's precision in digits and its scale after the point, answered with exactly that scale; never a JSON number |
 | `ip` | string | an IPv4 or IPv6 address with no zone, answered in its canonical form; a prefix such as `10.0.0.1/8` is refused |
 | `cidr` | string | an IP network such as `10.0.0.0/8`, with no host bits set |
-| `ref` | string | the id of a live record of another resource (an edge): a UUID, answered in lower case; a record that is not there or is deleted answers 400 `unknown_reference` |
+| `file` | string | the id of a stored file, set by its upload |
+| `ref` | string | the id of a live record of another resource (an edge): a UUID in lower case; a record that is not there or is deleted answers 400 `unknown_reference` |
 
-In a query string a value is its JSON form as text: a number in decimal, `true` or `false`, a time as above; a `date`, `decimal`, `ip` or `cidr` as its text.
+In a query string a value is its JSON form as text: a number in decimal, `true` or `false`, a time as above, a `date`, `decimal`, `ip` or `cidr` as it is.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type; absent without one), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` only on a control that pays, deletes or sends outside). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` on a control that pays, deletes or sends outside). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|

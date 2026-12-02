@@ -16,9 +16,12 @@ import (
 // port; no wildcard): a page of another site that makes the browser resolve its own name to the address of this service (DNS
 // rebinding) is then read as same-origin, and would read and delete every record. A deploy behind a proxy that forwards the Host
 // of its public name lists that name. Every connection also has the cross-origin protection of net/http: a write that a browser
-// sends from another origin is refused, a request without Origin or Sec-Fetch-Site (curl, a program, an MCP client) is not.
-func Guard(h http.Handler, hosts []string) http.Handler {
+// sends from another origin is refused (but for the exact origins of origins, from Z0_TRUSTED_ORIGINS), a request without Origin or Sec-Fetch-Site (curl, a program, an MCP client) is not.
+func Guard(h http.Handler, hosts []string, origins ...string) http.Handler {
 	cop := http.NewCrossOriginProtection()
+	for _, o := range origins { // validated by the caller: a bad one is a start error, never a silent drop
+		_ = cop.AddTrustedOrigin(o)
+	}
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		problem(w, http.StatusForbidden, codeInvalidOrigin, "a browser request from another origin cannot write here")
 	}))

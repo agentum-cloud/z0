@@ -64,6 +64,11 @@ func attach(o model.Operation) operation {
 		}
 		return op
 	}
+	if o.Body == model.BodyFile {
+		field := o.Field
+		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.upload(w, req, field) }
+		return op
+	}
 	switch o.Name {
 	case "list":
 		op.serve = resourceHandler.list

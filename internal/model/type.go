@@ -37,6 +37,7 @@ const (
 	IP        // an IPv4 or IPv6 address
 	CIDR      // an IP network, with no host bits set
 	Ref       // the id of a record of another resource, held by an edge
+	File      // the id of a row of z0_files: a file uploaded first and claimed by the record
 	TypeCount // the number of types, not a type
 )
 
@@ -285,6 +286,13 @@ var Types = map[Type]typeInfo{
 	Ref: {
 		Name:    "ref",
 		Form:    "the id of a record, a UUID such as 3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
+		Schema:  map[string]any{"type": "string", "format": "uuid"},
+		Check:   str(false, func(s string) bool { _, ok := UUIDBytes(s); return ok }),
+		SqlType: "uuid", codec: uuidCodec, Normalize: strings.ToLower,
+	},
+	File: {
+		Name:    "file",
+		Form:    "the id of an uploaded file, a UUID such as 3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c",
 		Schema:  map[string]any{"type": "string", "format": "uuid"},
 		Check:   str(false, func(s string) bool { _, ok := UUIDBytes(s); return ok }),
 		SqlType: "uuid", codec: uuidCodec, Normalize: strings.ToLower,

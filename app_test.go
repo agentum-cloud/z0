@@ -400,3 +400,41 @@ func TestHealthzIsOutsideThePolicyAndBehindTheHostGuard(t *testing.T) {
 		t.Errorf("Host evil.example: %d %s", c, b)
 	}
 }
+
+// An origin of Z0_TRUSTED_ORIGINS may write from a browser; any other origin still gets 403 invalid_origin.
+func TestATrustedOriginMayWriteFromABrowser(t *testing.T) {
+	t.Setenv("Z0_TRUSTED_ORIGINS", " https://app.example.com , ")
+	_, ts := memoryApp(t, []Interface{Order{}})
+	_, b := send(t, "POST", ts.URL+"/orders", `{}`, "", "Origin", "https://app.example.com", "Sec-Fetch-Site", "cross-site")
+	if strings.Contains(b, "invalid_origin") {
+		t.Errorf("a trusted origin: %s", b)
+	}
+	for _, o := range []string{"https://evil.example.com", "http://app.example.com", "https://app.example.com:8443"} {
+		if c, b := send(t, "POST", ts.URL+"/orders", `{}`, "", "Origin", o, "Sec-Fetch-Site", "cross-site"); c != 403 || !strings.Contains(b, "invalid_origin") {
+			t.Errorf("origin %s: %d %.200s", o, c, b)
+		}
+	}
+}
+
+// An entry of Z0_TRUSTED_ORIGINS that is no bare http or https origin is refused at start (exit 2), naming the entry.
+func TestAMalformedTrustedOriginIsRefusedAtStart(t *testing.T) {
+	for _, bad := range []string{"*", "*.example.com", "app.example.com", "ftp://x.example.com", "https://x.example.com/path", "https://x.example.com/", "https://u@x.example.com", "https://x.example.com?q=1", "https://", "https://*.example.com", "HTTPS://app.example.com", "https://App.Example.com", "https://a.com:99999", "https://a.com:0", "https://a.com:", "https://a.com?", "https://a.com#", "https://a.com#x", "https://a.*.com"} {
+		t.Setenv("Z0_TRUSTED_ORIGINS", "https://ok.example.com,"+bad)
+		_, err := New([]Interface{Order{}}, InMemory())
+		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) {
+			t.Errorf("%q: %v", bad, err)
+		}
+		if code, _, errs := do(t, envOf("Z0_STORE", "memory", "Z0_TRUSTED_ORIGINS", bad), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "Z0_TRUSTED_ORIGINS") {
+			t.Errorf("Run with %q: exit %d %q", bad, code, errs)
+		}
+	}
+}
+
+// the origins a browser sends are accepted: a name, a port from 1 to 65535, an IP in brackets
+func TestTrustedOriginsAcceptsWhatABrowserSends(t *testing.T) {
+	list := "https://app.example.com, http://localhost:3000,https://a.example.com:65535,http://[::1]:8080,http://127.0.0.1"
+	got, err := trustedOrigins(list)
+	if err != nil || len(got) != 5 {
+		t.Fatalf("%v: %v", got, err)
+	}
+}

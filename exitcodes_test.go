@@ -37,6 +37,8 @@ func TestTheExitCodes(t *testing.T) {
 		{"a DATABASE_URL that is no URL", []string{"DATABASE_URL", "%"}, nil, 2},
 		{"PORT=abc", with("PORT", "abc"), nil, 2},
 		{"PORT=70000", with("PORT", "70000"), nil, 2},
+		{"Z0_TRUSTED_ORIGINS that is no origin", with("Z0_TRUSTED_ORIGINS", "https://app.example.com/path"), nil, 2},
+		{"Z0_TRUSTED_ORIGINS without a scheme", with("Z0_TRUSTED_ORIGINS", "app.example.com"), nil, 2},
 		{"Z0_LISTEN without a port", with("Z0_LISTEN", "localhost"), nil, 2},
 		{"Z0_SCHEMA_CHECK=foo with Z0_STORE=memory", with("Z0_SCHEMA_CHECK", "foo"), nil, 2},
 		{"Z0_SCHEMA_CHECK=foo with a database", []string{"DATABASE_URL", "postgres://x", "Z0_SCHEMA_CHECK", "foo"}, nil, 2},

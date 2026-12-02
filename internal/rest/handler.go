@@ -69,7 +69,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
 	for _, r := range rs {
-		h := resourceHandler{r: r, ops: operations(r), store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
+		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -189,6 +189,7 @@ type resourceHandler struct {
 	plurals    map[string]string // the plural of every resource, by name, for the links of edges
 	r          model.Resource
 	store      model.Store
+	files      *files                   // the storage and rows of the files, nil without WithFiles
 	params     map[string]model.Param   // filter parameters by name
 	sorts      map[string]model.SortKey // sort keys by name
 	sortNames  []string
@@ -308,6 +309,8 @@ func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 	switch {
 	case op.run != nil:
 		return h.run(op), nil
+	case op.serve != nil && op.Body == model.BodyFile && h.files == nil:
+		return nil, fmt.Errorf("z0: %s has a File field, so the handler needs rest.WithFiles", h.r.Name)
 	case op.serve != nil:
 		return func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }, nil
 	}

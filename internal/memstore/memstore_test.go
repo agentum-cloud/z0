@@ -39,3 +39,5 @@ func TestUnknownResource(t *testing.T) {
 		t.Error("a write to an unknown resource did not fail")
 	}
 }
+
+func TestMemoryFiles(t *testing.T) { storetest.RunFiles(t, newMemory) }

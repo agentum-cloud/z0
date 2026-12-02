@@ -33,6 +33,9 @@ type memStore struct {
 	unique map[string][]uniq // the unique indexes of each resource
 	keys   map[[2]string]model.KeyRecord
 	outbox outbox
+
+	filesOnce sync.Once
+	files     *fileRows
 }
 
 // New returns a Store that lives in memory, for tests and demos. It enforces

@@ -60,7 +60,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		return nil, err
 	}
 	for _, t := range extra {
-		if err := s.needTable(ctx, t.Name, "the outbox of the handler"); err != nil {
+		if err := s.needTable(ctx, t.Name, "an extra table (the outbox of a handler, the files)"); err != nil {
 			return nil, err
 		}
 	}

@@ -41,6 +41,7 @@ type config struct {
 	settingSrc  settingSource                     // where the stored values come from: none until a module gives one
 	settingsRes string                            // WithSettingsResource: the resource that holds the overrides
 	openAccess  bool                              // WithUnsafeOpenAccess
+	storage     Storage                           // WithStorage; nil for the default of the store
 }
 
 // WithUnsafeOpenAccess lets an app that declares no [Rule] serve: every resource is then open to every caller, as the API was
@@ -94,12 +95,17 @@ func (c config) checkOpen(rs []model.Resource, stderr io.Writer) error {
 	return nil
 }
 
-// extra is the tables beyond the resources': the outbox, when a handler is registered.
-func (c config) extra() []model.Table {
-	if len(c.handlers) == 0 {
-		return nil
+// extra is the tables beyond the resources': the outbox, when a handler is registered, and the two tables of the files, when a
+// resource has a File field.
+func (c config) extra(rs []model.Resource) []model.Table {
+	var ts []model.Table
+	if len(c.handlers) > 0 {
+		ts = append(ts, model.OutboxTable)
 	}
-	return []model.Table{model.OutboxTable}
+	if model.HasFile(rs) {
+		ts = append(ts, model.FilesTable, model.FileChunksTable)
+	}
+	return ts
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.

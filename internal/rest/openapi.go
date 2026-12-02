@@ -198,6 +198,12 @@ func specOperation(r model.Resource, op operation) obj {
 	case model.BodyCreate: // the one write that may carry an id
 		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}
+	case model.BodyFile: // the raw bytes, under one of the types the field accepts
+		content := obj{}
+		for _, t := range mustField(r, op.Field).Accept {
+			content[t] = obj{"schema": obj{"type": "string", "format": "binary"}}
+		}
+		o["requestBody"] = obj{"required": true, "content": content}
 	case model.BodyMove:
 		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}} // no body is the empty object
 	case model.BodyPatch: // a merge patch may be sent as plain JSON too
@@ -218,7 +224,11 @@ func specOperation(r model.Resource, op operation) obj {
 	if r.AnyPolicy || r.Hook != nil {
 		responses["403"] = problemResp(textForbidden)
 	}
-	if op.Body != model.BodyNone {
+	if op.Body == model.BodyFile {
+		f := mustField(r, op.Field)
+		responses["413"] = problemResp(fmt.Sprintf("the file is larger than %d bytes", f.MaxSize))
+		responses["415"] = problemResp("the Content-Type is not one of " + strings.Join(f.Accept, ", ") + ", or the body is HTML or XML under another type")
+	} else if op.Body != model.BodyNone {
 		responses["413"] = problemResp("the body is larger than 4,259,840 bytes")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
@@ -250,6 +260,11 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 	headers := obj{}
 	if op.Idempotent && op.Result != model.ResultNone {
 		headers["Idempotent-Replayed"] = obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
+	}
+	if op.Body == model.BodyFile {
+		resp["content"] = obj{"application/json": obj{"schema": obj{"type": "object", "required": []string{"id", "name", "size", "content_type", "sha256"}, "properties": obj{
+			"id": obj{"type": "string", "format": "uuid"}, "name": obj{"type": "string"}, "size": obj{"type": "integer"}, "content_type": obj{"type": "string"}, "sha256": obj{"type": "string"}}}}}
+		return resp
 	}
 	switch op.Result {
 	case model.ResultRecord:

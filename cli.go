@@ -78,7 +78,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return exitCode(err)
 		}
-		ddl, err := migrate.DDL(rs, c.extra()...)
+		ddl, err := migrate.DDL(rs, c.extra(rs)...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
@@ -343,7 +343,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	cfg := migrate.Config{Dir: *dir, DevURL: url}
 	switch sub {
 	case "diff":
-		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra()...)
+		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra(rs)...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
@@ -367,7 +367,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 			return 1
 		}
 	case "check":
-		if err := migrate.Check(ctx, cfg, rs, c.extra()...); err != nil {
+		if err := migrate.Check(ctx, cfg, rs, c.extra(rs)...); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
 		}

@@ -66,7 +66,7 @@ func newDB(t testing.TB, rs []model.Resource) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 
-	ddl, err := migrate.DDL(rs, model.OutboxTable)
+	ddl, err := migrate.DDL(rs, model.OutboxTable, model.FilesTable, model.FileChunksTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +94,7 @@ func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.St
 
 func TestStore(t *testing.T)       { storetest.Run(t, newStore) }
 func TestStoreOutbox(t *testing.T) { storetest.RunOutbox(t, newStore) }
+func TestStoreFiles(t *testing.T)  { storetest.RunFiles(t, newStore) }
 
 // claim_exclusive costs a runner no waiting: while one runner holds a claim that is not committed yet, another claims a different
 // message at once, instead of waiting for the first (FOR UPDATE SKIP LOCKED; plain FOR UPDATE would make it wait, or retry).

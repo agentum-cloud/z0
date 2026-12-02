@@ -10,7 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -79,6 +81,10 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if err != nil {
 		return nil, wrongSetup(err)
 	}
+	origins, err := trustedOrigins(getenv("Z0_TRUSTED_ORIGINS"))
+	if err != nil {
+		return nil, wrongSetup(err)
+	}
 	a, err := assemble(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return nil, err
@@ -100,7 +106,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 			inner.ServeHTTP(w, r)
 		})
 	}
-	a.h = rest.RequestID(rest.Guard(h, hosts), c.requestID)
+	a.h = rest.RequestID(rest.Guard(h, hosts, origins...), c.requestID)
 	return a, nil
 }
 
@@ -182,6 +188,37 @@ func allowedHosts(list string) ([]string, error) {
 		hosts = append(hosts, h)
 	}
 	return hosts, nil
+}
+
+// trustedOrigins splits the comma list of Z0_TRUSTED_ORIGINS, the exact origins (scheme, host and port, nothing else) from which a
+// browser may write: the page of a front end on another site. An entry that is not an http or https origin is refused.
+func trustedOrigins(list string) ([]string, error) {
+	var out []string
+	for _, o := range strings.Split(list, ",") {
+		if o = strings.TrimSpace(o); o == "" {
+			continue
+		}
+		u, err := url.Parse(o)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || o != u.Scheme+"://"+u.Host || !originHost(u) {
+			return nil, fmt.Errorf("Z0_TRUSTED_ORIGINS entry %q: an origin is a lower-case scheme, host and optional port (1 to 65535), such as https://app.example.com: no wildcard, path, query or fragment", o)
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+// originHost says the host of u is one a browser can send in an Origin: a lower-case name (or an IP in brackets) and, when there is a
+// port, a number from 1 to 65535.
+func originHost(u *url.URL) bool {
+	if u.Host != strings.ToLower(u.Host) || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return u.Hostname() != "" && (strings.Contains(u.Hostname(), ":") || plainHost(u.Hostname()))
 }
 
 // ServeHTTP serves every path of the service. A request whose Host is not an IP address, localhost or a name of Z0_ALLOWED_HOSTS (the
@@ -292,6 +329,17 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(spec)
 	}))
+	if model.HasFile(rs) {
+		rows, ok := store.(model.FileStore)
+		if !ok {
+			return nil, fmt.Errorf("z0: the store cannot keep file rows, and a resource has a File field")
+		}
+		st := rows.DefaultStorage()
+		if c.storage != nil {
+			st = c.storage
+		}
+		ropts = append(ropts, rest.WithFiles(st, rows))
+	}
 	return rest.Handler(rs, store, ropts...)
 }
 
@@ -358,12 +406,12 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, fmt.Errorf("the database does not answer: %w", err)
 	}
-	if err := checkSchema(cctx, pool, rs, c.extra(), mode == "warn", stderr); err != nil {
+	if err := checkSchema(cctx, pool, rs, c.extra(rs), mode == "warn", stderr); err != nil {
 		closePool()
 		return nil, nil, err
 	}
 	warnUnboundedTimeouts(cctx, pool, stderr)
-	s, err := postgres.New(ctx, pool, rs, c.extra()...)
+	s, err := postgres.New(ctx, pool, rs, c.extra(rs)...)
 	if err != nil {
 		closePool()
 		return nil, nil, err

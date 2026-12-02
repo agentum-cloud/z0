@@ -18,6 +18,7 @@ type options struct {
 	bearer   bool             // the service needs a bearer token: the OpenAPI document says so
 	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
 	docs     []Docs           // WithDocs: fragments merged into the OpenAPI document
+	files    *files           // WithFiles
 	trustID  bool             // WithRequestIDHeader: a valid X-Request-Id is the id of the request
 }
 

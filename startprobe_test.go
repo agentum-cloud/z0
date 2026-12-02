@@ -32,6 +32,7 @@ type (
 	ProbeReads  struct{ Schema } // reads, ignores the error, then allows
 	ProbeRecord struct{ Schema } // allows a create by the record's name, then refuses a request with no user
 	ProbeAssert struct{ Schema } // the same, reading the name with a type assertion that panics when there is no record
+	ProbeFile   struct{ Schema } // has a File field and lets only a create in: the upload asks the rule for a create, so the probe names it
 )
 
 var probeSaw atomic.Bool
@@ -54,6 +55,17 @@ func (ProbeMove) Fields() []Field {
 }
 func (ProbeMove) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
 
+func (ProbeFile) Fields() []Field {
+	return []Field{File("doc").Optional().MaxSize(1 << 10).Accept("image/png")}
+}
+func (ProbeFile) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		if req.Op == OpCreate {
+			return Allow(), nil
+		}
+		return Deny(), nil
+	}
+}
 func (ProbeOpen) Policy() Rule { return allowAll }
 func (ProbeClosed) Policy() Rule {
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
@@ -259,6 +271,7 @@ func TestStartProbeReadsTheRuleAsARequestWould(t *testing.T) {
 	}{
 		{"only get", []Interface{ProbeGet{}}, "(rule of probe_get: get)"},
 		{"only a move", []Interface{ProbeMove{}}, "(rule of probe_move: pay)"},
+		{"a File field, only a create", []Interface{ProbeFile{}}, "(rule of probe_file: create)"},
 		{"a narrowed allow", []Interface{ProbeNarrow{}}, "(rule of probe_narrow: get, list"},
 		{"an error", []Interface{ProbeErr{}}, "(rule of probe_err: get, list, create, update, patch, delete, restore (" + unshownText + "))"},
 		{"a panic", []Interface{ProbePanic{}}, "(rule of probe_panic: get, list, create, update, patch, delete, restore (" + unshownText + "))"},

@@ -117,6 +117,8 @@ type FieldBuilder struct {
 	// contains filtered or unexported fields
 }
 
+func (b *FieldBuilder) Accept(types ...string) *FieldBuilder
+
 func (b *FieldBuilder) Comment(text string) *FieldBuilder
 
 func (b *FieldBuilder) Default(v any) *FieldBuilder
@@ -132,6 +134,8 @@ func (b *FieldBuilder) Info() FieldInfo
 func (b *FieldBuilder) Max(n int64) *FieldBuilder
 
 func (b *FieldBuilder) MaxLen(n int) *FieldBuilder
+
+func (b *FieldBuilder) MaxSize(n int64) *FieldBuilder
 
 func (b *FieldBuilder) Min(n int64) *FieldBuilder
 
@@ -154,6 +158,8 @@ type FieldInfo struct {
 	Kind   string
 	Secret bool
 }
+
+func File(name string) *FieldBuilder
 
 type Filter = model.Cond
 
@@ -346,6 +352,14 @@ type SettingInfo struct {
 
 func (s *Setting[T]) Get(ctx context.Context) T
 
+type Storage interface {
+	Put(ctx context.Context, id string, r io.Reader) (size int64, sum string, err error)
+
+	Open(ctx context.Context, id string) (io.ReadSeekCloser, error)
+
+	Delete(ctx context.Context, id string) error
+}
+
 func String(name string) *FieldBuilder
 
 func Text(name string) *FieldBuilder
@@ -385,6 +399,8 @@ func WithRequestIDHeader() Option
 func WithSettings(ss ...AnySetting) Option
 
 func WithSettingsResource(name string) Option
+
+func WithStorage(s Storage) Option
 
 func WithUnsafeOpenAccess() Option
 
