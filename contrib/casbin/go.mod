@@ -3,7 +3,7 @@ module github.com/agentum-cloud/z0/contrib/casbin
 go 1.27.4
 
 require (
-	github.com/agentum-cloud/z0 v0.3.0
+	github.com/agentum-cloud/z0 v0.4.0
 	github.com/casbin/casbin/v2 v2.135.0
 )
 
