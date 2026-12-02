@@ -603,6 +603,8 @@ The rule is the seam: it may call any engine that runs in your process and turn 
 engine that decides one record at a time cannot filter a list; it must give filters, or the rule must ask it for the
 attributes (the teams of the actor) and build them.
 
+Who belongs to which team, and who manages it, is data of your app and not a role of z0: [who-is-who.md](who-is-who.md) shows it with `examples/memberships`.
+
 ## What a policy does not do
 
 - **The ceiling of the core: a bounded tree of conditions, positive only.** A scope is an AND of filters, and `z0.Any` (OR) and

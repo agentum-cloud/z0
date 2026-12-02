@@ -181,3 +181,22 @@ func TestTheUpgradeSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
 		t.Errorf("internal/postgres/testdata/upgrade-v0.3.0.sql is not the sql block of docs/outbox.md; copy the block:\n%s", block[1])
 	}
 }
+
+// Every Go block of docs/who-is-who.md is a file of examples/memberships byte for byte (nothing on the page is typed by hand), both files are
+// on the page, and the page stays under 1,200 words.
+func TestWhoIsWhoDocIsTheExample(t *testing.T) {
+	doc := read(t, "docs/who-is-who.md")
+	want := []string{"examples/memberships/z0/schema/membership.go", "examples/memberships/z0/schema/doc.go"}
+	blocks := goBlock.FindAllStringSubmatch(doc, -1)
+	if len(blocks) != len(want) {
+		t.Fatalf("docs/who-is-who.md has %d Go blocks, want %d", len(blocks), len(want))
+	}
+	for i, path := range want {
+		if blocks[i][1] != read(t, path) {
+			t.Errorf("Go block %d of docs/who-is-who.md is not the bytes of %s", i+1, path)
+		}
+	}
+	if n := len(strings.Fields(doc)); n > 1200 {
+		t.Errorf("docs/who-is-who.md has %d words, at most 1,200", n)
+	}
+}

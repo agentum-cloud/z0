@@ -71,6 +71,8 @@ Every `Principal` has a `Kind`, and a Rule reads it as `req.Kind` (and `req.Via`
 - `z0.KindService`: a machine: a script, a job, or a handler of z0 that acts later for someone.
 - `z0.KindUnknown`, the zero value (`""`): z0 cannot tell. A `Verifier` that sets no kind, a request with no sign-in at all (no `WithAuth`, a visitor, `Z0_ACTOR`) and a key made before the kind existed are unknown. Unknown is never a person, and it never approves in z0's own checks.
 
+[who-is-who.md](who-is-who.md) puts the actor, the kind, a key and the chain of an agent and a person in one page.
+
 **Who sets it.** The issuer of the token, never the caller. The identity module makes a login a person and gives a key the kind its minter chose (`agent` or `service`, never `person`; [identity.md](identity.md)). `contrib/oidc` reads it from a claim the app names, `WithKindClaim`: the claim's value must be exactly `person`, `agent` or `service`, anything else is unknown; an app whose provider says it in other words maps it with `WithClaims` first. A verifier of your own sets `Principal.Kind`.
 
 **z0 only lowers a kind, never raises one.** A value other than the four words is unknown: z0 reads it as `""` wherever a principal enters, so a Verifier that returns `"Person"` or `"admin"` gets an unknown kind. The actor of `z0 mcp` over stdio (`Z0_TOKEN`) is at most an agent, even when the token is a person's: a person who approves uses HTTP with a token. The request that a handler of `WithHandler` sends through its `api` runs as `WithPrincipal(ctx, p)` and is at most a service: a flow that acts later is not the person who started it. `WithPrincipal` is read only by the handler's `api`; the public `ServeHTTP` ignores it.
