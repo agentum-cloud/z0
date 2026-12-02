@@ -8,6 +8,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - `contrib/storage-s3` and `storagetest` (Experimental): `s3storage.New(ctx, s3storage.Config{Bucket, Endpoint, Region, PathStyle})` is a `z0.Storage` over S3 or MinIO (gocloud.dev/blob, in a module of its own; the core gains no dependency); the key is the file id, credentials come only from the AWS SDK's chain; `storagetest.Run` is the contract suite every adapter passes (PostgreSQL, memory and S3 run it). `bin/licenses` writes `THIRD_PARTY.md` per module, and the gate checks every contrib module and needs MinIO (`Z0_REQUIRE_S3=1`).
 - `migrate down [-n N] [-allow-destructive] NAME` (Experimental) writes the SQL that goes back over the last N migrations to `<dir>/down/`, outside the hashed directory, never applied by z0; a statement that loses data is marked `-- DESTRUCTIVE:` and, without the flag, nothing is written (exit 1). See docs/schema.md, Going back.
+- `contrib/identity` (a module of its own): `GET /sessions` lists the caller's own live sessions (a session is the family of tokens one login made; the answer has `id`, `created_at`, `last_used_at`, `auth_time`, `amr`, `expires_at` and `current`, newest first, at most 100) and `DELETE /sessions/{id}` ends one of them, the current one included, as `POST /revoke` does for its family. Both need a person's access token (a key is 403); another user's id, an unknown one and a malformed one are the same 404. Nothing about the client is stored: no table and no column is added. docs/identity.md.
 
 ## v0.4.0 - 2026-12-02
 

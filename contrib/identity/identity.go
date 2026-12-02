@@ -106,8 +106,8 @@ func (m *Module) Close() {
 func (m *Module) Resources() []z0.Interface { return []z0.Interface{User{}, APIKey{}} }
 
 // Options are what the application passes to z0.New or z0.Run for the routes: z0.WithPublic and z0.WithDocs for the routes that need
-// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, which need one (so it is not in the OpenAPI document, which describes
-// public routes only).
+// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
+// describes public routes only).
 func (m *Module) Options() []z0.Option {
 	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes)}
 }
