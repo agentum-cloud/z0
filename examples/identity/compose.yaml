@@ -1,4 +1,5 @@
-# A PostgreSQL 18 for the example: docker compose -p z0-identity-example up -d --wait
+# A PostgreSQL 18 and a Mailpit for the example: docker compose -p z0-identity-example up -d --wait
+# Mailpit: SMTP on 127.0.0.1:1025 (accepts any sender and any login), the inbox and its API on http://127.0.0.1:8025. Nothing is kept on disk.
 # Database z0 on 127.0.0.1:5480, user and password z0. Throwaway: nothing is kept on disk. Never use these credentials anywhere else.
 # The health check asks over TCP: the temporary server of the first start answers on a socket only, and --wait would return too early.
 services:
@@ -15,3 +16,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U z0 -d z0"]
       interval: 1s
       retries: 30
+  mailpit:
+    image: axllent/mailpit:v1.33.0@sha256:9b3a463be15354c0f0eba91697d80e3e0d8a5623ef0e627cacc836bc17fd5231
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"

@@ -7,22 +7,22 @@ A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/i
   (you see and change your own notes only: `e2e_test.go` checks that a second user sees none). z0 never checks a scope for you: the rule does.
 - `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/auth/token`, `/auth/revoke`, `/auth/keys`, `/auth/password` and `/auth/email` are the module's routes.
-- A `Sender` that prints the code to the terminal. Real mail is your application's own business: the comment above `sender` shows `net/smtp`.
+- A `Sender` that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
 
 It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no password library. There is no `.env`, and no secret in
 any file but the throwaway database of `compose.yaml`.
 
 ## Run it
 
-Needs Go, docker (for the database) and curl; python3 only for the helper `j` below. In a clone of z0:
+Needs Go, docker (for the database and Mailpit) and curl; python3 only for the helper `j` below. In a clone of z0:
 
 ```bash
 cd examples/identity
-docker compose -p z0-identity-example up -d --wait       # PostgreSQL 18 on 127.0.0.1:5480, database z0
+docker compose -p z0-identity-example up -d --wait       # PostgreSQL 18 on 127.0.0.1:5480, database z0; Mailpit: SMTP 127.0.0.1:1025, inbox http://127.0.0.1:8025
 for f in z0/migrations/*.sql; do                          # apply the migrations in the order of their names
   docker compose -p z0-identity-example exec -T db psql -U z0 -d z0 -v ON_ERROR_STOP=1 -q -1 < "$f"
 done
-DATABASE_URL=postgres://z0:z0@127.0.0.1:5480/z0 go run .   # serves on http://localhost:8080; the codes of the mails print here
+DATABASE_URL=postgres://z0:z0@127.0.0.1:5480/z0 go run .   # serves on http://localhost:8080; the mail goes to Mailpit
 ```
 
 Everything below is typed in a second terminal. The app asks for `Z0_RESOURCE` (default `http://localhost:8080`): the address clients use, which is the
@@ -32,7 +32,7 @@ audience of the tokens.
 B=http://localhost:8080; J='Content-Type: application/json'
 j() { python3 -c 'import sys,json; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-# 1. sign up: the answer is the same whether the address is new or taken. The first terminal prints: mail to=ann@example.com purpose=verify code=12345678
+# 1. sign up: the answer is the same whether the address is new or taken. Open http://127.0.0.1:8025: the mail to ann@example.com holds the 8-digit code
 CH=$(curl -s $B/auth/signup -H "$J" -d '{"email":"ann@example.com","password":"correct horse battery"}' | j challenge)
 
 # 2. prove the address with that code (this answers a login too); a login before this is a 401
@@ -56,7 +56,7 @@ claude mcp add --transport http --header "Authorization: Bearer $KEY" notes http
 
 # 6. forgot the password: a code to the address, then a new password; every token and key of the user dies
 CH=$(curl -s $B/auth/otp -H "$J" -d '{"email":"ann@example.com","purpose":"reset"}' | j challenge)
-curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"reset","code":"<the code printed>","password":"a new password 123"}'
+curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"reset","code":"<the code of the reset mail>","password":"a new password 123"}'
 curl -s -o /dev/null -w '%{http_code}\n' $B/notes -H "Authorization: Bearer $KEY"      # 401
 ```
 
@@ -68,9 +68,9 @@ Stop it with Ctrl-C and `docker compose -p z0-identity-example down -v`.
 
 `go test -tags e2e -count=1 -v .` builds the app, starts it on a database of its own (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`,
 needs a PostgreSQL where it may make and drop a database; the one of `compose.yaml` is `Z0_TEST_PG=postgres://z0:z0@127.0.0.1:5480/postgres`),
-applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout and checks 78 steps: sign up, the code, the proof, login,
+applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout (`Z0_SMTP_ADDR=print`) and checks 78 steps: sign up, the code, the proof, login,
 a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `identity:keys` and still cannot make a key, refresh rotation,
-revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. The first step that fails stops
+revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. `TestMail` is the same sign up, verify, login and reset with the codes read from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`), and checks that no code is in the app's log; it is skipped when no Mailpit answers, and `bin/check` (which sets `Z0_REQUIRE_MAIL`) fails instead. The first step that fails stops
 the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers, because `bin/check` sets `Z0_REQUIRE_PG`, and is skipped by a plain `go test -tags e2e`) and fails when a migration of the module copied here differs from the module's file.
 
 ## The migrations in `z0/migrations`

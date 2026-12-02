@@ -75,6 +75,7 @@ The module renders and sends no mail. It calls `Config.Sender`, `func(ctx, ident
 - `account_exists` (someone signed up with your address), `password_changed` and `email_changed` (sent to the old address) carry no code.
 - It runs in a goroutine after the commit that made the code, with a one-minute limit, at most 64 at once (a message past that is dropped and logged). The answer to the client never waits for it. An error or a panic is logged without the code or the address. A crash loses one mail and the user asks again; queue inside your `Sender` if you need more. Never log or store `Code`.
 - With no `Sender`, no code is sent and no one can verify.
+- A `Sender` over `net/smtp` that sends to a local Mailpit (a web inbox, no account anywhere) is in `examples/identity`.
 
 ## Throttle
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/smtp"
 	"os"
 	"slices"
 
@@ -79,16 +80,33 @@ func main() {
 	)...)
 }
 
-// sender is where a code goes. Here: the terminal of the app, so the example needs no mail server. Never do this with a real one: a code is
-// a password for ten minutes. For SMTP, call net/smtp from here:
-//
-//	return smtp.SendMail("smtp.example.com:587", smtp.PlainAuth("", user, pass, "smtp.example.com"), "noreply@example.com",
-//		[]string{m.To}, []byte("Subject: "+m.Purpose+"\r\n\r\nYour code: "+m.Code+"\r\nIf you did not ask for this, ignore this message.\r\n"))
-//
+// sender is where a code goes: the SMTP server at Z0_SMTP_ADDR (default 127.0.0.1:1025, the Mailpit of compose.yaml, whose inbox is
+// http://127.0.0.1:8025), or, when Z0_SMTP_ADDR is "print", the terminal of the app. Never print with a real server: a code is a password
+// for ten minutes. Mailpit accepts any sender and any login, so there is no credential here. A real server needs smtp.PlainAuth and TLS
+// (smtp.SendMail uses STARTTLS when the server offers it), both from your own configuration, never from a file of the repository.
 // A verify or a reset mail must say what the code is for and end with that last line (docs/identity.md).
+// ponytail: smtp.SendMail has no timeout of its own (a server that never answers holds one of the 64 goroutines until the app stops);
+// use a net.Dialer with a deadline and smtp.NewClient when the server is not yours.
 func sender(_ context.Context, m identity.Message) error {
-	_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
-	return err
+	addr := env("Z0_SMTP_ADDR", "127.0.0.1:1025")
+	if addr == "print" {
+		_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
+		return err
+	}
+	subject, what := m.Purpose, "This is a message about your account."
+	switch m.Purpose {
+	case "verify":
+		subject, what = "Verify your email address", "Your code to verify your email address"
+	case "reset":
+		subject, what = "Reset your password", "Your code to reset your password"
+	}
+	body := what + "\r\n"
+	if m.Code != "" {
+		body = fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n", what, m.Code, int(m.ExpiresIn.Minutes()))
+	}
+	body += "If you did not ask for this, ignore this message.\r\n"
+	msg := "From: noreply@example.test\r\nTo: " + m.To + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
+	return smtp.SendMail(addr, nil, "noreply@example.test", []string{m.To}, []byte(msg))
 }
 
 func env(name, def string) string {

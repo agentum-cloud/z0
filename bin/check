@@ -18,6 +18,8 @@ set -eu
 export Z0_REQUIRE_PG=1
 # MinIO (compose.yaml, 127.0.0.1:9464; Z0_TEST_S3 overrides) for contrib/storage-s3: a missing server fails the gate, never skips.
 export Z0_REQUIRE_S3=1
+# Mailpit (the gate compose, 127.0.0.1:1025 and :8025; Z0_TEST_SMTP and Z0_TEST_MAILPIT override) for examples/identity: a missing one fails the gate, never skips.
+export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
 fast=0 base=origin/develop

@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -76,7 +77,19 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-func TestE2E(t *testing.T) {
+// logbuf is what the app wrote to its stderr and stdout, safe to read while it is still writing.
+type logbuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logbuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *logbuf) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// startApp makes a database of its own, applies the migrations, builds the app and starts it with the extra environment (NAME=value);
+// it returns the app's address, the mail it printed (Z0_SMTP_ADDR=print), what it logged and the database. Everything is undone when t ends.
+func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *logbuf, db *pgx.Conn) {
+	t.Helper()
 	ctx := context.Background()
 	admin := os.Getenv("Z0_TEST_PG")
 	if admin == "" {
@@ -94,20 +107,20 @@ func TestE2E(t *testing.T) {
 		}
 		t.Skipf("no PostgreSQL at %s: %v", admin, err)
 	}
-	defer func() { _ = conn.Close(ctx) }()
+	t.Cleanup(func() { _ = conn.Close(ctx) })
 	if _, err := conn.Exec(ctx, "CREATE DATABASE "+dbName); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = conn.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)") }()
+	t.Cleanup(func() { _, _ = conn.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)") })
 	u.Path = "/" + dbName
 	dbURL := u.String()
 
 	// the migrations as the README applies them: every file of z0/migrations, in the order of their names
-	db, err := pgx.Connect(ctx, dbURL)
+	db, err = pgx.Connect(ctx, dbURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close(ctx) }()
+	t.Cleanup(func() { _ = db.Close(ctx) })
 	files, _ := filepath.Glob("z0/migrations/*.sql")
 	for _, f := range files {
 		sql, _ := os.ReadFile(f)
@@ -128,20 +141,22 @@ func TestE2E(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close()
-	base := "http://" + addr
+	base = "http://" + addr
 	app := exec.Command(bin)
 	app.Env = append(os.Environ(), "DATABASE_URL="+dbURL, "Z0_LISTEN="+addr, "Z0_RESOURCE="+base)
+	app.Env = append(app.Env, extra...)
 	stdout, _ := app.StdoutPipe()
-	var errs strings.Builder
-	app.Stderr = &errs
+	logs = &logbuf{}
+	app.Stderr = logs
 	if err := app.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = app.Process.Kill(); _ = app.Wait() }()
-	mail := &mailbox{}
+	t.Cleanup(func() { _ = app.Process.Kill(); _ = app.Wait() })
+	mail = &mailbox{}
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
+			_, _ = fmt.Fprintln(logs, sc.Text())
 			if strings.HasPrefix(sc.Text(), "mail ") {
 				mail.add(sc.Text())
 			}
@@ -153,9 +168,15 @@ func TestE2E(t *testing.T) {
 			break
 		}
 		if time.Now().After(end) {
-			t.Fatalf("the app did not start:\n%s", errs.String())
+			t.Fatalf("the app did not start:\n%s", logs.String())
 		}
 	}
+	return base, mail, logs, db
+}
+
+func TestE2E(t *testing.T) {
+	ctx := context.Background()
+	base, mail, _, db := startApp(t, "Z0_SMTP_ADDR=print") // the steps read the code from the app's stdout
 
 	do := func(method, path, token, ctype, body string) (int, string, http.Header) {
 		t.Helper()
@@ -401,4 +422,138 @@ func TestE2E(t *testing.T) {
 	n++
 	fmt.Printf("PASS  %02d a token is stored as its digest\n", n)
 	fmt.Printf("e2e: %d checks passed\n", n)
+}
+
+// inbox reads the mail of a Mailpit (its API at api) sent to one address.
+type inbox struct {
+	api, to string
+	seen    map[string]bool
+}
+
+func (in *inbox) get(t *testing.T, path string, v any) {
+	t.Helper()
+	res, err := http.Get(in.api + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// take waits up to ten seconds for a mail to the address that no step has read yet, checks its subject, and returns its text.
+func (in *inbox) take(t *testing.T, subject string) string {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		var list struct {
+			Messages []struct{ ID, Subject string }
+		}
+		in.get(t, "/api/v1/search?query="+url.QueryEscape("to:"+in.to), &list)
+		for _, m := range list.Messages {
+			if in.seen[m.ID] {
+				continue
+			}
+			in.seen[m.ID] = true
+			var msg struct{ Text string }
+			in.get(t, "/api/v1/message/"+m.ID, &msg)
+			if m.Subject != subject {
+				t.Fatalf("the mail to %s has the subject %q, want %q", in.to, m.Subject, subject)
+			}
+			return msg.Text
+		}
+	}
+	t.Fatalf("no mail to %s in Mailpit", in.to)
+	return ""
+}
+
+// TestMail runs sign up, verify, login and a reset with the code read from a real inbox: the app sends with net/smtp to a Mailpit
+// (Z0_TEST_SMTP, default 127.0.0.1:1025; its API Z0_TEST_MAILPIT, default http://127.0.0.1:8025; `docker compose -p z0-identity-example up -d mailpit`).
+// Skipped when none answers, and a failure when Z0_REQUIRE_MAIL is set (bin/check sets it).
+func TestMail(t *testing.T) {
+	smtpAddr, api := os.Getenv("Z0_TEST_SMTP"), os.Getenv("Z0_TEST_MAILPIT")
+	if smtpAddr == "" {
+		smtpAddr = "127.0.0.1:1025"
+	}
+	if api == "" {
+		api = "http://127.0.0.1:8025"
+	}
+	if res, err := http.Get(api + "/api/v1/info"); err != nil {
+		if os.Getenv("Z0_REQUIRE_MAIL") != "" {
+			t.Fatalf("no Mailpit at %s: %v", api, err)
+		}
+		t.Skipf("no Mailpit at %s: %v", api, err)
+	} else {
+		_ = res.Body.Close()
+	}
+	base, _, logs, _ := startApp(t, "Z0_SMTP_ADDR="+smtpAddr)
+	email := fmt.Sprintf("ann%d@example.test", time.Now().UnixNano()) // one address per run: the inbox is shared and kept until Mailpit stops
+	in := &inbox{api: api, to: email, seen: map[string]bool{}}
+	post := func(path, body string) (int, string) {
+		t.Helper()
+		res, err := http.Post(base+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	challenge := func(path, body string) string {
+		t.Helper()
+		c, b := post(path, body)
+		var m struct{ Challenge string }
+		_ = json.Unmarshal([]byte(b), &m)
+		if c != 202 || m.Challenge == "" {
+			t.Fatalf("%s: status %d, body %s", path, c, b)
+		}
+		return m.Challenge
+	}
+	// the code is the one 8-digit run of the text; the text says what it is for and ends with the line the docs ask for
+	code := func(text, purpose string) string {
+		t.Helper()
+		if !strings.Contains(text, purpose) || !strings.HasSuffix(strings.TrimSpace(text), "If you did not ask for this, ignore this message.") {
+			t.Fatalf("the mail does not say what the code is for, or lacks the closing line:\n%s", text)
+		}
+		m := regexp.MustCompile(`\b\d{8}\b`).FindString(text)
+		if m == "" {
+			t.Fatalf("no code in the mail:\n%s", text)
+		}
+		return m
+	}
+	const pw1, pw2 = "correct horse battery", "a new password 123"
+	login := func(password string) int {
+		c, _ := post("/auth/login", fmt.Sprintf(`{"email":%q,"password":%q}`, email, password))
+		return c
+	}
+
+	ch := challenge("/auth/signup", fmt.Sprintf(`{"email":%q,"password":%q}`, email, pw1))
+	if c := login(pw1); c != 401 {
+		t.Fatalf("login before the address is proved: %d, want 401", c)
+	}
+	codes := []string{code(in.take(t, "Verify your email address"), "verify your email address")}
+	if c, b := post("/auth/otp/verify", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"verify","code":%q}`, ch, email, codes[0])); c != 200 {
+		t.Fatalf("verify: %d %s", c, b)
+	}
+	if c := login(pw1); c != 200 {
+		t.Fatalf("login after verify: %d, want 200", c)
+	}
+
+	ch = challenge("/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
+	codes = append(codes, code(in.take(t, "Reset your password"), "reset your password"))
+	if c, b := post("/auth/otp/verify", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":%q}`, ch, email, codes[1], pw2)); c != 200 {
+		t.Fatalf("reset: %d %s", c, b)
+	}
+	if c := login(pw1); c != 401 {
+		t.Fatalf("login with the old password after a reset: %d, want 401", c)
+	}
+	if c := login(pw2); c != 200 {
+		t.Fatalf("login with the new password: %d, want 200", c)
+	}
+	time.Sleep(200 * time.Millisecond) // give a late write of the app's log a moment
+	for _, c := range codes {
+		if strings.Contains(logs.String(), c) {
+			t.Fatalf("a code is in the app's log:\n%s", logs.String())
+		}
+	}
 }
