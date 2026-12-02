@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,6 +34,12 @@ func (Note) Policy() z0.Rule {
 		if !ok {
 			return z0.Deny(), nil
 		}
+		if n, _ := req.New["name"].(string); n != "" { // what the Rule saw, by the name of the note (see TestKindOfAToken)
+			seen.Store(n, string(req.Kind)+"|"+req.Via+"|"+req.Actor)
+			if strings.HasPrefix(n, "approve") && req.Kind != z0.KindPerson { // the app's own "only a person approves"
+				return z0.Deny(), nil
+			}
+		}
 		need := "notes:write"
 		if req.Op == z0.OpGet || req.Op == z0.OpList {
 			need = "notes:read"
@@ -44,11 +51,15 @@ func (Note) Policy() z0.Rule {
 	}
 }
 
+// seen is what the Rule of Note saw of each write: "kind|via|actor", by the name of the note.
+var seen sync.Map
+
 type tokRig struct {
 	pool *pgxpool.Pool
 	m    *identity.Module
 	srv  *httptest.Server
 	hook atomic.Value // func(): runs after the Verifier accepted a token
+	kind atomic.Value // z0.Kind: when set, the Verifier lowers every token to it (an app's own wrapper that narrows a login)
 }
 
 func newTokRig(t *testing.T, opts ...identity.Option) *tokRig { return newMailRig(t, nil, opts...) }
@@ -78,6 +89,9 @@ func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 	r := &tokRig{pool: pool, m: m}
 	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
 		p, err := m.Verify(ctx, tok)
+		if k, ok := r.kind.Load().(z0.Kind); ok {
+			p.Kind = k
+		}
 		if h, _ := r.hook.Load().(func()); err == nil && h != nil {
 			h()
 		}
@@ -171,8 +185,8 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	if c, _, _ := r.do(t, "POST", "/notes", acc, `{"name":"a"}`); c != 201 {
 		t.Fatalf("the login token writes a note: %d", c)
 	}
-	api := r.mint(t, acc, `{"name":"reader","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
-	both := r.mint(t, acc, `{"name":"mcp","scopes":["notes:read"],"audience":["`+resource+`","`+resource+`/mcp"]}`, 201)
+	api := r.mint(t, acc, `{"name":"reader","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
+	both := r.mint(t, acc, `{"name":"mcp","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`","`+resource+`/mcp"]}`, 201)
 	key := s(api, "key")
 	if !strings.HasPrefix(key, "z0k_") || len(key) != 47 || s(api, "prefix") != key[:10] || api["name"] != "reader" {
 		t.Fatalf("the answer: %v", api)
@@ -188,10 +202,10 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 		t.Errorf("a key for the API on /mcp: %d", c)
 	}
 	// a key as the minter: refused; a refresh token as Bearer: refused
-	r.mint(t, key, `{"name":"x","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
+	r.mint(t, key, `{"name":"x","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
 	// even a key that holds the scope identity:keys makes no key
-	powerful := s(r.mint(t, acc, `{"name":"p","scopes":["identity:keys","notes:read"],"audience":["`+resource+`"]}`, 201), "key")
-	r.mint(t, powerful, `{"name":"x","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
+	powerful := s(r.mint(t, acc, `{"name":"p","kind":"agent","scopes":["identity:keys","notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	r.mint(t, powerful, `{"name":"x","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
 	var n int
 	if _ = r.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE name = 'x'`).Scan(&n); n != 0 {
 		t.Errorf("a key made a key")
@@ -275,7 +289,7 @@ func TestMintEscalation(t *testing.T) {
 		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys`).Scan(&n)
 		return n
 	}
-	ok := `"name":"k","scopes":["notes:read"],"audience":["` + resource + `"]`
+	ok := `"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]`
 	for name, c := range map[string]struct {
 		body string
 		want int
@@ -285,14 +299,14 @@ func TestMintEscalation(t *testing.T) {
 		"actor in the body":      {`{` + ok + `,"actor":"` + bid + `"}`, 400},
 		"two documents":          {`{` + ok + `}{}`, 400},
 		"not json":               {`name=x`, 400},
-		"unknown scope":          {`{"name":"k","scopes":["admin"],"audience":["` + resource + `"]}`, 400},
-		"scope with a space":     {`{"name":"k","scopes":["notes:read notes:write"],"audience":["` + resource + `"]}`, 400},
+		"unknown scope":          {`{"name":"k","kind":"agent","scopes":["admin"],"audience":["` + resource + `"]}`, 400},
+		"scope with a space":     {`{"name":"k","kind":"agent","scopes":["notes:read notes:write"],"audience":["` + resource + `"]}`, 400},
 		"no scope":               {`{"name":"k","scopes":[],"audience":["` + resource + `"]}`, 400},
-		"no audience":            {`{"name":"k","scopes":["notes:read"],"audience":[]}`, 400},
-		"no name":                {`{"name":"","scopes":["notes:read"],"audience":["` + resource + `"]}`, 400},
+		"no audience":            {`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":[]}`, 400},
+		"no name":                {`{"name":"","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`, 400},
 		"expiry in the past":     {`{` + ok + `,"expires_at":"2020-01-01T00:00:00Z"}`, 400},
-		"another audience":       {`{"name":"k","scopes":["notes:read"],"audience":["https://evil.example"]}`, 403},
-		"all that the login has": {`{"name":"k","scopes":["notes:read","notes:write","identity:keys"],"audience":["` + resource + `","` + resource + `/mcp"]}`, 201},
+		"another audience":       {`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["https://evil.example"]}`, 403},
+		"all that the login has": {`{"name":"k","kind":"agent","scopes":["notes:read","notes:write","identity:keys"],"audience":["` + resource + `","` + resource + `/mcp"]}`, 201},
 	} {
 		before := keys()
 		out := r.mint(t, acc, c.body, c.want)
@@ -310,10 +324,10 @@ func TestMintEscalation(t *testing.T) {
 	// a caller with fewer scopes and audiences than the module has
 	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
 	n := keys()
-	r.mint(t, acc, `{"name":"k","scopes":["notes:write"],"audience":["`+resource+`"]}`, 403)
-	r.mint(t, acc, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 403)
-	r.mint(t, acc, `{"name":"k","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 403)
-	c, out, hdr := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","scopes":["notes:write"],"audience":["`+resource+`"]}`)
+	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 403)
+	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 403)
+	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 403)
+	c, out, hdr := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`)
 	if c != 403 || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_scope") || out["code"] != "insufficient_scope" {
 		t.Errorf("%d %v %v", c, out, hdr)
 	}
@@ -353,7 +367,7 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 		"scope":    `UPDATE identity.token SET scopes = '{notes:read}'`,
 	} {
 		r.hook.Store(func() { _, _ = r.pool.Exec(context.Background(), kill) })
-		c, out, _ := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+		c, out, _ := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
 		r.hook.Store(func() {})
 		if c != 401 && c != 403 {
 			t.Errorf("%s: %d %v", name, c, out)
@@ -399,7 +413,7 @@ func TestStoppedPoolAnd503AndDocs(t *testing.T) {
 func TestKeyNeedsAFreshLogin(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
-	body := `{"name":"k","scopes":["notes:read"],"audience":["` + resource + `"]}`
+	body := `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`
 	r.mint(t, s(tk, "access_token"), body, 201) // just logged in
 	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() - interval '11 minutes'`); err != nil {
 		t.Fatal(err)
@@ -424,7 +438,7 @@ func TestKeyNeedsAFreshLogin(t *testing.T) {
 func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
-	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	var fam, want string
 	if err := r.pool.QueryRow(context.Background(), `SELECT k.minted_by_family, t.family::text FROM api_keys k, identity.token t WHERE t.kind = 'access'`).Scan(&fam, &want); err != nil || fam != want {
 		t.Fatalf("minted_by_family %q, family %q: %v", fam, want, err)
@@ -445,7 +459,7 @@ func TestMaxKeyTTL(t *testing.T) {
 	r := newTokRig(t, identity.WithMaxKeyTTL(24*time.Hour))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	pre := `{"name":"k","scopes":["notes:read"],"audience":["` + resource + `"]`
+	pre := `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]`
 	out := r.mint(t, acc, pre+`}`, 201)
 	if out["expires_at"] == nil {
 		t.Errorf("no expires_at in the answer: %v", out)
@@ -484,7 +498,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		if identity.Owns(tok) {
 			return r.m.Verify(ctx, tok)
 		}
-		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource},
+		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID}}, nil
 	}
 	app, err := z0.New(append(r.m.Resources(), Note{}), append(r.m.Options(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example"))...)
@@ -495,7 +509,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 	srv := httptest.NewServer(app)
 	t.Cleanup(srv.Close)
 	r.srv = srv
-	c, out, _ := r.do(t, "POST", "/auth/keys", "idp-jwt", `{"name":"pwn","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	c, out, _ := r.do(t, "POST", "/auth/keys", "idp-jwt", `{"name":"pwn","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
 	if c != 401 || out["code"] != "invalid_token" {
 		t.Errorf("a foreign principal with the claims of ann's token: %d %v", c, out)
 	}
@@ -509,9 +523,9 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	target := r.mint(t, acc, `{"name":"target","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
-	weak := s(r.mint(t, acc, `{"name":"weak","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
-	strong := s(r.mint(t, acc, `{"name":"strong","scopes":["identity:keys"],"audience":["`+resource+`"]}`, 201), "key")
+	target := r.mint(t, acc, `{"name":"target","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
+	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["identity:keys"],"audience":["`+resource+`"]}`, 201), "key")
 	url := "/api_keys/" + s(target, "id")
 	etag := func(tok string) string { _, _, h := r.do(t, "GET", url, tok, ""); return h.Get("ETag") }
 	if c, _, _ := r.do(t, "GET", "/api_keys", weak, ""); c != 200 {
@@ -542,7 +556,7 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 func TestMintBodyCap(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
-	c, out, _ := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	c, out, _ := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
 	if c != 413 || out["code"] != "body_too_large" {
 		t.Errorf("a 1 MiB body: %d %v", c, out)
 	}
@@ -569,7 +583,7 @@ func TestMintLocationFollowsTheBasePath(t *testing.T) {
 		return res
 	}
 	minted := proxy.URL + "/api/auth/keys"
-	res := send("POST", minted, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	res := send("POST", minted, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
 	if res.StatusCode != 201 {
 		t.Fatalf("mint: %d", res.StatusCode)
 	}

@@ -29,7 +29,7 @@ It runs inside the `Host` and `Origin` check and the 30 second deadline, before 
   in process and carry both.
 
 The `mcp` command (stdio) reads `Z0_TOKEN` once at start and verifies it for `resource/mcp`; a missing or refused token, or a set `Z0_ACTOR`, is exit 2.
-Without `WithAuth`, `Z0_TOKEN` is not read.
+Without `WithAuth`, `Z0_TOKEN` is not read. The actor of `mcp` is at most an agent ("Who is calling").
 
 ## Three deployments
 
@@ -61,6 +61,36 @@ most once per 10 s. An opaque access token is refused: it needs introspection, w
 
 `contrib/identity` is the other `Verifier`: an application that has no identity provider gets sign-up, login, refresh, API keys (for a script, and for an AI agent on `/mcp`) and a forgotten
 password from it, with opaque tokens it issues itself. [identity.md](identity.md) is its document and `examples/identity` runs it end to end.
+
+## Who is calling: the kind
+
+Every `Principal` has a `Kind`, and a Rule reads it as `req.Kind` (and `req.Via`, the agent behind the write). There are four:
+
+- `z0.KindPerson`: a person who signed in with their own login.
+- `z0.KindAgent`: an AI that acts for a person, with a key that person made.
+- `z0.KindService`: a machine: a script, a job, or a handler of z0 that acts later for someone.
+- `z0.KindUnknown`, the zero value (`""`): z0 cannot tell. A `Verifier` that sets no kind, a request with no sign-in at all (no `WithAuth`, a visitor, `Z0_ACTOR`) and a key made before the kind existed are unknown. Unknown is never a person, and it never approves in z0's own checks.
+
+**Who sets it.** The issuer of the token, never the caller. The identity module makes a login a person and gives a key the kind its minter chose (`agent` or `service`, never `person`; [identity.md](identity.md)). `contrib/oidc` reads it from a claim the app names, `WithKindClaim`: the claim's value must be exactly `person`, `agent` or `service`, anything else is unknown; an app whose provider says it in other words maps it with `WithClaims` first. A verifier of your own sets `Principal.Kind`.
+
+**z0 only lowers a kind, never raises one.** A value other than the four words is unknown: z0 reads it as `""` wherever a principal enters, so a Verifier that returns `"Person"` or `"admin"` gets an unknown kind. The actor of `z0 mcp` over stdio (`Z0_TOKEN`) is at most an agent, even when the token is a person's: a person who approves uses HTTP with a token. The request that a handler of `WithHandler` sends through its `api` runs as `WithPrincipal(ctx, p)` and is at most a service: a flow that acts later is not the person who started it. `WithPrincipal` is read only by the handler's `api`; the public `ServeHTTP` ignores it.
+
+**What the kind is not.** z0 knows the kind the token declares. It cannot know whether a person, or an AI that holds that person's token, pressed the button: an AI client (claude.ai, ChatGPT) that calls `/mcp` with the user's own token is the user's kind, a person. So the kind alone does not stop an AI from acting for its user. The guard for that is the high-impact mark (`HighImpact()`, `high_impact: true` on a control and the MCP instructions that tell an agent to ask the person first, [schema.md](schema.md) "The catalogue") and the confirmation of the AI host, which asks the user before it calls a tool. What the kind does is the opposite and certain case: a key that a person made for an agent or a service is never a person, so a Rule can keep an agent or a service from a step that only a person's own login should take.
+
+A Rule that needs a person checks it itself (`TestKindClaimReachesTheRule` runs it):
+
+```go
+func (Verdict) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Op == z0.OpCreate && req.Kind != z0.KindPerson {
+			return z0.Deny(), nil // an agent, a service and unknown never create a verdict
+		}
+		return z0.Allow(), nil
+	}
+}
+```
+
+`req.Kind != z0.KindPerson` is the form to write: it refuses unknown too, as `== KindAgent || == KindService` would not.
 
 ## Public routes of a module
 

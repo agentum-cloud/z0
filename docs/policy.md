@@ -18,6 +18,8 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Request` holds `Resource`, `Actor`, `Anonymous` (a visitor, [below](#the-visitor-in-a-rule)), `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
   and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
   before and after it (see "What a rule sees of a write").
+  `Kind` is the kind of the caller (`z0.KindPerson`, `KindAgent`, `KindService`, or `KindUnknown` when there is no principal or the token says none) and `Via` the agent
+  behind the write, "" when none ([auth.md](auth.md) "Who is calling"): a Rule that needs a person writes `req.Kind != z0.KindPerson` and denies.
   `Writers` is the set of `z0.Author{Actor, Via}` that wrote the record of `Old`, or a part of it, for a resource that keeps one
   ([below](#separation-of-duties-the-writers-of-a-record)).
   `Outer` is nil for a client's write, and for a write a Hook made through its `Writer` the request of the write that hook belongs to
@@ -446,9 +448,9 @@ edits a line, Carol submits, Ana approves: refused. Ana edits herself: refused. 
 adds a line, Dan's agent submits, Ana approves: refused (every write is an agent's, but not all of Ana's). `TestAnApproverActingThroughAnAgentIsNotExempt`: Ana through her agent is refused even on her agent's own draft.
 The switch off is another rule: a company of one person that lets a writer approve returns `z0.Allow()` for the approval, and the set is still kept.
 
-z0 takes the `Via` from `Principal.Via` (a string) and records no other fact of a principal. The principal's kind (person, agent,
-service) is a seam for later: `Request` has no field for the approver's agent, so a rule reads it from `PrincipalFrom(ctx)` as above, and nothing here makes
-only a person approve. An anonymous write (no actor) adds nobody. The set is the record of who wrote, not a promise that the
+z0 takes the `Via` from `Principal.Via` (a string) and records no other fact of a principal; the kind is not stored. The rule reads `req.Via` and `req.Kind`
+(`PrincipalFrom(ctx)` as above reads the scopes and claims too); nothing here makes only a person approve, since z0 cannot tell a person from an AI that holds
+the person's token ([auth.md](auth.md) "Who is calling"). An anonymous write (no actor) adds nobody. The set is the record of who wrote, not a promise that the
 approval is bound to the lines: that is the version (`Part()`, [relations.md](relations.md#a-part-of-a-whole)), which an approval carries as its If-Match.
 
 **Records written before the resource kept writers.** The set holds the writers from the moment the resource opted in (or a `Part()` edge

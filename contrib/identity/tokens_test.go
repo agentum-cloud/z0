@@ -206,7 +206,7 @@ func mintDirect(t *testing.T, m *Module, acc string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, ref, err := m.mintKey(context.Background(), p.Claims["token_id"].(string), p.Actor, mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: []string{tokResource}})
+	res, ref, err := m.mintKey(context.Background(), p.Claims["token_id"].(string), p.Actor, mintBody{Name: "k", Kind: "agent", Scopes: []string{"notes:read"}, Audience: []string{tokResource}})
 	if err != nil || ref != nil {
 		t.Fatalf("mint: %v %+v", err, ref)
 	}

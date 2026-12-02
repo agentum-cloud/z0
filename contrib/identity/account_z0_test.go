@@ -54,7 +54,7 @@ func TestPasswordChange(t *testing.T) {
 	<-mails // the mail of the signup
 	access, refresh := s(tk, "access_token"), s(tk, "refresh_token")
 	_, other := r.do2(t, "ann@example.com") // a second session
-	key := s(r.mint(t, access, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, access, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 
 	body := func(cur, nw string) string { return `{"current":"` + cur + `","new":"` + nw + `"}` }
 	const newPw = "a brand new password"
@@ -181,7 +181,7 @@ func TestEmailChangeStarts(t *testing.T) {
 	<-mails // the signups' mails
 	<-mails
 	access := s(tk, "access_token")
-	key := s(r.mint(t, access, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, access, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 
 	c1, free, _ := r.do(t, "POST", "/auth/email", access, `{"email":"New@Example.com"}`)
 	m := mails.next(t)

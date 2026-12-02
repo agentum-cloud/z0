@@ -198,6 +198,17 @@ type Interface interface {
 	// contains filtered or unexported methods
 }
 
+type Kind = model.Kind
+
+type Kind string
+
+const (
+	KindUnknown Kind = model.KindUnknown
+	KindPerson  Kind = model.KindPerson
+	KindAgent   Kind = model.KindAgent
+	KindService Kind = model.KindService
+)
+
 func Lt(field string, v any) Filter
 
 func Lte(field string, v any) Filter
@@ -257,6 +268,7 @@ func Phone(name string) *FieldBuilder
 type Principal struct {
 	Actor       string
 	Via         string
+	Kind        Kind
 	Scopes      []string
 	Audience    []string
 	Claims      map[string]any
@@ -288,6 +300,10 @@ type Request struct {
 	At             time.Time
 	Writers        []Author
 	Outer          *Request
+
+	Via string
+
+	Kind Kind
 }
 
 func RetryAt(t time.Time) error
@@ -345,6 +361,8 @@ func WithHandler(h Handler) Option
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
 func WithPool(pool *pgxpool.Pool) Option
+
+func WithPrincipal(ctx context.Context, p Principal) context.Context
 
 func WithPublic(h http.Handler, paths ...string) Option
 

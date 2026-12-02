@@ -73,8 +73,10 @@ func (APIKey) Policy() z0.Rule {
 }
 
 const (
-	maxKeys  = 100              // live keys of one user
-	keyLogin = 10 * time.Minute // a key is minted only by a token whose login (auth_time) is this recent
+	kindAgent   = "agent" // the kinds a key may have: a person logs in and does not hold a key
+	kindService = "service"
+	maxKeys     = 100              // live keys of one user
+	keyLogin    = 10 * time.Minute // a key is minted only by a token whose login (auth_time) is this recent
 )
 
 // bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email) behind WithAuth: they cannot be public.
@@ -99,6 +101,7 @@ type mintBody struct {
 	Scopes    []string   `json:"scopes"`
 	Audience  []string   `json:"audience"`
 	ExpiresAt *time.Time `json:"expires_at"`
+	Kind      string     `json:"kind"` // "agent" or "service", required: the person who mints says what holds the key
 }
 
 func insufficient(w http.ResponseWriter, scope string) {
@@ -110,7 +113,8 @@ func insufficient(w http.ResponseWriter, scope string) {
 		"detail": "the token lacks what the key would carry"})
 }
 
-// mint makes a key for the caller. The caller is an ACCESS token with the scope identity:keys: a key never mints a key. The actor
+// mint makes a key for the caller. The caller is a person's ACCESS token with the scope identity:keys: a key never mints a key (an agent that
+// could would raise itself). The key has the kind the body says, agent or service. The actor
 // is the caller's: the body has no owner, and a member the route does not know is refused. The key's scopes and audiences are
 // within the caller's (403 for more, 400 `invalid_record` for a scope the module does not have). The key is in the answer once.
 func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
@@ -120,15 +124,15 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
 		return
-	case p.Claims["token_kind"] != "access" || tokenID == "":
-		problem(w, http.StatusForbidden, "forbidden", "only an access token makes a key", 0)
+	case p.Claims["token_kind"] != "access" || tokenID == "" || p.Kind != z0.KindPerson:
+		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
 		return
 	case !slices.Contains(p.Scopes, keysScope):
 		insufficient(w, keysScope)
 		return
 	}
 	var b mintBody
-	if !decode(w, r, &b, "name, scopes, audience and expires_at") {
+	if !decode(w, r, &b, "name, kind, scopes, audience and expires_at") {
 		return
 	}
 	if msg := m.checkMint(b); msg != "" {
@@ -155,7 +159,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 		// base path (WithBasePath) or under http.StripPrefix, which the module cannot see.
 		w.Header().Set("Location", strings.Repeat("../", strings.Count(m.cfg.Prefix, "/"))+"api_keys/"+res.id)
 		writeJSON(w, http.StatusCreated, map[string]any{"id": res.id, "key": res.key, "prefix": res.key[:10], "name": b.Name,
-			"scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.created})
+			"kind": b.Kind, "scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.created})
 	}
 }
 
@@ -227,9 +231,9 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 		return tx.QueryRow(ctx, `WITH k AS (
 			INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, expires_at, minted_by_family)
 			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $8) RETURNING id, created_at)
-			, d AS (INSERT INTO identity.key_digest (digest, key_id) SELECT $7, id FROM k)
+			, d AS (INSERT INTO identity.key_digest (digest, key_id, kind) SELECT $7, id, $9 FROM k)
 			SELECT id::text, created_at FROM k`,
-			actor, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), b.ExpiresAt, digest, family).Scan(&out.id, &out.created)
+			actor, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), b.ExpiresAt, digest, family, b.Kind).Scan(&out.id, &out.created)
 	})
 	return out, ref, err
 }
@@ -237,6 +241,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 // checkMint returns what is wrong with the body, "" when nothing.
 func (m *Module) checkMint(b mintBody) string {
 	switch {
+	case b.Kind != kindAgent && b.Kind != kindService:
+		return "kind (at /kind) is required: agent or service, never person"
 	case b.Name == "" || utf8.RuneCountInString(b.Name) > 100 || strings.IndexFunc(b.Name, unicode.IsControl) >= 0:
 		return "name must be 1 to 100 characters, with no control character"
 	case len(b.Scopes) == 0 || len(b.Scopes) > 32 || len(b.Audience) == 0 || len(b.Audience) > 8:

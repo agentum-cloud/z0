@@ -70,6 +70,13 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, fmt.Errorf("identity: the table %s does not exist: copy identity.Migrations() into the migration directory and apply it", t)
 		}
 	}
+	var ok bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'key_digest' AND column_name = 'kind')`).Scan(&ok); err != nil {
+		return nil, fmt.Errorf("identity: %w", err)
+	}
+	if !ok {
+		return nil, errors.New("identity: the column identity.key_digest.kind does not exist: apply 20261202000000_identity_key_kind.sql of identity.Migrations()")
+	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")

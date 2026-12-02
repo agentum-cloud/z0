@@ -30,10 +30,12 @@ import (
 // for a request that has a Principal. CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity
 // module's do; a verifier that wants every token checked sets it on each Principal it returns, and a token of an outside IdP leaves it
 // false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
-// address in it. Claims is what else the verifier keeps.
+// address in it. Claims is what else the verifier keeps. Kind says whether the token is a person's, an agent's or a service's: the
+// issuer of the token sets it, and a verifier that leaves it empty gives [KindUnknown], which is never a person (Experimental).
 type Principal struct {
 	Actor       string
 	Via         string // the agent that acts for Actor, "" when none (Experimental)
+	Kind        Kind
 	Scopes      []string
 	Audience    []string
 	Claims      map[string]any
@@ -50,6 +52,18 @@ type Verifier func(ctx context.Context, token string) (Principal, error)
 
 // ErrInvalidToken is what a [Verifier] returns, or wraps, for a token it refuses: the request answers 401 invalid_token.
 var ErrInvalidToken = errors.New("invalid token")
+
+// Kind is what kind of caller a [Principal] is (Experimental). z0 only ever lowers a kind: a person ranks above an agent, an agent above
+// a service, a service above unknown. A [Rule] reads it as [Request].Kind and decides who may do what; z0 knows only the kind the token
+// declares: it cannot tell a person from an AI client that holds the person's own token.
+type Kind = model.Kind
+
+const (
+	KindUnknown Kind = model.KindUnknown // the zero value: z0 cannot tell who calls, and nothing here is a person
+	KindPerson  Kind = model.KindPerson
+	KindAgent   Kind = model.KindAgent
+	KindService Kind = model.KindService
+)
 
 type principalKey struct{}
 
@@ -234,7 +248,8 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 
 // into is ctx with the principal and its actor, and the scopes to check when the token is to be checked.
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
-	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via})
+	p.Kind = model.NarrowKind(p.Kind, KindPerson) // a word that is not a kind is unknown
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind})
 	if p.CheckScopes {
 		ctx = model.WithScopeCheck(ctx, p.Scopes)
 	}
@@ -251,6 +266,7 @@ func (a authConfig) stdio(ctx context.Context, token string) (Principal, error) 
 	if status != 0 {
 		return p, fmt.Errorf("Z0_TOKEN is not accepted (%d)", status)
 	}
+	p.Kind = model.NarrowKind(p.Kind, KindAgent) // a person who approves uses HTTP with a token
 	return p, nil
 }
 

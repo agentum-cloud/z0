@@ -93,7 +93,7 @@ func TestResetEndsEverythingOfBefore(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	<-mails
 	access := s(tk, "access_token")
-	key := s(r.mint(t, access, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, access, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	ch, code := r.ask(t, mails, "ann@example.com", "reset")
 	ch2, code2 := r.ask(t, mails, "ann@example.com", "reset")
 	c, out := r.prove(t, ch, "ann@example.com", "reset", code, "a brand new password")

@@ -1,0 +1,135 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+func mintBodyOf(kind string) string {
+	k := ""
+	if kind != "-" {
+		k = `"kind":"` + kind + `",`
+	}
+	return `{"name":"k",` + k + `"scopes":["notes:read","notes:write"],"audience":["` + resource + `"]}`
+}
+
+// The kind of a token, end to end on PostgreSQL: a login is a person; a key is the agent or the service its minter said, an agent key
+// names itself as the one behind the person (Via); a key minted before the kind existed (kind NULL) is unknown and a Rule that asks
+// for a person refuses it, as it refuses a re-minted key of kind agent; only a person's token mints, and a key says its kind.
+func TestKindOfAToken(t *testing.T) {
+	r := newTokRig(t)
+	ctx := context.Background()
+	id, tk := r.user(t, "kind@example.com")
+	acc := s(tk, "access_token")
+
+	want := func(name, kind, via string) {
+		t.Helper()
+		got, _ := seen.Load(name)
+		if got != kind+"|"+via+"|"+id {
+			t.Errorf("note %s: the Rule saw %v, want %s|%s|%s", name, got, kind, via, id)
+		}
+	}
+	// a login: person, no Via, and it may approve
+	if c, out, _ := r.do(t, "POST", "/notes", acc, `{"name":"approve-login"}`); c != 201 {
+		t.Fatalf("a login approves: %d %v", c, out)
+	}
+	want("approve-login", "person", "")
+
+	// an agent key: Via is the key id, the actor stays the person, it cannot approve
+	agent := r.mint(t, acc, mintBodyOf("agent"), 201)
+	if agent["kind"] != "agent" {
+		t.Errorf("the answer lacks the kind: %v", agent)
+	}
+	if c, out, _ := r.do(t, "POST", "/notes", s(agent, "key"), `{"name":"agent-note"}`); c != 201 {
+		t.Fatalf("an agent key writes: %d %v", c, out)
+	}
+	want("agent-note", "agent", s(agent, "id"))
+	if c, _, _ := r.do(t, "POST", "/notes", s(agent, "key"), `{"name":"approve-agent"}`); c != 403 {
+		t.Errorf("an agent key approves: %d", c)
+	}
+
+	// a service key: no Via, cannot approve
+	svc := r.mint(t, acc, mintBodyOf("service"), 201)
+	if c, _, _ := r.do(t, "POST", "/notes", s(svc, "key"), `{"name":"svc-note"}`); c != 201 {
+		t.Fatalf("a service key writes: %d", c)
+	}
+	want("svc-note", "service", "")
+	if c, _, _ := r.do(t, "POST", "/notes", s(svc, "key"), `{"name":"approve-svc"}`); c != 403 {
+		t.Errorf("a service key approves: %d", c)
+	}
+
+	// a key as the release before the kind made it: kind NULL is unknown, it still reads and writes, it never approves
+	old := r.mint(t, acc, mintBodyOf("agent"), 201)
+	if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = NULL WHERE key_id = $1`, s(old, "id")); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := r.do(t, "POST", "/notes", s(old, "key"), `{"name":"old-note"}`); c != 201 {
+		t.Fatalf("an old key writes: %d", c)
+	}
+	want("old-note", "", "")
+	if c, _, _ := r.do(t, "POST", "/notes", s(old, "key"), `{"name":"approve-old"}`); c != 403 {
+		t.Errorf("an old key approves: %d", c)
+	}
+	// minted again as an agent it is an agent, and an agent does not approve either: only a login does
+	again := r.mint(t, acc, mintBodyOf("agent"), 201)
+	if c, _, _ := r.do(t, "POST", "/notes", s(again, "key"), `{"name":"approve-again"}`); c != 403 {
+		t.Errorf("a re-minted agent key approves: %d", c)
+	}
+	if c, _, _ := r.do(t, "POST", "/notes", acc, `{"name":"approve-login2"}`); c != 201 {
+		t.Errorf("a login approves again: %d", c)
+	}
+
+	// a key says its kind: never person, never missing, never another word; the body names the member
+	for _, k := range []string{"person", "-", "robot", ""} {
+		out := r.mint(t, acc, mintBodyOf(k), 400)
+		if out["code"] != "invalid_record" || !strings.Contains(s(out, "detail"), "/kind") {
+			t.Errorf("kind %q: %v", k, out)
+		}
+	}
+	// only a person mints: an agent key, a service key and an old key all get 403, and no key row is made
+	var before int
+	_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys`).Scan(&before)
+	for _, key := range []string{s(agent, "key"), s(svc, "key"), s(old, "key")} {
+		r.mint(t, key, mintBodyOf("agent"), 403)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != before {
+		t.Errorf("a key made a key: %d, was %d", n, before)
+	}
+	// the column is the module's: a CHECK refuses a person even for SQL that skips the route
+	if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = 'person'`); err == nil {
+		t.Error("the column took person")
+	}
+}
+
+// A Verifier that gives a login the kind person and no other: the zero value of the Principal is unknown.
+func TestVerifyKind(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "v@example.com")
+	p, err := r.m.Verify(context.Background(), s(tk, "access_token"))
+	if err != nil || p.Kind != z0.KindPerson || p.Via != "" {
+		t.Fatalf("login: %+v %v", p, err)
+	}
+	key := s(r.mint(t, s(tk, "access_token"), mintBodyOf("service"), 201), "key")
+	if p, err = r.m.Verify(context.Background(), key); err != nil || p.Kind != z0.KindService || p.Via != "" {
+		t.Fatalf("service key: %+v %v", p, err)
+	}
+}
+
+// A database that lacks the newest migration is refused at New, with the file to apply, not at the first key.
+func TestNewNeedsTheKindColumn(t *testing.T) {
+	pool := identity.NewDB(t, nil)
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE identity.key_digest DROP COLUMN kind`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
+	if err == nil || !strings.Contains(err.Error(), "20261202000000_identity_key_kind.sql") {
+		t.Fatalf("New: %v", err)
+	}
+}

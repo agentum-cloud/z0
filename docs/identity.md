@@ -52,7 +52,7 @@ over 16 KiB), 400 `invalid_body` (not one JSON object, or data after it), 400 `i
 | `POST /login` | `{email, password}` | 200 `{access_token, token_type, expires_in, refresh_token, scope}`; 401 `invalid_credentials`, the same for a wrong password, an unknown email, a disabled user and an unverified one |
 | `POST /token` | form `grant_type=refresh_token&refresh_token=...` | 200 a new pair (the old refresh token is used up); 400 `{"error":"invalid_grant"}` or `invalid_target` |
 | `POST /revoke` | form `token=...` | 200 `{}` for any token, known or not; the family of an access or refresh token, or the key, is dead |
-| `POST /keys` | Bearer access token with the scope `identity:keys`, a login of the last 10 minutes; `{name, scopes, audience, expires_at?}` | 201 with the key, **shown once**; 403 `login_required` for an older login, 403 for a scope or audience the caller lacks; 409 at 100 keys; 400 `invalid_record` for a scope the module does not have, a past `expires_at` or one later than `WithMaxKeyTTL`. `Location` is a reference to resolve against the request URL, one `../` per segment of `Prefix` and then `api_keys/{id}` (`../api_keys/{id}` for `/auth`), so it is right behind a proxy that removes a base path |
+| `POST /keys` | Bearer access token with the scope `identity:keys`, a login of the last 10 minutes; `{name, kind, scopes, audience, expires_at?}`, `kind` required: `agent` or `service` | 201 with the key and its `kind`, **shown once**; 403 `login_required` for an older login, 403 for a scope or audience the caller lacks; 409 at 100 keys; 400 `invalid_record` (the detail names `/kind`) for a missing `kind`, `person` or any other word; 403 for a token that is not a person's login (an agent's or a service's key makes no key); 400 `invalid_record` for a scope the module does not have, a past `expires_at` or one later than `WithMaxKeyTTL`. `Location` is a reference to resolve against the request URL, one `../` per segment of `Prefix` and then `api_keys/{id}` (`../api_keys/{id}` for `/auth`), so it is right behind a proxy that removes a base path |
 | `POST /password` | Bearer access token; `{current?, new}` | 204, and the user's other sessions end. 403 `login_required` (with a `WWW-Authenticate` step-up challenge) when there is no `current` and the login is older than 10 minutes; 403 `invalid_credentials` for a wrong `current`, even with a fresh login; 403 for a key; 401 `unauthorized` for a dead token |
 | `POST /email` | Bearer access token; `{email, current?}` | 202 `{challenge, expires_in}`, the same for a free and a taken address; the code goes to the new address and `POST /otp/verify` with purpose `change` finishes it (204). Refused as `/password` is: `login_required`, `invalid_credentials`, 401 |
 
@@ -86,7 +86,18 @@ after that the whole family is revoked. A reset revokes every token and key of t
 does not touch a key made from it: delete the key.
 
 The token's audience is `Resource` and `Resource/mcp`, so a login token works on the API and on `/mcp`. A key says its own audience: leave `/mcp` out and it is refused there. This is the whole
-path of an agent: a user logs in, `POST /keys` with the scopes the agent needs and `/mcp` in the audience, the agent sends the key as `Authorization: Bearer`.
+path of an agent: a user logs in, `POST /keys` with the scopes the agent needs, `"kind": "agent"` and `/mcp` in the audience, the agent sends the key as `Authorization: Bearer`.
+
+**The kind of a token.** A login (an access token) is a `z0.KindPerson`. A key has the kind its minter wrote in `kind`, `agent` or `service`, never `person`, and a key cannot be made without one: the person decides, nothing is guessed. Only a person's login mints a key, so an agent or a service cannot make another. A key of kind `agent` also sets `Principal.Via` to the key's id, so its writes record the person as the actor and the key as `via`. A key made before this release has no kind and reads as `z0.KindUnknown` (see "Upgrading from v0.3.0"). A Rule reads it as `req.Kind`; what the kind does and does not tell is in [auth.md](auth.md) "Who is calling": it is the kind the token declares, and z0 cannot know whether a person or an AI that holds a person's login pressed a button.
+
+## Upgrading from v0.3.0
+
+The module now keeps the kind of a key, in a column of its own table. This breaks an upgrade in two ways, and `New` refuses to start until the first is done:
+
+1. Apply the new file, `20261202000000_identity_key_kind.sql` of `identity.Migrations()`, to the database (copy it into your migration directory under a name that sorts after the module's other files, run `migrate hash`, apply it with your tool): `ALTER TABLE identity.key_digest ADD COLUMN kind text CHECK (kind IN ('agent', 'service'))`. It is quick and has no default: the keys that exist get a NULL kind.
+2. A key with a NULL kind reads as unknown: it still reads and writes as before, but it is never a person, so a Rule that asks for `req.Kind == z0.KindPerson` refuses it, and an approval made with it stops. Make the key again: log in, `POST /keys` with the same scopes and audience and a `kind` (`agent` for an AI, `service` for a machine), give the new key to its client, then delete the old one (`DELETE /api_keys/{id}`). There is nothing else to convert; `TestTheDocumentedUpgradeOfTheKeyKind` runs these steps.
+
+A script that calls `POST /keys` without `kind` now gets a 400.
 
 ## Scopes in a Rule
 
@@ -123,5 +134,5 @@ The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["
 - **Pool.** `New` takes a `*pgxpool.Pool` on the primary: the throttle counts its own commits, which a replica would not show yet. `z0.WithPool` shares it with z0.
 - **Role.** (The grants are not run in any test; the rest of the sentence is what the module's queries need.) One role serves z0 and the module: it needs the usual rights on the tables of `public` and `USAGE` on the schema `identity` with `SELECT, INSERT, UPDATE, DELETE` on its tables. z0 warns at start when the role has no `statement_timeout`, `idle_in_transaction_session_timeout` and `lock_timeout`: set them (`ALTER ROLE ... IN DATABASE ... SET statement_timeout = '30s'`).
 - **Prune.** Call `id.Prune(ctx)` from a timer (every hour is plenty): it deletes, 1000 rows at a time, the dead families of tokens and the expired keys. Old throttle rows are deleted by the module itself.
-- **Migrations.** The module's tables are in the schema `identity`, which z0's `migrate diff` and `check` do not compare, and the outbox is untouched. A later version adds a file; copy it in under a later name and run `migrate hash`.
+- **Migrations.** The module's tables are in the schema `identity`, which z0's `migrate diff` and `check` do not compare, and the outbox is untouched. A later version adds a file; copy it in under a later name and run `migrate hash` (there are four files now, the newest dated 2026-12-02).
 - **Close.** `id.Close()` stops the module's goroutines and cancels the `Sender` calls still running.

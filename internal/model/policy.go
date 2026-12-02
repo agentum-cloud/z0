@@ -55,6 +55,10 @@ type Request struct {
 	At             time.Time
 	Writers        []Author
 	Outer          *Request
+	// Via is the agent behind the write (Actor.Via), "" when none.
+	Via string
+	// Kind is the kind of the principal that makes the request (Actor.Kind): unknown when there is none.
+	Kind Kind
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
