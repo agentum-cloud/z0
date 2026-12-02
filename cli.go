@@ -34,7 +34,7 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash and settings force KEY VALUE.
+// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, settings force KEY VALUE and policy force-activate VERSION.
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
@@ -62,6 +62,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	if cmd == "settings" {
 		return settingsCommand(ctx, rest, getenv, stdin, stdout, stderr, schemas, newConfig(opts))
+	}
+	if cmd == "policy" {
+		return policyCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	}
 	if !known(cmd) {
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
@@ -266,6 +269,7 @@ var commands = []struct{ use, does string }{
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
 	{"settings force KEY VALUE", "set one setting as the operator, audited (-reason TEXT is required; VALUE - reads stdin)"},
+	{"policy force-activate VERSION", "put a checked or retired policy version in force as the operator, audited (-reason TEXT is required)"},
 }
 
 // words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.

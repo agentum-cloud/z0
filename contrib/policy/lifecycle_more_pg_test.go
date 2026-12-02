@@ -83,7 +83,7 @@ func TestLifecycleASeedOfAnUnknownSchemaIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if err := Seed(context.Background(), tx, []byte(strings.Replace(docOf(metaOne, `[`+rowA+`]`), `"schema":1`, `"schema":2`, 1)), "first"); err == nil {
+	if err := Seed(seedCtx(context.Background()), tx, []byte(strings.Replace(docOf(metaOne, `[`+rowA+`]`), `"schema":1`, `"schema":2`, 1)), "first"); err == nil {
 		t.Fatal("a seed of schema 2")
 	}
 	l.want(403, "ann", "GET", "/policy_versions", "")

@@ -125,7 +125,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	req = asked(req)
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)
-	hctx := model.WithReader(ctx, hr)
+	hctx := model.WithPeers(model.WithReader(ctx, hr), r.Peers)
 	var hw *hookWriter
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
 		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}

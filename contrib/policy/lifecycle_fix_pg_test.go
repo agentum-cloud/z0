@@ -112,8 +112,8 @@ func TestLifecycleApprovingWhatIsNotCheckedIsAlwaysARefusal(t *testing.T) {
 	}
 }
 
-// A population that is missing, wrong or empty never lets a change in; a second, different one is refused at setup.
-func TestLifecycleThePopulationFailsClosedAndIsWiredOnce(t *testing.T) {
+// A population that is missing, wrong or empty never lets a change in (the one of another app is never counted: TestEngineThePopulationIsPerApp).
+func TestLifecycleThePopulationFailsClosed(t *testing.T) {
 	l := newLC(t, docOf(metaOne, `[`+rowA+`]`))
 	next := docOf(metaOne, `[`+rowA+`,`+rowB+`]`)
 	for name, f := range map[string]Population{
@@ -126,9 +126,6 @@ func TestLifecycleThePopulationFailsClosedAndIsWiredOnce(t *testing.T) {
 		}
 	}
 	setPopulation(t, func(context.Context) ([]lifecycle.Present, error) { return people() })
-	if err := WithPopulation(func(context.Context) ([]lifecycle.Present, error) { return nil, nil }); err == nil {
-		t.Fatal("a second app counted other people")
-	}
 	if _, code := l.ship("ann", next, "ann"); code != 200 {
 		t.Fatalf("a refused attempt changed the population: %d", code)
 	}
@@ -152,7 +149,7 @@ func TestLifecycleTheSeedNeedsAnEmptyTrailToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := Seed(ctx, tx, []byte(docOf(metaOne, `[`+rowA+`]`)), "again"); !errors.Is(err, ErrNotEmpty) {
+	if err := Seed(seedCtx(ctx), tx, []byte(docOf(metaOne, `[`+rowA+`]`)), "again"); !errors.Is(err, ErrNotEmpty) {
 		t.Fatalf("the seed over a history: %v", err)
 	}
 }

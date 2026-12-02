@@ -614,6 +614,18 @@ attributes (the teams of the actor) and build them.
 
 Who belongs to which team, and who manages it, is data of your app and not a role of z0: [who-is-who.md](who-is-who.md) shows it with `examples/memberships`.
 
+## What stays code and why
+
+A policy kept as data (contrib/policy) leaves no rule of who may do what in Go. What remains is mechanism, each part with the reason it cannot be a row:
+
+- **The meta rows' floor**: a principal of kind `unknown` or `system` decides no move. A document cannot lift a floor it is judged by (a change would then authorise itself).
+- **The lock-out test**: before a version is put in force the code counts who could still change it; a document nobody present could change is refused. It must run in the same transaction as the activation, so it is code.
+- **The head and the order of an activation**: the head is read in each request's own transaction and an activation writes the status, the trail row and the head in one transaction, in that order; a table cannot say this about itself.
+- **The class of a change** (ordinary, narrows, widens, meta) is computed by the server from the two documents, and what it cannot show to be a narrowing is a widening. It is never taken from the request.
+- **The break glass**: `policy force-activate` is outside the API on purpose, so that a policy that locks everyone out can still be replaced; the credentials of the database gate it, and the log of the operator records it.
+- **The precedence**: once a version is in force it rules every resource of the app, over each one's own Go `Policy()`; a resource no table names is closed, so removing a table can only take authority away and the classifier's reading of it as a narrowing stays sound. A head that cannot be read is closed, never open. With no version in force every resource is closed too, even one whose Go `Policy()` allows everything: the Go `Policy()` rules only an app that does not wire the engine. The way in is the seed (`policy/seed.json`) or `policy force-activate`.
+- **The start probe is a snapshot**: the check of a no-user request runs once at start, against the version then in force. A `force-activate`, or an activation, while a no-auth app is serving can open it with no restart, which a Go `Policy()` never could; run an app that serves the public behind `WithAuth`.
+
 ## What a policy does not do
 
 - **The ceiling of the core: a bounded tree of conditions, positive only.** A scope is an AND of filters, and `z0.Any` (OR) and

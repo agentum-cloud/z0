@@ -11,7 +11,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"sync"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/lifecycle"
@@ -24,35 +23,23 @@ const module = "policy"
 // the seed counts them; it is the identity module's list once that module gives one.
 type Population func(ctx context.Context) ([]lifecycle.Present, error)
 
-var (
-	popMu      sync.Mutex
-	population Population
-)
+// engineKey carries the engine of the app in the context of a request: z0 builds a Hook from the type, never from a value an app holds, so
+// the middleware of [Options] hands the app's own engine to the Hooks through the context. A context with none (a Hook outside an app that
+// was given Options) has no population, so nothing is activated.
+type engineKey struct{}
 
-// WithPopulation gives the module the function that lists the principals present: the lock-out test of an activation and of the seed counts
-// them. The function is called at every activation and never cached here; one that reads through z0.ReaderFrom(ctx) reads in the transaction
-// of the request. With none given, an error, an empty list or a list nobody in it can change from, nothing is activated (fail closed).
-// z0 builds a resource's Hook and Rule from the type, never from a value an app holds, so the module cannot hold it per app: one population
-// for the process, and a second, different one is refused (nil clears it), as [Schemas] refuses a second catalogue. ponytail: one app of
-// the policy per process until the core hands the engine to a Hook or a Rule.
-func WithPopulation(f Population) error {
-	popMu.Lock()
-	defer popMu.Unlock()
-	if f != nil && population != nil {
-		return errors.New("policy: this process already has a population: the module is wired once per process, so no second app can count other people")
-	}
-	population = f
-	return nil
+func withEngine(ctx context.Context, e *engine) context.Context {
+	return context.WithValue(ctx, engineKey{}, e)
 }
 
+// present lists the principals the app's own population gives, never cached: the lock-out test of an activation and of the seed counts them.
+// None given, a failure, or an empty list is an error, so nothing is activated (fail closed).
 func present(ctx context.Context) ([]lifecycle.Present, error) {
-	popMu.Lock()
-	f := population
-	popMu.Unlock()
-	if f == nil {
-		return nil, errors.New("no population is given (policy.WithPopulation): the lock-out test cannot run, so nothing is activated")
+	e, _ := ctx.Value(engineKey{}).(*engine)
+	if e == nil || e.population() == nil {
+		return nil, errors.New("no population is given (policy.WithPopulation in policy.Options): the lock-out test cannot run, so nothing is activated")
 	}
-	return f(ctx)
+	return e.population()(ctx)
 }
 
 // state is the version in force: the head read in the request's transaction, and the meta rows of its document.

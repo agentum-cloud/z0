@@ -21,6 +21,7 @@ import (
 var lcScopes = []string{
 	"policy_versions:read", "policy_versions:create", "policy_versions:update", "policy_versions:check", "policy_versions:activate",
 	"policy_versions:discard", "policy_head:read", "policy_approvals:read", "policy_approvals:create", "policy_activations:read",
+	"orders:read", "orders:create", "tags:read",
 }
 
 // verifyLC: ann, bob and cat are persons; bot is an agent with a token of its own; viaann is ann acting through bot; unk has no kind.
@@ -75,12 +76,17 @@ type lc struct {
 	db  *pgx.Conn
 }
 
+// theEngine is the engine of the app newLC started last: the tests change its population and seed through it.
+var theEngine *engine
+
 func setPopulation(t *testing.T, f Population) {
 	t.Helper()
-	if err := WithPopulation(nil); err != nil || f != nil && WithPopulation(f) != nil {
-		t.Fatal("population", err)
-	}
+	theEngine.mu.Lock()
+	theEngine.pop = f
+	theEngine.mu.Unlock()
 }
+
+func seedCtx(ctx context.Context) context.Context { return withEngine(ctx, theEngine) }
 
 func people() ([]lifecycle.Present, error) {
 	return []lifecycle.Present{{Actor: "ann", Kind: z0.KindPerson}, {Actor: "bob", Kind: z0.KindPerson}, {Actor: "cat", Kind: z0.KindPerson}, {Actor: "bot", Kind: z0.KindAgent}}, nil
@@ -99,8 +105,7 @@ func newLC(t *testing.T, seed string) *lc {
 	}
 	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the module's SQL are not declarations of z0
 	resetCatalogue()
-	setPopulation(t, func(context.Context) ([]lifecycle.Present, error) { return people() })
-	t.Cleanup(func() { setPopulation(t, nil) })
+	theEngine = newEngine(WithPopulation(func(context.Context) ([]lifecycle.Present, error) { return people() }))
 	schemas, err := Schemas([]z0.Interface{Order{}, Tag{}, Membership{}})
 	if err != nil {
 		t.Fatal(err)
@@ -111,14 +116,14 @@ func newLC(t *testing.T, seed string) *lc {
 		t.Fatal(err)
 	}
 	if seed != "" {
-		if err := Seed(ctx, tx, []byte(seed), "the first policy"); err != nil {
+		if err := Seed(seedCtx(ctx), tx, []byte(seed), "the first policy"); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	a, err := z0.New(schemas, z0.WithAuth(aud, verifyLC, "https://idp.test"))
+	a, err := z0.New(schemas, append(theEngine.options(), z0.WithAuth(aud, verifyLC, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +374,7 @@ func TestLifecycleTheSeedOnlyOnAnEmptyHeadAndNeverWithALockOut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := Seed(ctx, tx, []byte(doc), "first"); err != nil {
+		if err := Seed(seedCtx(ctx), tx, []byte(doc), "first"); err != nil {
 			_ = tx.Rollback(ctx)
 			return err
 		}

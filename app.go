@@ -120,6 +120,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
+	rs = c.withRules(rs)
 	if err := c.checkOpen(rs, stderr); err != nil {
 		return nil, err
 	}
@@ -132,6 +133,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
 	if err != nil {
+		return nil, err
+	}
+	if err := c.runStartup(ctx, store); err != nil {
+		closeStore()
 		return nil, err
 	}
 	api, err := newHandler(ers, store, c)

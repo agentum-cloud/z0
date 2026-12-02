@@ -10,5 +10,5 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	z0.Run(s)
+	z0.Run(s, policy.Options()...)
 }

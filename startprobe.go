@@ -36,6 +36,7 @@ func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) 
 	if c.auth != nil {
 		return nil, nil
 	}
+	rs = c.withRules(rs)
 	var open []openResource
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()

@@ -91,6 +91,9 @@ func (c *Compiled) Decide(req z0.Request) (z0.Decision, Trace, error) {
 	return p.decide(req)
 }
 
+// Governs says whether the version has a table for the resource: a resource it names is ruled by it, one it does not is not.
+func (c *Compiled) Governs(resource string) bool { return c.plans[resource] != nil }
+
 func (c *Compiled) rule(name string) z0.Rule {
 	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 		req.Resource = name

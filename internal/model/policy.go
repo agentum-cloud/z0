@@ -475,6 +475,24 @@ func WithReader(ctx context.Context, rd Reader) context.Context {
 	return context.WithValue(ctx, readerKey{}, rd)
 }
 
+type peersKey struct{}
+
+// WithPeers returns a context that carries the resources of the app, so a hook can ask whether a rules source rules one (GovernedIn).
+func WithPeers(ctx context.Context, peers map[string]Resource) context.Context {
+	return context.WithValue(ctx, peersKey{}, peers)
+}
+
+// GovernedIn says whether a rules source rules the resource in the request whose hook ctx is, false outside a hook or for a resource no
+// source rules. Any doubt of the source (it answered a fault) is true: the engine is then the one that decides, and it refuses.
+func GovernedIn(ctx context.Context, resource string) bool {
+	peers, _ := ctx.Value(peersKey{}).(map[string]Resource)
+	r, ok := peers[resource]
+	if !ok || r.Govern == nil {
+		return false
+	}
+	return r.Govern(ctx, ReaderFrom(ctx))
+}
+
 // ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.
 var ErrNoReader = errors.New("z0: ReaderFrom is valid only inside a hook call")
 

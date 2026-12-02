@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/agentum-cloud/z0"
@@ -248,6 +249,9 @@ func Schemas(app []z0.Interface) ([]z0.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseFirstParty(cat); err != nil {
+		return nil, err
+	}
 	runningMu.Lock()
 	defer runningMu.Unlock()
 	if running != nil && !reflect.DeepEqual(running, cat) {
@@ -300,4 +304,41 @@ func orNil(s string) any {
 		return nil
 	}
 	return s
+}
+
+// firstParty are the resources of the other modules whose Go rule holds mechanism a table cannot say yet (the reveal of a Redacted setting,
+// a user's own record, the keys of a person): the name, the fields that tell it is that module's resource and not an app's own of the
+// same name, and where it comes from.
+var firstParty = []struct {
+	name, module string
+	fields       []string
+}{
+	{"setting", "contrib/settings", []string{"key", "value", "proposal"}},
+	{"user", "contrib/identity", []string{"email", "email_verified_at", "disabled_at"}},
+	{"api_key", "contrib/identity", []string{"prefix", "minted_by_family", "scopes"}},
+}
+
+// refuseFirstParty refuses an app that holds a resource of contrib/settings or contrib/identity: once a version is in force the engine rules
+// EVERY resource, so their Go rules would no longer be asked, and a table cannot yet say what they say (the reveal filter of a Redacted value,
+// a user's own record). ponytail: until the policy of those modules moves to data.
+func refuseFirstParty(cat Catalogue) error {
+	var found []string
+	for _, f := range firstParty {
+		r, ok := cat[f.name]
+		if !ok {
+			continue
+		}
+		all := true
+		for _, n := range f.fields {
+			_, has := r.Fields[n]
+			all = all && has
+		}
+		if all {
+			found = append(found, f.name+" ("+f.module+")")
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	return fmt.Errorf("policy: the app holds %s: once a version is in force the engine rules every resource and their Go rules are not asked, and a table cannot yet say what those rules say (the reveal of a Redacted value, a user's own record): the engine cannot be wired in the same app until the policy of those modules moves to data", strings.Join(found, ", "))
 }

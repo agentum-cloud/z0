@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -42,6 +44,9 @@ type config struct {
 	settingsRes string                            // WithSettingsResource: the resource that holds the overrides
 	openAccess  bool                              // WithUnsafeOpenAccess
 	storage     Storage                           // WithStorage; nil for the default of the store
+	rules       func(resource string) Rule        // WithRules
+	startup     func(context.Context, pgx.Tx) error
+	force       func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
 }
 
 // WithUnsafeOpenAccess lets an app that declares no [Rule] serve: every resource is then open to every caller, as the API was
@@ -102,7 +107,7 @@ func (c config) extra(rs []model.Resource) []model.Table {
 	if len(c.handlers) > 0 {
 		ts = append(ts, model.OutboxTable)
 	}
-	if _, ok := c.settingsResource(rs); ok {
+	if _, ok := c.settingsResource(rs); ok || c.force != nil {
 		ts = append(ts, model.OperatorLogTable)
 	}
 	if model.HasFile(rs) {

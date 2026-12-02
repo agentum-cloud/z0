@@ -109,6 +109,8 @@ var ErrInvalidToken = errors.New("invalid token")
 
 var ErrNoWriter = model.ErrNoWriter
 
+var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
+
 type Event = model.Event
 
 type Event struct {
@@ -208,6 +210,10 @@ type FormField struct {
 	Immutable   bool   `json:"immutable,omitempty"`
 	Description string `json:"description,omitempty"`
 }
+
+func Governed(ctx context.Context, resource string) bool
+
+func Governing(ctx context.Context) bool
 
 func Gt(field string, v any) Filter
 
@@ -342,6 +348,8 @@ type Operation struct {
 
 func Operations(schemas []Interface) ([]Operation, error)
 
+type OperatorEntry struct{ Action, Key, OldDigest, NewDigest string }
+
 type Option func(*config)
 
 func ParseCondition(data []byte) (Condition, error)
@@ -467,6 +475,8 @@ func WithBasePath(path string) Option
 
 func WithDocs(fragment []byte) Option
 
+func WithForceActivate(f func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error)) Option
+
 func WithHandler(h Handler) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
@@ -479,9 +489,13 @@ func WithPublic(h http.Handler, paths ...string) Option
 
 func WithRequestIDHeader() Option
 
+func WithRules(rules func(resource string) Rule) Option
+
 func WithSettings(ss ...AnySetting) Option
 
 func WithSettingsResource(name string) Option
+
+func WithStartup(f func(ctx context.Context, tx pgx.Tx) error) Option
 
 func WithStorage(s Storage) Option
 
