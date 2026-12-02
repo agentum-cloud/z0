@@ -605,6 +605,16 @@ resource the hook writes: a person who may submit an invoice and may not write t
 writes nothing. A write of the hook is judged as a write of its own: it is not the move of the outer (`req.Move` is empty unless it is
 itself a move).
 
+## Templates
+
+The policy engine of `contrib/policy` ships its common tables as data, not code: JSON files under `contrib/policy/templates`, each with parameters (`resources`, `resource`, `actions`, `field`, `relation`; a list is a set, at most 32 resources and 16 actions) and defaults. The table templates are `z0/closed`, `z0/owner-only`, `z0/public-read`, `z0/team`, `z0/settings-approval`, `z0/keys` and `z0/flow-approval`; the meta rows are `z0/person-only` (a person decides every change), `z0/four-eyes` (a change that widens or touches the meta rows needs two persons, none its writer: it takes three persons present to pass the lock-out test) and `z0/policy-admin` (only a person approves; an agent may draft, check and activate). A table whose resource is a list of resources is copied once per resource and its key is `<key>-<resource>`.
+
+`policy.Expand` turns a list of `policy.Provenance` (name, version, parameters) into a document: pure, the same bytes for the same provenance in any order, the defaults filled in, a document `ParseDocument` reads (two provenances that make one key are refused), exactly one template of meta rows. The document keeps the provenance in its `templates` member, and the tables it expanded to are the truth: a person may edit a row, and `policy.TemplateDrift` lists where the tables differ from the templates (`/tables/<key>/rows/<row>: edited`, `removed` or `added`, `/tables/<key>: edited` or `removed`, `/meta: edited`; words and tables of the document's own are no drift). Drift informs, it never refuses. A version is refused when it is saved if its provenance names a template or version this release does not ship, a parameter the template does not have, lacks a required one or gives one of the wrong type, or names two templates of meta rows.
+
+`z0/public-read` lets every caller, a visitor or a signed-in one of any kind, get and list every record (the resource must also let a visitor read, `Public()`); with `z0/owner-only` the allows add up, so a signed-in caller reads every record and changes only their own, and a deny row of any table still wins.
+
+A template says only what a row of a table can say. A person acting through an agent is judged as the kind of the token until the source `$actor.via` exists: `z0/flow-approval` and `z0/settings-approval` test the kind, so such a caller is let through where a person is wanted (a later release adds the cell). Today `z0/owner-only` has no `dev_no_login` trial row (no row tests that the caller is absent), and the rows of `z0/settings-approval` and `z0/keys` that need the scopes or the kind of the token wait for the request sources a row can name.
+
 ## Another engine
 
 The rule is the seam: it may call any engine that runs in your process and turn its answer into `Allow(filters...)` or

@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "template": "z0/owner-only",
+  "version": 1,
+  "title": "Owner only",
+  "parameters": {
+    "resources": {
+      "type": "resources",
+      "required": true
+    }
+  },
+  "tables": [
+    {
+      "key": "owner-only",
+      "title": "Owner only: a signed-in caller reaches the records they created",
+      "resource": {
+        "param": "resources"
+      },
+      "columns": [
+        {
+          "key": "creator",
+          "title": "Creator",
+          "source": "record",
+          "field": "created_by"
+        }
+      ],
+      "rows": [
+        {
+          "key": "own",
+          "title": "The creator reads and changes the record",
+          "effect": "allow",
+          "when": {
+            "creator": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

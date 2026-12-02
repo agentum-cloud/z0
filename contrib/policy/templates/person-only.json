@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "template": "z0/person-only",
+  "version": 1,
+  "title": "Person only: a person decides every change",
+  "parameters": {},
+  "tables": [],
+  "meta": {
+    "classes": {
+      "ordinary": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "narrows": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "widens": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "meta": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      }
+    },
+    "person_only": [
+      "policy.approve",
+      "policy.activate"
+    ]
+  }
+}

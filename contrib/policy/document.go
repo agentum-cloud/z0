@@ -30,6 +30,8 @@ type Document struct {
 	Tables []Table
 	Meta   Meta
 	Cases  []Case
+	// Templates is where the tables came from, when a template made them: the tables stay the truth and this only informs (see [TemplateDrift]).
+	Templates []Provenance
 }
 
 // A Table decides one resource: its columns and its rows. A deny row wins over an allow row across every table of the resource; a
@@ -180,6 +182,9 @@ func ParseDocument(data []byte) (Document, error) {
 	}
 	if v, p, ok := o.get("cases"); ok {
 		d.Cases = readCases(&f, v, p)
+	}
+	if v, p, ok := o.get("templates"); ok {
+		d.Templates = readTemplates(&f, v, p)
 	}
 	o.done()
 	return d, f.err()

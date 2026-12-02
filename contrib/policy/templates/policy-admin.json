@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "template": "z0/policy-admin",
+  "version": 1,
+  "title": "Policy admin: only a person approves; an agent may draft, check and activate",
+  "parameters": {},
+  "tables": [],
+  "meta": {
+    "classes": {
+      "ordinary": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "narrows": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "widens": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "meta": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      }
+    },
+    "person_only": [
+      "policy.approve"
+    ]
+  }
+}

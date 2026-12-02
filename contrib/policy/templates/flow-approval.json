@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "template": "z0/flow-approval",
+  "version": 1,
+  "title": "Flow approval",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "default": "flow"
+    }
+  },
+  "tables": [
+    {
+      "key": "flow-approval",
+      "title": "Flow approval: a person or an agent publishes and activates, a high-impact flow only a person",
+      "description": "Activating a flow marked high impact needs a token of kind person. A person acting through an agent is judged as the kind of the token until a row can see $actor.via: it is not yet kept to a person who acts for themselves.",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        },
+        {
+          "key": "high_impact",
+          "title": "High impact",
+          "source": "record",
+          "field": "high_impact"
+        }
+      ],
+      "rows": [
+        {
+          "key": "publish-activate",
+          "title": "A person or an agent publishes and activates",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "publish",
+                "activate"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        },
+        {
+          "key": "high-impact-person",
+          "title": "A high-impact flow is activated by a person only",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "activate"
+            },
+            "kind": {
+              "ne": "person"
+            },
+            "high_impact": {
+              "eq": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

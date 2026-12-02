@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "template": "z0/four-eyes",
+  "version": 1,
+  "title": "Four eyes: a change that widens or touches the meta rows needs two persons, none its writer",
+  "parameters": {},
+  "tables": [],
+  "meta": {
+    "classes": {
+      "ordinary": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "narrows": {
+        "need": 1,
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "widens": {
+        "need": 2,
+        "apart": true,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      },
+      "meta": {
+        "need": 2,
+        "apart": true,
+        "moves": [
+          "policy.approve",
+          "policy.activate"
+        ]
+      }
+    },
+    "person_only": [
+      "policy.approve",
+      "policy.activate"
+    ]
+  }
+}

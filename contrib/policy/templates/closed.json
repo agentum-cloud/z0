@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "template": "z0/closed",
+  "version": 1,
+  "title": "Closed",
+  "parameters": {
+    "resources": {
+      "type": "resources",
+      "required": true
+    }
+  },
+  "tables": [
+    {
+      "key": "closed",
+      "title": "Closed: no request is allowed",
+      "resource": {
+        "param": "resources"
+      },
+      "columns": [],
+      "rows": []
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "template": "z0/settings-approval",
+  "version": 1,
+  "title": "Settings approval",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "default": "setting"
+    }
+  },
+  "tables": [
+    {
+      "key": "settings-approval",
+      "title": "Settings approval: only a person confirms or rejects a change",
+      "description": "Only a token of kind person confirms or rejects. A person acting through an agent is judged as the kind of the token until a row can see $actor.via: it is not yet kept to a person who acts for themselves.",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        }
+      ],
+      "rows": [
+        {
+          "key": "person-decides",
+          "title": "A person confirms or rejects",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "confirm",
+                "reject"
+              ]
+            },
+            "kind": {
+              "eq": "person"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

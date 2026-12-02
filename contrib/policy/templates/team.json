@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "template": "z0/team",
+  "version": 1,
+  "title": "Team",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "required": true
+    },
+    "members": {
+      "type": "relation",
+      "required": true
+    },
+    "person_field": {
+      "type": "field",
+      "default": "person"
+    },
+    "actions": {
+      "type": "actions",
+      "default": [
+        "get",
+        "list"
+      ]
+    }
+  },
+  "tables": [
+    {
+      "key": "team",
+      "title": "Team: the members of the group a record belongs to",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "member",
+          "title": "Member",
+          "source": "exists",
+          "field": {
+            "param": "members"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "key": "members",
+          "title": "A member of the group acts",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": {
+                "param": "actions"
+              }
+            },
+            "member": {
+              "exists": [
+                {
+                  "field": {
+                    "param": "person_field"
+                  },
+                  "eq": {
+                    "ref": "$actor.id"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

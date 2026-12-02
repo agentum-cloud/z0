@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "template": "z0/keys",
+  "version": 1,
+  "title": "Keys",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "default": "api_key"
+    }
+  },
+  "tables": [
+    {
+      "key": "keys",
+      "title": "Keys: a caller reads the keys of their own",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "owner",
+          "title": "Owner of the key",
+          "source": "record",
+          "field": "actor"
+        }
+      ],
+      "rows": [
+        {
+          "key": "own-keys",
+          "title": "The owner gets and lists the keys",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "get",
+                "list"
+              ]
+            },
+            "owner": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
