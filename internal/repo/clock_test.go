@@ -23,6 +23,8 @@ var clockDirs = []string{"internal/engine", "internal/rest", "internal/model"}
 // duration, and none is bound to a request.
 var clockAllowed = map[string]string{
 	"internal/model/system.go: WithAt": "the one place that takes the instant of a request, once, in the handler",
+	"internal/rest/upload.go: upload":  "the deadlines of the connection of an upload: a duration of the socket, bound to no record",
+	"internal/rest/upload.go: Read":    "the read deadline of the connection, moved before every read of an upload",
 	"internal/model/system.go: AtFrom": "the fallback for code that runs outside a request, which carries no instant",
 }
 

@@ -1,0 +1,194 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/agentum-cloud/z0/internal/mcp"
+	"github.com/agentum-cloud/z0/internal/memstore"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type Claim struct{ Schema }
+
+func (Claim) Fields() []Field {
+	return []Field{String("title").MaxLen(50), File("receipt").Optional().MaxSize(1 << 10).Accept("image/png")}
+}
+
+func (Claim) Policy() Rule { return allowAll }
+
+// spyStorage is a Storage that counts the files put into it.
+type spyStorage struct {
+	Storage
+	puts atomic.Int32
+}
+
+func (s *spyStorage) Put(ctx context.Context, id string, r io.Reader) (int64, string, error) {
+	s.puts.Add(1)
+	return s.Storage.Put(ctx, id, r)
+}
+
+// TestWithStorageKeepsTheBytesInTheStorageGiven: an upload by a person lands in the Storage of WithStorage, not in the default.
+func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
+	spy := &spyStorage{Storage: memstore.NewFiles()}
+	v := func(context.Context, string) (Principal, error) {
+		return Principal{Actor: "ann", Audience: restAud}, nil
+	}
+	f := newAuth(t, v, []Interface{Claim{}}, WithStorage(spy))
+	req := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
+	req.Host = "localhost"
+	req.Header.Set("Authorization", "Bearer t")
+	req.Header.Set("Content-Type", "image/png")
+	w := httptest.NewRecorder()
+	f.app.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated || spy.puts.Load() != 1 {
+		t.Fatalf("upload: %d %s, puts %d", w.Code, w.Body, spy.puts.Load())
+	}
+}
+
+// TestDDLHasTheFileTablesOnlyWithAFileField: z0_files and z0_file_chunks are asked for by a File field and by nothing else.
+func TestDDLHasTheFileTablesOnlyWithAFileField(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		schemas []Interface
+		want    bool
+	}{{"without", []Interface{Order{}}, false}, {"with", []Interface{Claim{}}, true}} {
+		code, out, e := do(t, envOf("Z0_STORE", "memory"), tc.schemas, "ddl")
+		if code != 0 {
+			t.Fatalf("%s: exit %d: %s", tc.name, code, e)
+		}
+		for _, table := range []string{`CREATE TABLE "z0_files"`, `CREATE TABLE "z0_file_chunks"`} {
+			if strings.Contains(out, table) != tc.want {
+				t.Errorf("%s a File field: %s present is %t, want %t", tc.name, table, !tc.want, tc.want)
+			}
+		}
+	}
+}
+
+// Brochure is a public leaflet with a picture: a visitor reads the published ones and their pictures, nothing else.
+type Brochure struct{ Schema }
+
+func (Brochure) Fields() []Field {
+	return []Field{String("status").MaxLen(20), File("photo").Optional().MaxSize(1 << 10).Accept("image/png")}
+}
+func (Brochure) Public() []Op { return []Op{OpGet} }
+func (Brochure) Policy() Rule {
+	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
+		if req.Anonymous {
+			return Allow(Eq("status", "published")), nil
+		}
+		if _, ok := PrincipalFrom(ctx); !ok {
+			return Deny(), nil
+		}
+		return Allow(), nil
+	}
+}
+
+// TestAVisitorDownloadsThePictureOfAPublishedRecordOnly: the file follows the get of its record: the Public get opens it to a visitor, the
+// rule hides a draft's picture as it hides the draft, and a visitor never uploads.
+func TestAVisitorDownloadsThePictureOfAPublishedRecordOnly(t *testing.T) {
+	f := newAuth(t, nil, []Interface{Brochure{}}, WithAnonymous())
+	png := "\x89PNG\r\n\x1a\n"
+	up := httptest.NewRequest("POST", "/brochures/photo/upload", strings.NewReader(png))
+	up.Host = "localhost"
+	up.Header.Set("Content-Type", "image/png")
+	up.Header.Set("Authorization", bearerOf("rest")[1])
+	w := httptest.NewRecorder()
+	f.app.ServeHTTP(w, up)
+	var file struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &file); w.Code != 201 || err != nil {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	ids := map[string]string{}
+	for _, status := range []string{"published", "draft"} {
+		if status == "draft" { // a second file for the second record
+			up2 := httptest.NewRequest("POST", "/brochures/photo/upload", strings.NewReader(png))
+			up2.Host = "localhost"
+			up2.Header.Set("Content-Type", "image/png")
+			up2.Header.Set("Authorization", bearerOf("rest")[1])
+			w2 := httptest.NewRecorder()
+			f.app.ServeHTTP(w2, up2)
+			if err := json.Unmarshal(w2.Body.Bytes(), &file); w2.Code != 201 || err != nil {
+				t.Fatalf("upload: %d %s", w2.Code, w2.Body)
+			}
+		}
+		c := f.send(t, "/brochures", `{"status":"`+status+`","photo":"`+file.ID+`"}`, bearerOf("rest")...)
+		var rec struct{ ID string }
+		if err := json.Unmarshal(c.Body.Bytes(), &rec); c.Code != 201 || err != nil {
+			t.Fatalf("create %s: %d %s", status, c.Code, c.Body)
+		}
+		ids[status] = rec.ID
+	}
+	if w := f.do("GET", "/brochures/"+ids["published"]+"/photo/download"); w.Code != 200 || w.Body.String() != png {
+		t.Errorf("visitor download of a published picture: %d %q", w.Code, w.Body)
+	}
+	if w := f.do("GET", "/brochures/"+ids["published"]+"/photo/open"); w.Code != 200 || w.Header().Get("Content-Disposition") != "inline; filename=file" {
+		t.Errorf("visitor open: %d %v", w.Code, w.Header())
+	}
+	if w := f.do("GET", "/brochures/"+ids["draft"]+"/photo/download"); w.Code != 404 {
+		t.Errorf("visitor download of a draft's picture: %d, want 404", w.Code)
+	}
+	if w := f.do("GET", "/brochures/"+ids["draft"]+"/photo/download", bearerOf("rest")...); w.Code != 200 {
+		t.Errorf("a person's download of a draft's picture: %d", w.Code)
+	}
+	if w := f.do("POST", "/brochures/photo/upload"); w.Code != 401 {
+		t.Errorf("visitor upload: %d, want 401", w.Code)
+	}
+}
+
+// TestMCPShowsTheMetadataOfAFileAndItsControls: a model that opens a record sees the file as its metadata and the download as a control, and
+// never the bare id.
+func TestMCPShowsTheMetadataOfAFileAndItsControls(t *testing.T) {
+	f := newAuth(t, nil, []Interface{Claim{}})
+	up := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
+	up.Host = "localhost"
+	up.Header.Set("Content-Type", "image/png")
+	up.Header.Set("Authorization", bearerOf("rest")[1])
+	w := httptest.NewRecorder()
+	f.app.ServeHTTP(w, up)
+	var file struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &file); w.Code != 201 || err != nil {
+		t.Fatalf("upload: %d %s", w.Code, w.Body)
+	}
+	c := f.send(t, "/claims", `{"title":"t","receipt":"`+file.ID+`"}`, bearerOf("rest")...)
+	var rec struct{ ID string }
+	if err := json.Unmarshal(c.Body.Bytes(), &rec); c.Code != 201 || err != nil {
+		t.Fatalf("create: %d %s", c.Code, c.Body)
+	}
+	srv, err := mcp.New(mcp.InProcessURL+"/", mcp.InProcess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "localhost"
+		r.Header.Set("Authorization", bearerOf("rest")[1])
+		f.app.ServeHTTP(w, r)
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, sc := sdk.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "open", Arguments: map[string]any{"href": "/claims/" + rec.ID}})
+	if err != nil || res.IsError || len(res.Content) == 0 {
+		t.Fatalf("open: %v %+v", err, res)
+	}
+	text := res.Content[0].(*sdk.TextContent).Text
+	for _, want := range []string{`"content_type":"image/png"`, `"sha256"`, `"size":8`, `download_receipt`, `open_receipt`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the model does not see %s in %s", want, text)
+		}
+	}
+}

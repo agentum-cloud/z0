@@ -23,7 +23,8 @@ import (
 // write touched; Op is OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore; Version the record's version after the write; Actor who
 // wrote, "" when no actor; At when the write was made; Move the name of the declared move the write was ([Move]), "" when it was
 // none (Experimental); RequestID the id of the request that made the write, the one the answer carried in X-Request-Id, "" for a
-// write that came from no request (Experimental).
+// write that came from no request (Experimental); Attempt which delivery of this event to this handler it is, 1 for the first: a
+// failure counts, a [RetryAt] does not (Experimental).
 type Event = model.Event
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.
@@ -54,7 +55,40 @@ type Handler struct {
 	Func func(ctx context.Context, api http.Handler, e Event) error
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
+	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
+	// with the [Request] of the write: Resource, Op, Move, Actor, At, ID, Writers and Outer, and Old (the record before, nil for a
+	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
+	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
+	// write leaves no row for this handler. A nil Match gives the handler every
+	// write of its Resources, with no tags. Match must be a pure function of its argument, cheap (it runs on every retry of the
+	// write) and free of I/O; it must not read a database, a cache or the clock. A panic in it fails the write. Tags are stored as
+	// plain text: never put a Secret in one.
+	Match func(Request) []string
+	// Runners is how many deliveries of this handler may run at once: 0 means 1, at most maxRunners (Experimental). Each runner claims
+	// only this handler's rows, so a slow handler never delays another.
+	Runners int
+	// Lease is how long the handler may take for one delivery, its context's deadline: 0 means 60 seconds, at least a second and at
+	// most an hour (Experimental). After it another runner may deliver the same row again.
+	Lease time.Duration
+	// Attempts is how many times a message is handed to this handler before it is dead: 0 means 10, from 1 to 100 (Experimental). A
+	// handler that calls a payment provider may want 3, one that sends a mail 20. A [RetryAt] wait is not an attempt, and a dead row
+	// stays dead until it is run again by hand (docs/outbox.md).
+	Attempts int
 }
+
+// maxRunners and the bounds of a Handler's Lease and Attempts.
+const (
+	maxRunners  = 16
+	minLease    = time.Second
+	maxLease    = time.Hour
+	maxAttempts = 100
+)
+
+// RetryAt is the error a [Handler] returns, wrapped or not, to be called again for the same event at or after t (Experimental). It
+// gives the attempt back: nothing is logged at error and the event never gets nearer to dead by waiting, so a handler that
+// answers RetryAt for ever is never dead and counts its own waits. A t in the past means now. Returned by a call whose lease has
+// ended it changes nothing.
+func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
@@ -75,20 +109,23 @@ func (c config) handlerFault() error {
 			return fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1)
 		case seen[h.Name]:
 			return fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name)
+		case h.Runners < 0 || h.Runners > maxRunners:
+			return fmt.Errorf("WithHandler: the Runners %d of handler %q must be from 0 (one) to %d", h.Runners, h.Name, maxRunners)
+		case h.Lease != 0 && (h.Lease < minLease || h.Lease > maxLease):
+			return fmt.Errorf("WithHandler: the Lease %s of handler %q must be 0 (60 seconds) or from %s to %s", h.Lease, h.Name, minLease, maxLease)
+		case h.Attempts < 0 || h.Attempts > maxAttempts:
+			return fmt.Errorf("WithHandler: Attempts %d of handler %q must be 1 to %d (0 means %d)", h.Attempts, h.Name, maxAttempts, outbox.MaxAttempts)
 		}
 		seen[h.Name] = true
 	}
 	return nil
 }
 
-// handlerFor is the resources whose writes leave an event: every one when a handler is for every one, else the names of all.
-func (c config) handlerFor() []string {
-	var all []string
-	for _, h := range c.handlers {
-		if len(h.Resources) == 0 {
-			return nil
-		}
-		all = append(all, h.Resources...)
+// outboxHandlers are the handlers as the outbox knows them: the resource names of each (every resource when empty).
+func (c config) outboxHandlers() []model.OutboxHandler {
+	hs := make([]model.OutboxHandler, len(c.handlers))
+	for i, h := range c.handlers {
+		hs[i] = model.OutboxHandler{Name: h.Name, Resources: h.Resources, Match: h.Match}
 	}
-	return all
+	return hs
 }

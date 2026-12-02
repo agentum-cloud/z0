@@ -20,7 +20,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/engine"
 )
 
-// Batch: POST /batch makes up to maxBatch changes, to any resources, in one transaction,
+// Batch: POST /batch makes up to model.MaxBatch changes, to any resources, in one transaction,
 // all of them or none. The body is
 //
 //	{"operations": [{"resource": "customers", "op": "create", "body": {...}},
@@ -37,8 +37,6 @@ import (
 //
 // ponytail: atomic only; there is no mode in which the good operations stand and
 // the others fail. At most 100 operations.
-
-const maxBatch = 100
 
 // batchOp is one operation of a batch, after its checks.
 type batchOp struct {
@@ -102,26 +100,45 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		problemWith(w, http.StatusBadRequest, codeInvalidBatch, msg, map[string]any{"errors": bad[:min(len(bad), engine.MaxFaults)]}) // like a record's
 		return
 	}
+	dry, _ := raw["dry_run"].(bool) // parseBatch has checked the type
+	if dry && strings.TrimSpace(req.Header.Get("Idempotency-Key")) != "" {
+		problem(w, http.StatusBadRequest, codeInvalidHeader, "a dry run keeps nothing; send it without Idempotency-Key")
+		return
+	}
 	by := stampOf(req)
 	rh := h.resourceHandler
 	for _, op := range ops {
 		rh.batched = append(rh.batched, op.r)
 	}
-	rh.write(w, req, batchOperation(), raw, func(tx model.Tx) (model.Record, bool, error) { return runBatch(req.Context(), tx, ops, by) })
+	rh.write(w, req, batchOperation(nil), raw, func(tx model.Tx) (model.Record, bool, error) {
+		rec, ok, err := runBatch(req.Context(), tx, ops, by)
+		if err != nil || !dry {
+			return rec, ok, err
+		}
+		return nil, false, &dryRun{model.Record{"dry_run": true, "results": rec["results"]}} // the answer is made in the transaction; the error rolls it back
+	})
 }
+
+// dryRun is the error that ends a dry run: it carries the answer and makes Store.Do roll the transaction back, as a refusal does.
+type dryRun struct{ answer model.Record }
+
+func (*dryRun) Error() string { return "z0: dry run, nothing kept" }
 
 // parseBatch checks the whole request before anything is written, so that every
 // operation that is wrong is named at once. err is a fault of the request as a
 // whole; bad lists the operations at fault.
 func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[string]any, err error) {
-	for k := range raw {
-		if k != "operations" {
-			return nil, nil, fmt.Errorf("unknown member %q; a batch has only operations", k)
+	for k, v := range raw {
+		if _, isBool := v.(bool); k == "dry_run" && !isBool {
+			return nil, nil, errors.New("dry_run must be true or false")
+		}
+		if k != "operations" && k != "dry_run" {
+			return nil, nil, fmt.Errorf("unknown member %q; a batch has only operations and dry_run", k)
 		}
 	}
 	list, ok := raw["operations"].([]any)
-	if !ok || len(list) == 0 || len(list) > maxBatch {
-		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", maxBatch)
+	if !ok || len(list) == 0 || len(list) > model.MaxBatch {
+		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", model.MaxBatch)
 	}
 	fault := func(i int, format string, args ...any) {
 		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": codeInvalidOperation, "detail": fmt.Sprintf(format, args...)})
@@ -183,7 +200,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 	}
 	row := rows[i]
 	op := batchOp{r: r, row: row}
-	onRecord := row.On == onRecord
+	onRecord := row.On == model.OnRecord
 	if _, has := m["id"]; has != onRecord {
 		if !onRecord {
 			return op, "a " + name + " has no id; the record gets one", nil
@@ -205,7 +222,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		op.ifMatch = version
 	}
 	body, hasBody := m["body"]
-	if needsBody := row.Body != bodyNone; hasBody != needsBody {
+	if needsBody := row.Body != model.BodyNone; hasBody != needsBody {
 		if needsBody {
 			return op, name + " needs a body", nil
 		}
@@ -232,7 +249,7 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
 		rec, found, err := op.row.run(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
-		if op.row.Result == resultNone { // a delete answers with no record
+		if op.row.Result == model.ResultNone { // a delete answers with no record
 			rec = nil
 		}
 		if err == nil && !found {
@@ -258,7 +275,7 @@ func batchRequestBody(rs []model.Resource) obj {
 	for _, r := range rs {
 		for _, row := range batchRows(operations(r)) {
 			props, required := obj{"op": obj{"const": row.Name}, "resource": obj{"const": r.Plural}}, []string{"resource", "op"}
-			if row.On == onRecord {
+			if row.On == model.OnRecord {
 				props["id"] = id
 				required = append(required, "id")
 			}
@@ -267,24 +284,31 @@ func batchRequestBody(rs []model.Resource) obj {
 				required = append(required, "if_match")
 			}
 			switch row.Body {
-			case bodyCreate:
+			case model.BodyCreate:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
-			case bodyRecord:
+			case model.BodyRecord:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name}
-			case bodyPatch:
+			case model.BodyPatch:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
-			case bodyMove:
-				props["body"] = moveSchema(r, *row.Move)
+			case model.BodyMove:
+				props["body"] = model.MoveSchema(r, *row.Move)
 			}
-			if row.Body != bodyNone {
+			if row.Body != model.BodyNone {
 				required = append(required, "body")
 			}
-			ops = append(ops, obj{"type": "object", "properties": props, "required": required, "additionalProperties": false})
+			variant := obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+			if row.Effect == model.EffectHighImpact { // as on the operation's own path: the catalogue row is the one source
+				variant["x-z0-high-impact"] = true
+			}
+			ops = append(ops, variant)
 		}
 	}
 	return obj{"required": true, "content": obj{"application/json": obj{"schema": obj{
 		"type": "object", "required": []string{"operations"}, "additionalProperties": false,
-		"properties": obj{"operations": obj{"type": "array", "minItems": 1, "maxItems": maxBatch, "items": obj{"oneOf": ops}}},
+		"properties": obj{
+			"operations": obj{"type": "array", "minItems": 1, "maxItems": model.MaxBatch, "items": obj{"oneOf": ops}},
+			"dry_run":    obj{"type": "boolean", "default": false, "description": "run the whole batch, rules and hooks included, answer what it would answer and keep nothing; not with an Idempotency-Key"},
+		},
 	}}}}
 }
 
@@ -300,7 +324,7 @@ func batchResult(rs []model.Resource) obj {
 	names = slices.Compact(names)
 	return obj{
 		"type": "object", "required": []string{"results"},
-		"properties": obj{"results": obj{"type": "array", "items": obj{
+		"properties": obj{"dry_run": obj{"type": "boolean", "description": "true when the request was a dry run: the results are what the batch would answer, and nothing was kept"}, "results": obj{"type": "array", "items": obj{
 			"type": "object", "required": []string{"op", "status"},
 			"properties": obj{
 				"op":     obj{"type": "string", "enum": names},

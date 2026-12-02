@@ -186,6 +186,15 @@ func TestTheDocumentGrammarOfZ0Hypermedia(t *testing.T) {
 			}
 		}
 	}
+	// high_impact is the one member a control may add, only as true, only for a high-impact row (hypermedia.md section 6).
+	hi := highTicketServer(t)
+	hiRecord := doc(t, call(hi, "GET", "/tickets/"+createTicket(t, hi, `{"title":"abc"}`), "", map[string]string{"Accept": mediaHyper}))
+	for name, c := range hiRecord["_controls"].(map[string]any) {
+		v, has := c.(map[string]any)["high_impact"]
+		if has != (name == "delete") || has && v != true {
+			t.Errorf("the control %s: high_impact %v (present %v), want true on delete only", name, v, has)
+		}
+	}
 	if got := keys(record["_controls"].(map[string]any)); got != "delete patch update" {
 		t.Errorf("the controls of a live record: %q", got)
 	}

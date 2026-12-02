@@ -88,6 +88,7 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 		"resource":       {WithPublic(ok, "/orders")},
 		"resource below": {WithPublic(ok, "/orders/x")},
 		"openapi":        {WithPublic(ok, "/openapi.json")},
+		"catalogue":      {WithPublic(ok, "/catalogue.json")},
 		"mcp":            {WithPublic(ok, "/mcp")},
 		"batch":          {WithPublic(ok, "/batch")},
 		"healthz":        {WithPublic(ok, "/healthz")},

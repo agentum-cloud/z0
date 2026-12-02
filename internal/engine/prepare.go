@@ -16,7 +16,7 @@ import (
 
 // FieldError is one fault of a record: Field is a JSON Pointer (RFC 6901) to the
 // member at fault, Code says which fault, Detail is a sentence for a person.
-type FieldError struct{ Field, Code, Detail string }
+type FieldError = model.FieldError
 
 // Invalid is a request the data cannot take, such as a record that fails its
 // checks. Errs say every fault at once, up to MaxFaults; Msg is the sentence of the
@@ -68,12 +68,27 @@ func prepare(r model.Resource, rec model.Record, patch bool, skip func(model.Fie
 	return check(r, rec, skip)
 }
 
+// noFile names no file (the nil UUID): the claim of it never succeeds, so a malformed File value is answered as a file that is not there.
+const noFile = "00000000-0000-0000-0000-000000000000"
+
 // normalize puts the string values of rec, and the Int values, in their canonical form. An Int is written as its number:
 // -0 is 0 and +1 is 1, as PostgreSQL gives them back, so every store answers the same text. A number that is no Int
 // (1e0, a fraction, too large) is left for Check to refuse.
 func normalize(r model.Resource, rec model.Record) {
 	for _, f := range r.Fields {
+		if f.Type == model.JSON && rec[f.Name] != nil {
+			rec[f.Name] = model.NormalizeJSON(rec[f.Name])
+			continue
+		}
 		switch v := rec[f.Name].(type) {
+		case map[string]any:
+			if f.Type == model.File { // a client that read a record and writes it back sends the metadata: only its id counts, the rest is derived
+				id, _ := v["id"].(string)
+				if _, ok := model.UUIDBytes(id); !ok {
+					id = noFile // malformed: the one answer of every file that cannot be claimed
+				}
+				rec[f.Name] = model.NormalizeValue(f, id)
+			}
 		case string:
 			rec[f.Name] = model.NormalizeValue(f, v)
 		case json.Number:
@@ -99,7 +114,7 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 		rec["id"] = id
 		return err
 	}
-	faults := []FieldError{{"/id", model.CodeInvalidID, `field "id" must be a UUID version 4 in lower case`}}
+	faults := []FieldError{{Field: "/id", Code: model.CodeInvalidID, Detail: `field "id" must be a UUID version 4 in lower case`}}
 	if inv, isInv := errors.AsType[*Invalid](err); isInv {
 		faults = append(faults, inv.Errs...)
 	} else if err != nil {
@@ -114,7 +129,7 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
 		if f.Immutable && !sameValue(f, old[f.Name], rec[f.Name]) {
-			errs = append(errs, FieldError{"/" + f.Name, model.CodeImmutable, fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
 		}
 	}
 	if len(errs) == 0 {
@@ -129,7 +144,7 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
 		if v, named := body[f.Name]; f.Generated && named && (old == nil || !sameValue(f, old[f.Name], v)) {
-			errs = append(errs, FieldError{"/" + f.Name, model.CodeGenerated, fmt.Sprintf("field %q is set by the database and cannot be written", f.Name)})
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is set by the database and cannot be written", f.Name)})
 		}
 	}
 	if len(errs) == 0 {
@@ -176,7 +191,7 @@ func Check(r model.Resource, rec model.Record) error { return check(r, rec, nil)
 func check(r model.Resource, rec model.Record, skip func(model.Field) bool) error {
 	var errs []FieldError
 	add := func(name, code, format string, args ...any) {
-		errs = append(errs, FieldError{"/" + name, code, fmt.Sprintf(format, args...)})
+		errs = append(errs, FieldError{Field: "/" + name, Code: code, Detail: fmt.Sprintf(format, args...)})
 	}
 	known := map[string]bool{}
 	for _, f := range r.Fields {
@@ -189,6 +204,10 @@ func check(r model.Resource, rec model.Record, skip func(model.Field) bool) erro
 		case !present || v == nil:
 			if !f.Optional {
 				add(f.Name, model.CodeRequired, "field %q is required", f.Name)
+			}
+		case f.Type == model.JSON:
+			for _, jf := range model.JSONFaults(v) {
+				errs = append(errs, FieldError{Field: "/" + f.Name + jf.Pointer, Code: jf.Code, Detail: fmt.Sprintf("field %q: %s", f.Name, jf.Detail)})
 			}
 		case model.Forbidden(f.Type, v) != "":
 			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
@@ -208,7 +227,7 @@ func check(r model.Resource, rec model.Record, skip func(model.Field) bool) erro
 	}
 	slices.Sort(unknown)
 	for _, k := range unknown {
-		errs = append(errs, FieldError{"/" + k, model.CodeUnknownField, fmt.Sprintf("unknown field %q", k)})
+		errs = append(errs, FieldError{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("unknown field %q", k)})
 	}
 	if errs == nil {
 		return nil

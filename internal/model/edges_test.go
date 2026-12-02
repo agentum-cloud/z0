@@ -24,7 +24,7 @@ func TestLinkFillsTheOtherEnd(t *testing.T) {
 	if rs[0].Inbound != nil || len(Link(got)[0].Inbound) != 1 {
 		t.Error("Link changed its input, or is not the same when run again")
 	}
-	if tabs := Tables(rs); len(tabs[1].ForeignKeys) != 1 || tabs[1].ForeignKeys[0] != (ForeignKey{"orders_customer_id_fkey", "customer_id", "customers"}) {
+	if tabs := Tables(rs); len(tabs[1].ForeignKeys) != 1 || tabs[1].ForeignKeys[0] != (ForeignKey{Name: "orders_customer_id_fkey", Column: "customer_id", RefTable: "customers"}) {
 		t.Errorf("the foreign keys of orders: %v", tabs[1].ForeignKeys)
 	}
 }

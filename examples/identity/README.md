@@ -46,7 +46,7 @@ curl -si $B/notes | head -1                                # no token: 401
 
 # 4. an API key for a script or an AI agent: read-only, for the API and for /mcp (it needs a login of the last 10 minutes)
 KEY=$(curl -s -X POST $B/auth/keys -H "Authorization: Bearer $TOKEN" -H "$J" \
-  -d '{"name":"agent","scopes":["notes:read"],"audience":["http://localhost:8080","http://localhost:8080/mcp"]}' | j key)
+  -d '{"name":"agent","kind":"agent","scopes":["notes:read"],"audience":["http://localhost:8080","http://localhost:8080/mcp"]}' | j key)
 curl -s $B/notes -H "Authorization: Bearer $KEY"           # 200
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $B/notes -H "Authorization: Bearer $KEY" -H "$J" -d '{"text":"x"}'   # 403: no notes:write
 
@@ -76,7 +76,7 @@ the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when 
 ## The migrations in `z0/migrations`
 
 Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init` (the tables `users`, `notes` and `api_keys`, which z0 makes from the declarations),
-then the three files of `identity.Migrations()` copied in under names that sort after it (`20261130100000_identity.sql` and the two next: the module's own are
+then the four files of `identity.Migrations()` copied in under names that sort after it (`20261130100000_identity.sql` and the three next: the module's own are
 dated earlier and must come after the migration that creates `users` and `api_keys`), then `go run . migrate hash`. `migrate check` and `migrate lint`
 exit 0. `go run . migrate ...` and `ddl` read the declarations only: `main` calls `z0.Run` for them before `identity.New`, which needs the tables.
 

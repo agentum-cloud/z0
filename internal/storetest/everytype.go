@@ -27,13 +27,18 @@ var samples = map[model.Type][2]any{
 	model.Decimal: {"12.5", "9.99"},
 	model.IP:      {"2001:DB8::1", "10.0.0.1"},
 	model.CIDR:    {"2001:DB8::/32", "10.0.0.0/8"},
-	model.Ref:     {"3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C", "0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b"},
+	model.JSON: {map[string]any{"b": []any{json.Number("1e2"), json.Number("12.50"), json.Number("-0")}, "a": map[string]any{"z": true, "y": nil, "x": "é<&>"}},
+		[]any{"s", json.Number("1234567890123456789012345678901234567890"), false}},
+	model.Ref: {"3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C", "0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b"},
 }
 
 // specimen has one optional field of every type, v_<name of the type>; a Ref field names the specimen itself.
 var specimen = func() model.Resource {
 	r := model.Resource{Name: "specimen", Plural: "specimens"}
 	for ty := range model.TypeCount {
+		if ty == model.File {
+			continue // its column holds the id of a row of z0_files (a foreign key), which the file tests of each store cover
+		}
 		f := model.Field{Name: "v_" + ty.String(), Type: ty, Optional: true}
 		switch ty {
 		case model.Decimal:
@@ -59,6 +64,9 @@ func everyType(t *testing.T, s model.Store) {
 		for k, raw := range pair {
 			if str, isStr := raw.(string); isStr {
 				raw = model.NormalizeValue(specimen.Fields[i], str)
+			}
+			if f.Type == model.JSON {
+				raw = model.NormalizeJSON(raw)
 			}
 			if !model.Types[f.Type].Check(raw) { // the handler checks the normal form
 				t.Errorf("type %v: the model rejects its sample %v", f.Type, raw)

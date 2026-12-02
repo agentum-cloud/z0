@@ -54,6 +54,7 @@ func mailedModule(t *testing.T, edit func(*Config)) (*Module, *box) {
 // One right code succeeds once; the code, the address, the purpose and the challenge are all bound; a used, an expired and a
 // third-guessed challenge answer like any other wrong code; a body that is not a body is a 400.
 func TestVerifyBindsEverything(t *testing.T) {
+	t.Parallel()
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -195,6 +196,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 // A verify makes the address verified, answers a login with the method otp, and the password of the sign-up still works; a verify of a user
 // who is verified, disabled or deleted by now gets nothing; a reset for the old address after the address changed gets nothing.
 func TestVerifyEffects(t *testing.T) {
+	t.Parallel()
 	m, b := mailedModule(t, func(c *Config) { c.Tokens = nil; c.Resource = "https://api.example.com" })
 	ctx := context.Background()
 	c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr("new@example.com", goodPassword))
@@ -353,6 +355,7 @@ func TestVerifyStoppedPool(t *testing.T) {
 
 // Five guesses from one address at one address' email, then the sixth waits, even with the right code.
 func TestVerifyGuessThrottle(t *testing.T) {
+	t.Parallel()
 	m, b := mailedModule(t, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	ch, code := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
@@ -442,6 +445,7 @@ func TestVerifyPurposesAreNeverInterchangeable(t *testing.T) {
 // The guesses are limited per pair (email, address) and per address, not per challenge: guesses spread over several challenges of one
 // email from one address meet the limit all the same.
 func TestVerifyGuessThrottleIsPerEmail(t *testing.T) {
+	t.Parallel()
 	m, b := mailedModule(t, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	var chs [3]string

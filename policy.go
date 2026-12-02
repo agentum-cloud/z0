@@ -123,7 +123,7 @@ type Reader = model.Reader
 // removes the members the hook set to nil and holds the record to the declared fields again, as a client's record is.
 //
 // An error the hook returns refuses the write with a 422 (code hook_refused) and its text, which is sent to the client: keep
-// the data of records out of it. A refusal of a record the actor cannot get is a 404, as any refusal is, and the text is
+// the data of records out of it. [InsufficientScope] is the exception: it refuses as it does for a rule (403 insufficient_scope). A refusal of a record the actor cannot get is a 404, as any refusal is, and the text is
 // then not sent. A hook that panics refuses as an error does, with the text "the hook failed"; the panic is logged at error
 // level. A delete and a restore run the hook to refuse only; an idempotent replay runs none.
 //
@@ -153,12 +153,13 @@ func WriterFrom(ctx context.Context) Writer { return model.WriterFrom(ctx) }
 // ErrNoWriter is what a [Writer] answers outside the hook call it is valid in.
 var ErrNoWriter = model.ErrNoWriter
 
-// InsufficientScope is the error a [Rule] returns when the token lacks the scopes named: with WithAuth, the client can then ask
+// InsufficientScope is the error a [Rule] or a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask
 // the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is
 // written and nothing changes. Only the answer differs, and only for a record the actor can get, for a create, a get and a list:
 // 403 with the code insufficient_scope, a scope member (the scopes, separated by spaces) and the header WWW-Authenticate: Bearer
 // error="insufficient_scope", scope="...", resource_metadata="..." (the body only without WithAuth). Name every scope the
-// operation needs: one challenge carries them all. The rule may wrap the error with %w.
+// operation needs: one challenge carries them all. The rule may wrap the error with %w. A hook that returns it (wrapped or not) refuses
+// its write the same way, with the same visibility; the hook still runs before the rule, and its other errors stay the 422 hook_refused.
 //
 // A write to a record the actor cannot get answers 404 as an absent id does, whatever the rule said, so a token that lacks the read
 // scope too sees the reason only on a create. A get or a list that asks for scopes answers the same 403 for every id, absent ones

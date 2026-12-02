@@ -155,6 +155,8 @@ type Actor struct {
 	// Anonymous marks a visitor: a request with no Authorization header under WithAnonymous. ID is "" then, as it is for stdio and for an
 	// app with no middleware, which are not visitors.
 	Anonymous bool
+	// Kind is what z0 knows of the caller: the kind of the principal, narrowed where z0 carries it. The zero value is unknown.
+	Kind Kind
 }
 
 // WithActor returns a context that names who is acting. Authentication

@@ -173,10 +173,13 @@ func codesOfTheProgram(t *testing.T) {
 					if isCode(id.Name) {
 						declared[id.Name] = true
 					}
-					if (id.Name == "problemCodes" || id.Name == "FieldCodes") && i < len(n.Values) {
+					if (id.Name == "problemTable" || id.Name == "FieldCodes") && i < len(n.Values) {
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
+							if row, ok := e.(*ast.CompositeLit); ok { // a row of problemTable: its code is the first element
+								e = row.Elts[0]
+							}
 							c := strings.TrimPrefix(types.ExprString(e), "model.")
-							listed[c], top[c] = true, top[c] || id.Name == "problemCodes"
+							listed[c], top[c] = true, top[c] || id.Name == "problemTable"
 						}
 					}
 				}

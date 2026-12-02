@@ -185,12 +185,18 @@ func TestMCPRefusesAHostileHrefInTheProcess(t *testing.T) {
 // stdin, which ends the command.
 func mcpCommandRun(t *testing.T, in string, want int, getenv func(string) string) (stdout, stderr string, code int) {
 	t.Helper()
+	return mcpCommandRunOf(t, []Interface{Order{}}, in, want, getenv)
+}
+
+// mcpCommandRunOf is mcpCommandRun for the resources rs.
+func mcpCommandRunOf(t *testing.T, rs []Interface, in string, want int, getenv func(string) string) (stdout, stderr string, code int) {
+	t.Helper()
 	var o, e syncBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, []Interface{Order{}}) }()
+	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, rs) }()
 	go func() { _, _ = io.WriteString(pw, in) }() // run may end without reading
 	for deadline := time.Now().Add(10 * time.Second); want > 0 && strings.Count(o.String(), "\n") < want && time.Now().Before(deadline); {
 		select {

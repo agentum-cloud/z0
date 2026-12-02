@@ -44,11 +44,16 @@ type Table struct {
 	Indexes    []Index
 	// ForeignKeys is set by Tables, which knows the table that a Ref field names.
 	ForeignKeys []ForeignKey
+	// Checks are CHECK constraints, each as PostgreSQL prints the expression (so a drift check compares equal); the name is the table's, a dash and the index.
+	Checks []string
 }
 
 // ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
 // reference first and answers a client; a violation of the key means the law was broken.
-type ForeignKey struct{ Name, Column, RefTable string }
+type ForeignKey struct {
+	Name, Column, RefTable string
+	Cascade                bool // ON DELETE CASCADE instead of NO ACTION
+}
 
 // Tables is the Table of each resource of rs, with the foreign keys of its Ref fields.
 func Tables(rs []Resource) []Table {
@@ -60,8 +65,12 @@ func Tables(rs []Resource) []Table {
 	for i, r := range rs {
 		out[i] = r.Table()
 		for _, f := range r.Fields {
-			if f.Type == Ref && plural[f.Target] != "" {
-				out[i].ForeignKeys = append(out[i].ForeignKeys, ForeignKey{indexName(r.Plural + "_" + f.Name + "_fkey"), f.Name, plural[f.Target]})
+			ref := plural[f.Target] // "" for a field that names no resource
+			if f.Type == File {
+				ref = FilesTable.Name
+			}
+			if ref != "" && (f.Type == Ref || f.Type == File) {
+				out[i].ForeignKeys = append(out[i].ForeignKeys, ForeignKey{Name: indexName(r.Plural + "_" + f.Name + "_fkey"), Column: f.Name, RefTable: ref})
 			}
 		}
 	}

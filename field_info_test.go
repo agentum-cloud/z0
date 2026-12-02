@@ -20,7 +20,8 @@ func TestAFieldSaysItsNameItsKindAndWhetherItIsSecret(t *testing.T) {
 		{URL("l"), "url"}, {Domain("m"), "domain"}, {Enum("n").Values("x"), "string"}, {String("pin").Secret(), "string"},
 	} {
 		fields = append(fields, f.b)
-		want[f.b.Info().Name] = FieldInfo{Name: f.b.Info().Name, Kind: f.kind, Secret: f.b.Info().Name == "pin"}
+		name := f.b.Info().Name
+		want[name] = FieldInfo{Name: name, Kind: f.kind, Secret: name == "pin", Enum: name == "n", Scale: map[bool]int{true: 2}[name == "g"]}
 	}
 	for _, f := range fields {
 		if got := f.Info(); got != want[got.Name] {

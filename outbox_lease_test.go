@@ -45,15 +45,15 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 		}
 		return nil
 	}}}
-	stopA := startOutbox(s, nil, c)
+	stopA := startOutbox(s, nil, c, nil)
 	defer stopA()
 	if err := s.Do(context.Background(), func(tx model.Tx) error {
-		return tx.Enqueue(model.Message{ID: model.NewID(), Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
+		return tx.Enqueue(model.Message{ID: model.NewID(), Handler: "slow_charge", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()})
 	}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
-	stopB := startOutbox(s, nil, c)
+	stopB := startOutbox(s, nil, c, nil)
 	defer stopB()
 	for end := time.Now().Add(5 * time.Second); !strings.Contains(lg.String(), "lease ended") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}

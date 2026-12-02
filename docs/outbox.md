@@ -34,7 +34,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
   the actor, the time, the name of the move the write was (`Move`, "" for none) and the id of the request (`RequestID`, the
   `X-Request-Id` of the answer). It never holds the record's data: `h` reads the record through the app if it needs it (the record
   may have changed, or been deleted, since).
-- **A lease.** A runner claims one message for 60 seconds, and `h`'s context ends then. After that another runner, in this
+- **A lease.** A runner claims one message of its handler for the handler's `Lease` (60 seconds unless `Handler.Lease` says otherwise), and `h`'s context ends then. After that another runner, in this
   app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
   Any number of instances on one database may run; each message is held by one runner at a time within its lease. The lease
   is timed by the clocks of the instances (a claim writes the end of the lease from its own clock, and another instance
@@ -45,7 +45,7 @@ resource that is not named leaves no row in it. A restore of a record that is no
   success. Whatever counts, alerts on or runs again `dead` messages must expect that. A failure of a runner that lost its
   lease changes nothing: the message is the new holder's to end.
 - **Back-off, then dead.** When `h` returns an error (or panics), the message goes back to `pending`, due again `attempts^4`
-  seconds after: 1 s, 16 s, 81 s, 4 min, ... After the tenth attempt it is `dead` and never claimed again. Each failure and each
+  seconds after: 1 s, 16 s, 81 s, 4 min, ... After the last attempt (the tenth unless `Handler.Attempts` says otherwise) it is `dead` and never claimed again. Each failure and each
   dead message is one `slog` line at error level with the message id and the attempt. The error text (500 characters at most)
   is kept in `last_error`: it is the text of your error, so keep record data out of it.
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
@@ -69,14 +69,15 @@ resource that is not named leaves no row in it. A restore of a record that is no
 
 ## Several handlers
 
-`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(z0.Handler{Name: "billing", Func: billing}), z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}}))`. An event goes, with the same `Event`, to each handler whose resources include its own (all
-when it named none), one after another in the order the options were given. The message is delivered when **all** of them return nil. When
-one returns an error or panics, the others of that delivery still run, and the whole message is delivered again later (the back-off above), to
-every handler: **each handler must therefore do each step once per event**, also towards the steps that succeeded the first time. All the handlers of one message share its 60 second lease (one context, run one after another, so a slow handler uses the time of
-the next) and its ten attempts (a handler that keeps failing ends the delivery for every handler of that message). A
-failing handler does not stop the delivery of other messages. The outbox holds the events of every resource any handler names.
+`WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(z0.Handler{Name: "billing", Func: billing}), z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}}))`. A write leaves **one row for each handler** whose resources include its own (all when it named none), all of the same `Event`, in the transaction of the write. Each handler has its own runners and its own back-off, lease and attempts (ten unless `Handler.Attempts` says otherwise): one that fails (error or panic) is called again alone, later (the back-off above), and no other handler of that event is called again. A slow handler does not delay another; a handler that keeps failing buries only its own row. Each handler still does each step once per event, since its own delivery may be repeated.
 
-`Close` waits for the handler in flight, whichever it is. The keys of the steps are the next section.
+`Handler.Runners` (0 means 1, at most 16) is how many deliveries of that handler run at once, on this instance: two runners never take the same row, and the order between messages of one handler is not kept with more than one. `Handler.Lease` (0 means 60 seconds, from 1 second to 1 hour) is the handler's time for one delivery and its context's deadline: a payment provider that takes 90 seconds gets `Lease: 3 * time.Minute` and is not delivered twice. `Handler.Attempts` (0 means 10, from 1 to 100) is how many times a message is handed to that handler before it is dead, and only that handler's runners use it: a handler that calls a payment provider sets `Attempts: 3`, so that a person looks at the dead row (`SELECT * FROM z0_outbox WHERE status = 'dead'`) after three tries, while a handler that sends mail sets `Attempts: 20` and the others keep ten. Any other number is refused at start (exit 2). A `RetryAt` wait is never an attempt, the back-off still grows with the attempt, and a dead row stays dead until the `UPDATE` below runs it again. The waits before a dead row are, with the default: 1 s, 16 s, 81 s, 256 s (about 4 min), 625 s, 1296 s, 2401 s, 4096 s and 6561 s (about 110 min), so the tenth failure comes about 4 hours after the first. `Event.Attempt` is which delivery of its row this is, 1 for the first.
+
+## Coming back later
+
+A handler that wants to be called again at a time (the provider says "pending, ask at 10:00") returns `z0.RetryAt(t)`, bare or wrapped (`errors.As`). The row waits, due at `t` (a `t` that is not in the future, the zero time too, means after one poll, a second: a provider that gives no time never makes a loop); the attempt is given back, nothing is logged at error, and a message never goes nearer to dead by waiting: twenty waits on a message of ten attempts leave it pending, and `Event.Attempt` does not count them. A handler whose lease ended before it returned `RetryAt` changes nothing (a warning is logged): the row is the new holder's.
+
+`Close` waits for the handlers in flight, of every runner, for 30 seconds at most; a `Lease` can be an hour, so a handler cut off at shutdown leaves its row claimed until its lease ends, and another instance takes it then. The keys of the steps are the next section.
 
 ## Writing back
 
@@ -92,6 +93,7 @@ handler that creates keeps its own record of the key.
 
 - **A loop.** The write-back is a write, so it leaves an event too, and a handler that writes back on every event answers its
   own writes for ever. Skip the events of the handler's own actor: `if e.Actor == "my-bot" { return nil }`.
+- **The system.** A write-back through `api` without `WithPrincipal` and without `WithActor` has no actor and the kind `z0.KindSystem`: a rule tells it from a visitor and from a request that has no user by `req.Kind`, and a rule that tests only `req.Actor == ""` still sees it as one, and a rule that reads `req.Kind` sees `z0.KindSystem` where it saw unknown before. With `WithPrincipal` it carries that principal's kind, at most a service.
 - **No timeout.** A write-back through `api` has no request deadline; the 60-second lease of the message bounds the handler. The
   write-backs share the connection pool of the app.
 
@@ -111,8 +113,8 @@ uses the answer if the row is there; else it calls the provider with the key, th
   provider with the same key, and the provider replays its first answer: no second charge. A step whose row was stored does not call.
 - **The handler returns an error.** Same: the message comes back after the back-off and each step is found by its key, the ones done
   skipped, the failed one tried again.
-- **Two handlers.** When one fails, both get the message again. Each finds its own keys, so the one that succeeded does not run its
-  effect again.
+- **Two handlers.** When one fails, only that one gets its message again. Each finds its own keys, so a step that was done is
+  skipped when the same handler is called again.
 - **Two runs at the same time.** After a lease ends the first run may still be going (another instance, a `Close` that lets the
   handler run on, a fast clock), and both runs miss the row and both call. The key alone does not stop that: a provider that takes
   the key makes the second call a replay, and your table needs a unique key (`INSERT ... ON CONFLICT DO NOTHING`, or the
@@ -123,27 +125,73 @@ uses the answer if the row is there; else it calls the provider with the key, th
 `examples/flow` runs these cases on the memory store and on PostgreSQL: the provider that fails twice, the handler that stops after
 the provider answered, and two handlers of which one fails.
 
+## Choosing the writes: Match
+
+A handler that waits for one kind of write ("an invoice over 500 EUR becomes sent") would get a row for every write of its resources. `Handler.Match` (Experimental) lets it say, when the write is made, which writes it wants: `z0.Handler{Name: "big", Func: f, Resources: []string{"invoice"}, Match: func(r z0.Request) []string { if r.New != nil && r.Old != nil && r.New["status"] == "sent" && r.Old["status"] != "sent" { return []string{"sent"} }; return nil }}`.
+
+- **What it gets.** The `Request` of the write as a `Rule` sees it (`Resource`, `Op`, `Move`, `Actor`, `At`, `ID`, `Writers`, `Outer`), with `Old` the record as stored before (nil on a create) and `New` the record as stored by this write (nil on a delete). On a restore `Old` is the deleted record and `New` the restored record; this differs from a `Rule`, which gets no `New` on a restore. `Old`, `New` and the records of `Outer` are without their `Secret` fields.
+- **What it returns.** Tags, plain text: they reach the handler as `Event.Tags`, in order and as returned, a repeated tag kept. Keep them short: every claim of the row reads them. No tag (nil or empty) means no row for this handler and this write; the other handlers of the write are not affected. A handler with no `Match` gets a row for every write of its resources, with no tags.
+- **When it runs.** In the transaction of the write, once for each handler that has a `Match`, after the record is stored, and again when the database makes z0 run the write again (the tags are those of the run that committed, and the write leaves one row). The decision is taken on the write's own records, never later on what the database holds then: a second write that moves the invoice on does not change the tags the first one left.
+- **A pure function.** `Match` gets no context, no reader and no store. Keep it a pure, cheap function of its argument: it runs inside the transaction, on every retry, and a read of a database, a cache or the clock in it brings back the failure that deciding at delivery has (a later state fires the event). Never put a `Secret` in a tag: the column is plain text.
+- **A failure.** A `Match` that panics, or that returns a tag holding a NUL byte or invalid UTF-8, fails the write: the client gets a logged 500 and nothing is committed, no row of another handler either. A committed write always has the rows its handlers were promised.
+- **What the claim does.** Tags are payload: the claim takes rows by handler and due time as before and never by tag, and there is no index on tags. Select with `Match`, filter in the handler's `Func`.
+
 ## The table
 
-With a handler the database needs the table `z0_outbox` (id, resource, record_id, op, version, actor, created_at, status,
-attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, and a partial index on `(due_at, id)` of the messages still to deliver:
-the claim takes them in that order, and an index on `due_at` alone makes the database sort every due message for each claim).
-`<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
+With a handler the database needs the table `z0_outbox` (id, handler, resource, record_id, op, version, actor, created_at, status,
+attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
+the claim takes the rows of one handler in that order, and an index without `handler` first makes the database sort every due row for each claim). The key is `(id, handler)`: one row for each handler of an event, and `id` is `Event.ID`.
+`tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
 check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
 never runs DDL. `<app> mcp` delivers too, since its writes leave messages.
 
-To run a dead message again, by hand, or all of them at once:
+To run a dead message again, by hand, or all of them at once. A row is one handler's: name the handler, or the rows of the event's other handlers, which were delivered, are called again too.
 
 ```text
-UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE id = '...';
+UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE id = '...' AND handler = '...';
 UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE status = 'dead';
 ```
 
-The second sets one `due_at` on every row, and the claim takes them in `(due_at, id)` order: with that index each claim
+The second sets one `due_at` on every dead row, and the claim of a handler takes its rows in `(due_at, id)` order: with the index each claim
 costs a fraction of a millisecond whatever the number of rows (measured: 100,000 rows due at one instant, 32 ms per claim with
-an index on `due_at` alone, which sorts them on disk, 0.06 ms with `(due_at, id)`). A database made with the index on `due_at`
-alone is reported as drift by the check of the schema: replace the index by hand
-(`DROP INDEX z0_outbox_due_idx`, then create it on `(due_at, id)` with the same `WHERE`, as `<app> ddl` prints).
+an index on `due_at` alone, which sorts them on disk, 0.06 ms with `(due_at, id)` after the handler). A database made with another index
+is reported as drift by the check of the schema: replace the index by hand
+(`DROP INDEX z0_outbox_due_idx`, then create it on `(handler, due_at, id)` with the same `WHERE`, as `<app> ddl` prints).
+
+A handler that is removed or renamed leaves its rows pending and unclaimed for ever, and the purge never deletes them: `DELETE FROM z0_outbox WHERE handler = '<old name>'`.
+
+## Upgrading from v0.3.0
+
+v0.4.0 changes the table: `handler` is a new column of the key, so one row is one message of one handler. Stop every instance of the
+old version first (a v0.3.0 instance on the new table answers 500 to each write of a resource with a handler). Run the SQL
+below once, in one transaction, with its INSERT repeated once for each handler of the app (put the handler's name in place of `<handler>`, and add `AND resource IN ('...')` when
+the handler names resources): the other statements run once, never once for each handler, or the first run deletes the rows the others need. Then deploy the new version. The messages in flight, and the dead ones, become rows of each handler and are delivered again: at least once, as always.
+The delivered rows are forgotten. The new version refuses to start until `<app> migrate check` finds the schema as `<app> ddl` prints it.
+
+```sql
+BEGIN;
+DROP INDEX z0_outbox_due_idx;
+ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, ADD COLUMN handler text, ADD COLUMN tags text[];
+INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, last_error, action, request_id)
+  SELECT id, '<handler>', resource, record_id, op, version, actor, created_at, CASE status WHEN 'dead' THEN 'dead' ELSE 'pending' END,
+         CASE status WHEN 'dead' THEN attempts ELSE 0 END, now(), last_error, action, request_id
+  FROM z0_outbox WHERE handler IS NULL AND status <> 'delivered';
+-- repeat the INSERT for each other handler, then:
+DELETE FROM z0_outbox WHERE handler IS NULL;
+ALTER TABLE z0_outbox ALTER COLUMN handler SET NOT NULL, ADD PRIMARY KEY (id, handler);
+CREATE INDEX z0_outbox_due_idx ON z0_outbox (handler, due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+COMMIT;
+```
+
+## What the rows guarantee
+
+- An event id is never reused: `Event.ID` is new for each write, and the row of a handler is `(id, handler)`.
+- The tags of a row are those of its own write: `Match` is called with that write's request, in its transaction, never at delivery.
+- Only a write through z0 leaves rows. A cascade of the database or SQL of your own leaves none, and no handler hears of it.
+- The forgetting of old rows is for each row: it deletes the delivered rows older than a week, one by one, so the delivered row of one handler goes while a pending or dead row of another stays. A dead row is never forgotten.
+- A runner claims one row at a time: there is no claim of a batch.
+- Only a handler that exists claims: a removed or renamed one leaves its rows (see above).
+- Every statement of a runner names the row, `(id, handler)`, and each one that ends a claim (but a success) names the runner that holds it too, so the end of one handler's delivery never changes the row of another or of a runner that took the message after a lease.
 
 ## Example
 
@@ -164,6 +212,20 @@ import (
 
 // Task is a resource; every write of it leaves an event.
 type Task struct{ z0.Schema }
+
+// Policy is the rule of a task: a signed-in actor reads and changes the tasks they created. The handler's write-back acts as Bot, which
+// has no tasks of its own, so the rule lets Bot act on every task (the standing of the handler is this one line).
+func (Task) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		switch req.Actor {
+		case "":
+			return z0.Deny(), nil
+		case Bot:
+			return z0.Allow(), nil
+		}
+		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+	}
+}
 
 // Fields lists the fields of a task.
 func (Task) Fields() []z0.Field {
@@ -247,5 +309,5 @@ patch task
   instance made it worse (1 runner 2,122 a second, 2 runners 1,895, 4 runners 1,515): under SERIALIZABLE `FOR UPDATE SKIP
   LOCKED` does not keep two claims apart, and each runner met 30 to 65 serialization failures a second at the claim and at
   the commit. More instances give safety (a crashed one is recovered by another), not throughput.
-- **No data in the message, no ordering, no per-message settings.** The lease (60 s), the attempts (10) and the poll (1 s)
-  are fixed.
+- **No data in the message, no ordering, no per-message settings.** The poll (1 s)
+  is fixed; the attempts, the lease and the runners are those of each handler.

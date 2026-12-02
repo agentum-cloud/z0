@@ -69,7 +69,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
 	for _, r := range rs {
-		h := resourceHandler{r: r, ops: operations(r), store: store, base: o.basePath, plurals: plurals, fieldDocs: fieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
+		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, fieldDocs: model.FieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -189,6 +189,7 @@ type resourceHandler struct {
 	plurals    map[string]string // the plural of every resource, by name, for the links of edges
 	r          model.Resource
 	store      model.Store
+	files      *files                   // the storage and rows of the files, nil without WithFiles
 	params     map[string]model.Param   // filter parameters by name
 	sorts      map[string]model.SortKey // sort keys by name
 	sortNames  []string
@@ -259,7 +260,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
-		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
+		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
 	default:
 		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb), denied: emb.Denied}, false)
 	}
@@ -278,8 +279,8 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		}
 		var body model.Record
 		var payload any // what the request asked for, to tell the same request from another under one Idempotency-Key
-		if op.Body != bodyNone {
-			if op.Body == bodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
+		if op.Body != model.BodyNone {
+			if op.Body == model.BodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
 				body = model.Record{}
 			} else if b, ok := readObject(w, req); !ok {
 				return
@@ -287,7 +288,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				body = b
 			}
 			if err := op.prepare(h.r, body); err != nil {
-				if op.Body == bodyPatch || op.Body == bodyMove { // a patch is not checked here: what Prepare says is the server's to classify
+				if op.Body == model.BodyPatch || op.Body == model.BodyMove { // a patch is not checked here: what Prepare says is the server's to classify
 					h.fail(w, req, err)
 				} else {
 					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
@@ -308,6 +309,8 @@ func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 	switch {
 	case op.run != nil:
 		return h.run(op), nil
+	case op.serve != nil && (op.Body == model.BodyFile || op.Result == model.ResultFile) && h.files == nil:
+		return nil, fmt.Errorf("z0: %s has a File field, so the handler needs rest.WithFiles", h.r.Name)
 	case op.serve != nil:
 		return func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }, nil
 	}
@@ -366,6 +369,11 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 		}
 		return nil
 	})
+	var dry *dryRun
+	if errors.As(err, &dry) { // a dry run: the answer was made inside the transaction, which was rolled back; nothing after it reads the database
+		h.send(w, req, response{code: http.StatusOK, rec: dry.answer, requestID: model.RequestIDFrom(req.Context())}, false)
+		return
+	}
 	if status, code, detail, known := problemFor(err); known {
 		if status == http.StatusForbidden {
 			h.forbidden(w, req, err)
@@ -383,7 +391,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	case err != nil:
 		h.fail(w, req, err)
 	case !found:
-		problem(w, http.StatusNotFound, codeNotFound, textNotFound)
+		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
 	default:
 		res.denied = h.deniedAfterWrite(req, res)
 		h.send(w, req, res, replayed)
@@ -516,7 +524,7 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 		h.forbidden(w, req, err)
 		return
 	}
-	if !errors.Is(err, context.Canceled) { // the client went away, nothing to look into
+	if _, ok := errors.AsType[*engine.MatchFailed](err); !ok && !errors.Is(err, context.Canceled) { // a Match failure is logged once, by the engine; a cancel: the client went away, nothing to look into
 		slog.ErrorContext(req.Context(), "z0: store error",
 			"resource", h.r.Name, "method", req.Method, "path", req.URL.Path, "error", err)
 	}
@@ -548,6 +556,11 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]mod
 	op := model.OpList
 	if more {
 		op = model.OpGet
+	}
+	if i := strings.IndexByte(id, '/'); i > 0 && more { // /{id}/{field}/download or /open: the file of a record follows the get of the record
+		if parts := strings.Split(id, "/"); len(parts) == 3 && parts[1] != "" && (parts[2] == "download" || parts[2] == "open") {
+			id = id[:i]
+		}
 	}
 	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || strings.Contains(id, "/") || (more && id == "") ||
 		!slices.Contains(reads[plural], op) {

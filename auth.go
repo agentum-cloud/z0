@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -30,10 +29,12 @@ import (
 // for a request that has a Principal. CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity
 // module's do; a verifier that wants every token checked sets it on each Principal it returns, and a token of an outside IdP leaves it
 // false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
-// address in it. Claims is what else the verifier keeps.
+// address in it. Claims is what else the verifier keeps. Kind says whether the token is a person's, an agent's or a service's: the
+// issuer of the token sets it, and a verifier that leaves it empty gives [KindUnknown], which is never a person (Experimental).
 type Principal struct {
 	Actor       string
 	Via         string // the agent that acts for Actor, "" when none (Experimental)
+	Kind        Kind
 	Scopes      []string
 	Audience    []string
 	Claims      map[string]any
@@ -50,6 +51,26 @@ type Verifier func(ctx context.Context, token string) (Principal, error)
 
 // ErrInvalidToken is what a [Verifier] returns, or wraps, for a token it refuses: the request answers 401 invalid_token.
 var ErrInvalidToken = errors.New("invalid token")
+
+// Kind is what kind of caller a [Principal] is (Experimental). z0 only ever lowers a kind: a person ranks above an agent, an agent above
+// a service, a service above unknown and system, which a token never has. A [Rule] reads it as [Request].Kind and decides who may do what; z0 knows only the kind the token
+// declares: it cannot tell a person from an AI client that holds the person's own token.
+type Kind = model.Kind
+
+const (
+	KindUnknown Kind = model.KindUnknown // the zero value: z0 cannot tell who calls, and nothing here is a person
+	KindPerson  Kind = model.KindPerson
+	KindAgent   Kind = model.KindAgent
+	KindService Kind = model.KindService
+	// KindSystem is the kind of a request z0 makes itself: a handler's write-back through its api without [WithPrincipal], and the mcp
+	// command over stdio with neither Z0_ACTOR nor WithAuth. Its actor is empty. A token never has it: a verifier's Principal with this
+	// kind is read as [KindUnknown], and [ParseKind] never returns it (Experimental).
+	KindSystem Kind = model.KindSystem
+)
+
+// ParseKind is the one reading of a kind from text, for a verifier that takes it from a claim or a column (Experimental): "person",
+// "agent" and "service" give their kinds, any other word, "system" included, is [KindUnknown]. It never fails and never widens.
+func ParseKind(s string) Kind { return model.ParseKind(s) }
 
 type principalKey struct{}
 
@@ -132,13 +153,6 @@ func canonicalURL(s string) bool {
 }
 
 func loopback(host string) bool { return host == "localhost" || net.ParseIP(host).IsLoopback() }
-
-// warnNoPolicy says on w that no resource has a rule while WithAuth is on: a token then opens everything.
-func warnNoPolicy(rs []model.Resource, w io.Writer) {
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Policy != nil }) {
-		_, _ = fmt.Fprintln(w, "z0: warning: WithAuth without a policy: every holder of a token can read and delete every record")
-	}
-}
 
 // header says what the Authorization headers of a request hold.
 type header int
@@ -234,7 +248,8 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 
 // into is ctx with the principal and its actor, and the scopes to check when the token is to be checked.
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
-	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via})
+	p.Kind = model.NarrowKind(p.Kind, KindPerson) // a word that is not a kind is unknown
+	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind})
 	if p.CheckScopes {
 		ctx = model.WithScopeCheck(ctx, p.Scopes)
 	}
@@ -251,6 +266,7 @@ func (a authConfig) stdio(ctx context.Context, token string) (Principal, error) 
 	if status != 0 {
 		return p, fmt.Errorf("Z0_TOKEN is not accepted (%d)", status)
 	}
+	p.Kind = model.NarrowKind(p.Kind, KindAgent) // a person who approves uses HTTP with a token
 	return p, nil
 }
 

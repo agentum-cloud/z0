@@ -34,7 +34,7 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check and migrate hash.
+// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check, migrate hash and settings force KEY VALUE.
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
 // output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
@@ -60,6 +60,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if cmd == "migrate" {
 		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	}
+	if cmd == "settings" {
+		return settingsCommand(ctx, rest, getenv, stdin, stdout, stderr, schemas, newConfig(opts))
+	}
 	if !known(cmd) {
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
 		return usageError(stderr)
@@ -78,7 +81,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return exitCode(err)
 		}
-		ddl, err := migrate.DDL(rs, c.extra()...)
+		ddl, err := migrate.DDL(rs, c.extra(rs)...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
@@ -150,17 +153,28 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 	if getenv("Z0_LISTEN") != "" && getenv("PORT") != "" {
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_LISTEN and PORT are both set: using Z0_LISTEN")
 	}
+	ack := getenv("Z0_ALLOW_NO_SIGN_IN")
+	if ack != "" && ack != "1" {
+		return fail(2, fmt.Sprintf("%s=%q: the only value is 1", allowNoSignIn, ack))
+	}
 	app, err := newApp(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return fail(exitCode(err), err)
 	}
 	defer app.Close()
-	ln, err := net.Listen("tcp", addr)
+	// the app is open when some rule lets a request with no user in: asked before a port is bound, so a refusal binds nothing
+	open, err := app.openResources(ctx, rs, c)
 	if err != nil {
 		return fail(1, err)
 	}
-	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() && c.auth == nil {
-		_, _ = fmt.Fprintf(stderr, "z0: warning: no authentication: anyone who reaches %s can read and delete every record\n", ln.Addr())
+	text, refuse := noSignIn(open, addr, ack)
+	_, _ = io.WriteString(stderr, text)
+	if refuse {
+		return 2
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fail(1, err)
 	}
 	return listen(ctx, app, ln, readTimeout, stdout, stderr)
 }
@@ -250,6 +264,7 @@ var commands = []struct{ use, does string }{
 	{"migrate lint", "analyze the migrations"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
+	{"settings force KEY VALUE", "set one setting as the operator, audited (-reason TEXT is required; VALUE - reads stdin)"},
 }
 
 // words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.
@@ -272,12 +287,16 @@ func known(w ...string) bool {
 // usage is the text printed for a command line that is wrong.
 func usage() string {
 	var b strings.Builder
+	width := 0
+	for _, c := range commands {
+		width = max(width, len(c.use)+2)
+	}
 	for i, c := range commands {
 		lead := "       "
 		if i == 0 {
 			lead = "usage: "
 		}
-		fmt.Fprintf(&b, "%s<app> %-24s%s\n", lead, c.use, c.does)
+		fmt.Fprintf(&b, "%s<app> %-*s%s\n", lead, width, c.use, c.does)
 	}
 	b.WriteString("migrate takes -dir (default z0/migrations) and the scratch database Z0_DEV_DATABASE_URL.\n")
 	b.WriteString("help, -h and --help print this on stdout and exit 0.\n")
@@ -332,7 +351,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	cfg := migrate.Config{Dir: *dir, DevURL: url}
 	switch sub {
 	case "diff":
-		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra()...)
+		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra(rs)...)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
@@ -356,7 +375,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 			return 1
 		}
 	case "check":
-		if err := migrate.Check(ctx, cfg, rs, c.extra()...); err != nil {
+		if err := migrate.Check(ctx, cfg, rs, c.extra(rs)...); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
 		}
@@ -379,18 +398,26 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		return fail(err)
 	}
 	defer app.Close()
+	if c.auth == nil && getenv("Z0_ACTOR") == "" { // no port, so no probe: the stdio user is the one Z0_ACTOR names
+		_, _ = fmt.Fprintln(stderr, "z0: warning: Z0_ACTOR is not set: requests run as the system, with no user, and records you create have no owner; set Z0_ACTOR")
+	}
 	api := app.h
+	if app.snap != nil { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here
+		inner := api
+		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r.WithContext(app.carry(r.Context())))
+		})
+	}
 	if c.auth != nil { // Z0_TOKEN is read only here, and Z0_ACTOR, which would bypass the verifier, is refused
 		if getenv("Z0_ACTOR") != "" {
 			return fail(wrongSetup(errors.New("Z0_ACTOR is set and WithAuth is on: the actor is the one the verifier gives Z0_TOKEN")))
 		}
-		vctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		vctx, cancel := context.WithTimeout(app.carry(ctx), requestTimeout)
 		p, err := c.auth.stdio(vctx, getenv("Z0_TOKEN"))
 		cancel()
 		if err != nil {
 			return fail(wrongSetup(err))
 		}
-		warnNoPolicy(rs, stderr)
 		inner := api
 		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			inner.ServeHTTP(w, r.WithContext(c.auth.into(r.Context(), p)))
@@ -402,6 +429,11 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		inner := api
 		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			inner.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
+		})
+	} else { // no user at all: z0's own work, which a rule tells from a visitor and from a handler's actor by KindSystem
+		inner := api
+		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{Kind: KindSystem})))
 		})
 	}
 	srv, err := newMCP(api, c)

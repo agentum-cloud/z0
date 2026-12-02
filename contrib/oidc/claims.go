@@ -69,6 +69,9 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 		}
 	}
 	p := z0.Principal{Actor: v.c.prefix + sub, Scopes: scopes, Audience: aud, Claims: claims}
+	if k, _ := claims[v.c.kindName].(string); v.c.kindName != "" {
+		p.Kind = z0.ParseKind(k)
+	}
 	if v.c.claims != nil {
 		var err error
 		if p, err = v.c.claims(claims, p); err != nil {

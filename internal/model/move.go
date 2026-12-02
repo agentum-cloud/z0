@@ -31,6 +31,7 @@ type Move struct {
 	Any             bool
 	Input           []string
 	HighImpact      bool
+	Comment         string // what the move does, in words, for people and agents: 1 to MaxComment characters, "" for none
 }
 
 // ID is the operationId of the move on r: "approve_order".
@@ -126,6 +127,9 @@ func (r Resource) MoveByName(name string) (Move, bool) {
 	return r.Moves[i], true
 }
 
+// fileWords are the last words of the paths of a File field (upload now, download and open for the read of its bytes): no move of a resource with a File field takes one.
+var fileWords = []string{"upload", "download", "open"}
+
 // checkMoves is the faults of the moves of r: a name that is reserved or repeated, a field that is no Enum, a value outside the
 // Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is not a mutable field of the record.
 func (r Resource) checkMoves() (ps []*Problem) {
@@ -146,6 +150,8 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			fault("the name must match %s", ident)
 		case slices.Contains(ReservedMoves, m.Name):
 			fault("the name is one of the operations every resource has (%s)", strings.Join(ReservedMoves, " "))
+		case len(r.FileFields()) > 0 && slices.Contains(fileWords, m.Name):
+			fault("the name is kept for the paths of a File field (%s)", strings.Join(fileWords, " "))
 		case seen[m.Name]:
 			fault("the name is used by another move of the resource")
 		}

@@ -29,7 +29,7 @@ It runs inside the `Host` and `Origin` check and the 30 second deadline, before 
   in process and carry both.
 
 The `mcp` command (stdio) reads `Z0_TOKEN` once at start and verifies it for `resource/mcp`; a missing or refused token, or a set `Z0_ACTOR`, is exit 2.
-Without `WithAuth`, `Z0_TOKEN` is not read.
+Without `WithAuth`, `Z0_TOKEN` is not read. The actor of `mcp` is at most an agent ("Who is calling").
 
 ## Three deployments
 
@@ -62,6 +62,39 @@ most once per 10 s. An opaque access token is refused: it needs introspection, w
 `contrib/identity` is the other `Verifier`: an application that has no identity provider gets sign-up, login, refresh, API keys (for a script, and for an AI agent on `/mcp`) and a forgotten
 password from it, with opaque tokens it issues itself. [identity.md](identity.md) is its document and `examples/identity` runs it end to end.
 
+## Who is calling: the kind
+
+Every `Principal` has a `Kind`, and a Rule reads it as `req.Kind` (and `req.Via`, the agent behind the write). There are five:
+
+- `z0.KindPerson`: a person who signed in with their own login.
+- `z0.KindAgent`: an AI that acts for a person, with a key that person made.
+- `z0.KindService`: a machine: a script, a job, or a handler of z0 that acts later for someone.
+- `z0.KindUnknown`, the zero value (`""`): z0 cannot tell. A `Verifier` that sets no kind, a request with no sign-in at all (no `WithAuth`, a visitor, `Z0_ACTOR`) and a key made before the kind existed are unknown. Unknown is never a person, and it never approves in z0's own checks.
+- `z0.KindSystem` (`"system"`): z0's own work, with no actor: a handler's write-back through its `api` without `WithPrincipal` or `WithActor`, and the `mcp` command over stdio with neither `Z0_ACTOR` nor `WithAuth`. A token never has it: a `Verifier` that returns it gets `KindUnknown`, and `z0.ParseKind` never returns it. A rule that allows the system admits both of these, the handler and stdio without `Z0_ACTOR`, as it cannot tell them apart: set `Z0_ACTOR` for `mcp`, or give the handler `WithActor` or `WithPrincipal`. It is never a person and never approves. A rule tells it from a visitor (`req.Anonymous`) and from a request that has no user (unknown) by `req.Kind`.
+
+[who-is-who.md](who-is-who.md) puts the actor, the kind, a key and the chain of an agent and a person in one page.
+
+**Who sets it.** The issuer of the token, never the caller. The identity module makes a login a person and gives a key the kind its minter chose (`agent` or `service`, never `person`; [identity.md](identity.md)). `contrib/oidc` reads it from a claim the app names, `WithKindClaim`: the claim's value must be exactly `person`, `agent` or `service`, anything else (`system` too) is unknown, by `z0.ParseKind`, the one reading of a kind from text that the identity module uses for a stored key as well; an app whose provider says it in other words maps it with `WithClaims` first. A verifier of your own sets `Principal.Kind`.
+
+**z0 only lowers a kind, never raises one.** A value other than `person`, `agent` or `service` (`system` too) is unknown: z0 reads it as `""` wherever a principal enters, so a Verifier that returns `"Person"` or `"admin"` gets an unknown kind. The actor of `z0 mcp` over stdio (`Z0_TOKEN`) is at most an agent, even when the token is a person's: a person who approves uses HTTP with a token. The request that a handler of `WithHandler` sends through its `api` runs as `WithPrincipal(ctx, p)` and is at most a service: a flow that acts later is not the person who started it; without `WithPrincipal` or `WithActor` it runs as the system (`z0.KindSystem`, no actor). `WithPrincipal` is read only by the handler's `api`; the public `ServeHTTP` ignores it.
+
+**What the kind is not.** z0 knows the kind the token declares. It cannot know whether a person, or an AI that holds that person's token, pressed the button: an AI client (claude.ai, ChatGPT) that calls `/mcp` with the user's own token is the user's kind, a person. So the kind alone does not stop an AI from acting for its user. The guard for that is the high-impact mark (`HighImpact()`, `high_impact: true` on a control and the MCP instructions that tell an agent to ask the person first, [schema.md](schema.md) "The catalogue") and the confirmation of the AI host, which asks the user before it calls a tool. What the kind does is the opposite and certain case: a key that a person made for an agent or a service is never a person, so a Rule can keep an agent or a service from a step that only a person's own login should take.
+
+A Rule that needs a person checks it itself (`TestKindClaimReachesTheRule` runs it):
+
+```go
+func (Verdict) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Op == z0.OpCreate && req.Kind != z0.KindPerson {
+			return z0.Deny(), nil // an agent, a service and unknown never create a verdict
+		}
+		return z0.Allow(), nil
+	}
+}
+```
+
+`req.Kind != z0.KindPerson` is the form to write: it refuses unknown too, as `== KindAgent || == KindService` would not.
+
 ## Public routes of a module
 
 `z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are
@@ -74,7 +107,7 @@ header or sets an actor with `WithActor` is not heard, z0 removes both before `h
 does, and checks what it needs itself. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
 function serves the API and the public routes, so a constructor runs once. Without `WithAuth` it is a mounted route. `New` and
 `Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
-`mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
+`catalogue.json`, `mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
 `http.MaxBytesReader`. A route that needs the token goes in a `WithMiddleware`, which sees `PrincipalFrom`.
 A middleware that requires a principal lets the public paths through, as it lets `/healthz` through:
 
@@ -179,6 +212,7 @@ authorization server for the scope and try again. Name every scope the operation
   An idempotent replay asks the get rule: a replay refused for scopes is the same 403.
 - `/mcp`: the hop to the API returns the 403 to the tool, so the agent reads the step-up in the problem document of the tool
   result (`code`, `scope`). The challenge on the HTTP response of `/mcp` itself is later (see [mcp.md](mcp.md)).
+- A `Hook` may ask for scopes too: it returns `z0.InsufficientScope` (wrapped or not) and is refused as a rule is: the 403 with the `scope` member and the challenge for a record the actor can get and on a create, the 404 of an absent id for a record the actor cannot get (the log line is the rule's). Any other error of a hook is its 422 `hook_refused`.
 - The header never appears on a hook's 422, a 400, a refused reference or an expand: a target whose rule asks for scopes is left
   out of the answer.
 - `InsufficientScope()` with no scope, or with one that is empty or holds a space, a quote, a backslash, a control character or a
@@ -186,7 +220,37 @@ authorization server for the scope and try again. Name every scope the operation
   the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
   which are the rule author's constants.
 
-With no policy at all, every holder of a token can read and delete every record: z0 warns at start.
+An app with no policy at all does not start, so a signed-in user never reaches an open resource ([policy.md](policy.md) "Closed by default"); `WithUnsafeOpenAccess` is refused with `WithAuth`. Without `WithAuth`, `serve` asks the rules whether a request with no user gets in (next section).
+
+## A rule that lets a request with no user in
+
+Before `serve` binds a port it asks the rule of every resource, once, in one read-only transaction, whether a request with no user (`Request{Actor: ""}`, not a visitor) may do anything: each operation and each move. The app is open when some rule says yes, and the start decides:
+
+- open and the address is not loopback (`localhost`, `127.0.0.0/8`, `::1`; no name is looked up): exit 2 and nothing is bound;
+- open on loopback: one warning;
+- closed: nothing is said, on any address.
+
+An app under `WithAuth` is not asked: the verifier must name an actor (an empty one is a 500) and a request with no token is a 401, so no request with no user reaches a rule. `New` and the stdio `mcp` command do not ask either. The question costs 0.26 ms on the memory store and 0.38 ms on PostgreSQL for 200 resources whose rules read nothing; a rule that reads costs one query for each distinct read, not for each call (the probe remembers what it read), so it adds nothing you can feel to a start.
+
+The probe asks with no record: `New`, `Old` and `IncludeDeleted` are empty. A rule whose answer for a request with no user depends on the record is not seen, and a rule that refuses such a request before it looks at anything else, `if req.Actor == "" { return z0.Deny(), nil }`, is the only one reliably closed. Only a `Deny` (or no rule) counts as closed: a rule that fails or panics for the probe counts as open and the message adds "the rule could not be shown to deny a request with no user". An error of the database is not a rule: the start exits 1 with it.
+
+```
+z0: invoices let a request with no user in (rule of invoice: get, list, create), and z0 would listen on 0.0.0.0:8080.
+  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make the rule refuse a request with no user (z0 init's Owned: set devNoLogin false)
+  for a trial only: Z0_ALLOW_NO_SIGN_IN=1
+```
+
+On loopback the same finding is a warning:
+
+```
+z0: warning: invoices let a request with no user in (rule of invoice: get, list, create); fine on this machine, refused outside it
+```
+
+`Z0_ALLOW_NO_SIGN_IN=1` (exactly `1`; any other value is exit 2) lets an open app listen outside loopback, as a container trial does, and warns at every start. It is an environment variable because it is a deployment's decision, not the code's:
+
+```
+z0: warning: Z0_ALLOW_NO_SIGN_IN=1: invoices are open to anyone who reaches 0.0.0.0:8080
+```
 
 ## What the API tells a client
 
@@ -194,7 +258,7 @@ Only with `WithAuth`; a service without it says nothing of this and its document
 
 - `/openapi.json` (which needs the token itself) declares `components.securitySchemes.bearer` (`type: http`, `scheme: bearer`), one top-level
   `security` that covers every operation, the response `401` of each operation (a shared `components.responses.Unauthorized`: a problem with
-  the `WWW-Authenticate` header) and `unauthorized` in the code enum (`insufficient_scope` and the `scope` member of the problem are listed with any policy, WithAuth or not; the `WWW-Authenticate` header of each 403 only with WithAuth). The 400 `invalid_header` and the 503 are the `default` answer. There is no
+  the `WWW-Authenticate` header) and `unauthorized` in the code enum (`forbidden`, `insufficient_scope` and the `scope` member of the problem, and the 403 of each write, are listed with any policy or any hook, WithAuth or not; the `WWW-Authenticate` header of each 403 only with WithAuth). The 400 `invalid_header` and the 503 are the `default` answer. There is no
   `openIdConnect` or `oauth2` scheme: z0 does not know the IdP; the 401 challenge names the metadata document, and that names the issuers.
 - The 401 carries `WWW-Authenticate: Bearer resource_metadata="<address of the RFC 9728 document>"`; the document lists `resource` and `issuers`.
 - The explorer page stays public; the server adds `<meta name="z0-auth" content="bearer">` to it, which shows a token field (a password input).

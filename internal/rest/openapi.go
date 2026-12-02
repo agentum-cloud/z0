@@ -33,8 +33,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	rs = model.Link(rs)
 	edges := slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Inbound) > 0 })
-	policy := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.AnyPolicy })
-	var omit []string // the codes the service cannot answer with
+	policy := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.AnyPolicy || r.Hook != nil }) // a hook may refuse as a rule does
+	var omit []string                                                                                      // the codes the service cannot answer with
 	if !edges {
 		omit = append(omit, codeReferenced, model.CodeUnknownReference)
 	}
@@ -51,33 +51,37 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	for code, has := range map[string]func(model.Field) bool{
 		model.CodeImmutable: func(f model.Field) bool { return f.Immutable },
 		model.CodeGenerated: func(f model.Field) bool { return f.Generated },
+		model.CodeTooDeep:   func(f model.Field) bool { return f.Type == model.JSON },
 	} {
 		if !slices.ContainsFunc(rs, func(r model.Resource) bool { return slices.ContainsFunc(r.Fields, has) }) {
 			fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == code })
 		}
+	}
+	if !model.HasFile(rs) {
+		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeFileUnavailable })
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Moves) > 0 }) {
 		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeMoveRefused })
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
-		schemas[r.Name] = schema(r)
-		schemas[r.Name+"_patch"] = patchSchema(r)
-		schemas[r.Name+"_create"] = createSchema(r)
+		schemas[r.Name] = model.Schema(r)
+		schemas[r.Name+"_patch"] = model.PatchSchema(r)
+		schemas[r.Name+"_create"] = model.CreateSchema(r)
 		for _, op := range operations(r) {
 			path := "/" + r.Plural + op.Path
 			item, ok := paths[path].(obj)
 			if !ok {
 				item = obj{}
 				paths[path] = item
-				if op.On == onRecord { // every operation on a record names it in the path
+				if op.On == model.OnRecord { // every operation on a record names it in the path
 					item["parameters"] = []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 				}
 			}
 			item[strings.ToLower(op.Method)] = specOperation(r, op)
 		}
 	}
-	batch := specOperation(model.Resource{AnyPolicy: policy}, batchOperation())
+	batch := specOperation(model.Resource{AnyPolicy: policy}, batchOperation(rs))
 	batch["requestBody"] = batchRequestBody(rs)
 	batch["responses"].(obj)["200"].(obj)["content"] = obj{"application/json": obj{"schema": batchResult(rs)}}
 	paths["/batch"] = obj{"post": batch}
@@ -150,7 +154,7 @@ func bearerScheme(doc, paths obj, rs []model.Resource) {
 		for _, v := range item.(obj) {
 			if op, ok := v.(obj); ok { // "parameters" is a list, the rest are operations
 				op["responses"].(obj)["401"] = obj{"$ref": "#/components/responses/Unauthorized"}
-				if r403, ok := op["responses"].(obj)["403"].(obj); ok { // a rule that asks for scopes
+				if r403, ok := op["responses"].(obj)["403"].(obj); ok { // a rule or a hook that asks for scopes
 					r403["headers"] = obj{"WWW-Authenticate": obj{"description": `with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>"`, "schema": obj{"type": "string"}}}
 				}
 			}
@@ -168,12 +172,18 @@ func codesOf(codes, omit []string) []string {
 // and the Unique fields of r.
 func specOperation(r model.Resource, op operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
+	if op.Move != nil && op.Move.Comment != "" {
+		o["description"] = op.Move.Comment
+	}
+	if op.Effect == model.EffectHighImpact {
+		o["x-z0-high-impact"] = true
+	}
 
 	var params []obj
-	if op.Result == resultPage {
+	if op.Result == model.ResultPage {
 		params = listParams(r)
 	}
-	if q := expandParam(r); q != nil && op.Result == resultRecord && !op.Writes { // the get row
+	if q := expandParam(r); q != nil && op.Result == model.ResultRecord && !op.Writes { // the get row
 		params = append(params, q)
 	}
 	if op.Version {
@@ -190,22 +200,27 @@ func specOperation(r model.Resource, op operation) obj {
 
 	ref := obj{"$ref": "#/components/schemas/" + r.Name}
 	switch op.Body {
-	case bodyRecord:
+	case model.BodyRecord:
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": ref}}}
-	case bodyCreate: // the one write that may carry an id
+	case model.BodyCreate: // the one write that may carry an id
 		create := obj{"$ref": "#/components/schemas/" + r.Name + "_create"}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": create}}}
-	case bodyMove:
-		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}} // no body is the empty object
-	case bodyPatch: // a merge patch may be sent as plain JSON too
+	case model.BodyFile: // the raw bytes, under one of the types the field accepts
+		content := obj{}
+		for _, t := range mustField(r, op.Field).Accept {
+			content[t] = obj{"schema": obj{"type": "string", "format": "binary"}}
+		}
+		o["requestBody"] = obj{"required": true, "content": content}
+	case model.BodyMove:
+		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": model.MoveSchema(r, *op.Move)}}} // no body is the empty object
+	case model.BodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
 	}
 
 	responses := obj{strconv.Itoa(op.Success): specSuccess(r, op, ref)}
-	unique := len(r.UniqueIndexes()) > 0
 	for _, oc := range op.Outcomes {
-		if oc.When == always || oc.When == ifUnique && unique || oc.When == ifReferenced && len(r.Inbound) > 0 || oc.When == ifEdge && len(model.ExpandNames(r)) > 0 || oc.When == ifNotUnique && !unique {
+		if oc.When.Holds(r) {
 			responses[strconv.Itoa(oc.Status)] = problemResp(oc.Text)
 		}
 	}
@@ -213,10 +228,19 @@ func specOperation(r model.Resource, op operation) obj {
 		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",
 			"content": obj{mediaHyper: hyperContent}}
 	}
-	if r.AnyPolicy {
+	if r.AnyPolicy || r.Hook != nil {
 		responses["403"] = problemResp(textForbidden)
 	}
-	if op.Body != bodyNone {
+	if op.Result == model.ResultFile {
+		responses["206"] = obj{"description": "the part of the file named by Range"}
+		responses["304"] = obj{"description": "the If-None-Match names the file as it is"}
+		responses["416"] = problemResp("the Range is not satisfiable")
+	}
+	if op.Body == model.BodyFile {
+		f := mustField(r, op.Field)
+		responses["413"] = problemResp(fmt.Sprintf("the file is larger than %d bytes", f.MaxSize))
+		responses["415"] = problemResp("the Content-Type is not one of " + strings.Join(f.Accept, ", ") + ", or the body is HTML or XML under another type")
+	} else if op.Body != model.BodyNone {
 		responses["413"] = problemResp("the body is larger than 4,259,840 bytes")
 		responses["415"] = problemResp("the Content-Type is not JSON")
 	}
@@ -246,11 +270,25 @@ var hyperContent = obj{"schema": obj{"$ref": "#/components/schemas/z0_document"}
 func specSuccess(r model.Resource, op operation, ref obj) obj {
 	resp := obj{"description": op.SuccessMsg}
 	headers := obj{}
-	if op.Idempotent && op.Result != resultNone {
+	if op.Idempotent && op.Result != model.ResultNone {
 		headers["Idempotent-Replayed"] = obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
 	}
+	if op.Body == model.BodyFile {
+		resp["content"] = obj{"application/json": obj{"schema": fileSchema()}}
+		return resp
+	}
 	switch op.Result {
-	case resultRecord:
+	case model.ResultFile: // the bytes, under the stored type: one of the types the field accepts
+		headers["ETag"] = obj{"description": "the SHA-256 of the bytes, for If-None-Match", "schema": obj{"type": "string"}}
+		headers["Content-Disposition"] = obj{"description": "attachment (download) or inline (open), with the name of the file", "schema": obj{"type": "string"}}
+		headers["X-Content-Type-Options"] = obj{"description": "nosniff", "schema": obj{"type": "string"}}
+		resp["headers"] = headers
+		content := obj{}
+		for _, t := range mustField(r, op.Field).Accept {
+			content[t] = obj{"schema": obj{"type": "string", "format": "binary"}}
+		}
+		resp["content"] = content
+	case model.ResultRecord:
 		headers["ETag"] = obj{"description": "the version of the record, for If-Match", "schema": obj{"type": "string"}}
 		if op.Success == http.StatusCreated {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
@@ -260,17 +298,10 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		if links := specLinks(r); links != nil {
 			resp["links"] = links
 		}
-	case resultPage:
+	case model.ResultPage:
 		resp["headers"] = obj{"Link": obj{"description": `the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next"`, "schema": obj{"type": "string"}}}
-		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
-			"type": "object",
-			"properties": obj{
-				"items": obj{"type": "array", "items": ref},
-				"next":  obj{"type": "string", "description": "cursor of the next page; absent on the last page"},
-			},
-			"required": []string{"items"},
-		}}}
-	case resultBatch:
+		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": pageSchema(ref)}}
+	case model.ResultBatch:
 		resp["headers"] = headers // the body names every resource: OpenAPI adds it
 	}
 	return resp
@@ -294,86 +325,10 @@ func specLinks(r model.Resource) obj {
 	return links
 }
 
-// schema is the JSON schema of r; id is added by z0 and read-only.
-func schema(r model.Resource) obj {
-	props := obj{}
-	for _, sf := range model.SystemFields {
-		c := obj{"readOnly": true}
-		maps.Copy(c, sf.Schema)
-		props[sf.Name] = c
-	}
-	var required []string
-	for _, f := range r.Fields {
-		props[f.Name] = model.JSONSchema(f, false)
-		if !f.Optional && !f.Secret { // an answer never holds a Secret, and a replace that leaves it out keeps it
-			required = append(required, f.Name)
-		}
-	}
-	s := obj{"type": "object", "properties": props, "additionalProperties": false}
-	if required != nil {
-		s["required"] = required
-	}
-	return s
-}
-
 // problemResp is an error response in the RFC 9457 shape the handler sends.
 func problemResp(desc string) obj {
 	return obj{"description": desc, "content": obj{"application/problem+json": obj{
 		"schema": obj{"$ref": "#/components/schemas/problem"}}}}
-}
-
-// patchSchema is the merge-patch body of r: every field optional, and null
-// allowed because null removes a field.
-// createSchema is the body of a create: the record, whose id the client may choose.
-func createSchema(r model.Resource) obj {
-	s := schema(r)
-	s["properties"].(obj)["id"] = obj{"type": "string", "format": "uuid", "pattern": model.ClientIDPattern,
-		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
-	for _, f := range r.Fields {
-		if f.Secret && !f.Optional { // a create must set it
-			req, _ := s["required"].([]string)
-			s["required"] = append(req, f.Name)
-		}
-	}
-	return s
-}
-
-func patchSchema(r model.Resource) obj {
-	props := obj{}
-	for _, f := range r.Fields {
-		c := obj(model.JSONSchema(f, true))
-		c["type"] = []string{model.Types[f.Type].Schema["type"].(string), "null"}
-		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
-			vals := make([]any, 0, len(e)+1)
-			for _, v := range e {
-				vals = append(vals, v)
-			}
-			c["enum"] = append(vals, nil)
-		}
-		delete(c, "required") // a patch may name part of an object
-		props[f.Name] = c
-	}
-	return obj{"type": "object", "properties": props, "additionalProperties": false}
-}
-
-// moveSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
-func moveSchema(r model.Resource, m model.Move) obj {
-	all := patchSchema(r)["properties"].(obj)
-	props := obj{}
-	for _, f := range m.Input {
-		props[f] = all[f]
-	}
-	s := obj{"type": "object", "properties": props, "additionalProperties": false}
-	if m.Any {
-		props[m.Field] = model.JSONSchema(mustField(r, m.Field), true)
-		s["required"] = []string{m.Field}
-	}
-	return s
-}
-
-func mustField(r model.Resource, name string) model.Field {
-	f, _ := r.Field(name)
-	return f
 }
 
 // expandParam is the parameter expand of a list or a get of r, nil when r has no edge: z0 Hypermedia only, the names of its edges.
@@ -461,4 +416,15 @@ func info() obj {
 		}
 	}
 	return obj{"title": title, "version": version.Of(bi, ok)}
+}
+
+func mustField(r model.Resource, name string) model.Field {
+	f, _ := r.Field(name)
+	return f
+}
+
+// fileSchema is the JSON Schema of the answer of an upload: the metadata of the stored file.
+func fileSchema() obj {
+	return obj{"type": "object", "required": []string{"id", "name", "size", "content_type", "sha256"}, "properties": obj{
+		"id": obj{"type": "string", "format": "uuid"}, "name": obj{"type": "string"}, "size": obj{"type": "integer"}, "content_type": obj{"type": "string"}, "sha256": obj{"type": "string"}}}
 }

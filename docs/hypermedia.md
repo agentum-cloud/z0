@@ -51,11 +51,10 @@ The handler's root. `item` lists the resources of the service, each with its `na
   "_controls": { "batch": { "method": "POST", "href": "/batch", "type": "application/json" } } }
 ```
 
-`item` is the relation of RFC 6573, "a member of what this document represents"; here, a resource of the service.
-`name` is the resource's name as declared. The entry URL is the one the client was given; `/` is an example.
+`item` is the relation of RFC 6573 (a member of what this document represents): a resource.
+`name` is the resource's name as declared. The entry URL is the one the client was given.
 
-`batch` is the one control of the entry: it makes up to 100 changes to any of the resources in one transaction, all of them
-or none (§6.2).
+`batch` is the one control of the entry (§6.2).
 
 The entry also links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
 and `service-doc` the explorer, which the service leaves out when it is told to. A browser that asks the entry for
@@ -170,19 +169,20 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `phone` | string | E.164: `+` and 2 to 15 digits, the first not 0 |
 | `url` | string | an absolute `http` or `https` URL with a host, at most 2048 bytes |
 | `domain` | string | a host name of at least two labels, at most 253 bytes, the last not all digits |
-| `text` | string | any long text, at most 1,048,576 characters unless `maxLength` says less; no index, so it is filtered by equality only and never sorted |
+| `text` | string | any long text, at most 1,048,576 characters unless `maxLength` says less; no index: filtered by equality only, never sorted |
 | `date` | string | a calendar day `YYYY-MM-DD`, years 0001 to 9999; a time or an offset in it is refused |
 | `decimal` | string | an exact number as text, such as `"12.50"`: at most the field's precision in digits and its scale after the point, answered with exactly that scale; never a JSON number |
 | `ip` | string | an IPv4 or IPv6 address with no zone, answered in its canonical form; a prefix such as `10.0.0.1/8` is refused |
 | `cidr` | string | an IP network such as `10.0.0.0/8`, with no host bits set |
-| `ref` | string | the id of a live record of another resource (an edge): a UUID, answered in lower case; a record that is not there or is deleted answers 400 `unknown_reference` |
+| `file` | object | a file id, shown as its metadata; controls `download_<field>`, `open_<field>` |
+| `json` | any value | numbers exact; object members answered sorted |
+| `ref` | string | the id of a live record of another resource (an edge): a UUID in lower case; a record that is not there or is deleted answers 400 `unknown_reference` |
 
-In a query string a value is its JSON form as text: a number in decimal, `true` or `false`, a time as above; a `date`, `decimal`, `ip` or `cidr` as its text.
+In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the media type of the body, absent when
-there is none), `headers` (§2.3), and `fields` for a control whose values go in a query string. The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string) and `high_impact` (`true` on a control that pays, deletes or sends outside). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
@@ -194,14 +194,12 @@ there is none), `headers` (§2.3), and `fields` for a control whose values go in
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
-A write control is left out when the rule would deny it now; a rule that fails or asks for a step-up leaves it in, and an offered control may still be refused.
+A write control is left out when the rule would deny it now; a rule that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission. A client that rejects unknown control members must accept it; one that ignores them needs no change, and a resource with no high-impact operation answers the same bytes as before.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
-that changed is refused with 412 and the client reads the record again, from its `self` (or from the page it
-came from), and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
-(`precondition_required`) and writes nothing (answering 428 for `*` is a deliberate narrowing of RFC 9110 13.1.1); a client sends every header it was given (§2.3). A batch operation
-that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers`, being the client's
-to choose, and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
+that changed is refused with 412 and the client reads the record again, from its `self`, and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
+(`precondition_required`) and writes nothing (`*` is refused on purpose, narrower than RFC 9110 13.1.1); a client sends every header it was given (§2.3). A batch operation
+that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers` (the client chooses it) and is for a `POST` or a `PATCH`: a request sent again with the same key within a day gets the first answer and writes nothing twice.
 
 ### 6.1 Search
 
@@ -211,17 +209,17 @@ of its field, `sort` (its `options` are the sort keys and the same with `-` in f
 `list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
 filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list, `name_in=a,b,c`. The client builds the query string from the values it holds, each as
 `name=value` encoded as `application/x-www-form-urlencoded`; a field without a value is left out, and no name is sent
-twice. The `cursor` is not a field, and is only inside `next`.
+twice. The `cursor` is only inside `next`, not a field.
 
 ### 6.2 Batch
 
-The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON in and out. An operation has
+The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has
 `resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete` or `restore`),
 `body` (all but `delete` and `restore`) and, for all but `create`, the `id` of the record and `if_match`, its version. Each
 operation does what the control of the same name does, in order, so one may name a record an earlier one made (a customer
 and the order that names it, in that order; the other way round is `unknown_reference`). The answer is
 `{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
-Either all the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
+All the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
 `errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
 
 ## 7. Errors
@@ -237,7 +235,7 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `immutable` (a replace or a patch that would change an `Immutable` field), `generated` (a `Generated` field given another value), `move_refused` (a write that is no declared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` field that names no live record; the problem has this code too, 400) and `forbidden_character` (text that holds a control character other than TAB, LF and CR in a `string`, or a
+`too_large`, `too_deep` (a JSON value), `immutable` (a replace or a patch that would change an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable` (a File not yours to claim), `move_refused` (a write that is no declared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` field that names no live record; the problem has this code too, 400) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
 bidirectional override or isolate; its `detail` names the code point); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
 the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a

@@ -45,7 +45,7 @@ func TestAuthTheAPIDescribesItsAuthentication(t *testing.T) {
 		t.Errorf("explorer with WithAuth: %d, no marker", p.Code)
 	}
 
-	plain, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{InMemory()}))
+	plain, err := newApp(context.Background(), resourcesOf(t, Bare{}), envOf(), io.Discard, newConfig([]Option{InMemory(), WithUnsafeOpenAccess()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,3 +60,13 @@ func TestAuthTheAPIDescribesItsAuthentication(t *testing.T) {
 		}
 	}
 }
+
+// Bare has no Policy: an app of it needs WithUnsafeOpenAccess, and its OpenAPI document has no 403 and no word of a token.
+type Bare struct{ Schema }
+
+func (Bare) Fields() []Field { return []Field{String("n").MaxLen(10)} }
+
+// Bare2 is a second resource with no Policy.
+type Bare2 struct{ Schema }
+
+func (Bare2) Fields() []Field { return []Field{String("n").MaxLen(10)} }

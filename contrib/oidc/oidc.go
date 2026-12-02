@@ -42,6 +42,7 @@ type config struct {
 	typSet   bool
 	idTokens bool
 	claims   func(map[string]any, z0.Principal) (z0.Principal, error)
+	kindName string
 	now      func() time.Time
 }
 
@@ -80,6 +81,12 @@ func WithRequireTokenType(typ string) Option { return func(c *config) { c.typ, c
 // WithIDTokens lets through what looks like an ID token (a nonce, at_hash or c_hash claim and no scope, or the typ id_token+jwt), which
 // is refused by default: for a provider whose tokens for an API are ID tokens, Google's.
 func WithIDTokens() Option { return func(c *config) { c.idTokens = true } }
+
+// WithKindClaim names the claim that says what kind of caller a token is: its string value "person", "agent" or "service" gives the
+// Principal that Kind (z0.ParseKind). Without the option, a missing claim, a value that is not a string or any other word ("system" included), the kind is z0.KindUnknown,
+// which is never a person: a rule that needs a person refuses it until the app maps the claim. WithClaims runs after and may set the kind
+// as it likes (Experimental).
+func WithKindClaim(name string) Option { return func(c *config) { c.kindName = name } }
 
 // WithClaims is the one place for what is specific to a provider: it gets the whole claim set and the Principal that New made of it
 // (Actor, Scopes, Audience and Claims) and returns the one to use, for instance Scopes from Keycloak's realm_access.roles. An error

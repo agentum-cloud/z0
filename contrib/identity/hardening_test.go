@@ -109,6 +109,7 @@ func TestRetryAfter(t *testing.T) {
 
 // A user who was deleted cannot log in, even when a live user took the same address and the deleted row is still there.
 func TestDeletedUserCannotLogIn(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	old := signed(t, m, "ann@example.com", "the old password 1", true)
 	if c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", "the old password 1")); c != 200 {
@@ -133,6 +134,7 @@ func TestDeletedUserCannotLogIn(t *testing.T) {
 
 // An address that is not an email is throttled too, or sending garbage would cost a hash each with no limit.
 func TestInvalidEmailIsThrottled(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	var n429, n401 int
 	for i := 0; i < 60; i++ {
@@ -160,6 +162,7 @@ func TestInvalidEmailIsThrottled(t *testing.T) {
 
 // serializable runs again after 40001 and 40P01 (while the time budget lasts) and once after 23505 and 23P01, not after anything else, and returns the last error.
 func TestSerializableRetries(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	pgErr := func(code string) error { return &pgconn.PgError{Code: code} }
 	for _, tc := range []struct {
@@ -352,6 +355,7 @@ const (
 // A serialization failure raised at COMMIT (where SSI raises it) is run again; a persistent one ends as errContention. A guard that took the
 // error of COMMIT for a lost connection would run fn once and call the outcome unknown.
 func TestSerializableRetriesA40001RaisedAtCommit(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		body string
 		runs int
@@ -383,6 +387,7 @@ func TestSerializableRetriesA40001RaisedAtCommit(t *testing.T) {
 // The answer for a write that ran out of tries is core's 409 contention, and for a COMMIT whose answer was lost core's 503 outcome_unknown
 // with no Retry-After (a client that retries blindly may write twice); any other database failure stays 503 unavailable.
 func TestABusyWriteAnswersAsCoreDoes(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		body   string
 		status int
@@ -406,6 +411,7 @@ func TestABusyWriteAnswersAsCoreDoes(t *testing.T) {
 
 // Close returns only when the pruning goroutine has ended, and is safe to call twice.
 func TestCloseWaitsForThePruner(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	for i := 0; i < 20; i++ {
 		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Tokens: tokens{}})

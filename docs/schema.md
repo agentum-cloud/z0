@@ -17,7 +17,8 @@ Z0_STORE=memory go run .
 
 `z0 init` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
 written). It writes `main.go` (the `go:generate` directive and `z0.Run(schema.All)`), `z0/schema/invoice.go` (one resource of
-four fields), `z0/schema/schemas_gen.go` and `z0/migrations/`, which holds a `.gitkeep` because git keeps no empty directory.
+four fields), `z0/schema/owned.go` (the owner-only rule `Invoice` embeds), `z0/schema/schemas_gen.go` and
+`z0/migrations/`, which holds a `.gitkeep` because git keeps no empty directory.
 Then `curl localhost:8080/invoices` lists the (empty) collection.
 
 ## 1. A resource
@@ -31,7 +32,10 @@ package schema
 import "github.com/agentum-cloud/z0"
 
 // Order is one order of a customer.
-type Order struct{ z0.Schema }
+type Order struct {
+	z0.Schema
+	Owned
+}
 
 // Fields lists the fields of an order.
 func (Order) Fields() []z0.Field {
@@ -50,6 +54,46 @@ func (Order) Fields() []z0.Field {
 
 // Edges lists what an order names: its customer, which must be live when the order is written.
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
+```
+
+A resource needs a rule: an app with no `Policy` on any resource does not start. The `Owned` type of `z0/schema/owned.go`, which
+`z0 init` writes and a resource embeds (`Order` above), is the owner-only rule: a signed-in user reads and changes only the records
+they created. While `devNoLogin` is true a request with no user is allowed, so the quickstart runs with no login; set it to false
+when you add one:
+
+```go
+package schema
+
+import (
+	"context"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Owned is a rule to embed in a resource: type Invoice struct{ z0.Schema; Owned }.
+// A signed-in user reads and changes only the records they created.
+type Owned struct{}
+
+// devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
+// It also lets through a request your own middleware passes without z0.WithActor and anything behind a proxy on
+// localhost. It refuses the system (z0.KindSystem): a handler's write-back and the mcp command without Z0_ACTOR.
+// A handler that writes back must be allowed in your own rule: if req.Kind == z0.KindSystem { ... }.
+// Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
+// so after that no user sees them.
+const devNoLogin = true
+
+// Policy lets a user reach the records they created.
+func (Owned) Policy() z0.Rule {
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if req.Actor == "" {
+			if devNoLogin && !req.Anonymous && req.Kind != z0.KindSystem {
+				return z0.Allow(), nil
+			}
+			return z0.Deny(), nil
+		}
+		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+	}
+}
 ```
 
 `go generate` writes the list of every such type in the package, so the program can name them (there is no registry):
@@ -124,6 +168,13 @@ record never changes, and one sent with an update is ignored. `POST /batch` make
 transaction, each operation naming its `resource` (`orders`), so a customer with its own `id` and the order that names it
 are made both or neither.
 
+A batch may say `"dry_run": true` (the default is false; any other value is a 400 `invalid_batch`) to learn what it would do before doing it. It runs as a real batch does, in its transaction, with every Rule, scope, Hook, Writer write and check, then the transaction is rolled back and the answer is `{"dry_run": true, "results": [...]}` with the records as the transaction left them. A batch that would fail answers the problem the real one answers, with the same status, code and `errors` item. Nothing is kept: no record, no outbox row (so no handler runs) and no answer under an `Idempotency-Key`, which is why a dry run that sends the header is a 400 `invalid_header`. A sequence a trigger draws from (`nextval`) still advances, because PostgreSQL never rolls a sequence back, so a dry run leaves a gap in such a numbering; a numbering kept in a table rolls back with the rest. A dry run answers nothing a real batch would not: it needs the same rights, and a refused item answers its 403 or 404. What it generates is not reserved: an id, a version or a timestamp may differ when the real batch runs, so send your own ids if you need them to match. Only `/batch` has it (a single write is a batch of one), and the MCP `run` of the `batch` control passes it through.
+
+```json
+{"dry_run":true,"operations":[{"resource":"orders","op":"create","body":{"id":"44444444-4444-4444-8444-444444444444","number":"A-1"}}]}
+{"dry_run":true,"results":[{"op":"create","record":{"created_at":"2026-12-02T10:00:00Z","id":"44444444-4444-4444-8444-444444444444","number":"A-1","updated_at":"2026-12-02T10:00:00Z","version":1},"status":201}]}
+```
+
 A deleted record is not found in plain JSON: its address answers 404, also with `include_deleted=true`. The z0 Hypermedia type shows it at the same address (200, with `deleted_at` and a `restore` control), so a client that opens a record learns it is deleted and can bring it back. This difference is deliberate (`TestADeletedRecordIsADocumentAtItsSelf`).
 
 Names: a resource is named after its type in snake case (`Order` is `order`, `APIKey` is `api_key`), and its plural comes
@@ -139,6 +190,14 @@ The plural rule is that of go-openapi/inflect, and only the words of `TestNamesA
 member of `Values`); an empty list, more than 200 values or a bad one (the answer names its position) is 400 `invalid_query`.
 A repeated value changes nothing. A cursor is opaque: it is valid only for the filters and the sort of the list it came from (used with other
 ones it is 400), and it is not promised across releases.
+
+### JSON
+
+`z0.JSON("data")` holds any JSON value (an object, an array, a string, a number or a boolean; `null` means absent) in a `jsonb` column. It takes `Optional`, `Immutable`, `Secret` and `Comment`; not `Filter`, `Sort`, `Unique`, `Enum` or `Default`: a [Hook](#hooks) checks its shape. A value is at most 1 MiB encoded and 64 levels deep; every fault is one item of one 400 `invalid_record`, at its own pointer (`/data/a/0`, code `too_deep`, `too_large`, `forbidden_character`, `wrong_type`). A repeated member name is a 400 `invalid_body` with its pointer, on REST, in a batch and through the MCP tool. Numbers stay exact: they are kept as text, written as PostgreSQL's numeric prints them (`1e2` is `100`, `-0` is `0`, `12.50` stays `12.50`), and a number over 1,000 digits once written out is refused. The members of an object come back sorted by name: the order a client sent them is not kept.
+
+A `PATCH` merges inside the value as RFC 7396 says, like the whole API: a member set to `null` is deleted, an object merges member by member, and an array or a scalar replaces what was there (`"data": null` removes the field). A merge that ends past the caps is refused with the faults of a write.
+
+A Hook sees the value as Go values and must write it back as the same: `map[string]any` for an object, `[]any` for an array, `string`, `bool`, `nil` for a `null` inside the value, and `json.Number` for every number (never `int` or `float64`: the value is then a 400 `wrong_type` at that member).
 
 ### Secret
 
@@ -163,6 +222,18 @@ ones it is 400), and it is not promised across releases.
 - What the author gives the column survives the migrations: a trigger, a column default and a PostgreSQL generated column (`GENERATED ALWAYS AS`, with the column type z0 declares) in a hand-written file. `migrate check`, `diff` and the start check ignore the default and the generated expression of the column of a `Generated` field, so no `DROP DEFAULT` or `DROP EXPRESSION` is written. A field that is not `Generated` is still held to its declaration.
 - A Rule and a Hook see the record z0 builds, before the database changes it: a scope on a `Generated` field (`Eq("region", "eu")`) never allows a create, and a trigger that changes a column the scope names can move the row out of the actor's scope after the check, although the answer shows it. Scope on fields the client writes.
 - There is no `ReadOnly()`. A field the client cannot write and the database does not provide is kept by a Hook or a Rule, and `Generated()` is the one case z0 itself must know.
+
+### Files
+
+`z0.File("image").MaxSize(1 << 20).Accept("image/jpeg", "image/png")` declares a file field: the field names a stored file: a client writes it as the `id` of a file the same actor uploaded, and the record's own write claims it. The bytes go to `POST /{plural}/{field}/upload` as the raw body, with `Content-Type` one of `Accept` (exact types, no wildcard) and `Content-Disposition` naming the file (only its base name is kept). The answer is 201 with `id`, `name`, `size`, `content_type` and `sha256`. A file over `MaxSize` is 413, another type 415, and so is a body that is HTML or XML under a type that does not say so.
+
+Who may upload: a person or a key (a visitor is 401), for whom the Rule of the resource allows a create or an update, and whose token, when it is checked, holds the scope of that same operation (`<plural>:create` or `<plural>:update`: a token with only `:create` does not upload where the Rule allows only an update). The Rule is asked before a row or a byte is written, with the actor and no record: any Allow passes, a narrowed one too, and a Deny, an error or a panic is 403 and stores nothing. A Rule that depends on the body or on a record is judged when a record claims the file, not at the upload. The Hook does not run at an upload. The bytes are kept in PostgreSQL (`z0_files` and `z0_file_chunks`) or in the `Storage` given to `WithStorage`; an upload that fails or is cut leaves no row and no byte. A slow client is cut: 30 seconds of silence, or less than about 16 KiB a second over the whole file. A browser on another site may upload only from an origin listed in `Z0_TRUSTED_ORIGINS`. The claim is one conditional statement of the database, so one file has one owner. It is refused, with one 400 `invalid_record` (field code `file_unavailable`, no reason given), when the file is another actor's, already held, not yet stored or absent, or when its stored type is not one of the claiming field's `Accept` or its size is over that field's `MaxSize`. Replacing or clearing the field frees the old file: its bytes stay for the sweep below.
+
+A sweep deletes the files nobody holds, so a file that is uploaded and never claimed does not stay for ever. Every instance runs it hourly (a file is deleted once whichever instance runs it), and it removes a file only when no record holds it: a stored file never claimed, 24 hours after its upload; a file released by a record that replaced or cleared the field, 24 hours after the release (a released file can be read by nobody meanwhile, and the 24 hours start at the release, not at the upload); a pending upload, one that never finished, after the time its largest declared `MaxSize` takes at the slowest rate an upload is kept (16 KiB a second) plus an hour, and at least 24 hours, so an upload that still moves is never cut by the sweep. A file a record holds is never deleted, and neither is the file of a soft-deleted record (it comes back with the record). The sweep marks a file doomed in one statement that checks it is still unclaimed, then deletes its bytes, then its row: a claim that arrives meanwhile either wins before the mark, and the file stays, or finds the file gone and is the one 400 `file_unavailable`. One run marks at most 1000 files; the next hour takes the rest. If the `Storage` fails to delete a file, its row stays doomed and the next run tries it again, so a storage that is down delays the deletion and never leaves bytes with no row; an error is one line on stderr. `Close` stops the sweep and waits for the run in progress.
+
+In every answer (a get, a list, a write's result, an embedded record) a File field shows the metadata of its file, `{"id", "name", "size", "content_type", "sha256"}`, or `null` when the record has none; the outbox message carries the id. To keep the file on a PUT, send the same object back (z0 takes its `id`) or the id alone; a PATCH that leaves the field out leaves it alone.
+
+`GET /{plural}/{id}/{field}/download` answers the bytes as an attachment, and `GET /{plural}/{id}/{field}/open` shows them inline, only for `image/jpeg`, `image/png`, `image/webp` and `image/gif` (any other stored type is 406: download it). Both are the record's own get first: whoever may not read the record, or reads it deleted, gets the same 404 as for an id that is not there, so does a record with no file or bytes that are gone, and a visitor reads the file exactly where `Public()` lets them get the record. The answer carries the stored type (never one guessed from the name), `Content-Disposition` with the stored name, `ETag` (the sha256), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private` and `Vary: Authorization`. `Range` is served (206, a bad range is 416), `If-None-Match` is 304, and HEAD answers the headers. The record document offers `download_<field>` and `open_<field>` as controls when the record has a file (the open only for a raster), and the catalogue lists both rows.
 
 ### Text
 
@@ -281,6 +352,7 @@ The same hook is in `examples/policy`, and runs there. The contract:
 - `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
   it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
   for a create). The hook changes nothing else but through the `Writer` below.
+- An error it returns is the 422 `hook_refused` with its text. `z0.InsufficientScope(scopes...)` (wrapped or not) is the exception: it refuses as a rule that asks for scopes does (403 `insufficient_scope`, the `scope` member and the step-up challenge, [policy.md](policy.md#what-a-rule-sees-of-a-write)), and a record the actor cannot get answers the 404 of any refusal.
 - It can read: `z0.ReaderFrom(ctx)` is the `Reader` a rule gets (`Get`, `List`; raw, no policy applies), in the transaction of the write,
   so a record the write or the item before it in a `/batch` changed is read as changed (there is no memo). It is valid only inside
   the hook call: a `Reader` the hook keeps answers an error afterwards. Return an error of the `Reader` as it is, so that a
@@ -336,18 +408,20 @@ The same hook is in `examples/policy`, and runs there. The contract:
 - Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
   other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
   that record must be in the scope of the rule.
-- An error of the hook is a 422 with code `hook_refused` and the text of the error, which is sent to the client: keep data out of it. Where the
+- An error of the hook is a 422 with code `hook_refused` and the text of the error, which is sent to the client: keep data out of it (`z0.InsufficientScope` is the exception above: a 403 with its challenge). Where the
   actor cannot get the record (a write to an id) it is the 404 of any refusal, and the text is not sent. A hook that panics
   refuses with the text "the hook failed" and the panic is logged at error level, never a 500. A record that fails its fields after the hook is
   the usual 400 `invalid_record`.
 - A field the hook fills must be `Optional()` or have a `Default`: a body is checked for required fields before the engine, so it is
   a 400 before the hook runs.
 - A delete and a restore run the hook **to refuse only**: `req.Op` is `z0.OpDelete` or `z0.OpRestore`, `req.Old` and `rec` are the stored record
-  (`rec` a copy), and an error is the 422 `hook_refused` with its text ("a posted invoice cannot be deleted"). A change the hook makes to
+  (`rec` a copy), and an error is the 422 `hook_refused` with its text ("a posted invoice cannot be deleted"; `z0.InsufficientScope` is the 403 or the 404 as above). A change the hook makes to
   `rec` is refused too: a 422 `hook_refused` with the text "the hook may only refuse a delete" (or restore) and one log line at error level,
   never a 500, so its author learns at once. Where the actor cannot get the record it is the 404 of any refusal. A restore of a record that is
   live changes nothing and asks no hook. An idempotent replay (the same `Idempotency-Key`) runs no hook. The probe that draws a hypermedia
   document runs no hook, so a control may be offered that the hook refuses. `/batch` and the MCP `run` tool call the same code.
+
+A Hook that refuses a record can say which member is at fault: it returns a `z0.FieldError{Field: "/data/items/2/qty", Code: "too_small", Detail: "qty must be positive"}` (`Field` is a JSON Pointer into the record the Hook got), or several joined with `errors.Join`, possibly wrapped. The answer stays the 422 `hook_refused` and gains an `errors` member with one item (`field`, `code`, `detail`) for each, at most 20. A `FieldError` whose `Field` is empty or names nothing in the record is a bug of the Hook: it is logged and answered as a 500, never a 422 with no position. A plain error is answered as before. Each `Code` is cut to 64 bytes and each `Detail` to 512, ended by `…`: the client's answer does not depend on the size of a Hook's text.
 
 ### Moves
 
@@ -363,9 +437,11 @@ func (Order) Moves() []z0.Move {
 }
 ```
 
-Each move is `POST /orders/{id}/pay` (a live record, `If-Match` required, an Idempotency-Key, a body of the Input fields only; no body, and no Content-Type, is the empty object, so a move with nothing to input, or only optional input, is posted bare), a control of the hypermedia document on a record whose value is in `From` (with `fields` for the input), an operation `pay` of `/batch` and a tool of MCP. A write that makes a declared edge by any route, a PATCH too, is that move: `Request.Move` names it for the Rule and the outbox (`Event.Move`), and for Casbin the act is the move's name instead of `patch`. A write that makes the moves of two fields, or is not the move a route names, is a 400 `invalid_record` with the field code `move_refused`; a move plus an edit of another field asks the Rule twice (the move, then the plain `patch`) and needs both. A reason is a field (`cancel_reason`), named by `Input`. Refused at start: a name among `create get list update patch delete restore read search batch mcp healthz` or one that makes another operation's id, two moves with one name or one (field, from, to), a move that goes nowhere, a value outside the Enum, and an Input that is not a mutable field of the record, is the move's own field or is another move's. `HighImpact()` marks a move that pays, deletes or sends outside, for the code that activates and approves.
+Each move is `POST /orders/{id}/pay` (a live record, `If-Match` required, an Idempotency-Key, a body of the Input fields only; no body, and no Content-Type, is the empty object, so a move with nothing to input, or only optional input, is posted bare), a control of the hypermedia document on a record whose value is in `From` (with `fields` for the input), an operation `pay` of `/batch` and a tool of MCP. A write that makes a declared edge by any route, a PATCH too, is that move: `Request.Move` names it for the Rule and the outbox (`Event.Move`), and for Casbin the act is the move's name instead of `patch`. A write that makes the moves of two fields, or is not the move a route names, is a 400 `invalid_record` with the field code `move_refused`; a move plus an edit of another field asks the Rule twice (the move, then the plain `patch`) and needs both. A reason is a field (`cancel_reason`), named by `Input`. Refused at start: a name among `create get list update patch delete restore read search batch mcp healthz` or one that makes another operation's id, two moves with one name or one (field, from, to), a move that goes nowhere, a value outside the Enum, and an Input that is not a mutable field of the record, is the move's own field or is another move's. `HighImpact()` marks a move that pays, deletes or sends outside: for the code that activates and approves, and for a client, whose control for it carries `high_impact: true` (the catalogue, below).
 
 `Enum("status").Values(...).Default("new").Strict()` closes the field: a record starts at the Default (a create with another value is refused) and the value then changes only by an edge a move declares (a `MoveAny` is every edge) or, from a value that is no longer in `Values`, back to the Default. A PATCH or a PUT that ends in any other value is the same 400 `move_refused`, said after the version, the Hook and the Rule; a PUT that leaves the field out sets the Default, so it is refused unless the record is at the Default or an edge leads there. A delete and a restore keep the value, and a `/batch` judges its items in order. Under two racing writes the loser is run again on the state the winner left: 412 with its `If-Match`, else `move_refused` or a legal second step. Strict is refused at start without a Default or a move, and on an Optional, Immutable or Generated field.
+
+A move may say what it is for: `z0.MoveTo(...).Comment("Mark the order as paid")` (the same on `MoveAny`), one to 500 characters, refused at start when empty or longer. It becomes the `description` of the move's OpenAPI operation and of its row of the catalogue; a schema's optional method `Comment() string` says the same of the resource (the `description` of its OpenAPI component, and the fallback of every row of the resource). An app that declares none answers the same OpenAPI document as before.
 
 How the status, the moves, the controls, anonymous reads, the retry and the outbox fit together is told in [lifecycle.md](lifecycle.md).
 
@@ -384,6 +460,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
+| `settings force -reason TEXT KEY VALUE` | the operator's break-glass for an app that stores its settings in a resource (`WithSettingsResource`): writes VALUE (JSON text; `-` reads it from stdin) as the active override of KEY in one transaction, clears a pending proposal and appends one row to `z0_operator_log`; needs `DATABASE_URL`; see docs/settings.md |
 
 Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
 not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something
@@ -404,13 +481,13 @@ The environment says where the records are kept:
 | `Z0_ACTOR` | for the command `mcp` only: the actor of every call (what `WithActor` sets for a request); unset, there is no actor and a policy refuses, as for a request with none; a value with a NUL byte or invalid UTF-8 is exit 2. It is safe because the program serves only the process that started it, over its stdin: the operating system user who starts it is the trust boundary, and one who could set the variable could run `serve` against the same database anyway |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on; a malformed URL is exit 2 |
 
-Without `WithAuth` there is no authentication. A bind that is not loopback prints `z0: warning: no authentication: anyone who reaches <addr> can read and delete every record` (not with `WithAuth`). The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API (z0 has no setting of trusted origins). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
+Without `WithAuth` there is no authentication, so `serve` asks every rule, before it binds a port, whether a request with no user may do anything, and says what it found (the texts are in [auth.md](auth.md) "A rule that lets a request with no user in"): open on loopback warns, open elsewhere refuses (exit 2) unless `Z0_ALLOW_NO_SIGN_IN=1`, closed says nothing (`New` and the stdio `mcp` command do not ask). The `Host` of every request, on any address, must be an IP address, `localhost` or a name of `Z0_ALLOWED_HOSTS` (a request with no `Host`, as HTTP/1.0 health checks send, is accepted: a browser always sends one) (else 403 `invalid_host`: a page of another site cannot reach the service by DNS rebinding), and a browser request from another origin is refused (403 `invalid_origin`): a front end served from another origin gets it on every write, so serve it from the same origin as the API, or list the origin of the front end in `Z0_TRUSTED_ORIGINS` (a comma list of exact origins, `https://app.example.com`: scheme, host and optional port, no wildcard; an entry that is not one is refused at start with exit 2). Inside Docker or behind a proxy the connection arrives on a non-loopback address and the rule is the same: set `Z0_ALLOWED_HOSTS=api.example.com` for the name clients use. A request by IP (`http://10.0.0.5:8080`) or `localhost` needs nothing.
 
 Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly one of `DATABASE_URL` and `Z0_STORE=memory` is set; none or both is refused. The development database is never `DATABASE_URL`: `migrate`
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out
-the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below). What is served:
+the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below); `WithSettings(...)` registers the choices an administrator may change ([settings.md](settings.md)); `WithUnsafeOpenAccess()` lets an app with no `Policy` anywhere start, with every record open to every caller, for a local experiment or a test only: without it such an app does not start, and with it `WithAuth` or any `Policy` is refused ([policy.md](policy.md) "Closed by default"). What is served:
 
 | Address | What |
 |---|---|
@@ -601,6 +678,38 @@ A request body must be valid UTF-8 JSON with no repeated member name (RFC 7493);
 `detail` names the rule and where it was broken.
 
 The order of the members of a JSON object, in an answer, a document or a record, is not promised.
+
+### The catalogue
+
+Everything the API can do is one list, and `z0.Operations(schemas)` returns it as data (the schemas are checked as `z0.New` checks them, with the same errors): for each resource `list`, `create`, `get`, `update`, `patch`, `delete`, `restore` and each move, and the `batch`, ordered as the paths of the OpenAPI description. REST, OpenAPI, the hypermedia controls and MCP are all built from the same list, so a tool that reads it (an admin screen, a workflow that names operations) cannot drift from them.
+
+```text
+ops, err := z0.Operations(schema.All)
+for _, o := range ops {
+	fmt.Println(o.ID, o.Effect, o.Scope) // cancel_order high_impact orders:cancel
+}
+```
+
+An `Operation` has the `Resource` ("order", empty for `batch`), `Name` ("cancel"), `ID` (the `operationId` of OpenAPI), `Method`, `Path`, `Effect`, `Scope`, and for a move `From`, `To` and `Input`; `Idempotent` (takes an `Idempotency-Key`), `IfMatch` (takes an `If-Match`) and `Errors`, the codes of the problem documents it can answer, sorted: the codes of its own outcomes (a code that cannot hold for the resource is left out: no `unique_conflict` without a `Unique` field, no `referenced` on a record no edge names, no `hook_refused` on a resource with no Hook) and those its body, `If-Match`, `Idempotency-Key`, hook and write imply; the `batch` lists the union of what its operations can answer, so `hook_refused`, `referenced` and `unknown_reference` only in an app that has a Hook or an edge. A row leaves out the codes any request can meet: `unauthorized`, `forbidden` (of the policy; the `batch` lists it, as its operations are judged one by one), `insufficient_scope`, `body_too_large`, `not_acceptable`, `invalid_host`, `invalid_origin`, `internal_error`, `no_such_path` and `method_not_allowed`. `move_refused` is no problem code: it is the code of a field inside an `invalid_record` (also from a create, an update or a patch that breaks a `Strict` field), so no row lists it; read `errors` of the answer for it. A test makes the server answer each listed code, and checks that a row names no code the server never sends. `Scope` is the scope a token needs, the name the check of a token uses (`orders:cancel`), computed by the same function; `batch` has none, it needs those of its operations. Use it as the vocabulary of what a grant may allow: there is no second naming.
+
+`Effect` says what an operation does: `read` changes nothing, `write` changes records (a delete can be restored), `high_impact` is a move declared with `HighImpact()`, or a delete the schema lists in its method `HighImpact() []z0.Op` (only `z0.OpDelete`; another operation or an empty list refuses the start). A delete can be restored, but an app may say its own is high impact: a posted document, a user. The row is the one source: the control of the operation carries `high_impact: true` (on a record), the OpenAPI operation `"x-z0-high-impact": true` (its variant in the request body of `/batch` too), the explorer asks before it runs one and the MCP instructions tell an agent to ask the person first; no other operation has a member. It changes no permission: it is information a client acts on, and who may press the control stays the Rule's. `external` (a call that leaves the transaction) and `pure` (no authority, no write, no outside call, no clock) are defined and reserved: no declaration sets them yet.
+
+#### A node for a designer: forms, schemas, ports
+
+A workflow designer, an admin screen or an agent draws every operation as a node from this one list, and nobody writes anything per node. Each row also has a `Label` ("Approve order", the summary of its OpenAPI operation), a `Description` (the move's `Comment`, else the resource's, else empty), a `Group` (the resource; empty for `batch`), `Fields` (the input form: the `_fields` entries the hypermedia control of the operation carries, as `z0.FormField`: name, type, required, options, bounds, `immutable`, description), `InputSchema` (the JSON Schema of the body, absent when it has none; for a patch a field may be `null`, which removes it) and `OutputSchema` (the JSON Schema of the success answer: the record, a page of records, or the batch answer; absent for none). Every `$ref` is inlined, so a row stands alone. The upload row of a File field takes the raw bytes of the file, so it has no `Fields` and no `InputSchema`; its `OutputSchema` is the metadata of the stored file. The OpenAPI description, the hypermedia forms and the catalogue are made by the same builders, so they cannot say different things; a test sends every example body to its route and checks the answer against the schema.
+
+`Outputs` is always `["ok", "error"]`: a node has two ports. `error` carries the problem document, its code one of the row's `Errors`. There is no port per value of a Strict field: a branch on the state of a record is a switch on the field of the `ok` output, so there is one way to branch, not two.
+
+#### GET /catalogue.json
+
+The same list is served read-only as `{"operations": [...], "problems": [...], "resources": [...]}`, in the order of `z0.Operations`, under the access rule of `/openapi.json` (a token under `WithAuth`, a visitor only under `WithAnonymous`; no hypermedia document, no link from the entry, no MCP tool: an agent reads it with `open`, or reads the OpenAPI description). `?resource=order` keeps the rows of one resource, so a client that reads in pieces gets each under a size limit; an unknown name, a repeated parameter or another parameter is a 400 `invalid_query`.
+
+- `problems` has one entry for each problem code z0 answers with: `code`, `status`, `retry` and `fix`. `retry` is `no`, `same` (send the same request again, with the same `Idempotency-Key`: `contention`, `outcome_unknown`) or `after_read` (read the record for its version, then send: `precondition_failed`). A test makes the server answer every code and checks each against its row; `invalid_operation` is the item of the `errors` of an `invalid_batch`, and `not_acceptable` is the answer of the entry of the service only.
+- `resources` has, for each resource, `actions` (the names a policy row uses: the name of every row, and `read` for a get and a list together), `fields` (what a `Where` of a policy accepts: every declared field but a Secret, and the system columns `id`, `created_at`, `updated_at`, `created_by` and `updated_by`; for each its `kind`, its `enum` values, the comparisons its type takes (`eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal) and `query: true` when the list's query string takes it too, that is a field declared `Filter()` or `id`, `created_at`, `updated_at`) and `implies` (what a scope name gives beyond itself: any scope of the resource gives its read, a token that holds only `create` reads only the records its actor created). All three are read from the code that checks them, never from a second list; a test builds a scope for every listed field and comparison on both stores.
+
+Not in the catalogue: the settings of a flow node (its place on a canvas, notes, retry, `on_error`), an icon, and the settings registry (`x-z0-settings`). These are Experimental, like the rest of the catalogue: the member names may change in a minor release.
+
+A resource named `grant`, `delegation` or `approval`, or with such a plural, is refused at start: the names are kept for z0. Rename the type (a reserved name), or give it another `Plural()` (a reserved plural only). A rename of the type renames its table, so a database migration follows.
 
 ## 7. What is not public
 

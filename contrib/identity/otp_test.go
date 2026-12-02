@@ -53,7 +53,8 @@ type syncBuf struct {
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
-// logs captures what the module logs for the length of the test.
+// logs captures what the module logs for the length of the test. It swaps slog.Default, so its tests stay serial: TestNoHashInOutput
+// is parallel and swaps it too, and parallel tests run only after the serial ones are done.
 func logs(t *testing.T) *syncBuf {
 	t.Helper()
 	buf := &syncBuf{}
@@ -195,6 +196,7 @@ func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 // Sends are throttled by (email, address) 5 an hour and by email 20 an hour, the same for a known and an unknown address; a later send
 // never takes an earlier code away.
 func TestOTPSendThrottle(t *testing.T) {
+	t.Parallel()
 	b := newBox()
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.Sender = b.send })
 	signed(t, m, "known@example.com", goodPassword, false)

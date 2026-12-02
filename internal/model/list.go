@@ -30,6 +30,10 @@ func RecordSize(rec Record) int {
 		n += len(k) + 8
 		if s, ok := v.(string); ok {
 			n += len(s)
+		} else if _, ok := v.(map[string]any); ok {
+			n += jsonSize(v)
+		} else if _, ok := v.([]any); ok && k != WritersField {
+			n += jsonSize(v)
 		}
 	}
 	return n

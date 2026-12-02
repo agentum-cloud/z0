@@ -60,7 +60,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		return nil, err
 	}
 	for _, t := range extra {
-		if err := s.needTable(ctx, t.Name, "the outbox of the handler"); err != nil {
+		if err := s.needTable(ctx, t.Name, "an extra table (the outbox of a handler, the files)"); err != nil {
 			return nil, err
 		}
 	}
@@ -74,14 +74,19 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		}
 		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
 		var cols, all, marks, sets []string
-		generated := map[string]bool{}
+		generated, asText := map[string]bool{}, map[string]bool{}
 		for _, f := range r.Fields {
 			generated[f.Name] = f.Generated
+			asText[f.Name] = f.Type == model.JSON // read as text: pgx would decode a jsonb into float64s and lose digits
 		}
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true
 			q := `"` + c.Name + `"`
-			all = append(all, q)
+			if asText[c.Name] {
+				all = append(all, q+"::text")
+			} else {
+				all = append(all, q)
+			}
 			if generated[c.Name] { // the database provides it: neither written nor, on a read-back, left out
 				continue
 			}

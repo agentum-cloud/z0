@@ -20,11 +20,11 @@ func (s *Store) RunForTest(ctx context.Context, fn func(tx pgx.Tx) error) error 
 func (s *Store) InsertForTest(resource string) string { return s.tables[resource].insert }
 
 // ClaimForTest runs Claim inside tx, so a test can look at what the statements do to the table.
-func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner string, now time.Time, lease time.Duration) (model.Message, bool, error) {
-	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runner, now, lease)
+func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner, handler string, now time.Time, lease time.Duration) (model.Message, bool, error) {
+	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runner, handler, now, lease)
 }
 
-// ClaimSQLForTest is the statement of Claim, with its parameters $1 runner, $2 lease end, $3 now.
+// ClaimSQLForTest is the statement of Claim, with its parameters $1 runner, $2 lease end, $3 now, $4 handler.
 func ClaimSQLForTest() string { return claimSQL }
 
 // ViewForTest runs fn inside the read-only transaction of View.

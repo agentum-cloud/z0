@@ -36,45 +36,14 @@ func rootOf(base string, req *http.Request) string {
 func link(href string) map[string]any { return map[string]any{"href": href} }
 
 // bodyType is the media type of the body an operation takes, "" for none.
-func bodyType(b bodyKind) string {
+func bodyType(b model.BodyKind) string {
 	switch b {
-	case bodyRecord, bodyCreate, bodyMove:
+	case model.BodyRecord, model.BodyCreate, model.BodyMove:
 		return "application/json"
-	case bodyPatch:
+	case model.BodyPatch:
 		return "application/merge-patch+json"
 	}
 	return ""
-}
-
-// fieldDocs is the _fields of a resource, in the order they were declared. What
-// each says is read from the schema of the field, so OpenAPI and this have one source.
-// An edge's field says where its choices are: options {href, value}, the href from the root of the service.
-func fieldDocs(r model.Resource, plurals map[string]string) []map[string]any {
-	out := make([]map[string]any, 0, len(r.Fields))
-	for _, f := range r.Fields {
-		s := model.JSONSchema(f, false)
-		d := map[string]any{"name": f.Name, "type": f.Type.String()}
-		if !f.Optional {
-			d["required"] = true
-		}
-		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
-			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum", "writeOnly": "writeOnly", "readOnly": "readOnly"} {
-			if v, ok := s[from]; ok {
-				d[to] = v
-			}
-		}
-		if f.Comment != "" { // not the schema's description: a type's own (an email, a decimal) stays in OpenAPI only, as before
-			d["description"] = f.Comment
-		}
-		if f.Immutable {
-			d["immutable"] = true
-		}
-		if f.Type == model.Ref {
-			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}
-		}
-		out = append(out, d)
-	}
-	return out
 }
 
 // fields is the _fields of the resource for the request: the same list, except that the href of an edge's options has the root in it.
@@ -111,18 +80,21 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != onRecord || !op.Writes || op.Needs == stateLive && !live || op.Needs == stateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
+		if op.On != model.OnRecord || !op.Writes && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Move != nil && op.Body == bodyMove {
+		if op.Move != nil && op.Body == model.BodyMove {
 			c["fields"] = h.moveFields(req, *op.Move)
 		}
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
+		}
+		if op.Effect == model.EffectHighImpact { // the catalogue row is the one source; the member is information, no permission
+			c["high_impact"] = true
 		}
 		controls[op.Name] = c
 	}
@@ -133,9 +105,17 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	return doc
 }
 
+// fileOffered says op is the download or the open of a File field the record has a file in (the open only for a raster stored type):
+// the two reads are controls although they write nothing. The record is readable by the one who sees this document, and so is its file.
+func fileOffered(op operation, rec model.Record) bool {
+	meta, _ := rec[op.Field].(map[string]any)
+	ct, _ := meta["content_type"].(string)
+	return op.Result == model.ResultFile && meta != nil && (!strings.HasPrefix(op.Name, "open_") || slices.Contains(raster, ct))
+}
+
 // controlName is the name of an operation's control: the row's own, but the list is a search.
 func controlName(op operation) string {
-	if op.Result == resultPage {
+	if op.Result == model.ResultPage {
 		return "search"
 	}
 	return op.Name
@@ -227,14 +207,14 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	denied := emb.Denied
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != onCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
+		if op.On != model.OnCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Result == resultPage {
+		if op.Result == model.ResultPage {
 			c["fields"] = h.searchDocs
 		}
 		controls[controlName(op)] = c
@@ -250,6 +230,9 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 		links := map[string]any{"self": link(root + "/")}
 		hrefs := map[string]string{}
 		for pattern, p := range pages {
+			if p.rel == "" { // a page no relation names
+				continue
+			}
 			_, path, _ := strings.Cut(pattern, " ")
 			hrefs[p.rel] = root + path
 			links[p.rel] = link(hrefs[p.rel])
@@ -304,12 +287,12 @@ func controlOps(ops []operation) (out [3][]model.Op) {
 		}
 		a := model.Op(op.Name)
 		switch {
-		case op.On == onCollection:
+		case op.On == model.OnCollection:
 			out[forCollection] = append(out[forCollection], a)
-		case op.Needs != stateDeleted:
+		case op.Needs != model.StateDeleted:
 			out[forLive] = append(out[forLive], a)
 		}
-		if op.On == onRecord && op.Needs != stateLive {
+		if op.On == model.OnRecord && op.Needs != model.StateLive {
 			out[forDeleted] = append(out[forDeleted], a)
 		}
 	}
@@ -341,11 +324,5 @@ func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engin
 // moveFields is the _fields of the control of a move: the Input fields (and, for a MoveAny, the field it ends in), as the resource's
 // own _fields say them.
 func (h resourceHandler) moveFields(req *http.Request, m model.Move) []map[string]any {
-	var out []map[string]any
-	for _, d := range h.fields(req) {
-		if n, _ := d["name"].(string); slices.Contains(m.Input, n) || m.Any && n == m.Field {
-			out = append(out, d)
-		}
-	}
-	return out
+	return model.MoveForm(h.fields(req), m)
 }

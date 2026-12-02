@@ -67,6 +67,9 @@ type Field struct {
 	// Strict, on an Enum with a Default and a move, says the value changes only by a declared edge or, for a value that is no longer
 	// one of Enum, back to the Default; a record starts at the Default.
 	Strict bool
+	// MaxSize and Accept are for a File field: the most bytes of an upload, and the exact media types it takes.
+	MaxSize int64
+	Accept  []string
 }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
@@ -179,6 +182,9 @@ func (f Field) validateRules() error {
 	if err := f.secretFault(); err != nil {
 		return err
 	}
+	if err := f.fileFault(); err != nil {
+		return err
+	}
 	if (f.Type == Ref) != (f.Target != "") || f.Inverse != "" && f.Type != Ref {
 		return fmt.Errorf("a Target is for a Ref field, and a Ref field needs one")
 	}
@@ -225,6 +231,9 @@ func (f Field) validateRules() error {
 			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its moves")
 		}
 	}
+	if err := f.jsonFault(); err != nil {
+		return err
+	}
 	if f.Generated && f.Default != nil {
 		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
 	}
@@ -243,6 +252,15 @@ func (f Field) validateRules() error {
 		case f.Unique:
 			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
 		}
+	}
+	return nil
+}
+
+// jsonFault is the fault of a JSON field that something else it declares would break: no list filters on its members, and a default
+// value is a shape a Hook checks.
+func (f Field) jsonFault() error {
+	if f.Type == JSON && (f.Filter || f.Default != nil) {
+		return fmt.Errorf("a JSON field cannot be Filter or have a Default: a Hook checks its shape, and no list filters on its members")
 	}
 	return nil
 }
@@ -317,18 +335,20 @@ func JSONSchema(f Field, patch bool) map[string]any {
 
 // The codes of one field's fault, in the errors of a problem.
 const (
-	CodeRequired     = "required"            // a field that must be there is not
-	CodeWrongType    = "wrong_type"          // a value that is not of the type of its field
-	CodeUnknownField = "unknown_field"       // a member the resource does not declare
-	CodeTooShort     = "too_short"           // fewer characters than MinLength
-	codeTooLong      = "too_long"            // more characters than MaxLength
-	CodeNotInEnum    = "not_in_enum"         // a value that is not one of Enum
-	CodeTooSmall     = "too_small"           // a number below Min
-	CodeTooLarge     = "too_large"           // a number above Max
-	CodeForbidden    = "forbidden_character" // a control character or a bidirectional override in text
-	CodeInvalidID    = "invalid_id"          // an id a client chose that is not a UUID version 4
-	CodeImmutable    = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
-	CodeGenerated    = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
+	CodeRequired        = "required"            // a field that must be there is not
+	CodeWrongType       = "wrong_type"          // a value that is not of the type of its field
+	CodeUnknownField    = "unknown_field"       // a member the resource does not declare
+	CodeTooShort        = "too_short"           // fewer characters than MinLength
+	codeTooLong         = "too_long"            // more characters than MaxLength
+	CodeNotInEnum       = "not_in_enum"         // a value that is not one of Enum
+	CodeTooSmall        = "too_small"           // a number below Min
+	CodeTooLarge        = "too_large"           // a number above Max
+	CodeForbidden       = "forbidden_character" // a control character or a bidirectional override in text
+	CodeTooDeep         = "too_deep"            // a JSON value nested deeper than MaxJSONDepth
+	CodeInvalidID       = "invalid_id"          // an id a client chose that is not a UUID version 4
+	CodeImmutable       = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
+	CodeGenerated       = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
+	CodeFileUnavailable = "file_unavailable"    // a File field that names a file the actor cannot claim, whatever the reason (in OpenAPI only for a service that has a File)
 )
 
 // CodeUnknownReference is the code of an edge that names a record that is not there, or is deleted: the answer's own
@@ -336,4 +356,4 @@ const (
 const CodeUnknownReference = "unknown_reference"
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeMoveRefused}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeMoveRefused}

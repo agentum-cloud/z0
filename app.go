@@ -10,8 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
-	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,13 +35,26 @@ import (
 // [http.Handler]. [Run] makes one and listens; an application that has its own server, router or authentication makes one with
 // [New] and mounts it. Call [App.Close] when done.
 type App struct {
-	h          http.Handler
-	closeStore func()
-	stopPurge  context.CancelFunc
-	stopOutbox func()
-	purged     chan struct{}
-	closed     sync.Once
-	timeout    time.Duration // the deadline of the context of a request
+	h            http.Handler
+	store        model.Store // what serve asks the rules through at start
+	closeStore   func()
+	stopPurge    context.CancelFunc
+	stopOutbox   func()
+	stopSettings func() // stops the poll of the settings resource
+	purged       chan struct{}
+	swept        chan struct{} // closed when the file sweep has stopped
+	closed       sync.Once
+	timeout      time.Duration // the deadline of the context of a request
+	snap         *settingSnap  // the settings of the app, nil when it registers none
+}
+
+// carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
+// the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.
+func (a *App) carry(ctx context.Context) context.Context {
+	if a.snap == nil {
+		return ctx
+	}
+	return withSettings(ctx, a.snap)
 }
 
 // New validates the schemas, opens the store and returns the service. The schemas are the generated list (schema.All), or the
@@ -68,6 +82,10 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if err != nil {
 		return nil, wrongSetup(err)
 	}
+	origins, err := trustedOrigins(getenv("Z0_TRUSTED_ORIGINS"))
+	if err != nil {
+		return nil, wrongSetup(err)
+	}
 	a, err := assemble(ctx, rs, getenv, stderr, c)
 	if err != nil {
 		return nil, err
@@ -78,7 +96,6 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		a := *c.auth
 		a.anon = c.anon
 		h = authenticate(h, a, !c.noMCP)
-		warnNoPolicy(rs, stderr)
 	}
 	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
 		inner := h
@@ -90,7 +107,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 			inner.ServeHTTP(w, r)
 		})
 	}
-	a.h = rest.RequestID(rest.Guard(h, hosts), c.requestID)
+	a.h = rest.RequestID(rest.Guard(h, hosts, origins...), c.requestID)
 	return a, nil
 }
 
@@ -103,10 +120,13 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
+	if err := c.checkOpen(rs, stderr); err != nil {
+		return nil, err
+	}
 	ers := rs // the resources with the tables of the handlers, which only the API serves
 	if len(c.handlers) > 0 {
 		var err error
-		if ers, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
+		if ers, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
 			return nil, wrongSetup(err)
 		}
 	}
@@ -118,6 +138,11 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err != nil {
 		closeStore()
 		return nil, err
+	}
+	snap, src, err := settingsOf(ctx, c, store, rs)
+	if err != nil {
+		closeStore()
+		return nil, wrongSetup(err)
 	}
 	h := api
 	if len(c.public) > 0 { // only a request marked by newApp reaches a public handler, whatever path a middleware sets
@@ -135,8 +160,18 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		h = c.mw[i](h)
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{timeout: requestTimeout, h: h, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{})}
-	a.stopOutbox = startOutbox(store, api, c)
+	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap}
+	a.swept = make(chan struct{})
+	if rows, st, ok := filesOf(store, c); ok && model.HasFile(rs) {
+		go func() { defer close(a.swept); sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery, stderr) }()
+	} else {
+		close(a.swept)
+	}
+	a.stopOutbox = startOutbox(store, handlerAPI(api), c, snap)
+	a.stopSettings = func() {}
+	if c.settingsRes != "" && snap != nil {
+		a.stopSettings = pollSettings(src, snap)
+	}
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, stderr) }()
 	return a, nil
 }
@@ -162,11 +197,42 @@ func allowedHosts(list string) ([]string, error) {
 	return hosts, nil
 }
 
+// trustedOrigins splits the comma list of Z0_TRUSTED_ORIGINS, the exact origins (scheme, host and port, nothing else) from which a
+// browser may write: the page of a front end on another site. An entry that is not an http or https origin is refused.
+func trustedOrigins(list string) ([]string, error) {
+	var out []string
+	for _, o := range strings.Split(list, ",") {
+		if o = strings.TrimSpace(o); o == "" {
+			continue
+		}
+		u, err := url.Parse(o)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || o != u.Scheme+"://"+u.Host || !originHost(u) {
+			return nil, fmt.Errorf("Z0_TRUSTED_ORIGINS entry %q: an origin is a lower-case scheme, host and optional port (1 to 65535), such as https://app.example.com: no wildcard, path, query or fragment", o)
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+// originHost says the host of u is one a browser can send in an Origin: a lower-case name (or an IP in brackets) and, when there is a
+// port, a number from 1 to 65535.
+func originHost(u *url.URL) bool {
+	if u.Host != strings.ToLower(u.Host) || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return u.Hostname() != "" && (strings.Contains(u.Hostname(), ":") || plainHost(u.Hostname()))
+}
+
 // ServeHTTP serves every path of the service. A request whose Host is not an IP address, localhost or a name of Z0_ALLOWED_HOSTS (the
 // public name of a deployment behind a proxy) is refused with 403 invalid_host (a page of another site can make a browser reach this
 // address under its own name), and so is a cross-origin write of a browser (403 invalid_origin).
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), a.timeout)
+	ctx, cancel := context.WithTimeout(a.carry(r.Context()), a.timeout)
 	defer cancel()
 	a.h.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -178,6 +244,8 @@ func (a *App) Close() {
 	a.closed.Do(func() {
 		a.stopPurge()
 		<-a.purged
+		<-a.swept
+		a.stopSettings()
 		a.stopOutbox()
 		a.closeStore()
 	})
@@ -188,6 +256,32 @@ func (a *App) Close() {
 // 400 invalid_header before any rule runs; the id is never changed.
 func WithActor(ctx context.Context, id string) context.Context {
 	return model.WithActor(ctx, model.Actor{ID: id})
+}
+
+type handlerPrincipalKey struct{}
+
+// WithPrincipal returns a context for the request a handler of [WithHandler] sends through its api: the request runs as p (its Actor, Via,
+// Scopes and CheckScopes), not as the system, which has no actor and [KindSystem] (Experimental). Its kind is narrowed to [KindService] at most: a handler acting later for
+// someone is a service, never a person, so it cannot approve. Its audience is not checked, since the request never left the process. Only
+// the api of a handler reads it: the public ServeHTTP of the App ignores it, so no request from the network, and no embedding app that
+// passes it, runs as p.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, handlerPrincipalKey{}, p)
+}
+
+// handlerAPI is api as a handler gets it: a request through it runs as the Principal of WithPrincipal, kind narrowed to a service, when
+// its context carries one, else as the actor of [WithActor], else as the system: no actor and [KindSystem]. Nothing outside the process can set it.
+func handlerAPI(api http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if p, ok := ctx.Value(handlerPrincipalKey{}).(Principal); ok {
+			p.Kind = model.NarrowKind(p.Kind, KindService)
+			ctx = authConfig{}.into(ctx, p)
+		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: z0's own work
+			ctx = model.WithActor(ctx, model.Actor{Kind: KindSystem})
+		}
+		api.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // newHandler serves the API (see newAPI) and, unless WithoutMCP says not, the MCP server at /mcp. The MCP server reaches the API
@@ -245,6 +339,18 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(spec)
 	}))
+	if model.HasFile(rs) {
+		rows, st, ok := filesOf(store, c)
+		if !ok {
+			return nil, fmt.Errorf("z0: the store cannot keep file rows, and a resource has a File field")
+		}
+		ropts = append(ropts, rest.WithFiles(st, rows))
+	}
+	ops, err := operationsOf(rs)
+	if err != nil {
+		return nil, err
+	}
+	ropts = append(ropts, rest.WithPage("", "GET /catalogue.json", rest.CataloguePage(rs, ops, func(o Operation) string { return o.Resource })))
 	return rest.Handler(rs, store, ropts...)
 }
 
@@ -265,6 +371,35 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 		case <-t.C:
 			if _, err := purgeStore(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
+			}
+		}
+	}
+}
+
+// filesOf is the rows of the files of store and where their bytes go: the storage of c, else the one of the store.
+func filesOf(store model.Store, c config) (model.FileStore, model.Storage, bool) {
+	rows, ok := store.(model.FileStore)
+	if !ok {
+		return nil, nil, false
+	}
+	if c.storage != nil {
+		return rows, c.storage, true
+	}
+	return rows, rows.DefaultStorage(), true
+}
+
+// sweepFiles removes the files nobody holds every period, until ctx ends (every instance runs it: a row is doomed once). A failure is a
+// line on stderr; the next tick tries again, and the doomed rows left are tried again with it.
+func sweepFiles(ctx context.Context, rows model.FileStore, st model.Storage, maxSize int64, period time.Duration, stderr io.Writer) {
+	t := time.NewTicker(period)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := model.SweepFiles(ctx, rows, st, time.Now(), maxSize); err != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintln(stderr, "z0: sweeping the files:", err)
 			}
 		}
 	}
@@ -311,12 +446,12 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, fmt.Errorf("the database does not answer: %w", err)
 	}
-	if err := checkSchema(cctx, pool, rs, c.extra(), mode == "warn", stderr); err != nil {
+	if err := checkSchema(cctx, pool, rs, c.extra(rs), mode == "warn", stderr); err != nil {
 		closePool()
 		return nil, nil, err
 	}
 	warnUnboundedTimeouts(cctx, pool, stderr)
-	s, err := postgres.New(ctx, pool, rs, c.extra()...)
+	s, err := postgres.New(ctx, pool, rs, c.extra(rs)...)
 	if err != nil {
 		closePool()
 		return nil, nil, err
@@ -366,29 +501,39 @@ func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Wr
 	}
 }
 
-// startOutbox starts the runner of c's handlers over s, if there are any, and returns what stops it: it tells the runner to stop,
-// waits for the handler in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
+// startOutbox starts a runner for each of c's handlers over s, if there are any, and returns what stops them: it tells them to stop,
+// waits for the handlers in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
 // the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
-func startOutbox(s model.Store, api http.Handler, c config) (stop func()) {
+func startOutbox(s model.Store, api http.Handler, c config, snap *settingSnap) (stop func()) {
 	if len(c.handlers) == 0 {
 		return func() {}
 	}
-	r := outbox.New(s, func(ctx context.Context, m model.Message) error {
-		e := m.Event
-		var errs []error
-		for _, h := range c.handlers {
-			if len(h.Resources) == 0 || slices.Contains(h.Resources, e.Resource) {
-				errs = append(errs, callHandler(ctx, h, api, e))
-			}
-		}
-		return errors.Join(errs...) // all of them ran: the message is delivered again to every one when any failed
-	})
-	if tuneOutbox != nil {
-		tuneOutbox(r)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	for i, h := range c.handlers {
+		for k := range max(h.Runners, 1) {
+			r := outbox.New(s, h.Name, func(ctx context.Context, m model.Message) error {
+				if snap != nil {
+					ctx = withSettings(ctx, snap)
+				}
+				return callHandler(ctx, h, api, m.Event)
+			})
+			r.Purge = i == 0 && k == 0 // one runner of the app forgets the delivered rows
+			if h.Lease != 0 {
+				r.Lease = h.Lease
+			}
+			if h.Attempts != 0 {
+				r.Max = h.Attempts
+			}
+			if tuneOutbox != nil {
+				tuneOutbox(r)
+			}
+			wg.Add(1)
+			go func() { defer wg.Done(); r.Run(ctx) }()
+		}
+	}
 	done := make(chan struct{})
-	go func() { defer close(done); r.Run(ctx) }()
+	go func() { wg.Wait(); close(done) }()
 	return func() {
 		cancel()
 		select {

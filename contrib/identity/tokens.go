@@ -73,7 +73,7 @@ const (
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
-	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'
+	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, coalesce(d.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'
 		FROM identity.key_digest d JOIN api_keys k ON k.id = d.key_id JOIN users u ON u.id = k.actor::uuid
 		WHERE d.digest = $1 AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
@@ -86,7 +86,9 @@ const (
 // that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
 // (z0 answers 503): never anonymous. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
-// ("access" or "key"), "token_id" and, for an access token, "auth_time" (Unix seconds) and "amr".
+// ("access" or "key"), "token_id" and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token is a person's;
+// a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
+// [z0.KindUnknown] until it is minted again.
 func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
 	switch {
 	case shaped(token, prefixAccess):
@@ -100,12 +102,12 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 		if err != nil {
 			return z0.Principal{}, err
 		}
-		return z0.Principal{Actor: actor, Scopes: scopes, Audience: aud, Claims: map[string]any{
+		return z0.Principal{Actor: actor, Scopes: scopes, Audience: aud, Kind: z0.KindPerson, Claims: map[string]any{
 			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr}}, nil
 	case shaped(token, prefixKey):
-		var id, actor, scopes, aud string
+		var id, actor, scopes, aud, kind string
 		var stale bool
-		err := m.pool.QueryRow(ctx, selKey, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &stale)
+		err := m.pool.QueryRow(ctx, selKey, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &kind, &stale)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}
@@ -117,8 +119,21 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 				slog.Warn("identity: last_used_at of a key was not written", "error", err)
 			}
 		}
-		return z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Claims: map[string]any{
-			"token_kind": "key", "token_id": id}}, nil
+		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: keyKind(kind), Claims: map[string]any{
+			"token_kind": "key", "token_id": id}}
+		if p.Kind == kindAgent { // its writes record the person as the actor and the key as the one behind
+			p.Via = id
+		}
+		return p, nil
 	}
 	return z0.Principal{}, invalidToken() // a refresh token, or none of ours: before any query
+}
+
+// keyKind is the kind a key row stores: an agent or a service, as the column allows. Any other word, a person included (a key is never a
+// person's own), is read by z0.ParseKind's rule for the unrecognised: unknown.
+func keyKind(stored string) z0.Kind {
+	if k := z0.ParseKind(stored); k == z0.KindAgent || k == z0.KindService {
+		return k
+	}
+	return z0.KindUnknown
 }

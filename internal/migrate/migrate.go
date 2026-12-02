@@ -27,7 +27,8 @@ func Realm(rs []model.Resource, extra ...model.Table) (*schema.Realm, error) {
 	}
 	s := schema.New("public")
 	byName := map[string]*schema.Table{}
-	for _, mt := range append(append(model.Tables(rs), model.KeysTable), extra...) {
+	all := append(append(model.Tables(rs), model.KeysTable), extra...)
+	for _, mt := range all {
 		t, err := table(mt)
 		if err != nil {
 			return nil, err
@@ -35,16 +36,23 @@ func Realm(rs []model.Resource, extra ...model.Table) (*schema.Realm, error) {
 		byName[mt.Name] = t
 		s.AddTables(t)
 	}
-	for _, mt := range model.Tables(rs) { // the keys point at tables that all exist now
+	for _, mt := range all { // the keys point at tables that all exist now
 		for _, fk := range mt.ForeignKeys {
 			t := byName[mt.Name]
 			col, _ := t.Column(fk.Column)
 			ref := byName[fk.RefTable]
 			id, _ := ref.Column("id")
-			t.AddForeignKeys(schema.NewForeignKey(fk.Name).AddColumns(col).SetRefTable(ref).AddRefColumns(id).SetOnDelete(schema.NoAction).SetOnUpdate(schema.NoAction))
+			t.AddForeignKeys(schema.NewForeignKey(fk.Name).AddColumns(col).SetRefTable(ref).AddRefColumns(id).SetOnDelete(onDelete(fk)).SetOnUpdate(schema.NoAction))
 		}
 	}
 	return schema.NewRealm(s), nil
+}
+
+func onDelete(fk model.ForeignKey) schema.ReferenceOption {
+	if fk.Cascade {
+		return schema.Cascade
+	}
+	return schema.NoAction
 }
 
 func table(mt model.Table) (*schema.Table, error) {
@@ -75,6 +83,9 @@ func table(mt model.Table) (*schema.Table, error) {
 			i.AddAttrs(&postgres.IndexPredicate{P: ix.Where})
 		}
 		t.AddIndexes(i)
+	}
+	for _, c := range mt.Checks {
+		t.AddChecks(schema.NewCheck().SetName(mt.Name + "_check").SetExpr(c))
 	}
 	return t, nil
 }

@@ -36,16 +36,20 @@ func HoldsScope(held []string, want string) bool {
 	})
 }
 
-// scopeOf is the scope a request of r needs: the read for a get and a list, the move's name for a write that is a move, else the
-// verb of its operation (a patch is an update).
-func (r Resource) scopeOf(req Request) string {
+// scopeOf is the scope a request of r needs (see scopeFor).
+func (r Resource) scopeOf(req Request) string { return r.scopeFor(req.Op, req.Move) }
+
+// scopeFor is the scope an operation of r needs, and the one function that names it, for the check of a request and for the
+// catalogue: the read for a get and a list, the move's name for a write that is a move, else the verb of its operation (a patch is
+// an update).
+func (r Resource) scopeFor(op Op, move string) string {
 	p := r.Plural + ":"
-	switch req.Op {
+	switch op {
 	case OpCreate:
 		return p + "create"
 	case OpUpdate, OpPatch:
-		if _, ok := r.MoveByName(req.Move); ok {
-			return p + req.Move
+		if _, ok := r.MoveByName(move); ok {
+			return p + move
 		}
 		return p + "update"
 	case OpDelete:

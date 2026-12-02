@@ -4,6 +4,8 @@
 package migrate_test
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -41,11 +43,18 @@ func TestTheInternalTablesAreWhatTheDocsListAndTheForeignKeyDeletesNothing(t *te
 		t.Fatal(err)
 	}
 	cols, idx, pk := shape(realm.Schemas[0], "z0_outbox")
-	const wantOutbox = "id uuid NOT NULL|resource text NOT NULL|record_id uuid NOT NULL|op text NOT NULL|version bigint NOT NULL|actor text NULL|created_at timestamptz NOT NULL|status text NOT NULL|attempts integer NOT NULL|due_at timestamptz NOT NULL|claimed_by text NULL|claimed_until timestamptz NULL|last_error text NULL|action text NULL|request_id text NULL"
-	if got := strings.Join(cols, "|"); got != wantOutbox || pk != "id " {
+	const wantOutbox = "id uuid NOT NULL|handler text NOT NULL|resource text NOT NULL|record_id uuid NOT NULL|op text NOT NULL|version bigint NOT NULL|actor text NULL|created_at timestamptz NOT NULL|status text NOT NULL|attempts integer NOT NULL|due_at timestamptz NOT NULL|claimed_by text NULL|claimed_until timestamptz NULL|last_error text NULL|action text NULL|request_id text NULL|tags text[] NULL"
+	if got := strings.Join(cols, "|"); got != wantOutbox || pk != "id handler " {
 		t.Errorf("z0_outbox:\n%s\nwant\n%s\nprimary key %q", got, wantOutbox, pk)
 	}
-	if got := strings.Join(idx, "|"); got != "z0_outbox_due_idx (due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))" {
+	doc, err := os.ReadFile("../../docs/stability.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("the table, its %d columns", len(cols)); !strings.Contains(string(doc), want) { // the page says what the table has
+		t.Errorf("docs/stability.md does not say %q of z0_outbox", want)
+	}
+	if got := strings.Join(idx, "|"); got != "z0_outbox_due_idx (handler, due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))" {
 		t.Errorf("z0_outbox indexes: %s", got)
 	}
 	cols, _, pk = shape(realm.Schemas[0], "z0_idempotency")

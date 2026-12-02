@@ -283,18 +283,18 @@ func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 func TestTheControlsAreTheTable(t *testing.T) {
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
-	for state, d := range map[recState]map[string]any{
-		stateLive:    doc(t, call(h, "GET", "/tickets/"+id, "", asHyper)),
-		stateDeleted: doc(t, call(h, "DELETE", "/tickets/"+id, "", asHyper)),
+	for state, d := range map[model.RecState]map[string]any{
+		model.StateLive:    doc(t, call(h, "GET", "/tickets/"+id, "", asHyper)),
+		model.StateDeleted: doc(t, call(h, "DELETE", "/tickets/"+id, "", asHyper)),
 	} {
 		got := controlsOf(d)
 		var want []string
 		for _, op := range operations(ticket) {
-			if op.On == onRecord && op.Writes && (op.Needs == state || op.Needs == stateAny) {
+			if op.On == model.OnRecord && op.Writes && (op.Needs == state || op.Needs == model.StateAny) {
 				want = append(want, op.Name)
 				c := got[op.Name]
 				if c["method"] != op.Method || c["href"] != "/tickets/"+id+strings.TrimPrefix(op.Path, "/{id}") ||
-					(c["headers"] != nil) != op.Version || (c["type"] != nil) != (op.Body != bodyNone) {
+					(c["headers"] != nil) != op.Version || (c["type"] != nil) != (op.Body != model.BodyNone) {
 					t.Errorf("%v %s: %v does not follow its row %+v", state, op.Name, c, op)
 				}
 			}

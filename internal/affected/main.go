@@ -42,7 +42,7 @@ type Mod struct {
 // not import can break them. Any change to a file of the root module plans all of them; a change to a nested module plans only
 // internal/repo and, for a non-test Go file, internal/rest, which parses every such file of the tree. TestTreeReadersAreListed fails
 // when a test file of another package reads "../" or imports os/exec, so the list cannot drift.
-var treeReaders = []string{"internal/affected", "internal/generate", "internal/mcp", "internal/migrate", "internal/model", "internal/repo", "internal/rest"}
+var treeReaders = []string{"cmd/z0", "internal/affected", "internal/generate", "internal/mcp", "internal/migrate", "internal/model", "internal/repo", "internal/rest"}
 
 // moduleRuns lists, for a nested module, packages whose code its tests run through the go command (contrib/identity runs
 // cmd/z0 generate), which go list cannot see as imports.

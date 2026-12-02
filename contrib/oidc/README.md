@@ -63,6 +63,9 @@ signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA 
 | `Scopes` | `scope` (a string of words, RFC 9068; Auth0 and Keycloak), else `scp` (a string or an array; Entra) |
 | `Audience` | `aud`, a string or an array, as it is |
 | `Claims` | every claim, so a rule reads `groups`, `roles` or `org_id` through `z0.PrincipalFrom(ctx)` |
+| `Kind` | `z0.KindUnknown`, unless `WithKindClaim(name)` is given: then the string value of that claim when it is exactly `person`, `agent` or `service` |
+
+**The kind.** An access token says nothing of whether a person, an AI or a machine holds it, so by default every principal of this verifier is `z0.KindUnknown`, and a Rule that needs a person (`req.Kind != z0.KindPerson`) refuses all of them until you say which claim carries the kind. `WithKindClaim("z0_kind")` reads a claim of that name (Keycloak: a hardcoded or user-attribute mapper on the client scope; Auth0: a namespaced claim added by an Action) and takes its value only when it is the word `person`, `agent` or `service`; a missing claim, a number or any other word stays unknown, never an error. A provider that says it in other words (`"human"`, `"user"`) is mapped by `WithClaims`, which runs after and may set `p.Kind`. z0 knows only the kind the token declares: see docs/auth.md "Who is calling".
 
 What is specific to a provider is one function, `WithClaims(func(claims map[string]any, p z0.Principal) (z0.Principal, error))`: it gets the
 `Principal` made above and returns the one to use; an error refuses the token. `Example` in `example_test.go` builds the scopes from

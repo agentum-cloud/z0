@@ -36,7 +36,9 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 		}
 		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges, p)
 		emb.Denied = p.result()
-		rec = model.Hide(r, rec) // after embed, which reads the edges of rec
+		if err == nil {
+			rec, err = answer(tx, r, rec) // after embed, which reads the edges of rec
+		}
 		return err
 	})
 	return
@@ -132,7 +134,12 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		if recs, err = tx.List(r.Name, q); err != nil {
 			return err
 		}
-		defer model.HideAll(r, recs) // after embed and the probe, which read the records as stored
+		defer func() { // after embed and the probe, which read the records as stored
+			model.HideAll(r, recs)
+			if err == nil {
+				err = withFileMeta(tx, r, recs)
+			}
+		}()
 		page := recs[:min(len(recs), q.Limit-1)]
 		p := newProber(tx, offers)
 		if err = p.collection(ctx, r); err == nil {

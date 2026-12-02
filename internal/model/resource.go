@@ -12,9 +12,11 @@ import (
 )
 
 type Resource struct {
-	Name   string // "order"
-	Plural string // "orders", used for URL
-	Fields []Field
+	Name string // "order"
+	// Comment describes the resource in words: the description of its schema in OpenAPI and of its operations in the catalogue; "" for none.
+	Comment string
+	Plural  string // "orders", used for URL
+	Fields  []Field
 	// Uniques are the unique constraints over several fields: each is the names of one tuple, a field's or an edge's (the edge
 	// "tag" is the field tag_id), of which at most one live record holds a given value; a tuple with a null member holds
 	// nothing. A Unique field is a tuple of one and is not repeated here.
@@ -28,13 +30,16 @@ type Resource struct {
 	AnyPolicy bool
 	// Public is the read operations (get, list) a visitor may ask of the resource; the rule decides which records. Nil for none.
 	Public []Op
+	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the
+	// Effect of that row (Catalogue); nothing else reads it.
+	HighImpact []Op
 	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
 	Hook  Hook
 	Peers map[string]Resource
-	// Outbox says the app has a handler for the messages of the outbox, so every write of this resource enqueues one in its
-	// transaction, unless the handler was registered for other resources only (set by EnableOutbox; Link keeps it). Without it the engine touches no outbox: an app with no handler has no
+	// Outbox lists the handlers that hold this resource (name and Match), so every write of it enqueues one row for each in its transaction
+	// (set by EnableOutbox; Link keeps it). Without one the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
-	Outbox bool
+	Outbox []OutboxHandler
 	// Moves are the named steps of the Enum fields of the resource (see Move).
 	Moves []Move
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
@@ -44,6 +49,10 @@ type Resource struct {
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
 // Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural.
 type Inbound struct{ Name, From, Plural, Field string }
+
+// GrantNames are the names, singular and plural, that no resource may take: the grants of actions, the delegations and the approvals
+// z0 keeps for itself, as the catalogue is the vocabulary of what a grant allows.
+var GrantNames = []string{"grant", "grants", "delegation", "delegations", "approval", "approvals"}
 
 // reserved are the names of links every record has.
 var reserved = []string{"self", "collection"}
@@ -77,17 +86,34 @@ func Link(rs []Resource) []Resource {
 	return out
 }
 
-// EnableOutbox returns rs, linked, with the outbox on for the resources a handler is registered for: those named in only, every
-// resource when only is empty. A name that is no resource is an error. It leaves rs alone.
-func EnableOutbox(rs []Resource, only []string) ([]Resource, error) {
+// OutboxHandler is a handler as the outbox knows it: its name, the resources it is for (every resource when none) and its Match,
+// nil for none: the handler then gets a row, with no tags, for every write of its resources. A Match gets the request of the write
+// and says its tags; none, and the write leaves no row for this handler.
+type OutboxHandler struct {
+	Name      string
+	Resources []string
+	Match     func(Request) []string
+}
+
+// EnableOutbox returns rs, linked, with the outbox on for the resources the handlers are registered for: the Outbox of a
+// resource lists the handlers that hold it, in the order of hs, so a write leaves one row for each. A name that
+// is no resource is an error. It leaves rs alone.
+func EnableOutbox(rs []Resource, hs []OutboxHandler) ([]Resource, error) {
 	out := slices.Clone(rs)
-	for _, n := range only {
-		if !slices.ContainsFunc(out, func(r Resource) bool { return r.Name == n }) {
-			return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+	for _, h := range hs {
+		for _, n := range h.Resources {
+			if !slices.ContainsFunc(out, func(r Resource) bool { return r.Name == n }) {
+				return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+			}
 		}
 	}
 	for i := range out {
-		out[i].Outbox = len(only) == 0 || slices.Contains(only, out[i].Name)
+		out[i].Outbox = nil
+		for _, h := range hs {
+			if len(h.Resources) == 0 || slices.Contains(h.Resources, out[i].Name) {
+				out[i].Outbox = append(out[i].Outbox, h)
+			}
+		}
 	}
 	return Link(out), nil
 }
@@ -302,6 +328,12 @@ func ValidateAll(rs []Resource) error {
 		if r.Plural == "batch" || r.Plural == "mcp" || r.Plural == "healthz" {
 			ps = append(ps, bad(r.Name, "", "resource %q: the plural %q is a path of z0 itself (the batch of operations, the MCP endpoint, the liveness probe)", r.Name, r.Plural))
 			ok[i] = false
+		}
+		for _, n := range slices.Compact([]string{r.Name, r.Plural}) { // type GRANTS: one name, one problem
+			if slices.Contains(GrantNames, n) {
+				ps = append(ps, bad(r.Name, "", "resource %q: the name %q is one z0 keeps for its grants, delegations and approvals (%s)", r.Name, n, strings.Join(GrantNames, " ")))
+				ok[i] = false
+			}
 		}
 		if names[r.Name] || plurals[r.Plural] {
 			ps = append(ps, bad(r.Name, "", "resource %q: name or plural %q already used", r.Name, r.Plural))

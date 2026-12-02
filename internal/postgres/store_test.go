@@ -66,7 +66,7 @@ func newDB(t testing.TB, rs []model.Resource) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 
-	ddl, err := migrate.DDL(rs, model.OutboxTable)
+	ddl, err := migrate.DDL(rs, model.OutboxTable, model.FilesTable, model.FileChunksTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +92,12 @@ func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.St
 	return s
 }
 
-func TestStore(t *testing.T)       { storetest.Run(t, newStore) }
-func TestStoreOutbox(t *testing.T) { storetest.RunOutbox(t, newStore) }
+func TestStore(t *testing.T)          { storetest.Run(t, newStore) }
+func TestStoreOutbox(t *testing.T)    { storetest.RunOutbox(t, newStore) }
+func TestStoreFiles(t *testing.T)     { storetest.RunFiles(t, newStore) }
+func TestStoreFileClaim(t *testing.T) { storetest.RunFileClaim(t, newStore) }
+func TestStoreFileServe(t *testing.T) { storetest.RunFileServe(t, newStore) }
+func TestStoreFileSweep(t *testing.T) { storetest.RunFileSweep(t, newStore) }
 
 // claim_exclusive costs a runner no waiting: while one runner holds a claim that is not committed yet, another claims a different
 // message at once, instead of waiting for the first (FOR UPDATE SKIP LOCKED; plain FOR UPDATE would make it wait, or retry).
@@ -102,7 +106,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for i := range 2 {
-			if err := tx.Enqueue(model.Message{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}); err != nil {
+			if err := tx.Enqueue(model.Message{ID: model.NewID(), Handler: "h", Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}); err != nil {
 				return err
 			}
 		}
@@ -113,7 +117,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	holding, release, done := make(chan string, 8), make(chan struct{}), make(chan error) // a transaction PostgreSQL cannot serialize runs again: its sends must not block
 	go func() {
 		done <- s.Do(t.Context(), func(tx model.Tx) error {
-			m, ok, err := tx.Claim("a", at, time.Minute)
+			m, ok, err := tx.Claim("a", "h", at, time.Minute)
 			if err != nil || !ok {
 				return fmt.Errorf("first claim: %v %v", ok, err)
 			}
@@ -126,7 +130,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	got := make(chan model.Message, 8)
 	go func() {
 		_ = s.Do(t.Context(), func(tx model.Tx) error {
-			m, ok, err := tx.Claim("b", at, time.Minute)
+			m, ok, err := tx.Claim("b", "h", at, time.Minute)
 			if err != nil || !ok {
 				m = model.Message{}
 			}

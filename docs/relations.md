@@ -14,6 +14,27 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// ownerRule lets a signed-in actor read and change the records they created, and nobody else: these four resources are about edges,
+// and this is the smallest real rule (Client and Job below carry a rule of their own).
+func ownerRule(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+	if req.Actor == "" {
+		return z0.Deny(), nil
+	}
+	return z0.Allow(z0.Eq("created_by", req.Actor)), nil
+}
+
+// Policy of Customer, Order, Tag and OrderTag is ownerRule.
+func (Customer) Policy() z0.Rule { return ownerRule }
+
+// Policy of Order is ownerRule.
+func (Order) Policy() z0.Rule { return ownerRule }
+
+// Policy of Tag is ownerRule.
+func (Tag) Policy() z0.Rule { return ownerRule }
+
+// Policy of OrderTag is ownerRule.
+func (OrderTag) Policy() z0.Rule { return ownerRule }
+
 // Customer is named by orders.
 type Customer struct{ z0.Schema }
 

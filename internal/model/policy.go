@@ -33,7 +33,8 @@ var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}
 
 // Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and
-// after it (New; nil for a delete and a restore); both are nil for a get and a list. Values are in the Record form. At is the
+// after it (New). A Rule gets no New for a delete and a restore, while the Match of a Handler gets the restored record as New on a
+// restore (nil for a delete only); both are nil for a get and a list. Values are in the Record form. At is the
 // time of the request, set once by the handler: the rules and hooks of one request, and of the probe that draws a document, see
 // one instant. Writers is the stored set of the actors that wrote the record of Old, or a part of it (an edge with Part), for a resource
 // that keeps one (a method Writers() bool that returns true); nil for a create, a get, a list and a resource that keeps none.
@@ -54,6 +55,10 @@ type Request struct {
 	At             time.Time
 	Writers        []Author
 	Outer          *Request
+	// Via is the agent behind the write (Actor.Via), "" when none.
+	Via string
+	// Kind is the kind of the principal that makes the request (Actor.Kind): unknown when there is none.
+	Kind Kind
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the
@@ -204,18 +209,9 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 			fs = append(fs, f)
 			continue
 		}
-		t, enum, ok := r.fieldType(c.field)
-		if !ok {
-			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
-		}
-		if f, _ := r.Field(c.field); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
-			return nil, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, c.field)
-		}
-		if !Cmps[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
-			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, c.field)
-		}
-		if slices.Contains(rangeOps, c.op) && !ordered(t) {
-			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Cmps[c.op].Words)
+		t, _, err := r.fieldCmp(c.field, c.op)
+		if err != nil {
+			return nil, err
 		}
 		if c.op == In && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
@@ -262,6 +258,28 @@ func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	sub, err := in.scope(c.subs, depth, size)
 	w.Sub = sub
 	return w, err
+}
+
+// fieldCmp is the type of the field name of r, and whether it has an Enum, when a Where may ask it op; else the reason it may not.
+// It is the one place that says what a Where accepts: Scope reads it, and so does [Resource.Vocabulary].
+func (r Resource) fieldCmp(name string, op Cmp) (Type, bool, error) {
+	t, enum, ok := r.fieldType(name)
+	if !ok {
+		return 0, false, fmt.Errorf("the scope names %q, which is not a field of %s", name, r.Name)
+	}
+	if f, _ := r.Field(name); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
+		return 0, false, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, name)
+	}
+	if t == JSON {
+		return 0, false, fmt.Errorf("the scope names %s.%s, a JSON field: no comparison reads one", r.Name, name)
+	}
+	if !Cmps[op].Allows(t, enum, name == "created_by" || name == "updated_by") {
+		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, name)
+	}
+	if slices.Contains(rangeOps, op) && !ordered(t) {
+		return 0, false, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, name, Cmps[op].Words)
+	}
+	return t, enum, nil
 }
 
 // fieldType is the type of a field of r, and whether it has an Enum.

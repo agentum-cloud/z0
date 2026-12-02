@@ -20,7 +20,7 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (three, dated 2026-11-29, 2026-11-30 and 2026-12-01). Copy them into your migration directory under names that sort **after** the
+`fs.FS` with the SQL files (four, dated 2026-11-29, 2026-11-30, 2026-12-01 and 2026-12-02). Copy them into your migration directory under names that sort **after** the
 migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
 `examples/identity/z0/migrations` is a directory made that way. The tables:
 
@@ -29,7 +29,7 @@ identity.password   (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE 
 identity.attempt    (id uuid PRIMARY KEY, key text, at timestamptz)   -- index (key, at)
 identity.token      (digest bytea PRIMARY KEY, id uuid UNIQUE, kind, family, actor uuid REFERENCES public.users ON DELETE CASCADE, scopes text[],
                      audience text[], auth_time, amr text[], created_at, expires_at, used_at, revoked_at)   -- index (family), (actor)
-identity.key_digest (digest bytea PRIMARY KEY, key_id uuid UNIQUE REFERENCES public.api_keys ON DELETE CASCADE)
+identity.key_digest (digest bytea PRIMARY KEY, key_id uuid UNIQUE REFERENCES public.api_keys ON DELETE CASCADE, kind text NULL CHECK (kind IN ('agent','service')))
 identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uuid NULL REFERENCES public.users ON DELETE CASCADE, email text,
                      purpose ('verify', 'reset', 'change'), attempts int, expires_at, used_at, signup bool, family uuid, created_at)
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
@@ -84,7 +84,8 @@ the tokens of the module.
 any query; otherwise one indexed `SELECT` by the digest, in the autocommit of the pool: no cache (a revoke stops a token at once), no wait for
 an open write transaction, and a pool or context error is returned as it is (z0 answers 503, never anonymous). A token is valid while its row
 is not revoked or expired and its user is not disabled or deleted (one statement: disabling a user stops all their tokens and keys).
-`Claims["token_kind"]` is `"access"` or `"key"`, `Claims["token_id"]` the id of the row. A key's `last_used_at` is written at most once a
+`Claims["token_kind"]` is `"access"` or `"key"`, `Claims["token_id"]` the id of the row. `Principal.Kind` is `z0.KindPerson` for a login, the key's own `agent` or `service` for a key
+(and an agent key sets `Principal.Via` to the key's id), and `z0.KindUnknown` for a key made before the kind existed (a NULL `kind`): it must be made again, see "Upgrading from v0.3.0" in docs/identity.md. A key's `last_used_at` is written at most once a
 minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
 serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.
 Next to an identity provider (`contrib/oidc`), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other:
@@ -107,8 +108,9 @@ it, the whole family is revoked (the signal of a stolen token). An access token 
 refresh token, or deletes a key. It answers 503 when the write failed. Both routes are public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
 and their bodies are at most 16 KiB; the query string is never read.
 
-`POST {Prefix}/keys` `{"name","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix",...}`; **the key is in this answer only**. It
-needs an **access** token with the scope `identity:keys` (a key, a refresh token or an IdP token cannot make one: 403). The token must also
+`POST {Prefix}/keys` `{"name","kind":"agent"|"service","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix","kind",...}`; **the key is in this answer only**. `kind` is required (a missing one,
+`person` or another word is a 400 `invalid_record` at `/kind`): the person who mints says whether the key is for an AI agent or a machine service. It
+needs an **access** token with the scope `identity:keys` (a key of any kind, a refresh token or an IdP token cannot make one: 403). The token must also
 come from a **login within the last 10 minutes** (`auth_time`): an older session, **a refreshed one included** (a refresh copies `auth_time`
 and never makes it fresh), gets 403 `login_required` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, and
 the detail says to log in again, so a stolen session cannot mint a key that outlives it. The key's user is the

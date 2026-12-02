@@ -23,7 +23,7 @@ import (
 
 // The actors. A token is its actor's id, to keep the example short: a real Verifier checks a signature.
 const (
-	Clerk   = "clara"    // creates, ships and cancels
+	Clerk   = "clara"    // creates, ships and cancels: a demo shortcut, see Order's Policy
 	Manager = "mona"     // the same, and pays (never an order they created themselves)
 	Admin   = "ada"      // reopens
 	Bot     = "flow-bot" // the handlers' actor: never a token, they act as Bot through z0.WithActor
@@ -69,6 +69,9 @@ func (Order) Moves() []z0.Move {
 func (Order) Public() []z0.Op { return []z0.Op{z0.OpGet} }
 
 // Policy is the rule of Order. The same answer hides a control from an actor and refuses the request when they post it.
+//
+// Clerk and Manager are named in the code here only to keep the demo short. An app of your own keeps who is who in a membership
+// resource that the rule reads through the Reader (docs/policy.md, the teams example), so a person changes role without a deploy.
 func (Order) Policy() z0.Rule {
 	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 		a := req.Actor
@@ -121,7 +124,8 @@ type Ledger struct{ z0.Schema }
 // Fields lists the fields of a ledger entry.
 func (Ledger) Fields() []z0.Field { return []z0.Field{z0.String("note").MaxLen(100)} }
 
-// Policy allows all.
+// Policy allows all, on purpose: the ledger shows a visitor refused at the door, not authorization. An app of your own gives
+// each resource a rule of its own (the Owned rule z0 init writes is the quickest).
 func (Ledger) Policy() z0.Rule {
 	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
 }

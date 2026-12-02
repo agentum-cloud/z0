@@ -73,6 +73,9 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 			return Embedded{}, err
 		}
 		model.HideAll(t, found) // the target's own Secret set, before the weight is taken: the weight decides the page
+		if err := withFileMeta(tx, t, found); err != nil {
+			return Embedded{}, err
+		}
 		for _, rec := range found {
 			id, _ := rec["id"].(string)
 			got[id] = rec
@@ -91,7 +94,9 @@ func embed(ctx context.Context, tx model.Tx, r model.Resource, recs []model.Reco
 				return Embedded{}, err
 			}
 			for _, rec := range one {
-				got[first] = model.Hide(t, rec)
+				if got[first], err = answer(tx, t, rec); err != nil {
+					return Embedded{}, err
+				}
 			}
 		}
 		for i, rec := range recs {

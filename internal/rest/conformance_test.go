@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -101,7 +102,7 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 	}
 	emitted := map[string]bool{}
 	for _, r := range []model.Resource{ticket, noted, sealed} { // noted has a Comment, sealed an Immutable field
-		for _, f := range fieldDocs(r, nil) {
+		for _, f := range model.FieldDocs(r, nil) {
 			for k := range f {
 				emitted[k] = true
 			}
@@ -131,7 +132,7 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	text := spec(t)
 	want := map[string][3]any{} // name: method, on, needs
 	for _, r := range tableRows(section(t, text, "## 6. Controls")[:strings.Index(section(t, text, "## 6. Controls"), "### 6.1")]) {
-		on, needs := onCollection, stateAny
+		on, needs := model.OnCollection, model.StateAny
 		switch r[2] {
 		case "the entry": // not an operation of a resource: the entry document must hold it with the method of the text
 			c, _ := doc(t, call(twoResources(t), "GET", "/", "", asHyper))["_controls"].(map[string]any)[strings.Trim(r[0], "`")].(map[string]any)
@@ -140,9 +141,9 @@ func TestTheTextNamesTheControls(t *testing.T) {
 			}
 			continue
 		case "live record":
-			on, needs = onRecord, stateLive
+			on, needs = model.OnRecord, model.StateLive
 		case "deleted record":
-			on, needs = onRecord, stateDeleted
+			on, needs = model.OnRecord, model.StateDeleted
 		case "collection":
 		default:
 			t.Fatalf("the text puts %s on %q", r[0], r[2])
@@ -151,7 +152,7 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	}
 	got := map[string][3]any{}
 	for _, op := range operations(ticket) {
-		if op.Writes && op.Body != bodyBatch || op.Name == "list" {
+		if op.Writes && op.Body != model.BodyBatch || op.Name == "list" {
 			got[controlName(op)] = [3]any{op.Method, op.On, op.Needs}
 		}
 	}
@@ -160,11 +161,25 @@ func TestTheTextNamesTheControls(t *testing.T) {
 	}
 }
 
+// highTicketServer is the ticket with its delete declared high impact: its record's delete control carries `high_impact`.
+func highTicketServer(t *testing.T) http.Handler {
+	t.Helper()
+	hi := ticket
+	hi.HighImpact = []model.Op{model.OpDelete}
+	h, err := Handler([]model.Resource{hi}, memstore.New(hi))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return versioned(h)
+}
+
 func TestEveryMemberTheDocumentsHaveIsInTheText(t *testing.T) {
 	text := spec(t)
 	h := twoResources(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
+	hi := highTicketServer(t)
 	docs := []map[string]any{
+		doc(t, call(hi, "GET", "/tickets/"+createTicket(t, hi, `{"title":"abc"}`), "", asHyper)),
 		doc(t, call(h, "GET", "/", "", asHyper)),
 		doc(t, call(h, "GET", "/tickets/"+id, "", asHyper)),
 		doc(t, call(h, "GET", "/tickets?limit=1", "", asHyper)),

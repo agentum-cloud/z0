@@ -458,6 +458,11 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "dry_run": {
+                    "default": false,
+                    "description": "run the whole batch, rules and hooks included, answer what it would answer and keep nothing; not with an Idempotency-Key",
+                    "type": "boolean"
+                  },
                   "operations": {
                     "items": {
                       "oneOf": [
@@ -755,6 +760,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "dry_run": {
+                      "description": "true when the request was a dry run: the results are what the batch would answer, and nothing was kept",
+                      "type": "boolean"
+                    },
                     "results": {
                       "items": {
                         "properties": {

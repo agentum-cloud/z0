@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -350,50 +349,6 @@ func TestTheBindAddress(t *testing.T) {
 	}
 }
 
-// serveFor runs serve until the line "serving on" appears, then stops it; it returns the exit code and what it wrote.
-func serveFor(t *testing.T, getenv func(string) string) (int, string, string) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var out, errb syncBuffer
-	code := make(chan int, 1)
-	go func() { code <- run(ctx, nil, getenv, nil, &out, &errb, []Interface{Order{}}) }()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if strings.Contains(out.String(), "serving on") {
-			cancel()
-			return <-code, out.String(), errb.String()
-		}
-		select {
-		case c := <-code:
-			return c, out.String(), errb.String()
-		default:
-		}
-	}
-	t.Fatal("serve did not start")
-	return 0, "", ""
-}
-
-func TestListenOnEveryInterfaceWarnsAndALoopbackBindDoesNot(t *testing.T) {
-	code, out, errs := serveFor(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", ":0"))
-	if code != 0 || !strings.Contains(out, "serving on") ||
-		!strings.Contains(errs, "z0: warning: no authentication: anyone who reaches ") ||
-		!strings.Contains(errs, " can read and delete every record") {
-		t.Errorf("Z0_LISTEN=:0: %d %q %q", code, out, errs)
-	}
-	code, _, errs = serveFor(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "127.0.0.1:0"))
-	if code != 0 || strings.Contains(errs, "warning") {
-		t.Errorf("Z0_LISTEN=127.0.0.1:0: %d %q", code, errs)
-	}
-	code, _, errs = serveFor(t, envOf("Z0_STORE", "memory", "PORT", "0"))
-	if code != 0 || strings.Contains(errs, "warning") {
-		t.Errorf("PORT=0: %d %q", code, errs)
-	}
-	code, _, errs = serveFor(t, envOf("Z0_STORE", "memory", "PORT", "0", "Z0_LISTEN", ":0"))
-	if code != 0 || !strings.Contains(errs, "using Z0_LISTEN") || !strings.Contains(errs, "z0: warning: no authentication") {
-		t.Errorf("both (Z0_LISTEN wins, and the line says so): %d %q", code, errs)
-	}
-}
-
 // A pool of the caller's stays open after Close, and serves the App meanwhile.
 func TestCloseLeavesAGivenPoolOpen(t *testing.T) {
 	pool, err := pgxpool.New(context.Background(), applied(t))
@@ -443,5 +398,43 @@ func TestHealthzIsOutsideThePolicyAndBehindTheHostGuard(t *testing.T) {
 	}
 	if c, b := send(t, "GET", ts.URL+"/healthz", "", "evil.example"); c != 403 || !strings.Contains(b, "invalid_host") {
 		t.Errorf("Host evil.example: %d %s", c, b)
+	}
+}
+
+// An origin of Z0_TRUSTED_ORIGINS may write from a browser; any other origin still gets 403 invalid_origin.
+func TestATrustedOriginMayWriteFromABrowser(t *testing.T) {
+	t.Setenv("Z0_TRUSTED_ORIGINS", " https://app.example.com , ")
+	_, ts := memoryApp(t, []Interface{Order{}})
+	_, b := send(t, "POST", ts.URL+"/orders", `{}`, "", "Origin", "https://app.example.com", "Sec-Fetch-Site", "cross-site")
+	if strings.Contains(b, "invalid_origin") {
+		t.Errorf("a trusted origin: %s", b)
+	}
+	for _, o := range []string{"https://evil.example.com", "http://app.example.com", "https://app.example.com:8443"} {
+		if c, b := send(t, "POST", ts.URL+"/orders", `{}`, "", "Origin", o, "Sec-Fetch-Site", "cross-site"); c != 403 || !strings.Contains(b, "invalid_origin") {
+			t.Errorf("origin %s: %d %.200s", o, c, b)
+		}
+	}
+}
+
+// An entry of Z0_TRUSTED_ORIGINS that is no bare http or https origin is refused at start (exit 2), naming the entry.
+func TestAMalformedTrustedOriginIsRefusedAtStart(t *testing.T) {
+	for _, bad := range []string{"*", "*.example.com", "app.example.com", "ftp://x.example.com", "https://x.example.com/path", "https://x.example.com/", "https://u@x.example.com", "https://x.example.com?q=1", "https://", "https://*.example.com", "HTTPS://app.example.com", "https://App.Example.com", "https://a.com:99999", "https://a.com:0", "https://a.com:", "https://a.com?", "https://a.com#", "https://a.com#x", "https://a.*.com"} {
+		t.Setenv("Z0_TRUSTED_ORIGINS", "https://ok.example.com,"+bad)
+		_, err := New([]Interface{Order{}}, InMemory())
+		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) {
+			t.Errorf("%q: %v", bad, err)
+		}
+		if code, _, errs := do(t, envOf("Z0_STORE", "memory", "Z0_TRUSTED_ORIGINS", bad), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "Z0_TRUSTED_ORIGINS") {
+			t.Errorf("Run with %q: exit %d %q", bad, code, errs)
+		}
+	}
+}
+
+// the origins a browser sends are accepted: a name, a port from 1 to 65535, an IP in brackets
+func TestTrustedOriginsAcceptsWhatABrowserSends(t *testing.T) {
+	list := "https://app.example.com, http://localhost:3000,https://a.example.com:65535,http://[::1]:8080,http://127.0.0.1"
+	got, err := trustedOrigins(list)
+	if err != nil || len(got) != 5 {
+		t.Fatalf("%v: %v", got, err)
 	}
 }

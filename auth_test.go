@@ -529,19 +529,10 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 	}
 }
 
-func TestAuthWarnsWithoutAPolicy(t *testing.T) {
+func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
-	a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.Close()
-	if !strings.Contains(e.String(), "WithAuth without a policy: every holder of a token can read and delete every record") {
-		t.Errorf("no warning: %q", e.String())
-	}
-	e = syncBuffer{}
-	a, err = newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
+	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,4 +726,27 @@ func TestAuthConcurrentRequests(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// The verifier of WithAuth runs app code before any handler: it reads the stored value of a setting, over HTTP and over stdio.
+func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
+	var got atomic.Int32
+	base := verifier(&atomic.Int32{})
+	v := func(ctx context.Context, tok string) (Principal, error) {
+		got.Store(int32(sMax.Get(ctx)))
+		return base(ctx, tok)
+	}
+	opts := []Option{WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"})}
+	f := newAuth(t, v, []Interface{Order{}}, opts...)
+	f.do("GET", "/orders", bearerOf("rest")...)
+	if got.Load() != 7 {
+		t.Errorf("over HTTP the verifier read %d, want 7", got.Load())
+	}
+	got.Store(0)
+	var o, e syncBuffer // the verifier runs once at the start, before the first line is read: an empty input ends the server
+	code := run(t.Context(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_TOKEN", "mcp"), strings.NewReader(""), &o, &e, []Interface{Memo{}},
+		append(opts, WithAuth(authRes, v, "https://idp.example.com"))...)
+	if got.Load() != 7 {
+		t.Errorf("over stdio the verifier read %d, want 7 (exit %d: %s)", got.Load(), code, e.String())
+	}
 }

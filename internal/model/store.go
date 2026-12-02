@@ -119,6 +119,7 @@ type Tx interface {
 	PurgeKeys(before time.Time) (int, error)
 
 	OutboxTx
+	OperatorLogTx
 }
 
 // KeyRecord is the answer kept under an Idempotency-Key.

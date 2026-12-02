@@ -6,6 +6,7 @@ package z0
 import (
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"path"
@@ -21,29 +22,93 @@ import (
 type Option func(*config)
 
 type config struct {
-	basePath   string
-	noExplorer bool
-	requestID  bool // WithRequestIDHeader
-	noMCP      bool
-	pool       *pgxpool.Pool
-	memory     bool
-	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handlers   []Handler                         // WithHandler, in the order given; checked by openStore
-	auth       *authConfig                       // WithAuth; checked by openStore
-	auths      int                               // how many WithAuth options were given: more than one is refused
-	public     map[string]http.Handler           // WithPublic: exact path to handler
-	publicErr  error                             // a WithPublic handler or path that is refused, reported by newApp
-	docs       []rest.Docs                       // WithDocs: fragments of the OpenAPI document
-	docsErrs   []error                           // a WithDocs fragment that is refused
-	anon       bool                              // WithAnonymous
+	basePath    string
+	noExplorer  bool
+	requestID   bool // WithRequestIDHeader
+	noMCP       bool
+	pool        *pgxpool.Pool
+	memory      bool
+	mw          []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
+	handlers    []Handler                         // WithHandler, in the order given; checked by openStore
+	auth        *authConfig                       // WithAuth; checked by openStore
+	auths       int                               // how many WithAuth options were given: more than one is refused
+	public      map[string]http.Handler           // WithPublic: exact path to handler
+	publicErr   error                             // a WithPublic handler or path that is refused, reported by newApp
+	docs        []rest.Docs                       // WithDocs: fragments of the OpenAPI document
+	docsErrs    []error                           // a WithDocs fragment that is refused
+	anon        bool                              // WithAnonymous
+	settings    []AnySetting                      // WithSettings; checked by config.check
+	settingSrc  settingSource                     // where the stored values come from: none until a module gives one
+	settingsRes string                            // WithSettingsResource: the resource that holds the overrides
+	openAccess  bool                              // WithUnsafeOpenAccess
+	storage     Storage                           // WithStorage; nil for the default of the store
 }
 
-// extra is the tables beyond the resources': the outbox, when a handler is registered.
-func (c config) extra() []model.Table {
-	if len(c.handlers) == 0 {
-		return nil
+// WithUnsafeOpenAccess lets an app that declares no [Rule] serve: every resource is then open to every caller, as the API was
+// before an app without a Policy was refused at start. It is for a local experiment or a test, prints a warning on stderr at
+// start, and is refused when any resource declares a Policy (an app with a rule keeps every resource without one closed, so the
+// option would mean nothing there) and when WithAuth is given (sign-in with no rule is the case it must never hide). Experimental.
+func WithUnsafeOpenAccess() Option { return func(c *config) { c.openAccess = true } }
+
+// openAccessName is the option as the start messages spell it: the one place a rename touches besides the function.
+const openAccessName = "z0.WithUnsafeOpenAccess()"
+
+// plurals lists the URL names of the resources that have (ruled) or have not a Policy, in the order given.
+func plurals(rs []model.Resource, ruled bool) string {
+	var names []string
+	for _, r := range rs {
+		if (r.Policy != nil) == ruled {
+			names = append(names, r.Plural)
+		}
 	}
-	return []model.Table{model.OutboxTable}
+	return strings.Join(names, ", ")
+}
+
+// checkOpen is the start rule of assemble, which ddl, migrate and generate do not run because they serve nothing: an app with no
+// Policy on any resource is refused unless WithUnsafeOpenAccess, and the option is refused with WithAuth or when one resource has a
+// Policy. Every refusal names the resources and puts the safe fix before the escape hatch.
+func (c config) checkOpen(rs []model.Resource, stderr io.Writer) error {
+	ruled := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Policy != nil })
+	switch {
+	case !ruled && !c.openAccess:
+		return wrongSetup(fmt.Errorf("no resource has a Policy, so z0 does not know who may read or change anything, and will not start.\n"+
+			"  resources: %s\n"+
+			"  fix: give each resource a rule (docs/policy.md, \"Closed by default\"). The quickest is the owner-only rule z0 init writes:\n"+
+			"         type Invoice struct{ z0.Schema; Owned }      (z0 init writes Owned in a new app; else copy it from docs/policy.md, \"Closed by default\")\n"+
+			"  only for a local experiment or a test: %s opens EVERY record to EVERY caller; never deploy it", plurals(rs, false), openAccessName))
+	case c.openAccess && c.auth != nil:
+		return wrongSetup(fmt.Errorf("%s with WithAuth would let every signed-in user read and change every record.\n"+
+			"  resources: %s\n"+
+			"  fix: remove %s and give each resource a rule (docs/policy.md, \"Closed by default\")", openAccessName, plurals(rs, ruled), openAccessName))
+	case ruled && c.openAccess:
+		return wrongSetup(fmt.Errorf("%s with a resource that has a Policy: an app with a rule keeps every resource without one closed, so the option opens nothing.\n"+
+			"  resources with a rule: %s\n"+
+			"  resources without one: %s\n"+
+			"  fix: remove %s, and give a rule to the resources without one (docs/policy.md, \"Closed by default\"); do not remove the others' rules", openAccessName, plurals(rs, true), plurals(rs, false), openAccessName))
+	case c.openAccess:
+		_, _ = fmt.Fprintln(stderr, "z0: warning: WithUnsafeOpenAccess: every record is open to every caller; never deploy it")
+	default: // an app with a rule: the resources without one answer 403 to everyone, so a forgotten one is named at start
+		if names := plurals(rs, false); names != "" {
+			_, _ = fmt.Fprintf(stderr, "z0: closed, no Policy: %s\n", names)
+		}
+	}
+	return nil
+}
+
+// extra is the tables beyond the resources': the outbox, when a handler is registered, the operator log, when the settings are kept in a
+// resource, and the two tables of the files, when a resource has a File field.
+func (c config) extra(rs []model.Resource) []model.Table {
+	var ts []model.Table
+	if len(c.handlers) > 0 {
+		ts = append(ts, model.OutboxTable)
+	}
+	if _, ok := c.settingsResource(rs); ok {
+		ts = append(ts, model.OperatorLogTable)
+	}
+	if model.HasFile(rs) {
+		ts = append(ts, model.FilesTable, model.FileChunksTable)
+	}
+	return ts
 }
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
@@ -96,8 +161,8 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 // token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
 // and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
 // see no Authorization header and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
-// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer,
-// .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
+// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, catalogue.json, mcp, batch, healthz,
+// _explorer, .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
 // size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
 func WithPublic(h http.Handler, paths ...string) Option {
 	return func(c *config) {
@@ -152,7 +217,7 @@ func (c config) docsFault(rs []model.Resource) error {
 	if len(errs) == 0 {
 		var err error
 		if len(c.handlers) > 0 {
-			if rs, err = model.EnableOutbox(rs, c.handlerFor()); err != nil {
+			if rs, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
 				return err
 			}
 		}
@@ -172,12 +237,15 @@ func (c config) specOptions() []rest.Option {
 	for _, d := range c.docs {
 		o = append(o, rest.WithDocs(d))
 	}
+	if d, ok := c.settingsDocs(); ok {
+		o = append(o, rest.WithDocs(d))
+	}
 	return o
 }
 
 // publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
 func (c config) publicFault(rs []model.Resource) error {
-	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true}
+	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true, "catalogue.json": true}
 	for _, r := range rs {
 		taken[r.Plural] = true
 	}
@@ -265,11 +333,13 @@ func (c config) check(rs []model.Resource) error {
 			return nil
 		},
 		c.handlerFault,
+		c.settingsFault,
+		func() error { return c.settingsResFault(rs) },
 		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
 			if len(c.handlers) == 0 {
 				return nil
 			}
-			_, err := model.EnableOutbox(rs, c.handlerFor())
+			_, err := model.EnableOutbox(rs, c.outboxHandlers())
 			return err
 		},
 		func() error {

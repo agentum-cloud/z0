@@ -48,13 +48,14 @@ func (r *tokRig) stale(t *testing.T, id string) {
 // A password change needs the current password or a login within 10 minutes; it revokes the other sessions and keeps the caller's family
 // and the keys; a key and a refresh token cannot change it; the user is told.
 func TestPasswordChange(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	id, tk := r.user(t, "ann@example.com")
 	<-mails // the mail of the signup
 	access, refresh := s(tk, "access_token"), s(tk, "refresh_token")
 	_, other := r.do2(t, "ann@example.com") // a second session
-	key := s(r.mint(t, access, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, access, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 
 	body := func(cur, nw string) string { return `{"current":"` + cur + `","new":"` + nw + `"}` }
 	const newPw = "a brand new password"
@@ -123,6 +124,7 @@ func (r *tokRig) do2(t *testing.T, email string) (int, string) {
 
 // A fresh login needs no current password; a user with no password (the pre-hijack rule cleared it) sets one that way and only that way.
 func TestPasswordChangeFreshAndNoPassword(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t, nil)
 	id, tk := r.user(t, "bob@example.com")
 	access := s(tk, "access_token")
@@ -149,6 +151,7 @@ func TestPasswordChangeFreshAndNoPassword(t *testing.T) {
 
 // A revoked token cannot change anything; the throttle stops guesses of the current password.
 func TestPasswordChangeRevokedAndThrottled(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t, nil)
 	_, tk := r.user(t, "cy@example.com")
 	access := s(tk, "access_token")
@@ -174,6 +177,7 @@ var codeRe = regexp.MustCompile(`^[0-9]{8}$`)
 // POST /email sends a verify code to the NEW address and answers the same for a free and a taken one; a key, a stale login with no
 // current password and a refused address change nothing and send nothing.
 func TestEmailChangeStarts(t *testing.T) {
+	t.Parallel()
 	mails := make(inbox, 20)
 	r := newMailRig(t, mails.send)
 	id, tk := r.user(t, "eve@example.com")
@@ -181,7 +185,7 @@ func TestEmailChangeStarts(t *testing.T) {
 	<-mails // the signups' mails
 	<-mails
 	access := s(tk, "access_token")
-	key := s(r.mint(t, access, `{"name":"k","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, access, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 
 	c1, free, _ := r.do(t, "POST", "/auth/email", access, `{"email":"New@Example.com"}`)
 	m := mails.next(t)
@@ -229,6 +233,7 @@ func TestEmailChangeStarts(t *testing.T) {
 
 // The send of a code to one address is throttled whoever asks: six users from one address ask for a code to the same new address.
 func TestEmailChangeSendsAreThrottled(t *testing.T) {
+	t.Parallel()
 	r := newMailRig(t, nil)
 	var got []int
 	for i := 0; i < 6; i++ {

@@ -39,3 +39,9 @@ func TestUnknownResource(t *testing.T) {
 		t.Error("a write to an unknown resource did not fail")
 	}
 }
+
+func TestMemoryFiles(t *testing.T)     { storetest.RunFiles(t, newMemory) }
+func TestMemoryFileClaim(t *testing.T) { storetest.RunFileClaim(t, newMemory) }
+func TestMemoryFileServe(t *testing.T) { storetest.RunFileServe(t, newMemory) }
+
+func TestMemoryFileSweep(t *testing.T) { storetest.RunFileSweep(t, newMemory) }

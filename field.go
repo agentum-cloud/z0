@@ -17,7 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Field is one field of a Schema. It is made by the builders [String], [Int], [Bool], [Time], [Text], [Date], [Decimal], [IP], [CIDR], [Email], [Phone], [URL], [Domain]
+// Field is one field of a Schema. It is made by the builders [JSON], [String], [Int], [Bool], [Time], [Text], [Date], [Decimal], [IP], [CIDR], [Email], [Phone], [URL], [Domain], [File]
 // and [Enum] only.
 type Field interface {
 	build() (model.Field, pos, error)
@@ -27,11 +27,16 @@ type Field interface {
 }
 
 // FieldInfo is what [Field.Info] says of a field. Kind is the name of its type as the hypermedia API gives it: "string", "int",
-// "bool", "time", "text", "date", "decimal", "ip", "cidr", "email", "phone", "url", "domain" (an [Enum] is a "string").
+// "bool", "time", "text", "date", "decimal", "ip", "cidr", "email", "phone", "url", "domain", "json" (an [Enum] is a "string").
+//
+// Enum says the field has a list of values, and Scale is the digits after the point of a "decimal" (0 for another kind); the check of a
+// condition reads them.
 type FieldInfo struct {
 	Name   string
 	Kind   string
 	Secret bool
+	Enum   bool
+	Scale  int
 }
 
 // Info is the [FieldInfo] of the field; a nil builder has the zero one.
@@ -39,7 +44,7 @@ func (b *FieldBuilder) Info() FieldInfo {
 	if b == nil {
 		return FieldInfo{}
 	}
-	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret}
+	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret, Enum: b.f.Enum != nil, Scale: b.f.Scale}
 }
 
 // pos is a place in the user's source: where a builder was called, or where a Fields method begins.
@@ -141,6 +146,39 @@ func URL(name string) *FieldBuilder { return newField(name, model.URL) }
 
 // Domain is a domain name.
 func Domain(name string) *FieldBuilder { return newField(name, model.Domain) }
+
+// FieldError is the error a [Hook] returns to say which member of the record it refuses: Field is a JSON Pointer (RFC 6901) into the record the
+// Hook got ("/email", "/data/items/2/qty"), Code a word a client can branch on, Detail a sentence for a person. A Hook may return one, or several
+// joined with errors.Join, possibly wrapped; the answer stays the 422 hook_refused and gains an errors member with one item for each
+// (field, code, detail; at most 20, a Code cut to 64 bytes and a Detail to 512). A FieldError whose Field is empty or names nothing in the record is the Hook's bug: it is logged and answered as a 500.
+// Experimental.
+type FieldError = model.FieldError
+
+// JSON is a field that holds any JSON value (an object, an array, a string, a number or a boolean; null means absent), as jsonb: at
+// most 1 MiB encoded and 64 levels deep, numbers kept exactly, the members of an object answered sorted by name (the order a client
+// sent them is not kept). A PATCH merges inside it (RFC 7396). A Hook gets and writes it as map[string]any, []any, string, bool, nil and json.Number
+// (never int or float64: that is a 400 wrong_type). It cannot be Filter, Sort, Unique, an Enum or have a Default; a Hook checks its shape. Experimental.
+func JSON(name string) *FieldBuilder { return newField(name, model.JSON) }
+
+// File is a file a client uploads first (POST /{plural}/{name}/upload) and the record names later: a write sets the field to the id of
+// a file the same actor uploaded, and the record's own write claims it (one answer, 400 file_unavailable, for a file that is another's, already held, not
+// stored or absent). It needs MaxSize and Accept. It cannot be Filter, Sort, Unique or Secret, or have a Default. Its column holds the id of the
+// file; the bytes are held by the [Storage].
+func File(name string) *FieldBuilder {
+	b := newField(name, model.File)
+	b.f.Optional = true
+	return b
+}
+
+// MaxSize is the most bytes a File takes, 1 to 1 GiB (1<<30); an upload over it answers 413. It is an error of the schema on any other field.
+func (b *FieldBuilder) MaxSize(n int64) *FieldBuilder { b.f.MaxSize = n; return b }
+
+// Accept lists the exact media types a File takes, such as "image/png": no wildcard and no parameter, since image/* would let a browser
+// show an SVG inline. An upload with another Content-Type answers 415. It is an error of the schema on any other field.
+func (b *FieldBuilder) Accept(types ...string) *FieldBuilder {
+	b.f.Accept = slices.Clone(types)
+	return b
+}
 
 // Enum is a text field with a list of the only values it may have; [FieldBuilder.Values] gives the list.
 func Enum(name string) *FieldBuilder {

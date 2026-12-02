@@ -144,8 +144,8 @@ func surfaces(t *testing.T) map[string]string {
 					}
 				case name == "WithPage" && len(n.Args) > 1:
 					add("route", arg(1))
-				case name == "op" && in("rest/operations.go"): // op(name, id, method, path, ...): a route and a control
-					add("route", strings.ToUpper(strings.TrimPrefix(typeName(n.Args[2]), "Method"))+" /{plural}"+str(n.Args[3]))
+				case name == "op" && in("model/catalogue.go"): // op(name, id, method, path, ...): a route and a control
+					add("route", arg(2)+" /{plural}"+str(n.Args[3]))
 					add("control", arg(0))
 				case (name == "String" || name == "Bool") && (strings.HasPrefix(call, "f.") || strings.HasPrefix(call, "fs.")):
 					if arg(0) != "" {

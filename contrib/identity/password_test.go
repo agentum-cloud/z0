@@ -106,6 +106,7 @@ func oldHash(t *testing.T, h *hasher, password string, mem, tm uint32) string {
 }
 
 func TestRehashOnLogin(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	id := signed(t, m, "ann@example.com", goodPassword, true)
 	old := oldHash(t, m.hash, goodPassword, 8192, 1)
@@ -252,6 +253,7 @@ func TestLoginAnswersAreAlike(t *testing.T) {
 
 // The hash string, its salt and the password are in no response and no log line.
 func TestNoHashInOutput(t *testing.T) {
+	t.Parallel()
 	var logs bytes.Buffer
 	var mu sync.Mutex
 	prev := slog.Default()

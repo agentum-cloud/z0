@@ -44,15 +44,71 @@ func update(tx model.Tx, resource string, rec model.Record) error {
 	return err
 }
 
-// emit enqueues the message of a write that succeeded, in the transaction of the write: it is the one place the outbox is
+// emit enqueues the rows of a write that succeeded, in the transaction of the write: it is the one place the outbox is
 // written, so every Op below ends with it and a refused write (which returns before) leaves nothing. The message holds
-// ids and metadata, never the record's data. It does nothing when no handler is registered (the resource says so).
-func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, rec model.Record, by model.Stamp) error {
-	if !r.Outbox {
+// ids and metadata, never the record's data. It does nothing when no handler holds the resource (the resource says so). A handler
+// with a Match gets a row only when its Match, called here with the write's own request, answers a tag; a Match that panics
+// fails the write, so a committed write never lacks a row its handler was promised.
+func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp) error {
+	if len(r.Outbox) == 0 {
 		return nil
 	}
 	id, _ := rec["id"].(string)
-	return tx.Enqueue(model.Message{Event: model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}})
+	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
+	req := request(ctx, r, op)
+	req.Move, req.Old, req.New = move, old, rec
+	if op == model.OpDelete {
+		req.New = nil
+	}
+	for _, h := range r.Outbox { // one row per selected handler, all of the one event: a handler's fate is its own
+		m := model.Message{Event: e, Handler: h.Name}
+		if h.Match != nil {
+			tags, err := match(ctx, r, h, req)
+			if err != nil {
+				return err
+			}
+			if len(tags) == 0 {
+				continue
+			}
+			m.Tags = tags
+		}
+		if err := tx.Enqueue(m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MatchFailed is the failure of a handler's Match: it panicked or answered a tag the store cannot keep. match has logged it once, with
+// the handler's name and no value of the app, so the layer that answers 500 does not log it again.
+type MatchFailed struct{ Handler string }
+
+func (e *MatchFailed) Error() string {
+	return fmt.Sprintf("engine: the Match of the handler %q failed", e.Handler)
+}
+
+// match is the tags h.Match says of req: the request as a rule gets it (copies, with the writers cut out), its Old and New without
+// their Secret fields, so no handler sees what another changed and no tag is made of a Secret. A panic, or a tag that cannot be
+// kept, is a *MatchFailed, logged here once: the type of the panic and never its value, never a tag.
+func match(ctx context.Context, r model.Resource, h model.OutboxHandler, req model.Request) (tags []string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.ErrorContext(ctx, "z0: the Match of a handler panicked", "handler", h.Name, "resource", r.Name, "op", req.Op, "panic_type", fmt.Sprintf("%T", p))
+			tags, err = nil, &MatchFailed{h.Name}
+		}
+	}()
+	req = asked(req)
+	req.Old, req.New = model.Hide(r, req.Old), model.Hide(r, req.New)
+	for o := req.Outer; o != nil; o = o.Outer { // the writes this one is made for: their records hold Secrets as well (asked copied them)
+		or := r.Peers[o.Resource]
+		o.Old, o.New = model.Hide(or, o.Old), model.Hide(or, o.New)
+	}
+	tags = h.Match(req)
+	if model.CheckTags(tags) != nil {
+		slog.ErrorContext(ctx, "z0: the Match of a handler answered a tag that cannot be stored (UTF-8 text without a NUL byte)", "handler", h.Name, "resource", r.Name, "op", req.Op)
+		return nil, &MatchFailed{h.Name}
+	}
+	return tags, nil
 }
 
 // bump is the write of a Part child on one record it is part of: one version more, updated_* set, the writer among the writers
@@ -115,6 +171,11 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if r.Writers {
 		model.WithWriter(rec, old, w)
 	}
+	if op != model.OpDelete {
+		if err := claimFiles(ctx, tx, r, old, rec, by); err != nil { // before the insert: its foreign key is then met
+			return nil, err
+		}
+	}
 	var err error
 	if op == model.OpCreate {
 		err = tx.Insert(r.Name, rec)
@@ -128,8 +189,11 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if err != nil {
 		return nil, err
 	}
-	out := model.Hide(r, rec) // the answer holds no Secret; the hook, the rule and the store had it
-	if err := emit(ctx, tx, r, op, derived(ctx, r, old, rec), rec, by); err != nil {
+	out, err := answer(tx, r, rec) // the answer holds no Secret; the hook, the rule and the store had it
+	if err != nil {
+		return nil, err
+	}
+	if err := emit(ctx, tx, r, op, derived(ctx, r, old, rec), old, rec, by); err != nil {
 		return out, err
 	}
 	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {
@@ -139,7 +203,10 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		if cur, ok, err := tx.Get(r.Name, id); err != nil || !ok {
 			return nil, errors.Join(err, model.ErrNotFound)
 		} else {
-			out = model.Hide(r, cur)
+			out, err = answer(tx, r, cur)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -205,7 +272,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 			if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Cause != nil && gerr == nil { // the 404 hides it: it is logged here, not by the API
 				cause := ref.Cause
 				if _, typed := errors.AsType[*model.ScopeError](cause); typed { // a rule may build its scopes from the hidden record: log none
-					cause = errors.New("a rule asked for scopes for a record the actor cannot get")
+					cause = errors.New("a rule or a hook asked for scopes for a record the actor cannot get")
 				}
 				slog.ErrorContext(ctx, "z0: policy error", "resource", ref.Resource, "op", op, "error", cause)
 			}
@@ -213,14 +280,14 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		}
 		return nil, nil, false, err
 	}
-	// fault is hide for what the record or the hook caused (a refusal, an invalid record) and nothing else: any other error is the
+	// fault is hide for what the record or the hook caused (a refusal, a hook's scope refusal, an invalid record) and nothing else: any other error is the
 	// database's (a 40001 the Reader of the hook met), and the transaction it aborted could not answer hide's get, which would put
 	// 25P02 in its place and make the write unretryable.
 	fault := func(err error) (model.Record, model.Record, bool, error) {
-		if _, refused := errors.AsType[*HookRefusal](err); !refused {
-			if _, invalid := errors.AsType[*Invalid](err); !invalid {
-				return nil, nil, false, err
-			}
+		_, refused := errors.AsType[*HookRefusal](err)
+		_, denied := errors.AsType[*model.Refusal](err) // a hook that asks for scopes with z0.InsufficientScope
+		if _, invalid := errors.AsType[*Invalid](err); !refused && !denied && !invalid {
+			return nil, nil, false, err
 		}
 		return hide(err)
 	}
@@ -329,7 +396,8 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 	ctx = begin(ctx, by)
 	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record) (model.Record, bool, error) {
 		if model.IsLive(old) {
-			return model.Hide(r, old), true, nil
+			out, err := answer(tx, r, old)
+			return out, err == nil, err
 		}
 		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by))
 	})

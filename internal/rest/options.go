@@ -18,6 +18,7 @@ type options struct {
 	bearer   bool             // the service needs a bearer token: the OpenAPI document says so
 	pages    map[string]extra // pages served at a fixed path, by pattern: "GET /_explorer"
 	docs     []Docs           // WithDocs: fragments merged into the OpenAPI document
+	files    *files           // WithFiles
 	trustID  bool             // WithRequestIDHeader: a valid X-Request-Id is the id of the request
 }
 
@@ -50,7 +51,7 @@ func WithBearer() Option { return func(o *options) { o.bearer = true } }
 func WithDocs(d Docs) Option { return func(o *options) { o.docs = append(o.docs, d) } }
 
 // WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources, and link it from the
-// entry of the service under the relation rel ("service-doc"). It is how what is not a resource, such as the explorer or the
+// entry of the service under the relation rel ("service-doc"), or under none when rel is "". It is how what is not a resource, such as the explorer or the
 // OpenAPI document, is added without the handler knowing it.
 func WithPage(rel, pattern string, h http.HandlerFunc) Option {
 	return func(o *options) {

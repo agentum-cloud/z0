@@ -22,11 +22,11 @@ import (
 // a lower layer. internal/version is below layer 0 so that internal/mcp, which imports no other package of z0, may read the one
 // version string. cmd/z0 and the example are above the facade, and this package (it reads the whole module) above all.
 var pkgLayer = map[string]int{
-	"internal/version": -1, "internal/affected": 8, "internal/generate": 0, "internal/model": 0, "internal/engine": 1,
+	"internal/version": -1, "internal/wirejson": -1, "internal/affected": 8, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
 	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 0,
 	"internal/storetest": 4, ".": 5,
-	"cmd/z0": 6, "examples/orders/z0/schema": 6, "examples/orders": 7, "examples/policy": 6, "examples/outbox": 6, "examples/flow": 6, "examples/relations": 6, "internal/repo": 8,
+	"cmd/z0": 6, "examples/orders/z0/schema": 6, "examples/orders": 7, "examples/memberships/z0/schema": 6, "examples/memberships": 7, "examples/policy": 6, "examples/outbox": 6, "examples/flow": 6, "examples/relations": 6, "internal/repo": 8,
 }
 
 // leaves are the packages that no package imports but the facade (and tests): the stores and the migrations are chosen in one place,

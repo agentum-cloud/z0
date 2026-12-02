@@ -32,6 +32,17 @@ func RunRunner(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 		"Terminates":            runnerTerminates,
 		"ClaimExclusiveRace":    runnerRace,
 		"HandlerFailure":        runnerPanics,
+		"RetryAt":               runnerRetryAt,
+		"AttemptCountsFailures": runnerAttemptCountsFailures,
+		"RetryAtInThePast":      runnerRetryAtInThePast,
+		"StaleRetryAt":          runnerWaitFromAStaleRunner,
+		"MatchChoosesRows":      matchChoosesRows,
+		"MatchSees":             matchSides,
+		"MatchFailsTheWrite":    matchFailsTheWrite,
+		"MatchIsWriteTime":      matchIsWriteTime,
+		"MatchRerun":            matchRerun,
+		"MatchTagsAreCopies":    matchTagsAreCopies,
+		"DryRun":                dryRun,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
 	}
@@ -64,7 +75,7 @@ func (p *probe) fresh() (out []model.Message) {
 // apiOver is the API of s as actor, with the outbox on for the resources named in only (every one when none).
 func apiOver(t *testing.T, s model.Store, actor string, only ...string) http.Handler {
 	t.Helper()
-	rs, err := model.EnableOutbox(Resources(), only)
+	rs, err := model.EnableOutbox(Resources(), []model.OutboxHandler{{Name: hd, Resources: only}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +216,7 @@ func (c *clock) Add(d time.Duration) {
 }
 
 func runnerOf(s model.Store, id string, c *clock, h outbox.Handler) *outbox.Runner {
-	r := outbox.New(s, h)
+	r := outbox.New(s, hd, h)
 	r.ID, r.Now = id, c.Now
 	return r
 }
