@@ -69,6 +69,42 @@ func (s *memStore) DropFile(ctx context.Context, id string) error {
 	return fr.storage.Delete(ctx, id)
 }
 
+// DoomFiles marks the old unclaimed rows doomed under the lock of the rows and returns their ids, those already doomed too.
+func (s *memStore) DoomFiles(_ context.Context, cutPending, cutIdle time.Time, limit int) ([]string, error) {
+	fr := s.fileRows()
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	var ids []string
+	for id, r := range fr.rows {
+		if len(ids) == limit {
+			break
+		}
+		if r.owner == nil && (r.state == model.FileDoomed ||
+			r.state == model.FilePending && r.CreatedAt.Before(cutPending) ||
+			r.state == model.FileStored && r.released.IsZero() && r.CreatedAt.Before(cutIdle) ||
+			r.state == model.FileStored && !r.released.IsZero() && r.released.Before(cutIdle)) {
+			r.state = model.FileDoomed
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// DeleteDoomed deletes the doomed rows among ids; the bytes are the storage's.
+func (s *memStore) DeleteDoomed(_ context.Context, ids []string) ([]string, error) {
+	fr := s.fileRows()
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	var gone []string
+	for _, id := range ids {
+		if r := fr.rows[id]; r != nil && r.state == model.FileDoomed && r.owner == nil {
+			delete(fr.rows, id)
+			gone = append(gone, id)
+		}
+	}
+	return gone, nil
+}
+
 // DefaultStorage is the in-memory storage of the store.
 func (s *memStore) DefaultStorage() model.Storage { return s.fileRows().storage }
 

@@ -42,6 +42,7 @@ type App struct {
 	stopOutbox   func()
 	stopSettings func() // stops the poll of the settings resource
 	purged       chan struct{}
+	swept        chan struct{} // closed when the file sweep has stopped
 	closed       sync.Once
 	timeout      time.Duration // the deadline of the context of a request
 	snap         *settingSnap  // the settings of the app, nil when it registers none
@@ -160,6 +161,12 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap}
+	a.swept = make(chan struct{})
+	if rows, st, ok := filesOf(store, c); ok && model.HasFile(rs) {
+		go func() { defer close(a.swept); sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery, stderr) }()
+	} else {
+		close(a.swept)
+	}
 	a.stopOutbox = startOutbox(store, handlerAPI(api), c, snap)
 	a.stopSettings = func() {}
 	if c.settingsRes != "" && snap != nil {
@@ -237,6 +244,7 @@ func (a *App) Close() {
 	a.closed.Do(func() {
 		a.stopPurge()
 		<-a.purged
+		<-a.swept
 		a.stopSettings()
 		a.stopOutbox()
 		a.closeStore()
@@ -330,13 +338,9 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		_, _ = w.Write(spec)
 	}))
 	if model.HasFile(rs) {
-		rows, ok := store.(model.FileStore)
+		rows, st, ok := filesOf(store, c)
 		if !ok {
 			return nil, fmt.Errorf("z0: the store cannot keep file rows, and a resource has a File field")
-		}
-		st := rows.DefaultStorage()
-		if c.storage != nil {
-			st = c.storage
 		}
 		ropts = append(ropts, rest.WithFiles(st, rows))
 	}
@@ -365,6 +369,35 @@ func purgeKeys(ctx context.Context, s model.Store, period time.Duration, stderr 
 		case <-t.C:
 			if _, err := purgeStore(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
+			}
+		}
+	}
+}
+
+// filesOf is the rows of the files of store and where their bytes go: the storage of c, else the one of the store.
+func filesOf(store model.Store, c config) (model.FileStore, model.Storage, bool) {
+	rows, ok := store.(model.FileStore)
+	if !ok {
+		return nil, nil, false
+	}
+	if c.storage != nil {
+		return rows, c.storage, true
+	}
+	return rows, rows.DefaultStorage(), true
+}
+
+// sweepFiles removes the files nobody holds every period, until ctx ends (every instance runs it: a row is doomed once). A failure is a
+// line on stderr; the next tick tries again, and the doomed rows left are tried again with it.
+func sweepFiles(ctx context.Context, rows model.FileStore, st model.Storage, maxSize int64, period time.Duration, stderr io.Writer) {
+	t := time.NewTicker(period)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := model.SweepFiles(ctx, rows, st, time.Now(), maxSize); err != nil && ctx.Err() == nil {
+				_, _ = fmt.Fprintln(stderr, "z0: sweeping the files:", err)
 			}
 		}
 	}

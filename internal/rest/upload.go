@@ -27,7 +27,7 @@ import (
 // upload has uploadIdle plus MaxSize at uploadRate: a client that sends 1 byte a second is cut, one that goes at the rate is not.
 var (
 	uploadIdle         = 30 * time.Second
-	uploadRate   int64 = 16 << 10 // bytes a second
+	uploadRate   int64 = model.UploadFloorRate // bytes a second
 	uploadAnswer       = 60 * time.Second
 )
 

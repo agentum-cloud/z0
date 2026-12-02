@@ -4,6 +4,7 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -113,8 +114,65 @@ type FileStore interface {
 	StoreFile(ctx context.Context, id string, size int64, sum string) error
 	// DropFile deletes the row, and with it the chunks of the PostgreSQL storage; no row is no error.
 	DropFile(ctx context.Context, id string) error
+	// DoomFiles is the first step of the sweep: ONE conditional statement in one transaction that marks doomed every unclaimed file
+	// that is too old (pending from cutPending, stored never claimed from cutIdle on created_at, released from cutIdle on
+	// released_at) and returns the ids, at most limit; the ids of rows already doomed come back too, so a failed delete is retried. A
+	// claimed file is never doomed, and a doomed one can no longer be claimed.
+	DoomFiles(ctx context.Context, cutPending, cutIdle time.Time, limit int) ([]string, error)
+	// DeleteDoomed deletes the rows of ids that are doomed, in one transaction (the chunks go with them), and returns the ids it
+	// deleted. A row that is not doomed is left alone.
+	DeleteDoomed(ctx context.Context, ids []string) ([]string, error)
 	// DefaultStorage is the storage of the bytes when the app gave none.
 	DefaultStorage() Storage
+}
+
+// The time to live of a file nobody holds. A pending upload has at least UploadFloorRate bytes a second, so its time to live is
+// the time MaxSize takes at that rate plus an hour, or FileTTL when that is longer: a pending upload that still moves is never doomed.
+const (
+	FileTTL         = 24 * time.Hour
+	UploadFloorRate = 16 << 10 // bytes a second
+	SweepLimit      = 1000     // the most files a run dooms
+)
+
+// PendingTTL is how long a pending upload of a File field of maxSize may stay.
+func PendingTTL(maxSize int64) time.Duration {
+	return max(FileTTL, time.Duration(maxSize/UploadFloorRate)*time.Second+time.Hour)
+}
+
+// MaxFileField is the largest MaxSize of a File field of rs.
+func MaxFileField(rs []Resource) (n int64) {
+	for _, r := range rs {
+		for _, f := range r.Fields {
+			if f.Type == File {
+				n = max(n, f.MaxSize)
+			}
+		}
+	}
+	return n
+}
+
+// SweepFiles removes the files nobody holds: it dooms first, then deletes only the ids the doom returned. The bytes go first (a
+// doomed row is unclaimable and unreadable, so nothing can want them), then the row: a failed Delete leaves the doomed row, and the
+// next run tries it again. It returns how many rows it deleted; maxSize is the largest MaxSize of a File field.
+func SweepFiles(ctx context.Context, rows FileStore, st Storage, now time.Time, maxSize int64) (int, error) {
+	ids, err := rows.DoomFiles(ctx, now.Add(-PendingTTL(maxSize)), now.Add(-FileTTL), SweepLimit)
+	if err != nil {
+		return 0, err
+	}
+	var gone []string
+	var first error
+	for _, id := range ids {
+		if err := st.Delete(ctx, id); err != nil {
+			first = cmp.Or(first, err)
+			continue
+		}
+		gone = append(gone, id)
+	}
+	if len(gone) == 0 {
+		return 0, first
+	}
+	del, err := rows.DeleteDoomed(ctx, gone)
+	return len(del), cmp.Or(err, first)
 }
 
 // FileTx is what the Tx of a Store with files adds: the claim of a file by a record and its release, both inside the record's own

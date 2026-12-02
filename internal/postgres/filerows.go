@@ -41,6 +41,39 @@ func (s *Store) DropFile(ctx context.Context, id string) error {
 	})
 }
 
+// DoomFiles is one UPDATE in one transaction; the owner test is in the statement itself, so a claim that won the row is never doomed.
+func (s *Store) DoomFiles(ctx context.Context, cutPending, cutIdle time.Time, limit int) ([]string, error) {
+	var ids []string
+	err := s.run(ctx, func(tx pgx.Tx) error {
+		ids = ids[:0]
+		rows, err := tx.Query(ctx, `UPDATE z0_files SET state = 'doomed' WHERE owner_resource IS NULL AND id IN (
+			SELECT id FROM z0_files WHERE owner_resource IS NULL AND (state = 'doomed'
+				OR (state = 'pending' AND created_at < $1)
+				OR (state = 'stored' AND released_at IS NULL AND created_at < $2)
+				OR (state = 'stored' AND released_at < $2)) LIMIT $3) RETURNING id`, cutPending, cutIdle, limit)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ids, err
+}
+
+// DeleteDoomed deletes the doomed rows among ids in one transaction; the chunks go by the cascade.
+func (s *Store) DeleteDoomed(ctx context.Context, ids []string) ([]string, error) {
+	var gone []string
+	err := s.run(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `DELETE FROM z0_files WHERE state = 'doomed' AND owner_resource IS NULL AND id = ANY($1) RETURNING id`, ids)
+		if err != nil {
+			return err
+		}
+		gone, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return gone, err
+}
+
 // DefaultStorage is the PostgreSQL storage of the store.
 func (s *Store) DefaultStorage() model.Storage { return s.Files() }
 

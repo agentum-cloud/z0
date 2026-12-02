@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +108,18 @@ func RunFileClaim(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 			} else if r.body != want {
 				t.Errorf("%s answers another body: %s, not %s", what, r.body, want)
 			}
+		}
+	})
+	t.Run("DoomedFileAnswersTheOneRefusal", func(t *testing.T) { // the sweep doomed it: the claim is the same 400, and nothing is held
+		id := upload("ann")
+		cut := time.Now().Add(time.Second)
+		if ids, err := rows.DoomFiles(t.Context(), cut, cut, 1000); err != nil || !slices.Contains(ids, id) {
+			t.Fatalf("the doom missed the file: %v %v", ids, err)
+		}
+		r := create("ann", named(id))
+		errs, _ := r.rec["errors"].([]any)
+		if r.code != 400 || len(errs) != 1 || errs[0].(map[string]any)["code"] != "file_unavailable" {
+			t.Errorf("a doomed file: %d %s", r.code, r.body)
 		}
 	})
 	t.Run("SixteenCreatesOneWins", func(t *testing.T) {
