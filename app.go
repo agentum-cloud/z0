@@ -340,6 +340,11 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		}
 		ropts = append(ropts, rest.WithFiles(st, rows))
 	}
+	ops, err := operationsOf(rs)
+	if err != nil {
+		return nil, err
+	}
+	ropts = append(ropts, rest.WithPage("", "GET /catalogue.json", rest.CataloguePage(rs, ops, func(o Operation) string { return o.Resource })))
 	return rest.Handler(rs, store, ropts...)
 }
 

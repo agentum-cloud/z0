@@ -163,6 +163,22 @@ func File(name string) *FieldBuilder
 
 type Filter = model.Cond
 
+type FormField struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Required    bool   `json:"required,omitempty"`
+	Default     any    `json:"default,omitempty"`
+	Options     any    `json:"options,omitempty"`
+	MinLength   *int   `json:"minLength,omitempty"`
+	MaxLength   *int   `json:"maxLength,omitempty"`
+	Minimum     any    `json:"minimum,omitempty"`
+	Maximum     any    `json:"maximum,omitempty"`
+	WriteOnly   bool   `json:"writeOnly,omitempty"`
+	ReadOnly    bool   `json:"readOnly,omitempty"`
+	Immutable   bool   `json:"immutable,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 func Gt(field string, v any) Filter
 
 func Gte(field string, v any) Filter
@@ -229,6 +245,8 @@ type Move struct {
 	// contains filtered or unexported fields
 }
 
+func (m Move) Comment(text string) Move
+
 func (m Move) From(values ...string) Move
 
 func (m Move) HighImpact() Move
@@ -256,19 +274,27 @@ const (
 )
 
 type Operation struct {
-	Resource   string
-	Name       string
-	ID         string
-	Method     string
-	Path       string
-	Effect     Effect
-	Scope      string
-	From       []string
-	To         string
-	Input      []string
-	Idempotent bool
-	IfMatch    bool
-	Errors     []string
+	Resource   string   `json:"resource,omitempty"`
+	Name       string   `json:"name"`
+	ID         string   `json:"id"`
+	Method     string   `json:"method"`
+	Path       string   `json:"path"`
+	Effect     Effect   `json:"effect"`
+	Scope      string   `json:"scope,omitempty"`
+	From       []string `json:"from,omitempty"`
+	To         string   `json:"to,omitempty"`
+	Input      []string `json:"input,omitempty"`
+	Idempotent bool     `json:"idempotent"`
+	IfMatch    bool     `json:"if_match"`
+	Errors     []string `json:"errors"`
+
+	Label        string          `json:"label"`
+	Description  string          `json:"description,omitempty"`
+	Group        string          `json:"group,omitempty"`
+	Fields       []FormField     `json:"fields,omitempty"`
+	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
+	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
+	Outputs      []string        `json:"outputs"`
 }
 
 func Operations(schemas []Interface) ([]Operation, error)

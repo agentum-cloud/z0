@@ -209,18 +209,9 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 			fs = append(fs, f)
 			continue
 		}
-		t, enum, ok := r.fieldType(c.field)
-		if !ok {
-			return nil, fmt.Errorf("the scope names %q, which is not a field of %s", c.field, r.Name)
-		}
-		if f, _ := r.Field(c.field); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
-			return nil, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, c.field)
-		}
-		if !Cmps[c.op].Allows(t, enum, c.field == "created_by" || c.field == "updated_by") {
-			return nil, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, c.field)
-		}
-		if slices.Contains(rangeOps, c.op) && !ordered(t) {
-			return nil, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, c.field, Cmps[c.op].Words)
+		t, _, err := r.fieldCmp(c.field, c.op)
+		if err != nil {
+			return nil, err
 		}
 		if c.op == In && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
@@ -267,6 +258,25 @@ func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	sub, err := in.scope(c.subs, depth, size)
 	w.Sub = sub
 	return w, err
+}
+
+// fieldCmp is the type of the field name of r, and whether it has an Enum, when a Where may ask it op; else the reason it may not.
+// It is the one place that says what a Where accepts: Scope reads it, and so does [Resource.Vocabulary].
+func (r Resource) fieldCmp(name string, op Cmp) (Type, bool, error) {
+	t, enum, ok := r.fieldType(name)
+	if !ok {
+		return 0, false, fmt.Errorf("the scope names %q, which is not a field of %s", name, r.Name)
+	}
+	if f, _ := r.Field(name); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
+		return 0, false, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, name)
+	}
+	if !Cmps[op].Allows(t, enum, name == "created_by" || name == "updated_by") {
+		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, name)
+	}
+	if slices.Contains(rangeOps, op) && !ordered(t) {
+		return 0, false, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, name, Cmps[op].Words)
+	}
+	return t, enum, nil
 }
 
 // fieldType is the type of a field of r, and whether it has an Enum.

@@ -46,37 +46,6 @@ func bodyType(b model.BodyKind) string {
 	return ""
 }
 
-// fieldDocs is the _fields of a resource, in the order they were declared. What
-// each says is read from the schema of the field, so OpenAPI and this have one source.
-// An edge's field says where its choices are: options {href, value}, the href from the root of the service.
-func fieldDocs(r model.Resource, plurals map[string]string) []map[string]any {
-	out := make([]map[string]any, 0, len(r.Fields))
-	for _, f := range r.Fields {
-		s := model.JSONSchema(f, false)
-		d := map[string]any{"name": f.Name, "type": f.Type.String()}
-		if !f.Optional {
-			d["required"] = true
-		}
-		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
-			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum", "writeOnly": "writeOnly", "readOnly": "readOnly"} {
-			if v, ok := s[from]; ok {
-				d[to] = v
-			}
-		}
-		if f.Comment != "" { // not the schema's description: a type's own (an email, a decimal) stays in OpenAPI only, as before
-			d["description"] = f.Comment
-		}
-		if f.Immutable {
-			d["immutable"] = true
-		}
-		if f.Type == model.Ref {
-			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}
-		}
-		out = append(out, d)
-	}
-	return out
-}
-
 // fields is the _fields of the resource for the request: the same list, except that the href of an edge's options has the root in it.
 func (h resourceHandler) fields(req *http.Request) []map[string]any {
 	out := slices.Clone(h.fieldDocs)
@@ -253,6 +222,9 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 		links := map[string]any{"self": link(root + "/")}
 		hrefs := map[string]string{}
 		for pattern, p := range pages {
+			if p.rel == "" { // a page no relation names
+				continue
+			}
 			_, path, _ := strings.Cut(pattern, " ")
 			hrefs[p.rel] = root + path
 			links[p.rel] = link(hrefs[p.rel])
@@ -344,11 +316,5 @@ func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engin
 // moveFields is the _fields of the control of a move: the Input fields (and, for a MoveAny, the field it ends in), as the resource's
 // own _fields say them.
 func (h resourceHandler) moveFields(req *http.Request, m model.Move) []map[string]any {
-	var out []map[string]any
-	for _, d := range h.fields(req) {
-		if n, _ := d["name"].(string); slices.Contains(m.Input, n) || m.Any && n == m.Field {
-			out = append(out, d)
-		}
-	}
-	return out
+	return model.MoveForm(h.fields(req), m)
 }

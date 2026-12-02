@@ -191,6 +191,12 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			}
 		}
 	}
+	if c, ok := v.(interface{ Comment() string }); ok {
+		r.Comment = c.Comment()
+		if msg := commentProblem(r.Comment); msg != "" {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Comment(): %s", r.Name, msg)))
+		}
+	}
 	if k, ok := v.(interface{ Writers() bool }); ok {
 		r.Writers = k.Writers()
 	}
@@ -242,6 +248,7 @@ var optionalMethods = []struct {
 	{"Public", "Public() []z0.Op", hasMethod[interface{ Public() []Op }]},
 	{"HighImpact", "HighImpact() []z0.Op", hasMethod[interface{ HighImpact() []Op }]},
 	{"Writers", "Writers() bool", hasMethod[interface{ Writers() bool }]},
+	{"Comment", "Comment() string", hasMethod[interface{ Comment() string }]},
 	{"Moves", "Moves() []z0.Move", hasMethod[interface{ Moves() []Move }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},
 	{"Indexes", "Indexes() []z0.Index", hasMethod[interface{ Indexes() []Index }]},

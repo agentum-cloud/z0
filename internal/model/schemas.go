@@ -1,0 +1,161 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"maps"
+	"slices"
+	"strings"
+)
+
+// The JSON Schemas of a body and the entries of _fields, written once: the OpenAPI description, the forms of the hypermedia documents
+// and the catalogue all call them, so they cannot disagree on what a field is.
+
+// Schema is the JSON Schema of a record: the fields, and the system fields, which z0 adds and are read-only.
+func Schema(r Resource) map[string]any {
+	props := map[string]any{}
+	for _, sf := range SystemFields {
+		c := map[string]any{"readOnly": true}
+		maps.Copy(c, sf.Schema)
+		props[sf.Name] = c
+	}
+	var required []string
+	for _, f := range r.Fields {
+		props[f.Name] = JSONSchema(f, false)
+		if !f.Optional && !f.Secret { // an answer never holds a Secret, and a replace that leaves it out keeps it
+			required = append(required, f.Name)
+		}
+	}
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if required != nil {
+		s["required"] = required
+	}
+	if r.Comment != "" {
+		s["description"] = r.Comment
+	}
+	return s
+}
+
+// CreateSchema is the body of a create: the record, whose id the client may choose.
+func CreateSchema(r Resource) map[string]any {
+	s := Schema(r)
+	delete(s, "description") // the record's, not the body's: as OpenAPI has always had it
+	s["properties"].(map[string]any)["id"] = map[string]any{"type": "string", "format": "uuid", "pattern": ClientIDPattern,
+		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
+	for _, f := range r.Fields {
+		if f.Secret && !f.Optional { // a create must set it
+			req, _ := s["required"].([]string)
+			s["required"] = append(req, f.Name)
+		}
+	}
+	return s
+}
+
+// PatchSchema is the merge-patch body of r: every field optional, and null allowed because null removes a field.
+func PatchSchema(r Resource) map[string]any {
+	props := map[string]any{}
+	for _, f := range r.Fields {
+		c := map[string]any(JSONSchema(f, true))
+		c["type"] = []string{Types[f.Type].Schema["type"].(string), "null"}
+		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
+			vals := make([]any, 0, len(e)+1)
+			for _, v := range e {
+				vals = append(vals, v)
+			}
+			c["enum"] = append(vals, nil)
+		}
+		delete(c, "required") // a patch may name part of an object
+		props[f.Name] = c
+	}
+	return map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+}
+
+// MoveSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
+func MoveSchema(r Resource, m Move) map[string]any {
+	all := PatchSchema(r)["properties"].(map[string]any)
+	props := map[string]any{}
+	for _, f := range m.Input {
+		props[f] = all[f]
+	}
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if m.Any {
+		f, _ := r.Field(m.Field)
+		props[m.Field] = JSONSchema(f, true)
+		s["required"] = []string{m.Field}
+	}
+	return s
+}
+
+// FieldDocs is the _fields of a resource, in the order they were declared. What each says is read from the schema of the field, so
+// OpenAPI and this have one source. An edge's field says where its choices are: options {href, value}, the href from the root of the
+// service; plurals gives the plural of each resource by name.
+func FieldDocs(r Resource, plurals map[string]string) []map[string]any {
+	out := make([]map[string]any, 0, len(r.Fields))
+	for _, f := range r.Fields {
+		s := JSONSchema(f, false)
+		d := map[string]any{"name": f.Name, "type": f.Type.String()}
+		if !f.Optional {
+			d["required"] = true
+		}
+		for from, to := range map[string]string{"default": "default", "enum": "options", "minLength": "minLength",
+			"maxLength": "maxLength", "minimum": "minimum", "maximum": "maximum", "writeOnly": "writeOnly", "readOnly": "readOnly"} {
+			if v, ok := s[from]; ok {
+				d[to] = v
+			}
+		}
+		if f.Comment != "" { // not the schema's description: a type's own (an email, a decimal) stays in OpenAPI only, as before
+			d["description"] = f.Comment
+		}
+		if f.Immutable {
+			d["immutable"] = true
+		}
+		if f.Type == Ref {
+			d["options"] = map[string]any{"href": "/" + plurals[f.Target], "value": "id"}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// MoveForm keeps of docs (the _fields of the resource) the entries the control of m carries: its Input fields and, for a MoveAny, the
+// field it ends in.
+func MoveForm(docs []map[string]any, m Move) []map[string]any {
+	var out []map[string]any
+	for _, d := range docs {
+		if n, _ := d["name"].(string); slices.Contains(m.Input, n) || m.Any && n == m.Field {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// Inline replaces every {"$ref": "#/components/schemas/X"} in v by components[X], so a schema stands alone.
+func Inline(v any, components map[string]any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		if ref, ok := t["$ref"].(string); ok && len(t) == 1 {
+			if c, ok := components[strings.TrimPrefix(ref, "#/components/schemas/")]; ok {
+				return Inline(c, components)
+			}
+		}
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			out[k] = Inline(x, components)
+		}
+		return out
+	case []map[string]any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = Inline(x, components)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = Inline(x, components)
+		}
+		return out
+	}
+	return v
+}

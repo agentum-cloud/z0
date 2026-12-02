@@ -6,6 +6,8 @@ package z0
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -23,15 +25,20 @@ import (
 //		}
 //	}
 type Move struct {
-	m model.Move
+	m   model.Move
+	bad string // what is wrong with the Comment, "" for nothing: reported when the schema is read
 }
 
 // MoveTo is the move name of the Enum field to the value to, from the values [Move.From] names.
-func MoveTo(name, field, to string) Move { return Move{model.Move{Name: name, Field: field, To: to}} }
+func MoveTo(name, field, to string) Move {
+	return Move{m: model.Move{Name: name, Field: field, To: to}}
+}
 
 // MoveAny is the move name of the Enum field from any value to the one the body gives in field: it is declared, named and
 // advertised, and the Rule decides who may make it.
-func MoveAny(name, field string) Move { return Move{model.Move{Name: name, Field: field, Any: true}} }
+func MoveAny(name, field string) Move {
+	return Move{m: model.Move{Name: name, Field: field, Any: true}}
+}
 
 // From names the values of the field a record may be in for the move (a MoveTo needs it; a MoveAny has none).
 func (m Move) From(values ...string) Move {
@@ -49,6 +56,25 @@ func (m Move) Input(fields ...string) Move {
 // HighImpact marks a move that pays, deletes or sends outside; the flag is for the code that activates and approves, which reads it.
 func (m Move) HighImpact() Move { m.m.HighImpact = true; return m }
 
+// Comment describes the move in words, for people and agents: it is the description of its operation in OpenAPI and in the catalogue. It is
+// 1 to 500 characters.
+func (m Move) Comment(text string) Move {
+	m.bad = commentProblem(text)
+	m.m.Comment = text
+	return m
+}
+
+// commentProblem says why text is no Comment, "" when it is one.
+func commentProblem(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "the Comment is empty"
+	}
+	if n := utf8.RuneCountInString(text); n > model.MaxComment {
+		return fmt.Sprintf("the Comment has %d characters, at most %d", n, model.MaxComment)
+	}
+	return ""
+}
+
 // moves are the moves a schema declares, as the engine holds them.
 func moves(v any, resource string, w where) (out []model.Move, errs []error) {
 	k, ok := v.(interface{ Moves() []Move })
@@ -57,6 +83,9 @@ func moves(v any, resource string, w where) (out []model.Move, errs []error) {
 	}
 	for _, m := range k.Moves() {
 		out = append(out, m.m)
+		if m.bad != "" {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: move %q: %s", resource, m.m.Name, m.bad)))
+		}
 	}
 	if len(out) == 0 && k.Moves() != nil {
 		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Moves() returned no move", resource)))

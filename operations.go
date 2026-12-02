@@ -4,10 +4,12 @@
 package z0
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
 )
 
 // Effect is what an [Operation] does to the world.
@@ -28,19 +30,46 @@ const (
 //
 // Experimental: see docs/stability.md.
 type Operation struct {
-	Resource   string   // the resource's name ("order"), "" for batch
-	Name       string   // "update", "approve"; with the resource, the key "order.update"
-	ID         string   // the operationId of OpenAPI
-	Method     string   // "GET"
-	Path       string   // "/orders/{id}/approve"
-	Effect     Effect   // read, write or high_impact
-	Scope      string   // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
-	From       []string // of a move: the values of its field it starts from, empty for a move from any value
-	To         string   // of a move: the value it ends in, "" when the body chooses it
-	Input      []string // of a move: the fields its body may set
-	Idempotent bool     // takes an Idempotency-Key
-	IfMatch    bool     // takes an If-Match
-	Errors     []string // the codes of the problem documents it can answer, sorted
+	Resource   string   `json:"resource,omitempty"` // the resource's name ("order"), "" for batch
+	Name       string   `json:"name"`               // "update", "approve"; with the resource, the key "order.update"
+	ID         string   `json:"id"`                 // the operationId of OpenAPI
+	Method     string   `json:"method"`             // "GET"
+	Path       string   `json:"path"`               // "/orders/{id}/approve"
+	Effect     Effect   `json:"effect"`             // read, write or high_impact
+	Scope      string   `json:"scope,omitempty"`    // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
+	From       []string `json:"from,omitempty"`     // of a move: the values of its field it starts from, empty for a move from any value
+	To         string   `json:"to,omitempty"`       // of a move: the value it ends in, "" when the body chooses it
+	Input      []string `json:"input,omitempty"`    // of a move: the fields its body may set
+	Idempotent bool     `json:"idempotent"`         // takes an Idempotency-Key
+	IfMatch    bool     `json:"if_match"`           // takes an If-Match
+	Errors     []string `json:"errors"`             // the codes of the problem documents it can answer, sorted
+
+	Label        string          `json:"label"`                   // the row's summary in words ("Approve order")
+	Description  string          `json:"description,omitempty"`   // of a move, its Comment, else the resource's Comment, else ""
+	Group        string          `json:"group,omitempty"`         // the resource, "" for batch
+	Fields       []FormField     `json:"fields,omitempty"`        // the input form: the _fields entries of the hypermedia documents for this operation; none when it has no body
+	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined
+	OutputSchema json.RawMessage `json:"output_schema,omitempty"` // the JSON Schema of a success answer (the record, a page, the batch answer), nil for none; every $ref inlined
+	Outputs      []string        `json:"outputs"`                 // the ports of the node: always "ok" and "error"; error carries the problem document, its code one of Errors
+}
+
+// FormField is one field of the form of an [Operation]: an entry of the _fields of the hypermedia documents, with the same JSON names.
+//
+// Experimental: see docs/stability.md.
+type FormField struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Required    bool   `json:"required,omitempty"`
+	Default     any    `json:"default,omitempty"`
+	Options     any    `json:"options,omitempty"` // an Enum's values, or {"href", "value"} for the choices of an edge
+	MinLength   *int   `json:"minLength,omitempty"`
+	MaxLength   *int   `json:"maxLength,omitempty"`
+	Minimum     any    `json:"minimum,omitempty"`
+	Maximum     any    `json:"maximum,omitempty"`
+	WriteOnly   bool   `json:"writeOnly,omitempty"`
+	ReadOnly    bool   `json:"readOnly,omitempty"`
+	Immutable   bool   `json:"immutable,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // Operations lists every operation of schemas, the batch included, ordered by path and method as the OpenAPI description lists
@@ -52,24 +81,47 @@ func Operations(schemas []Interface) ([]Operation, error) {
 	if err != nil {
 		return nil, err
 	}
+	return operationsOf(rs)
+}
+
+// operationsOf is Operations of the linked resources rs.
+func operationsOf(rs []model.Resource) ([]Operation, error) {
+	nodes, err := rest.Nodes(rs)
+	if err != nil {
+		return nil, err
+	}
 	var out []Operation
 	for _, r := range rs {
 		for _, o := range model.Catalogue(r) {
-			out = append(out, publicOperation(r.Name, "/"+r.Plural+o.Path, o))
+			out = append(out, publicOperation(&r, "/"+r.Plural+o.Path, o, nodes[o.ID]))
 		}
 	}
-	out = append(out, publicOperation("", "/batch", model.BatchOperation(rs)))
+	b := model.BatchOperation(rs)
+	out = append(out, publicOperation(nil, "/batch", b, nodes[b.ID]))
 	slices.SortStableFunc(out, func(a, b Operation) int {
 		return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method)
 	})
 	return out, nil
 }
 
-func publicOperation(resource, path string, o model.Operation) Operation {
-	op := Operation{Resource: resource, Name: o.Name, ID: o.ID, Method: o.Method, Path: path, Effect: Effect(o.Effect), Scope: o.Scope,
-		From: slices.Clone(o.From), To: o.To, Idempotent: o.Idempotent, IfMatch: o.Version, Errors: slices.Clone(o.Errors)}
+func publicOperation(r *model.Resource, path string, o model.Operation, n rest.Node) Operation {
+	op := Operation{Name: o.Name, ID: o.ID, Method: o.Method, Path: path, Effect: Effect(o.Effect), Scope: o.Scope,
+		From: slices.Clone(o.From), To: o.To, Idempotent: o.Idempotent, IfMatch: o.Version, Errors: slices.Clone(o.Errors),
+		Label: o.Summary, InputSchema: n.Input, OutputSchema: n.Output, Outputs: []string{"ok", "error"}}
+	if r != nil {
+		op.Resource, op.Group, op.Description = r.Name, r.Name, r.Comment
+	}
 	if o.Move != nil {
 		op.Input = slices.Clone(o.Move.Input)
+		if o.Move.Comment != "" {
+			op.Description = o.Move.Comment
+		}
+	}
+	for _, d := range n.Fields {
+		var f FormField
+		b, _ := json.Marshal(d)
+		_ = json.Unmarshal(b, &f) // the entries are made of JSON types; the struct names the members
+		op.Fields = append(op.Fields, f)
 	}
 	return op
 }

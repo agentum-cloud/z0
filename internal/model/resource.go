@@ -12,9 +12,11 @@ import (
 )
 
 type Resource struct {
-	Name   string // "order"
-	Plural string // "orders", used for URL
-	Fields []Field
+	Name string // "order"
+	// Comment describes the resource in words: the description of its schema in OpenAPI and of its operations in the catalogue; "" for none.
+	Comment string
+	Plural  string // "orders", used for URL
+	Fields  []Field
 	// Uniques are the unique constraints over several fields: each is the names of one tuple, a field's or an edge's (the edge
 	// "tag" is the field tag_id), of which at most one live record holds a given value; a tuple with a null member holds
 	// nothing. A Unique field is a tuple of one and is not repeated here.

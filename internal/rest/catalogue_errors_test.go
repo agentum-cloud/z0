@@ -36,12 +36,12 @@ func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
 }
 
 type pbWorld struct {
-	t            *testing.T
-	fail         error
-	refuse, deny atomic.Bool
-	ids          map[string][]string
-	rs           []model.Resource
-	serve        func(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder
+	t                   *testing.T
+	fail                error
+	refuse, deny, scope atomic.Bool
+	ids                 map[string][]string
+	rs                  []model.Resource
+	serve               func(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder
 }
 
 type pbStore struct {
@@ -62,6 +62,9 @@ func newPbWorld(t *testing.T) *pbWorld {
 	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 		if w.deny.Load() && req.Op == model.OpDelete {
 			return model.Deny(), nil
+		}
+		if w.scope.Load() && req.Op == model.OpDelete {
+			return model.Decision{}, &model.ScopeError{Scopes: []string{"admin"}}
 		}
 		return model.Allow(), nil
 	}

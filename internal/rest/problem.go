@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/engine"
@@ -26,11 +27,11 @@ const (
 	codeInvalidHeader      = "invalid_header"        // an If-Match, Content-Type or Idempotency-Key that cannot be used
 	codeUnsupportedMedia   = "unsupported_media"     // a body that is not JSON
 	codeBodyTooLarge       = "body_too_large"        // a body over the limit
-	codeNotAcceptable      = "not_acceptable"        // an Accept that names nothing the address can answer
+	codeNotAcceptable      = "not_acceptable"        // an Accept the entry of the service (GET /) cannot answer: it is only application/vnd.z0+json
 	codeInvalidBody        = "invalid_body"          // a body that is not one JSON object
 	codeInvalidRecord      = "invalid_record"        // a record whose fields do not pass their checks
 	codeInvalidBatch       = "invalid_batch"         // a batch that is not made as a batch is
-	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid
+	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid: an item of the errors of an invalid_batch, with its own status
 	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
 	codeForbidden          = "forbidden"             // a request a policy refused
 	codeInsufficientScope  = "insufficient_scope"    // a request a rule refused because the token lacks scopes it names: only with WithAuth
@@ -49,10 +50,57 @@ const (
 	codeInternal           = "internal_error"        // the server's own fault
 )
 
-// problemCodes lists the codes, for the OpenAPI document.
-var problemCodes = []string{codeNoSuchPath, codeMethodNotAllowed, codeInvalidQuery, codeInvalidHeader, codeUnsupportedMedia, codeBodyTooLarge, codeNotAcceptable,
-	codeInvalidBody, codeInvalidRecord, codeInvalidBatch, codeInvalidOperation, codeNotFound, codeForbidden, codeInsufficientScope, codePreconditionFailed, codePreconditionNeeded,
-	codeUniqueConflict, codeReferenced, codeContention, codeOutcomeUnknown, codeKeyReused, codeUnauthorized, codeInvalidHost, codeInvalidOrigin, codeHookRefused, codeDatabaseRefused, codeInternal, model.CodeUnknownReference}
+// Problem is a row of the one table of problem codes: what the server answers with the code, and what a client does about it.
+type Problem struct {
+	Code   string `json:"code"`
+	Status int    `json:"status"`
+	Retry  string `json:"retry"` // "no", "same" (send the same request again, with its Idempotency-Key) or "after_read" (read the record, then send)
+	Fix    string `json:"fix"`   // one plain sentence for a person or an agent
+}
+
+// problemTable is the one table of the codes z0 answers with: the OpenAPI document lists its codes, /catalogue.json serves it whole.
+var problemTable = []Problem{
+	{codeNoSuchPath, 404, "no", "Use a path the service has: read the entry of the service for the resources."},
+	{codeMethodNotAllowed, 405, "no", "Use a method the path takes: the Allow header of the answer lists them."},
+	{codeInvalidQuery, 400, "no", "Remove or correct the query parameter the detail names."},
+	{codeInvalidHeader, 400, "no", "Correct the header the detail names: an If-Match is a version in quotes, an Idempotency-Key a short token."},
+	{codeUnsupportedMedia, 415, "no", "Send the body in the media type the operation takes: application/json, or for an upload one of the types the file field accepts (its OpenAPI request body lists them)."},
+	{codeBodyTooLarge, 413, "no", "Send a smaller body."},
+	{codeNotAcceptable, 406, "no", "The entry of the service answers only application/vnd.z0+json: ask for it (the other addresses answer any Accept)."},
+	{codeInvalidBody, 400, "no", "Send one JSON object; for an upload, the whole file as the raw body, not cut off or sent too slowly."},
+	{codeInvalidRecord, 400, "no", "Correct the fields that the errors member names, then send again."},
+	{codeInvalidBatch, 400, "no", "Send a batch as the catalogue describes it: a list of operations, within the size limit."},
+	{codeInvalidOperation, 400, "no", "Correct the operation of the batch that the errors member names."},
+	{codeNotFound, 404, "no", "Use the id of a record that exists and is not deleted."},
+	{codeForbidden, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
+	{codeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
+	{codePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
+	{codePreconditionNeeded, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
+	{codeUniqueConflict, 409, "no", "Choose a value that no other record has for the field the errors member names."},
+	{codeReferenced, 409, "no", "Delete or change the records that name this one first."},
+	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
+	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
+	{codeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
+	{codeUnauthorized, 401, "no", "Send a valid access token: Authorization: Bearer <token>."},
+	{codeInvalidHost, 403, "no", "Reach the service by an address it is configured to answer to."},
+	{codeInvalidOrigin, 403, "no", "Send writes from the service's own origin, not from a page of another site."},
+	{codeHookRefused, 422, "no", "The app's own rule refused the record: change it as the detail says."},
+	{codeDatabaseRefused, 422, "no", "The database's own rule refused the write: change it as the detail says."},
+	{codeInternal, 500, "no", "The server failed: report the X-Request-Id of the answer to the operator."},
+	{model.CodeUnknownReference, 400, "no", "Name a record that exists and is not deleted in the field the errors member names."},
+}
+
+// problemCodes lists the codes of problemTable, for the OpenAPI document.
+var problemCodes = func() []string {
+	var out []string
+	for _, p := range problemTable {
+		out = append(out, p.Code)
+	}
+	return out
+}()
+
+// ProblemTable is the table of the problem codes, for the catalogue.
+func ProblemTable() []Problem { return slices.Clone(problemTable) }
 
 // errorItems is the errors member of the problem for err: one item for each fault of a
 // record and for a Unique field that is taken, with the index of the operation

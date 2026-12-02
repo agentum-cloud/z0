@@ -102,7 +102,7 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 	}
 	emitted := map[string]bool{}
 	for _, r := range []model.Resource{ticket, noted, sealed} { // noted has a Comment, sealed an Immutable field
-		for _, f := range fieldDocs(r, nil) {
+		for _, f := range model.FieldDocs(r, nil) {
 			for k := range f {
 				emitted[k] = true
 			}

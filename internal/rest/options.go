@@ -51,7 +51,7 @@ func WithBearer() Option { return func(o *options) { o.bearer = true } }
 func WithDocs(d Docs) Option { return func(o *options) { o.docs = append(o.docs, d) } }
 
 // WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources, and link it from the
-// entry of the service under the relation rel ("service-doc"). It is how what is not a resource, such as the explorer or the
+// entry of the service under the relation rel ("service-doc"), or under none when rel is "". It is how what is not a resource, such as the explorer or the
 // OpenAPI document, is added without the handler knowing it.
 func WithPage(rel, pattern string, h http.HandlerFunc) Option {
 	return func(o *options) {

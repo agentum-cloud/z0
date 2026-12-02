@@ -31,6 +31,7 @@ type Move struct {
 	Any             bool
 	Input           []string
 	HighImpact      bool
+	Comment         string // what the move does, in words, for people and agents: 1 to MaxComment characters, "" for none
 }
 
 // ID is the operationId of the move on r: "approve_order".

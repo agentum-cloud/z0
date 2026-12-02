@@ -16,6 +16,7 @@ import (
 func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	t.Run("PagesUnderAFilter", func(t *testing.T) { policyPages(t, mk) })
 	t.Run("RangeAndOwnerScopes", func(t *testing.T) { policyRanges(t, mk) })
+	t.Run("Vocabulary", func(t *testing.T) { policyVocabulary(t, mk) })
 	t.Run("InOwnerScope", func(t *testing.T) { policyOwnerIn(t, mk) })
 	t.Run("ScopeTree", func(t *testing.T) { runPolicyTreeAPI(t, mk) })
 	t.Run("Hook", func(t *testing.T) { runHookAPI(t, mk) })

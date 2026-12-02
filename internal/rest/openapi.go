@@ -61,9 +61,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
-		schemas[r.Name] = schema(r)
-		schemas[r.Name+"_patch"] = patchSchema(r)
-		schemas[r.Name+"_create"] = createSchema(r)
+		schemas[r.Name] = model.Schema(r)
+		schemas[r.Name+"_patch"] = model.PatchSchema(r)
+		schemas[r.Name+"_create"] = model.CreateSchema(r)
 		for _, op := range operations(r) {
 			path := "/" + r.Plural + op.Path
 			item, ok := paths[path].(obj)
@@ -168,6 +168,9 @@ func codesOf(codes, omit []string) []string {
 // and the Unique fields of r.
 func specOperation(r model.Resource, op operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
+	if op.Move != nil && op.Move.Comment != "" {
+		o["description"] = op.Move.Comment
+	}
 	if op.Effect == model.EffectHighImpact {
 		o["x-z0-high-impact"] = true
 	}
@@ -205,7 +208,7 @@ func specOperation(r model.Resource, op operation) obj {
 		}
 		o["requestBody"] = obj{"required": true, "content": content}
 	case model.BodyMove:
-		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": moveSchema(r, *op.Move)}}} // no body is the empty object
+		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": model.MoveSchema(r, *op.Move)}}} // no body is the empty object
 	case model.BodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
@@ -262,8 +265,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		headers["Idempotent-Replayed"] = obj{"description": "true when this is the answer kept under the Idempotency-Key", "schema": obj{"type": "string"}}
 	}
 	if op.Body == model.BodyFile {
-		resp["content"] = obj{"application/json": obj{"schema": obj{"type": "object", "required": []string{"id", "name", "size", "content_type", "sha256"}, "properties": obj{
-			"id": obj{"type": "string", "format": "uuid"}, "name": obj{"type": "string"}, "size": obj{"type": "integer"}, "content_type": obj{"type": "string"}, "sha256": obj{"type": "string"}}}}}
+		resp["content"] = obj{"application/json": obj{"schema": fileSchema()}}
 		return resp
 	}
 	switch op.Result {
@@ -279,14 +281,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 		}
 	case model.ResultPage:
 		resp["headers"] = obj{"Link": obj{"description": `the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next"`, "schema": obj{"type": "string"}}}
-		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": obj{
-			"type": "object",
-			"properties": obj{
-				"items": obj{"type": "array", "items": ref},
-				"next":  obj{"type": "string", "description": "cursor of the next page; absent on the last page"},
-			},
-			"required": []string{"items"},
-		}}}
+		resp["content"] = obj{mediaHyper: hyperContent, "application/json": obj{"schema": pageSchema(ref)}}
 	case model.ResultBatch:
 		resp["headers"] = headers // the body names every resource: OpenAPI adds it
 	}
@@ -311,86 +306,10 @@ func specLinks(r model.Resource) obj {
 	return links
 }
 
-// schema is the JSON schema of r; id is added by z0 and read-only.
-func schema(r model.Resource) obj {
-	props := obj{}
-	for _, sf := range model.SystemFields {
-		c := obj{"readOnly": true}
-		maps.Copy(c, sf.Schema)
-		props[sf.Name] = c
-	}
-	var required []string
-	for _, f := range r.Fields {
-		props[f.Name] = model.JSONSchema(f, false)
-		if !f.Optional && !f.Secret { // an answer never holds a Secret, and a replace that leaves it out keeps it
-			required = append(required, f.Name)
-		}
-	}
-	s := obj{"type": "object", "properties": props, "additionalProperties": false}
-	if required != nil {
-		s["required"] = required
-	}
-	return s
-}
-
 // problemResp is an error response in the RFC 9457 shape the handler sends.
 func problemResp(desc string) obj {
 	return obj{"description": desc, "content": obj{"application/problem+json": obj{
 		"schema": obj{"$ref": "#/components/schemas/problem"}}}}
-}
-
-// patchSchema is the merge-patch body of r: every field optional, and null
-// allowed because null removes a field.
-// createSchema is the body of a create: the record, whose id the client may choose.
-func createSchema(r model.Resource) obj {
-	s := schema(r)
-	s["properties"].(obj)["id"] = obj{"type": "string", "format": "uuid", "pattern": model.ClientIDPattern,
-		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
-	for _, f := range r.Fields {
-		if f.Secret && !f.Optional { // a create must set it
-			req, _ := s["required"].([]string)
-			s["required"] = append(req, f.Name)
-		}
-	}
-	return s
-}
-
-func patchSchema(r model.Resource) obj {
-	props := obj{}
-	for _, f := range r.Fields {
-		c := obj(model.JSONSchema(f, true))
-		c["type"] = []string{model.Types[f.Type].Schema["type"].(string), "null"}
-		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
-			vals := make([]any, 0, len(e)+1)
-			for _, v := range e {
-				vals = append(vals, v)
-			}
-			c["enum"] = append(vals, nil)
-		}
-		delete(c, "required") // a patch may name part of an object
-		props[f.Name] = c
-	}
-	return obj{"type": "object", "properties": props, "additionalProperties": false}
-}
-
-// moveSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
-func moveSchema(r model.Resource, m model.Move) obj {
-	all := patchSchema(r)["properties"].(obj)
-	props := obj{}
-	for _, f := range m.Input {
-		props[f] = all[f]
-	}
-	s := obj{"type": "object", "properties": props, "additionalProperties": false}
-	if m.Any {
-		props[m.Field] = model.JSONSchema(mustField(r, m.Field), true)
-		s["required"] = []string{m.Field}
-	}
-	return s
-}
-
-func mustField(r model.Resource, name string) model.Field {
-	f, _ := r.Field(name)
-	return f
 }
 
 // expandParam is the parameter expand of a list or a get of r, nil when r has no edge: z0 Hypermedia only, the names of its edges.
@@ -478,4 +397,15 @@ func info() obj {
 		}
 	}
 	return obj{"title": title, "version": version.Of(bi, ok)}
+}
+
+func mustField(r model.Resource, name string) model.Field {
+	f, _ := r.Field(name)
+	return f
+}
+
+// fileSchema is the JSON Schema of the answer of an upload: the metadata of the stored file.
+func fileSchema() obj {
+	return obj{"type": "object", "required": []string{"id", "name", "size", "content_type", "sha256"}, "properties": obj{
+		"id": obj{"type": "string", "format": "uuid"}, "name": obj{"type": "string"}, "size": obj{"type": "integer"}, "content_type": obj{"type": "string"}, "sha256": obj{"type": "string"}}}
 }

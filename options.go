@@ -158,8 +158,8 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 // token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
 // and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
 // see no Authorization header and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
-// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, mcp, batch, healthz, _explorer,
-// .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
+// so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, catalogue.json, mcp, batch, healthz,
+// _explorer, .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
 // size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
 func WithPublic(h http.Handler, paths ...string) Option {
 	return func(c *config) {
@@ -242,7 +242,7 @@ func (c config) specOptions() []rest.Option {
 
 // publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
 func (c config) publicFault(rs []model.Resource) error {
-	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true}
+	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true, "catalogue.json": true}
 	for _, r := range rs {
 		taken[r.Plural] = true
 	}
