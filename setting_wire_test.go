@@ -82,7 +82,7 @@ func TestOpenAPIListsTheSettings(t *testing.T) {
 	if !strings.Contains(d, "x-z0-unit:ms") || !strings.Contains(d, "maximum:60000") || !strings.Contains(d, "minimum:1000") || !strings.Contains(fmt.Sprint(doc.S["t.api.wait"]["default"]), "2000") {
 		t.Errorf("duration: %v", d)
 	}
-	if d := fmt.Sprint(doc.S["t.api.mode"]); !strings.Contains(d, "enum:[a b]") || !strings.Contains(d, "live:true") || !strings.Contains(d, "scope:update") {
+	if d := fmt.Sprint(doc.S["t.api.mode"]); !strings.Contains(d, "enum:[a b]") || !strings.Contains(d, "live:true") || !strings.Contains(d, "scope:settings:update") {
 		t.Errorf("string: %v", d)
 	}
 }

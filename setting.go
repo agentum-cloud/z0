@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
@@ -110,7 +111,7 @@ func (s *Setting[T]) decl() settingDecl {
 func (s *Setting[T]) entry() map[string]any {
 	scope := s.Scope
 	if scope == "" {
-		scope = "update" // the update scope of the settings resource
+		scope = "settings:update" // the scope contrib/settings asks for when a declaration names none
 	}
 	var schema map[string]any
 	var def any
@@ -332,15 +333,20 @@ func (c config) settingsFault() error {
 }
 
 // settingsOf is the snapshot of the app c, nil when it registers no setting (Get then answers the defaults).
-func settingsOf(ctx context.Context, c config) (*settingSnap, error) {
+func settingsOf(ctx context.Context, c config, st model.Store, rs []model.Resource) (*settingSnap, settingSource, error) {
 	if len(c.settings) == 0 {
-		return nil, nil
+		return nil, nil, nil
+	}
+	src := c.settingSrc
+	if r, ok := c.settingsResource(rs); ok {
+		src = resSource{st, r.Name}
 	}
 	decls := make([]settingDecl, len(c.settings))
 	for i, s := range c.settings {
 		decls[i] = s.decl()
 	}
-	return newSettingSnap(ctx, decls, c.settingSrc)
+	snap, err := newSettingSnap(ctx, decls, src)
+	return snap, src, err
 }
 
 // settingSource is where the values an administrator stored are read from, once at the start; a module that stores them gives one.
@@ -454,4 +460,40 @@ func withSettings(ctx context.Context, n *settingSnap) context.Context {
 func settingsFrom(ctx context.Context) *settingSnap {
 	n, _ := ctx.Value(settingsCtxKey{}).(*settingSnap)
 	return n
+}
+
+// SettingInfo is what a module that stores settings needs of a declaration: the scope that may change the key, whether a change is of
+// high impact, and whether it applies at once.
+type SettingInfo struct {
+	Key        string // the declared key, without a qualifier
+	Scope      string // "" when the declaration names none
+	HighImpact bool
+	Live       bool
+	Redacted   bool // its value is not for every reader: a module that stores it hides it from a reader without the reveal scope
+}
+
+// LookupSetting is the declaration of key (a qualifier, "@q", is cut), false when the app declares none. It needs the context of a
+// request of the app (the Hook's or the Rule's).
+func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
+	snap := settingsFrom(ctx)
+	if snap == nil {
+		return SettingInfo{}, false
+	}
+	base, _, _ := strings.Cut(key, "@")
+	d, ok := snap.decls[base]
+	return SettingInfo{Key: d.key, Scope: d.scope, HighImpact: d.high, Live: d.live, Redacted: d.redacted}, ok
+}
+
+// DeclaredSettings lists the declarations of this release (keys without qualifier), in no order; nil outside a request of the app. A module
+// that stores values decides who sees a row by the declaration NOW, never by a copy kept in the row.
+func DeclaredSettings(ctx context.Context) []SettingInfo {
+	snap := settingsFrom(ctx)
+	if snap == nil {
+		return nil
+	}
+	out := make([]SettingInfo, 0, len(snap.decls))
+	for _, d := range snap.decls {
+		out = append(out, SettingInfo{Key: d.key, Scope: d.scope, HighImpact: d.high, Live: d.live, Redacted: d.redacted})
+	}
+	return out
 }

@@ -1,0 +1,23 @@
+# contrib/settings: the overrides of the settings an administrator edits
+
+A module of its own (`github.com/agentum-cloud/z0/contrib/settings`): z0 core declares and reads settings (`z0.Setting[T]`, `Get`), this module
+stores the overrides. Experimental until a tag. [docs/settings.md](../../docs/settings.md) is the guide; this file holds the details.
+
+```go
+z0.Run(append(schema.All, settings.Setting{}), append(settings.Options(), z0.WithSettings(mySettings...))...)
+```
+
+`settings.Setting` is an ordinary resource named `settings` (so REST, hypermedia, MCP, the Rule, versions and the outbox come with it), and
+`settings.Options()` makes core read it (`z0.WithSettingsResource("settings")`) and registers `settings.ConfirmSeparatePerson`. The module has a
+Hook and a Rule and no SQL: it needs no migration of its own, only the table of the resource that `migrate diff` makes.
+
+## Behaviour
+
+- A set of a low-impact key is in force at once, held to the bounds of the release that serves it. Reset removes the override and never writes the default.
+- A write of a `HighImpact` key is a proposal beside the value in force; a person confirms (`PATCH {"proposal":"none","proposed_value":...}`) or rejects it. Only a person confirms (never an agent, a service or an unknown kind); with `settings.confirm.separate_person` on, neither does anyone who proposed.
+- Scopes: `settings:read` reads, `settings:update` writes (or the `Scope` of the declaration), `settings:reveal` shows and writes a `Redacted` value. A reader without reveal does not see the row at all, and a caller who lacks a scope of a write gets the 403 `insufficient_scope` naming `settings:update` and `settings:reveal` for every key and value (the 404 of an absent id for a record the caller may not read), under any Policy. An app with its own Policy decides who reads and who confirms.
+- What the module does not do: docs/settings.md, "What the module does not do".
+
+## Tests
+
+The tests run in this module (`cd contrib/settings && go test ./...`); those that need PostgreSQL use `Z0_TEST_PG` and are skipped when none answers.

@@ -33,14 +33,15 @@ import (
 // [http.Handler]. [Run] makes one and listens; an application that has its own server, router or authentication makes one with
 // [New] and mounts it. Call [App.Close] when done.
 type App struct {
-	h          http.Handler
-	closeStore func()
-	stopPurge  context.CancelFunc
-	stopOutbox func()
-	purged     chan struct{}
-	closed     sync.Once
-	timeout    time.Duration // the deadline of the context of a request
-	snap       *settingSnap  // the settings of the app, nil when it registers none
+	h            http.Handler
+	closeStore   func()
+	stopPurge    context.CancelFunc
+	stopOutbox   func()
+	stopSettings func() // stops the poll of the settings resource
+	purged       chan struct{}
+	closed       sync.Once
+	timeout      time.Duration // the deadline of the context of a request
+	snap         *settingSnap  // the settings of the app, nil when it registers none
 }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
@@ -128,7 +129,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		closeStore()
 		return nil, err
 	}
-	snap, err := settingsOf(ctx, c)
+	snap, src, err := settingsOf(ctx, c, store, rs)
 	if err != nil {
 		closeStore()
 		return nil, wrongSetup(err)
@@ -151,6 +152,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	pctx, stop := context.WithCancel(context.Background())
 	a := &App{timeout: requestTimeout, h: h, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap}
 	a.stopOutbox = startOutbox(store, handlerAPI(api), c, snap)
+	a.stopSettings = func() {}
+	if c.settingsRes != "" && snap != nil {
+		a.stopSettings = pollSettings(src, snap)
+	}
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, stderr) }()
 	return a, nil
 }
@@ -192,6 +197,7 @@ func (a *App) Close() {
 	a.closed.Do(func() {
 		a.stopPurge()
 		<-a.purged
+		a.stopSettings()
 		a.stopOutbox()
 		a.closeStore()
 	})

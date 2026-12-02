@@ -1,0 +1,138 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// maxSettingKeys bounds the settings an app declares when it stores them in a resource: the poll reloads the whole table every
+// second, so the table of overrides stays small (a qualified row is one more row, not one more declaration).
+const maxSettingKeys = 1000
+
+// settingsPoll is how often a live setting is reread from the resource.
+// ponytail: a poll of the whole table, no LISTEN/NOTIFY; add it when a second is too slow. Every instance reloads every active row
+// (a qualified row too) each second, with no cap on the rows: a cap, or a reload of what changed since the last poll, when a table grows.
+var settingsPoll = time.Second
+
+// settingsPage is the rows read at a time from the resource.
+const settingsPage = 200
+
+// WithSettingsResource says the resource named name (its name or its plural) holds the overrides of the settings (Experimental): a
+// String `key` that is Unique, a String `value` (the JSON text of the value) and an Enum `status` with `active`. Core reads the
+// rows whose status is active, as itself with no rule, at the start and again every second, so a change of a Live setting applies on
+// every instance within a second. Core never writes the resource: a module that stores the values does (contrib/settings).
+func WithSettingsResource(name string) Option { return func(c *config) { c.settingsRes = name } }
+
+// settingsResource is the resource named by [WithSettingsResource], false when the option is not given or names none.
+func (c config) settingsResource(rs []model.Resource) (model.Resource, bool) {
+	i := slices.IndexFunc(rs, func(r model.Resource) bool {
+		return c.settingsRes != "" && (r.Name == c.settingsRes || r.Plural == c.settingsRes)
+	})
+	if i < 0 {
+		return model.Resource{}, false
+	}
+	return rs[i], true
+}
+
+// settingsResFault is why the resource of the overrides is refused, nil when it is fine or the option is not given.
+func (c config) settingsResFault(rs []model.Resource) error {
+	if c.settingsRes == "" {
+		return nil
+	}
+	r, ok := c.settingsResource(rs)
+	if !ok {
+		return fmt.Errorf("WithSettingsResource: the app has no resource %q", c.settingsRes)
+	}
+	var errs []error
+	for _, w := range []struct {
+		name   string
+		unique bool
+		enum   bool
+	}{{"key", true, false}, {"value", false, false}, {"status", false, true}} {
+		f, ok := r.Field(w.name)
+		switch {
+		case !ok || f.Type != model.String:
+			errs = append(errs, fmt.Errorf("WithSettingsResource: %q needs a String field %q", c.settingsRes, w.name))
+		case w.unique && !f.Unique:
+			errs = append(errs, fmt.Errorf("WithSettingsResource: the field %q of %q must be Unique", w.name, c.settingsRes))
+		case w.enum && !slices.Contains(f.Enum, "active"):
+			errs = append(errs, fmt.Errorf("WithSettingsResource: the field %q of %q must be an Enum with the value active", w.name, c.settingsRes))
+		}
+	}
+	if len(c.settings) > maxSettingKeys {
+		errs = append(errs, fmt.Errorf("WithSettingsResource: %d settings are declared, at most %d: the table is reloaded every second", len(c.settings), maxSettingKeys))
+	}
+	return errors.Join(errs...)
+}
+
+// resSource reads the overrides from the resource of the store, as the system: no rule, live rows with status active.
+type resSource struct {
+	s model.Store
+	r string // the resource name
+}
+
+func (o resSource) load(ctx context.Context) (map[string]json.RawMessage, error) {
+	out := map[string]json.RawMessage{}
+	err := o.s.View(ctx, func(tx model.Tx) error {
+		clear(out) // View may run fn again
+		q := model.Query{
+			Filters:   []model.Where{{Field: "status", Type: model.String, Cmp: model.Eq, Value: "active"}},
+			SortField: "created_at", SortType: model.Time, Limit: settingsPage,
+		}
+		for {
+			rows, err := tx.List(o.r, q)
+			if err != nil {
+				return err
+			}
+			for _, rec := range rows {
+				k, _ := rec["key"].(string)
+				v, _ := rec["value"].(string)
+				out[k] = json.RawMessage(v)
+			}
+			if len(rows) < settingsPage {
+				return nil
+			}
+			last := rows[len(rows)-1]
+			q.After = &model.Position{Value: last["created_at"], ID: fmt.Sprint(last["id"])}
+		}
+	})
+	return out, err
+}
+
+// pollSettings reloads the overrides every settingsPoll and swaps the snapshot, until the returned stop is called. A failed read keeps
+// the values in force.
+func pollSettings(src settingSource, snap *settingSnap) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(settingsPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				m, err := src.load(ctx)
+				if err != nil {
+					if ctx.Err() == nil {
+						slog.Warn("z0: the settings could not be reloaded: the values in force stay", "err", err)
+					}
+					continue
+				}
+				snap.swap(withSettings(ctx, snap), m)
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}

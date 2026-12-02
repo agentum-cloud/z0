@@ -1,0 +1,168 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// An Ovr is the resource of the overrides, as contrib/settings declares it, with a hook that asks the registry about the key.
+type Ovr struct{ Schema }
+
+func (Ovr) Fields() []Field {
+	return []Field{String("key").MaxLen(100).Unique(), String("value").MaxLen(100), Enum("status").Values("active", "off").Default("active")}
+}
+func (Ovr) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if _, ok := LookupSetting(ctx, rec["key"].(string)); !ok && req.Op == OpCreate {
+			return errors.New("no such setting")
+		}
+		if req.Op == OpCreate && !slices.ContainsFunc(DeclaredSettings(ctx), func(i SettingInfo) bool { return i.Key == rec["key"] }) {
+			return errors.New("the key is not among the declared settings")
+		}
+		return nil
+	}
+}
+
+// A BadOvr lacks the Unique key and the active status.
+type BadOvr struct{ Schema }
+
+func (BadOvr) Fields() []Field {
+	return []Field{String("key").MaxLen(100), String("value").MaxLen(100), Enum("status").Values("on", "off").Default("on")}
+}
+
+func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
+	old := settingsPoll
+	settingsPoll = 50 * time.Millisecond
+	defer func() { settingsPoll = old }()
+	_, ts := memoryApp(t, []Interface{Tuned{}, Ovr{}}, WithSettings(sMax), WithSettingsResource("ovrs"))
+	if c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"nope.no.key","value":"7"}`, ""); c != 422 {
+		t.Fatalf("unknown key: %d %s", c, b)
+	}
+	c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"t.api.max_page","value":"9","status":"off"}`, "")
+	if c != 201 {
+		t.Fatalf("set (off): %d %s", c, b)
+	}
+	var made struct{ ID string }
+	_ = json.Unmarshal([]byte(b), &made)
+	time.Sleep(300 * time.Millisecond) // six polls: a row that is not active is never read
+	if _, b := send(t, "POST", ts.URL+"/tuneds", `{}`, ""); strings.Contains(b, `"tag":"9"`) {
+		t.Fatalf("a row whose status is not active was read: %s", b)
+	}
+	if c, b = send(t, "PATCH", ts.URL+"/ovrs/"+made.ID, `{"value":"7","status":"active"}`, "", "If-Match", `"1.z0"`); c != 200 {
+		t.Fatalf("activate: %d %s", c, b)
+	}
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, b := send(t, "POST", ts.URL+"/tuneds", `{}`, ""); strings.Contains(b, `"tag":"7"`) {
+			break
+		} else if time.Now().After(end) {
+			t.Fatalf("the override was not read in 3 s: %s", b)
+		}
+	}
+}
+
+func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rs   []Interface
+		opts []Option
+		want string
+	}{
+		"no such resource": {[]Interface{Tuned{}}, []Option{WithSettingsResource("ovrs")}, `no resource "ovrs"`},
+		"bad fields":       {[]Interface{BadOvr{}}, []Option{WithSettingsResource("bad_ovrs")}, "must be Unique"},
+		"no active":        {[]Interface{BadOvr{}}, []Option{WithSettingsResource("bad_ovrs")}, "Enum with the value active"},
+	} {
+		_, err := New(tc.rs, append(tc.opts, InMemory(), WithSettings(sMax))...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	many := make([]AnySetting, 0, maxSettingKeys+1)
+	for i := range maxSettingKeys + 1 {
+		many = append(many, &Setting[bool]{Key: "t.many." + strings.Repeat("a", 1) + string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676))})
+	}
+	if _, err := New([]Interface{Ovr{}}, InMemory(), WithSettings(many...), WithSettingsResource("ovrs")); err == nil || !strings.Contains(err.Error(), "at most 1000") {
+		t.Errorf("1,001 settings: %v", err)
+	}
+}
+
+func TestThePollReadsEveryPageOfTheRows(t *testing.T) {
+	old := settingsPoll
+	settingsPoll = 50 * time.Millisecond
+	defer func() { settingsPoll = old }()
+	const n = settingsPage*2 + 5 // three pages
+	decls := make([]AnySetting, n)
+	for i := range decls {
+		decls[i] = &Setting[int]{Key: fmt.Sprintf("t.bulk.k%03d", i), Default: 1, Min: 1, Max: 1000, Live: true}
+	}
+	a, ts := memoryApp(t, []Interface{Ovr{}}, WithSettings(decls...), WithSettingsResource("ovrs"))
+	for i := range decls {
+		if c, b := send(t, "POST", ts.URL+"/ovrs", fmt.Sprintf(`{"key":"t.bulk.k%03d","value":"7"}`, i), ""); c != 201 {
+			t.Fatalf("row %d: %d %s", i, c, b)
+		}
+	}
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, ok := a.snap.value(fmt.Sprintf("t.bulk.k%03d", n-1), true); ok {
+			break
+		} else if time.Now().After(end) {
+			t.Fatalf("the last of %d rows was not read in 5 s", n)
+		}
+	}
+	for i := range decls {
+		if _, ok := a.snap.value(fmt.Sprintf("t.bulk.k%03d", i), true); !ok {
+			t.Fatalf("row %d was not read", i)
+		}
+	}
+}
+
+// flaky answers the first read with 9, then fails reads until ok is closed, then answers 11.
+type flaky struct {
+	calls atomic.Int32
+	ok    chan struct{}
+}
+
+func (f *flaky) load(context.Context) (map[string]json.RawMessage, error) {
+	if f.calls.Add(1) == 1 {
+		return map[string]json.RawMessage{"t.api.max_page": json.RawMessage(`9`)}, nil
+	}
+	select {
+	case <-f.ok:
+		return map[string]json.RawMessage{"t.api.max_page": json.RawMessage(`11`)}, nil
+	default:
+		return nil, errors.New("the database is away")
+	}
+}
+
+func TestAFailedPollKeepsTheValuesInForce(t *testing.T) {
+	old := settingsPoll
+	settingsPoll = 20 * time.Millisecond
+	defer func() { settingsPoll = old }()
+	f := &flaky{ok: make(chan struct{})}
+	snap, err := newSettingSnap(context.Background(), []settingDecl{sMax.decl()}, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := pollSettings(f, snap)
+	defer stop()
+	ctx := withSettings(context.Background(), snap)
+	for f.calls.Load() < 5 { // at least four reads have failed
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := sMax.Get(ctx); got != 9 {
+		t.Fatalf("after failed reads the value is %d, want the 9 in force", got)
+	}
+	close(f.ok)
+	for end := time.Now().Add(3 * time.Second); sMax.Get(ctx) != 11; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the poll did not recover")
+		}
+	}
+}

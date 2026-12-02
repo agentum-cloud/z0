@@ -46,7 +46,7 @@ fi
 # the tests of a module run in the full gate and when --fast says the change reaches it; its vet and lint always run
 wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
 # each module of contrib/ is a module of its own (z0 must not depend on Casbin or a JOSE library): ./... above does not reach them
-for m in casbin oidc identity; do
+for m in casbin oidc identity settings; do
 	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./...)
 	if wanted "contrib/$m"; then (cd "contrib/$m" && go test -race -count=1 ./...); fi
 done

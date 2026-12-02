@@ -21,23 +21,24 @@ import (
 type Option func(*config)
 
 type config struct {
-	basePath   string
-	noExplorer bool
-	requestID  bool // WithRequestIDHeader
-	noMCP      bool
-	pool       *pgxpool.Pool
-	memory     bool
-	mw         []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handlers   []Handler                         // WithHandler, in the order given; checked by openStore
-	auth       *authConfig                       // WithAuth; checked by openStore
-	auths      int                               // how many WithAuth options were given: more than one is refused
-	public     map[string]http.Handler           // WithPublic: exact path to handler
-	publicErr  error                             // a WithPublic handler or path that is refused, reported by newApp
-	docs       []rest.Docs                       // WithDocs: fragments of the OpenAPI document
-	docsErrs   []error                           // a WithDocs fragment that is refused
-	anon       bool                              // WithAnonymous
-	settings   []AnySetting                      // WithSettings; checked by config.check
-	settingSrc settingSource                     // where the stored values come from: none until a module gives one
+	basePath    string
+	noExplorer  bool
+	requestID   bool // WithRequestIDHeader
+	noMCP       bool
+	pool        *pgxpool.Pool
+	memory      bool
+	mw          []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
+	handlers    []Handler                         // WithHandler, in the order given; checked by openStore
+	auth        *authConfig                       // WithAuth; checked by openStore
+	auths       int                               // how many WithAuth options were given: more than one is refused
+	public      map[string]http.Handler           // WithPublic: exact path to handler
+	publicErr   error                             // a WithPublic handler or path that is refused, reported by newApp
+	docs        []rest.Docs                       // WithDocs: fragments of the OpenAPI document
+	docsErrs    []error                           // a WithDocs fragment that is refused
+	anon        bool                              // WithAnonymous
+	settings    []AnySetting                      // WithSettings; checked by config.check
+	settingSrc  settingSource                     // where the stored values come from: none until a module gives one
+	settingsRes string                            // WithSettingsResource: the resource that holds the overrides
 }
 
 // extra is the tables beyond the resources': the outbox, when a handler is registered.
@@ -271,6 +272,7 @@ func (c config) check(rs []model.Resource) error {
 		},
 		c.handlerFault,
 		c.settingsFault,
+		func() error { return c.settingsResFault(rs) },
 		func() error { // a handler names a resource of the app: the tables of the outbox are built from them
 			if len(c.handlers) == 0 {
 				return nil

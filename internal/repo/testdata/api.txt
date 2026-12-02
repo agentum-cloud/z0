@@ -45,6 +45,8 @@ type Decision struct {
 	// contains filtered or unexported fields
 }
 
+func DeclaredSettings(ctx context.Context) []SettingInfo
+
 func Deny() Decision
 
 func Domain(name string) *FieldBuilder
@@ -209,6 +211,8 @@ const (
 	KindService Kind = model.KindService
 )
 
+func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
+
 func Lt(field string, v any) Filter
 
 func Lte(field string, v any) Filter
@@ -330,6 +334,14 @@ type Setting[T ~int | ~int64 | ~bool | ~string] struct {
 	Doc        string
 }
 
+type SettingInfo struct {
+	Key        string
+	Scope      string
+	HighImpact bool
+	Live       bool
+	Redacted   bool
+}
+
 func (s *Setting[T]) Get(ctx context.Context) T
 
 func String(name string) *FieldBuilder
@@ -369,6 +381,8 @@ func WithPublic(h http.Handler, paths ...string) Option
 func WithRequestIDHeader() Option
 
 func WithSettings(ss ...AnySetting) Option
+
+func WithSettingsResource(name string) Option
 
 func WithoutExplorer() Option
 

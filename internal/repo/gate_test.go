@@ -34,7 +34,7 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const all = "contrib/casbin contrib/oidc contrib/identity examples/identity examples/oidc-keycloak"
+	const all = "contrib/casbin contrib/oidc contrib/identity contrib/settings examples/identity examples/oidc-keycloak"
 	for _, c := range []struct {
 		name, planned, broken string
 		fails                 bool
