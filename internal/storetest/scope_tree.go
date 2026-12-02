@@ -17,41 +17,8 @@ import (
 // and an empty All (true), nested to the depth a rule may use.
 func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 	rng := rand.New(rand.NewPCG(7, 11))
-	fields := []string{"v_string", "v_int", "v_bool", "v_time", "v_date", "v_decimal", "v_ref"}
-	var ids []any
-	for i := range 30 {
-		rec := model.Record{}
-		for _, f := range specimen.Fields {
-			if !slices.Contains(fields, f.Name) || rng.IntN(4) == 0 { // a NULL
-				continue
-			}
-			if f.Type == model.Ref {
-				if len(ids) > 0 && rng.IntN(3) > 0 {
-					rec[f.Name] = ids[rng.IntN(len(ids))]
-				}
-				continue
-			}
-			raw := samples[f.Type][rng.IntN(2)]
-			if str, ok := raw.(string); ok {
-				raw = model.NormalizeValue(f, str)
-			}
-			if f.Type == model.JSON {
-				raw = model.NormalizeJSON(raw)
-			}
-			rec[f.Name] = raw
-		}
-		rec = insert(t, s, "specimen", i+1, rec)
-		ids = append(ids, rec["id"])
-		if i%7 == 3 {
-			if err := update(s, "specimen", deleted(rec)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	all := list(t, s, "specimen", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100, IncludeDeleted: true})
-	if len(all) != 30 {
-		t.Fatalf("seeded 30 records, the Store lists %d", len(all))
-	}
+	fields := scopeFields
+	all := seedSpecimen(t, s, rng)
 	typ := func(name string) model.Type { f, _ := specimen.Field(name); return f.Type }
 	pick := func(name string) any {
 		for range 20 {

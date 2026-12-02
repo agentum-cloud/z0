@@ -82,7 +82,7 @@ var link = model.Resource{Name: "link", Plural: "links", Uniques: [][]string{{"c
 
 // Resources are the resources the tests use, linked; the Store under test must have their tables.
 func Resources() []model.Resource {
-	return model.Link([]model.Resource{order, product, ledger, specimen, customer, parcel, node, link})
+	return model.Link([]model.Resource{order, product, ledger, specimen, edge, customer, parcel, node, link})
 }
 
 var (
@@ -186,23 +186,25 @@ func conflictsOn(err error, cols ...string) bool {
 // Run runs the storage tests against the Store that mk returns.
 func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	for name, fn := range map[string]func(*testing.T, model.Store){
-		"RoundTrip":     roundTrip,
-		"Missing":       missing,
-		"DeletedRows":   deletedRows,
-		"ListAndCursor": listAndCursor,
-		"Queries":       queries,
-		"Types":         types,
-		"EveryType":     everyType,
-		"ScopeMatches":  scopeMatchesStore,
-		"ScopeTree":     scopeTreeMatchesStore,
-		"UnknownOp":     unknownOp,
-		"Unique":        unique,
-		"UniqueTuple":   uniqueTuple,
-		"Transactions":  transactions,
-		"ReadOnlyView":  readOnlyView,
-		"LostUpdates":   lostUpdates,
-		"Keys":          keys,
-		"BigPage":       bigPage,
+		"RoundTrip":           roundTrip,
+		"Missing":             missing,
+		"DeletedRows":         deletedRows,
+		"ListAndCursor":       listAndCursor,
+		"Queries":             queries,
+		"Types":               types,
+		"EveryType":           everyType,
+		"ScopeMatches":        scopeMatchesStore,
+		"ScopeTree":           scopeTreeMatchesStore,
+		"BoundCondition":      boundConditionMatchesStore,
+		"BoundConditionEdges": boundConditionEdges,
+		"UnknownOp":           unknownOp,
+		"Unique":              unique,
+		"UniqueTuple":         uniqueTuple,
+		"Transactions":        transactions,
+		"ReadOnlyView":        readOnlyView,
+		"LostUpdates":         lostUpdates,
+		"Keys":                keys,
+		"BigPage":             bigPage,
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
 	}

@@ -32,6 +32,7 @@ func RunPolicyAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	t.Run("ProbeExists", func(t *testing.T) { runProbeExists(t, mk) })
 	t.Run("ProbeCut", func(t *testing.T) { runProbeCut(t, mk) })
 	t.Run("ProbeSecret", func(t *testing.T) { runProbeSecret(t, mk) })
+	t.Run("GrantCondition", func(t *testing.T) { runGrantConditionAPI(t, mk) })
 }
 
 // policyPages: a list under a rule with a filter goes past its first page, to the last, and a cursor made for the scope of one

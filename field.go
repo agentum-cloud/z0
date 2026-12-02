@@ -28,10 +28,15 @@ type Field interface {
 
 // FieldInfo is what [Field.Info] says of a field. Kind is the name of its type as the hypermedia API gives it: "string", "int",
 // "bool", "time", "text", "date", "decimal", "ip", "cidr", "email", "phone", "url", "domain", "json" (an [Enum] is a "string").
+//
+// Enum says the field has a list of values, and Scale is the digits after the point of a "decimal" (0 for another kind); the check of a
+// condition reads them.
 type FieldInfo struct {
 	Name   string
 	Kind   string
 	Secret bool
+	Enum   bool
+	Scale  int
 }
 
 // Info is the [FieldInfo] of the field; a nil builder has the zero one.
@@ -39,7 +44,7 @@ func (b *FieldBuilder) Info() FieldInfo {
 	if b == nil {
 		return FieldInfo{}
 	}
-	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret}
+	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret, Enum: b.f.Enum != nil, Scale: b.f.Scale}
 }
 
 // pos is a place in the user's source: where a builder was called, or where a Fields method begins.
