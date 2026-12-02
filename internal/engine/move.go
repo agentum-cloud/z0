@@ -39,11 +39,11 @@ func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) er
 			if m, ok := r.MoveByName(wantFrom(ctx)); ok {
 				field = m.Field
 			}
-			return newInvalid([]FieldError{{"/" + field, model.CodeMoveRefused, err.Error()}})
+			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: err.Error()}})
 		}
 	}
 	if field, why := r.StrictFault(old, rec); field != "" {
-		return newInvalid([]FieldError{{"/" + field, model.CodeMoveRefused, why}})
+		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
 	}
 	return nil
 }
@@ -65,7 +65,7 @@ func OpMove(ctx context.Context, tx model.Tx, r model.Resource, m model.Move, id
 	patch := model.Record{}
 	for k, v := range body {
 		if !slices.Contains(m.Input, k) && (k != m.Field || !m.Any) {
-			return nil, false, newInvalid([]FieldError{{"/" + k, model.CodeUnknownField, fmt.Sprintf("field %q is not an input of the move %q", k, m.Name)}})
+			return nil, false, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the move %q", k, m.Name)}})
 		}
 		patch[k] = v
 	}

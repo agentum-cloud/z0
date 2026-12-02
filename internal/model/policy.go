@@ -270,6 +270,9 @@ func (r Resource) fieldCmp(name string, op Cmp) (Type, bool, error) {
 	if f, _ := r.Field(name); f.Secret { // its value would be bound into the cursor's digest, and the list would be an oracle of it
 		return 0, false, fmt.Errorf("the scope names %s.%s, which is Secret", r.Name, name)
 	}
+	if t == JSON {
+		return 0, false, fmt.Errorf("the scope names %s.%s, a JSON field: no comparison reads one", r.Name, name)
+	}
 	if !Cmps[op].Allows(t, enum, name == "created_by" || name == "updated_by") {
 		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, name)
 	}

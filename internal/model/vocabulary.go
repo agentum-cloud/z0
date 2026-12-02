@@ -44,8 +44,10 @@ func (r Resource) Vocabulary() []FieldVocab {
 				v.Cmps = append(v.Cmps, string(op))
 			}
 		}
-		if len(v.Cmps) == 0 {
+		if f, _ := r.Field(name); len(v.Cmps) == 0 && (f.Type != JSON || f.Secret) {
 			continue // a Secret
+		} else if f.Type == JSON {
+			v.Kind = Types[JSON].Name // listed so a reader knows the field is there, with no comparison
 		}
 		if f, ok := r.Field(name); ok {
 			v.Enum = slices.Clone(f.Enum)

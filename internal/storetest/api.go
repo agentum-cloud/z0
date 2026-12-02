@@ -23,6 +23,7 @@ import (
 // over HTTP. The rules under test are z0's own; what they prove here is that the
 // Store gives them the transactions they rely on.
 func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	t.Run("JSON", func(t *testing.T) { runAPIJSON(t, mk) })
 	for name, fn := range map[string]func(*testing.T, http.Handler){
 		"SystemFields":    apiSystemFields,
 		"ClientID":        apiClientID,
@@ -47,6 +48,44 @@ func RunAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store
 			fn(t, versioned(h))
 		})
 	}
+}
+
+// apiJSON: a PATCH merges inside a JSON field as RFC 7396 says (a null member is deleted, an object merges recursively, an array or a
+// scalar replaces), and a merge that ends past the caps is refused with the faults of a write. The same on every Store.
+func apiJSON(t *testing.T, h http.Handler) {
+	r := mustCreate(t, h, "sheets", `{"name":"a","data":{"a":{"x":1,"y":2},"list":[1,2],"keep":true}}`)
+	path := "/sheets/" + r.rec["id"].(string)
+	patch := func(body string) reply { return call(h, "PATCH", path, body) }
+	if p := patch(`{"data":{"a":{"y":null,"z":3.50},"list":[9]}}`); p.code != 200 || !strings.Contains(p.body, `"data":{"a":{"x":1,"z":3.50},"keep":true,"list":[9]}`) {
+		t.Errorf("a merge inside the value: %d %s", p.code, p.body)
+	}
+	if g := call(h, "GET", path, ""); !strings.Contains(g.body, `"data":{"a":{"x":1,"z":3.50},"keep":true,"list":[9]}`) {
+		t.Errorf("the merged value is stored: %s", g.body)
+	}
+	if p := patch(`{"data":5}`); p.code != 200 || !strings.Contains(p.body, `"data":5`) {
+		t.Errorf("a scalar replaces: %d %s", p.code, p.body)
+	}
+	if p := patch(`{"data":{"a":[1]}}`); p.code != 200 || !strings.Contains(p.body, `"data":{"a":[1]}`) {
+		t.Errorf("an object replaces a scalar: %d %s", p.code, p.body)
+	}
+	deep := strings.Repeat(`{"d":`, 64) + `1` + strings.Repeat(`}`, 64) // 64 objects under the root object: level 65
+	if p := patch(`{"data":{"n":` + deep + `}}`); p.code != 400 || !strings.Contains(p.body, `"too_deep"`) {
+		t.Errorf("a merge that ends past 64 levels: %d %.200s", p.code, p.body)
+	}
+	if p := patch(`{"data":null}`); p.code != 200 || strings.Contains(p.body, `"data"`) {
+		t.Errorf("null removes the value: %d %s", p.code, p.body)
+	}
+}
+
+// runAPIJSON is RunAPI's test of a JSON field, on a resource of its own.
+func runAPIJSON(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+	rs := []model.Resource{{Name: "sheet", Plural: "sheets", Fields: []model.Field{
+		{Name: "name", Type: model.String, MaxLength: 20}, {Name: "data", Type: model.JSON, Optional: true}}}}
+	h, err := rest.Handler(rs, mk(t, rs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiJSON(t, versioned(h))
 }
 
 // Post sends a JSON body to the API over s and returns the status and the body of the answer.

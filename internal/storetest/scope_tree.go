@@ -35,6 +35,9 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 			if str, ok := raw.(string); ok {
 				raw = model.NormalizeValue(f, str)
 			}
+			if f.Type == model.JSON {
+				raw = model.NormalizeJSON(raw)
+			}
 			rec[f.Name] = raw
 		}
 		rec = insert(t, s, "specimen", i+1, rec)

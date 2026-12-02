@@ -190,6 +190,14 @@ member of `Values`); an empty list, more than 200 values or a bad one (the answe
 A repeated value changes nothing. A cursor is opaque: it is valid only for the filters and the sort of the list it came from (used with other
 ones it is 400), and it is not promised across releases.
 
+### JSON
+
+`z0.JSON("data")` holds any JSON value (an object, an array, a string, a number or a boolean; `null` means absent) in a `jsonb` column. It takes `Optional`, `Immutable`, `Secret` and `Comment`; not `Filter`, `Sort`, `Unique`, `Enum` or `Default`: a [Hook](#hooks) checks its shape. A value is at most 1 MiB encoded and 64 levels deep; every fault is one item of one 400 `invalid_record`, at its own pointer (`/data/a/0`, code `too_deep`, `too_large`, `forbidden_character`, `wrong_type`). A repeated member name is a 400 `invalid_body` with its pointer, on REST, in a batch and through the MCP tool. Numbers stay exact: they are kept as text, written as PostgreSQL's numeric prints them (`1e2` is `100`, `-0` is `0`, `12.50` stays `12.50`), and a number over 1,000 digits once written out is refused. The members of an object come back sorted by name: the order a client sent them is not kept.
+
+A `PATCH` merges inside the value as RFC 7396 says, like the whole API: a member set to `null` is deleted, an object merges member by member, and an array or a scalar replaces what was there (`"data": null` removes the field). A merge that ends past the caps is refused with the faults of a write.
+
+A Hook sees the value as Go values and must write it back as the same: `map[string]any` for an object, `[]any` for an array, `string`, `bool`, `nil` for a `null` inside the value, and `json.Number` for every number (never `int` or `float64`: the value is then a 400 `wrong_type` at that member).
+
 ### Secret
 
 `Secret()` is for what the client sets and only the app reads back: the hash of a password, a TOTP key, a PIN. The value is written by a create, a replace or a patch, kept by the store, and seen by a Hook and a Rule (`rec`, `Request.Old`, `Request.New`). It is in no answer: not of the write that set it, nor of its replay with the same `Idempotency-Key` (the kept answer is cut before it is stored), a get, a list, an embedded target (`?expand=` cuts with the target's own Secret fields), a `/batch` result, a hypermedia document, an event, or the MCP tools. OpenAPI and `_fields` mark it `writeOnly: true`; it is required in the create schema only, because no answer has it. The length of a page and its `next` do not depend on the size of a Secret.
@@ -409,6 +417,8 @@ The same hook is in `examples/policy`, and runs there. The contract:
   never a 500, so its author learns at once. Where the actor cannot get the record it is the 404 of any refusal. A restore of a record that is
   live changes nothing and asks no hook. An idempotent replay (the same `Idempotency-Key`) runs no hook. The probe that draws a hypermedia
   document runs no hook, so a control may be offered that the hook refuses. `/batch` and the MCP `run` tool call the same code.
+
+A Hook that refuses a record can say which member is at fault: it returns a `z0.FieldError{Field: "/data/items/2/qty", Code: "too_small", Detail: "qty must be positive"}` (`Field` is a JSON Pointer into the record the Hook got), or several joined with `errors.Join`, possibly wrapped. The answer stays the 422 `hook_refused` and gains an `errors` member with one item (`field`, `code`, `detail`) for each, at most 20. A `FieldError` whose `Field` is empty or names nothing in the record is a bug of the Hook: it is logged and answered as a 500, never a 422 with no position. A plain error is answered as before. Each `Code` is cut to 64 bytes and each `Detail` to 512, ended by `…`: the client's answer does not depend on the size of a Hook's text.
 
 ### Moves
 

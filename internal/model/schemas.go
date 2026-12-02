@@ -57,7 +57,9 @@ func PatchSchema(r Resource) map[string]any {
 	props := map[string]any{}
 	for _, f := range r.Fields {
 		c := map[string]any(JSONSchema(f, true))
-		c["type"] = []string{Types[f.Type].Schema["type"].(string), "null"}
+		if t, ok := Types[f.Type].Schema["type"].(string); ok { // a JSON field has no type: any value, null included
+			c["type"] = []string{t, "null"}
+		}
 		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
 			vals := make([]any, 0, len(e)+1)
 			for _, v := range e {

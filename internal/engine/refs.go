@@ -71,7 +71,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 			}
 		}
 		if !seen {
-			errs = append(errs, FieldError{"/" + f.Name, model.CodeUnknownReference, fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
 		}
 	}
 	if errs == nil {

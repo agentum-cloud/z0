@@ -38,6 +38,7 @@ const (
 	CIDR      // an IP network, with no host bits set
 	Ref       // the id of a record of another resource, held by an edge
 	File      // the id of a row of z0_files: a file uploaded first and claimed by the record
+	JSON      // any JSON value, as jsonb: members sorted on every answer, numbers exact; no filter, sort or index
 	TypeCount // the number of types, not a type
 )
 
@@ -296,6 +297,13 @@ var Types = map[Type]typeInfo{
 		Schema:  map[string]any{"type": "string", "format": "uuid"},
 		Check:   str(false, func(s string) bool { _, ok := UUIDBytes(s); return ok }),
 		SqlType: "uuid", codec: uuidCodec, Normalize: strings.ToLower,
+	},
+	JSON: {
+		Name:    "json",
+		Form:    "a JSON value: an object, array, string, number or boolean",
+		Schema:  map[string]any{"description": "any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database", "x-z0-kind": "json"},
+		Check:   func(v any) bool { return JSONFaults(v) == nil },
+		SqlType: "jsonb", codec: jsonCodec, Strict: true, Unindexed: true,
 	},
 }
 

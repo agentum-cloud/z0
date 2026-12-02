@@ -28,6 +28,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		Decimal: "12.50",
 		IP:      "10.0.0.1",
 		CIDR:    "10.0.0.0/8",
+		JSON:    map[string]any{"a": []any{json.Number("1")}},
 	}
 	if len(Types) != int(TypeCount) {
 		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)

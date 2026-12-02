@@ -231,6 +231,9 @@ func (f Field) validateRules() error {
 			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its moves")
 		}
 	}
+	if err := f.jsonFault(); err != nil {
+		return err
+	}
 	if f.Generated && f.Default != nil {
 		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
 	}
@@ -249,6 +252,15 @@ func (f Field) validateRules() error {
 		case f.Unique:
 			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
 		}
+	}
+	return nil
+}
+
+// jsonFault is the fault of a JSON field that something else it declares would break: no list filters on its members, and a default
+// value is a shape a Hook checks.
+func (f Field) jsonFault() error {
+	if f.Type == JSON && (f.Filter || f.Default != nil) {
+		return fmt.Errorf("a JSON field cannot be Filter or have a Default: a Hook checks its shape, and no list filters on its members")
 	}
 	return nil
 }
@@ -332,6 +344,7 @@ const (
 	CodeTooSmall        = "too_small"           // a number below Min
 	CodeTooLarge        = "too_large"           // a number above Max
 	CodeForbidden       = "forbidden_character" // a control character or a bidirectional override in text
+	CodeTooDeep         = "too_deep"            // a JSON value nested deeper than MaxJSONDepth
 	CodeInvalidID       = "invalid_id"          // an id a client chose that is not a UUID version 4
 	CodeImmutable       = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
 	CodeGenerated       = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
@@ -343,4 +356,4 @@ const (
 const CodeUnknownReference = "unknown_reference"
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeMoveRefused}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeMoveRefused}

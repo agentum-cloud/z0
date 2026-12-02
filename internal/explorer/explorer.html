@@ -194,7 +194,7 @@ function documentView(doc, parentFields) {
 }
 
 // The input kind of each type of z0 (a test holds the table to model.Types); a bool is not here: inputFor draws it as a select.
-const KINDS = { string: "text", int: "number", time: "text", email: "email", phone: "tel", url: "url", domain: "text", text: "text", date: "date", decimal: "text", ip: "text", cidr: "text", ref: "text", file: "text" };
+const KINDS = { string: "text", int: "number", time: "text", email: "email", phone: "tel", url: "url", domain: "text", text: "text", date: "date", decimal: "text", ip: "text", cidr: "text", ref: "text", file: "text", json: "text" };
 
 function inputFor(f, initial) {
   const value = initial !== undefined ? initial : f.default;
@@ -228,7 +228,7 @@ function inputFor(f, initial) {
     if (f.maximum !== undefined && kind === "number") input.max = f.maximum;
     if (f.type === "time") input.placeholder = "2026-11-27T08:00:00Z";
     if (f.type === "decimal") input.placeholder = "12.50";
-    if (value !== undefined && value !== null) input.value = String(value);
+    if (value !== undefined && value !== null) input.value = f.type === "json" ? JSON.stringify(value) : String(value);
   }
   input.dataset.initial = input.value;
   return input;
@@ -237,6 +237,9 @@ function inputFor(f, initial) {
 function typed(f, raw) {
   if (f.type === "int") return Number(raw);
   if (f.type === "bool") return raw === "true";
+  if (f.type === "json") { // a JSON value typed as JSON; text that is not JSON is sent as it is, and the service says what it refuses
+    try { return JSON.parse(raw); } catch (e) { return raw; } // ponytail: a number past a double loses digits here; the page has no exact number reader
+  }
   return raw;
 }
 

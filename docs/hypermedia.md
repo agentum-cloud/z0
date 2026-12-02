@@ -175,9 +175,10 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `ip` | string | an IPv4 or IPv6 address with no zone, answered in its canonical form; a prefix such as `10.0.0.1/8` is refused |
 | `cidr` | string | an IP network such as `10.0.0.0/8`, with no host bits set |
 | `file` | object | a file id, shown as its metadata; controls `download_<field>`, `open_<field>` |
+| `json` | any value | numbers exact; object members answered sorted |
 | `ref` | string | the id of a live record of another resource (an edge): a UUID in lower case; a record that is not there or is deleted answers 400 `unknown_reference` |
 
-In a query string a value is its JSON form as text: a number in decimal, `true` or `false`, a time as above, a `date`, `decimal`, `ip` or `cidr` as it is.
+In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
@@ -234,7 +235,7 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `immutable` (a replace or a patch that would change an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable` (a File not yours to claim), `move_refused` (a write that is no declared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` field that names no live record; the problem has this code too, 400) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
+`too_large`, `too_deep` (a JSON value), `immutable` (a replace or a patch that would change an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable` (a File not yours to claim), `move_refused` (a write that is no declared move), `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` field that names no live record; the problem has this code too, 400) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
 bidirectional override or isolate; its `detail` names the code point); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says
 the form (`must be an RFC 3339 time with a zone, such as 2026-11-27T08:00:00Z`); a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a

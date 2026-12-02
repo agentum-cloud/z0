@@ -8,7 +8,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"log"
@@ -24,6 +23,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/version"
+	"github.com/agentum-cloud/z0/internal/wirejson"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -88,13 +89,28 @@ func New(zurl string, opts ...Option) (*mcp.Server, error) {
 			"its _links (rel and href; next, when present, is the next page: open that href) and its _controls (what run can do now). Read-only.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
 	}, s.open)
-	mcp.AddTool(srv, &mcp.Tool{
-		Name: "run",
+	runSchema, err := jsonschema.For[RunIn](nil)
+	if err != nil {
+		return nil, err
+	}
+	// run is added by the raw form, which gives the handler the arguments as the agent wrote them: the typed form decodes them to
+	// float64 (and re-encodes them for the defaults), which loses the digits of a number in a JSON field and keeps the last of a
+	// repeated member name. wirejson.Unmarshal keeps every number as written and refuses a repeated name, as the REST handler does.
+	srv.AddTool(&mcp.Tool{
+		Name:        "run",
+		InputSchema: runSchema,
 		Description: "Performs a control of a document. href: the document that shows the control (for an item of a list, the item's own href). " +
 			"control: its name. input: the body; build it from the _fields of the document. version: the etag you last saw of the record, " +
 			"required for update, patch, delete and restore. Returns the same as open, or a problem with its code and errors[].field. Changes data.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &yes, IdempotentHint: false, OpenWorldHint: &no},
-	}, s.run)
+	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var in RunIn
+		if err := wirejson.UnmarshalStrict(req.Params.Arguments, &in); err != nil {
+			return fail("the arguments are not valid: "+err.Error(), nil), nil
+		}
+		res, _, err := s.run(ctx, req, in)
+		return res, err
+	})
 	return srv, nil
 }
 
@@ -216,7 +232,7 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 	r := reply{Status: res.StatusCode, ETag: res.Header.Get("ETag"), Location: res.Header.Get("Location"), URL: u.RequestURI()}
 	if len(raw) > 0 {
 		var doc any
-		if err := jsonv2.Unmarshal(raw, &doc); err != nil {
+		if err := wirejson.Unmarshal(raw, &doc); err != nil { // numbers stay json.Number: a JSON field's digits reach the agent as they are
 			doc = string(raw)
 		}
 		r.Document = doc
@@ -331,8 +347,8 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 				if x != "" {
 					q.Set(name, x)
 				}
-			case float64:
-				q.Set(name, number(x))
+			case json.Number:
+				q.Set(name, string(x))
 			case bool:
 				q.Set(name, strconv.FormatBool(x))
 			default:

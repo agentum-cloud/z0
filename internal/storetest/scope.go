@@ -22,6 +22,9 @@ func scopeMatchesStore(t *testing.T, s model.Store) {
 			if str, ok := raw.(string); ok {
 				raw = model.NormalizeValue(f, str)
 			}
+			if f.Type == model.JSON {
+				raw = model.NormalizeJSON(raw)
+			}
 			rec[f.Name] = raw
 		}
 		rec["id"] = rec["v_ref"] // the Ref names the record itself, so its target exists
@@ -40,6 +43,9 @@ func scopeMatchesStore(t *testing.T, s model.Store) {
 	}
 	var filters [][]model.Where
 	for _, f := range specimen.Fields {
+		if f.Type == model.JSON {
+			continue // no comparison reads a JSON field
+		}
 		v0, v1 := seeds[0][f.Name], seeds[1][f.Name]
 		filters = append(filters, []model.Where{flt(f.Name, f.Type, model.Eq, v0)}, []model.Where{flt(f.Name, f.Type, model.Eq, v1)},
 			[]model.Where{flt(f.Name, f.Type, model.In, []any{v0, v1})}, []model.Where{flt(f.Name, f.Type, model.In, []any{v1})})

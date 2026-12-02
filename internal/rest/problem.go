@@ -121,8 +121,15 @@ func errorItems(err error, status int, code, detail string) []map[string]any {
 		return it
 	}
 	var inv *engine.Invalid
+	var hr *engine.HookRefusal
 	var ce *model.ConflictError
 	switch {
+	case errors.As(err, &hr) && len(hr.Errs) > 0:
+		var items []map[string]any
+		for _, fe := range hr.Errs {
+			items = append(items, item(fe.Field, cmp.Or(fe.Code, code), fe.Detail))
+		}
+		return items
 	case errors.As(err, &inv) && len(inv.Errs) > 0:
 		var items []map[string]any
 		for _, fe := range inv.Errs {

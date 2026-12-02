@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -16,7 +17,12 @@ import (
 
 // HookRefusal is a write the hook of the resource refused: Msg is the text of the error it returned, which the API sends to the
 // client as a 422.
-type HookRefusal struct{ Msg string }
+//
+// Errs says where, when the hook returned z0.FieldError values: each pointer resolves in the record the hook was given.
+type HookRefusal struct {
+	Msg  string
+	Errs []model.FieldError
+}
 
 func (e *HookRefusal) Error() string { return e.Msg }
 
@@ -28,10 +34,9 @@ func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Reque
 	if r.Hook == nil {
 		return rec, nil
 	}
-	// Copies, so that the hook cannot change the stored record or keep a map that becomes it. They are shallow: no field type holds a
-	// nested value (a deep copy comes when a JSON or an array type exists).
-	next := maps.Clone(rec)
-	req.Old = maps.Clone(req.Old)
+	// Deep copies, so that the hook cannot change the stored record, a JSON value inside it, or keep a map that becomes it.
+	next := model.CloneRecord(rec)
+	req.Old = model.CloneRecord(req.Old)
 	if err := callHook(ctx, tx, r, req, next); err != nil {
 		return nil, err
 	}
@@ -64,7 +69,7 @@ func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Reque
 	if err := check(r, user, unchanged); err != nil {
 		return nil, err
 	}
-	return maps.Clone(next), nil // the hook may still hold next: the record the engine stores is another map
+	return model.CloneRecord(next), nil // the hook may still hold next: the record the engine stores is another map
 }
 
 // hookReader is the Reader a hook reads through: the transaction of the write, raw, with no memo (a record the write or an earlier
@@ -100,13 +105,13 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 	}
 	ctx = context.WithValue(ctx, queueKey{}, (*queue)(nil)) // a delete and a restore write nothing: their Writer answers ErrNoWriter
 	req.Old = old
-	old = maps.Clone(old) // without the writers, which the hook sees as req.Writers
+	old = model.CloneRecord(old) // without the writers, which the hook sees as req.Writers
 	delete(old, model.WritersField)
-	rec := maps.Clone(old)
+	rec := model.CloneRecord(old)
 	if err := callHook(ctx, tx, r, req, rec); err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(rec, old) { // shallow, as the copy is: no field type holds a nested value
+	if !reflect.DeepEqual(rec, old) { // both are deep copies, so a change inside a JSON value shows
 		slog.ErrorContext(ctx, "z0: the hook changed the record of a "+string(req.Op)+": it may only refuse", "resource", r.Name, "op", req.Op)
 		return &HookRefusal{Msg: "the hook may only refuse a " + string(req.Op)}
 	}
@@ -146,7 +151,31 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		if _, ok := errors.AsType[*model.ScopeError](err); ok { // z0.InsufficientScope: refused as the rule's scope refusal is
 			return &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
 		}
+		if fes := model.FieldErrors(err); len(fes) > 0 {
+			return fieldRefusal(ctx, r, req, rec, err, fes)
+		}
 		return &HookRefusal{Msg: err.Error()}
 	}
 	return nil
+}
+
+// fieldRefusal is the refusal of a hook that returned z0.FieldError values: a *HookRefusal that lists them (at most MaxFaults). A
+// pointer that is empty or does not resolve in rec is the hook's bug, never a client's: it is logged and the answer is a plain error
+// (a 500), so no answer names no member.
+func fieldRefusal(ctx context.Context, r model.Resource, req model.Request, rec model.Record, err error, fes []model.FieldError) error {
+	for _, fe := range fes {
+		if !model.ResolvePointer(rec, fe.Field) {
+			slog.ErrorContext(ctx, "z0: the hook returned a FieldError whose pointer does not resolve in the record", "resource", r.Name, "op", req.Op, "pointer", fe.Field)
+			return errors.New("z0: a hook refused with a field error that names no member of the record")
+		}
+	}
+	shown := make([]model.FieldError, 0, MaxFaults) // what the client sees: at most MaxFaults, each cut to a bound the hook does not set
+	for _, fe := range fes[:min(len(fes), MaxFaults)] {
+		shown = append(shown, model.FieldError{Field: fe.Field, Code: model.CapText(fe.Code, model.MaxFieldCode), Detail: model.CapText(fe.Detail, model.MaxFieldDetail)})
+	}
+	msg := shown[0].Detail
+	if len(fes) > 1 {
+		msg = fmt.Sprintf("%d fields are refused; see errors", len(fes))
+	}
+	return &HookRefusal{Msg: msg, Errs: shown}
 }

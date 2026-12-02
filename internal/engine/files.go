@@ -48,7 +48,7 @@ func claimFiles(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 			return err
 		}
 		if !claimed {
-			errs = append(errs, FieldError{"/" + f.Name, model.CodeFileUnavailable, "field " + `"` + f.Name + `"` + " must name a file you uploaded that no record holds yet and that the field takes"})
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeFileUnavailable, Detail: "field " + `"` + f.Name + `"` + " must name a file you uploaded that no record holds yet and that the field takes"})
 		}
 	}
 	if errs == nil {
