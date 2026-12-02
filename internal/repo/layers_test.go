@@ -25,7 +25,7 @@ var pkgLayer = map[string]int{
 	"internal/version": -1, "internal/wirejson": -1, "internal/affected": 8, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
 	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 0,
-	"internal/storetest": 4, ".": 5,
+	"internal/storetest": 4, ".": 5, "storagetest": 6,
 	"cmd/z0": 6, "examples/orders/z0/schema": 6, "examples/orders": 7, "examples/memberships/z0/schema": 6, "examples/memberships": 7, "examples/policy": 6, "examples/outbox": 6, "examples/flow": 6, "examples/relations": 6, "internal/repo": 8,
 }
 
@@ -38,7 +38,7 @@ var leaves = []string{"internal/memstore", "internal/postgres", "internal/migrat
 // with the DDL of internal/migrate, a package of the same layer, and one test serves a handler over a store that fails. The tests of
 // the engine run its rules on the memory store, which no layer below the engine could give them.
 var testMay = map[string][]string{
-	"":                  {"internal/storetest"},
+	"":                  {"internal/storetest", "storagetest"},
 	"internal/postgres": {"internal/migrate", "internal/rest"},
 	"internal/engine":   {"internal/memstore"},
 }
@@ -124,7 +124,8 @@ func TestLayers(t *testing.T) {
 	}
 }
 
-// rootModule is the module of the facade; a module of contrib/ may import its root package and nothing else of it.
+// rootModule is the module of the facade; a module of contrib/ may import its root package and the contract tests of an adapter
+// (storagetest), nothing else of it.
 const rootModule = "github.com/agentum-cloud/z0"
 
 // internalImports returns one line for each import, in a package of a module of its own or its tests, of a package of the root
@@ -135,8 +136,8 @@ func internalImports(pkgs []listedPkg) []string {
 	for _, p := range pkgs {
 		for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
 			for _, imp := range list {
-				if strings.HasPrefix(imp, rootModule+"/") && imp != p.Module.Path && !strings.HasPrefix(imp, p.Module.Path+"/") {
-					bad = append(bad, fmt.Sprintf("package %s imports %s: a module of contrib/ may import only %s", p.ImportPath, imp, rootModule))
+				if strings.HasPrefix(imp, rootModule+"/") && imp != rootModule+"/storagetest" && imp != p.Module.Path && !strings.HasPrefix(imp, p.Module.Path+"/") {
+					bad = append(bad, fmt.Sprintf("package %s imports %s: a module of contrib/ may import only %s and %s/storagetest", p.ImportPath, imp, rootModule, rootModule))
 				}
 			}
 		}
@@ -145,7 +146,7 @@ func internalImports(pkgs []listedPkg) []string {
 	return bad
 }
 
-// TestContribImportsOnlyTheRoot: no module of contrib/ imports a package of z0 but the root.
+// TestContribImportsOnlyTheRoot: no module of contrib/ imports a package of z0 but the root and storagetest.
 func TestContribImportsOnlyTheRoot(t *testing.T) {
 	mods, err := filepath.Glob("../../contrib/*/go.mod")
 	if err != nil || len(mods) == 0 {

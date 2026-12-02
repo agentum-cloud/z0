@@ -2,6 +2,12 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Added
+
+- `contrib/storage-s3` and `storagetest` (Experimental): `s3storage.New(ctx, s3storage.Config{Bucket, Endpoint, Region, PathStyle})` is a `z0.Storage` over S3 or MinIO (gocloud.dev/blob, in a module of its own; the core gains no dependency); the key is the file id, credentials come only from the AWS SDK's chain; `storagetest.Run` is the contract suite every adapter passes (PostgreSQL, memory and S3 run it). `bin/licenses` writes `THIRD_PARTY.md` per module, and the gate checks every contrib module and needs MinIO (`Z0_REQUIRE_S3=1`).
+
 ## v0.4.0 - 2026-12-02
 
 ### Breaking

@@ -16,6 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -51,63 +52,12 @@ func chunks(t *testing.T, db *pgxpool.Pool, id string) (n int) {
 	return n
 }
 
-// the bytes of 0, 1, one chunk, a chunk and one byte and 20 MiB go in and come out the same, with their sha256 and their size
-func TestFilesRoundTrip(t *testing.T) {
-	f, db := filesOver(t)
-	for _, size := range []int{0, 1, model.ChunkSize, model.ChunkSize + 1, 20 << 20} {
-		id := fileRow(t, db, model.FilePending)
-		body := random(size)
-		n, sum, err := f.Put(t.Context(), id, bytes.NewReader(body))
-		want := sha256.Sum256(body)
-		if err != nil || n != int64(size) || sum != hex.EncodeToString(want[:]) {
-			t.Fatalf("size %d: Put = %d %s %v", size, n, sum, err)
-		}
-		r, err := f.Open(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := io.ReadAll(r)
-		if err != nil || !bytes.Equal(got, body) {
-			t.Fatalf("size %d: read back %d bytes, %v", size, len(got), err)
-		}
-		_ = r.Close()
-	}
-}
-
-// Open seeks across chunks: a read that starts in the middle of one chunk and ends in the next, one from the end, one past it
-func TestFilesOpenSeeks(t *testing.T) {
-	f, db := filesOver(t)
-	id := fileRow(t, db, model.FilePending)
-	body := random(2*model.ChunkSize + 100)
-	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(body)); err != nil {
-		t.Fatal(err)
-	}
-	r, err := f.Open(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	at := int64(model.ChunkSize - 10)
-	if pos, err := r.Seek(at, io.SeekStart); err != nil || pos != at {
-		t.Fatalf("Seek = %d %v", pos, err)
-	}
-	got := make([]byte, 30)
-	if _, err := io.ReadFull(r, got); err != nil || !bytes.Equal(got, body[at:at+30]) {
-		t.Fatalf("read across a chunk boundary: %v", err)
-	}
-	if pos, _ := r.Seek(-5, io.SeekEnd); pos != int64(len(body))-5 {
-		t.Fatalf("Seek from the end = %d", pos)
-	}
-	tail, _ := io.ReadAll(r)
-	if !bytes.Equal(tail, body[len(body)-5:]) {
-		t.Fatal("the last five bytes differ")
-	}
-	if _, err := r.Seek(int64(len(body))+9, io.SeekStart); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := r.Read(got); n != 0 || err != io.EOF {
-		t.Fatalf("a read past the end = %d %v", n, err)
-	}
+// every Storage adapter passes the contract of z0/storagetest; here each new id comes with a pending row, as the core makes it
+func TestFilesContract(t *testing.T) {
+	storagetest.Run(t, func(t *testing.T) (storagetest.Storage, func() string) {
+		f, db := filesOver(t)
+		return f, func() string { return fileRow(t, db, model.FilePending) }
+	})
 }
 
 // bytes land only while the row is pending: a chunk after the row is doomed writes nothing, and nor does one for a row that is not there

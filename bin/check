@@ -16,6 +16,8 @@
 # compiles through the go command (go build, go vet, go run), so a cached pass could hide a failure.
 set -eu
 export Z0_REQUIRE_PG=1
+# MinIO (compose.yaml, 127.0.0.1:9464; Z0_TEST_S3 overrides) for contrib/storage-s3: a missing server fails the gate, never skips.
+export Z0_REQUIRE_S3=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
 fast=0 base=origin/develop
@@ -33,6 +35,7 @@ echo "go vet";        go vet ./...
 echo "golangci-lint"; golangci-lint run ./...
 echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
 echo "licenses";      bin/licenses -check
+for m in storage-s3; do echo "licenses contrib/$m"; bin/licenses -check "contrib/$m"; done
 echo "generate";      go run ./cmd/z0 generate -check ./examples/orders/z0/schema
 if [ "$fast" = 1 ]; then
 	plan=$(go run ./internal/affected "$base")
@@ -46,7 +49,7 @@ fi
 # the tests of a module run in the full gate and when --fast says the change reaches it; its vet and lint always run
 wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
 # each module of contrib/ is a module of its own (z0 must not depend on Casbin or a JOSE library): ./... above does not reach them
-for m in casbin oidc identity settings; do
+for m in casbin oidc identity settings storage-s3; do
 	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./...)
 	if wanted "contrib/$m"; then (cd "contrib/$m" && go test -race -count=1 ./...); fi
 done
