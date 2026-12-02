@@ -14,7 +14,7 @@ Hook and a Rule and no SQL: it needs no migration of its own, only the table of 
 ## Behaviour
 
 - A set of a low-impact key is in force at once, held to the bounds of the release that serves it. Reset removes the override and never writes the default.
-- A write of a `HighImpact` key is a proposal beside the value in force; a person confirms (`PATCH {"proposal":"none","proposed_value":...}`) or rejects it. Only a person confirms (never an agent, a service or an unknown kind); with `settings.confirm.separate_person` on, neither does anyone who proposed.
+- A write of a `HighImpact` key is a proposal beside the value in force; a person confirms (`PATCH {"proposal":"none","proposed_value":...}`) or rejects it. Only a person confirms or rejects (never an agent, a service or an unknown kind); with `settings.confirm.separate_person` on, a proposer does not confirm, but may always withdraw (reject) their own proposal.
 - Scopes: `settings:read` reads, `settings:update` writes (or the `Scope` of the declaration), `settings:reveal` shows and writes a `Redacted` value. A reader without reveal does not see the row at all, and a caller who lacks a scope of a write gets the 403 `insufficient_scope` naming `settings:update` and `settings:reveal` for every key and value (the 404 of an absent id for a record the caller may not read), under any Policy. An app with its own Policy decides who reads and who confirms.
 - What the module does not do: docs/settings.md, "What the module does not do".
 

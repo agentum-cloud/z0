@@ -114,7 +114,7 @@ func (Setting) Hook() z0.Hook {
 		if err := propose(ctx, req, rec, info); err != nil {
 			return err
 		}
-		return confirmable(ctx, req.Old, rec)
+		return confirmable(ctx, req.Resource, req.Old, rec)
 	}
 }
 
@@ -188,37 +188,60 @@ func propose(ctx context.Context, req z0.Request, rec map[string]any, info z0.Se
 	return nil
 }
 
-// confirmable refuses a write that ends a pending proposal with none (a confirm, whatever the route) when the caller may not confirm: only
-// a person does (not an agent, a service or an unknown kind), and with the separation on not anyone who proposed it either, nor anyone
-// when the proposers cannot be read. The Rule asks the same, so each side holds without the other.
-func confirmable(ctx context.Context, old, rec map[string]any) error {
-	if str(old, "proposal") != "set" && str(old, "proposal") != "reset" || str(rec, "proposal") != "none" {
+// confirmable refuses a write that ends a pending proposal (a confirm with proposal none, a reject with rejected, whatever the route) when
+// the caller may not: only a person does (not an agent, a service or an unknown kind), and with the separation on not anyone who proposed
+// it either, nor anyone when the proposers cannot be read; the proposer may always withdraw (reject) their own proposal. The separation is read through the Reader of the decision's transaction, never
+// from the one-second snapshot, so a switch committed a moment ago binds at once. The Rule asks the same, so each side holds without the other.
+func confirmable(ctx context.Context, resource string, old, rec map[string]any) error {
+	verb := map[string]string{"none": "confirm", "rejected": "reject"}[str(rec, "proposal")]
+	if verb == "" || str(old, "proposal") != "set" && str(old, "proposal") != "reset" {
 		return nil
 	}
 	p := principal(ctx)
 	if !isPerson(p) {
-		return errors.New(errNotPerson)
+		return fmt.Errorf("%s_refused: only a person %ss a high-impact change: an agent, a service or an unknown kind never does", verb, verb)
 	}
-	if ConfirmSeparatePerson.Get(ctx) && (!readable(old) || shares(p, old)) {
-		return errors.New("confirm_refused: with settings.confirm.separate_person on, a person other than the proposer confirms, and the proposers must be readable")
+	sep, err := separateInTx(z0.ReaderFrom(ctx), resource)
+	if err != nil {
+		return err
+	}
+	withdrawal := verb == "reject" && shares(p, old) // the proposer may always withdraw
+	if sep && !withdrawal && (!readable(old) || shares(p, old)) {
+		return fmt.Errorf("%s_refused: with settings.confirm.separate_person on, a person other than the proposer %ss, and the proposers must be readable", verb, verb)
 	}
 	return nil
 }
 
+// separateInTx is whether the separation is on now: the stored override of ConfirmSeparatePerson read through rd (the reader of the
+// decision's transaction), or the default when none is in force. A value that does not decode as a bool reads as on: failing open would
+// let a proposer confirm.
+func separateInTx(rd z0.Reader, resource string) (bool, error) {
+	rows, err := rd.List(resource, 1, z0.Eq("key", ConfirmSeparatePerson.Key))
+	if err != nil {
+		return false, err // the database's: a serialization failure is retried
+	}
+	if len(rows) == 0 || str(rows[0], "status") != "active" {
+		return ConfirmSeparatePerson.Default, nil
+	}
+	var on *bool // a null decodes to no value and no error: it reads as on too
+	if json.Unmarshal([]byte(str(rows[0], "value")), &on) != nil || on == nil {
+		return true, nil
+	}
+	return *on, nil
+}
+
 func principal(ctx context.Context) z0.Principal { p, _ := z0.PrincipalFrom(ctx); return p }
 
-const errNotPerson = "confirm_refused: only a person confirms a high-impact change: an agent, a service or an unknown kind never does"
-
-// isPerson is whether p may confirm: the kind is a person and no agent acts for it.
+// isPerson is whether p may confirm or reject: the kind is a person and no agent acts for it.
 func isPerson(p z0.Principal) bool { return p.Kind == z0.KindPerson && p.Via == "" }
 
 // Policy is the default rule. A read needs a token with settings:read, and the value of a Redacted setting needs settings:reveal: a
 // reader without it does not see the row at all (a hidden row is a 404 to get, absent from a list, an expansion, a batch, MCP and
 // the history, which all ask this rule). A write needs the scope the declaration names, and a Redacted key the reveal scope too (the
-// answer holds the value). Only a person confirms: an agent, a service and an unknown kind are refused, and the proposer too when
+// answer holds the value). Only a person confirms or rejects: an agent, a service and an unknown kind are refused, and the proposer too when
 // ConfirmSeparatePerson is on.
 func (Setting) Policy() z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 		p, ok := z0.PrincipalFrom(ctx)
 		if !ok {
 			return z0.Deny(), nil
@@ -251,13 +274,18 @@ func (Setting) Policy() z0.Rule {
 				return z0.Decision{}, err
 			}
 		}
-		if req.Move == "confirm" {
+		if req.Move == "confirm" || req.Move == "reject" {
 			if !isPerson(p) {
 				return z0.Deny(), nil
 			}
-			if ConfirmSeparatePerson.Get(ctx) {
+			sep, err := separateInTx(rd, req.Resource)
+			if err != nil {
+				return z0.Decision{}, err
+			}
+			withdrawal := req.Move == "reject" && shares(p, req.Old) // the proposer may always withdraw
+			if sep && !withdrawal {
 				if !readable(req.Old) {
-					return z0.Decision{}, errors.New("settings: the proposers of this proposal cannot be read, so nobody may confirm it while settings.confirm.separate_person is on: propose it again")
+					return z0.Decision{}, errors.New("settings: the proposers of this proposal cannot be read, so nobody may confirm or reject it while settings.confirm.separate_person is on: propose it again")
 				}
 				if shares(p, req.Old) {
 					return z0.Deny(), nil
