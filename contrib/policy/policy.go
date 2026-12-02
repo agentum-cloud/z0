@@ -70,8 +70,8 @@ func (PolicyVersion) Fields() []z0.Field {
 		z0.String("reason").MinLen(1).MaxLen(500).Comment("Why this change."),
 		z0.JSON("document").Comment("The tables, the meta rows and the cases: at most 256 KB, schema 1."),
 		z0.String("digest").MaxLen(64).Generated().Comment("The sha256 of the document, given by the database."),
-		z0.String("catalogue_hash").MaxLen(64).Generated().Comment("The hash of the catalogue the check ran against."),
-		z0.JSON("report").Generated().Comment("What the check found."),
+		z0.String("catalogue_hash").MaxLen(64).Optional().Comment("The hash of the catalogue the check ran against, set by the check."),
+		z0.JSON("report").Optional().Comment("What the check found, set by the check."),
 		z0.String("report_digest").MaxLen(64).Generated().Comment("The sha256 of the report and the catalogue hash: what an approval is bound to, made by the database."),
 		z0.Enum("status").Values(StatusDraft, StatusChecked, StatusActive, StatusRetired, StatusDiscarded).Default(StatusDraft).Strict().Filter(),
 	}
@@ -85,7 +85,7 @@ func (PolicyVersion) Edges() []z0.Edge {
 // Moves are the edges of status; the lifecycle gives them their Hook, and every one is refused to a direct request until then.
 func (PolicyVersion) Moves() []z0.Move {
 	return []z0.Move{
-		z0.MoveTo("check", "status", StatusChecked).From(StatusDraft),
+		z0.MoveTo("check", "status", StatusChecked).From(StatusDraft, StatusRetired),
 		z0.MoveTo("activate", "status", StatusActive).From(StatusChecked, StatusRetired).HighImpact(),
 		z0.MoveTo("retire", "status", StatusRetired).From(StatusActive),
 		z0.MoveTo("discard", "status", StatusDiscarded).From(StatusDraft, StatusChecked),
@@ -95,48 +95,83 @@ func (PolicyVersion) Moves() []z0.Move {
 // Hook reads the document of a version as it is saved: the strict decoder, and the catalogue when the resource has one; a refusal
 // names every fault at its pointer. A version past draft keeps the document it was checked with.
 func (PolicyVersion) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		if req.Op == z0.OpDelete || req.Op == z0.OpRestore {
 			return nil
 		}
-		raw, ok := rec["document"]
-		if !ok || raw == nil {
-			return errors.New("the document is required")
-		}
-		if req.Old != nil && req.Old["status"] != StatusDraft && !reflect.DeepEqual(req.Old["document"], raw) {
-			return errors.New("the document of a version that is no longer a draft does not change: write a new version")
-		}
-		b, err := json.Marshal(raw)
-		if err != nil {
+		if err := versionDocument(req, rec); err != nil {
 			return err
 		}
-		doc, err := ParseDocument(b)
-		if err == nil {
-			runningMu.Lock()
-			cat := running
-			runningMu.Unlock()
-			if cat == nil {
-				return errors.New("no catalogue: the app did not build its schemas with policy.Schemas, so a document cannot be checked and is not saved")
-			}
-			err = doc.Validate(cat)
+		return versionMove(ctx, req, rec) // the document is judged first: a move writes other records
+	}
+}
+
+// frozen are the fields of a version that no write changes once it is past draft: a check makes the report, the catalogue hash and the
+// digest of the report, a move makes the status, and nothing else is written. The database refuses it too (the triggers of the module's SQL).
+var frozen = []string{"title", "description", "tags", "reason", "document", "parent_id"}
+
+// changedContent names the first frozen field a write to a version past draft changes.
+func changedContent(old, rec map[string]any) string {
+	for _, k := range frozen {
+		a, _ := json.Marshal(old[k])
+		b, _ := json.Marshal(rec[k])
+		if string(a) != string(b) {
+			return k
 		}
-		if err != nil {
-			return err
+	}
+	return ""
+}
+
+// versionDocument is the part of the Hook that reads the document and the tags. The tags are read for a version of every status; a version
+// past draft is not written at all but by its checks and moves.
+func versionDocument(req z0.Request, rec map[string]any) error {
+	if err := versionTags(rec); err != nil {
+		return err
+	}
+	raw, ok := rec["document"]
+	if !ok || raw == nil {
+		return errors.New("the document is required")
+	}
+	if req.Old != nil && req.Old["status"] != StatusDraft {
+		if k := changedContent(req.Old, rec); k != "" {
+			return fmt.Errorf("the %s of a version that is no longer a draft does not change: write a new version", k)
 		}
-		if tags, ok := rec["tags"].([]any); ok {
-			if len(tags) > 16 {
-				return errors.New("tags: at most 16")
-			}
-			for _, t := range tags {
-				if s, ok := t.(string); !ok || s == "" || len(s) > 64 {
-					return fmt.Errorf("tags: each is 1 to 64 characters")
-				}
-			}
-		} else if rec["tags"] != nil {
+		return nil // it was checked when it was a draft
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	doc, err := ParseDocument(b)
+	if err == nil {
+		runningMu.Lock()
+		cat := running
+		runningMu.Unlock()
+		if cat == nil {
+			return errors.New("no catalogue: the app did not build its schemas with policy.Schemas, so a document cannot be checked and is not saved")
+		}
+		err = doc.Validate(cat)
+	}
+	return err
+}
+
+func versionTags(rec map[string]any) error {
+	tags, ok := rec["tags"].([]any)
+	if !ok {
+		if rec["tags"] != nil {
 			return errors.New("tags: a list of strings")
 		}
 		return nil
 	}
+	if len(tags) > 16 {
+		return errors.New("tags: at most 16")
+	}
+	for _, t := range tags {
+		if s, ok := t.(string); !ok || s == "" || len(s) > 64 {
+			return errors.New("tags: each is 1 to 64 characters")
+		}
+	}
+	return nil
 }
 
 // PolicyHead is the one row that says which version is in force and which was before it. A request reads it in its own transaction.
@@ -145,8 +180,10 @@ type PolicyHead struct{ z0.Schema }
 // Plural is policy_head: one row, so no plural.
 func (PolicyHead) Plural() string { return "policy_head" }
 
-// Fields: none; the row is two edges.
-func (PolicyHead) Fields() []z0.Field { return nil }
+// Fields: the head of the trail chain as of the last write of the head, kept by the database; the rest of the row is two edges.
+func (PolicyHead) Fields() []z0.Field {
+	return []z0.Field{z0.String("trail_hash").MaxLen(64).Optional().Generated().Comment("The hash of the last trail row, kept by the database at every write of the head.")}
+}
 
 // Edges: the active version and the one before it.
 func (PolicyHead) Edges() []z0.Edge {
@@ -165,7 +202,9 @@ func (PolicyApproval) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("report_digest").MaxLen(64).Generated().Comment("What the approval is bound to, copied from the version by the database."),
 		z0.String("reason").MinLen(1).MaxLen(500).Immutable(),
-		z0.String("request_id").MaxLen(128).Optional().Immutable(),
+		z0.String("request_id").MaxLen(128).Optional().Immutable().Comment("The id of the request that made the row, set by the server."),
+		z0.String("actor_kind").MaxLen(16).Optional().Immutable().Comment("The kind of the token that approved, set by the server."),
+		z0.String("via").MaxLen(255).Optional().Immutable().Comment("The agent that approved for the actor, set by the server."),
 	}
 }
 
@@ -188,7 +227,9 @@ func (PolicyActivation) Fields() []z0.Field {
 		z0.Enum("kind").Values("activate", "rollback", "seed", "break_glass").Immutable(),
 		z0.String("report_digest").MaxLen(64).Generated().Comment("The report digest of the version put in force, copied by the database."),
 		z0.String("reason").MinLen(1).MaxLen(500).Immutable(),
-		z0.String("request_id").MaxLen(128).Optional().Immutable(),
+		z0.String("request_id").MaxLen(128).Optional().Immutable().Comment("The id of the request that made the row, set by the server."),
+		z0.String("actor_kind").MaxLen(16).Optional().Immutable().Comment("The kind of the token that acted, set by the server (system for the seed)."),
+		z0.String("via").MaxLen(255).Optional().Immutable().Comment("The agent that acted for the actor, set by the server."),
 		z0.String("prev_hash").MaxLen(64).Generated().Comment("The hash of the row before, made by the database."),
 		z0.String("hash").MaxLen(64).Generated().Comment("The hash of the row and of prev_hash, made by the database."),
 	}
@@ -218,22 +259,45 @@ func Schemas(app []z0.Interface) ([]z0.Interface, error) {
 
 func slicesClone(s []z0.Interface) []z0.Interface { return append([]z0.Interface(nil), s...) }
 
-// closed is the Rule of every resource of the module until an active meta document says otherwise: it refuses every request of every
-// principal, reads included. Who may draft, read, approve or activate is data (the meta rows of the version in force, read from the head in
-// the request's transaction), never a rule written here: that reading comes with the lifecycle and the engine's wiring, and until it is
-// there the policy tables answer no direct request at all. The module's own writes go through no API.
-func closed() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Deny(), nil }
+// Policy is the engine's: see rule.
+func (PolicyVersion) Policy() z0.Rule { return rule }
+
+// Policy is the engine's: see rule.
+func (PolicyHead) Policy() z0.Rule { return rule }
+
+// Policy is the engine's: see rule.
+func (PolicyApproval) Policy() z0.Rule { return rule }
+
+// Policy is the engine's: see rule.
+func (PolicyActivation) Policy() z0.Rule { return rule }
+
+// Hook stamps who approved and the request: the kind of the token, the agent behind it and the id of the request, never what a body says.
+func (PolicyApproval) Hook() z0.Hook { return stampWho }
+
+// Hook stamps who acted and the request, and refuses a kind of row the API does not write: the seed and the operator's rows are made by
+// the server, not through a request.
+func (PolicyActivation) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpCreate && rec["kind"] != "activate" && rec["kind"] != "rollback" {
+			return errors.New("a trail row of this kind is not written through the API")
+		}
+		return stampWho(ctx, req, rec)
+	}
 }
 
-// Policy is closed: see closed.
-func (PolicyVersion) Policy() z0.Rule { return closed() }
+func stampWho(_ context.Context, req z0.Request, rec map[string]any) error {
+	if req.Op != z0.OpCreate {
+		return nil
+	}
+	rec["actor_kind"] = string(req.Kind)
+	rec["via"] = orNil(req.Via)
+	rec["request_id"] = orNil(req.ID)
+	return nil
+}
 
-// Policy is closed: see closed.
-func (PolicyHead) Policy() z0.Rule { return closed() }
-
-// Policy is closed: see closed.
-func (PolicyApproval) Policy() z0.Rule { return closed() }
-
-// Policy is closed: see closed.
-func (PolicyActivation) Policy() z0.Rule { return closed() }
+func orNil(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}

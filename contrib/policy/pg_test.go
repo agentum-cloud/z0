@@ -252,6 +252,7 @@ func TestDocumentWithNoActiveMetaEveryRequestIsRefusedOverPostgreSQL(t *testing.
 	okBy(t, c, "approval", `INSERT INTO policy_approvals (id, version, created_at, updated_at, created_by, reason, policy_version_id) VALUES (gen_random_uuid(), 1, now(), now(), 'ann', 'ok', $1)`, id)
 	okBy(t, c, "activate", `UPDATE policy_versions SET status = 'active' WHERE id = $1`, id)
 	okBy(t, c, "trail", `INSERT INTO policy_activations (id, version, created_at, updated_at, kind, reason, created_by, policy_version_id) VALUES (gen_random_uuid(), 1, now(), now(), 'activate', 'r', 'ann', $1)`, id)
+	okBy(t, c, "retire", `UPDATE policy_versions SET status = 'retired' WHERE id = $1`, id) // the head names a version that is not in force: nothing is
 	okBy(t, c, "head", `INSERT INTO policy_head (id, version, created_at, updated_at, active_id) VALUES (gen_random_uuid(), 1, now(), now(), $1)`, id)
 	_ = c.QueryRow(ctx, `SELECT id::text FROM policy_approvals`).Scan(&ap)
 	_ = c.QueryRow(ctx, `SELECT id::text FROM policy_activations`).Scan(&ac)

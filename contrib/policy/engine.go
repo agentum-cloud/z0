@@ -1,0 +1,502 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package policy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"sync"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/lifecycle"
+)
+
+// module is the name the decision moves of this module carry in the meta rows: policy.approve, policy.activate.
+const module = "policy"
+
+// Population is what the app knows of who exists now: the principals that could decide a change. The lock-out test at an activation and at
+// the seed counts them; it is the identity module's list once that module gives one.
+type Population func(ctx context.Context) ([]lifecycle.Present, error)
+
+var (
+	popMu      sync.Mutex
+	population Population
+)
+
+// WithPopulation gives the module the function that lists the principals present: the lock-out test of an activation and of the seed counts
+// them. The function is called at every activation and never cached here; one that reads through z0.ReaderFrom(ctx) reads in the transaction
+// of the request. With none given, an error, an empty list or a list nobody in it can change from, nothing is activated (fail closed).
+// z0 builds a resource's Hook and Rule from the type, never from a value an app holds, so the module cannot hold it per app: one population
+// for the process, and a second, different one is refused (nil clears it), as [Schemas] refuses a second catalogue. ponytail: one app of
+// the policy per process until the core hands the engine to a Hook or a Rule.
+func WithPopulation(f Population) error {
+	popMu.Lock()
+	defer popMu.Unlock()
+	if f != nil && population != nil {
+		return errors.New("policy: this process already has a population: the module is wired once per process, so no second app can count other people")
+	}
+	population = f
+	return nil
+}
+
+func present(ctx context.Context) ([]lifecycle.Present, error) {
+	popMu.Lock()
+	f := population
+	popMu.Unlock()
+	if f == nil {
+		return nil, errors.New("no population is given (policy.WithPopulation): the lock-out test cannot run, so nothing is activated")
+	}
+	return f(ctx)
+}
+
+// state is the version in force: the head read in the request's transaction, and the meta rows of its document.
+type state struct {
+	headID, activeID, previousID string
+	raw                          []byte // the document of the version in force
+	meta                         lifecycle.Meta
+}
+
+// loadState reads the head by its key and the version it names. No head, a head that names no active version, and a document of a schema
+// this code does not read all give nil: the module is closed. Only an error of the database is an error (a serialization failure is retried).
+func loadState(rd z0.Reader) (*state, error) {
+	rows, err := rd.List("policy_head", 1)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	head := rows[0]
+	id, _ := head["active_id"].(string)
+	if id == "" {
+		return nil, nil
+	}
+	v, ok, err := rd.Get("policy_version", id)
+	if err != nil || !ok || v["status"] != StatusActive {
+		return nil, err
+	}
+	raw, err := json.Marshal(v["document"])
+	if err != nil {
+		return nil, nil
+	}
+	doc, err := ParseDocument(raw)
+	if err != nil || doc.Schema != 1 {
+		return nil, nil
+	}
+	hid, _ := head["id"].(string)
+	prev, _ := head["previous_id"].(string)
+	return &state{headID: hid, activeID: id, previousID: prev, raw: raw, meta: toMeta(doc.Meta)}, nil
+}
+
+func toMeta(m Meta) lifecycle.Meta {
+	out := lifecycle.Meta{Who: m.Who, PersonOnly: m.PersonOnly, Classes: map[lifecycle.Class]lifecycle.ClassRule{}}
+	for name, c := range m.Classes {
+		out.Classes[lifecycle.Class(name)] = lifecycle.ClassRule{Need: c.Need, Apart: c.Apart, Moves: c.Moves}
+	}
+	return out
+}
+
+// classify is the class of a change of the active document into the candidate's, computed here from the two documents.
+func classify(active []byte, candidate any) lifecycle.Class {
+	b, err := json.Marshal(candidate)
+	if err != nil {
+		return lifecycle.ClassWidens
+	}
+	return lifecycle.Classify(classifier, active, b)
+}
+
+// classifier shows a change is ordinary (no table or meta row differs, only cases and words), meta (a meta row differs), or narrows (each
+// table row that went was an allow row, each that came is a deny row, every other thing is as it was). Anything else it cannot show.
+func classifier(old, next []byte) (lifecycle.Class, bool) {
+	o, err1 := ParseDocument(old)
+	n, err2 := ParseDocument(next)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	if !reflect.DeepEqual(o.Meta, n.Meta) {
+		return lifecycle.ClassMeta, true
+	}
+	if tablesEqual(o.Tables, n.Tables) {
+		return lifecycle.ClassOrdinary, true
+	}
+	if narrows(o.Tables, n.Tables) {
+		return lifecycle.ClassNarrows, true
+	}
+	return "", false
+}
+
+// plain is a row or a table without what no decision reads: the words, and where in the text it was written.
+func plainRow(r Row) Row {
+	r.Title, r.Description = "", ""
+	r.When = slices.Clone(r.When)
+	for i := range r.When {
+		r.When[i].Ptr = ""
+	}
+	return r
+}
+
+func plainTable(t Table) Table {
+	t.Title, t.Description, t.Rows = "", "", nil
+	return t
+}
+
+func rowsByKey(t Table) map[string]Row {
+	m := map[string]Row{}
+	for _, r := range t.Rows {
+		m[r.Key] = plainRow(r)
+	}
+	return m
+}
+
+func tablesEqual(a, b []Table) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return narrows(a, b) && narrows(b, a)
+}
+
+// narrows says that going from old to next only takes authority away: a table that went held only allow rows, a table that came only
+// deny rows, and in a table that stayed (the same but for its rows and words) each row that went was an allow row, each that came a deny row,
+// and a row that stayed did not change.
+func narrows(old, next []Table) bool {
+	nm := map[string]Table{}
+	for _, t := range next {
+		nm[t.Key] = t
+	}
+	om := map[string]Table{}
+	for _, t := range old {
+		om[t.Key] = t
+	}
+	for k, t := range om {
+		nt, ok := nm[k]
+		if !ok {
+			if slices.ContainsFunc(t.Rows, func(r Row) bool { return r.Effect != allow }) {
+				return false
+			}
+			continue
+		}
+		if !reflect.DeepEqual(plainTable(t), plainTable(nt)) {
+			return false
+		}
+		orows, nrows := rowsByKey(t), rowsByKey(nt)
+		for rk, r := range orows {
+			if nr, ok := nrows[rk]; ok {
+				if !reflect.DeepEqual(r, nr) {
+					return false
+				}
+			} else if r.Effect != allow {
+				return false
+			}
+		}
+		for rk, r := range nrows {
+			if _, ok := orows[rk]; !ok && r.Effect != deny {
+				return false
+			}
+		}
+	}
+	for k, t := range nm {
+		if _, ok := om[k]; !ok && slices.ContainsFunc(t.Rows, func(r Row) bool { return r.Effect != deny }) {
+			return false
+		}
+	}
+	return true
+}
+
+// catalogueHash is the hash of the catalogue a check ran against.
+func catalogueHash() (string, error) {
+	runningMu.Lock()
+	cat := running
+	runningMu.Unlock()
+	if cat == nil {
+		return "", errors.New("no catalogue")
+	}
+	b, err := json.Marshal(cat)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:]), nil
+}
+
+// rule is the Rule of the four resources: the meta rows of the version in force decide, read from the head in the transaction of the
+// request. Nothing here names a kind or a person: see authorize.
+func rule(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
+	ok, err := authorize(ctx, rd, req)
+	if err != nil || !ok {
+		return z0.Deny(), err
+	}
+	return z0.Allow(), nil
+}
+
+func scopeOf(req z0.Request, plural string) string {
+	switch {
+	case req.Move != "":
+		return plural + ":" + req.Move
+	case req.Op == z0.OpGet || req.Op == z0.OpList:
+		return plural + ":read"
+	case req.Op == z0.OpCreate:
+		return plural + ":create"
+	case req.Op == z0.OpDelete:
+		return plural + ":delete"
+	case req.Op == z0.OpRestore:
+		return plural + ":restore"
+	}
+	return plural + ":update"
+}
+
+// authorize is the one judgement of a request of the module. A request of a write the engine makes for its own move (it has an Outer) is
+// let through only when it is a step of that move and the move itself is allowed, judged again here. Otherwise the floor and the Who of the
+// meta rows come first, then the scope, then what the resource and the move need.
+func authorize(ctx context.Context, rd z0.Reader, req z0.Request) (bool, error) {
+	st, err := loadState(rd)
+	if err != nil || st == nil {
+		return false, err
+	}
+	p := lifecycle.Principal{Actor: req.Actor, Via: req.Via, Kind: req.Kind}
+	if req.Resource == "policy_version" && req.Move == "" && req.Old != nil && req.New != nil {
+		// z0 asks a write twice, with and without the name of its move. The unnamed ask is the move's only when the write changes nothing a move
+		// does not (no title, reason, tags, document or parent); a body that carries more is a plain edit, which is refused unless the version
+		// is a draft and the caller its writer, so it is never judged under the more permissive move.
+		if changedContent(req.Old, req.New) == "" {
+			req.Move = moveOf(req, req.New)
+		}
+	}
+	read := req.Op == z0.OpGet || req.Op == z0.OpList
+	if req.Outer != nil && !read { // a read of a step (a reference it names) is judged as any read
+		return authorizeStep(ctx, rd, st, req)
+	}
+	if lifecycle.MayDecide(lifecycle.Meta{}, p) != nil { // the floor
+		return false, nil
+	}
+	// the writer of a pending change may always withdraw it (discard it), whatever the meta rows say: only the floor holds for that, and only
+	// the writer withdraws (versionAllowed)
+	if (req.Move != "discard" || !writer(req, p.Actor)) && lifecycle.MayDecide(st.meta, p) != nil {
+		return false, nil
+	}
+	pr, ok := z0.PrincipalFrom(ctx)
+	plural := plurals[req.Resource]
+	if !ok || plural == "" || !z0.HoldsScope(pr.Scopes, scopeOf(req, plural)) {
+		return false, nil
+	}
+	switch req.Resource {
+	case "policy_head", "policy_activation":
+		return read, nil
+	case "policy_approval":
+		if req.Op == z0.OpCreate {
+			return approveAllowed(rd, st, req, p)
+		}
+		return read, nil
+	}
+	if read || req.Op == z0.OpCreate {
+		return true, nil // reading is the scope and the Who; a proposal is made by a principal that may decide (the writer's kind)
+	}
+	return versionAllowed(rd, st, req, p)
+}
+
+// plurals names the scope of each resource (the resources themselves are named in the singular).
+var plurals = map[string]string{"policy_version": "policy_versions", "policy_head": "policy_head", "policy_approval": "policy_approvals", "policy_activation": "policy_activations"}
+
+func writer(req z0.Request, actor string) bool {
+	return slices.ContainsFunc(req.Writers, func(a z0.Author) bool { return a.Actor == actor })
+}
+
+func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+// versionAllowed judges an edit and the moves of a version.
+func versionAllowed(rd z0.Reader, st *state, req z0.Request, p lifecycle.Principal) (bool, error) {
+	if req.Old == nil {
+		return false, nil
+	}
+	pending := req.Old["status"] == StatusDraft || req.Old["status"] == StatusChecked
+	switch req.Move {
+	case "":
+		// an edit: a draft only, and only a writer of it (a write to a checked version is its re-check, a move: see moveOf)
+		return req.Old["status"] == StatusDraft && writer(req, p.Actor), nil
+	case "check":
+		return true, nil
+	case "discard":
+		return pending && writer(req, p.Actor), nil // a withdraw: the writer's alone; nobody else's discard clears a change
+	case "activate":
+		return activateAllowed(rd, st, req, p)
+	}
+	return false, nil // retire is the engine's own step of an activation, never a request
+}
+
+// approvals reads the approvals of version id bound to digest: the rows that count for what the version is now.
+func approvals(rd z0.Reader, id, digest string) ([]lifecycle.Approval, error) {
+	rows, err := rd.List("policy_approval", 200, z0.Eq("policy_version_id", id), z0.Eq("report_digest", digest))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]lifecycle.Approval, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, lifecycle.Approval{Actor: str(r, "created_by"), Via: str(r, "via"), Kind: z0.ParseKind(str(r, "actor_kind"))})
+	}
+	return out, nil
+}
+
+func activateAllowed(rd z0.Reader, st *state, req z0.Request, p lifecycle.Principal) (bool, error) {
+	digest := str(req.Old, "report_digest")
+	if digest == "" {
+		return false, nil
+	}
+	c := classify(st.raw, req.Old["document"])
+	if lifecycle.Judge(st.meta, c, module+"."+lifecycle.Activate, module, p, req.Writers) != nil {
+		return false, nil
+	}
+	as, err := approvals(rd, str(req.Old, "id"), digest)
+	if err != nil {
+		return false, err
+	}
+	return lifecycle.Confirmations(st.meta, c, module, as, req.Writers) >= lifecycle.Need(st.meta, c), nil
+}
+
+// approveAllowed judges the creation of an approval of the version it names, as the meta rows of the version in force say.
+func approveAllowed(rd z0.Reader, st *state, req z0.Request, p lifecycle.Principal) (bool, error) {
+	id := str(req.New, "policy_version_id")
+	v, ok, err := rd.Get("policy_version", id)
+	if err != nil || !ok || (v["status"] != StatusChecked && v["status"] != StatusRetired) { // only a version a check made can be approved
+		return false, err
+	}
+	c := classify(st.raw, v["document"])
+	return lifecycle.Judge(st.meta, c, module+"."+lifecycle.Approve, module, p, authorsOf(v)) == nil, nil
+}
+
+// authorsOf reads the writers of a version as the Reader gives them.
+func authorsOf(v map[string]any) []z0.Author {
+	var out []z0.Author
+	list, _ := v["z0_writers"].([]any)
+	for _, w := range list {
+		if m, ok := w.(map[string]any); ok {
+			out = append(out, z0.Author{Actor: str(m, "actor"), Via: str(m, "via")})
+		}
+	}
+	return out
+}
+
+// authorizeStep lets through a write of an activation: the retirement of the version in force, the row of the trail and the move of the
+// head, each only as a step of the activate move of the version, which is judged again here, never by the resource alone.
+func authorizeStep(ctx context.Context, rd z0.Reader, st *state, req z0.Request) (bool, error) {
+	outer := *req.Outer
+	if outer.Resource != "policy_version" || outer.Move != lifecycle.Activate || outer.Outer != nil {
+		return false, nil
+	}
+	next := str(outer.Old, "id")
+	if req.Resource == "policy_version" { // the last step: the head already names the version, and the one before it is retired
+		return req.Move == "retire" && st.activeID == next && st.previousID == str(req.Old, "id"), nil
+	}
+	if ok, err := authorize(ctx, rd, outer); err != nil || !ok { // the move is judged again, by the version still in force
+		return false, err
+	}
+	switch req.Resource {
+	case "policy_activation":
+		k := str(req.New, "kind")
+		return req.Op == z0.OpCreate && (k == "activate" || k == "rollback") && str(req.New, "policy_version_id") == next && str(req.New, "from_version_id") == st.activeID, nil
+	case "policy_head":
+		return (req.Op == z0.OpPatch || req.Op == z0.OpUpdate) && str(req.Old, "id") == st.headID && str(req.New, "active_id") == next && str(req.New, "previous_id") == st.activeID, nil
+	}
+	return false, nil
+}
+
+// freshCheck is the check as it stands now: until the findings of a check exist it is the digest of the document, the version in force and
+// the head of the trail chain (every activation moves it, so a report made before an activation never matches again, even when the same
+// version is in force once more), with the hash of the catalogue. A stored report that differs was made against something that changed.
+func freshCheck(rd z0.Reader, old map[string]any) (map[string]any, string, error) {
+	active, trail := "", ""
+	rows, err := rd.List("policy_head", 1)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(rows) > 0 {
+		active, trail = str(rows[0], "active_id"), str(rows[0], "trail_hash")
+	}
+	hash, err := catalogueHash()
+	return map[string]any{"digest": str(old, "digest"), "active": active, "trail": trail}, hash, err
+}
+
+// moveOf is the move the record makes, as z0 will name it after the hook: the edge of status, and a version that stays checked is
+// checked again.
+func moveOf(req z0.Request, rec map[string]any) string {
+	if req.Old == nil {
+		return ""
+	}
+	to := str(rec, "status")
+	switch {
+	case to == str(req.Old, "status") && to == StatusChecked:
+		return "check"
+	case to == str(req.Old, "status"):
+		return ""
+	}
+	return map[string]string{StatusChecked: "check", StatusActive: "activate", StatusRetired: "retire", StatusDiscarded: "discard"}[to]
+}
+
+// versionMove is the part of the hook of a version that is the lifecycle: the report is made only by a check, and an activation re-runs
+// the check, tests the lock-out and writes its steps in the order status (the move itself), the one in force retired, the trail, the head.
+func versionMove(ctx context.Context, req z0.Request, rec map[string]any) error {
+	req.Move = moveOf(req, rec) // z0 names the move after the hook, so the hook reads it from the edge the record makes
+	var oldReport, oldHash any
+	if req.Old != nil {
+		oldReport, oldHash = req.Old["report"], req.Old["catalogue_hash"]
+	}
+	if req.Move != "check" && (!reflect.DeepEqual(rec["report"], oldReport) || !reflect.DeepEqual(rec["catalogue_hash"], oldHash)) {
+		return errors.New("the report and the catalogue hash are made by a check, never written")
+	}
+	if req.Move != "check" && req.Move != "activate" {
+		return nil
+	}
+	rd := z0.ReaderFrom(ctx)
+	if ok, err := authorize(ctx, rd, req); err != nil || !ok {
+		return err // refused: the rule says so after the hook, with no reason given
+	}
+	report, hash, err := freshCheck(rd, req.Old)
+	if err != nil {
+		return err
+	}
+	if req.Move == "check" {
+		rec["report"], rec["catalogue_hash"] = report, hash
+		return nil
+	}
+	if !reflect.DeepEqual(report, req.Old["report"]) || hash != str(req.Old, "catalogue_hash") {
+		return errors.New("the version in force or the catalogue changed since this version was checked: check it again, and have it approved again")
+	}
+	return activate(ctx, rd, req, rec)
+}
+
+func activate(ctx context.Context, rd z0.Reader, req z0.Request, rec map[string]any) error {
+	raw, err := json.Marshal(rec["document"])
+	if err != nil {
+		return err
+	}
+	doc, err := ParseDocument(raw)
+	if err != nil {
+		return err
+	}
+	people, err := present(ctx)
+	if err != nil {
+		return err
+	}
+	if err := lifecycle.LockOut(toMeta(doc.Meta), module, people); err != nil {
+		return err
+	}
+	st, err := loadState(rd)
+	if err != nil || st == nil {
+		return errors.Join(err, errors.New("no version is in force"))
+	}
+	kind := "activate"
+	if rows, err := rd.List("policy_activation", 1, z0.Eq("policy_version_id", str(req.Old, "id"))); err != nil {
+		return err
+	} else if len(rows) > 0 {
+		kind = "rollback"
+	}
+	w := z0.WriterFrom(ctx)
+	if _, err := w.Create("policy_activation", map[string]any{"kind": kind, "reason": str(req.Old, "reason"), "policy_version_id": str(req.Old, "id"), "from_version_id": st.activeID}); err != nil {
+		return err
+	}
+	if err := w.Patch("policy_head", st.headID, map[string]any{"active_id": str(req.Old, "id"), "previous_id": st.activeID}); err != nil {
+		return err
+	}
+	return w.Patch("policy_version", st.activeID, map[string]any{"status": StatusRetired})
+}

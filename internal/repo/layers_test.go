@@ -25,7 +25,7 @@ var pkgLayer = map[string]int{
 	"internal/version": -1, "internal/wirejson": -1, "internal/affected": 8, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2,
 	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 0,
-	"internal/storetest": 4, ".": 5, "storagetest": 6,
+	"internal/storetest": 4, ".": 5, "storagetest": 6, "lifecycle": 6,
 	"cmd/z0": 6, "examples/orders/z0/schema": 6, "examples/orders": 7, "examples/memberships/z0/schema": 6, "examples/memberships": 7, "examples/policy": 6, "examples/outbox": 6, "examples/flow": 6, "examples/relations": 6, "internal/repo": 8,
 }
 
@@ -136,8 +136,8 @@ func internalImports(pkgs []listedPkg) []string {
 	for _, p := range pkgs {
 		for _, list := range [][]string{p.Imports, p.TestImports, p.XTestImports} {
 			for _, imp := range list {
-				if strings.HasPrefix(imp, rootModule+"/") && imp != rootModule+"/storagetest" && imp != p.Module.Path && !strings.HasPrefix(imp, p.Module.Path+"/") {
-					bad = append(bad, fmt.Sprintf("package %s imports %s: a module of contrib/ may import only %s and %s/storagetest", p.ImportPath, imp, rootModule, rootModule))
+				if strings.HasPrefix(imp, rootModule+"/") && imp != rootModule+"/storagetest" && imp != rootModule+"/lifecycle" && imp != p.Module.Path && !strings.HasPrefix(imp, p.Module.Path+"/") {
+					bad = append(bad, fmt.Sprintf("package %s imports %s: a module of contrib/ may import only %s, %s/storagetest and %s/lifecycle", p.ImportPath, imp, rootModule, rootModule, rootModule))
 				}
 			}
 		}

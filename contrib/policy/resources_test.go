@@ -177,11 +177,18 @@ func TestDocumentWhatNamesWhoOrProvesWhatIsNeverTheClients(t *testing.T) {
 		"an actor":              {"/policy_activations", `{"kind":"activate","reason":"r",` + ver + `,"actor":"bob"}`},
 		"a digest":              {"/policy_versions", `{"title":"v","reason":"r","document":` + goldenDoc + `,"digest":"abc"}`},
 		"a number":              {"/policy_versions", `{"title":"v","reason":"r","document":` + goldenDoc + `,"number":9}`},
-		"a report":              {"/policy_versions", `{"title":"v","reason":"r","document":` + goldenDoc + `,"report":{}}`},
 	} {
 		if code, b, _ := send(t, "ann", "POST", url+c.path, c.body); code != 400 {
 			t.Errorf("%s: %d %s", name, code, b)
 		}
+	}
+}
+
+// A report is made by a check, so a body that carries one is refused by the Hook (a 422), as a number or a digest is by the field (a 400).
+func TestDocumentAReportIsNeverTheClients(t *testing.T) {
+	url := newApp(t)
+	if code, b, _ := send(t, "ann", "POST", url+"/policy_versions", `{"title":"v","reason":"r","document":`+goldenDoc+`,"report":{}}`); code != 422 {
+		t.Errorf("a report: %d %s", code, b)
 	}
 }
 
