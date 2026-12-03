@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,18 +42,20 @@ func Migrations() fs.FS {
 
 // Module is the identity module of one application. It is safe for concurrent use. Close stops its pruning goroutine.
 type Module struct {
-	pool  *pgxpool.Pool
-	cfg   Config
-	opt   options
-	hash  *hasher
-	thr   *throttle
-	dummy string
-	stop  context.CancelFunc
-	done  chan struct{}
-	life  lifetimes
-	live  atomic.Bool
-	bg    context.Context // ends at Close: the context of a Sender call
-	slots chan struct{}   // the Sender calls in flight
+	pool   *pgxpool.Pool
+	cfg    Config
+	opt    options
+	hash   *hasher
+	thr    *throttle
+	dummy  string
+	stop   context.CancelFunc
+	done   chan struct{}
+	life   lifetimes
+	keys   keySettings
+	opened sync.Map // kid -> *jose.Private: the private keys opened with the key encryption key
+	live   atomic.Bool
+	bg     context.Context // ends at Close: the context of a Sender call
+	slots  chan struct{}   // the Sender calls in flight
 }
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
@@ -79,13 +82,36 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if !keyKind {
 		return nil, errors.New("identity: the column public.api_keys.kind does not exist: run z0 migrate diff and apply it (the resource APIKey has a field kind)")
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	if cfg.Issuer != "" && len(opt.kek) != 32 {
+		return nil, errors.New("identity: Config.Issuer needs WithKeyEncryptionKey, 32 random bytes kept outside the database: the module has no default key")
+	}
+	if cfg.Issuer != "" {
+		var keys bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.signing_keys_one_live') AND indisvalid)`).Scan(&keys); err != nil {
+			return nil, fmt.Errorf("identity: %w", err)
+		}
+		if !keys {
+			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql and 20261203000004_identity_signing_keys_index.sql of identity.Migrations()")
+		}
+	}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
 		return nil, err
 	}
 	m.dummy = dummy
+	if m.provider() {
+		// The keys that exist are opened BEFORE a new one is made: with another key encryption key the start is refused and writes nothing.
+		if err := m.openKeys(ctx); err != nil {
+			return nil, err
+		}
+		for _, alg := range m.algs() {
+			if err := m.ensureActive(ctx, alg); err != nil {
+				return nil, fmt.Errorf("identity: the first signing key: %w", err)
+			}
+		}
+	}
 	pctx, stop := context.WithCancel(context.Background())
 	m.bg = pctx
 	m.stop, m.done = stop, make(chan struct{})
@@ -105,19 +131,24 @@ func (m *Module) Close() {
 
 // Resources are the schema types the module declares: add them to the list given to z0.New or z0.Run, or declare your own User
 // that embeds [User] instead.
-func (m *Module) Resources() []z0.Interface { return []z0.Interface{User{}, APIKey{}} }
+func (m *Module) Resources() []z0.Interface {
+	if m.provider() {
+		return []z0.Interface{User{}, APIKey{}, SigningKey{}}
+	}
+	return []z0.Interface{User{}, APIKey{}}
+}
 
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes): z0.WithPublic and z0.WithDocs for the routes that need
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(m.life.all()...)}
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(append(m.life.all(), m.keys.maxAge, m.keys.retired)...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	return []string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}
+	return append([]string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
 }
 
 // Public is the handler of those paths.
@@ -129,6 +160,13 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.revoke)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
+	if m.provider() {
+		mux.HandleFunc("GET "+jwksPath, m.jwks)
+		doc := m.serveMetadata(m.metadata())
+		for _, p := range m.providerPaths()[1:] {
+			mux.HandleFunc("GET "+p, doc)
+		}
+	}
 	return mux
 }
 

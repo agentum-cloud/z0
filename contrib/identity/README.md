@@ -137,6 +137,10 @@ you: run it from a timer. The rows of a hard-deleted user go with the user (a ca
 (`revokeAllOf`: access, refresh and keys) and a change (`revokeOthers`: every session but the caller's, keeps keys) are written and tested
 here and wired by the password reset and change flows.
 
+## Provider keys, JWKS and the first user
+
+`Config.Issuer`, `WithKeyEncryptionKey`, `WithSigningAlgorithms`, `WithJWKSMaxAge` and `WithRetiredKeyWindow` turn on the signing keys (resource `SigningKey`, table `signing_keys`, migrations `20261203000003` and `20261203000004`), `/.well-known/jwks.json`, the RFC 8414 document, `Module.AddNextKey`, `Module.Rotate`, `Module.Sign`; `identity.AddUser` and `cmd/z0identity` (`user add`, `key add-next`, `key rotate`) are the operator's way in: `user add` is the bootstrap for a closed app (the first person, with no sign-up and no mail; the password is read from standard input, never from an argument, and nothing secret is printed). The guide is [docs/identity.md](../../docs/identity.md#the-provider-keys-the-jwks-and-the-first-user); the JOSE code (RS256 and ES256 on the standard library, a verifier whose algorithm the caller pins and the key decides) is `internal/jose`.
+
 ## Login and signup
 
 `POST /login` `{"email","password"}`: 200 `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}` or 401 `invalid_credentials` with the **same**

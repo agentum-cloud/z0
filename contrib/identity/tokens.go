@@ -62,10 +62,6 @@ func shaped(token, prefix string) bool {
 
 func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken) }
 
-// Issuer is the address WithAuth takes as an issuer, next to the one of an identity provider: Resource + Prefix. The module serves no
-// RFC 8414 metadata there: a client that discovers the authorization server of the resource will find none until the OAuth server module exists.
-func (m *Module) Issuer() string { return m.cfg.Resource + m.cfg.Prefix }
-
 // The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
 // transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted.
 const (

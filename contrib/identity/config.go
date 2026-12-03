@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,6 +33,11 @@ type Config struct {
 	// TrustedProxies are the networks of your reverse proxies. Only a request that arrives from one of them has its
 	// X-Forwarded-For read, from the right, up to the first address that is not one of them. Empty: RemoteAddr only.
 	TrustedProxies []netip.Prefix
+	// Issuer turns the provider on: the address of this authorization server (RFC 8414), an https URL with no query, fragment or trailing
+	// slash, a path allowed (https://id.example.com, https://example.com/auth; http only for localhost). With it the module keeps signing keys,
+	// serves /.well-known/jwks.json and the RFC 8414 document, and refuses to start without [WithKeyEncryptionKey]. Empty (the default): none
+	// of that, and [Module.Issuer] is Resource + Prefix.
+	Issuer string
 }
 
 // The purposes of a [Message]. A code is for PurposeVerify (the address of a new user, or the new address of a change) and PurposeReset (a
@@ -67,6 +73,11 @@ func (c Config) check() error {
 	if c.Resource == "" || strings.HasSuffix(c.Resource, "/") || !strings.HasPrefix(c.Resource, "http") {
 		errs = append(errs, errors.New("identity: Config.Resource is required: an http(s) address with no trailing slash"))
 	}
+	if c.Issuer != "" {
+		if err := checkIssuer(c.Issuer); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
@@ -78,6 +89,9 @@ type options struct {
 	access, idle, absolute time.Duration
 	grace                  time.Duration
 	maxKey                 time.Duration
+	kek                    []byte
+	algs                   []string
+	jwksAge, retiredWindow time.Duration
 }
 
 // WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. A login gets all of them, a key any
@@ -111,7 +125,7 @@ func WithMaxKeyTTL(d time.Duration) Option { return func(o *options) { o.maxKey 
 const keysScope = "identity:keys"
 
 func newOptions(opts []Option) (options, error) {
-	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second}
+	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour}
 	for _, f := range opts {
 		f(&o)
 	}
@@ -120,7 +134,7 @@ func newOptions(opts []Option) (options, error) {
 			return o, errors.New("identity: a lifetime is whole milliseconds")
 		}
 	}
-	if o.access <= 0 || o.idle <= 0 || o.absolute < o.idle || o.grace < 0 || o.maxKey < 0 {
+	if o.access <= 0 || o.idle <= 0 || o.absolute < o.idle || o.grace < 0 || o.maxKey < 0 || o.jwksAge < 0 || o.retiredWindow <= 0 {
 		return o, errors.New("identity: the lifetimes must be positive, the absolute refresh life at least the idle one, the grace and the longest life of a key not negative")
 	}
 	seen := map[string]bool{keysScope: true}
@@ -135,6 +149,14 @@ func newOptions(opts []Option) (options, error) {
 		}
 	}
 	o.scopes = scopes
+	if len(o.algs) == 0 {
+		o.algs = []string{"RS256"}
+	}
+	for i, a := range o.algs {
+		if a != "RS256" && a != "ES256" || slices.Contains(o.algs[:i], a) {
+			return o, errUnsupportedAlgSet
+		}
+	}
 	return o, nil
 }
 

@@ -1,0 +1,114 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Command z0identity is the operator's door to the identity module, by the database (DATABASE_URL), off the API:
+//
+//	z0identity user add --email ADDRESS --password-stdin
+//	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
+//	z0identity key rotate [--alg RS256|ES256]
+//
+// user add makes the first person of a closed application: a verified address and the password read from standard input (one line), never
+// from an argument. It prints the id and the address and nothing secret.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256]"
+
+func main() {
+	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
+}
+
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	fail := func(a ...any) int { _, _ = fmt.Fprintln(stderr, append([]any{"z0identity:"}, a...)...); return 1 }
+	if len(args) < 2 {
+		_, _ = fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	fs := flag.NewFlagSet("z0identity", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	email := fs.String("email", "", "the address of the user")
+	pwStdin := fs.Bool("password-stdin", false, "read the password from standard input")
+	alg := fs.String("alg", "RS256", "the signing algorithm")
+	if err := fs.Parse(args[2:]); err != nil {
+		return 2
+	}
+	cmd := args[0] + " " + args[1]
+	if cmd != "user add" && cmd != "key add-next" && cmd != "key rotate" {
+		_, _ = fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	var password string
+	if cmd == "user add" {
+		if *email == "" || !*pwStdin {
+			return fail("user add needs --email and --password-stdin (a password is never an argument)")
+		}
+		line, err := bufio.NewReader(io.LimitReader(stdin, 4096)).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fail("the password cannot be read")
+		}
+		password = strings.TrimRight(line, "\r\n")
+	}
+	url := getenv("DATABASE_URL")
+	if url == "" {
+		return fail("DATABASE_URL is not set")
+	}
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return fail("the database cannot be reached")
+	}
+	defer pool.Close()
+	if cmd == "user add" {
+		a, err := identity.AddUser(ctx, pool, *email, password)
+		if err != nil {
+			return fail(err)
+		}
+		_, _ = fmt.Fprintln(stdout, "created user", a.ID, a.Email)
+		return 0
+	}
+	kek, err := hex.DecodeString(getenv("Z0_IDENTITY_KEK"))
+	if err != nil || len(kek) != 32 {
+		return fail("Z0_IDENTITY_KEK must be 64 hex digits")
+	}
+	// The module makes a first key for an algorithm that has none: a command must not make keys as a side effect, so the algorithm has to
+	// be one the application already signs with.
+	var has bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL)`, *alg).Scan(&has); err != nil {
+		return fail("the keys cannot be read:", err)
+	}
+	if !has {
+		return fail("there is no active key of", *alg, ": the application makes the first one at its start (WithSigningAlgorithms)")
+	}
+	// The module is opened as the application opens it, with its own issuer: the keys are the application's.
+	issuer := getenv("Z0_IDENTITY_ISSUER")
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithSigningAlgorithms(*alg))
+	if err != nil {
+		return fail(err)
+	}
+	defer m.Close()
+	var kid string
+	if cmd == "key add-next" {
+		kid, err = m.AddNextKey(ctx, *alg)
+	} else {
+		kid, err = m.Rotate(ctx, *alg)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	_, _ = fmt.Fprintln(stdout, cmd, "ok", kid)
+	return 0
+}

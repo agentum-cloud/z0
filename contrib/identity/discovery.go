@@ -1,0 +1,94 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+const (
+	jwksPath     = "/.well-known/jwks.json"
+	metadataPath = "/.well-known/oauth-authorization-server"
+)
+
+// checkIssuer refuses an issuer that RFC 8414 does not allow: it is an https URL (http only for localhost, 127.0.0.1 and ::1, for
+// development) with a host, no user, no query and no fragment, and an empty or clean path with no trailing slash.
+func checkIssuer(s string) error {
+	u, err := url.Parse(s)
+	bad := err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		strings.ContainsAny(s, "#?{}%\\") || strings.HasSuffix(u.Path, "/") || u.Path != "" && !strings.HasPrefix(u.Path, "/") ||
+		strings.Contains(u.Path, "//") || strings.Contains(u.Path, "/./") || strings.Contains(u.Path, "/../")
+	if !bad {
+		switch u.Scheme {
+		case "https":
+		case "http":
+			bad = !slices.Contains([]string{"localhost", "127.0.0.1", "::1"}, u.Hostname())
+		default:
+			bad = true
+		}
+	}
+	if bad {
+		return errors.New("identity: Config.Issuer must be an https URL with a host, no user, query or fragment, and no trailing slash, such as https://id.example.com or https://example.com/auth (http is allowed for localhost, 127.0.0.1 and ::1)")
+	}
+	return nil
+}
+
+// origin is the scheme and host of the issuer, and path what follows (empty or starting with a slash).
+func (m *Module) origin() (origin, path string) {
+	u, _ := url.Parse(m.cfg.Issuer)
+	return u.Scheme + "://" + u.Host, u.Path
+}
+
+// Issuer is the address of the authorization server: Config.Issuer when the provider is on, otherwise Resource + Prefix. Give it to
+// z0.WithAuth: the RFC 9728 document names it in authorization_servers, and a client reads the RFC 8414 document from it.
+func (m *Module) Issuer() string {
+	if m.provider() {
+		return m.cfg.Issuer
+	}
+	return m.cfg.Resource + m.cfg.Prefix
+}
+
+func (m *Module) provider() bool { return m.cfg.Issuer != "" }
+
+// metadata is the RFC 8414 document, made once at the start. It says only what a client can use now: the issuer, the keys and the scopes
+// an application declared. The response and grant types, the PKCE methods and the endpoints (authorization, token, registration,
+// revocation) come with the release that serves them: RFC 8414 requires the endpoints of the grants it lists, so a field here that has no
+// endpoint behind it would send a client to a failure. The scope identity:keys, which mints API keys, is not advertised to OAuth clients.
+func (m *Module) metadata() []byte {
+	origin, _ := m.origin()
+	doc := map[string]any{"issuer": m.cfg.Issuer, "jwks_uri": origin + jwksPath}
+	if scopes := slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(m.opt.scopes), func(s string) bool { return s == keysScope }))); len(scopes) > 0 {
+		doc["scopes_supported"] = scopes
+	}
+	b, _ := json.Marshal(doc)
+	return b
+}
+
+// providerPaths are the exact paths of the provider's public documents: the JWKS at the root of the host, and the RFC 8414 document where
+// RFC 8414 section 3 puts it for this issuer (the well-known name inserted between the host and the path of the issuer; for an issuer
+// without a path, the one path) and, for an issuer with a path, where older clients look (the well-known name appended to the issuer).
+func (m *Module) providerPaths() []string {
+	if !m.provider() {
+		return nil
+	}
+	_, path := m.origin()
+	paths := []string{jwksPath, metadataPath + path}
+	if path != "" {
+		paths = append(paths, path+metadataPath)
+	}
+	return paths
+}
+
+func (m *Module) serveMetadata(doc []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		_, _ = w.Write(doc)
+	}
+}

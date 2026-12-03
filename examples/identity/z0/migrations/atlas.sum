@@ -1,4 +1,4 @@
-h1:gtu5ZPfPkSdCGNDYkFmrhkotuWH2zSIebiykFZDnE18=
+h1:EMhyBIXt7i2hWA9gVqYUxHmpWyS76A+g8o9MhuXbRww=
 20261130020426_init.sql h1:g6n3x0fG0vvccMoBEU4qxtjpFpqyfOO6gy+YgqBCFUA=
 20261130100000_identity.sql h1:O10oQjq73mS5eGQ7mSIQxRMdl+eJu/Ahq2sjyn2DnWQ=
 20261130100001_identity_tokens.sql h1:Yvl4ZNoPR/VKz8ciz7CbAPsIabPLq0Yct36UovTUgbk=
@@ -8,3 +8,6 @@ h1:gtu5ZPfPkSdCGNDYkFmrhkotuWH2zSIebiykFZDnE18=
 20261203000001_identity_token_principal.sql h1:uRV/rIVF8QdjzXk/2I+NicVLOSZh6Q67+K/kmS7pboY=
 20261203000002_identity_token_validate.sql h1:FhFu7bvVKzwa3yQkmM5KENOSkDMgjjannW8LHe3VXo4=
 20261203000003_identity_token_expires_index.sql h1:uR7lEHkzudyeK66Y94XK2qZ7WaARmTyzb5K3CtsL+yw=
+20261203000004_signing_keys.sql h1:C/Ga7KNT42mmW+gcQjWykY3DN6xMHKc06mevQ0l3qfk=
+20261203000005_identity_signing_keys.sql h1:aAWdock4WEV3XEyT6khE9zDvM1+AU/XbeKNoFDegV2c=
+20261203000006_identity_signing_keys_index.sql h1:7Y2JarK3XrGWMOb5fmdN1g4FzS5MtthjoEQunniL03o=
