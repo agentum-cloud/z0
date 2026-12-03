@@ -106,10 +106,14 @@ func classifier(old, next []byte) (lifecycle.Class, bool) {
 	if !reflect.DeepEqual(o.Meta, n.Meta) {
 		return lifecycle.ClassMeta, true
 	}
-	if tablesEqual(o.Tables, n.Tables) {
-		return lifecycle.ClassOrdinary, true
+	if slices.ContainsFunc(o.HighImpact, func(k string) bool { return !slices.Contains(n.HighImpact, k) }) {
+		return "", false // a key no longer high impact lets one person apply what two applied: it widens, and no table shows it away
 	}
-	if narrows(o.Tables, n.Tables) {
+	added := len(n.HighImpact) > len(o.HighImpact)
+	switch {
+	case tablesEqual(o.Tables, n.Tables) && !added:
+		return lifecycle.ClassOrdinary, true
+	case tablesEqual(o.Tables, n.Tables) || narrows(o.Tables, n.Tables): // a key made high impact asks more of a change
 		return lifecycle.ClassNarrows, true
 	}
 	return "", false

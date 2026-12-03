@@ -33,6 +33,7 @@ type Resource struct {
 	Fields  map[string]Field
 	Writers bool     // the resource keeps the set of the actors that wrote each record
 	Scopes  []string // the scopes of its operations: the names a $request.scopes cell may test
+	Keys    []string // of the resource "setting" only: the setting keys the app declares (WithSettingKeys); nil when the catalogue was not given them
 }
 
 // A Catalogue is the running app as a document is checked against it: its resources by name. The closed domains of a column (an
@@ -60,7 +61,7 @@ var comparableKinds = []string{"string", "int", "bool", "time", "text", "date", 
 // A CatalogueOption changes what [NewCatalogue] reads.
 type CatalogueOption func(*catalogueOptions)
 
-type catalogueOptions struct{ scopes []string }
+type catalogueOptions struct{ scopes, keys []string }
 
 // WithScopes declares scopes no operation of the schemas names (a module's, such as the reveal of a redacted setting), so that a
 // $request.scopes cell may test them. The module's list is passed by whoever builds the catalogue: this package imports no module.
@@ -69,6 +70,13 @@ func WithScopes(names ...string) CatalogueOption {
 }
 
 var snake = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+
+// WithSettingKeys gives the catalogue the keys of the settings the app declares, so that a document's high_impact list is checked against them
+// (a key that none declares, a typo that would leave a key not high impact, is refused). Without it only the form of a key is checked.
+// ponytail: the app lists them itself; a registry read at start would need the settings of core before the schemas are known.
+func WithSettingKeys(keys ...string) CatalogueOption {
+	return func(o *catalogueOptions) { o.keys = append(o.keys, keys...) }
+}
 
 // NewCatalogue reads the catalogue of the schemas an app runs, through the public z0.Operations and the fields the schemas declare: no
 // second list of what the app can do. A resource is named as z0 names it (the type's name in snake case).
@@ -158,6 +166,9 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		}
 		slices.Sort(r.Actions)
 		slices.Sort(r.Scopes)
+		if name == "setting" && o.keys != nil {
+			r.Keys = slices.Compact(slices.Sorted(slices.Values(o.keys)))
+		}
 		cat[name] = r
 	}
 	return cat, nil

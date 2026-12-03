@@ -493,6 +493,17 @@ func GovernedIn(ctx context.Context, resource string) bool {
 	return r.Govern(ctx, ReaderFrom(ctx))
 }
 
+// HighImpactIn asks the high-impact source of the app about a key of the resource, through the reader of the hook's transaction: governed is
+// false outside a hook, for a resource with no source, and when the source does not answer for it (the caller keeps its own flag then).
+func HighImpactIn(ctx context.Context, resource, key string) (high, governed bool, err error) {
+	peers, _ := ctx.Value(peersKey{}).(map[string]Resource)
+	r, ok := peers[resource]
+	if !ok || r.HighImpactKey == nil {
+		return false, false, nil
+	}
+	return r.HighImpactKey(ctx, ReaderFrom(ctx), key)
+}
+
 // ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.
 var ErrNoReader = errors.New("z0: ReaderFrom is valid only inside a hook call")
 

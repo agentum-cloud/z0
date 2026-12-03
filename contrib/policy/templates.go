@@ -61,6 +61,7 @@ type template struct {
 	Parameters map[string]param `json:"parameters"`
 	Tables     []map[string]any `json:"tables"`
 	Meta       map[string]any   `json:"meta"`
+	HighImpact []string         `json:"high_impact"` // the keys a person must confirm, written at seed; the union over the templates of a document
 }
 
 // shipped is the templates of this release by name. The files are embedded and a test checks them, so a malformed one is a build defect.
@@ -361,6 +362,7 @@ type expansion struct {
 	templates []Provenance
 	tables    []map[string]any
 	meta      map[string]any
+	high      []string
 }
 
 func expandAll(ps []Provenance) (expansion, error) {
@@ -386,6 +388,7 @@ func expandAll(ps []Provenance) (expansion, error) {
 		t, _ := lookup(p.Name, p.Version)
 		params := p.Parameters
 		e.templates = append(e.templates, p)
+		e.high = append(e.high, t.HighImpact...)
 		if t.Meta != nil {
 			if e.meta != nil {
 				return e, errors.New("/templates: two templates bring meta rows")
@@ -430,6 +433,9 @@ func (e expansion) document() []byte {
 	doc := map[string]any{"schema": 1, "templates": tpls, "tables": e.tables}
 	if e.meta != nil {
 		doc["meta"] = e.meta
+	}
+	if len(e.high) > 0 {
+		doc["high_impact"] = slices.Compact(slices.Sorted(slices.Values(e.high)))
 	}
 	b, _ := json.Marshal(doc)
 	return b

@@ -24,12 +24,22 @@ type decider struct {
 	proposer func(old map[string]any, actor, via string) bool
 	apart    func(rd z0.Reader, resource string) (bool, error)
 	edge     func(old, rec map[string]any) string
+	pending  func(old map[string]any) bool
 }
 
 // deciders are the resources of the other modules whose decision moves the meta rows judge ([DecisionMoves]). A pending change of a setting
 // exists only for a high-impact key (a write of any other is in force at once), so every confirm is judged as a change that widens: the class
 // a high-impact change needs, whose need and apart the shipped meta templates set.
-var deciders = map[string]decider{"setting": {"settings", lifecycle.ClassWidens, settingWriters, settingProposer, settingApart, settingEdge}}
+var deciders = map[string]decider{"setting": {"settings", lifecycle.ClassWidens, settingWriters, settingProposer, settingApart, settingEdge, settingPending}}
+
+// judged is the decider of a resource when the meta rows judge its decision moves: the module has one for this resource name AND the resource of the
+// running catalogue is that module's (its fields tell it from an app's own of the same name). It is the ONE predicate of whether the engine judges
+// these moves: the decider asks it, and so does the answer to Governed, which a module's Hook reads to leave the judging to the engine, so the Hook
+// and the engine never both skip it. False fails closed: the Hook keeps its own check.
+func judged(resource string) (decider, bool) {
+	dr, ok := deciders[resource]
+	return dr, ok && holds(runningCatalogue(), resource)
+}
 
 // separateKey is the key of the switch of contrib/settings that asks the confirmer to differ from the proposers: the meta row `apart`
 // supersedes it, and a stored ON value is still honoured (this module cannot import the settings module, so the key is copied).
@@ -68,6 +78,12 @@ func settingEdge(old, rec map[string]any) string {
 	return ""
 }
 
+// settingPending is whether the record holds a proposal a person has yet to decide.
+func settingPending(old map[string]any) bool {
+	p := str(old, "proposal")
+	return p == "set" || p == "reset"
+}
+
 // settingProposer is whether the principal made the CURRENT proposal: the actor is the one in proposed_by and acts through the same agent
 // as proposed_via (none for none). An earlier proposer the current one replaced, and an agent that was only the via of an earlier proposal,
 // are not: their reject is a decision.
@@ -99,9 +115,12 @@ func settingWriters(old map[string]any) ([]z0.Author, bool) {
 // withdraw it (reject): only the floor holds for that. ok is false when the request is no such move, or the resource is an app's own that
 // only has the name of the settings module's.
 func (e *engine) decide(ctx context.Context, rd z0.Reader, resource string, req z0.Request) (d z0.Decision, ok bool, err error) {
-	dr, found := deciders[resource]
-	if !found || !holds(runningCatalogue(), resource) {
+	dr, found := judged(resource)
+	if !found {
 		return z0.Decision{}, false, nil
+	}
+	if req.Op == z0.OpDelete && dr.pending(req.Old) { // the end of a pending proposal by a delete is the reject it is, not a write of the tables
+		req.Move = "reject"
 	}
 	if req.Move == "" {
 		req.Move = dr.edge(req.Old, req.New)

@@ -79,4 +79,4 @@ A write to `settings` is an ordinary write, so it enqueues an `Event` for every 
 ### What the module does not do
 
 - An override that today's bounds refuse is not marked in the API: it still lists as `status: active`, and `Get` serves the default (the log says the stored value is ignored).
-- A rolling deploy does not carry the high impact of a key. A row holds no mark of it, so an old instance where the key is not yet high impact writes `status: active` directly, and the new instances serve it with no confirm. To mark a key `HighImpact` in a rolling deploy, stop the old instances first.
+- Under the policy engine the document in force may add keys to the high-impact ones (`high_impact`, docs/policy.md); it never lowers a `HighImpact` flag of a declaration. A rolling deploy does not carry the high impact of a key. A row holds no mark of it, so an old instance where the key is not yet high impact writes `status: active` directly, and the new instances serve it with no confirm. To mark a key `HighImpact` in a rolling deploy, stop the old instances first.

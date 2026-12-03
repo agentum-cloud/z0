@@ -18,6 +18,7 @@ CREATE TABLE "settings" (
   "proposed_via" text NULL,
   "proposers" text NULL,
   "base" text NULL,
+  "redacted" boolean NOT NULL,
   PRIMARY KEY ("id")
 );
 

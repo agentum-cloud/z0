@@ -1,0 +1,264 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agentum-cloud/z0"
+)
+
+const secret = "hosts-b-secret" // the value of the Redacted setting no caller without settings:reveal may learn
+
+type rig struct {
+	t   *testing.T
+	url string
+	n   int
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	database(t)
+	all, err := schemas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := z0.New(all, options()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	return &rig{t: t, url: ts.URL}
+}
+
+func (g *rig) do(tok, method, path, body string, hdr ...string) (int, string, http.Header) {
+	g.t.Helper()
+	r, _ := http.NewRequest(method, g.url+path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if tok != "" {
+		r.Header.Set("Authorization", "Bearer "+tok)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		r.Header.Set(hdr[i], hdr[i+1])
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var b strings.Builder
+	_, _ = fmt.Fprint(&b, readAll(resp))
+	return resp.StatusCode, b.String(), resp.Header
+}
+
+func readAll(r *http.Response) string {
+	var sb strings.Builder
+	buf := make([]byte, 4096)
+	for {
+		n, err := r.Body.Read(buf)
+		sb.Write(buf[:n])
+		if err != nil {
+			return sb.String()
+		}
+	}
+}
+
+// set stores value for key as tok and answers the status and the record.
+func (g *rig) set(tok, key, value string) (int, map[string]any) {
+	g.t.Helper()
+	code, body, _ := g.do(tok, "POST", "/settings", fmt.Sprintf(`{"key":%q,"value":%q}`, key, value))
+	var m map[string]any
+	_ = json.Unmarshal([]byte(body), &m)
+	return code, m
+}
+
+// patch is a write to a record with the ETag it has.
+func (g *rig) patch(tok, id, body string) int {
+	g.t.Helper()
+	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
+	code, _, _ := g.do(tok, "PATCH", "/settings/"+id, body, "If-Match", h.Get("ETag"))
+	return code
+}
+
+func (g *rig) confirm(tok, id, v string) int {
+	return g.patch(tok, id, `{"proposal":"none","proposed_value":"`+v+`"}`)
+}
+
+func (g *rig) state(id string) (proposal, value string) {
+	g.t.Helper()
+	_, body, _ := g.do("alice", "GET", "/settings/"+id, "")
+	var m map[string]any
+	_ = json.Unmarshal([]byte(body), &m)
+	proposal, _ = m["proposal"].(string)
+	value, _ = m["value"].(string)
+	return
+}
+
+// A low-impact key applies at once; a key the document lists as high impact is a proposal that a person other than who proposed it confirms
+// (the seed's meta rows say four eyes, and only a person).
+func TestAHighImpactProposalIsConfirmedByASecondPerson(t *testing.T) {
+	g := newRig(t)
+	if code, m := g.set("alice", "shop.api.max", "100"); code != 201 || m["proposal"] != "none" || m["status"] != "active" {
+		t.Fatalf("a key that is not high impact: %d %v", code, m)
+	}
+	code, m := g.set("alice", "shop.api.page", "30")
+	if code != 201 || m["proposal"] != "set" || m["status"] == "active" {
+		t.Fatalf("a high-impact key: %d %v", code, m)
+	}
+	id := m["id"].(string)
+	if c := g.confirm("alice", id, "30"); c != 403 {
+		t.Errorf("the proposer confirms her own change: %d", c)
+	}
+	if c := g.confirm("viewer", id, "30"); c != 403 {
+		t.Errorf("a reader confirms: %d", c)
+	}
+	if p, v := g.state(id); p != "set" || v == "30" {
+		t.Fatalf("applied before it was confirmed: %s %q", p, v)
+	}
+	if c := g.confirm("bob", id, "30"); c != 200 {
+		t.Fatalf("a second person confirms: %d", c)
+	}
+	if p, v := g.state(id); p != "none" || v != "30" {
+		t.Errorf("after the confirm: %s %q", p, v)
+	}
+}
+
+// The document only adds high-impact keys: shop.api.burst is high impact by its declaration and is not in the document, and stays a proposal.
+func TestTheDocumentCannotLowerWhatTheDeclarationSaysHighImpact(t *testing.T) {
+	g := newRig(t)
+	if code, m := g.set("alice", "shop.api.burst", "9"); code != 201 || m["proposal"] != "set" || m["status"] == "active" {
+		t.Fatalf("a key the declaration makes high impact and the document omits: %d %v", code, m)
+	}
+}
+
+// An AI proposes and a person confirms; the agent never confirms or rejects, alone or through a person's name, and the person who stands behind it
+// does not count as a second one.
+func TestAnAgentProposesAndAPersonConfirms(t *testing.T) {
+	g := newRig(t)
+	code, m := g.set("bot", "shop.api.page", "40")
+	if code != 201 || m["proposal"] != "set" {
+		t.Fatalf("the agent proposes: %d %v", code, m)
+	}
+	id := m["id"].(string)
+	if c := g.confirm("bot", id, "40"); c != 403 {
+		t.Errorf("an agent confirms: %d", c)
+	}
+	if c := g.confirm("viabot", id, "40"); c != 403 { // alice through the agent that proposed is not a second party
+		t.Errorf("a person through the agent that proposed confirms: %d", c)
+	}
+	if c := g.confirm("alice", id, "40"); c != 200 {
+		t.Fatalf("a person confirms: %d", c)
+	}
+	if _, v := g.state(id); v != "40" {
+		t.Errorf("value %q", v)
+	}
+}
+
+// The value of a Redacted setting reaches no caller without settings:reveal, by REST (list, get, filter, sort, a write), /batch and MCP (the
+// tool open), and carol, who holds the scope, reads it.
+func TestARedactedValueIsInvisibleWithoutTheRevealScope(t *testing.T) { redactedIsInvisible(t, false) }
+
+// The same when the row says redacted=false for a key the release now declares Redacted (a row written by an older release): the module's
+// own filter, which reads the declaration of now, stays in force under the engine, so the stamped column is not the only guard.
+func TestAStaleRedactedFlagHidesNothingLess(t *testing.T) { redactedIsInvisible(t, true) }
+
+func redactedIsInvisible(t *testing.T, stale bool) {
+	g := newRig(t)
+	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)
+	if code != 201 {
+		t.Fatalf("carol stores it: %d %v", code, m)
+	}
+	id := m["id"].(string)
+	if stale {
+		g.sql(`UPDATE settings SET redacted = false WHERE id = $1`, id)
+	}
+	g.set("alice", "shop.api.max", "100")
+	if code, body, _ := g.do("carol", "GET", "/settings/"+id, ""); code != 200 || !strings.Contains(body, secret) {
+		t.Fatalf("carol reads it: %d %s", code, body)
+	}
+	if b := g.mcpOpen("carol", "/settings/"+id); !strings.Contains(b, secret) {
+		t.Fatalf("carol, who holds the reveal scope, opens it through MCP and gets no value: %s", b)
+	}
+	for _, tok := range []string{"alice", "viewer", "bot"} {
+		if code, body, _ := g.do(tok, "GET", "/settings/"+id, ""); code != 404 || strings.Contains(body, secret) {
+			t.Errorf("%s gets the redacted row: %d %s", tok, code, body)
+		}
+		code, body, _ := g.do(tok, "GET", "/settings", "")
+		if code != 200 || strings.Contains(body, secret) || strings.Contains(body, "shop.net.hosts") || !strings.Contains(body, "shop.api.max") {
+			t.Errorf("%s lists: %d %s", tok, code, body)
+		}
+		for _, q := range []string{"?key=shop.net.hosts", "?base=shop.net.hosts", "?redacted=true", "?value=" + secret, "?sort=value", "?expand=value"} {
+			if code, body, _ := g.do(tok, "GET", "/settings"+q, ""); strings.Contains(body, secret) || code == 200 && strings.Contains(body, `"shop.net.hosts"`) {
+				t.Errorf("%s filters %s: %d %s", tok, q, code, body)
+			}
+		}
+		if c := g.patch(tok, id, `{"value":"\"a\""}`); c < 400 {
+			t.Errorf("%s patches the redacted row: %d", tok, c)
+		}
+		g.n++
+		bt := `{"operations":[{"resource":"settings","op":"create","body":{"key":"shop.net.hosts@eu","value":"\"` + secret + `\""}}]}`
+		if code, body, _ := g.do(tok, "POST", "/batch", bt, "Idempotency-Key", fmt.Sprintf("k-%s-%d", tok, g.n)); code < 400 || strings.Contains(body, secret) {
+			t.Errorf("%s batch-writes a redacted key: %d %s", tok, code, body)
+		}
+		// the control: open answers a record this caller may read, so an answer without the value is not an answer that cannot be had
+		if b := g.mcpOpen(tok, "/settings"); !strings.Contains(b, "shop.api.max") {
+			t.Errorf("%s: MCP open of the list answers no setting: %s", tok, b)
+		}
+		for _, href := range []string{"/settings", "/settings/" + id, "/settings?key=shop.net.hosts"} {
+			if b := g.mcpOpen(tok, href); strings.Contains(b, secret) || strings.Contains(b, `"key\":\"shop.net.hosts`) {
+				t.Errorf("%s: MCP open %s answers the redacted setting: %s", tok, href, b)
+			}
+		}
+	}
+}
+
+// sql runs a statement on the database of the test, outside the API.
+func (g *rig) sql(q string, args ...any) {
+	g.t.Helper()
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer func() { _ = c.Close(ctx) }()
+	if tag, err := c.Exec(ctx, q, args...); err != nil || tag.RowsAffected() != 1 {
+		g.t.Fatalf("%s: %v %v", q, tag, err)
+	}
+}
+
+// bearer signs an MCP client in as a token.
+type bearer struct{ tok string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.tok)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// mcpOpen calls the tool open of the MCP server as tok on href and returns the whole answer, a problem included.
+func (g *rig) mcpOpen(tok, href string) string {
+	g.t.Helper()
+	ctx := context.Background()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx,
+		&mcp.StreamableClientTransport{Endpoint: g.url + "/mcp", HTTPClient: &http.Client{Transport: bearer{tok}}}, nil)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "open", Arguments: map[string]any{"href": href}})
+	if err != nil {
+		g.t.Fatalf("%s: open %s: %v", tok, href, err)
+	}
+	b, _ := json.Marshal(res)
+	return string(b)
+}

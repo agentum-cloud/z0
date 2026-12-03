@@ -32,6 +32,9 @@ type Resource struct {
 	// Govern says whether a rules source (z0.WithRules) rules this resource in the request now, read through rd (the transaction's own
 	// reader); nil when the app has no such source. It is what z0.Governed asks.
 	Govern func(ctx context.Context, rd Reader) bool
+	// HighImpactKey says whether a setting key of this resource is high impact, and whether a source (z0.WithHighImpact) answers at all; nil
+	// when the app has none. It is what z0.HighImpactIn asks.
+	HighImpactKey func(ctx context.Context, rd Reader, key string) (high, governed bool, err error)
 	// Public is the read operations (get, list) a visitor may ask of the resource; the rule decides which records. Nil for none.
 	Public []Op
 	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the

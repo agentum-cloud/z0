@@ -224,3 +224,68 @@ func TestEngineStartupRunsOnceAtStartOverPostgreSQL(t *testing.T) {
 	}
 	m.Close()
 }
+
+// Eps keeps a Go Policy that shows only the records whose n is "ok"; its Hook asks HighImpactIn about the key "k".
+type Eps struct{ Schema }
+
+var highSeen struct {
+	sync.Mutex
+	high, governed bool
+}
+
+func (Eps) Plural() string  { return "epses" }
+func (Eps) Fields() []Field { return []Field{String("n").MaxLen(5).Optional()} }
+func (Eps) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(Eq("n", "ok")), nil }
+}
+func (Eps) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		high, governed, err := HighImpactIn(ctx, req.Resource, "k")
+		highSeen.Lock()
+		highSeen.high, highSeen.governed = high, governed
+		highSeen.Unlock()
+		return err
+	}
+}
+
+// The source of WithHighImpact answers the Hook through HighImpactIn, and for a resource it answers for the resource's own Policy still narrows a
+// get and a list besides the Rule of the source (both must allow); for a resource it does not answer for, the Rule of the source alone decides.
+func TestEngineHighImpactSourceAndTheOwnReads(t *testing.T) {
+	for _, governed := range []bool{true, false} {
+		src := func(name string) Rule {
+			if name == "eps" {
+				return engineAllow
+			}
+			return nil
+		}
+		a, err := New([]Interface{Eps{}}, InMemory(), WithRules(src), WithHighImpact(func(_ context.Context, _ Reader, resource, key string) (bool, bool, error) {
+			return resource == "eps" && key == "k", governed, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		for _, n := range []string{"ok", "no"} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPost, "http://localhost/epses", strings.NewReader(`{"n":"`+n+`"}`))
+			r.Header.Set("Content-Type", "application/json")
+			a.ServeHTTP(w, r)
+			if w.Code != 201 {
+				t.Fatalf("create %s: %d %s", n, w.Code, w.Body.String())
+			}
+		}
+		highSeen.Lock()
+		if highSeen.governed != governed || governed && !highSeen.high {
+			t.Errorf("governed=%t: the Hook was told high %t governed %t", governed, highSeen.high, highSeen.governed)
+		}
+		highSeen.Unlock()
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/epses", nil))
+		if got, both := strings.Count(w.Body.String(), `"n":"ok"`), strings.Contains(w.Body.String(), `"n":"no"`); got != 1 || both == governed {
+			t.Errorf("governed=%t: the list is %s", governed, w.Body.String())
+		}
+	}
+	if _, governed, err := HighImpactIn(context.Background(), "eps", "k"); governed || err != nil {
+		t.Errorf("HighImpactIn outside a Hook: governed %t, %v", governed, err)
+	}
+}

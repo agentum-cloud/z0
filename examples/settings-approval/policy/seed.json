@@ -1,0 +1,196 @@
+{
+ "high_impact": [
+  "settings.confirm.separate_person",
+  "shop.api.page"
+ ],
+ "meta": {
+  "classes": {
+   "meta": {
+    "apart": true,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "narrows": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "ordinary": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "widens": {
+    "apart": true,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   }
+  },
+  "person_only": [
+   "policy.approve",
+   "policy.activate",
+   "settings.confirm",
+   "settings.reject"
+  ],
+  "who": [
+   "alice",
+   "bob"
+  ]
+ },
+ "schema": 1,
+ "tables": [
+  {
+   "columns": [
+    {
+     "field": "action",
+     "key": "action",
+     "source": "$request",
+     "title": "Action"
+    },
+    {
+     "field": "kind",
+     "key": "kind",
+     "source": "$request",
+     "title": "Kind of caller"
+    }
+   ],
+   "description": "Only a token of kind person confirms or rejects. A person acting through an agent is judged as the kind of the token until a row tests $actor.via (a row can see it now; the rows come in a later release): it is not yet kept to a person who acts for themselves. A request with no sign-in has the kind unknown and is refused.",
+   "key": "settings-approval-setting",
+   "resource": "setting",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "person-decides",
+     "title": "A person confirms or rejects",
+     "when": {
+      "action": {
+       "in": [
+        "confirm",
+        "reject"
+       ]
+      },
+      "kind": {
+       "eq": "person"
+      }
+     }
+    }
+   ],
+   "title": "Settings approval: only a person confirms or rejects a change"
+  },
+  {
+   "columns": [
+    {
+     "field": "action",
+     "key": "action",
+     "source": "$request",
+     "title": "Action"
+    },
+    {
+     "field": "redacted",
+     "key": "redacted",
+     "source": "record",
+     "title": "Redacted"
+    },
+    {
+     "field": "scopes",
+     "key": "scopes",
+     "source": "$request",
+     "title": "Scopes of the token"
+    }
+   ],
+   "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal, and from one with no token, for every action (the catalogue must declare the scope: policy.WithScopes). Reads need settings:read and writes settings:update; the Hook asks the scope a key declares itself, so a key with another write scope needs a row of its own.",
+   "key": "settings-reveal-setting",
+   "resource": "setting",
+   "rows": [
+    {
+     "effect": "deny",
+     "key": "hide",
+     "title": "A token without the reveal scope never sees a redacted setting",
+     "when": {
+      "redacted": {
+       "eq": true
+      },
+      "scopes": {
+       "lacks": "settings:reveal"
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "read",
+     "title": "A token with settings:read reads",
+     "when": {
+      "action": {
+       "in": [
+        "read"
+       ]
+      },
+      "scopes": {
+       "has": "settings:read"
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "write",
+     "title": "A token with settings:update writes",
+     "when": {
+      "action": {
+       "in": [
+        "create",
+        "update",
+        "patch",
+        "delete",
+        "restore"
+       ]
+      },
+      "scopes": {
+       "has": "settings:update"
+      }
+     }
+    }
+   ],
+   "title": "Settings reveal: the value of a redacted setting needs the reveal scope"
+  }
+ ],
+ "templates": [
+  {
+   "name": "z0/person-only",
+   "parameters": {
+    "admins": [
+     "alice",
+     "bob"
+    ],
+    "anyone": false
+   },
+   "version": 1
+  },
+  {
+   "name": "z0/settings-approval",
+   "parameters": {
+    "resource": "setting"
+   },
+   "version": 1
+  }
+ ]
+}

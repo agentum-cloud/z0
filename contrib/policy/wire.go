@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -67,7 +68,24 @@ func newEngine(opts ...Option) *engine {
 }
 
 func (e *engine) options() []z0.Option {
-	return []z0.Option{z0.WithRules(e.rules), z0.WithMiddleware(e.carry), z0.WithStartup(e.start), z0.WithForceActivate(e.force)}
+	return []z0.Option{z0.WithRules(e.rules), z0.WithMiddleware(e.carry), z0.WithStartup(e.startAndCheck), z0.WithForceActivate(e.force), z0.WithHighImpact(e.highImpact)}
+}
+
+// highImpact is what the Hook of the settings module asks (z0.HighImpactIn): under this engine the keys of the document in force are the high-impact
+// ones. Nothing in force reads as high impact (everything is closed then, and a doubt must not apply a change); a resource the engine does not judge says nothing.
+func (e *engine) highImpact(_ context.Context, rd z0.Reader, resource, key string) (high, governed bool, err error) {
+	if _, ok := judged(resource); !ok {
+		return false, false, nil
+	}
+	_, comp, err := e.inForce(rd)
+	if err != nil {
+		return false, true, err
+	}
+	if comp == nil {
+		return true, true, nil
+	}
+	base, _, _ := strings.Cut(key, "@")
+	return slices.Contains(comp.HighImpact, base), true, nil
 }
 
 // carry puts the engine in the context of every request, for the Hooks (see engineKey).
@@ -87,6 +105,11 @@ func (e *engine) rules(resource string) z0.Rule {
 	}
 	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 		req.Resource = resource
+		if _, isDecider := deciders[resource]; isDecider && z0.Governing(ctx) {
+			if _, ok := judged(resource); !ok { // the Hook of that module asked: the engine does not judge its moves here, so the Hook keeps its own check
+				return z0.Decision{}, z0.ErrUngoverned
+			}
+		}
 		if !z0.Governing(ctx) { // a decision move of another module (the confirm of a setting) is judged by the meta rows, never by a table
 			if d, ok, err := e.decide(ctx, rd, resource, req); ok || err != nil {
 				return d, err
@@ -174,6 +197,28 @@ func (e *engine) inForce(rd z0.Reader) (id string, comp *Compiled, err error) {
 	e.seen.key, e.seen.comp = key, comp
 	e.mu.Unlock()
 	return id, comp, nil
+}
+
+// startAndCheck is the seed, then the refusal of an app whose settings resource would be read with no reveal row in force.
+func (e *engine) startAndCheck(ctx context.Context, tx pgx.Tx) error {
+	if err := e.start(ctx, tx); err != nil {
+		return err
+	}
+	if !holds(runningCatalogue(), "setting") || testAllowFirstParty["setting"] {
+		return nil
+	}
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT v.document FROM policy_head h JOIN policy_versions v ON v.id = h.active_id`).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // nothing in force: every resource is closed, the settings too
+	}
+	if err != nil {
+		return err
+	}
+	if doc, err := ParseDocument(raw); err == nil && !hasReveal(doc.Tables) {
+		return errors.New("policy: the app holds the settings resource and the version in force has no row that hides a redacted setting from a token without settings:reveal: add a deny row on setting with the cells `redacted eq true` and `scopes lacks settings:reveal` (the template z0/settings-approval has it); the rows must hide the value themselves, and the own filter of the module stays in force besides")
+	}
+	return nil
 }
 
 // start is the seed: while the head and the trail are empty, the document of the seed file (when there is one) is put in force as the system.

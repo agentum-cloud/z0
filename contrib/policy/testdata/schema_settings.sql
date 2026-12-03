@@ -1,4 +1,4 @@
--- the DDL of the Setting fixture of engine_settings_test.go (z0 ddl output, z0_idempotency cut out)
+-- the DDL of the Setting fixture of engine_settings_test.go (z0 ddl output but for the default of redacted, which keeps the raw inserts of the tests short; z0_idempotency cut out)
 
 CREATE TABLE "settings" (
   "id" uuid NOT NULL,
@@ -18,6 +18,7 @@ CREATE TABLE "settings" (
   "proposed_via" text NULL,
   "proposers" text NULL,
   "base" text NULL,
+  "redacted" boolean NOT NULL DEFAULT true,
   PRIMARY KEY ("id")
 );
 

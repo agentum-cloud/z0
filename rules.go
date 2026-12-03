@@ -35,6 +35,21 @@ func WithRules(rules func(resource string) Rule) Option { return func(c *config)
 // named as a Request names it (snake case, singular).
 func Governed(ctx context.Context, resource string) bool { return model.GovernedIn(ctx, resource) }
 
+// WithHighImpact lets a module that supplies [WithRules] also say which keys of a settings resource are high impact (Experimental): f is asked
+// by the Hook of contrib/settings through [HighImpactIn], in the transaction of the write, with the resource (snake case, singular) and the
+// key. governed false means f says nothing about this resource: the declaration's own HighImpact flag stays in force (an app with no
+// policy engine is unchanged). governed true: high may only add to the flag (a source cannot make a key the declaration calls high impact
+// an ordinary one), and the reads of the resource's own Policy still narrow what the rules allow (a get or a list passes both). An error refuses the write.
+func WithHighImpact(f func(ctx context.Context, rd Reader, resource, key string) (high, governed bool, err error)) Option {
+	return func(c *config) { c.highImpact = f }
+}
+
+// HighImpactIn asks the source of [WithHighImpact] whether key of the settings resource is high impact, as a Hook may (Experimental).
+// governed is false outside a Hook and when the app has no source or the source does not rule the resource.
+func HighImpactIn(ctx context.Context, resource, key string) (high, governed bool, err error) {
+	return model.HighImpactIn(ctx, resource, key)
+}
+
 type governingKey struct{}
 
 // Governing says a Rule of a [WithRules] source is asked only whether it rules the resource, as [Governed] does, and not to decide a request
@@ -54,13 +69,37 @@ func (c config) withRules(rs []model.Resource) []model.Resource {
 		}
 		out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 			d, err := src(ctx, rd, req)
-			switch {
-			case !errors.Is(err, ErrUngoverned):
-				return d, err
-			case own == nil:
-				return model.Deny(), nil
+			if errors.Is(err, ErrUngoverned) {
+				if own == nil {
+					return model.Deny(), nil
+				}
+				return own(ctx, rd, req)
 			}
-			return own(ctx, rd, req)
+			if err != nil || own == nil || c.highImpact == nil || Governing(ctx) || req.Op != model.OpGet && req.Op != model.OpList {
+				return d, err
+			}
+			// A resource the source of WithHighImpact answers for (the settings) keeps the reads of its own Policy: the filter of the module reads
+			// the declaration of now, the stamped column of the source's rows may be stale, so a record must pass both.
+			if _, governed, err := c.highImpact(ctx, rd, name, ""); err != nil || !governed {
+				return d, err
+			}
+			allowed, conds := model.ScopeOf(d)
+			if !allowed {
+				return d, nil
+			}
+			od, err := own(ctx, rd, req)
+			if err != nil {
+				return model.Deny(), err
+			}
+			if allowed, more := model.ScopeOf(od); allowed {
+				return model.Allow(append(conds, more...)...), nil
+			}
+			return model.Deny(), nil
+		}
+		if c.highImpact != nil {
+			out[i].HighImpactKey = func(ctx context.Context, rd model.Reader, key string) (bool, bool, error) {
+				return c.highImpact(ctx, rd, name, key)
+			}
 		}
 		out[i].Govern = func(ctx context.Context, rd model.Reader) bool {
 			_, err := src(context.WithValue(ctx, governingKey{}, true), rd, model.Request{Resource: name, Op: model.OpList})

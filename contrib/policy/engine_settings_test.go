@@ -24,6 +24,13 @@ import (
 // confirm and reject moves, and the part of its Hook that keeps the proposal and who proposed it. The policy under test is the engine's.
 type Setting struct{ z0.Schema }
 
+// governedProbe, when set, is told what Governed answers to the fixture's Hook, as the Hook of the module asks it.
+var governedProbe func(bool)
+
+// askHighImpact, when set, makes the fixture's Hook ask z0.HighImpactIn, as the Hook of the module does: a key the document in force does not list is
+// applied at once instead of proposed. Unset, every new value is a proposal (what the tests of the moves rely on).
+var askHighImpact bool
+
 func (Setting) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("key").MaxLen(165).Unique().Immutable().Filter(),
@@ -35,6 +42,7 @@ func (Setting) Fields() []z0.Field {
 		z0.String("proposed_via").MaxLen(255).Optional(),
 		z0.String("proposers").MaxLen(4096).Optional(),
 		z0.String("base").MaxLen(165).Optional().Filter(),
+		z0.Bool("redacted").Default(true),
 	}
 }
 
@@ -48,6 +56,9 @@ func (Setting) Moves() []z0.Move {
 // Hook: a new value is always a proposal (the key is high impact); a move out of the proposal applies it or drops it.
 func (Setting) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if governedProbe != nil {
+			governedProbe(z0.Governed(ctx, req.Resource))
+		}
 		old, p := req.Old, z0.Principal{}
 		if got, ok := z0.PrincipalFrom(ctx); ok {
 			p = got
@@ -55,6 +66,9 @@ func (Setting) Hook() z0.Hook {
 		pending := str(old, "proposal") == "set"
 		clear := func(proposal string) {
 			rec["proposal"], rec["proposed_value"], rec["proposed_by"], rec["proposed_via"], rec["proposers"] = proposal, nil, nil, nil, nil
+		}
+		if req.Op != z0.OpDelete {
+			rec["redacted"] = str(rec, "key") == "shop.net.hosts" // what the module stamps from the declaration of the key
 		}
 		switch want := str(rec, "proposal"); {
 		case pending && want == "none":
@@ -64,6 +78,10 @@ func (Setting) Hook() z0.Hook {
 			rec["value"] = old["value"]
 			clear("rejected")
 		case old == nil || str(rec, "value") != str(old, "value"):
+			if high, governed, err := z0.HighImpactIn(ctx, req.Resource, str(rec, "key")); askHighImpact && err == nil && governed && !high {
+				rec["status"], rec["proposal"] = "active", "none"
+				return nil
+			}
 			ids := []string{}
 			if json.Unmarshal([]byte(str(old, "proposers")), &ids) != nil {
 				ids = nil
@@ -128,9 +146,11 @@ func settingsRows(meta string, rows ...string) string {
 
 // verifySettings: ann, bob and cat are persons, bot an agent, viaann and viabob are ann and bob acting through the same bot, unk has no kind and sys is the system.
 func verifySettings(_ context.Context, tok string) (z0.Principal, error) {
-	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: []string{"settings:read", "settings:update"}, Audience: []string{aud, aud + "/mcp"}}
+	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: append([]string{"settings:read", "settings:update"}, lcScopes[:10]...), Audience: []string{aud, aud + "/mcp"}} // lcScopes[:10]: the policy ones
 	switch tok {
 	case "ann", "bob", "cat":
+	case "rev": // a person who may read what is redacted
+		p.Scopes = append(p.Scopes, "settings:reveal")
 	case "viaann":
 		p.Actor, p.Via = "ann", "bot"
 	case "viabob":
@@ -156,6 +176,24 @@ type setApp struct {
 // newSettingsApp starts an app over PostgreSQL that holds the settings module and the engine, with the seed in force ("" for none).
 func newSettingsApp(t *testing.T, seed string) *setApp {
 	t.Helper()
+	return newSettingsAppWith(t, seed, true)
+}
+
+// newSettingsAppWith is newSettingsApp with the catalogue options of the app, and allow false for an app that is not let past the start check of
+// the settings resource (the version in force must carry the reveal row); a start that is refused fails the test unless the caller wants it: see
+// startSettings.
+func newSettingsAppWith(t *testing.T, seed string, allow bool, copts ...CatalogueOption) *setApp {
+	t.Helper()
+	a, err := startSettings(t, seed, allow, copts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// startSettings starts the app of newSettingsApp and answers the error of a start that was refused.
+func startSettings(t *testing.T, seed string, allow bool, copts ...CatalogueOption) (*setApp, error) {
+	t.Helper()
 	db := newPG(t)
 	ddl, err := os.ReadFile("testdata/schema_settings.sql") // what `ddl` prints for the Setting fixture
 	if err != nil {
@@ -166,9 +204,11 @@ func newSettingsApp(t *testing.T, seed string) *setApp {
 	}
 	t.Setenv("Z0_SCHEMA_CHECK", "warn")
 	resetCatalogue()
-	allowSettings(t)
+	if allow {
+		allowSettings(t)
+	}
 	theEngine = newEngine(WithPopulation(func(context.Context) ([]lifecycle.Present, error) { return people() }))
-	schemas, err := Schemas([]z0.Interface{Setting{}})
+	schemas, err := Schemas([]z0.Interface{Setting{}}, copts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,12 +227,12 @@ func newSettingsApp(t *testing.T, seed string) *setApp {
 	}
 	a, err := z0.New(schemas, append(theEngine.options(), z0.WithAuth(aud, verifySettings, "https://idp.test"))...)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	t.Cleanup(a.Close)
 	ts := httptest.NewServer(a)
 	t.Cleanup(ts.Close)
-	return &setApp{t: t, url: ts.URL, db: db}
+	return &setApp{t: t, url: ts.URL, db: db}, nil
 }
 
 // call is one request as tok; a write to a record sends the ETag the record has.
@@ -489,8 +529,8 @@ func TestEngineSettingsNoVersionInForceIsClosed(t *testing.T) {
 	}
 }
 
-// allowSettings lets the first-party refusal pass the settings resource for this test: the Redacted reveal is not data yet, so an app is
-// still refused at start until the reveal is a row.
+// allowSettings lets a test of the moves skip the start check of the settings resource (the version in force carries the reveal row); the tests
+// of that row (engine_high_impact_test.go) do not call it.
 func allowSettings(t *testing.T) {
 	t.Helper()
 	testAllowFirstParty = map[string]bool{"setting": true}
@@ -726,5 +766,63 @@ func TestEngineSettingsAnAppsOwnSettingResourceIsNotTheModules(t *testing.T) {
 	t.Cleanup(func() { runningMu.Lock(); running = was; runningMu.Unlock() })
 	if _, ok, err := (&engine{}).decide(context.Background(), nil, "setting", z0.Request{Move: "confirm"}); ok || err != nil {
 		t.Fatalf("the decider took an app's own resource: %v %v", ok, err)
+	}
+}
+
+// A DELETE of a pending proposal ends it, so it is the reject it is: judged by the meta rows (person_only, apart), never by the tables alone,
+// even where a table lets everyone delete. The proposer withdraws their own proposal by it; a delete of a row with nothing pending is the tables'.
+func TestEngineSettingsADeleteOfAPendingProposalIsARejectJudgedByTheMetaRows(t *testing.T) {
+	del := `{"key":"del","title":"Delete","when":{"action":{"eq":"delete"}},"effect":"allow"}`
+	a := newSettingsApp(t, settingsDoc(metaSettingsFour, del))
+	remove := func(tok, path string) int {
+		t.Helper()
+		_, _, h := send(t, tok, "GET", a.url+path, "")
+		code, _, _ := send(t, tok, "DELETE", a.url+path, "", "If-Match", h.Get("ETag"))
+		return code
+	}
+	p := a.propose("ann")
+	if c := remove("bot", p); c != 403 {
+		t.Fatalf("an agent deletes a pending proposal of a person: %d (an ungated reject)", c)
+	}
+	if prop, _ := a.state(p); prop != "set" {
+		t.Fatalf("the proposal went: %s", prop)
+	}
+	if c := remove("unk", p); c != 403 {
+		t.Fatalf("a caller of no kind deletes a pending proposal: %d", c)
+	}
+	if c := remove("bob", p); c/100 != 2 {
+		t.Fatalf("a second person ends the pending proposal by a delete, as a reject: %d", c)
+	}
+	p = a.propose("ann")
+	if c := remove("ann", p); c/100 != 2 {
+		t.Fatalf("the proposer withdraws their own proposal by a delete: %d", c)
+	}
+}
+
+// ONE predicate: what the Hook of the module reads as Governed is whether the engine judges the move. An app that holds a resource called
+// setting that is not the module's (no proposers) is not judged, so the Hook of such a resource keeps its own check.
+func TestEngineSettingsGovernedAndTheDeciderAgree(t *testing.T) {
+	a := newSettingsApp(t, settingsDoc(metaSettingsOne))
+	var seen []bool
+	governedProbe = func(g bool) { seen = append(seen, g) }
+	t.Cleanup(func() { governedProbe = nil })
+	a.propose("ann")
+	if len(seen) == 0 || slices.Contains(seen, false) {
+		t.Fatalf("the module's own resource is judged by the engine, so the Hook leaves it: %v", seen)
+	}
+	cat := maps.Clone(runningCatalogue())
+	r := cat["setting"]
+	r.Fields = maps.Clone(r.Fields)
+	delete(r.Fields, "proposers")
+	cat["setting"] = r
+	runningMu.Lock()
+	was := running
+	running = cat
+	runningMu.Unlock()
+	t.Cleanup(func() { runningMu.Lock(); running = was; runningMu.Unlock() })
+	seen = nil
+	a.call("bob", "POST", "/settings", `{"key":"shop.api.other","value":"7"}`)
+	if len(seen) == 0 || slices.Contains(seen, true) {
+		t.Fatalf("the engine does not judge a resource of an app, so the Hook keeps its check: %v", seen)
 	}
 }

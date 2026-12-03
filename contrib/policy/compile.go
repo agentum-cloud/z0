@@ -40,6 +40,7 @@ type Compiled struct {
 	Rules         map[string]z0.Rule
 	Health        []string // a line for each closed resource, and [StaleCatalogue]
 	CatalogueHash string   // of the catalogue it was built against
+	HighImpact    []string // the keys of the settings a person must confirm, of the document
 	plans         map[string]*plan
 }
 
@@ -74,6 +75,11 @@ func Compile(doc Document, cat Catalogue, checked string) *Compiled {
 		}
 		c.plans[name] = p
 		c.Rules[name] = c.rule(name)
+	}
+	c.HighImpact = doc.HighImpact
+	if p := c.plans["setting"]; p != nil && p.closed == "" && holds(cat, "setting") && !testAllowFirstParty["setting"] && !hasReveal(p.tables) {
+		p.closed = "no deny row hides a redacted setting from a token without settings:reveal (a row of redacted eq true and scopes lacks settings:reveal)"
+		c.Health = append(c.Health, "closed: "+p.closed)
 	}
 	if checked != "" && checked != c.CatalogueHash {
 		c.Health = append(c.Health, StaleCatalogue)
@@ -337,4 +343,35 @@ func (k *Cache) Get(version string, build func() (*Compiled, error)) (*Compiled,
 	}
 	k.m[version] = c
 	return c, nil
+}
+
+// hasReveal is whether the tables of the setting resource hide a redacted setting from a token without the reveal scope: an enforced deny row
+// of exactly the two cells `redacted eq true` and `scopes lacks settings:reveal`. The Go rule of the module did this by a filter; under the
+// engine it is this row or nothing, so a version without it keeps the resource closed.
+func hasReveal(tables []Table) bool {
+	for _, t := range tables {
+		if t.Resource != "setting" || t.Disabled || t.Mode == audit {
+			continue
+		}
+		cols := map[string]Column{}
+		for _, c := range t.Columns {
+			cols[c.Key] = c
+		}
+		for _, r := range t.Rows {
+			if r.Effect != deny || r.Disabled || r.Mode == audit || len(r.When) != 2 {
+				continue
+			}
+			var red, scp bool
+			for _, c := range r.When {
+				col := cols[c.Column]
+				one := len(c.Vals) == 1
+				red = red || col.Source == srcRecord && col.Field == "redacted" && c.Op == OpEq && one && c.Vals[0].Lit == true
+				scp = scp || col.Source == srcRequest && col.Field == "scopes" && c.Op == OpLacks && one && c.Vals[0].Lit == "settings:reveal"
+			}
+			if red && scp {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -29,7 +29,10 @@ type Document struct {
 	Schema int
 	Tables []Table
 	Meta   Meta
-	Cases  []Case
+	// HighImpact are the keys of the settings a person must confirm (the Hook of the settings module proposes a change of one of them instead of
+	// applying it): data of the version, a set of keys without qualifier. Absent or empty: no key is high impact under this version.
+	HighImpact []string
+	Cases      []Case
 	// Templates is where the tables came from, when a template made them: the tables stay the truth and this only informs (see [TemplateDrift]).
 	Templates []Provenance
 }
@@ -183,6 +186,7 @@ func ParseDocument(data []byte) (Document, error) {
 	} else {
 		d.Meta = readMeta(&f, v, p)
 	}
+	d.HighImpact, _ = o.strs("high_impact", false, 200, 165)
 	if v, p, ok := o.get("cases"); ok {
 		d.Cases = readCases(&f, v, p)
 	}

@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -171,9 +170,10 @@ func TestEngineForceActivateRefusesADocumentTheCatalogueRejects(t *testing.T) {
 // same name is not.
 func TestEngineRefusesTheFirstPartyResourcesOfOtherModules(t *testing.T) {
 	resetCatalogue()
-	if _, err := Schemas([]z0.Interface{Setting{}}); err == nil || !strings.Contains(err.Error(), "setting (contrib/settings)") {
+	if _, err := Schemas([]z0.Interface{Setting{}}); err != nil { // lifted: the start asks for the reveal row instead (TestEngineSettingsStartAsksForTheRevealRow)
 		t.Fatalf("an app with the settings resource: %v", err)
 	}
+	resetCatalogue()
 	if _, err := Schemas([]z0.Interface{User{}}); err != nil {
 		t.Fatalf("an app's own user resource was refused: %v", err)
 	}

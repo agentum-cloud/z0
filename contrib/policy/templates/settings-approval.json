@@ -13,7 +13,7 @@
     {
       "key": "settings-approval",
       "title": "Settings approval: only a person confirms or rejects a change",
-      "description": "Only a token of kind person confirms or rejects. A person acting through an agent is judged as the kind of the token until a row tests $actor.via (a row can see it now; the rows come in a later release): it is not yet kept to a person who acts for themselves. A request with no sign-in has the kind unknown and is refused.",
+      "description": "Only a token of kind person confirms or rejects. A person acting through an agent is judged as the kind of the token until a row tests $actor.via (a row can see it now; the rows come in a later release): keeping a decision to a person who acts for themselves is the job of the `person_only` meta row. A request with no sign-in has the kind unknown and is refused.",
       "resource": {
         "param": "resource"
       },
@@ -53,11 +53,17 @@
     {
       "key": "settings-reveal",
       "title": "Settings reveal: the value of a redacted setting needs the reveal scope",
-      "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal and from one with no token, for every action. The catalogue must declare the scope (policy.WithScopes(\"settings:reveal\")), else the document is refused. Dropping this row widens the policy. The real settings resource gains the field redacted when it is wired to this engine; until then this validates only against a catalogue that has it.",
+      "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal, and from one with no token, for every action (the catalogue must declare the scope: policy.WithScopes). Reads need settings:read and writes settings:update; the Hook asks the scope a key declares itself, so a key with another write scope needs a row of its own. Dropping this row widens the policy, unless the same version also changes the meta rows: it is then judged as a meta change.",
       "resource": {
         "param": "resource"
       },
       "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
         {
           "key": "redacted",
           "title": "Redacted",
@@ -84,8 +90,45 @@
               "lacks": "settings:reveal"
             }
           }
+        },
+        {
+          "key": "read",
+          "title": "A token with settings:read reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "scopes": {
+              "has": "settings:read"
+            }
+          }
+        },
+        {
+          "key": "write",
+          "title": "A token with settings:update writes",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "create",
+                "update",
+                "patch",
+                "delete",
+                "restore"
+              ]
+            },
+            "scopes": {
+              "has": "settings:update"
+            }
+          }
         }
       ]
     }
+  ],
+  "high_impact": [
+    "settings.confirm.separate_person"
   ]
 }

@@ -235,6 +235,8 @@ type Handler struct {
 	Attempts int
 }
 
+func HighImpactIn(ctx context.Context, resource, key string) (high, governed bool, err error)
+
 func HoldsScope(held []string, want string) bool
 
 type Hook = model.Hook
@@ -478,6 +480,8 @@ func WithDocs(fragment []byte) Option
 func WithForceActivate(f func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error)) Option
 
 func WithHandler(h Handler) Option
+
+func WithHighImpact(f func(ctx context.Context, rd Reader, resource, key string) (high, governed bool, err error)) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 

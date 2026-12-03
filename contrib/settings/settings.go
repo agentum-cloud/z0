@@ -51,6 +51,7 @@ func (Setting) Fields() []z0.Field {
 		z0.String("proposed_via").MaxLen(255).Optional().Comment("The agent that proposed it for them. Kept by the module."),
 		z0.String("proposers").MaxLen(4096).Optional().Comment("The JSON list of everyone who proposed since the last confirm, reject or clear, and of the agents that proposed for them. Kept by the module."),
 		z0.String("base").MaxLen(165).Optional().Filter().Comment("The key without its qualifier. Kept by the module: who sees a row follows the declaration of this key now."),
+		z0.Bool("redacted").Default(true).Comment("Whether the key is Redacted (or not declared) as of the last write of the row. Kept by the module, never by a client: a policy engine's reveal row reads it."),
 	}
 }
 
@@ -95,6 +96,14 @@ func (Setting) Hook() z0.Hook {
 			return fmt.Errorf("read_only: %q is read from the process at the start and cannot be stored", key)
 		}
 		info, known := z0.LookupSetting(ctx, key)
+		if req.Op != z0.OpDelete {
+			rec["redacted"] = info.Redacted || !known // fail closed: an undeclared key is hidden like a Redacted one
+		}
+		if high, governed, err := z0.HighImpactIn(ctx, req.Resource, key); err != nil {
+			return err
+		} else if governed { // a policy engine rules this resource: its document may add high-impact keys, never lower what the declaration says
+			info.HighImpact = info.HighImpact || high
+		}
 		if !known && req.Op != z0.OpDelete && req.Op != z0.OpRestore { // a stale override of a key this release no longer declares may be deleted
 			return z0.CheckSetting(ctx, key, nil) // the refusal of an unknown key, with its text
 		}

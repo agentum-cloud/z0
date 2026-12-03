@@ -30,21 +30,22 @@ type config struct {
 	noMCP       bool
 	pool        *pgxpool.Pool
 	memory      bool
-	mw          []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handlers    []Handler                         // WithHandler, in the order given; checked by openStore
-	auth        *authConfig                       // WithAuth; checked by openStore
-	auths       int                               // how many WithAuth options were given: more than one is refused
-	public      map[string]http.Handler           // WithPublic: exact path to handler
-	publicErr   error                             // a WithPublic handler or path that is refused, reported by newApp
-	docs        []rest.Docs                       // WithDocs: fragments of the OpenAPI document
-	docsErrs    []error                           // a WithDocs fragment that is refused
-	anon        bool                              // WithAnonymous
-	settings    []AnySetting                      // WithSettings; checked by config.check
-	settingSrc  settingSource                     // where the stored values come from: none until a module gives one
-	settingsRes string                            // WithSettingsResource: the resource that holds the overrides
-	openAccess  bool                              // WithUnsafeOpenAccess
-	storage     Storage                           // WithStorage; nil for the default of the store
-	rules       func(resource string) Rule        // WithRules
+	mw          []func(http.Handler) http.Handler                                                           // WithMiddleware, first given first; a nil one is refused by openStore
+	handlers    []Handler                                                                                   // WithHandler, in the order given; checked by openStore
+	auth        *authConfig                                                                                 // WithAuth; checked by openStore
+	auths       int                                                                                         // how many WithAuth options were given: more than one is refused
+	public      map[string]http.Handler                                                                     // WithPublic: exact path to handler
+	publicErr   error                                                                                       // a WithPublic handler or path that is refused, reported by newApp
+	docs        []rest.Docs                                                                                 // WithDocs: fragments of the OpenAPI document
+	docsErrs    []error                                                                                     // a WithDocs fragment that is refused
+	anon        bool                                                                                        // WithAnonymous
+	settings    []AnySetting                                                                                // WithSettings; checked by config.check
+	settingSrc  settingSource                                                                               // where the stored values come from: none until a module gives one
+	settingsRes string                                                                                      // WithSettingsResource: the resource that holds the overrides
+	openAccess  bool                                                                                        // WithUnsafeOpenAccess
+	storage     Storage                                                                                     // WithStorage; nil for the default of the store
+	rules       func(resource string) Rule                                                                  // WithRules
+	highImpact  func(ctx context.Context, rd Reader, resource, key string) (high, governed bool, err error) // WithHighImpact
 	startup     func(context.Context, pgx.Tx) error
 	force       func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
 }

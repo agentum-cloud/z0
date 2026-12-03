@@ -314,7 +314,7 @@ var firstParty = []struct {
 	name, module string
 	fields       []string
 }{
-	{"setting", "contrib/settings", []string{"key", "value", "proposal", "proposers"}},
+	{"setting", "contrib/settings", []string{"key", "value", "proposal", "proposers", "redacted"}},
 	{"user", "contrib/identity", []string{"email", "email_verified_at", "disabled_at"}},
 	{"api_key", "contrib/identity", []string{"prefix", "minted_by_family", "scopes"}},
 }
@@ -342,7 +342,7 @@ func holds(cat Catalogue, name string) bool {
 func refuseFirstParty(cat Catalogue) error {
 	var found []string
 	for _, f := range firstParty {
-		if !testAllowFirstParty[f.name] && holds(cat, f.name) {
+		if !testAllowFirstParty[f.name] && f.name != "setting" && holds(cat, f.name) { // the settings: lifted once a version carries the reveal row (the start asks)
 			found = append(found, f.name+" ("+f.module+")")
 		}
 	}

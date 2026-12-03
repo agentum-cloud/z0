@@ -88,6 +88,7 @@ func (d Document) Validate(cat Catalogue) error {
 		}
 	}
 	checkMeta(&f, d.Meta)
+	checkHighImpact(&f, cat, d.HighImpact)
 	for i, c := range d.Cases {
 		cp := fmt.Sprintf("/cases/%d", i)
 		res, ok := cat[c.Resource]
@@ -540,6 +541,22 @@ func checkMeta(f *faults, m Meta) {
 	for i, mv := range m.PersonOnly {
 		if !slices.Contains(DecisionMoves, mv) {
 			f.add(fmt.Sprintf("/meta/person_only/%d", i), FaultUnknownName, "%q is no decision move (%s)", mv, strings.Join(DecisionMoves, ", "))
+		}
+	}
+}
+
+// checkHighImpact refuses a high_impact key that cannot name a setting: it has a qualifier, the app has no settings resource, or the
+// catalogue was given the declared keys (WithSettingKeys) and none is this one.
+func checkHighImpact(f *faults, cat Catalogue, keys []string) {
+	for i, k := range keys {
+		p := fmt.Sprintf("/high_impact/%d", i)
+		switch r, ok := cat["setting"]; {
+		case strings.Contains(k, "@"):
+			f.add(p, FaultBadValue, "%q: name the key without its @qualifier (every qualified row follows its key)", k)
+		case !ok:
+			f.add(p, FaultUnknownName, "the app has no resource setting: no key can be high impact")
+		case r.Keys != nil && !slices.Contains(r.Keys, k):
+			f.add(p, FaultUnknownName, "no setting declares the key %q", k)
 		}
 	}
 }

@@ -190,7 +190,7 @@ func tplCatalogue(extra ...string) Catalogue {
 			r.Fields[fl.Name] = fl
 		}
 		if name == "setting" {
-			r.Scopes = []string{"settings:reveal"} // the module's scope, handed to the catalogue by WithScopes
+			r.Scopes = []string{"settings:read", "settings:reveal", "settings:update"} // the module's scope, handed to the catalogue by WithScopes
 		}
 		return r
 	}
