@@ -91,6 +91,7 @@ RETURNING user_id::text, (SELECT email FROM u)`
 // returns false then. The keys do not depend on whether the address has a user.
 func (m *Module) sendGate(w http.ResponseWriter, r *http.Request, key string) bool {
 	addr := m.addr(r)
+	_, addrLimit, _ := m.limits(r.Context())
 	ok, retry, err := m.thr.pass(r.Context(),
 		keyed{keyOf("send", "pair", key, addr), sendPair}, keyed{keyOf("send", "email", key), sendEmail}, keyed{keyOf("send", "addr", addr), addrLimit})
 	return refuse(w, ok, retry, err)

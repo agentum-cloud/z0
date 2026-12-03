@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +53,7 @@ type Module struct {
 	done   chan struct{}
 	life   lifetimes
 	keys   keySettings
+	thrSet throttleSettings
 	opened sync.Map // kid -> *jose.Private: the private keys opened with the key encryption key
 	live   atomic.Bool
 	bg     context.Context // ends at Close: the context of a Sender call
@@ -94,7 +96,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql and 20261203000004_identity_signing_keys_index.sql of identity.Migrations()")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -142,7 +144,7 @@ func (m *Module) Resources() []z0.Interface {
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(append(m.life.all(), m.keys.maxAge, m.keys.retired)...)}
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

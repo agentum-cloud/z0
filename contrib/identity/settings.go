@@ -37,3 +37,21 @@ func (m *Module) accessTTL(ctx context.Context) time.Duration       { return m.l
 func (m *Module) refreshIdle(ctx context.Context) time.Duration     { return m.life.idle.Get(ctx) }
 func (m *Module) refreshAbsolute(ctx context.Context) time.Duration { return m.life.absolute.Get(ctx) }
 func (m *Module) reuseGrace(ctx context.Context) time.Duration      { return m.life.grace.Get(ctx) }
+
+// throttleSettings are the numbers of the throttle of the password routes. Both are high impact: a larger number or a shorter window lets a
+// stranger try more passwords.
+type throttleSettings struct {
+	attempts *z0.Setting[int]
+	window   *z0.Setting[time.Duration]
+}
+
+func newThrottleSettings() throttleSettings {
+	return throttleSettings{
+		attempts: &z0.Setting[int]{Key: "identity.throttle.attempts", Default: 5, Min: 1, Max: 1000, Live: true, HighImpact: true,
+			Doc: "How many attempts one email may make from one address within the window (an address may make ten times as many, an account twenty times as many in an hour). A successful login is not counted."},
+		window: &z0.Setting[time.Duration]{Key: "identity.throttle.window", Default: 15 * time.Minute, Min: time.Minute, Max: 24 * time.Hour, Live: true, HighImpact: true,
+			Doc: "The window of the attempts of a pair of an email and an address."},
+	}
+}
+
+func (t throttleSettings) all() []z0.AnySetting { return []z0.AnySetting{t.attempts, t.window} }

@@ -16,12 +16,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The limits: a pair (email, address) 5 per 15 minutes, an address 50 per 15 minutes, an account 100 per hour.
-var (
-	pairLimit = rule{5, 15 * time.Minute}
-	addrLimit = rule{50, 15 * time.Minute}
-	acctLimit = rule{100, time.Hour}
-)
+// The limits of a password route: a pair (email, address) identity.throttle.attempts within identity.throttle.window (5 in 15 minutes), an
+// address ten times that, an account twenty times that within an hour. A successful login is not counted: it takes its own rows back.
+func (m *Module) limits(ctx context.Context) (pair, addr, acct rule) {
+	n, w := int(m.thrSet.attempts.Get(ctx)), m.thrSet.window.Get(ctx)
+	return rule{n, w}, rule{10 * n, w}, rule{20 * n, time.Hour}
+}
 
 type rule struct {
 	n      int
@@ -50,6 +50,12 @@ const countAttempts = `SELECT extract(epoch FROM at + make_interval(secs => $2) 
 // pass reports whether the attempt on the keys is admitted. When it is not, retry says when the first of the full keys admits
 // again. An error means no decision: the caller must refuse.
 func (t *throttle) pass(ctx context.Context, ks ...keyed) (ok bool, retry time.Duration, err error) {
+	ok, retry, _, err = t.passIDs(ctx, ks...)
+	return ok, retry, err
+}
+
+// passIDs is pass that also returns the ids of the rows it wrote, for [throttle.forgive].
+func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry time.Duration, ids []string, err error) {
 	keys := make([]string, len(ks))
 	for i, k := range ks {
 		keys[i] = k.key
@@ -57,12 +63,17 @@ func (t *throttle) pass(ctx context.Context, ks ...keyed) (ok bool, retry time.D
 	// synchronous_commit is on for these rows: with it off a crash can drop acknowledged attempts and grant the limit again. The
 	// set_config rides the INSERT as a cross join, so it costs no round trip.
 	err = t.m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `INSERT INTO identity.attempt (id, key, at)
-			SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s`, keys)
+		ids = ids[:0]
+		rows, e := tx.Query(ctx, `INSERT INTO identity.attempt (id, key, at)
+			SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`, keys)
+		if e != nil {
+			return e
+		}
+		ids, e = pgx.CollectRows(rows, pgx.RowTo[string])
 		return e
 	})
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
 	ok = true
 	err = t.m.serializable(ctx, true, func(tx pgx.Tx) error {
@@ -91,19 +102,33 @@ func (t *throttle) pass(ctx context.Context, ks ...keyed) (ok bool, retry time.D
 		return nil
 	})
 	if err != nil {
-		return false, 0, err
+		return false, 0, nil, err
 	}
-	return ok, retry, nil
+	return ok, retry, ids, nil
+}
+
+// forgive deletes the rows of an attempt that turned out to be a success: a login that proved the password is not a failure to count. A
+// failure to delete is logged and leaves the rows, which only counts the success against its owner.
+func (t *throttle) forgive(ctx context.Context, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if _, err := t.m.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM identity.attempt WHERE id = ANY($1::uuid[])`, ids); err != nil {
+		slog.Warn("identity: a successful login's attempts were not taken back", "error", err)
+	}
 }
 
 // attempt is what a password route calls: the pair and the address first; the account key only for an attempt that passed them, so
 // a stranger who is already refused cannot spend the account's budget (which would stop its owner's password).
-func (t *throttle) attempt(ctx context.Context, kind, emailKey, addr string, account bool) (ok bool, retry time.Duration, err error) {
-	ok, retry, err = t.pass(ctx, keyed{keyOf(kind, "pair", emailKey, addr), pairLimit}, keyed{keyOf(kind, "addr", addr), addrLimit})
+func (t *throttle) attempt(ctx context.Context, kind, emailKey, addr string, account bool) (ok bool, retry time.Duration, ids []string, err error) {
+	pairLimit, addrLimit, acctLimit := t.m.limits(ctx)
+	ok, retry, ids, err = t.passIDs(ctx, keyed{keyOf(kind, "pair", emailKey, addr), pairLimit}, keyed{keyOf(kind, "addr", addr), addrLimit})
 	if err != nil || !ok || !account {
-		return ok, retry, err
+		return ok, retry, ids, err
 	}
-	return t.pass(ctx, keyed{keyOf(kind, "acct", emailKey), acctLimit})
+	var more []string
+	ok, retry, more, err = t.passIDs(ctx, keyed{keyOf(kind, "acct", emailKey), acctLimit})
+	return ok, retry, append(ids, more...), err
 }
 
 // keyOf is a fixed-size key whatever the client sent: the hash of the parts, so a long or odd email cannot grow the index.

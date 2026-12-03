@@ -328,10 +328,10 @@ func TestNoVictimContention(t *testing.T) {
 	}
 }
 
-// What a login does with the throttle table, in order: the blind inserts and their counts first, then the account is read and nothing
-// of the table is touched again; the success path never reads it. The two transactions of one attempt are separate: the insert
-// commits before the count begins.
-func TestSuccessNeverTouchesTheThrottle(t *testing.T) {
+// What a login does with the throttle table, in order: the blind inserts and their counts first, then the account is read, and a success
+// takes its own rows back with one DELETE by their ids (a success is not counted); it reads nothing of the table. The two transactions of
+// one attempt are separate: the insert commits before the count begins.
+func TestSuccessIsNotCounted(t *testing.T) {
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -349,6 +349,8 @@ func TestSuccessNeverTouchesTheThrottle(t *testing.T) {
 	for i, s := range stmts {
 		l := strings.ToLower(strings.TrimSpace(s))
 		switch {
+		case strings.HasPrefix(l, "delete from identity.attempt where id = any"):
+			seq = append(seq, "forgive")
 		case strings.Contains(l, "identity.attempt"):
 			lastThrottle = i
 			kind := "count"
@@ -370,8 +372,12 @@ func TestSuccessNeverTouchesTheThrottle(t *testing.T) {
 		t.Errorf("the throttle statements (last at %d) must all come before the account is read (first at %d):\n%s", lastThrottle, firstOther, strings.Join(stmts, "\n"))
 	}
 	// the pair and address keys are written in one insert, counted one by one, then the account key the same way
-	if got, want := strings.Join(seq, ","), "insert,count,count,insert,count"; got != want {
+	if got, want := strings.Join(seq, ","), "insert,count,count,insert,count,forgive"; got != want {
 		t.Errorf("throttle statements = %s, want %s", got, want)
+	}
+	var left int
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.attempt`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("a successful login left %d attempt rows (err %v): a success is not counted", left, err)
 	}
 	// the insert commits before the first count begins: ... insert, commit, begin read only, count
 	for i, s := range stmts {

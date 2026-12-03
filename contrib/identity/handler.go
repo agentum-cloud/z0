@@ -78,8 +78,14 @@ func decode(w http.ResponseWriter, r *http.Request, v any, members string) bool 
 
 // gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.
 func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, account bool) bool {
-	ok, retry, err := m.thr.attempt(r.Context(), kind, key, m.addr(r), account)
-	return refuse(w, ok, retry, err)
+	_, ok := m.gateIDs(w, r, kind, key, account)
+	return ok
+}
+
+// gateIDs is gate that also returns the ids of the attempt rows, for a login to take back with [throttle.forgive] when it succeeds.
+func (m *Module) gateIDs(w http.ResponseWriter, r *http.Request, kind, key string, account bool) ([]string, bool) {
+	ok, retry, ids, err := m.thr.attempt(r.Context(), kind, key, m.addr(r), account)
+	return ids, refuse(w, ok, retry, err)
 }
 
 // refuse answers the verdict of the throttle when it is a refusal and returns whether the attempt may go on.
@@ -151,52 +157,85 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	ch.answer(w)
 }
 
-// login checks a password. Every failure is the same 401: a wrong password, an unknown email, a user with no password, a disabled
-// user, an unverified one unless Config.AllowUnverifiedLogin is set. The hash runs for all of them (an unknown email against a dummy).
-func (m *Module) login(w http.ResponseWriter, r *http.Request) {
-	c, ok := read(w, r)
-	if !ok {
-		return
-	}
-	key, err := EmailKey(c.Email)
+// loginStatus is what [Module.checkLogin] decided.
+type loginStatus int
+
+const (
+	loginOK        loginStatus = iota
+	loginRefused               // the same 401 for every reason: a wrong password, an unknown email, no password, disabled, unverified
+	loginThrottled             // 429, the answer is written with its Retry-After
+	loginBusy                  // the throttle, the database or the hash could not decide: 503
+)
+
+// checkLogin is the check of a login and nothing of HTTP but the request's address and language: the throttle (counted before the hash,
+// and taken back for a success), the account, the hash, the rehash. It returns the user's id and loginOK, or why not. wait is the
+// Retry-After of loginThrottled. The hash runs for every failure (an unknown email against a dummy).
+func (m *Module) checkLogin(r *http.Request, email, password string) (userID string, st loginStatus, wait time.Duration) {
+	ctx := r.Context()
+	key, err := EmailKey(email)
 	valid := err == nil
 	if !valid {
-		key = strings.ToLower(c.Email)
+		key = strings.ToLower(email)
 	}
-	if !m.gate(w, r, "login", key, true) {
-		return
+	ok, retry, ids, err := m.thr.attempt(ctx, "login", key, m.addr(r), true)
+	switch {
+	case err != nil:
+		slog.Error("identity: the throttle could not decide", "error", err)
+		return "", loginBusy, 0
+	case !ok:
+		return "", loginThrottled, retry
 	}
 	var acct Account
 	var stored string
 	var found bool
 	if valid {
-		if acct, stored, found, err = m.account(r.Context(), key); err != nil {
-			busy(w, "reading the account failed", err)
-			return
+		if acct, stored, found, err = m.account(ctx, key); err != nil {
+			slog.Error("identity: reading the account failed", "error", err)
+			return "", loginBusy, 0
 		}
 	}
 	real := found && stored != ""
 	if !real {
 		stored = m.dummy
 	}
-	match, rehash, err := m.hash.check(r.Context(), c.Password, stored)
+	match, rehash, err := m.hash.check(ctx, password, stored)
 	if errors.Is(err, errBadHash) {
 		slog.Error("identity: a stored hash is refused", "user", acct.ID)
-		invalidCredentials(w)
-		return
+		return "", loginRefused, 0
 	}
 	if err != nil {
-		hashFailed(w, err)
-		return
+		if !errors.Is(err, errBusy) {
+			slog.Error("identity: hashing failed", "error", err)
+		}
+		return "", loginBusy, 0
 	}
 	if !real || !match || acct.DisabledAt != nil || (!m.cfg.AllowUnverifiedLogin && acct.EmailVerifiedAt == nil) {
-		invalidCredentials(w)
-		return
+		return "", loginRefused, 0
 	}
 	if rehash {
-		m.rehash(r.Context(), acct.ID, stored, c.Password)
+		m.rehash(ctx, acct.ID, stored, password)
 	}
-	m.session(w, r, acct.ID, "pwd")
+	m.thr.forgive(ctx, ids)
+	return acct.ID, loginOK, 0
+}
+
+// login is POST {Prefix}/login: a password checked by checkLogin, answered with the tokens of a login. Every failure is the same 401.
+func (m *Module) login(w http.ResponseWriter, r *http.Request) {
+	c, ok := read(w, r)
+	if !ok {
+		return
+	}
+	id, st, wait := m.checkLogin(r, c.Email, c.Password)
+	switch st {
+	case loginOK:
+		m.session(w, r, id, "pwd")
+	case loginThrottled:
+		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", wait)
+	case loginBusy:
+		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", time.Second)
+	default:
+		invalidCredentials(w)
+	}
 }
 
 // session answers 200 with the tokens of a login of the user, made with the method amr ("pwd", "otp").
