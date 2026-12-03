@@ -149,6 +149,7 @@ func TestLifecycleTrailHashCoversEveryFieldButTheChain(t *testing.T) {
 		"actor kind": func(r *lifecycle.TrailRow) { r.ActorKind = "agent" }, "via": func(r *lifecycle.TrailRow) { r.Via = "" },
 		"digest": func(r *lifecycle.TrailRow) { r.Digest = "e" }, "report digest": func(r *lifecycle.TrailRow) { r.ReportDigest = "s" },
 		"reason": func(r *lifecycle.TrailRow) { r.Reason = "x" }, "request id": func(r *lifecycle.TrailRow) { r.RequestID = "z" },
+		"acknowledged": func(r *lifecycle.TrailRow) { r.Acknowledged = "may_lock_out" },
 	} {
 		r := base
 		mut(&r)
@@ -172,5 +173,41 @@ func TestLifecycleTrailHashCoversEveryFieldButTheChain(t *testing.T) {
 	}
 	if lifecycle.VerifyTrail([]lifecycle.TrailRow{b}) == nil {
 		t.Fatal("a trail that starts at a row that names a hash was not found")
+	}
+}
+
+// Completable is the lock-out of this change: its writers are known, so the ones that act through them are them. LockOutWith asks, besides,
+// whether one more present principal as its writer would leave a class short.
+func TestLifecycleCompletableCountsTheWritersThroughTheirChains(t *testing.T) {
+	two := func(apart bool) lifecycle.Meta {
+		cr := lifecycle.ClassRule{Need: 1, Moves: []string{"policy.approve", "policy.activate"}}
+		w := lifecycle.ClassRule{Need: 2, Apart: apart, Moves: cr.Moves}
+		return lifecycle.Meta{Classes: map[lifecycle.Class]lifecycle.ClassRule{lifecycle.ClassOrdinary: cr, lifecycle.ClassNarrows: cr, lifecycle.ClassWidens: w, lifecycle.ClassMeta: cr}}
+	}
+	ann := lifecycle.Present{Actor: "ann", Kind: z0.KindPerson}
+	bob := lifecycle.Present{Actor: "bob", Kind: z0.KindPerson}
+	botForAnn := lifecycle.Present{Actor: "bot", Via: "ann", Kind: z0.KindAgent}
+	writers := []z0.Author{{Actor: "ann"}}
+	if err := lifecycle.Completable(two(true), "policy", []lifecycle.Present{ann, botForAnn}, writers); err == nil {
+		t.Error("an agent that acts for the writer was counted as a second approver")
+	}
+	if err := lifecycle.Completable(two(true), "policy", []lifecycle.Present{ann, bob}, writers); err == nil {
+		t.Error("two approvers apart from the writer, one present")
+	}
+	if err := lifecycle.Completable(two(false), "policy", []lifecycle.Present{ann, bob}, writers); err != nil {
+		t.Errorf("not apart: %v", err)
+	}
+	three := []lifecycle.Present{ann, bob, {Actor: "cat", Kind: z0.KindPerson}}
+	if err := lifecycle.Completable(two(true), "policy", three, writers); err != nil {
+		t.Errorf("bob and cat complete it: %v", err)
+	}
+	if err := lifecycle.LockOutWith(two(true), "policy", three, writers); err == nil {
+		t.Error("one more writer (bob) leaves cat alone: the next change may lock out")
+	}
+	if err := lifecycle.LockOutWith(two(true), "policy", append(three, lifecycle.Present{Actor: "dan", Kind: z0.KindPerson}), writers); err != nil {
+		t.Errorf("three apart from the writer survive one more: %v", err)
+	}
+	if err := lifecycle.LockOut(two(true), "policy", []lifecycle.Present{ann, bob}); err == nil {
+		t.Error("LockOut is LockOutWith with no writer: a writer of the next change still leaves one approver")
 	}
 }

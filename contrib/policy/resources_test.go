@@ -85,7 +85,7 @@ func version(doc string) string {
 // resetCatalogue forgets the catalogue the process registered: for a test of a process that has none.
 func resetCatalogue() {
 	runningMu.Lock()
-	running = nil
+	running, runningSchemas = nil, nil
 	runningMu.Unlock()
 }
 

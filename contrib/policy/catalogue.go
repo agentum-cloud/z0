@@ -78,6 +78,15 @@ func WithSettingKeys(keys ...string) CatalogueOption {
 	return func(o *catalogueOptions) { o.keys = append(o.keys, keys...) }
 }
 
+// typeAndName is the type of a schema and the name of its resource (the snake case of the type).
+func typeAndName(s z0.Interface) (reflect.Type, string) {
+	t := reflect.TypeOf(s)
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t, strings.ToLower(snake.ReplaceAllString(t.Name(), "${1}_${2}"))
+}
+
 // NewCatalogue reads the catalogue of the schemas an app runs, through the public z0.Operations and the fields the schemas declare: no
 // second list of what the app can do. A resource is named as z0 names it (the type's name in snake case).
 func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, error) {
@@ -102,11 +111,7 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 	}
 	cat := Catalogue{}
 	for _, s := range schemas {
-		t := reflect.TypeOf(s)
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		name := strings.ToLower(snake.ReplaceAllString(t.Name(), "${1}_${2}"))
+		t, name := typeAndName(s)
 		rows, ok := byRes[name]
 		if !ok {
 			return nil, fmt.Errorf("policy: the resource of %s is not among the operations of the schemas", t.Name())

@@ -217,10 +217,16 @@ const metaWho = `{"who":["ann","bob"],"classes":{
  "meta":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]}}}`
 
 // ship makes a version of the document by tok, checks it, has each of approvers approve it and activates it as tok; it answers the last code.
+// A check the document fails (422: the lock-out refuses at the check) ends it there with that code, and the version stays a draft.
 func (l *lc) ship(tok, doc string, approvers ...string) (string, int) {
 	l.t.Helper()
 	id := l.propose(tok, doc)
-	if code, out := l.move(tok, id, "check"); code != 200 {
+	if code, out := l.move(tok, id, "check"); code == 422 {
+		if l.status(id) != StatusDraft {
+			l.t.Fatalf("a refused check changed the version: %s", l.status(id))
+		}
+		return id, code
+	} else if code != 200 {
 		l.t.Fatalf("check: %d %s", code, out)
 	}
 	for _, a := range approvers {
@@ -228,7 +234,9 @@ func (l *lc) ship(tok, doc string, approvers ...string) (string, int) {
 			l.t.Fatalf("approve by %s: %d", a, code)
 		}
 	}
-	code, _ := l.move(tok, id, "activate")
+	// the activation acknowledges a may_lock_out the document can carry (three persons under four eyes): the tests of the class are about the approvals
+	_, _, etag := l.get("ann", "/policy_versions/"+id)
+	code, _ := l.do(tok, "POST", "/policy_versions/"+id+"/activate", `{"acknowledge":["may_lock_out"]}`, "If-Match", etag)
 	return id, code
 }
 
@@ -354,8 +362,8 @@ func TestLifecycleDistinctActorsAreCounted(t *testing.T) {
 func TestLifecycleNoLockOutAtActivate(t *testing.T) {
 	l := newLC(t, docOf(metaOne, `[`+rowA+`]`))
 	five := strings_replace(metaOne, `"widens":{"need":1`, `"widens":{"need":5`) // five persons are never present
-	if _, code := l.ship("ann", docOf(five, `[`+rowA+`]`), "ann"); code == 200 {
-		t.Fatal("a document nobody present can change was put in force")
+	if _, code := l.ship("ann", docOf(five, `[`+rowA+`]`), "ann"); code != 422 { // the check refuses it: lock_out
+		t.Fatalf("a document nobody present can change: %d, want the check's 422", code)
 	}
 	if _, code := l.ship("ann", docOf(metaOne, `[`+rowA+`,`+rowB+`]`), "ann"); code != 200 {
 		t.Fatalf("a refused change froze the next one: %d", code)
@@ -506,7 +514,7 @@ func TestLifecycleARollbackIsAnApplyAndApprovalsAreBoundToTheReport(t *testing.T
 		t.Fatal("the head did not return to v1")
 	}
 	rows, err := l.db.Query(ctx, `SELECT seq, policy_version_id::text, coalesce(from_version_id::text,''), kind, coalesce(created_by,''), coalesce(actor_kind,''), coalesce(via,''),
-		(SELECT digest FROM policy_versions WHERE id = policy_version_id), coalesce(report_digest,''), reason, coalesce(request_id,''), coalesce(prev_hash,''), hash
+		(SELECT digest FROM policy_versions WHERE id = policy_version_id), coalesce(report_digest,''), reason, coalesce(request_id,''), coalesce(acknowledged,''), coalesce(prev_hash,''), hash
 		FROM policy_activations ORDER BY seq`)
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +524,7 @@ func TestLifecycleARollbackIsAnApplyAndApprovalsAreBoundToTheReport(t *testing.T
 	var kinds []string
 	for rows.Next() {
 		var r lifecycle.TrailRow
-		if err := rows.Scan(&r.Seq, &r.Version, &r.From, &r.Kind, &r.Actor, &r.ActorKind, &r.Via, &r.Digest, &r.ReportDigest, &r.Reason, &r.RequestID, &r.PrevHash, &r.Hash); err != nil {
+		if err := rows.Scan(&r.Seq, &r.Version, &r.From, &r.Kind, &r.Actor, &r.ActorKind, &r.Via, &r.Digest, &r.ReportDigest, &r.Reason, &r.RequestID, &r.Acknowledged, &r.PrevHash, &r.Hash); err != nil {
 			t.Fatal(err)
 		}
 		trail = append(trail, r)

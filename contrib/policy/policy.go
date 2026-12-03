@@ -54,6 +54,8 @@ type PolicyVersion struct{ z0.Schema }
 var (
 	runningMu sync.Mutex
 	running   Catalogue
+	// runningSchemas are the schemas of the resources of the catalogue by name: a case that depends on a record is judged against its schema.
+	runningSchemas map[string]z0.Interface
 )
 
 // Plural is policy_versions.
@@ -74,6 +76,7 @@ func (PolicyVersion) Fields() []z0.Field {
 		z0.String("digest").MaxLen(64).Generated().Comment("The sha256 of the document, given by the database."),
 		z0.String("catalogue_hash").MaxLen(64).Optional().Comment("The hash of the catalogue the check ran against, set by the check."),
 		z0.JSON("report").Optional().Comment("What the check found, set by the check."),
+		z0.JSON("acknowledge").Optional().Comment("The codes of the findings the activation acknowledges; only an activation writes it, and a check clears it."),
 		z0.String("report_digest").MaxLen(64).Generated().Comment("The sha256 of the report and the catalogue hash: what an approval is bound to, made by the database."),
 		z0.Enum("status").Values(StatusDraft, StatusChecked, StatusActive, StatusRetired, StatusDiscarded).Default(StatusDraft).Strict().Filter(),
 	}
@@ -88,7 +91,7 @@ func (PolicyVersion) Edges() []z0.Edge {
 func (PolicyVersion) Moves() []z0.Move {
 	return []z0.Move{
 		z0.MoveTo("check", "status", StatusChecked).From(StatusDraft, StatusRetired),
-		z0.MoveTo("activate", "status", StatusActive).From(StatusChecked, StatusRetired).HighImpact(),
+		z0.MoveTo("activate", "status", StatusActive).From(StatusChecked, StatusRetired).Input("acknowledge").HighImpact(),
 		z0.MoveTo("retire", "status", StatusRetired).From(StatusActive),
 		z0.MoveTo("discard", "status", StatusDiscarded).From(StatusDraft, StatusChecked),
 	}
@@ -232,6 +235,7 @@ func (PolicyActivation) Fields() []z0.Field {
 		z0.String("request_id").MaxLen(128).Optional().Immutable().Comment("The id of the request that made the row, set by the server."),
 		z0.String("actor_kind").MaxLen(16).Optional().Immutable().Comment("The kind of the token that acted, set by the server (system for the seed)."),
 		z0.String("via").MaxLen(255).Optional().Immutable().Comment("The agent that acted for the actor, set by the server."),
+		z0.String("acknowledged").MaxLen(255).Optional().Immutable().Comment("The codes of the findings the activation acknowledged, sorted and joined with commas, set by the server."),
 		z0.String("prev_hash").MaxLen(64).Generated().Comment("The hash of the row before, made by the database."),
 		z0.String("hash").MaxLen(64).Generated().Comment("The hash of the row and of prev_hash, made by the database."),
 	}
@@ -259,6 +263,11 @@ func Schemas(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, error
 		return nil, errors.New("policy: this process already runs another catalogue: a document is checked against one, so every app of a process shares the schemas of the first")
 	}
 	running = cat
+	runningSchemas = map[string]z0.Interface{}
+	for _, sc := range all {
+		_, name := typeAndName(sc)
+		runningSchemas[name] = sc
+	}
 	return all, nil
 }
 

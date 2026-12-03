@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/lifecycle"
@@ -40,6 +42,17 @@ func present(ctx context.Context) ([]lifecycle.Present, error) {
 		return nil, errors.New("no population is given (policy.WithPopulation in policy.Options): the lock-out test cannot run, so nothing is activated")
 	}
 	return e.population()(ctx)
+}
+
+// populationOf is the principals present, and whether a population was given at all (none: the lock-out cannot be tested, but a check can
+// still run). A population that fails is an error.
+func populationOf(ctx context.Context) ([]lifecycle.Present, bool, error) {
+	e, _ := ctx.Value(engineKey{}).(*engine)
+	if e == nil || e.population() == nil {
+		return nil, false, nil
+	}
+	people, err := e.population()(ctx)
+	return people, true, err
 }
 
 // state is the version in force: the head read in the request's transaction, and the meta rows of its document.
@@ -419,6 +432,10 @@ func versionMove(ctx context.Context, req z0.Request, rec map[string]any) error 
 	if req.Move != "check" && (!reflect.DeepEqual(rec["report"], oldReport) || !reflect.DeepEqual(rec["catalogue_hash"], oldHash)) {
 		return errors.New("the report and the catalogue hash are made by a check, never written")
 	}
+	acked, err := ackGuard(req, rec)
+	if err != nil {
+		return err
+	}
 	if req.Move != "check" && req.Move != "activate" {
 		return nil
 	}
@@ -426,7 +443,7 @@ func versionMove(ctx context.Context, req z0.Request, rec map[string]any) error 
 	if ok, err := authorize(ctx, rd, req); err != nil || !ok {
 		return err // refused: the rule says so after the hook, with no reason given
 	}
-	report, hash, err := freshCheck(rd, req.Old)
+	report, hash, err := freshCheck(ctx, rd, req.Old)
 	if err != nil {
 		return err
 	}
@@ -437,10 +454,101 @@ func versionMove(ctx context.Context, req z0.Request, rec map[string]any) error 
 	if !reflect.DeepEqual(report, req.Old["report"]) || hash != str(req.Old, "catalogue_hash") {
 		return errors.New("the version in force or the catalogue changed since this version was checked: check it again, and have it approved again")
 	}
-	return activate(ctx, rd, req, rec)
+	return activate(ctx, rd, req, rec, report, blockedBy(report, acked))
 }
 
-func activate(ctx context.Context, rd z0.Reader, req z0.Request, rec map[string]any) error {
+// blockedBy keeps of the codes an activation named those of a finding that blocks in the fresh report: an acknowledgement of a finding the
+// report does not have is nothing, and is neither judged nor put on the trail.
+func blockedBy(report map[string]any, acked []string) []string {
+	var out []string
+	findings, _ := report["findings"].([]any)
+	for _, f := range findings {
+		m, _ := f.(map[string]any)
+		if code := str(m, "code"); str(m, "severity") == sevBlocks && slices.Contains(acked, code) && !slices.Contains(out, code) {
+			out = append(out, code)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+const maxAcknowledge = 16
+
+// ackGuard keeps `acknowledge` to the activation. A check clears it (an acknowledgement is bound to the report it was made on, and a re-check
+// makes another); every other move but the activation leaves it as it was. At the activation it returns the acknowledgeable codes named
+// (anything else named is ignored: nothing but the codes above can be acknowledged).
+func ackGuard(req z0.Request, rec map[string]any) ([]string, error) {
+	switch req.Move {
+	case "check":
+		rec["acknowledge"] = nil
+		return nil, nil
+	case "activate":
+		var named []any
+		switch v := rec["acknowledge"].(type) {
+		case nil:
+		case []any:
+			named = v
+		default:
+			return nil, errors.New("acknowledge is a list of codes")
+		}
+		if len(named) > maxAcknowledge {
+			return nil, errors.New("acknowledge names too many codes")
+		}
+		var out []string
+		for _, n := range named {
+			code, ok := n.(string)
+			if !ok || len(code) > 64 {
+				return nil, errors.New("acknowledge is a list of codes")
+			}
+			if slices.Contains(acknowledgeable, code) && !slices.Contains(out, code) {
+				out = append(out, code)
+			}
+		}
+		slices.Sort(out)
+		return out, nil
+	}
+	var was any
+	if req.Old != nil {
+		was = req.Old["acknowledge"]
+	}
+	if !reflect.DeepEqual(rec["acknowledge"], was) {
+		return nil, errors.New("an acknowledgement is made with the activation, never written")
+	}
+	return nil, nil
+}
+
+// gate refuses an activation while a finding of the report blocks it, unless it is an acknowledgeable code the activator acknowledged
+// (and, where the active meta rows name policy.acknowledge, may). The meta rows are the only rule of who: none is written here.
+func gate(st *state, req z0.Request, rec map[string]any, report map[string]any, acked []string) error {
+	var open []string
+	findings, _ := report["findings"].([]any)
+	for _, f := range findings {
+		m, _ := f.(map[string]any)
+		if str(m, "severity") == sevBlocks && !slices.Contains(acked, str(m, "code")) {
+			open = append(open, str(m, "code")+" at "+str(m, "pointer"))
+		}
+	}
+	if len(open) > 0 {
+		return fmt.Errorf("the activation is blocked by %s: a finding is acknowledged by naming its code in acknowledge, and only %s may be", strings.Join(open, ", "), strings.Join(acknowledgeable, ", "))
+	}
+	if len(acked) == 0 {
+		return nil
+	}
+	named := false
+	for _, c := range st.meta.Classes {
+		named = named || slices.Contains(c.Moves, module+".acknowledge")
+	}
+	if !named { // fail closed: with no class listing the move nobody is allowed it (so the person_only floor needs no second reading)
+		return errors.New("no class of the active meta rows lists " + module + ".acknowledge, so a finding cannot be acknowledged")
+	}
+	p := lifecycle.Principal{Actor: req.Actor, Via: req.Via, Kind: req.Kind}
+	if err := lifecycle.Judge(st.meta, classify(st.raw, rec["document"]), module+".acknowledge", module, p, req.Writers); err != nil {
+		return fmt.Errorf("this principal may not acknowledge: %w", err)
+	}
+	return nil
+}
+
+func activate(ctx context.Context, rd z0.Reader, req z0.Request, rec map[string]any, report map[string]any, acked []string) error {
 	raw, err := json.Marshal(rec["document"])
 	if err != nil {
 		return err
@@ -453,12 +561,17 @@ func activate(ctx context.Context, rd z0.Reader, req z0.Request, rec map[string]
 	if err != nil {
 		return err
 	}
-	if err := lifecycle.LockOut(toMeta(doc.Meta), module, people); err != nil {
-		return err
+	for _, f := range lockOutFindings(toMeta(doc.Meta), people) { // defence in depth: the check refuses this too, by the same function
+		if f.Severity == sevRefuses {
+			return errors.New(f.Detail)
+		}
 	}
 	st, err := loadState(rd)
 	if err != nil || st == nil {
 		return errors.Join(err, errors.New("no version is in force"))
+	}
+	if err := gate(st, req, rec, report, acked); err != nil {
+		return err
 	}
 	kind := "activate"
 	if rows, err := rd.List("policy_activation", 1, z0.Eq("policy_version_id", str(req.Old, "id"))); err != nil {
@@ -467,7 +580,8 @@ func activate(ctx context.Context, rd z0.Reader, req z0.Request, rec map[string]
 		kind = "rollback"
 	}
 	w := z0.WriterFrom(ctx)
-	if _, err := w.Create("policy_activation", map[string]any{"kind": kind, "reason": str(req.Old, "reason"), "policy_version_id": str(req.Old, "id"), "from_version_id": st.activeID}); err != nil {
+	if _, err := w.Create("policy_activation", map[string]any{"kind": kind, "reason": str(req.Old, "reason"), "policy_version_id": str(req.Old, "id"), "from_version_id": st.activeID,
+		"acknowledged": strings.Join(acked, ",")}); err != nil {
 		return err
 	}
 	if err := w.Patch("policy_head", st.headID, map[string]any{"active_id": str(req.Old, "id"), "previous_id": st.activeID}); err != nil {

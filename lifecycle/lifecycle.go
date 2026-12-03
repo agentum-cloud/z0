@@ -146,33 +146,96 @@ func Confirmations(m Meta, c Class, module string, approvals []Approval, writers
 // A Present is a principal that exists now, for the lock-out count.
 type Present = Principal
 
-// LockOut says nil when every class of change of m can be completed by the principals present: enough distinct actors may approve (one
-// more than Need when the class keeps the confirmers apart from a writer, who is one of them) and one may activate. It is the test that a
-// document is never put in force that nobody present can change again.
+// The four classes in the order a lock-out test reads them.
+var classes = []Class{ClassOrdinary, ClassNarrows, ClassWidens, ClassMeta}
+
+// LockOut says nil when every class of change of m can be completed by the principals present whoever wrote the change: enough distinct
+// actors may approve, apart from the writer where the class says so, and one may activate. It is the test that a document is never put in
+// force that nobody present can change again. The writer is any one present principal, counted through its chain: an agent that acts for
+// the writer shares an id with them, so it is the writer too, and is no second pair of eyes.
 func LockOut(m Meta, module string, present []Present) error {
-	for _, c := range []Class{ClassOrdinary, ClassNarrows, ClassWidens, ClassMeta} {
+	return LockOutWith(m, module, present, nil)
+}
+
+// LockOutWith is [LockOut] for a change whose writers are already known: one more present principal may still write it (the one who checks
+// it, or edits it), and the class must still be completable without them. It says nil when it is, whoever that is.
+func LockOutWith(m Meta, module string, present []Present, writers []z0.Author) error {
+	for _, c := range classes {
 		cr, ok := m.Classes[c]
 		if !ok {
 			return fmt.Errorf("the class %q has no rule", c)
 		}
-		approvers, activators := map[string]bool{}, map[string]bool{}
-		for _, p := range present {
-			if Judge(m, c, module+"."+Approve, module, p, nil) == nil {
-				approvers[p.Actor] = true
-			}
-			if Judge(m, c, module+"."+Activate, module, p, nil) == nil {
-				activators[p.Actor] = true
-			}
-		}
+		approvers, activators := count(m, c, module, present, writers)
 		need := Need(m, c)
-		if cr.Apart {
-			need++
+		if len(activators) < 1 || len(approvers) < need {
+			return fmt.Errorf("a change of class %q could not be completed by the principals present: %d may approve of %d needed, %d may activate", c, len(approvers), need, len(activators))
 		}
-		if len(approvers) < need || len(activators) < 1 {
+		if !cr.Apart {
+			continue
+		}
+		if worst := removedByOneMore(approvers, present, m); len(approvers)-worst < need {
+			return fmt.Errorf("a change of class %q could not be completed by the principals present if one more of them wrote it: %d may approve of %d needed, %d of them share an id with one writer", c, len(approvers), need, worst)
+		}
+	}
+	return nil
+}
+
+// Completable says nil when every class can be completed by the principals present for a change with exactly these writers.
+func Completable(m Meta, module string, present []Present, writers []z0.Author) error {
+	for _, c := range classes {
+		if _, ok := m.Classes[c]; !ok {
+			return fmt.Errorf("the class %q has no rule", c)
+		}
+		approvers, activators := count(m, c, module, present, writers)
+		if need := Need(m, c); len(activators) < 1 || len(approvers) < need {
 			return fmt.Errorf("a change of class %q could not be completed by the principals present: %d may approve of %d needed, %d may activate", c, len(approvers), need, len(activators))
 		}
 	}
 	return nil
+}
+
+// count is the distinct actors present that Judge lets approve, and those it lets activate, a change of class c with these writers.
+func count(m Meta, c Class, module string, present []Present, writers []z0.Author) (approvers, activators map[string]Present) {
+	approvers, activators = map[string]Present{}, map[string]Present{}
+	for _, p := range present {
+		if Judge(m, c, module+"."+Approve, module, p, writers) == nil {
+			approvers[p.Actor] = p
+		}
+		if Judge(m, c, module+"."+Activate, module, p, writers) == nil {
+			activators[p.Actor] = p
+		}
+	}
+	return approvers, activators
+}
+
+// removedByOneMore is the most approvers one more writer takes away: the present principals that may decide, each as the writer, and the
+// approvers that share an id (actor or agent) with them. An id is shared through the chain, so Ana and the agent that acts for Ana go together.
+func removedByOneMore(approvers map[string]Present, present []Present, m Meta) int {
+	byID := map[string]map[string]bool{}
+	for actor, p := range approvers {
+		for _, id := range []string{p.Actor, p.Via} {
+			if id != "" {
+				if byID[id] == nil {
+					byID[id] = map[string]bool{}
+				}
+				byID[id][actor] = true
+			}
+		}
+	}
+	worst := 0
+	for _, w := range present {
+		if MayDecide(m, w) != nil {
+			continue
+		}
+		gone := map[string]bool{}
+		for _, id := range []string{w.Actor, w.Via} {
+			for actor := range byID[id] {
+				gone[actor] = true
+			}
+		}
+		worst = max(worst, len(gone))
+	}
+	return worst
 }
 
 // A TrailRow is one row of the trail of activations as the database stores it. Every field but the chain (PrevHash, Hash) is hashed.
@@ -181,12 +244,13 @@ type TrailRow struct {
 	Version, From                           string
 	Kind, Actor, ActorKind, Via             string
 	Digest, ReportDigest, Reason, RequestID string
+	Acknowledged                            string // the findings the activation named, as the codes joined with ","
 	PrevHash, Hash                          string
 }
 
 // Sum is the hash of the row after prev: the sha256 over every field but the chain, joined with "|" (the form the module's SQL uses).
 func (r TrailRow) Sum(prev string) string {
-	s := strings.Join([]string{prev, strconv.FormatInt(r.Seq, 10), r.Version, r.From, r.Kind, r.Actor, r.ActorKind, r.Via, r.Digest, r.ReportDigest, r.Reason, r.RequestID}, "|")
+	s := strings.Join([]string{prev, strconv.FormatInt(r.Seq, 10), r.Version, r.From, r.Kind, r.Actor, r.ActorKind, r.Via, r.Digest, r.ReportDigest, r.Reason, r.RequestID, r.Acknowledged}, "|")
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])
 }

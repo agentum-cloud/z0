@@ -78,12 +78,32 @@ no wall time: `digest`, `active` and `trail` (they bind the approvals to the ver
 `lock_out` and `budget`. It is deterministic (sorted findings, a fixed search order): the activation runs the check again and compares.
 
 A finding is data: `code`, `severity` (`refuses`, `blocks`, `informs`), `resource`, `table`, `rows` (`table/row`), a JSON `pointer`, a `witness` built
-from the values the cells name (never from a record) and, for a narrowing, the `old` row. A `refuses` finding (`invalid`, `limit`, `dead_row`, `masked`)
+from the values the cells name (never from a record) and, for a narrowing, the `old` row. A `refuses` finding (`invalid`, `limit`, `dead_row`, `masked`, `lock_out`, `case_failed`)
 fails the check with a 422 whose text holds the report; nothing is stored. The informing findings: `duplicate`, `cut`, `deny_unused`, `nobody`,
 `null_denies` (a deny row that fires on a value it cannot judge, a NULL, where an allow row matches), `self_grant` (a principal who may create the
 related records an `exists` cell reads makes the row match for themself) and `narrows` (a request the version in force admits and this one refuses).
 The searches share a budget of 100,000 candidate requests for each resource (a starting value, not measured); one that runs out is an `incomplete`
 finding, which blocks, and never a pass.
+
+**The lock-out at the check.** The check counts who could still decide a change of this document, under its own meta rows, from the principals the
+population names. The report reads only the document, the version in force, the catalogue and the population, never the writers of the version (they belong to this
+change, which the rows in force judge): it asks what happens to a later change written by each present principal in turn, counted through the `Via`
+chain (an agent that acts for Ana is Ana, so a four-eyes class stays apart from both). If whoever wrote it, the change could not be completed, the
+finding is `lock_out` and refuses (422, nothing stored). If only some writer would leave a class without enough approvers, the finding is
+`may_lock_out` and blocks the activation. The meta rows say who may
+do what; no rule of that kind is in the check. With no population given the report says `lock_out.tested: false`, and an activation still needs one.
+
+**The cases.** A document may carry `cases`: a request and the answer its author expects. The check judges each one by the compiled rule of the
+document, the one that decides once it is in force, and a case that disagrees is a `case_failed` finding, which refuses. `cases` defaults to an empty list.
+
+**The grid.** The report's `grid` is the answer of the document (`allow`, `deny` or `depends`, when a record decides) for each resource, action and
+kind of caller, next to the answer of the version in force. It holds at most 2,000 cells; a larger one ends with a cell `{"truncated": true}`.
+
+**Acknowledge.** A `blocks` finding stops the activation until the activation names its code: `POST /policy_versions/{id}/activate` with
+`{"acknowledge": ["may_lock_out"]}`. A finding that refuses (`lock_out`, `case_failed`) is never acknowledged. The trail row (`acknowledged`) keeps the
+codes named that the fresh report has as blocking findings; a name the report has no finding for is ignored and not judged. The list is cleared by
+every check and no other move sets it, so an acknowledgement is never carried to another version. The meta rows in force judge it through the move
+`policy.acknowledge` (who, how many, who apart, `person_only`) like an approval; with no class that lists the move, an acknowledgement is refused.
 
 ## Tests
 

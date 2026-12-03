@@ -375,13 +375,11 @@ func TestInitANonAdminPersonCannotChangeThePolicy(t *testing.T) {
 	for _, m := range []string{"check", "approve", "activate"} {
 		a.move("bob", id, m, map[bool]int{true: 201, false: 200}[m == "approve"])
 	}
-	// a document that needs more admins than there are present is refused, whoever asks, and the refusal names the check.
+	// a document that needs more admins than there are present is refused at the check (422, nothing stored), whoever asks, and the refusal names the check.
 	id = a.draft("bob", "two-person confirmation", meta("four-eyes", `["ann","bob"]`))
-	a.move("bob", id, "check", 200)
-	a.move("bob", id, "approve", 201)
-	_, out, _ := a.do("bob", "POST", "/policy_versions/"+id+"/activate", `{}`, "If-Match", etagOf(a, id))
-	if !strings.Contains(out, "could not be completed by the principals present") {
-		t.Errorf("the refusal does not say why: %s", out)
+	code, out, _ := a.do("bob", "POST", "/policy_versions/"+id+"/check", `{}`, "If-Match", etagOf(a, id))
+	if code != 422 || !strings.Contains(out, "could not be completed by the principals present") {
+		t.Errorf("the check does not refuse, or does not say why: %d %s", code, out)
 	}
 	errs := stop()
 	for _, line := range []string{

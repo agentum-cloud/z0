@@ -4,6 +4,7 @@
 package policy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,10 +31,14 @@ const (
 // severityOf is the severity of every code of a finding.
 var severityOf = map[string]string{
 	"invalid": sevRefuses, "dead_row": sevRefuses, "masked": sevRefuses, "masked_by_union": sevRefuses, "limit": sevRefuses,
-	"widens": sevBlocks, "may_widen": sevBlocks, "incomplete": sevBlocks, "case_failed": sevBlocks, "lock_out": sevBlocks, "may_lock_out": sevBlocks,
+	"lock_out": sevRefuses, "case_failed": sevRefuses, "widens": sevBlocks, "may_widen": sevBlocks, "incomplete": sevBlocks, "may_lock_out": sevBlocks,
 	"duplicate": sevInforms, "not_searched": sevInforms, "cut": sevInforms, "deny_unused": sevInforms, "nobody": sevInforms, "null_denies": sevInforms,
 	"self_grant": sevInforms, "narrows": sevInforms,
 }
+
+// acknowledgeable is the one list of the codes of a finding that blocks an activation until the activation names it in acknowledge, judged by the
+// meta rows through policy.acknowledge. lock_out and case_failed refuse and are never on it.
+var acknowledgeable = []string{"may_lock_out", "widens", "may_widen", "incomplete"}
 
 // A finding is one thing the check says of a document, as data: its code and severity, the resource and table, the rows it is about
 // (table key / row key), a JSON pointer into the document, a witness built from column values (never from a record) and the rows of the
@@ -79,6 +84,13 @@ func reportMap(r report) (map[string]any, error) {
 	}
 	var m map[string]any
 	return m, json.Unmarshal(b, &m)
+}
+
+// runningSchemaMap is the schemas of the app now running, by resource name.
+func runningSchemaMap() map[string]z0.Interface {
+	runningMu.Lock()
+	defer runningMu.Unlock()
+	return runningSchemas
 }
 
 // runningCatalogue is the catalogue of the app now running.
@@ -167,7 +179,7 @@ func wideningOf() string {
 // the digest of the document, the version in force and the head of the trail chain (every activation moves it, so a report made before an
 // activation never matches again) and the hash of the catalogue. A finding that refuses is an error with the report in its text. The
 // report is deterministic, or no activation would match its own check.
-func freshCheck(rd z0.Reader, old map[string]any) (map[string]any, string, error) {
+func freshCheck(ctx context.Context, rd z0.Reader, old map[string]any) (map[string]any, string, error) {
 	activeID, trail := "", ""
 	rows, err := rd.List("policy_head", 1)
 	if err != nil {
@@ -191,12 +203,25 @@ func freshCheck(rd z0.Reader, old map[string]any) (map[string]any, string, error
 		return nil, "", err
 	}
 	fs, exhausted := check(runningCatalogue(), draft, activeRaw)
+	run := runReport{Cases: []any{}, Grid: []any{}, LockOut: map[string]any{"tested": false}}
+	if len(refusals(fs)) == 0 { // a document the check refuses is not run: its cases, grid and lock-out say nothing
+		people, given, err := populationOf(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		var extra []finding
+		extra, run = checkRun(runningCatalogue(), runningSchemaMap(), draft, activeRaw, people, given)
+		fs = append(fs, extra...)
+	}
 	if exhausted != nil {
 		fs = append(fs, notSearched(exhausted)...)
-		slices.SortStableFunc(fs, func(a, b finding) int { return strings.Compare(a.sortKey(), b.sortKey()) })
 	}
+	slices.SortStableFunc(fs, func(a, b finding) int { return strings.Compare(a.sortKey(), b.sortKey()) })
 	r := report{Digest: str(old, "digest"), Active: activeID, Trail: trail, Catalogue: hash, Findings: fs, Widening: wideningOf(),
-		Grid: []any{}, Cases: []any{}, Budget: map[string]any{"limit": strconv.Itoa(budgetSteps), "exhausted": exhausted}}
+		Grid: run.Grid, Cases: run.Cases, LockOut: run.LockOut, Budget: map[string]any{"limit": strconv.Itoa(budgetSteps), "exhausted": exhausted}}
+	if r.Cases == nil {
+		r.Cases = []any{}
+	}
 	if r.Findings == nil {
 		r.Findings = []finding{}
 	}
