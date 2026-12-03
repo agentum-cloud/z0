@@ -17,7 +17,6 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/outbox"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
@@ -95,7 +94,10 @@ func database(t *testing.T) {
 	t.Helper()
 	drop, err := create()
 	if errors.Is(err, errNoPostgres) {
-		storetest.NoPostgres(t, "", err)
+		if os.Getenv("Z0_REQUIRE_PG") != "" {
+			t.Fatalf("no PostgreSQL: %v", err)
+		}
+		t.Skipf("no PostgreSQL: %v", err)
 	}
 	if err != nil {
 		t.Fatal(err)

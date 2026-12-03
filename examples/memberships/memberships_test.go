@@ -21,7 +21,6 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/memberships/z0/schema"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a PostgreSQL test is made from it, as a team makes theirs.
@@ -43,7 +42,10 @@ func scratch(t *testing.T) string {
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
+		if os.Getenv("Z0_REQUIRE_PG") != "" {
+			t.Fatalf("no PostgreSQL: %v", err)
+		}
+		t.Skipf("no PostgreSQL: %v", err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

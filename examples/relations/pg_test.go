@@ -17,7 +17,6 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/relations"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/agentum-cloud/z0/lifecycle"
 )
 
@@ -55,7 +54,10 @@ func postgres(t *testing.T) z0.Option {
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
+		if os.Getenv("Z0_REQUIRE_PG") != "" {
+			t.Fatalf("no PostgreSQL: %v", err)
+		}
+		t.Skipf("no PostgreSQL: %v", err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])
