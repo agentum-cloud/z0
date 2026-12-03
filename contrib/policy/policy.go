@@ -319,6 +319,8 @@ var firstParty = []struct {
 	fields []string
 }{
 	{"setting", []string{"key", "value", "proposal", "proposers", "redacted"}},
+	{"flow_version", []string{"digest", "published_by", "high_impact", "authority_expires_at", "renewal", "adoption"}},
+	{"flow_task", []string{"kind", "resolved_by", "resolved_at"}},
 }
 
 // testAllowFirstParty names first-party resources whose start check (the reveal row of a Redacted setting) a test lets through: set only by

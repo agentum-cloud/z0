@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "template": "z0/person-only",
-  "version": 1,
+  "version": 2,
   "title": "Person only: a person decides every change",
   "parameters": {
     "admins": {
@@ -27,7 +27,14 @@
           "policy.activate",
           "policy.acknowledge",
           "settings.confirm",
-          "settings.reject"
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ]
       },
       "narrows": {
@@ -38,7 +45,14 @@
           "policy.activate",
           "policy.acknowledge",
           "settings.confirm",
-          "settings.reject"
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ]
       },
       "widens": {
@@ -49,7 +63,14 @@
           "policy.activate",
           "policy.acknowledge",
           "settings.confirm",
-          "settings.reject"
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ]
       },
       "meta": {
@@ -60,7 +81,14 @@
           "policy.activate",
           "policy.acknowledge",
           "settings.confirm",
-          "settings.reject"
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ]
       }
     },
@@ -69,7 +97,8 @@
       "policy.activate",
       "policy.acknowledge",
       "settings.confirm",
-      "settings.reject"
+      "settings.reject",
+      "flow.resolve"
     ]
   },
   "description": "The people named in the parameter admins, and no one else, draft, check, approve and activate a change of the policy, and the lock-out check counts them: adding an admin is a change judged by these rows. With anyone true and no admins every person who signs in may rewrite the policy (an explicit widening that the start line names, for a trial). A document without admins and without anyone is refused."

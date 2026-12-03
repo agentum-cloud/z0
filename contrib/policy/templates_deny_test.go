@@ -91,16 +91,16 @@ func TestTemplateFlowApprovalDenyRowsBeatAnExtraAllowRow(t *testing.T) {
 		"a row for a person through one": {{"action": map[string]any{"eq": "activate"}, "kind": map[string]any{"eq": "person"}, "direct": map[string]any{"eq": false}}},
 		"a row for the action alone":     {{"action": map[string]any{"eq": "activate"}}},
 	} {
-		d := anotherTable(t, b, "flow", when...)
+		d := anotherTable(t, b, "flow_version", when...)
 		for _, c := range approvalCallers {
-			if got := evalDoc(t, d, "flow", z0.OpPatch, "activate", c.req, high); got != c.direct {
+			if got := evalDoc(t, d, "flow_version", z0.OpPatch, "activate", c.req, high); got != c.direct {
 				t.Errorf("%s: %s activates a high-impact flow: %v, want %v", name, c.who, got, c.direct)
 			}
 		}
 	}
 	// a flow that is not high impact is not caught by the deny rows: the extra row for agents lets an agent activate it
-	d := anotherTable(t, b, "flow", map[string]any{"action": map[string]any{"eq": "activate"}, "kind": map[string]any{"eq": "service"}})
-	if !evalDoc(t, d, "flow", z0.OpPatch, "activate", z0.Request{Actor: "svc", Kind: z0.KindService}, plain) {
+	d := anotherTable(t, b, "flow_version", map[string]any{"action": map[string]any{"eq": "activate"}, "kind": map[string]any{"eq": "service"}})
+	if !evalDoc(t, d, "flow_version", z0.OpPatch, "activate", z0.Request{Actor: "svc", Kind: z0.KindService}, plain) {
 		t.Error("the deny rows of the approval stop a service from activating an ordinary flow")
 	}
 }

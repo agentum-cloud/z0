@@ -6,8 +6,16 @@
     "moves": [
      "policy.approve",
      "policy.activate",
+     "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    },
@@ -16,8 +24,16 @@
     "moves": [
      "policy.approve",
      "policy.activate",
+     "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    },
@@ -26,8 +42,16 @@
     "moves": [
      "policy.approve",
      "policy.activate",
+     "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    },
@@ -36,8 +60,16 @@
     "moves": [
      "policy.approve",
      "policy.activate",
+     "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    }
@@ -45,8 +77,10 @@
   "person_only": [
    "policy.approve",
    "policy.activate",
+   "policy.acknowledge",
    "settings.confirm",
-   "settings.reject"
+   "settings.reject",
+   "flow.resolve"
   ],
   "who": [
    "ann",
@@ -472,7 +506,7 @@
     ],
     "anyone": false
    },
-   "version": 1
+   "version": 2
   }
  ]
 }

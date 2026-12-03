@@ -11,7 +11,14 @@
      "policy.activate",
      "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    },
@@ -22,7 +29,14 @@
      "policy.activate",
      "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    },
@@ -33,7 +47,14 @@
      "policy.activate",
      "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    },
@@ -44,7 +65,14 @@
      "policy.activate",
      "policy.acknowledge",
      "settings.confirm",
-     "settings.reject"
+     "settings.reject",
+     "flow.publish",
+     "flow.activate",
+     "flow.retire",
+     "flow.discard",
+     "flow.adopt",
+     "flow.renew",
+     "flow.resolve"
     ],
     "need": 1
    }
@@ -54,7 +82,8 @@
    "policy.activate",
    "policy.acknowledge",
    "settings.confirm",
-   "settings.reject"
+   "settings.reject",
+   "flow.resolve"
   ],
   "who": [
    "alice",
@@ -228,7 +257,7 @@
     ],
     "anyone": false
    },
-   "version": 1
+   "version": 2
   },
   {
    "name": "z0/settings-approval",

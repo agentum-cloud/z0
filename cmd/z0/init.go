@@ -196,7 +196,7 @@ func seedSpec(meta string, owners []string, anyone bool) []byte {
 	}
 	spec, _ := json.Marshal(map[string]any{"templates": []any{
 		map[string]any{"name": "z0/owner-only", "version": 1, "parameters": map[string]any{"resources": []string{"invoice"}}},
-		map[string]any{"name": "z0/" + meta, "version": 1, "parameters": who},
+		map[string]any{"name": "z0/" + meta, "version": 2, "parameters": who},
 	}})
 	return spec
 }

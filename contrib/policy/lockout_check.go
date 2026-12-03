@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/lifecycle"
@@ -57,19 +58,30 @@ func denyLockOut(cat Catalogue, d Document, people []lifecycle.Present) []findin
 		if !holds(cat, resource) || !c.Governs(resource) {
 			continue
 		}
-		candidates, free := 0, 0
+		candidates, free, whole := 0, 0, 0
 		for _, p := range people {
-			if lifecycle.Judge(m, dr.class, dr.module+".confirm", dr.module, p, nil) != nil {
+			if lifecycle.Judge(m, dr.class(dr.lockMove, nil, nil), dr.module+"."+dr.lockMove, dr.module, p, nil) != nil {
 				continue
 			}
 			candidates++
-			if !c.refusesPrincipal(resource, "confirm", p) {
+			if !c.refusesPrincipal(resource, dr.lockMove, p) {
 				free++
+				also := true
+				for _, mv := range dr.alsoMoves {
+					also = also && lifecycle.Judge(m, dr.class(mv, nil, nil), dr.module+"."+mv, dr.module, p, nil) == nil && !c.refusesPrincipal(resource, mv, p)
+				}
+				if also {
+					whole++
+				}
 			}
+		}
+		if free > 0 && whole == 0 {
+			out = append(out, finding{Code: "may_lock_out", Severity: severityOf["may_lock_out"], Pointer: "/meta", Resource: resource,
+				Detail: "no principal present that may " + dr.module + "." + dr.lockMove + " may also make the moves it makes over a head (" + strings.Join(dr.alsoMoves, ", ") + "): every " + dr.lockMove + " of a " + resource + " over one would be refused"})
 		}
 		if candidates > 0 && free == 0 {
 			out = append(out, finding{Code: "lock_out", Severity: severityOf["lock_out"], Pointer: "/tables", Resource: resource,
-				Detail: "an enforced deny row refuses " + dr.module + ".confirm to every principal present that the meta rows let confirm (" + strconv.Itoa(candidates) + "): a pending change of " + resource + " could not be confirmed"})
+				Detail: "an enforced deny row refuses " + dr.module + "." + dr.lockMove + " to every principal present that the meta rows let confirm (" + strconv.Itoa(candidates) + "): a pending change of " + resource + " could not be confirmed"})
 		}
 	}
 	return out

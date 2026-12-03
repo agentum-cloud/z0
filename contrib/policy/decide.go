@@ -18,19 +18,91 @@ import (
 // (the "module" of "module.move" in the meta rows), the class of the change, who proposed the pending change (read from the record), whether
 // the actor proposed it, and whether a switch of the module that predates the rows still asks the confirmer to be apart.
 type decider struct {
-	module   string
-	class    lifecycle.Class
-	writers  func(old map[string]any) ([]z0.Author, bool)
+	module string
+	// class is the class of the change a move makes, as the server computes it from the record before and after.
+	class    func(move string, old, rec map[string]any) lifecycle.Class
+	writers  func(req z0.Request) ([]z0.Author, bool)
 	proposer func(old map[string]any, actor, via string) bool
 	apart    func(rd z0.Reader, resource string) (bool, error)
 	edge     func(old, rec map[string]any) string
 	pending  func(old map[string]any) bool
+	// lockMove is the move the lock-out check asks the deny rows about; confirms are the moves that gather the confirmations of the meta rows
+	// (a need above one is refused: they cannot be gathered), none meaning every move of the resource; apartMoves are the moves a confirmer apart from the writers is asked for besides
+	// the ones lifecycle.Judge asks it for (every move ending in approve or confirm).
+	lockMove   string
+	alsoMoves  []string // the moves that the principal who makes lockMove makes in the same request: an activation over a head retires it
+	confirms   []string
+	apartMoves []string
 }
+
+// widens is the class of a change that can only be a widening.
+func widens(string, map[string]any, map[string]any) lifecycle.Class { return lifecycle.ClassWidens }
 
 // deciders are the resources of the other modules whose decision moves the meta rows judge ([DecisionMoves]). A pending change of a setting
 // exists only for a high-impact key (a write of any other is in force at once), so every confirm is judged as a change that widens: the class
-// a high-impact change needs, whose need and apart the shipped meta templates set.
-var deciders = map[string]decider{"setting": {"settings", lifecycle.ClassWidens, settingWriters, settingProposer, settingApart, settingEdge, settingPending}}
+// a high-impact change needs, whose need and apart the shipped meta templates set. A flow version's moves are judged by the class of what they do:
+// publish, activate and adopt widen, retire, discard and renew narrow ([flowClass]); none of the moves of a flow gathers confirmations, so a class that
+// asks more than one refuses them all.
+var deciders = map[string]decider{
+	"setting": {module: "settings", class: widens, writers: func(req z0.Request) ([]z0.Author, bool) { return settingWriters(req.Old) },
+		proposer: settingProposer, apart: settingApart, edge: settingEdge, pending: settingPending, lockMove: "confirm", confirms: []string{"confirm"}},
+	"flow_version": {module: "flow", class: flowClass, writers: func(req z0.Request) ([]z0.Author, bool) { return req.Writers, true },
+		proposer: never, apart: noApart, edge: flowVersionEdge, pending: neverPending, lockMove: "activate", alsoMoves: []string{"retire"}, apartMoves: []string{"activate"}},
+	"flow_task": {module: "flow", class: func(string, map[string]any, map[string]any) lifecycle.Class { return lifecycle.ClassOrdinary },
+		writers: func(z0.Request) ([]z0.Author, bool) { return nil, true }, proposer: never, apart: noApart, edge: flowTaskEdge, pending: neverPending, lockMove: "resolve"},
+}
+
+func never(map[string]any, string, string) bool { return false }
+func neverPending(map[string]any) bool          { return false }
+func noApart(z0.Reader, string) (bool, error)   { return false, nil }
+
+// flowClass is the class of a move of a flow version: publish, activate and adopt widen (they give a flow authority), retire and discard take
+// authority away, and a renew narrows: the module keeps a renewal within what the version already held (the stored scopes cut to the fresh
+// token's, a changed catalogue refused), so the only thing it extends is the time of an authority the same actor already holds, by that actor's fresh
+// request; anyone else adopts instead.
+func flowClass(move string, _, _ map[string]any) lifecycle.Class {
+	switch move {
+	case "retire", "discard", "renew":
+		return lifecycle.ClassNarrows
+	}
+	return lifecycle.ClassWidens
+}
+
+// flowVersionEdge is the move an edit of a flow version makes whatever the route: the edge of its status, or the flip of the field of renew
+// or of adopt.
+func flowVersionEdge(old, rec map[string]any) string {
+	if rec == nil {
+		return ""
+	}
+	if o, n := str(old, "status"), str(rec, "status"); o != n {
+		switch {
+		case o == "draft" && n == "published":
+			return "publish"
+		case n == "active":
+			return "activate"
+		case o == "active" && n == "retired":
+			return "retire"
+		case o == "draft" && n == "discarded":
+			return "discard"
+		}
+		return ""
+	}
+	switch {
+	case str(old, "renewal") != str(rec, "renewal"):
+		return "renew"
+	case str(old, "adoption") != str(rec, "adoption"):
+		return "adopt"
+	}
+	return ""
+}
+
+// flowTaskEdge is the move an edit of a task makes: an open task that ends resolved is a resolve.
+func flowTaskEdge(old, rec map[string]any) string {
+	if rec != nil && str(old, "status") == "open" && str(rec, "status") == "resolved" {
+		return "resolve"
+	}
+	return ""
+}
 
 // judged is the decider of a resource when the meta rows judge its decision moves: the module has one for this resource name AND the resource of the
 // running catalogue is that module's (its fields tell it from an app's own of the same name). It is the ONE predicate of whether the engine judges
@@ -145,7 +217,8 @@ func (e *engine) decide(ctx context.Context, rd z0.Reader, resource string, req 
 		return refuse("the table of the version in force does not show this record to the principal")
 	}
 	p := lifecycle.Principal{Actor: req.Actor, Via: req.Via, Kind: req.Kind}
-	writers, known := dr.writers(req.Old)
+	writers, known := dr.writers(req)
+	class := dr.class(req.Move, req.Old, req.New)
 	// A withdrawal: the principal made the current proposal (the actor and the agent it acted through). No one else, whatever they proposed before.
 	if req.Move == "reject" && dr.proposer(req.Old, req.Actor, req.Via) {
 		if err := lifecycle.MayDecide(lifecycle.Meta{}, p); err != nil {
@@ -153,7 +226,7 @@ func (e *engine) decide(ctx context.Context, rd z0.Reader, resource string, req 
 		}
 		return z0.Allow(), true, nil
 	}
-	class, meta := dr.class, st.meta
+	meta := st.meta
 	sep, err := dr.apart(rd, resource)
 	if err != nil {
 		return z0.Deny(), true, err
@@ -169,8 +242,11 @@ func (e *engine) decide(ctx context.Context, rd z0.Reader, resource string, req 
 	if err := lifecycle.Judge(meta, class, move, dr.module, p, writers); err != nil {
 		return refuse(err.Error())
 	}
-	if req.Move == "confirm" && lifecycle.Need(meta, class) > 1 { // a change keeps one confirmation: it cannot gather the others
-		return refuse("confirmations_unsupported: the meta rows ask more than one confirmation of this change, which a setting cannot store yet", "need", lifecycle.Need(meta, class))
+	if slices.Contains(dr.apartMoves, req.Move) && meta.Classes[class].Apart && lifecycle.Shares(p, writers) {
+		return refuse("a confirmer is apart from the writers of the change")
+	}
+	if (len(dr.confirms) == 0 || slices.Contains(dr.confirms, req.Move)) && lifecycle.Need(meta, class) > 1 { // a change keeps one confirmation: it cannot gather the others
+		return refuse("confirmations_unsupported: the meta rows ask more than one confirmation of this change, which it cannot store yet", "need", lifecycle.Need(meta, class))
 	}
 	rows, err := e.denied(ctx, rd, resource, req)
 	switch {

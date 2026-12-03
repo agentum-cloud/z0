@@ -190,7 +190,7 @@ func TestTemplateProvenanceIsRefusedWhenSaved(t *testing.T) {
 		{"a name that is not one", "/templates/0/parameters/resources", FaultBadValue, []map[string]any{{"name": "z0/closed", "version": 1, "parameters": map[string]any{"resources": names("It em")}}}},
 		{"a set twice", "/templates/0/parameters/resources", FaultBadValue, []map[string]any{{"name": "z0/closed", "version": 1, "parameters": map[string]any{"resources": names("a", "a")}}}},
 		{"too many resources", "/templates/0/parameters/resources", FaultBadValue, []map[string]any{{"name": "z0/closed", "version": 1, "parameters": map[string]any{"resources": big}}}},
-		{"two templates of meta rows", "/templates/1", FaultBadValue, []map[string]any{{"name": meta.Name, "version": 1}, {"name": "z0/four-eyes", "version": 1}}},
+		{"two templates of meta rows", "/templates/1", FaultBadValue, []map[string]any{{"name": meta.Name, "version": 2}, {"name": "z0/four-eyes", "version": 2}}},
 	}
 	for _, c := range cases {
 		doc := edit2(t, base, c.ps)
@@ -231,13 +231,19 @@ func tplCatalogue(extra ...string) Catalogue {
 		return r
 	}
 	cat := Catalogue{
-		"item":           res("item", nil),
-		"note":           res("note", nil),
-		"project":        res("project", nil, f("team_id", "string", false)),
-		"project_member": res("project_member", nil, f("person", "string", false), f("team_id", "string", false), f("active", "bool", false), f("role", "string", false)),
-		"setting":        res("setting", []string{"confirm", "reject"}, f("redacted", "bool", false)),
-		"api_key":        res("api_key", nil, f("name", "string", false), f("actor", "string", false), f("kind", "string", false)),
-		"flow":           res("flow", []string{"publish", "activate"}, f("high_impact", "bool", false)),
+		"item":            res("item", nil),
+		"note":            res("note", nil),
+		"project":         res("project", nil, f("team_id", "string", false)),
+		"project_member":  res("project_member", nil, f("person", "string", false), f("team_id", "string", false), f("active", "bool", false), f("role", "string", false)),
+		"setting":         res("setting", []string{"confirm", "reject"}, f("redacted", "bool", false)),
+		"api_key":         res("api_key", nil, f("name", "string", false), f("actor", "string", false), f("kind", "string", false)),
+		"flow_version":    res("flow_version", []string{"publish", "activate", "retire", "discard", "renew", "adopt"}, f("high_impact", "bool", false)),
+		"flow":            res("flow", nil),
+		"flow_connection": res("flow_connection", nil),
+		"flow_run":        res("flow_run", nil),
+		"flow_step":       res("flow_step", nil),
+		"flow_task":       res("flow_task", []string{"resolve"}),
+		"flow_trigger":    res("flow_trigger", nil),
 	}
 	for _, n := range extra {
 		cat[n] = res(n, nil)
@@ -330,8 +336,8 @@ func TestTemplatesAtTheirLargestFitTheLimits(t *testing.T) {
 	var acts []string
 	omni := cat["project"]
 	omni.Name = "omni"
-	omni.Actions = slices.Concat(omni.Actions, []string{"confirm", "reject", "publish", "activate"})
-	omni.Fields = maps.Clone(cat["flow"].Fields)
+	omni.Actions = slices.Concat(omni.Actions, []string{"confirm", "reject", "publish", "activate", "retire", "discard", "renew", "adopt"})
+	omni.Fields = maps.Clone(cat["flow_version"].Fields)
 	maps.Copy(omni.Fields, cat["api_key"].Fields)
 	maps.Copy(omni.Fields, cat["setting"].Fields)
 	omni.Fields["team_id"] = Field{Name: "team_id", Kind: "string"}
@@ -367,7 +373,8 @@ func TestTemplatesAtTheirLargestFitTheLimits(t *testing.T) {
 		if err := d.Validate(cat); err != nil {
 			t.Fatalf("%s: %v", approval, err)
 		}
-		if n, e, dp := scopeSize(d.Tables); n > MaxConditions || e > MaxExistsPerResource || dp > MaxDepth {
+		omniTables := slices.DeleteFunc(slices.Clone(d.Tables), func(tb Table) bool { return tb.Resource != "omni" }) // the limit is per resource
+		if n, e, dp := scopeSize(omniTables); n > MaxConditions || e > MaxExistsPerResource || dp > MaxDepth {
 			t.Fatalf("one resource of every template with %s compiles to %d conditions, %d exists, depth %d", approval, n, e, dp)
 		}
 	}
@@ -550,12 +557,12 @@ func TestTemplateJudgeAPersonThroughAnAgentAsNotAPerson(t *testing.T) {
 		if got := eval(set, "setting", "reject", w.req, plain); got != w.want {
 			t.Errorf("%s rejects a setting: %v, want %v", w.who, got, w.want)
 		}
-		if got := eval(flow, "flow", "activate", w.req, high); got != w.want {
+		if got := eval(flow, "flow_version", "activate", w.req, high); got != w.want {
 			t.Errorf("%s activates a high-impact flow: %v, want %v", w.who, got, w.want)
 		}
 	}
 	// a flow that is not high impact is still activated by an agent, and by a person through one: only the high-impact flow wants a person
-	if !eval(flow, "flow", "activate", z0.Request{Actor: "ann", Kind: z0.KindPerson, Via: "bot"}, map[string]any{"high_impact": false}) {
+	if !eval(flow, "flow_version", "activate", z0.Request{Actor: "ann", Kind: z0.KindPerson, Via: "bot"}, map[string]any{"high_impact": false}) {
 		t.Error("a person through an agent does not activate an ordinary flow")
 	}
 }
@@ -756,7 +763,7 @@ func TestTemplateNoRowAdmitsAnUnknownKind(t *testing.T) {
 	for name, c := range map[string]struct {
 		d   Document
 		res string
-	}{"flow-approval": {flow, "flow"}, "settings-approval": {set, "setting"}, "keys": {keys, "api_key"}} {
+	}{"flow-approval": {flow, "flow_version"}, "settings-approval": {set, "setting"}, "keys": {keys, "api_key"}} {
 		for _, op := range []z0.Op{z0.OpGet, z0.OpList, z0.OpCreate, z0.OpPatch, z0.OpDelete} {
 			for _, move := range []string{"", "publish", "activate", "confirm", "reject"} {
 				for who, req := range map[string]z0.Request{"the visitor": {Anonymous: true}, "no sign-in": {}} {
@@ -788,7 +795,7 @@ func TestTemplateNoRowAdmitsAnUnknownKind(t *testing.T) {
 func TestTemplateMetaNeedsAdminsOrAnyone(t *testing.T) {
 	for _, m := range []string{"person-only", "four-eyes", "policy-admin"} {
 		meta := func(params map[string]any) ([]byte, error) {
-			return Expand([]Provenance{{Name: "z0/owner-only", Version: 1, Parameters: one}, {Name: "z0/" + m, Version: 1, Parameters: params}})
+			return Expand([]Provenance{{Name: "z0/owner-only", Version: 1, Parameters: one}, {Name: "z0/" + m, Version: 2, Parameters: params}})
 		}
 		for name, params := range map[string]map[string]any{
 			"nothing":      nil,
@@ -828,8 +835,8 @@ func TestTemplateMetaNeedsAdminsOrAnyone(t *testing.T) {
 // gives a different answer for any kind is a change to decide, not an accident. Print the table again with -print-golden.
 var kindGolden = map[string]string{
 	"flow-approval/":            "------ ------ ------ ------",
-	"flow-approval/agent":       "-X-X-X XXXXXX ------ ------",
-	"flow-approval/person":      "XXXXXX XXXXXX ------ ------",
+	"flow-approval/agent":       "-X-X-X XXXXXX XXXXXX XXXXXX",
+	"flow-approval/person":      "XXXXXX XXXXXX XXXXXX XXXXXX",
 	"flow-approval/service":     "------ ------ ------ ------",
 	"flow-approval/system":      "------ ------ ------ ------",
 	"flow-approval/visitor":     "------ ------ ------ ------",
@@ -866,7 +873,7 @@ func TestTemplateKindGolden(t *testing.T) {
 		res  string
 		reqs []rq
 	}{
-		"flow-approval":     {flow, "flow", []rq{{z0.OpPatch, "activate"}, {z0.OpPatch, "publish"}, {z0.OpGet, ""}, {z0.OpCreate, ""}}},
+		"flow-approval":     {flow, "flow_version", []rq{{z0.OpPatch, "activate"}, {z0.OpPatch, "publish"}, {z0.OpGet, ""}, {z0.OpCreate, ""}}},
 		"settings-approval": {set, "setting", []rq{{z0.OpPatch, "confirm"}, {z0.OpPatch, "reject"}, {z0.OpGet, ""}, {z0.OpList, ""}}},
 		"keys":              {keys, "api_key", []rq{{z0.OpCreate, ""}, {z0.OpGet, ""}, {z0.OpList, ""}, {z0.OpDelete, ""}}},
 	} {

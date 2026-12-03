@@ -6,7 +6,16 @@
         "moves": [
           "policy.approve",
           "policy.activate",
-          "policy.acknowledge"
+          "policy.acknowledge",
+          "settings.confirm",
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ],
         "need": 1
       },
@@ -15,7 +24,16 @@
         "moves": [
           "policy.approve",
           "policy.activate",
-          "policy.acknowledge"
+          "policy.acknowledge",
+          "settings.confirm",
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ],
         "need": 1
       },
@@ -24,7 +42,16 @@
         "moves": [
           "policy.approve",
           "policy.activate",
-          "policy.acknowledge"
+          "policy.acknowledge",
+          "settings.confirm",
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ],
         "need": 1
       },
@@ -33,7 +60,16 @@
         "moves": [
           "policy.approve",
           "policy.activate",
-          "policy.acknowledge"
+          "policy.acknowledge",
+          "settings.confirm",
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
         ],
         "need": 1
       }
@@ -41,7 +77,10 @@
     "person_only": [
       "policy.approve",
       "policy.activate",
-      "policy.acknowledge"
+      "policy.acknowledge",
+      "settings.confirm",
+      "settings.reject",
+      "flow.resolve"
     ],
     "who": [
       "ann",
@@ -121,7 +160,7 @@
           "bob"
         ]
       },
-      "version": 1
+      "version": 2
     }
   ]
 }

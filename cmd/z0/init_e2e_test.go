@@ -73,7 +73,7 @@ func authOption() z0.Option {
 `
 
 // publicRead is the template spec of a switch: public-read on top of the first policy.
-const publicRead = `{"templates":[{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/public-read","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/person-only","version":1,"parameters":{"admins":["ann"]}}]}`
+const publicRead = `{"templates":[{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/public-read","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/person-only","version":2,"parameters":{"admins":["ann"]}}]}`
 
 // newShop makes the module of a new app in dir that uses this checkout of z0 and of contrib/policy. Its go.mod gets the dependencies of
 // the policy module (a file that imports the offline command lets tidy add them, and goes before init). It returns a go runner for dir.
@@ -362,7 +362,7 @@ func TestInitANonAdminPersonCannotChangeThePolicy(t *testing.T) {
 	}
 	owner := `{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoice"]}}`
 	meta := func(name, admins string) []byte {
-		return expandSpec(name+".json", `{"templates":[`+owner+`,{"name":"z0/`+name+`","version":1,"parameters":{"admins":`+admins+`}}]}`)
+		return expandSpec(name+".json", `{"templates":[`+owner+`,{"name":"z0/`+name+`","version":2,"parameters":{"admins":`+admins+`}}]}`)
 	}
 	// bob is a person and not an admin: he cannot even draft; a draft of the owner's he cannot check, approve or activate.
 	body, _ := json.Marshal(map[string]any{"title": "bob's", "reason": "a test", "document": json.RawMessage(meta("person-only", `["bob"]`))})

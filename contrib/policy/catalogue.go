@@ -45,7 +45,7 @@ type Catalogue map[string]Resource
 var Kinds = []string{"person", "agent", "service", "unknown", "system"}
 
 // The kinds of a token a row may test ($request.token); a token whose kind is none of these (or none is claimed) has no kind to test.
-var TokenKinds = []string{"session", "access", "key", "oauth", "delegation"}
+var TokenKinds = []string{"session", "access", "key", "oauth", "delegation", "run"}
 
 // Scopes are the scopes the catalogue knows, sorted: the union of those of its resources. A $request.scopes cell names one of them.
 func (c Catalogue) Scopes() []string {
