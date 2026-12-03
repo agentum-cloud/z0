@@ -147,7 +147,7 @@ const policyModule = "github.com/agentum-cloud/z0/contrib/policy"
 // requiresPolicy says whether the go.mod file has a require of the policy module, in a require line or a require block (an exclude, a
 // replace or a retract of it, or a comment, does not count; a text test: the go command decides the rest).
 func requiresPolicy(file string) bool {
-	b, _ := os.ReadFile(file)
+	b, _ := os.ReadFile(file) // #nosec G304 -- the go.mod of the project the operator runs z0 in
 	in := false
 	for _, line := range strings.Split(string(b), "\n") {
 		line, _, _ = strings.Cut(line, "//")
@@ -251,7 +251,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 	schemaDir := filepath.Join(dir, "z0", "schema")
 	migrations := filepath.Join(dir, "z0", "migrations")
 	for _, d := range []string{schemaDir, migrations, filepath.Join(dir, "policy")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o755); err != nil { // #nosec G301 -- the source tree of a project, readable like any directory git makes
 			return err
 		}
 	}
@@ -263,7 +263,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 		filepath.Join(migrations, ".gitkeep"): "",
 	}
 	for p, content := range files {
-		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil { // #nosec G306 -- project source, readable like any file git checks out
 			return err
 		}
 	}
@@ -286,7 +286,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 
 // modulePath returns the module path of a go.mod file.
 func modulePath(file string) (string, error) {
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(file) // #nosec G304 -- the go.mod of the project the operator runs z0 in
 	if errors.Is(err, os.ErrNotExist) {
 		return "", refusal("no go.mod in the directory: run go mod init first")
 	}

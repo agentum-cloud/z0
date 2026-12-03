@@ -369,7 +369,7 @@ func nameFix(name string) string {
 		}
 		if j-i >= 3 && low(j) && !low(j+1) {
 			for k := i + 1; k < j; k++ {
-				fix[k] = byte(unicode.ToLower(rune(name[k])))
+				fix[k] = name[k] + 'a' - 'A' // an ASCII capital: up(k) held
 			}
 		}
 		i = j

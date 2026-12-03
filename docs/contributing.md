@@ -1,0 +1,51 @@
+# Checking a change
+
+`bin/check` is the gate: formatting, vet, golangci-lint, deadcode, the licences, the race tests of every module and the
+security scanners. It prints one line a step and nothing else when it passes. `bin/check --fast [<base>]` runs the same static
+steps and only the tests the change can reach; it is a loop for a change in progress and never a substitute for `bin/check`.
+
+## The scanners
+
+`bin/scan` runs `gosec` and `govulncheck` in every module of the tree (every `go.mod`). It is a step of `bin/check`.
+
+- A scanner that did not really scan fails the gate. gosec must scan exactly the non-test `.go` files that `go list` knows for the
+  module, with no Go error; a skipped file, a file it could not load and a module scanned as empty all fail. Each run
+  starts from a fresh report, and a missing report or a gosec exit status other than 0 or 1 fails. A non-test `.go` file that a build
+  constraint (`//go:build linux`, `ignore`, a `_windows.go` name) leaves out on this machine fails too, because no scanner would read
+  it: remove the constraint, or name the file in `allow_unscanned` at the top of `bin/scan` with its reason (none today). govulncheck must end
+  with one of its two clean verdicts; a load error or a missing network fails.
+- A finding that is not a defect carries `#nosec Gxxx -- reason` on its line, the reason one true sentence. No rule and no directory
+  is excluded. Test files are not scanned (gosec's `-tests=false`): they hold fixtures that look like credentials.
+- `bin/scan --test` checks those verdicts on fake scanner output and runs no scanner; `bin/check` runs it first.
+
+Install the two tools once per machine, at the versions pinned at the top of `bin/scan`:
+
+```sh
+go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+```
+
+Install them again whenever the Go of the machine changes its minor version: a gosec built by an older Go cannot read newer syntax and
+skips the file. `bin/scan` tells you which tool is missing or stale and prints the command to run.
+
+## Fuzz targets
+
+A parser has a `FuzzXxx` target, in a `fuzz_test.go` (or `*_fuzz_test.go`) beside it, with its seed inputs in
+`testdata/fuzz/FuzzXxx/` of the package. Each target asserts an invariant (a document that parses writes JSON that parses to the same
+JSON; a mutated token never verifies as another payload; a validator answers the same twice), not only that nothing panics.
+`go test` and `bin/check` run the seeds as ordinary tests; they fuzz nothing.
+
+To fuzz one target for a minute, from the module that holds it (one target at a time, `-run '^$'` skips the other tests):
+
+```sh
+cd internal/condition
+go test -run '^$' -fuzz '^FuzzParseNode$' -fuzztime 1m
+```
+
+Targets: `FuzzParseNode`, `FuzzParseAtom` and `FuzzParseDuration` (`internal/condition`), `FuzzPointerRoundTrip` and
+`FuzzResolvePointer` (`internal/model`), `FuzzPublicFault` (the root package), `FuzzValidate` (`contrib/flow`), `FuzzVerifyMutated`,
+`FuzzVerifyForged` and `FuzzParseJWKS` (`contrib/identity/internal/jose`).
+
+When the fuzzer finds a failure it writes the input to `testdata/fuzz/FuzzXxx/<hash>` and prints it. Fix the code (or the invariant,
+if it was wrong), keep that file as a seed, and run `go test` again: the input is now a regression test. Inputs the fuzzer found that
+did not fail stay in the Go build cache, not in the tree.

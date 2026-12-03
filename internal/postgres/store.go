@@ -211,7 +211,7 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		case "40001", "40P01":
 			// a short random pause, longer each time, so the writers that clashed do not clash again at once
 			serial++
-			pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+			pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond // #nosec G404 -- retry jitter, not a secret
 			if time.Now().Add(pause).Before(deadline) {
 				select {
 				case <-time.After(pause):

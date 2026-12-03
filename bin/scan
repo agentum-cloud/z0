@@ -1,0 +1,147 @@
+#!/bin/sh
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# bin/scan: gosec and govulncheck on every module of the tree (every go.mod), a step of bin/check.
+#
+#   bin/scan          scan every module; stops at the first failure
+#   bin/scan --test   test the verdicts below on fake scanner output (no scanner runs)
+#
+# A scanner that did not really scan must fail the gate, as a finding does:
+#   gosec          fails on a finding, on a Golang error (a file it could not load or parse), and when the files it scanned are not
+#                  exactly the non-test .go files `go list` knows for the module (a skipped file, or none at all). Test files are not
+#                  scanned (gosec's own -tests=false, its default): a test holds fixtures that look like credentials and weak randomness.
+#                  Each run starts from a fresh report; a missing or empty report, or a status but 0 or 1, fails. A non-test .go file that a
+#                  build constraint leaves out on this machine fails the module (no scanner would read it): remove the constraint.
+#   govulncheck    fails on a finding, on a load error, and on any output that is not one of its two clean verdicts.
+# A finding that is not a defect carries `#nosec Gxxx -- reason` on its line; no rule and no directory is excluded here.
+#
+# The tools are pinned here and installed by hand once per machine (and again when the Go of the machine changes its minor version: a
+# gosec built with an older Go cannot load the newer syntax and skips the file). A missing or stale one fails with the command to run.
+# govulncheck reads the vulnerability database from vuln.go.dev: with no network it fails (a load error), it never passes unscanned.
+set -eu
+gosec_mod=github.com/securego/gosec/v2 gosec_ver=v2.30.0 gosec_pkg=github.com/securego/gosec/v2/cmd/gosec
+vuln_mod=golang.org/x/vuln vuln_ver=v1.9.0 vuln_pkg=golang.org/x/vuln/cmd/govulncheck
+
+# gosec_verdict <json> <want>: 0 when gosec scanned <want> files with no Golang error and no finding
+gosec_verdict() {
+	nfiles=$(sed -n 's/^[[:space:]]*"files": \([0-9]*\),*$/\1/p' "$1")
+	nfound=$(sed -n 's/^[[:space:]]*"found": \([0-9]*\),*$/\1/p' "$1")
+	grep -Eq '^[[:space:]]*"Golang errors": \{\},?$' "$1" || { echo "gosec: Golang errors (a file it could not load)"; return 1; }
+	[ -n "$nfiles" ] && [ -n "$nfound" ] || { echo "gosec: no statistics in its output"; return 1; }
+	[ "$nfiles" = "$2" ] || { echo "gosec: scanned $nfiles files, the module has $2 non-test .go files (a skipped file, or a wrong Go for gosec)"; return 1; }
+	[ "$nfound" = 0 ] || { echo "gosec: $nfound findings"; return 1; }
+}
+
+# vuln_verdict <exit status> <output file>: 0 on a clean verdict of govulncheck
+vuln_verdict() {
+	[ "$1" = 0 ] || { echo "govulncheck: exit $1 (a finding, or a load error)"; return 1; }
+	grep -Eq '^(No vulnerabilities found\.|Your code is affected by 0 vulnerabilities\.)$' "$2" || { echo "govulncheck: no clean verdict in its output"; return 1; }
+}
+
+# gosec_scan <json> <want> <package dirs...>: runs gosec with a fresh report and returns 0 on a clean verdict. The report is removed first
+# (a gosec that dies before writing it must not be judged on the one of an earlier module), an empty or missing one fails, and so does any
+# exit status but 0 (clean) and 1 (findings: the report says which).
+gosec_scan() {
+	rep=$1 want=$2; shift 2
+	rm -f "$rep"; gst=0
+	gosec -tests=false -fmt json -out "$rep" "$@" >"$rep.log" 2>&1 || gst=$?
+	{ [ "$gst" = 0 ] || [ "$gst" = 1 ]; } || { echo "gosec: exit status $gst"; return 1; }
+	[ -s "$rep" ] || { echo "gosec: it wrote no report"; return 1; }
+	gosec_verdict "$rep" "$want"
+}
+
+# allow_unscanned: the non-test .go files that a build constraint leaves out and that no scanner reads, as paths from the root of the tree
+# ("./contrib/x/gen.go"), separated by spaces, each with its reason in a comment here. None today.
+allow_unscanned=""
+
+# want_files [<module dir from the root, default .>]: in the module of the current directory, prints how many non-test .go files it has,
+# and fails when `go list` builds fewer on this machine: a file that a build constraint (//go:build linux, integration, ignore; a _windows.go
+# name) leaves out is in neither the scanned set nor the wanted one, so it would pass unscanned, unless allow_unscanned names it. Nested
+# modules, testdata and the names Go ignores (. and _) do not count.
+want_files() {
+	disk=$(find . -mindepth 1 \( -type d \( -name testdata -o -name '.*' -o -name '_*' -o -exec test -e {}/go.mod \; \) -prune \) -o -type f -name '*.go' ! -name '*_test.go' ! -name '.*' ! -name '_*' -print |
+		sed "s|^\\.|${1:-.}|" | awk -v ok=" $allow_unscanned " 'index(ok, " " $0 " ") == 0' | wc -l | tr -d ' ')
+	built=$(go list -f '{{len .GoFiles}}' ./... | awk '{s += $1} END {print s + 0}') || return 1
+	[ "$disk" = "$built" ] || { echo "$disk non-test .go files in the module, $built built here: a build constraint leaves one out, so no scanner reads it (remove the constraint, or name the file in allow_unscanned with its reason)" >&2; return 1; }
+	echo "$built"
+}
+
+if [ "${1:-}" = --test ]; then
+	t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+	json() { printf '{\n\t"Golang errors": %b,\n\t"Issues": [],\n\t"Stats": {\n\t\t"files": %s,\n\t\t"lines": 10,\n\t\t"nosec": 0,\n\t\t"found": %s\n\t},\n\t"GosecVersion": "dev"\n}\n' "$1" "$2" "$3" >"$t/j"; }
+	expect() { # expect ok|fail <command...>
+		want=$1; shift; got=ok; "$@" >/dev/null 2>&1 || got=fail
+		[ "$got" = "$want" ] || { echo "bin/scan --test: want $want, got $got: $*"; exit 1; }
+	}
+	json '{}' 5 0; expect ok gosec_verdict "$t/j" 5
+	json '{}' 4 0; expect fail gosec_verdict "$t/j" 5 # a file skipped
+	json '{}' 0 0; expect fail gosec_verdict "$t/j" 5 # nothing scanned
+	json '{}' 5 0; expect fail gosec_verdict "$t/j" 6 # a file the scanner never saw
+	json '{}' 0 0; expect ok gosec_verdict "$t/j" 0   # a module with nothing to scan
+	json '{}' 5 2; expect fail gosec_verdict "$t/j" 5 # findings
+	json '{\n\t\t"/x.go": [{"line": 1}]\n\t}' 5 0; expect fail gosec_verdict "$t/j" 5 # Golang errors
+	printf 'garbage\n' >"$t/j"; expect fail gosec_verdict "$t/j" 5
+	# gosec_scan with a fake gosec: FAKE_REPORT is what it writes to -out (nothing when unset), FAKE_STATUS its exit status
+	mkdir "$t/bin"
+	printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -out ] && out=$2; shift; done\n[ -z "${FAKE_REPORT:-}" ] || cat "$FAKE_REPORT" >"$out"\nexit "${FAKE_STATUS:-0}"\n' >"$t/bin/gosec"
+	chmod +x "$t/bin/gosec"
+	fake() { ( PATH="$t/bin:$PATH"; FAKE_STATUS=$1; export FAKE_STATUS; [ -z "${2:-}" ] || { FAKE_REPORT=$2; export FAKE_REPORT; }; gosec_scan "$t/r" 5 dir ); }
+	json '{}' 5 0; cp "$t/j" "$t/clean"; json '{}' 5 3; cp "$t/j" "$t/found"
+	expect ok fake 0 "$t/clean"
+	expect ok fake 1 "$t/clean" # status 1 is for findings: the report decides
+	expect fail fake 1 "$t/found"
+	expect fail fake 2 "$t/clean" # a crash with a report written
+	expect fail fake 0 # exit 0 and no report
+	cp "$t/clean" "$t/r"; expect fail fake 2 # a crash, and a clean report of an earlier module still there
+	cp "$t/clean" "$t/r"; expect fail fake 0 # no report, a stale one still there
+	: >"$t/empty"; expect fail fake 0 "$t/empty"
+	# want_files on a real module: a constraint that leaves a non-test file out fails
+	m=$t/mod; mkdir -p "$m/testdata" "$m/_x" "$m/sub"
+	printf 'module m\n\ngo 1.21\n' >"$m/go.mod"; printf 'package m\n' >"$m/a.go"; printf 'package m\n' >"$m/a_test.go"
+	printf 'package x\n' >"$m/testdata/t.go"; printf 'package x\n' >"$m/_x/x.go"; printf 'module s\n' >"$m/sub/go.mod"; printf 'package s\n' >"$m/sub/s.go"
+	inmod() { ( cd "$m" && "$@" ); }
+	expect ok inmod want_files
+	[ "$(inmod want_files)" = 1 ] || { echo "bin/scan --test: want_files did not count the one file of the module"; exit 1; }
+	printf '//go:build ignore\n\npackage m\n' >"$m/z.go"; expect fail inmod want_files; rm "$m/z.go" # left out beside a built file
+	mkdir "$m/gen"; printf '//go:build never\n\npackage main\n' >"$m/gen/g.go"; expect fail inmod want_files # left out, alone in its directory
+	allowing() { ( cd "$m" && allow_unscanned=$1 want_files ./pkg ); }
+	expect ok allowing ./pkg/gen/g.go # named in the allowlist
+	expect fail allowing ./pkg/gen/other.go # another file named: this one is still unread
+	printf 'No vulnerabilities found.\n' >"$t/v"; expect ok vuln_verdict 0 "$t/v"
+	printf 'Your code is affected by 0 vulnerabilities.\n' >"$t/v"; expect ok vuln_verdict 0 "$t/v"
+	expect fail vuln_verdict 3 "$t/v" # a finding
+	printf 'govulncheck: loading packages: err\n' >"$t/v"; expect fail vuln_verdict 1 "$t/v"
+	expect fail vuln_verdict 0 "$t/v" # exit 0 without a verdict
+	exit 0
+fi
+[ $# = 0 ] || { echo "usage: bin/scan [--test]"; exit 2; }
+cd "$(dirname "$0")/.."
+
+# need <tool> <module> <version> <package>: the tool on PATH is that module at that version, built with the Go of this machine
+need() {
+	p=$(command -v "$1") || { echo "bin/scan: $1 is not installed: go install $4@$3"; exit 1; }
+	info=$(go version -m "$p")
+	echo "$info" | grep -Eq "^[[:space:]]+mod[[:space:]]+$2[[:space:]]+$3[[:space:]]" || { echo "bin/scan: $p is not $2 $3: go install $4@$3"; exit 1; }
+	built=$(echo "$info" | sed -n '1s/^[^ ]*: //p' | cut -d. -f1,2)
+	[ "$built" = "$(go env GOVERSION | cut -d. -f1,2)" ] || { echo "bin/scan: $p was built with $built, this machine has $(go env GOVERSION): go install $4@$3"; exit 1; }
+}
+need gosec "$gosec_mod" "$gosec_ver" "$gosec_pkg"
+need govulncheck "$vuln_mod" "$vuln_ver" "$vuln_pkg"
+
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# gosec reads package directories: the packages of this module only (its own ./... walks into the nested modules too)
+scan() {
+	dirs=$(go list -f '{{if .GoFiles}}{{.Dir}}{{end}}' ./...) || return 1
+	want=$(want_files "$m") || return 1
+	if [ -n "$dirs" ]; then
+		# shellcheck disable=SC2086
+		gosec_scan "$tmp/j" "$want" $dirs || { grep -E '"(rule_id|file|line)":' "$tmp/j" 2>/dev/null | paste - - - | head -n 40; tail -n 3 "$tmp/j.log"; return 1; }
+	fi
+	st=0; govulncheck ./... >"$tmp/vuln" 2>&1 || st=$?
+	vuln_verdict "$st" "$tmp/vuln" || { tail -n 20 "$tmp/vuln"; return 1; }
+}
+for gm in $(find . -name go.mod -not -path './.git/*' | sort); do
+	m=$(dirname "$gm")
+	(cd "$m" && scan) || { echo "bin/scan: $m failed"; exit 1; }
+done

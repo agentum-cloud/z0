@@ -174,12 +174,12 @@ func refuseIrreversible(files []migrate.File) error {
 // writeDown creates dir/down/<timestamp>_<name>.down.sql with the lines and returns its path.
 func writeDown(dir, name string, lines []string) (string, error) {
 	path := filepath.Join(dir, "down")
-	if err := os.MkdirAll(path, 0o755); err != nil {
+	if err := os.MkdirAll(path, 0o755); err != nil { // #nosec G301 -- a directory of the migrations of the project, readable like the others
 		return "", err
 	}
 	path = filepath.Join(path, time.Now().UTC().Format("20060102150405")+"_"+name+".down.sql")
 	// O_EXCL: the name has the resolution of a second, and a file written before is an undo the operator may hold, not to be overwritten.
-	w, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	w, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G302 G304 -- a migration file of the project, readable like the others; dir is the operator's
 	if errors.Is(err, os.ErrExist) {
 		return "", fmt.Errorf("migrate down: %s exists: wait a second or use another NAME", path)
 	}

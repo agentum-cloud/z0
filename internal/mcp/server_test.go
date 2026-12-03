@@ -379,7 +379,7 @@ func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
 	call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "secret-status"}})
 	call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1", "input": map[string]any{"title": "secret-title"}})
 	out := buf.String()
-	if !strings.Contains(out, "GET /svc/things") || !strings.Contains(out, "PATCH /svc/things/1") {
+	if !strings.Contains(out, `GET "/svc/things"`) || !strings.Contains(out, `PATCH "/svc/things/1"`) {
 		t.Errorf("the log: %q", out)
 	}
 	for _, leak := range []string{"secret-status", "secret-title", "status=", "Bearer", "If-Match"} {

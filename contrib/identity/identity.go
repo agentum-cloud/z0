@@ -218,7 +218,7 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 			conflicted, serial = true, serial-1 // the one run again after a unique violation is not a serialization failure
 			continue
 		}
-		pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond
+		pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond // #nosec G404 -- retry jitter, not a secret
 		if !time.Now().Add(pause).Before(deadline) {
 			return fmt.Errorf("%w: %w", errContention, err)
 		}

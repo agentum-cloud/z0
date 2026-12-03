@@ -59,6 +59,7 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 			}
 			put(dir, "bin/check", string(script), 0o755)
 			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
+			put(dir, "bin/scan", "#!/bin/sh\n", 0o755)
 			put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
 			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
 			for _, m := range strings.Fields(all) {

@@ -72,4 +72,6 @@ for f in contrib/identity/migrations/*.sql; do
 	cmp "$f" examples/identity/z0/migrations/*_"${b#*_}"
 done
 [ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
+# gosec and govulncheck on every module; a scanner that did not really scan fails (bin/scan says how, and how to install them)
+echo "bin/scan"; bin/scan --test; bin/scan
 if [ "$fast" = 1 ]; then echo "bin/check --fast: ok (partial: run bin/check before the merge)"; else echo "bin/check: ok"; fi

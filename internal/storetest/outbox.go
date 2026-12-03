@@ -466,7 +466,7 @@ func claimRace(t *testing.T, s model.Store) {
 	)
 	for r := range runners {
 		wg.Go(func() {
-			runner := string(rune('a' + r))
+			runner := string(rune('a' + r)) // #nosec G115 -- r is below the runner count, a handful
 			for {
 				var m model.Message
 				var ok bool

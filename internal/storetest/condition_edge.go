@@ -96,7 +96,7 @@ func edgeSeed(t *testing.T, s model.Store, rng *rand.Rand) []model.Record {
 // ref (a NULL among its values) and on created_by, exists, NULLs, text of two normal forms, numbers as JSON numbers, instants with an
 // offset. It counts what the generator reached and fails when an operator, a kind, a group or an exists was never generated.
 func boundConditionEdges(t *testing.T, s model.Store) {
-	rng := rand.New(rand.NewPCG(29, 31))
+	rng := rand.New(rand.NewPCG(29, 31)) // #nosec G404 -- a fixed seed: the specimen must repeat, nothing here is secret
 	all := edgeSeed(t, s, rng)
 	var linked model.Resource
 	for _, r := range Resources() {

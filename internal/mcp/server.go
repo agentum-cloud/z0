@@ -218,7 +218,7 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 		return reply{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	log.Printf("%s %s %d %s", method, u.Path, res.StatusCode, time.Since(start).Round(time.Millisecond)) // never the query
+	log.Printf("%s %q %d %s", method, u.Path, res.StatusCode, time.Since(start).Round(time.Millisecond)) // #nosec G706 -- never the query; the path is written with %q, so a newline in it stays escaped
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		return reply{}, fmt.Errorf("the service answered %d, a redirect, which is not followed", res.StatusCode)
 	}

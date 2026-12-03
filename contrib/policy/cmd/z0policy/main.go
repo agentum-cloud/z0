@@ -32,7 +32,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	in := stdin
 	if args[1] != "-" {
-		f, err := os.Open(args[1])
+		f, err := os.Open(args[1]) // #nosec G703 -- the file the operator names on the command line
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0policy:", err)
 			return 1

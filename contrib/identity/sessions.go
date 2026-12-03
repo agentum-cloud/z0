@@ -24,7 +24,7 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 // A session is the family of tokens of one login, read from identity.token: nothing is stored about the client (no address, no user agent).
 // One liveness for the list and for DELETE: a family is live while any of its tokens, access or refresh, is neither revoked nor expired.
 const (
-	liveToken   = `revoked_at IS NULL AND expires_at > now()`
+	liveToken   = `revoked_at IS NULL AND expires_at > now()` // #nosec G101 -- a SQL condition, not a credential
 	sessionsSQL = `SELECT family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time), amr,
 		max(expires_at) FILTER (WHERE ` + liveToken + `)
 	FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh')

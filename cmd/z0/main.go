@@ -99,7 +99,7 @@ func runPolicy(args []string, stdout, stderr io.Writer) int {
 	case "-":
 		in = os.Stdin
 	default:
-		f, err := os.Open(args[1])
+		f, err := os.Open(args[1]) // #nosec G703 -- the file the operator names on the command line
 		if err != nil {
 			say(stderr, "z0:", err)
 			return 1

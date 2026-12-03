@@ -250,6 +250,6 @@ func indexName(name string) string {
 		return name
 	}
 	h := fnv.New32a()
-	h.Write([]byte(name))
+	_, _ = h.Write([]byte(name)) // a hash.Hash never fails to write
 	return fmt.Sprintf("%s_%08x", name[:54], h.Sum32())
 }

@@ -19,7 +19,7 @@ import (
 // evaluator of a write). A few thousand random trees run over rows with NULLs, soft-deleted rows, a Ref to another row, an empty Any (false)
 // and an empty All (true), nested to the depth a rule may use.
 func scopeTreeMatchesStore(t *testing.T, s model.Store) {
-	rng := rand.New(rand.NewPCG(7, 11))
+	rng := rand.New(rand.NewPCG(7, 11)) // #nosec G404 -- a fixed seed: the specimen must repeat, nothing here is secret
 	fields := scopeFields
 	all := seedSpecimen(t, s, rng)
 	typ := func(name string) model.Type { f, _ := specimen.Field(name); return f.Type }
@@ -202,7 +202,7 @@ func genList(rng *rand.Rand, depth int, gen func(int) model.Where, most int) []m
 // allow side holds and the deny side is definitely false, so a NULL on a deny atom denies. The hand-counted lists below are of
 // the rows, not of an evaluator; the random trees of scopeTreeMatchesStore cover the rest.
 func scopeUnlessKeepsWhatTheDenyDoesNotDeny(t *testing.T, s model.Store) {
-	all := seedSpecimen(t, s, rand.New(rand.NewPCG(5, 9)))
+	all := seedSpecimen(t, s, rand.New(rand.NewPCG(5, 9))) // #nosec G404 -- a fixed seed: the specimen must repeat, nothing here is secret
 	apple, five := flt("v_string", model.String, model.Eq, samples[model.String][0]), flt("v_int", model.Int, model.Eq, samples[model.Int][0])
 	everything := model.Where{Cmp: model.All}
 	unless := func(allow, deny model.Where) []model.Where {

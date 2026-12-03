@@ -157,7 +157,7 @@ func Select(changed []string, pkgs []Pkg, mods []Mod) (runP, skipP, runM, skipM 
 }
 
 func output(dir, name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
+	cmd := exec.Command(name, args...) // #nosec G204 G702 -- name is "go" or "git" at every call
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

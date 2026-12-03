@@ -230,7 +230,7 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 				if err != nil {
 					t.Error(err)
 				}
-				total.Add(int32(n))
+				total.Add(int32(n)) // #nosec G115 -- n counts at most the 20 rows of this test
 			})
 		}
 		wg.Wait()

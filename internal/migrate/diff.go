@@ -40,7 +40,7 @@ func Diff(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	if !nameRE.MatchString(name) {
 		return "", fmt.Errorf("migration name %q: use lower-case letters, digits and _", name)
 	}
-	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
+	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil { // #nosec G301 -- the migrations directory of the project, readable like the others
 		return "", err
 	}
 	plan, dir, err := plan(ctx, cfg, rs, name, extra)

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"schema\":1,\"on\":\"order\",\"nodes\":[{\"name\":\"capture\",\"kind\":\"call\",\"target\":{\"resource\":\"order\",\"control\":\"pay\"},\"compensate\":{\"resource\":\"order\",\"control\":\"ship\"}},{\"name\":\"send\",\"kind\":\"call\",\"after\":[\"capture\"],\"target\":{\"resource\":\"order\",\"control\":\"ship\"},\"retry\":{\"max\":3,\"backoff\":\"5s\"}}]}")

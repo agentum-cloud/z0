@@ -161,7 +161,7 @@ func (h *hasher) check(ctx context.Context, password, stored string) (ok, rehash
 		return false, false, err
 	}
 	defer h.release()
-	got := argon2.IDKey([]byte(password), p.salt, p.t, p.m, p.p, uint32(len(p.key)))
+	got := argon2.IDKey([]byte(password), p.salt, p.t, p.m, p.p, uint32(len(p.key))) // #nosec G115 -- parsePHC bounds len(p.key) to maxKey
 	ok = subtle.ConstantTimeCompare(got, p.key) == 1
 	return ok, ok && !p.current(), nil
 }

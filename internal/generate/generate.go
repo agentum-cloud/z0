@@ -120,7 +120,7 @@ func Stale(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	have, err := os.ReadFile(filepath.Join(dir, File))
+	have, err := os.ReadFile(filepath.Join(dir, File)) // #nosec G304 -- dir is the schema directory the operator names
 	return err != nil || !bytes.Equal(have, src), nil
 }
 
@@ -130,8 +130,8 @@ func Generate(dir string) (changed bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if have, err := os.ReadFile(filepath.Join(dir, File)); err == nil && bytes.Equal(have, src) {
+	if have, err := os.ReadFile(filepath.Join(dir, File)); err == nil && bytes.Equal(have, src) { // #nosec G304 -- dir is the schema directory the operator names
 		return false, nil
 	}
-	return true, os.WriteFile(filepath.Join(dir, File), src, 0o644)
+	return true, os.WriteFile(filepath.Join(dir, File), src, 0o644) // #nosec G306 -- generated project source, readable like any file git checks out
 }

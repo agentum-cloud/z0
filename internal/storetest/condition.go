@@ -21,7 +21,7 @@ import (
 // evaluator is involved. A few thousand random documents of eq, in, ranges, groups, literal values, references and now run over the rows
 // of the scope tree test.
 func boundConditionMatchesStore(t *testing.T, s model.Store) {
-	rng := rand.New(rand.NewPCG(13, 17))
+	rng := rand.New(rand.NewPCG(13, 17)) // #nosec G404 -- a fixed seed: the specimen must repeat, nothing here is secret
 	all := seedSpecimen(t, s, rng)
 	var decl []condition.Field
 	for _, f := range specimen.Fields {

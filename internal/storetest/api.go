@@ -244,7 +244,7 @@ func apiIfMatch(t *testing.T, h http.Handler) {
 	codes := map[int]int{}
 	for i := range 8 {
 		wg.Go(func() {
-			c := call(h, "PUT", path, `{"number":"w`+string(rune('a'+i))+`"}`, "If-Match", `"2"`).code
+			c := call(h, "PUT", path, `{"number":"w`+string(rune('a'+i))+`"}`, "If-Match", `"2"`).code // #nosec G115 -- i is below 8
 			mu.Lock()
 			codes[c]++
 			mu.Unlock()
