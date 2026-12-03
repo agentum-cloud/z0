@@ -55,7 +55,7 @@ func TestPublisherNeverFromBody(t *testing.T) {
 	h := start(t, true)
 	fid := h.newFlow("f")
 	def, _ := json.Marshal(json.RawMessage(good))
-	forged := map[string]string{"published_by": `"root"`, "published_kind": `"person"`, "published_scopes": `["*"]`, "allow_list": `[]`, "scopes": `["*"]`, "high_impact": `false`, "digest": `"x"`, "authority_expires_at": `"2999-01-01T00:00:00Z"`, "adopted_from_id": `"` + fid + `"`, "published_via": `"x"`, "connections": `[]`}
+	forged := map[string]string{"published_by": `"root"`, "published_kind": `"person"`, "published_scopes": `["*"]`, "allow_list": `[]`, "scopes": `["*"]`, "high_impact": `false`, "digest": `"x"`, "authority_expires_at": `"2999-01-01T00:00:00Z"`, "adopted_from_id": `"` + fid + `"`, "published_via": `"x"`, "connections": `[]`, "adopted_from_authors": `[]`}
 	id := s(h.draft("ann", fid, good), "id")
 	for k, v := range forged {
 		body := `{"flow_id":"` + fid + `","definition":` + string(def) + `,"reason":"r","` + k + `":` + v + `}`

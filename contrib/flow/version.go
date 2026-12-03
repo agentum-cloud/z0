@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0"
@@ -18,7 +19,7 @@ import (
 
 // stamped are the fields of a version that the server writes: the publisher, what it may call and whether that is high impact. A body never
 // sets them; the publish move writes them and renew writes the ones that hold the authority; nothing else changes them.
-var stamped = []string{"published_by", "published_via", "published_kind", "published_token_kind", "published_scopes", "published_at", "published_request", "authority_expires_at", "allow_list", "connections", "scopes", "high_impact", "digest", "adopted_from_id"}
+var stamped = []string{"published_by", "published_via", "published_kind", "published_token_kind", "published_scopes", "published_at", "published_request", "authority_expires_at", "allow_list", "connections", "scopes", "high_impact", "digest", "adopted_from_id", "adopted_from_authors"}
 
 // connections is what the connections a version names are now: for each, in name order, its id and a hash of its adapter and its non-secret config (the
 // secret is left out: rotating it is legitimate). A connection that is gone has the name alone.
@@ -125,7 +126,7 @@ func versionHook(ctx context.Context, req z0.Request, rec map[string]any) error 
 	var errs []error
 	for _, k := range stamped { // a body never sets a stamp: on a write to a record it leaves the stored value as it is
 		if (req.Old == nil && rec[k] != nil) || (req.Old != nil && !equal(req.Old[k], rec[k])) {
-			if k == "adopted_from_id" && req.Old == nil && adoptedFrom(req, rec) {
+			if (k == "adopted_from_id" || k == "adopted_from_authors") && req.Old == nil && adoptedFrom(req, rec) {
 				continue
 			}
 			errs = append(errs, serverField(k))
@@ -429,6 +430,37 @@ func adopt(ctx context.Context, req z0.Request, rec map[string]any) error {
 	if rec["adoption"] == "" {
 		rec["adoption"] = "a"
 	}
-	_, err := z0.WriterFrom(ctx).Create("flow_version", map[string]any{"flow_id": req.Old["flow_id"], "definition": req.Old["definition"], "reason": "adopted from " + str(req.Old, "id"), "adopted_from_id": req.Old["id"]})
+	_, err := z0.WriterFrom(ctx).Create("flow_version", map[string]any{"flow_id": req.Old["flow_id"], "definition": req.Old["definition"], "reason": "adopted from " + str(req.Old, "id"),
+		"adopted_from_id": req.Old["id"], "adopted_from_authors": authorsOf(req)})
 	return err
+}
+
+// authorsOf are every writer of the version an adopt takes, its moves included (publisher, activator, earlier adopters), as the core recorded them,
+// and the list it carries itself when it is a copy, so the chain of adoptions keeps everyone. It fails closed: someone who approved the source cannot
+// approve its copy. The field name and the {actor, via} shape are a contract with contrib/policy (flowWriters), which reads them; change both together. The copy's own writers are the adopter alone; the policy engine reads this
+// list as well, so the activation of the copy is apart from the authors of its source too. Sorted and without repeats: the same each time.
+func authorsOf(req z0.Request) []any {
+	set := map[[2]string]bool{}
+	for _, w := range req.Writers {
+		set[[2]string{w.Actor, w.Via}] = true
+	}
+	old, _ := req.Old["adopted_from_authors"].([]any)
+	for _, x := range old {
+		m, _ := x.(map[string]any)
+		set[[2]string{str(m, "actor"), str(m, "via")}] = true
+	}
+	keys := make([][2]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b [2]string) int { return strings.Compare(a[0]+"\x00"+a[1], b[0]+"\x00"+b[1]) })
+	out := make([]any, 0, len(keys))
+	for _, k := range keys {
+		m := map[string]any{"actor": k[0]}
+		if k[1] != "" {
+			m["via"] = k[1]
+		}
+		out = append(out, m)
+	}
+	return out
 }

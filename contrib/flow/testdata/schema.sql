@@ -109,6 +109,7 @@ CREATE TABLE "flow_versions" (
   "published_request" text NULL,
   "authority_expires_at" timestamptz NULL,
   "allow_list" jsonb NULL,
+  "adopted_from_authors" jsonb NULL,
   "connections" jsonb NULL,
   "scopes" jsonb NULL,
   "high_impact" boolean NULL,

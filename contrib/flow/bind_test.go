@@ -193,3 +193,60 @@ func TestTheAuthorityTTLOptionIsBounded(t *testing.T) {
 		}
 	}
 }
+
+// copyOf is the draft an adoption of the version made.
+func copyOf(t *testing.T, h harness, tok, id string) map[string]any {
+	t.Helper()
+	for _, x := range h.must(200, tok, "GET", "/flow_versions", "")["items"].([]any) {
+		if m := x.(map[string]any); s(m, "adopted_from_id") == id {
+			return m
+		}
+	}
+	t.Fatalf("no copy of %s", id)
+	return nil
+}
+
+// authorsListed is the stamp adopted_from_authors as "actor" or "actor/via" words.
+func authorsListed(v map[string]any) []string {
+	var out []string
+	l, _ := v["adopted_from_authors"].([]any)
+	for _, x := range l {
+		m := x.(map[string]any)
+		w := s(m, "actor")
+		if s(m, "via") != "" {
+			w += "/" + s(m, "via")
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// An adopter writes the copy alone, so the copy carries the authors of what it was copied from, and a copy of a copy carries the whole chain: the
+// policy engine counts them as writers of the copy, so the author of the content never activates the adopter's version.
+func TestAdoptKeepsTheAuthorsOfTheContentAcrossTheChain(t *testing.T) {
+	h := start(t, true)
+	fid := h.newFlow("f")
+	v := h.publish("ann", s(h.draft("bot", fid, good), "id")) // ann's agent wrote the draft, ann published it
+	h.must(200, "bob", "POST", "/flow_versions/"+s(v, "id")+"/adopt", `{"adoption":"a"}`)
+	c1 := copyOf(t, h, "bob", s(v, "id"))
+	if got := authorsListed(c1); !slices.Equal(got, []string{"ann", "ann/bot"}) {
+		t.Fatalf("the copy carries %v", got)
+	}
+	p1 := h.publish("bob", s(c1, "id"))
+	h.must(200, "svc", "POST", "/flow_versions/"+s(p1, "id")+"/adopt", `{"adoption":"a"}`)
+	c2 := copyOf(t, h, "svc", s(p1, "id"))
+	if got := authorsListed(c2); !slices.Equal(got, []string{"ann", "ann/bot", "bob"}) {
+		t.Fatalf("the copy of a copy carries %v", got)
+	}
+	// the list is the module's: a body never sets it, and a copy never changes it
+	if c, _ := h.call("svc", "PATCH", "/flow_versions/"+s(c2, "id"), `{"adopted_from_authors":[]}`); c < 400 {
+		t.Errorf("the authors were rewritten by a patch")
+	}
+	if got := authorsListed(get(h, s(c2, "id"))); len(got) != 3 {
+		t.Fatalf("after the patch: %v", got)
+	}
+	// a version nobody adopted has none
+	if got := authorsListed(h.publish("ann", s(h.draft("ann", fid, good), "id"))); len(got) != 0 {
+		t.Fatalf("a first draft lists %v", got)
+	}
+}

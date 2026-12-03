@@ -34,6 +34,7 @@ func (FlowVersion) Fields() []z0.Field {
 		z0.String("published_by").MaxLen(255).Optional(),
 		z0.JSON("allow_list").Optional(),
 		z0.JSON("scopes").Optional(),
+		z0.JSON("adopted_from_authors").Optional(), // who wrote the content before an adopter copied it: the module's, here set by the body
 		z0.Time("authority_expires_at").Optional(),
 		z0.Bool("high_impact").Optional().Filter(),
 	}
@@ -147,9 +148,11 @@ func fwCreateOnly(meta string) string {
 func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}}
 	switch tok {
-	case "ann", "bob", "cat":
+	case "ann", "bob", "cat", "dan":
 	case "viaann":
 		p.Actor, p.Via = "ann", "bot"
+	case "dviabot": // dan, tied to the authors only through the agent
+		p.Actor, p.Via = "dan", "bot"
 	case "viabob":
 		p.Actor, p.Via = "bob", "bot"
 	case "bot":
@@ -540,6 +543,31 @@ func TestCheckRunAnActivationThatCannotRetireTheHeadIsFlagged(t *testing.T) {
 		got := denyLockOut(cat, d, present)
 		if !reflect.DeepEqual(codesOf(got), c.want) || (len(got) == 1 && (got[0].Severity != sevBlocks || got[0].Resource != "flow_version" || got[0].Pointer != "/meta")) {
 			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// Authorship follows an adoption: the copy an adopter makes lists only the adopter as its writer, so the authors of the content it was copied from
+// are kept in a list of the copy, and the activation is apart from them too: the author of the content cannot activate the adopter's copy, a third
+// person can, and the adopter cannot.
+func TestEngineFlowAnAdoptedCopyIsActivatedApartFromTheAuthorsOfItsSource(t *testing.T) {
+	a := newFlowApp(t, fwSeed(t, fwMeta(1, true, flowMoves...)))
+	// bob adopted what ann (and her agent bot) wrote; the copy is bob's draft that carries the authors of the source; it is low impact, so an agent may act on it
+	body := `{"definition":"d","high_impact":false,"adopted_from_authors":[{"actor":"ann"},{"actor":"cat","via":"bot"}]}`
+	code, m := a.call("bob", "POST", "/flow_versions", body)
+	if code != 201 {
+		t.Fatalf("the copy: %d %v", code, m)
+	}
+	path := "/flow_versions/" + m["id"].(string)
+	if c := a.move("bob", path, "publish", `{}`); c != 200 {
+		t.Fatalf("the adopter publishes: %d", c)
+	}
+	for _, c := range []struct {
+		tok  string
+		want int
+	}{{"ann", 403}, {"viaann", 403}, {"bob", 403}, {"viabob", 403}, {"cat", 403}, {"dviabot", 403}, {"dan", 200}} { // cat acted through bot: a writer; dan is a third person
+		if got := a.move(c.tok, path, "activate", `{}`); got != c.want {
+			t.Errorf("%s activates the copy: %d, want %d", c.tok, got, c.want)
 		}
 	}
 }

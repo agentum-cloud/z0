@@ -46,7 +46,7 @@ func widens(string, map[string]any, map[string]any) lifecycle.Class { return lif
 var deciders = map[string]decider{
 	"setting": {module: "settings", class: widens, writers: func(req z0.Request) ([]z0.Author, bool) { return settingWriters(req.Old) },
 		proposer: settingProposer, apart: settingApart, edge: settingEdge, pending: settingPending, lockMove: "confirm", confirms: []string{"confirm"}},
-	"flow_version": {module: "flow", class: flowClass, writers: func(req z0.Request) ([]z0.Author, bool) { return req.Writers, true },
+	"flow_version": {module: "flow", class: flowClass, writers: flowWriters,
 		proposer: never, apart: noApart, edge: flowVersionEdge, pending: neverPending, lockMove: "activate", alsoMoves: []string{"retire"}, apartMoves: []string{"activate"}},
 	"flow_task": {module: "flow", class: func(string, map[string]any, map[string]any) lifecycle.Class { return lifecycle.ClassOrdinary },
 		writers: func(z0.Request) ([]z0.Author, bool) { return nil, true }, proposer: never, apart: noApart, edge: flowTaskEdge, pending: neverPending, lockMove: "resolve"},
@@ -55,6 +55,19 @@ var deciders = map[string]decider{
 func never(map[string]any, string, string) bool { return false }
 func neverPending(map[string]any) bool          { return false }
 func noApart(z0.Reader, string) (bool, error)   { return false, nil }
+
+// flowWriters are everyone who wrote a version: the writers the core recorded, and every writer of the version an adopter copied (the copy's own
+// writers are the adopter alone), which contrib/flow keeps in adopted_from_authors as a list of {actor, via}. The field name and the shape are a
+// contract with contrib/flow (authorsOf); change both together.
+func flowWriters(req z0.Request) ([]z0.Author, bool) {
+	out := slices.Clone(req.Writers)
+	list, _ := req.Old["adopted_from_authors"].([]any)
+	for _, x := range list {
+		m, _ := x.(map[string]any)
+		out = append(out, z0.Author{Actor: str(m, "actor"), Via: str(m, "via")})
+	}
+	return out, true
+}
 
 // flowClass is the class of a move of a flow version: publish, activate and adopt widen (they give a flow authority), retire and discard take
 // authority away, and a renew narrows: the module keeps a renewal within what the version already held (the stored scopes cut to the fresh

@@ -18,6 +18,7 @@ CREATE TABLE "flow_versions" (
   "published_by" text NULL,
   "allow_list" jsonb NULL,
   "scopes" jsonb NULL,
+  "adopted_from_authors" jsonb NULL,
   "authority_expires_at" timestamptz NULL,
   "high_impact" boolean NULL,
   PRIMARY KEY ("id")
