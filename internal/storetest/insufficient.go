@@ -100,7 +100,7 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 			}
 			return model.Allow(), nil
 		}}
-	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}}
+	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Policy: model.Closed}
 	rs := model.Link([]model.Resource{doc, cust, plain})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {

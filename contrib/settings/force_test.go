@@ -23,7 +23,7 @@ import (
 // TestMain makes the test binary the application when Z0_FORCE_APP is set: `settings force` is a command of the app's binary.
 func TestMain(m *testing.M) {
 	if os.Getenv("Z0_FORCE_APP") != "" {
-		z0.Run([]z0.Interface{settings.Setting{}}, append(settings.Options(), z0.WithSettings(rate, fixed, limit, hosts))...)
+		z0.Run([]z0.Interface{settings.Setting{}}, append(testOptions(), z0.WithSettings(rate, fixed, limit, hosts))...)
 	}
 	os.Exit(m.Run())
 }
@@ -72,32 +72,6 @@ func logRows(t *testing.T) []string {
 	return out
 }
 
-// A company of one turns the switch on, cannot turn it off through the API, and the operator turns it off with the command: audited,
-// the pending proposal gone, and a running app picks it up through its normal reload.
-func TestTheOperatorTurnsOffTheSwitchThatTheAPICannot(t *testing.T) {
-	newPG(t)
-	h := newHI(t, z0.WithRequestIDHeader())
-	id := h.switchOn()
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"value":"false"}`) // ann proposes to turn it off
-	if c, m := h.call("ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"false"}`); c == 200 {
-		t.Fatalf("the only person confirmed their own proposal with the switch on: %v", m)
-	}
-	code, out, errOut := force(t, "", "-reason", "sole owner locked out", "settings.confirm.separate_person", "false")
-	if code != 0 || !strings.Contains(out, "settings.confirm.separate_person set (was "+sha("true")[:12]+", now "+sha("false")[:12]+"), logged") {
-		t.Fatalf("force: %d %q %q", code, out, errOut)
-	}
-	h.waitProbe("10 5 false")
-	_, m := h.call("ann", "GET", "/settings/"+id, "")
-	if str(m, "proposal") != "none" || m["proposed_value"] != nil || str(m, "status") != "active" || str(m, "value") != "false" {
-		t.Fatalf("the row after force: %v", m)
-	}
-	got := logRows(t)
-	if len(got) != 1 || !strings.HasPrefix(got[0], "operator|system|settings.force|settings.confirm.separate_person|"+sha("true")+"|"+sha("false")+"|sole owner locked out|") {
-		t.Fatalf("the log: %q", got)
-	}
-	h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"7"}`) // the switch is off: an ordinary change goes on as before
-}
-
 // With the app stopped the command writes the same row, and a restart setting is read at the next start.
 func TestForceWorksWithTheAppStopped(t *testing.T) {
 	newPG(t)
@@ -108,7 +82,7 @@ func TestForceWorksWithTheAppStopped(t *testing.T) {
 		t.Fatalf("a second force: %d %q", code, out)
 	}
 	h := newHI(t, z0.WithRequestIDHeader())
-	if got := h.probe(); got != "10 8 false" {
+	if got := h.probe(); got != "10 8" {
 		t.Fatalf("the restart setting after the start: %q", got)
 	}
 	if got := logRows(t); len(got) != 2 {

@@ -18,17 +18,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// ConfirmSeparatePerson says whether the person who confirms a proposal must differ from the one who proposed it (the actor and the agent
-// of each are compared). It is a setting like any other, high impact: a change of it is itself confirmed under its value before the change.
-// It rules only an app that has no policy engine (contrib/policy): where an engine rules the resource, the confirmer is apart from the
-// proposers when the meta rows say so (their `apart`), and this setting is superseded by it (a stored ON value is still honoured by the engine).
-var ConfirmSeparatePerson = &z0.Setting[bool]{Key: "settings.confirm.separate_person", Live: true, HighImpact: true,
-	Doc: "A high-impact setting must be confirmed by a person other than the one who proposed it."}
-
-// The scopes the module asks for: reads need readScope, the value of a Redacted setting needs revealScope, a write the scope its
-// declaration names (updateScope when it names none).
+// The scopes the Hook asks of a write: the scope its declaration names (updateScope when it names none) and, for a Redacted key, revealScope.
+// Who may read, and who may confirm or reject, is the rows of the policy (contrib/policy): with no rule the resource is closed.
 const (
-	readScope   = "settings:read"
 	revealScope = "settings:reveal"
 	updateScope = "settings:update"
 )
@@ -63,10 +55,9 @@ func (Setting) Moves() []z0.Move {
 	}
 }
 
-// Options is what an app gives z0.Run next to the schema: core reads the resource "settings" as the store of the overrides, and the
-// module's own setting is registered.
+// Options is what an app gives z0.Run next to the schema: core reads the resource "settings" as the store of the overrides.
 func Options() []z0.Option {
-	return []z0.Option{z0.WithSettingsResource("settings"), z0.WithSettings(ConfirmSeparatePerson)}
+	return []z0.Option{z0.WithSettingsResource("settings")}
 }
 
 // readOnly are the keys of the startup tier: read at the start from the process, never stored.
@@ -84,8 +75,9 @@ func orNil(s string) any {
 
 // Hook checks every value against the declaration of its key now (a refusal is a 422; a write without the scopes is the 403 of errLacks) and keeps what the client cannot set: status,
 // the proposal and who made it. A write of a high-impact key proposes; a move out of the proposal applies or drops it. It asks the
-// scopes of the write itself, so none of this depends on which Rule the app runs. Who may confirm or reject is judged here (only a person,
-// apart from the proposer when ConfirmSeparatePerson is on) in an app with no policy engine, and by the meta rows of the engine where one rules.
+// scopes of the write itself, so none of this depends on which Rule the app runs. Who may confirm or reject is judged by the meta rows
+// of the policy (contrib/policy); with no policy engine judging them a confirm and a reject are refused whoever the rules admit, so a
+// proposal stays a proposal (fail closed).
 func (Setting) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		key := str(rec, "key")
@@ -99,9 +91,11 @@ func (Setting) Hook() z0.Hook {
 		if req.Op != z0.OpDelete {
 			rec["redacted"] = info.Redacted || !known // fail closed: an undeclared key is hidden like a Redacted one
 		}
-		if high, governed, err := z0.HighImpactIn(ctx, req.Resource, key); err != nil {
+		high, governed, err := z0.HighImpactIn(ctx, req.Resource, key) // governed: the policy engine judges the moves of this resource
+		if err != nil {
 			return err
-		} else if governed { // a policy engine rules this resource: its document may add high-impact keys, never lower what the declaration says
+		}
+		if governed { // a policy engine rules this resource: its document may add high-impact keys, never lower what the declaration says
 			info.HighImpact = info.HighImpact || high
 		}
 		if !known && req.Op != z0.OpDelete && req.Op != z0.OpRestore { // a stale override of a key this release no longer declares may be deleted
@@ -122,13 +116,10 @@ func (Setting) Hook() z0.Hook {
 			}
 			return z0.CheckSetting(ctx, key, json.RawMessage(str(rec, "value")))
 		}
-		if err := propose(ctx, req, rec, info); err != nil {
-			return err
+		if verb := map[string]string{"none": "confirm", "rejected": "reject"}[str(rec, "proposal")]; verb != "" && !governed && (str(req.Old, "proposal") == "set" || str(req.Old, "proposal") == "reset") {
+			return fmt.Errorf("%s_refused: with no policy engine judging it nobody may %s a change: install contrib/policy and seed z0/settings-approval", verb, verb)
 		}
-		if z0.Governed(ctx, req.Resource) { // a policy engine rules this resource: its meta rows judge who confirms or rejects, not this code
-			return nil
-		}
-		return confirmable(ctx, req.Resource, req.Old, rec)
+		return propose(ctx, req, rec, info)
 	}
 }
 
@@ -202,116 +193,10 @@ func propose(ctx context.Context, req z0.Request, rec map[string]any, info z0.Se
 	return nil
 }
 
-// confirmable refuses a write that ends a pending proposal (a confirm with proposal none, a reject with rejected, whatever the route) when
-// the caller may not: only a person does (not an agent, a service or an unknown kind), and with the separation on not anyone who proposed
-// it either, nor anyone when the proposers cannot be read; the proposer may always withdraw (reject) their own proposal. The separation is read through the Reader of the decision's transaction, never
-// from the one-second snapshot, so a switch committed a moment ago binds at once. The Rule asks the same, so each side holds without the other.
-func confirmable(ctx context.Context, resource string, old, rec map[string]any) error {
-	verb := map[string]string{"none": "confirm", "rejected": "reject"}[str(rec, "proposal")]
-	if verb == "" || str(old, "proposal") != "set" && str(old, "proposal") != "reset" {
-		return nil
-	}
-	p := principal(ctx)
-	if !isPerson(p) {
-		return fmt.Errorf("%s_refused: only a person %ss a high-impact change: an agent, a service or an unknown kind never does", verb, verb)
-	}
-	sep, err := separateInTx(z0.ReaderFrom(ctx), resource)
-	if err != nil {
-		return err
-	}
-	withdrawal := verb == "reject" && shares(p, old) // the proposer may always withdraw
-	if sep && !withdrawal && (!readable(old) || shares(p, old)) {
-		return fmt.Errorf("%s_refused: with settings.confirm.separate_person on, a person other than the proposer %ss, and the proposers must be readable", verb, verb)
-	}
-	return nil
-}
-
-// separateInTx is whether the separation is on now: the stored override of ConfirmSeparatePerson read through rd (the reader of the
-// decision's transaction), or the default when none is in force. A value that does not decode as a bool reads as on: failing open would
-// let a proposer confirm.
-func separateInTx(rd z0.Reader, resource string) (bool, error) {
-	rows, err := rd.List(resource, 1, z0.Eq("key", ConfirmSeparatePerson.Key))
-	if err != nil {
-		return false, err // the database's: a serialization failure is retried
-	}
-	if len(rows) == 0 || str(rows[0], "status") != "active" {
-		return ConfirmSeparatePerson.Default, nil
-	}
-	var on *bool // a null decodes to no value and no error: it reads as on too
-	if json.Unmarshal([]byte(str(rows[0], "value")), &on) != nil || on == nil {
-		return true, nil
-	}
-	return *on, nil
-}
-
 func principal(ctx context.Context) z0.Principal { p, _ := z0.PrincipalFrom(ctx); return p }
 
-// isPerson is whether p may confirm or reject: the kind is a person and no agent acts for it.
-func isPerson(p z0.Principal) bool { return p.Kind == z0.KindPerson && p.Via == "" }
-
-// Policy is the default rule. A read needs a token with settings:read, and the value of a Redacted setting needs settings:reveal: a
-// reader without it does not see the row at all (a hidden row is a 404 to get, absent from a list, an expansion, a batch, MCP and
-// the history, which all ask this rule). A write needs the scope the declaration names, and a Redacted key the reveal scope too (the
-// answer holds the value). Only a person confirms or rejects: an agent, a service and an unknown kind are refused, and the proposer too when
-// ConfirmSeparatePerson is on.
-func (Setting) Policy() z0.Rule {
-	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-		p, ok := z0.PrincipalFrom(ctx)
-		if !ok {
-			return z0.Deny(), nil
-		}
-		has := func(scope string) (bool, error) {
-			if slices.Contains(p.Scopes, scope) {
-				return true, nil
-			}
-			return false, z0.InsufficientScope(scope)
-		}
-		if req.Op == z0.OpGet || req.Op == z0.OpList {
-			if _, err := has(readScope); err != nil {
-				return z0.Decision{}, err
-			}
-			if slices.Contains(p.Scopes, revealScope) {
-				return z0.Allow(), nil
-			}
-			f, err := visible(ctx)
-			if err != nil {
-				return z0.Decision{}, err
-			}
-			return z0.Allow(f), nil
-		}
-		rec := req.New
-		if rec == nil {
-			rec = req.Old
-		}
-		for _, s := range need(ctx, str(rec, "key")) {
-			if _, err := has(s); err != nil {
-				return z0.Decision{}, err
-			}
-		}
-		if req.Move == "confirm" || req.Move == "reject" {
-			if !isPerson(p) {
-				return z0.Deny(), nil
-			}
-			sep, err := separateInTx(rd, req.Resource)
-			if err != nil {
-				return z0.Decision{}, err
-			}
-			withdrawal := req.Move == "reject" && shares(p, req.Old) // the proposer may always withdraw
-			if sep && !withdrawal {
-				if !readable(req.Old) {
-					return z0.Decision{}, errors.New("settings: the proposers of this proposal cannot be read, so nobody may confirm or reject it while settings.confirm.separate_person is on: propose it again")
-				}
-				if shares(p, req.Old) {
-					return z0.Deny(), nil
-				}
-			}
-		}
-		return z0.Allow(), nil
-	}
-}
-
 // need are the scopes a write of key asks for: the one its declaration names, and the reveal scope for a Redacted key and an undeclared
-// one (fail closed). The Hook and the Rule ask the same list, so neither leans on the other.
+// one (fail closed). The Hook asks this list of every write.
 func need(ctx context.Context, key string) []string {
 	info, known := z0.LookupSetting(ctx, key)
 	n := []string{cmp.Or(info.Scope, updateScope)}
@@ -344,18 +229,28 @@ func proposersOf(m map[string]any) []string {
 	return append(out, str(m, "proposed_by"), str(m, "proposed_via"))
 }
 
-// readable is whether the list of proposers of a pending proposal can be trusted: present, valid JSON, not empty and with no empty element. A row that fails it
-// (written by an older code, edited by hand, damaged) refuses every confirm while the separation is on: failing open would let the
-// proposer confirm.
-func readable(m map[string]any) bool {
-	var list []string
-	return json.Unmarshal([]byte(str(m, "proposers")), &list) == nil && len(list) > 0 && !slices.Contains(list, "") // a null decodes to ""
+// ReadGuard is what a reader without the reveal scope may read, whatever rules the app or the policy gives it: only the rows of the keys this
+// release declares and does not mark Redacted, as it declares them now (never the copy stored in a row, which an older release stamped). A
+// caller with no principal reads nothing. It narrows the rules and allows nothing of its own: who may read the settings is the rows.
+func (Setting) ReadGuard() z0.Rule {
+	return func(ctx context.Context, _ z0.Reader, _ z0.Request) (z0.Decision, error) {
+		p, ok := z0.PrincipalFrom(ctx)
+		if !ok {
+			return z0.Deny(), nil
+		}
+		if slices.Contains(p.Scopes, revealScope) {
+			return z0.Allow(), nil
+		}
+		f, err := visible(ctx)
+		if err != nil {
+			return z0.Decision{}, err
+		}
+		return z0.Allow(f), nil
+	}
 }
 
-// shares is whether the principal is, or acts for, anyone who proposed to the pending proposal of old, however often it was replaced.
-func shares(p z0.Principal, old map[string]any) bool {
-	return p.Actor != "" && slices.Contains(proposersOf(old), p.Actor) // an agent never confirms (the Rule refuses it first), so its Via is not asked
-}
+// maxOpen is what the 64 conditions of a scope leave for the open keys: the Any node and a margin.
+const maxOpen = 60
 
 // visible is the scope of a reader without the reveal scope: the rows of the keys this release declares and does not mark Redacted, now.
 // A key it no longer declares is hidden (fail closed). A row is found by its base key, so a qualified row follows its key.
@@ -373,6 +268,3 @@ func visible(ctx context.Context) (z0.Filter, error) {
 	}
 	return z0.Any(keys...), nil
 }
-
-// maxOpen is what the 64 conditions of a scope leave for the open keys: the Any node and a margin.
-const maxOpen = 60

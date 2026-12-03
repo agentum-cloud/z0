@@ -4,6 +4,7 @@
 package settings_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,12 +23,27 @@ var probe = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _
 
 const aud = "https://api.test"
 
+// ungovernedOptions is the module's options and a source of rules that allows every request, with no policy engine: nothing judges a
+// confirm or a reject, so the Hook refuses them.
+func ungovernedOptions() []z0.Option {
+	allow := func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
+	return append(settings.Options(), z0.WithRules(func(string) z0.Rule { return allow }))
+}
+
+// testOptions is ungovernedOptions with a stand-in for the engine that judges the moves (it says the resource is governed and adds no key to
+// the high-impact ones): the tests here are of the module's Hook (the bounds, the proposals, the redaction, the live read); who may do what
+// is a policy's rows and is tested with contrib/policy.
+func testOptions() []z0.Option {
+	judges := func(context.Context, z0.Reader, string, string) (bool, bool, error) { return false, true, nil }
+	return append(ungovernedOptions(), z0.WithHighImpact(judges))
+}
+
 var maxPage = &z0.Setting[int]{Key: "shop.api.max_page", Default: 50, Min: 1, Max: 100, Live: true}
 
 func start(t *testing.T) (call func(method, path, body string) (int, string), get func() int) {
 	t.Helper()
 	app, err := z0.New([]z0.Interface{settings.Setting{}},
-		append(settings.Options(), z0.WithSettings(maxPage), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
+		append(testOptions(), z0.WithSettings(maxPage), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

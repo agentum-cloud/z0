@@ -5,78 +5,153 @@ package z0
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
 )
 
-// TestAnAppWithNoPolicyIsRefusedAtStart: the text names the resources, gives the safe fix before the escape hatch, and the escape
-// hatch says what it opens; exit 2 under run for serve and mcp, an error from New; ddl and migrate serve nothing and run.
-func TestAnAppWithNoPolicyIsRefusedAtStart(t *testing.T) {
-	_, err := New([]Interface{Bare{}, Bare2{}}, InMemory())
-	if err == nil || exitCode(err) != 2 {
-		t.Fatalf("New: %v", err)
+// Unruled has a named move and no Policy: the case of a move on a resource nothing rules.
+type Unruled struct{ Schema }
+
+func (Unruled) Fields() []Field {
+	return []Field{Enum("status").Values("new", "done").Default("new"), String("n").MaxLen(10).Optional()}
+}
+func (Unruled) Moves() []Move { return []Move{MoveTo("finish", "status", "done").From("new")} }
+
+// withOpenRules is a source of rules that allows every request of every resource: for a test whose subject is not who may do what.
+func withOpenRules() Option {
+	return WithRules(func(string) Rule {
+		return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+	})
+}
+
+// TestAnAppWithNoRuleStartsClosedAndNamesTheTemplates: it starts (serve and mcp too), says on stderr which resources are closed and which
+// templates give them a rule, and nothing is refused at start any more.
+func TestAnAppWithNoRuleStartsClosedAndNamesTheTemplates(t *testing.T) {
+	var e syncBuffer
+	a, err := newApp(context.Background(), resourcesOf(t, Bare{}, Bare2{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory()}))
+	if err != nil {
+		t.Fatal(err)
 	}
-	text := err.Error()
-	fix, hatch := strings.Index(text, "fix: give each resource a rule"), strings.Index(text, "only for a local experiment or a test: z0.WithUnsafeOpenAccess() opens EVERY record to EVERY caller; never deploy it")
-	if !strings.Contains(text, "resources: bares, bare2s") || fix < 0 || hatch < 0 || fix > hatch || !strings.Contains(text, "docs/policy.md") || !strings.Contains(text, "else copy it from docs/policy.md") {
-		t.Errorf("the text of the refusal: %q", text)
-	}
-	for _, cmd := range []string{"serve", "mcp"} {
-		var o, e syncBuffer
-		args := []string{cmd}
-		if cmd == "serve" {
-			args = nil
-		}
-		code := run(context.Background(), args, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Bare{}})
-		if code != 2 || !strings.Contains(e.String(), "no resource has a Policy") {
-			t.Errorf("%s: exit %d: %q", cmd, code, e.String())
+	defer a.Close()
+	for _, want := range []string{"z0: closed, no rule: bares, bare2s\n", "z0/owner-only", "z0/person-only", "contrib/policy", "docs/policy.md"} {
+		if got := e.String(); strings.Count(got, want) != 1 {
+			t.Errorf("the start line lacks %q once: %q", want, got)
 		}
 	}
 	if code, _, e := do(t, envOf("Z0_STORE", "memory"), []Interface{Bare{}}, "ddl"); code != 0 {
 		t.Errorf("ddl: exit %d: %s", code, e)
 	}
-	if code, _, e := do(t, envOf("Z0_STORE", "memory"), []Interface{Bare{}}, "migrate"); strings.Contains(e, "no resource has a Policy") {
-		t.Errorf("migrate refused (exit %d): %s", code, e)
-	}
 }
 
-// TestWithUnsafeOpenAccessOpensAndWarnsOnce: the old open behaviour, the warning once, and a record made with no actor has no owner.
-func TestWithUnsafeOpenAccessOpensAndWarnsOnce(t *testing.T) {
-	var e syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, Bare{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithUnsafeOpenAccess()}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	if got := strings.Count(e.String(), "z0: warning: WithUnsafeOpenAccess: every record is open to every caller; never deploy it"); got != 1 {
-		t.Errorf("the warning %d times: %q", got, e.String())
-	}
-	_, ts := memoryApp(t, []Interface{Bare{}}, WithUnsafeOpenAccess())
-	if code, _, body := hdo(t, "POST", ts.URL+"/bares", `{"n":"a"}`); code != 201 || strings.Contains(body, `"created_by":"`) {
-		t.Fatalf("create with no actor: %d %s", code, body)
-	}
-	if code, _, body := hdo(t, "GET", ts.URL+"/bares", ""); code != 200 || !strings.Contains(body, `"n":"a"`) {
-		t.Errorf("list: %d %s", code, body)
-	}
-}
-
-// TestWithUnsafeOpenAccessIsRefusedWithARuleOrWithAuth: with a Policy it names the resources with and without a rule (so nobody
-// deletes the rules that exist); with WithAuth it names the fix.
-func TestWithUnsafeOpenAccessIsRefusedWithARuleOrWithAuth(t *testing.T) {
-	_, err := New([]Interface{Order{}, Bare{}}, InMemory(), WithUnsafeOpenAccess())
-	if err == nil || exitCode(err) != 2 {
-		t.Fatalf("with a rule: %v", err)
-	}
-	for _, want := range []string{"resources with a rule: orders", "resources without one: bares", "do not remove the others' rules"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("with a rule: no %q in %q", want, err)
+// TestAnAppWithNoRuleOpensNothing: every road to a resource that nothing rules refuses, whatever the resource: REST (all operations), the
+// batch (dry run or not), the named move, MCP and the explorer's data. A record cannot be made, so none is read either.
+func TestAnAppWithNoRuleOpensNothing(t *testing.T) {
+	_, ts := memoryApp(t, []Interface{Bare{}, Unruled{}})
+	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	refused := func(what string, code int, body string) {
+		t.Helper()
+		if code != 403 && code != 404 || strings.Contains(body, `"id":"`) {
+			t.Errorf("%s: %d %s, want a refusal", what, code, body)
 		}
 	}
-	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
-	_, err = New([]Interface{Bare{}}, InMemory(), WithUnsafeOpenAccess(), WithAuth(authRes, ok, "https://idp.example.com"))
-	if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "z0.WithUnsafeOpenAccess() with WithAuth") || !strings.Contains(err.Error(), "resources: bares") {
-		t.Errorf("with WithAuth: %v", err)
+	for _, plural := range []string{"bares", "unruleds"} {
+		base := ts.URL + "/" + plural
+		for _, c := range []struct{ method, path, body string }{
+			{"GET", base, ""}, {"GET", base + "/" + id, ""}, {"POST", base, `{"n":"a"}`}, {"PUT", base + "/" + id, `{"n":"a"}`},
+			{"PATCH", base + "/" + id, `{"n":"a"}`}, {"DELETE", base + "/" + id, ""}, {"POST", base + "/" + id + "/restore", ""},
+		} {
+			code, _, body := hdo(t, c.method, c.path, c.body, "If-Match", `"1"`)
+			refused(c.method+" "+c.path, code, body)
+		}
+	}
+	code, _, body := hdo(t, "PATCH", ts.URL+"/unruleds/"+id, `{"status":"done"}`, "If-Match", `"1"`)
+	refused("the move finish", code, body)
+	for _, dry := range []string{"true", "false"} {
+		ops := `{"dry_run":` + dry + `,"operations":[{"resource":"bares","op":"create","body":{"n":"a"}},{"resource":"unruleds","op":"list"}]}`
+		code, _, body = hdo(t, "POST", ts.URL+"/batch", ops)
+		if code/100 == 2 && strings.Contains(body, `"status":20`) {
+			t.Errorf("batch dry_run %s: %d %s", dry, code, body)
+		}
+	}
+	cs := mcpSession(t, ts.URL+"/mcp")
+	for _, href := range []string{"/bares", "/unruleds", "/bares/" + id} {
+		if text, isErr := tool(t, cs, "open", map[string]any{"href": href}); !isErr && !strings.Contains(text, "forbidden") && strings.Contains(text, `"id":"`) {
+			t.Errorf("mcp open %s: %s", href, text)
+		}
+	}
+	text, isErr := tool(t, cs, "run", map[string]any{"href": "", "control": "batch", "input": map[string]any{"operations": []any{
+		map[string]any{"resource": "bares", "op": "create", "body": map[string]any{"n": "a"}}}}})
+	if !isErr && strings.Contains(text, `"status":201`) {
+		t.Errorf("mcp batch: %s", text)
+	}
+	if text, isErr = tool(t, cs, "run", map[string]any{"href": "/bares", "control": "create", "input": map[string]any{"n": "a"}}); !isErr && strings.Contains(text, `"status":201`) {
+		t.Errorf("mcp create: %s", text)
+	}
+	code, _, body = hdo(t, "GET", ts.URL+"/", "", "Accept", "application/vnd.z0+json")
+	if code == 200 && strings.Contains(body, `"_controls":{"create"`) {
+		t.Errorf("the entry offers a create on a closed app: %s", body)
+	}
+	if code, _, _ = hdo(t, "GET", ts.URL+"/bares", ""); code != 403 {
+		t.Errorf("the list answers %d, want 403", code)
+	}
+}
+
+// TestNoPublicRoadReachesAResourceWithNoRule: the engine's own nil Policy means "no restriction" for its fixtures, so the assembly must give
+// every resource that has no Policy and no source the closed rule, whichever way the app is built through the public API: the options
+// that touch the rules, the auth and the public paths, alone and together. Each refuses a list, a create and a delete.
+func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
+	nilSource := func(string) Rule { return nil }
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		return Principal{Actor: tok, Kind: KindPerson, Audience: []string{"http://localhost"}, Scopes: []string{"bares:read", "bares:create", "bares:delete"}}, nil
+	}
+	roads := map[string][]Option{
+		"no option":                 nil,
+		"a source that rules none":  {WithRules(nilSource)},
+		"a source of another name":  {WithRules(func(r string) Rule { return map[string]Rule{"orders": nil}[r] })},
+		"auth":                      {WithAuth("http://localhost", verify, "https://idp.test")},
+		"auth and a source of none": {WithAuth("http://localhost", verify, "https://idp.test"), WithRules(nilSource)},
+		"a public path":             {WithPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "/ping")},
+		"no explorer, no MCP":       {WithoutExplorer(), WithoutMCP()},
+	}
+	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	for name, opts := range roads {
+		t.Run(name, func(t *testing.T) {
+			_, ts := memoryApp(t, []Interface{Bare{}}, opts...)
+			for _, c := range []struct{ method, path, body string }{
+				{"GET", "/bares", ""}, {"POST", "/bares", `{"n":"a"}`}, {"DELETE", "/bares/" + id, ""},
+			} {
+				code, _, body := hdo(t, c.method, ts.URL+c.path, c.body, "Authorization", "Bearer ann", "If-Match", `"1"`)
+				if code != 403 && code != 401 && code != 404 || strings.Contains(body, `"id":"`) {
+					t.Errorf("%s %s: %d %s, want a refusal", c.method, c.path, code, body)
+				}
+			}
+		})
+	}
+}
+
+// TestTwoRuleSourcesAreRefusedAtStart: one source rules the app, and the one that answers for the high-impact keys is that source. A second
+// WithRules would replace the first one's rules and keep its answers, so it is a setup error, as is a second WithHighImpact.
+func TestTwoRuleSourcesAreRefusedAtStart(t *testing.T) {
+	high := WithHighImpact(func(context.Context, Reader, string, string) (bool, bool, error) { return false, true, nil })
+	for name, c := range map[string]struct {
+		opts []Option
+		bad  bool
+	}{
+		"one WithRules":                 {[]Option{withOpenRules()}, false},
+		"one of each":                   {[]Option{withOpenRules(), high}, false},
+		"WithRules twice":               {[]Option{withOpenRules(), withOpenRules()}, true},
+		"WithHighImpact twice":          {[]Option{withOpenRules(), high, high}, true},
+		"an engine's pair, then a rule": {[]Option{withOpenRules(), high, withOpenRules()}, true},
+	} {
+		a, err := New([]Interface{Bare{}}, append([]Option{InMemory()}, c.opts...)...)
+		if err == nil {
+			a.Close()
+		}
+		if c.bad != (err != nil) || c.bad && !strings.Contains(err.Error(), "given twice") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -92,7 +167,7 @@ func TestAResourceWithoutARuleStaysClosedInAnAppWithOne(t *testing.T) {
 }
 
 // TestTheStartNamesTheClosedResources: an app with a rule on some resources prints one line naming those with none, once; nothing when
-// every resource has a rule, and nothing from the switch on an app with no rule at all (its own warning is the line there).
+// every resource has a rule.
 func TestTheStartNamesTheClosedResources(t *testing.T) {
 	start := func(opts []Option, schemas ...Interface) string {
 		t.Helper()
@@ -104,14 +179,11 @@ func TestTheStartNamesTheClosedResources(t *testing.T) {
 		a.Close()
 		return e.String()
 	}
-	if got := start(nil, Order{}, Bare{}, Bare2{}); strings.Count(got, "z0: closed, no Policy: bares, bare2s\n") != 1 || strings.Count(got, "closed") != 1 {
+	if got := start(nil, Order{}, Bare{}, Bare2{}); strings.Count(got, "z0: closed, no rule: bares, bare2s\n") != 1 || strings.Count(got, "closed") != 1 {
 		t.Errorf("some without a rule: %q", got)
 	}
 	if got := start(nil, Order{}, Voucher{}); strings.Contains(got, "closed") {
 		t.Errorf("every resource has a rule: %q", got)
-	}
-	if got := start([]Option{WithUnsafeOpenAccess()}, Bare{}); strings.Contains(got, "closed") {
-		t.Errorf("the switch on an app with no rule: %q", got)
 	}
 }
 
@@ -134,7 +206,6 @@ func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 	}
 	for _, c := range []struct{ text, plural string }{
 		{stderr([]Interface{Bare{}}), "invoices"},
-		{stderr([]Interface{Bare{}}, WithUnsafeOpenAccess()), ""},
 		{stderr([]Interface{Order{}, Bare{}}), "customers"},
 	} {
 		text := strings.TrimSpace(c.text)

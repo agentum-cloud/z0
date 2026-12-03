@@ -263,6 +263,14 @@ func TestTemplatesEachExpandToAValidDocument(t *testing.T) {
 			if err := d.Validate(tplCatalogue()); err != nil {
 				t.Errorf("%s with %s: %v", name, m, err)
 			}
+			// an app that names the keys its settings declare (WithSettingKeys) refuses a high_impact key that none declares: a shipped template names none
+			declared := tplCatalogue()
+			s := declared["setting"]
+			s.Keys = []string{"shop.api.page"}
+			declared["setting"] = s
+			if err := d.Validate(declared); err != nil {
+				t.Errorf("%s with %s, against a catalogue with the declared setting keys: %v", name, m, err)
+			}
 			if drift := TemplateDrift(d); len(drift) > 0 {
 				t.Errorf("%s with %s: a fresh expansion drifts: %v", name, m, drift)
 			}

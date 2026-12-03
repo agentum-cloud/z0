@@ -220,7 +220,7 @@ authorization server for the scope and try again. Name every scope the operation
   the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
   which are the rule author's constants.
 
-An app with no policy at all does not start, so a signed-in user never reaches an open resource ([policy.md](policy.md) "Closed by default"); `WithUnsafeOpenAccess` is refused with `WithAuth`. Without `WithAuth`, `serve` asks the rules whether a request with no user gets in (next section).
+A resource with no rule is closed, so a signed-in user never reaches an open resource ([policy.md](policy.md) "Closed by default"). Without `WithAuth`, `serve` asks the rules whether a request with no user gets in (next section).
 
 ## A rule that lets a request with no user in
 

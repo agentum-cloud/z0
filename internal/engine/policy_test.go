@@ -45,6 +45,7 @@ func newApp(t *testing.T, withPolicy bool) *app {
 	cmt := model.Resource{Name: "cmt", Plural: "cmts", Fields: []model.Field{{Name: "doc_id", Type: model.Ref, Target: "doc", Filter: true}}}
 	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	if withPolicy {
+		tag.Policy = model.Closed // the assembly gives this to a resource nothing rules
 		doc.Policy = a.docRule
 		member.Policy = func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 			return model.Allow(model.CondEq("user", req.Actor)), nil // a user reads and writes only their own rows

@@ -21,7 +21,7 @@ func TestTheMemoryStoreSaysItRunsNoStartup(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	ran := false
-	a, err := New([]Interface{Bare{}}, InMemory(), WithUnsafeOpenAccess(), WithStartup(func(context.Context, pgx.Tx) error { ran = true; return nil }))
+	a, err := New([]Interface{Bare{}}, InMemory(), withOpenRules(), WithStartup(func(context.Context, pgx.Tx) error { ran = true; return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}

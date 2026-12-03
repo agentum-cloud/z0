@@ -126,6 +126,9 @@ type Reader interface {
 	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
 }
 
+// Closed is the rule of a resource nothing rules: it refuses every request. z0 gives it to every resource that has no Policy and no source.
+func Closed(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
+
 // A Rule decides what an actor may do with a resource. It must be a pure function of its arguments and its reads:
 // the transaction may run again, and so the rule.
 type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)

@@ -826,3 +826,25 @@ func TestEngineSettingsGovernedAndTheDeciderAgree(t *testing.T) {
 		t.Fatalf("the engine does not judge a resource of an app, so the Hook keeps its check: %v", seen)
 	}
 }
+
+// An app that gives the engine's options and then rules of its own is refused at start: the second source would replace the engine's rules
+// and leave its answer that it judges the moves, so a confirm that no row allowed would pass.
+func TestEngineAndASecondRuleSourceAreRefusedAtStart(t *testing.T) {
+	resetCatalogue()
+	theEngine = newEngine(WithPopulation(func(context.Context) ([]lifecycle.Present, error) { return people() }))
+	schemas, err := Schemas([]z0.Interface{Setting{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := func(string) z0.Rule {
+		return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
+	}
+	a, err := z0.New(schemas, append(theEngine.options(), z0.WithRules(allow), z0.InMemory())...)
+	if err == nil {
+		a.Close()
+		t.Fatal("an engine and a second rule source start")
+	}
+	if !strings.Contains(err.Error(), "given twice") {
+		t.Fatalf("the refusal: %v", err)
+	}
+}

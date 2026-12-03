@@ -276,6 +276,8 @@
               "invalid_batch",
               "invalid_operation",
               "not_found",
+              "forbidden",
+              "insufficient_scope",
               "precondition_failed",
               "precondition_required",
               "unique_conflict",
@@ -322,6 +324,8 @@
                     "invalid_batch",
                     "invalid_operation",
                     "not_found",
+                    "forbidden",
+                    "insufficient_scope",
                     "precondition_failed",
                     "precondition_required",
                     "unique_conflict",
@@ -359,6 +363,10 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "scope": {
+            "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header",
+            "type": "string"
           },
           "status": {
             "type": "integer"
@@ -706,6 +714,24 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -1095,6 +1121,24 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "default": {
             "content": {
               "application/problem+json": {
@@ -1180,6 +1224,24 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -1276,6 +1338,24 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -1347,6 +1427,24 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -1461,6 +1559,24 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -1605,6 +1721,24 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -1745,6 +1879,24 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "404": {
             "content": {

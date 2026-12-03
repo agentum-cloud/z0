@@ -6,7 +6,7 @@ package z0
 import "context"
 
 // allowAll is the rule of the test resources that are about a feature, not about authorization: it lets every request through, so
-// these tests run as a deployed app does (an app with a rule), with no WithUnsafeOpenAccess. The tests of authorization declare
+// these tests run as a deployed app does (an app with a rule). The tests of authorization declare
 // their own rules.
 func allowAll(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
 

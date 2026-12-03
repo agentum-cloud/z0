@@ -24,11 +24,13 @@ type Resource struct {
 	Uniques [][]string
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
-	// Policy is the rule of the resource, nil when it has none. AnyPolicy says some resource of the app has one (filled by
-	// Link): then a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
+	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
 	// another and for the check of a reference (filled by Link; a peer's own Peers is nil).
-	Policy    Rule
-	AnyPolicy bool
+	Policy Rule
+	// ReadGuard is a rule asked of every get and list besides the rules whichever source or Policy decides, so a record must pass both: it can only
+	// narrow (a deny, or an allow with filters), never allow what the rules refuse. Nil for none. A field-level guarantee of a module (the
+	// value of a Redacted setting never reaches a reader without the reveal scope), not a rule of who may.
+	ReadGuard Rule
 	// Govern says whether a rules source (z0.WithRules) rules this resource in the request now, read through rd (the transaction's own
 	// reader); nil when the app has no such source. It is what z0.Governed asks.
 	Govern func(ctx context.Context, rd Reader) bool
@@ -70,18 +72,12 @@ func Link(rs []Resource) []Resource {
 	out := make([]Resource, len(rs))
 	at := map[string]int{}
 	peers := make(map[string]Resource, len(rs))
-	some := false
 	for i, r := range rs {
 		r.Inbound, r.Peers = nil, nil
 		out[i], at[r.Name], peers[r.Name] = r, i, r
-		some = some || r.Policy != nil
 	}
 	for i := range out {
-		out[i].AnyPolicy, out[i].Peers = some, peers
-	}
-	for n, r := range peers {
-		r.AnyPolicy = some
-		peers[n] = r
+		out[i].Peers = peers
 	}
 	for _, r := range rs {
 		for _, f := range r.Fields {

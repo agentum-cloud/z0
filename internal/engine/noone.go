@@ -17,7 +17,7 @@ import (
 // record, so only a rule that refuses the empty actor first is reliably closed. Only an explicit refusal (a Deny, no rule in an app that
 // has one) is closed: an Allow counts even when it narrows to nothing at run time, and so does a rule that fails or panics for this
 // request (unshown: it could not be shown to deny, and may decide on a record it was not given). An error of the database (or the
-// context) is returned: the start cannot say, so it fails. In an app with no rule at all (WithUnsafeOpenAccess) every operation is open.
+// context) is returned: the start cannot say, so it fails. A resource with no rule has the closed rule from the assembly, so it shows no operation.
 func NoUserOps(ctx context.Context, tx model.Tx, r model.Resource, at time.Time, m *Memo) (open []string, unshown bool, err error) {
 	panicked := false
 	try := func(name string, req model.Request) error {

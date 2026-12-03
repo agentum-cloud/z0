@@ -75,7 +75,10 @@ func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 	return newAppRig(t, edit, send, nil, opts...)
 }
 
-// newAppRig is newCfgRig with options of the app too (a WithRules source of a test).
+// noRules as the options of newAppRig make an app with no rule at all: its keys and users are closed. A nil list gets ownRules.
+var noRules = []z0.Option{}
+
+// newAppRig is newCfgRig with options of the app too (a WithRules source of a test); nil gets the rows of ownRules.
 func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
@@ -105,6 +108,9 @@ func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 			h()
 		}
 		return p, err
+	}
+	if appOpts == nil {
+		appOpts = []z0.Option{z0.WithRules(ownRules)}
 	}
 	app, err := z0.New(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer())), appOpts...)...)
 	if err != nil {
@@ -262,8 +268,8 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 			t.Errorf("patch of %s: %d %v", name, c, out)
 		}
 	}
-	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","prefix":"z0k_aaaaaa","scopes":"notes:write","audience":"`+resource+`"}`); c != 403 {
-		t.Errorf("a key made through the resource: %d", c)
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","prefix":"z0k_aaaaaa","scopes":"notes:write","audience":"`+resource+`"}`); c != 422 {
+		t.Errorf("a key made through the resource: %d, want the hook's 422", c)
 	}
 	if c, _, _ := r.do(t, "DELETE", "/api_keys/"+s(api, "id"), acc, "", "If-Match", etag()); c != 204 {
 		t.Fatalf("delete: %d", c)
@@ -517,7 +523,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID}}, nil
 	}
-	app, err := z0.New(append(r.m.Resources(), Note{}), append(r.m.Options(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example"))...)
+	app, err := z0.New(append(r.m.Resources(), Note{}), append(r.m.Options(), z0.WithPool(r.pool), z0.WithRules(ownRules), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

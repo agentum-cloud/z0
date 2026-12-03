@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,14 +23,15 @@ import (
 )
 
 // keyRules stands for the policy engine in these tests: a WithRules source that rules the keys by the rows an app could write (a person's
-// access token may make a key, an agent may when agents is set, nobody may declare a person) and says it rules nothing else.
+// access token may make a key, an agent may when agents is set, nobody may declare a person) and, besides, the reads and the renames of
+// ownRules.
 type keyRules struct {
-	agents, denyAll, ungoverned, fail atomic.Bool
-	allowWrites                       atomic.Bool // the rows allow every update and patch of the actor's own key and user record (the shape of the owner-only row: no fields)
-	allowAll                          atomic.Bool // the rows allow every action but a create on the actor's own key (the owner-only row: delete and restore too)
-	allowMint                         atomic.Bool // the rows allow every create of a key, whoever asks (a loose row: the code alone limits the minter)
-	asked                             atomic.Int32
-	onJudge                           atomic.Pointer[func()] // runs once, when a create is judged: the world changes between the dry run and the write
+	agents, denyAll, fail atomic.Bool
+	allowWrites           atomic.Bool // the rows allow every update and patch of the actor's own key and user record (the shape of the owner-only row: no fields)
+	allowAll              atomic.Bool // the rows allow every action but a create on the actor's own key (the owner-only row: delete and restore too)
+	allowMint             atomic.Bool // the rows allow every create of a key, whoever asks (a loose row: the code alone limits the minter)
+	asked                 atomic.Int32
+	onJudge               atomic.Pointer[func()] // runs once, when a create is judged: the world changes between the dry run and the write
 }
 
 func (k *keyRules) rules(resource string) z0.Rule {
@@ -38,16 +40,14 @@ func (k *keyRules) rules(resource string) z0.Rule {
 			if req.Op == z0.OpUpdate || req.Op == z0.OpPatch || req.Op == z0.OpDelete || req.Op == z0.OpRestore {
 				return z0.Allow(z0.Eq("id", req.Actor)), nil
 			}
-			return z0.Decision{}, z0.ErrUngoverned
+			return ownRules("user")(context.Background(), nil, req)
 		}
 	}
 	if resource != "api_key" {
-		return nil
+		return ownRules(resource)
 	}
 	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 		switch {
-		case k.ungoverned.Load():
-			return z0.Decision{}, z0.ErrUngoverned
 		case z0.Governing(ctx):
 			return z0.Deny(), nil
 		case k.allowWrites.Load() && (req.Op == z0.OpUpdate || req.Op == z0.OpPatch):
@@ -55,7 +55,7 @@ func (k *keyRules) rules(resource string) z0.Rule {
 		case k.allowAll.Load() && req.Op != z0.OpCreate:
 			return z0.Allow(z0.Eq("created_by", req.Actor)), nil
 		case req.Op != z0.OpCreate:
-			return z0.Decision{}, z0.ErrUngoverned
+			return ownRules("api_key")(ctx, nil, req)
 		}
 		k.asked.Add(1)
 		if f := k.onJudge.Swap(nil); f != nil {
@@ -75,6 +75,40 @@ func (k *keyRules) rules(resource string) z0.Rule {
 		}
 		return z0.Deny(), nil
 	}
+}
+
+// ownRules are the rows an app seeds so that a user reads their own record, reads and lists their own keys, renames or deletes one of them
+// with the scope identity:keys, and a person's access token makes a key: what the module's own Policy did before the rows said it. It rules
+// nothing but the two resources of the module.
+func ownRules(resource string) z0.Rule {
+	switch resource {
+	case "user":
+		return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+			if req.Op == z0.OpGet && req.Actor != "" {
+				return z0.Allow(z0.Eq("id", req.Actor)), nil
+			}
+			return z0.Deny(), nil
+		}
+	case "api_key":
+		return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+			p, ok := z0.PrincipalFrom(ctx)
+			switch {
+			case req.Actor == "":
+				return z0.Deny(), nil
+			case req.Op == z0.OpGet || req.Op == z0.OpList:
+				return z0.Allow(z0.Eq("actor", req.Actor)), nil
+			case req.Op == z0.OpUpdate || req.Op == z0.OpPatch || req.Op == z0.OpDelete:
+				if !ok || !slices.Contains(p.Scopes, "identity:keys") {
+					return z0.Decision{}, z0.InsufficientScope("identity:keys")
+				}
+				return z0.Allow(z0.Eq("actor", req.Actor)), nil
+			case req.Op == z0.OpCreate && req.Kind == z0.KindPerson && req.Via == "" && p.Claims["token_kind"] == "access":
+				return z0.Allow(), nil
+			}
+			return z0.Deny(), nil
+		}
+	}
+	return nil
 }
 
 func engineRig(t *testing.T, k *keyRules, appOpts ...z0.Option) *tokRig {
@@ -286,22 +320,27 @@ func TestEngineForgedClaimsAndConcurrentMints(t *testing.T) {
 	}
 }
 
-// With no rule for the keys the old checks stand: a person's access token makes a key, a key does not, the Go policy renames.
-func TestEngineUngovernedKeepsTheCode(t *testing.T) {
+// With no rule at all the keys and the users are closed: nobody makes, lists, reads, renames or deletes a key, and nobody reads a user, a
+// person's access token included; the message of the refusal names the way out.
+func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 	t.Parallel()
-	k := &keyRules{}
-	k.ungoverned.Store(true)
-	r := engineRig(t, k)
-	_, tk := r.user(t, "ann@example.com")
+	r := newAppRig(t, nil, nil, noRules)
+	ann, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	out := r.mint(t, acc, keyBody("agent", "notes:read", "identity:keys"), 201)
-	r.mint(t, s(out, "key"), keyBody("agent"), 403)
-	_, _, h := r.do(t, "GET", "/api_keys/"+s(out, "id"), acc, "")
-	if c, o, _ := r.do(t, "PATCH", "/api_keys/"+s(out, "id"), acc, `{"name":"x"}`, "If-Match", h.Get("ETag")); c != 200 {
-		t.Errorf("rename: %d %v", c, o)
+	c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent", "notes:read", "identity:keys"))
+	if c != 403 || !strings.Contains(s(out, "detail"), "z0/keys") {
+		t.Errorf("mint with no policy: %d %v", c, out)
 	}
-	if k.asked.Load() != 0 {
-		t.Errorf("a source that rules nothing was asked %d times", k.asked.Load())
+	for _, path := range []string{"/api_keys", "/users", "/users/" + ann} {
+		if c, _, _ := r.do(t, "GET", path, acc, ""); c != 403 && c != 404 {
+			t.Errorf("GET %s with no policy: %d", path, c)
+		}
+	}
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","actor":"`+ann+`","prefix":"z0k_aaaaaa","scopes":"notes:read","audience":"x"}`); c != 422 {
+		t.Errorf("a key created through the API with no policy: %d, want the hook's 422", c)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
+		t.Errorf("%d keys", n)
 	}
 }
 
@@ -394,12 +433,12 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 }
 
 // A key that was deleted stays revoked: a restore skips the checks of the mint (the access token, a recent login, the cap of live keys), so
-// it is refused whether a row allows it (the shape of the owner-only row) or no rule rules the keys (the module's own Policy).
+// it is refused whether a row allows it (the shape of the owner-only row) or the rows allow the actor's own keys only.
 func TestDeletedKeyIsNotRestored(t *testing.T) {
 	t.Parallel()
 	for name, set := range map[string]func(*keyRules){
 		"a row allows every action": func(k *keyRules) { k.allowAll.Store(true) },
-		"no rule rules the keys":    func(k *keyRules) { k.ungoverned.Store(true) },
+		"the rows of the own keys":  func(*keyRules) {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -20,7 +20,7 @@ import (
 // note has a rule that allows everything but a delete; tag has none, so a policy anywhere closes it.
 func policyApp(rule model.Rule) []model.Resource {
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Policy: rule}
-	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50, Optional: true}}}
+	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50, Optional: true}}, Policy: model.Closed} // as the assembly closes a resource nothing rules
 	return []model.Resource{note, tag}
 }
 
@@ -150,9 +150,5 @@ func TestPolicyOpenAPI(t *testing.T) {
 	}
 	if n := strings.Count(string(got), `"403"`); n != 7*2+1 {
 		t.Errorf("a 403 on each of the 14 record operations and on /batch: %d", n)
-	}
-	open, _ := OpenAPI(policyApp(nil)[1:])
-	if strings.Contains(string(open), `"403"`) || strings.Contains(string(open), `"`+codeForbidden+`"`) {
-		t.Error("an app with no policy mentions forbidden")
 	}
 }

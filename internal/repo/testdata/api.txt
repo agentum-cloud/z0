@@ -503,8 +503,6 @@ func WithStartup(f func(ctx context.Context, tx pgx.Tx) error) Option
 
 func WithStorage(s Storage) Option
 
-func WithUnsafeOpenAccess() Option
-
 func WithoutExplorer() Option
 
 func WithoutMCP() Option

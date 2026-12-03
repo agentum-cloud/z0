@@ -121,9 +121,8 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		return nil, err
 	}
 	rs = c.withRules(rs)
-	if err := c.checkOpen(rs, stderr); err != nil {
-		return nil, err
-	}
+	closedNote(rs, stderr)
+	rs = guardReads(closeUnruled(rs))
 	ers := rs // the resources with the tables of the handlers, which only the API serves
 	if len(c.handlers) > 0 {
 		var err error

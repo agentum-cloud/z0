@@ -291,6 +291,8 @@ What z0 does with it:
 
 ### Writers
 
+A method `ReadGuard() z0.Rule` (Experimental) is a rule asked of every get and list after the rules (a `WithRules` source, the `Policy()` or the closed rule) allowed it: a record must pass both, so it can only narrow, by a deny or an allow with filters, and it opens nothing the rules closed. It is for a guarantee about a field of the resource whatever the rules say (contrib/settings hides the value of a Redacted setting from a reader without the reveal scope), not for who may. It is asked of reads only: the answer of a write is not guarded, so a resource that hides records from readers must refuse their writes too (contrib/settings does, by the scope its Hook asks of every write).
+
 A method `Writers() bool` that returns true makes the table of the resource keep who wrote each record: one more column, `z0_writers`
 (a nullable `jsonb`: an array of `{"actor", "via"}`), holds the distinct writers that created, changed, deleted or restored the record, or a record that is a `Part` of it (at any depth of the chain),
 in the order of their first write. A writer is an `actor`, the person or program the write was made for (what `created_by` holds), and a `via`, the agent that made it for them (absent when the actor acted themselves): a person and their agent are two writers, so a rule can count the person who only instructed an agent, or not. z0 takes the `via` from `Principal.Via` (a string) set by the verifier of `WithAuth` (a free claim named `via` is ignored), and records nothing else about a principal: its kind (person, agent, service) is a later seam. It is written in the same UPDATE as the write, never reset, never in an answer and never set by a
@@ -492,7 +494,7 @@ Behind PgBouncer or another pooler, see "Behind a pooler" in the README. Exactly
 refuses a database that holds tables of its own, and leaves it empty again.
 
 Options: `WithBasePath("/api")` when a reverse proxy removes a prefix before the request arrives; `WithoutExplorer()` leaves out
-the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below); `WithSettings(...)` registers the choices an administrator may change ([settings.md](settings.md)); `WithUnsafeOpenAccess()` lets an app with no `Policy` anywhere start, with every record open to every caller, for a local experiment or a test only: without it such an app does not start, and with it `WithAuth` or any `Policy` is refused ([policy.md](policy.md) "Closed by default"). What is served:
+the explorer; `WithoutMCP()` leaves out `/mcp`; `WithAuth(resource, verify, issuers...)` authenticates every path but the public ones ([auth.md](auth.md)); `WithMiddleware(mw)` wraps every path (section below); `WithSettings(...)` registers the choices an administrator may change ([settings.md](settings.md)); an app with no rule on a resource has it closed, and the start names the templates that give one ([policy.md](policy.md) "Closed by default"). What is served:
 
 | Address | What |
 |---|---|

@@ -33,13 +33,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	rs = model.Link(rs)
 	edges := slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Inbound) > 0 })
-	policy := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.AnyPolicy || r.Hook != nil }) // a hook may refuse as a rule does
-	var omit []string                                                                                      // the codes the service cannot answer with
+	var omit []string // the codes the service cannot answer with
 	if !edges {
 		omit = append(omit, codeReferenced, model.CodeUnknownReference)
-	}
-	if !policy {
-		omit = append(omit, codeForbidden, codeInsufficientScope)
 	}
 	if !cfg.bearer {
 		omit = append(omit, codeUnauthorized)
@@ -81,7 +77,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			item[strings.ToLower(op.Method)] = specOperation(r, op)
 		}
 	}
-	batch := specOperation(model.Resource{AnyPolicy: policy}, batchOperation(rs))
+	batch := specOperation(model.Resource{}, batchOperation(rs))
 	batch["requestBody"] = batchRequestBody(rs)
 	batch["responses"].(obj)["200"].(obj)["content"] = obj{"application/json": obj{"schema": batchResult(rs)}}
 	paths["/batch"] = obj{"post": batch}
@@ -112,9 +108,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		},
 		"required": []string{"status", "title", "code"},
 	}
-	if policy {
-		schemas["problem"].(obj)["properties"].(obj)["scope"] = obj{"type": "string", "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service behind a bearer token also names them in its challenge header"}
-	}
+	schemas["problem"].(obj)["properties"].(obj)["scope"] = obj{"type": "string", "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header"}
 	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
 		"required":   []string{"_links"}}
@@ -228,9 +222,7 @@ func specOperation(r model.Resource, op operation) obj {
 		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",
 			"content": obj{mediaHyper: hyperContent}}
 	}
-	if r.AnyPolicy || r.Hook != nil {
-		responses["403"] = problemResp(textForbidden)
-	}
+	responses["403"] = problemResp(textForbidden) // a resource with no rule refuses everything, so every operation can answer it
 	if op.Result == model.ResultFile {
 		responses["206"] = obj{"description": "the part of the file named by Range"}
 		responses["304"] = obj{"description": "the If-None-Match names the file as it is"}

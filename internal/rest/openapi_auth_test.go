@@ -127,7 +127,4 @@ func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
 	if !strings.Contains(string(g), `"`+codeInsufficientScope+`"`) || !strings.Contains(string(g), `"scope": {`) || strings.Contains(string(g), "WWW-Authenticate") {
 		t.Error("a policy without WithAuth must list insufficient_scope and the scope member, and no WWW-Authenticate")
 	}
-	if g, _ := OpenAPI([]model.Resource{order}, WithBearer()); strings.Contains(string(g), codeInsufficientScope) {
-		t.Error("a service with no policy names insufficient_scope")
-	}
 }

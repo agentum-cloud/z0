@@ -166,6 +166,11 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Policy() returned no rule", r.Name)))
 		}
 	}
+	if p, ok := v.(interface{ ReadGuard() Rule }); ok {
+		if r.ReadGuard = p.ReadGuard(); r.ReadGuard == nil {
+			errs = append(errs, w.at("", fmt.Sprintf("resource %q: ReadGuard() returned no rule", r.Name)))
+		}
+	}
 	if p, ok := v.(interface{ Public() []Op }); ok {
 		r.Public = slices.Clone(p.Public())
 		switch {
@@ -245,6 +250,7 @@ var optionalMethods = []struct {
 	{"Plural", "Plural() string", hasMethod[interface{ Plural() string }]},
 	{"Edges", "Edges() []z0.Edge", hasMethod[interface{ Edges() []Edge }]},
 	{"Policy", "Policy() z0.Rule", hasMethod[interface{ Policy() Rule }]},
+	{"ReadGuard", "ReadGuard() z0.Rule", hasMethod[interface{ ReadGuard() Rule }]},
 	{"Public", "Public() []z0.Op", hasMethod[interface{ Public() []Op }]},
 	{"HighImpact", "HighImpact() []z0.Op", hasMethod[interface{ HighImpact() []Op }]},
 	{"Writers", "Writers() bool", hasMethod[interface{ Writers() bool }]},

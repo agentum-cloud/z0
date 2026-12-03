@@ -217,7 +217,7 @@
             "type": "array"
           },
           "scope": {
-            "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service behind a bearer token also names them in its challenge header",
+            "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header",
             "type": "string"
           },
           "status": {

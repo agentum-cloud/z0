@@ -23,12 +23,14 @@ import (
 // source, a refusal or a fault, is final: the source was asked and it decides. Experimental.
 var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
 
-// WithRules lets a module supply the [Rule] of resources (Experimental): for each resource name rules returns the Rule it keeps for it, nil
+// WithRules lets a module supply the [Rule] of resources (Experimental); it is given once, a second WithRules (or WithHighImpact) is a setup error: for each resource name rules returns the Rule it keeps for it, nil
 // for a resource it does not know. The source ranks above the resource's own Policy(): where its Rule answers, that answer decides and
 // the Go Policy is not asked; where it returns [ErrUngoverned] the Policy decides, and a resource with none is closed. So a policy kept as
 // data (contrib/policy) can take a resource over from its Go rule with no change of the resource. The Rule is asked as any Rule is: in the
 // transaction of the request, through its Reader. At start the probe of the open resources asks it as well.
-func WithRules(rules func(resource string) Rule) Option { return func(c *config) { c.rules = rules } }
+func WithRules(rules func(resource string) Rule) Option {
+	return func(c *config) { c.rules, c.rulesGiven = rules, c.rulesGiven+1 }
+}
 
 // Governed says whether a source of [WithRules] rules the resource in this request, as a Hook of another resource may ask (Experimental): true
 // when its Rule answers, or fails; false when it answers [ErrUngoverned], when the app has no source, and outside a Hook. The resource is
@@ -41,7 +43,7 @@ func Governed(ctx context.Context, resource string) bool { return model.Governed
 // policy engine is unchanged). governed true: high may only add to the flag (a source cannot make a key the declaration calls high impact
 // an ordinary one), and the reads of the resource's own Policy still narrow what the rules allow (a get or a list passes both). An error refuses the write.
 func WithHighImpact(f func(ctx context.Context, rd Reader, resource, key string) (high, governed bool, err error)) Option {
-	return func(c *config) { c.highImpact = f }
+	return func(c *config) { c.highImpact, c.highGiven = f, c.highGiven+1 }
 }
 
 // HighImpactIn asks the source of [WithHighImpact] whether key of the settings resource is high impact, as a Hook may (Experimental).
@@ -55,6 +57,18 @@ type governingKey struct{}
 // Governing says a Rule of a [WithRules] source is asked only whether it rules the resource, as [Governed] does, and not to decide a request
 // (Experimental): the Rule answers [ErrUngoverned] or anything else and must write nothing, no log line of a refusal included.
 func Governing(ctx context.Context) bool { v, _ := ctx.Value(governingKey{}).(bool); return v }
+
+// closeUnruled is rs with the closed rule on every resource that has none, the last step of the assembly: a resource nothing rules (no
+// Policy, no source) refuses every request, whoever asks and whatever the app holds.
+func closeUnruled(rs []model.Resource) []model.Resource {
+	out := slices.Clone(rs)
+	for i := range out {
+		if out[i].Policy == nil {
+			out[i].Policy = model.Closed
+		}
+	}
+	return out
+}
 
 // withRules is rs with the Policy of every resource a source knows made of the source's Rule, and the Govern that tells Governed.
 func (c config) withRules(rs []model.Resource) []model.Resource {
@@ -104,6 +118,37 @@ func (c config) withRules(rs []model.Resource) []model.Resource {
 		out[i].Govern = func(ctx context.Context, rd model.Reader) bool {
 			_, err := src(context.WithValue(ctx, governingKey{}, true), rd, model.Request{Resource: name, Op: model.OpList})
 			return !errors.Is(err, ErrUngoverned)
+		}
+	}
+	return out
+}
+
+// guardReads is rs with the ReadGuard of each resource that has one asked of every get and list after the rules (a source or the Policy, or the
+// closed rule) allowed it: the record must pass both, so the guard can only narrow. A rule asked only whether it rules (Governing) is not guarded.
+func guardReads(rs []model.Resource) []model.Resource {
+	out := slices.Clone(rs)
+	for i := range out {
+		guard, base := out[i].ReadGuard, out[i].Policy
+		if guard == nil {
+			continue
+		}
+		out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			d, err := base(ctx, rd, req)
+			if err != nil || Governing(ctx) || req.Op != model.OpGet && req.Op != model.OpList {
+				return d, err
+			}
+			allowed, conds := model.ScopeOf(d)
+			if !allowed {
+				return d, nil
+			}
+			gd, err := guard(ctx, rd, req)
+			if err != nil {
+				return model.Deny(), err
+			}
+			if ok, more := model.ScopeOf(gd); ok {
+				return model.Allow(append(conds, more...)...), nil
+			}
+			return model.Deny(), nil
 		}
 	}
 	return out

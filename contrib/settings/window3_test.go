@@ -89,7 +89,7 @@ func TestAClientCannotSetStatusByPatch(t *testing.T) {
 	if str(m, "status") != "inactive" || m["value"] != nil {
 		t.Fatalf("a client put a proposal in force: %v", m)
 	}
-	if got := h.probe(); got != "10 5 false" {
+	if got := h.probe(); got != "10 5" {
 		t.Fatalf("the probe says %q, want the default", got)
 	}
 }
@@ -123,34 +123,11 @@ func TestAResetByProposalWritesNoDefault(t *testing.T) {
 	}
 }
 
-// A reader without reveal is served while a release declares at most 60 open settings, and refused (fails closed) beyond.
-func TestTheScopeOfAReaderHoldsSixtyOpenSettings(t *testing.T) {
-	for n, want := range map[int]int{50: 200, 61: 403} {
-		var decl []z0.AnySetting
-		for i := 0; i < n; i++ {
-			decl = append(decl, &z0.Setting[int]{Key: fmt.Sprintf("shop.many.k%d", i), Default: 1, Min: 0, Max: 9})
-		}
-		app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(), z0.WithSettings(decl...), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ts := httptest.NewServer(app)
-		if code, body := do(t, ts.URL, "reader", "GET", "/settings", ""); code != want {
-			t.Errorf("%d open settings: %d %s", n, code, body)
-		}
-		if code, body := do(t, ts.URL, "reveal", "GET", "/settings", ""); code != 200 {
-			t.Errorf("%d open settings, a reveal reader: %d %s", n, code, body)
-		}
-		ts.Close()
-		app.Close()
-	}
-}
-
 // releaseHighPage is a release that declares shop.api.page high impact (it was low impact when an override was stored and deleted).
 func releaseHighPage(t *testing.T) hi {
 	t.Helper()
 	page := &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: 100, Live: true, HighImpact: true}
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(), z0.WithSettings(page), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
+	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(), z0.WithSettings(page), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

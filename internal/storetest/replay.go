@@ -57,7 +57,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		{Name: "actor", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "team", Type: model.String, MaxLength: 20},
 	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
-	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}}
+	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Policy: model.Closed}
 	rs := model.Link([]model.Resource{note, doc, member, plain})
 	store := mk(t, rs)
 	h, err := rest.Handler(rs, store)

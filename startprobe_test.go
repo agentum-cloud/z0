@@ -230,7 +230,7 @@ func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 			}
 
 			code, out, errs = serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", off), schemas)
-			refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ruled: true, ops: []string{"get", "list", "create", "update", "patch", "delete", "restore"}}}, off, "")
+			refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ops: []string{"get", "list", "create", "update", "patch", "delete", "restore"}}}, off, "")
 			if code != 2 || out != "" || errs != refusal {
 				t.Errorf("outside loopback: %d %q %q", code, out, errs)
 			}
@@ -318,14 +318,6 @@ func TestStartProbeReadsTheRuleAsARequestWould(t *testing.T) {
 	}
 }
 
-// WithUnsafeOpenAccess opens everything, so it is open off loopback too.
-func TestStartProbeCountsWithUnsafeOpenAccessOpen(t *testing.T) {
-	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "0.0.0.0:"+freePort(t)), []Interface{ProbeBare{}}, WithUnsafeOpenAccess())
-	if code != 2 || out != "" || !strings.Contains(errs, plural(t, ProbeBare{})+" let a request with no user in") || !strings.Contains(errs, openAccessName) {
-		t.Errorf("%d %q %q", code, out, errs)
-	}
-}
-
 // Under WithAuth no request reaches a rule with no user: the verifier must name an actor (an empty one is a 500), a missing token is a
 // 401 and a visitor is Anonymous. So the probe asks nothing, and an open rule starts anywhere.
 func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T) {
@@ -397,7 +389,7 @@ func TestStartProbeUsesOneReadOnlyTransaction(t *testing.T) {
 
 // The texts of the docs are the ones the program prints.
 func TestStartProbeTextsAreTheOnesInTheDocs(t *testing.T) {
-	open := []openResource{{plural: "invoices", name: "invoice", ruled: true, ops: []string{"get", "list", "create"}}}
+	open := []openResource{{plural: "invoices", name: "invoice", ops: []string{"get", "list", "create"}}}
 	doc, err := os.ReadFile("docs/auth.md")
 	if err != nil {
 		t.Fatal(err)

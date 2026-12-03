@@ -283,7 +283,7 @@ func TestExpandAClosedTargetAndNoPolicy(t *testing.T) {
 		}
 		app := []model.Resource{customerR, orderR}
 		if policy {
-			app[1].Policy = allow // the orders have a rule, the customers none: closed
+			app[1].Policy, app[0].Policy = allow, model.Closed // the orders have a rule, the customers none: closed
 		}
 		h, err := Handler(app, store)
 		if err != nil {

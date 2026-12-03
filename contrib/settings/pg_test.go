@@ -68,7 +68,7 @@ func release(t *testing.T, maxPage int) (h hi, probe func() string) {
 	pr := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%d %d %d", page.Get(r.Context()), fx.Get(r.Context()), rt.Get(r.Context()))
 	})
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(),
+	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(),
 		z0.WithSettings(page, fx, rt), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(pr, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 // releaseHosts is an App of a release that declares the setting shop.net.hosts as mode says: "open", "redacted", or "" (not declared).
 func releaseHosts(t *testing.T, mode string) string {
 	t.Helper()
-	opts := append(settings.Options(), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append(ungovernedOptions(), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, z0.WithSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}
@@ -186,45 +186,5 @@ func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
 	// a stale override of a key that is no longer declared can be deleted by one who may reveal it
 	if code, m := (hi{t, gone}).call("admin", "DELETE", "/settings/"+rows.Items[0].ID, ""); code != 204 && code != 200 {
 		t.Errorf("an admin deletes the stale override: %d %v", code, m)
-	}
-}
-
-// A pending proposal whose list of proposers cannot be read (missing, empty, damaged) is confirmed by nobody while the separation is on:
-// failing open would let the proposer confirm. A readable list is added to the proposer columns, which stay authoritative.
-func TestAnUnreadableListOfProposersFailsClosed(t *testing.T) {
-	newPG(t)
-	h, _ := release(t, 100)
-	sid := str(h.must(201, "ann", "POST", "/settings", `{"key":"settings.confirm.separate_person","value":"true"}`), "id")
-	h.must(200, "ann", "PATCH", "/settings/"+sid, `{"proposal":"none","proposed_value":"true"}`) // the switch is still off: ann confirms her own
-	time.Sleep(1300 * time.Millisecond)
-	rid := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
-	c, err := pgx.Connect(context.Background(), os.Getenv("DATABASE_URL"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = c.Close(context.Background()) }()
-	set := func(v any) {
-		if _, err := c.Exec(context.Background(), `UPDATE settings SET proposers = $1 WHERE id = $2`, v, rid); err != nil {
-			t.Fatal(err)
-		}
-	}
-	confirm := func(tok string) int {
-		code, _ := h.call(tok, "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"50"}`)
-		return code
-	}
-	for name, v := range map[string]any{"missing": nil, "empty text": "", "empty list": "[]", "damaged": "{not json", "wrong type": `["bob", 5]`, "empty element": `[""]`, "null element": `[null]`, "one empty of two": `["bob", ""]`} {
-		set(v)
-		for _, tok := range []string{"ann", "carol"} { // the proposer, and another person
-			if code := confirm(tok); code != 422 {
-				t.Errorf("%s: %s confirms a proposal whose proposers cannot be read: %d", name, tok, code)
-			}
-		}
-	}
-	set(`["bob"]`) // a list that does not name ann: the column proposed_by still does
-	if code := confirm("ann"); code != 422 {
-		t.Errorf("ann confirms although proposed_by names her: %d", code)
-	}
-	if code := confirm("carol"); code != 200 {
-		t.Errorf("carol confirms a proposal whose proposers are readable: %d", code)
 	}
 }

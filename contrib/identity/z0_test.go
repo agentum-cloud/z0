@@ -68,7 +68,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(append(schemas, Probe{}), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example"))...)
+	app, err := z0.New(append(schemas, Probe{}), append(m.Options(), z0.WithPool(pool), z0.WithRules(ownRules), z0.WithAuth(resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

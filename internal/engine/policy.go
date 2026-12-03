@@ -131,10 +131,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	if req.Anonymous && !slices.Contains(r.Public, req.Op) { // before the rule: a rule that allows everyone opens nothing for a visitor
 		return nil, &model.Refusal{Resource: r.Name}
 	}
-	if r.Policy == nil {
-		if r.AnyPolicy {
-			return nil, &model.Refusal{Resource: r.Name}
-		}
+	if r.Policy == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures
 		return nil, nil
 	}
 	req = asked(req)

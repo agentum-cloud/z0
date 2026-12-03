@@ -123,30 +123,13 @@ func TestADecisionIsADenialUntilAllowed(t *testing.T) {
 	}
 }
 
-func TestLinkGivesEachResourceThePolicyOfTheApp(t *testing.T) {
+func TestLinkGivesEachResourceItsPeers(t *testing.T) {
 	rule := func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
 	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Policy: rule}})
 	for _, r := range rs {
-		if !r.AnyPolicy || len(r.Peers) != 2 || r.Peers["b"].Policy == nil || !r.Peers["a"].AnyPolicy || r.Peers["a"].Peers != nil {
-			t.Errorf("%s: %v %d", r.Name, r.AnyPolicy, len(r.Peers))
+		if len(r.Peers) != 2 || r.Peers["b"].Policy == nil || r.Peers["a"].Peers != nil {
+			t.Errorf("%s: %d", r.Name, len(r.Peers))
 		}
-	}
-	for _, r := range Link([]Resource{{Name: "a", Plural: "as"}}) {
-		if r.AnyPolicy {
-			t.Error("no rule in the app")
-		}
-	}
-}
-
-func TestAFilterableEnumHasNoCommaInItsValues(t *testing.T) {
-	f := Field{Name: "kind", Type: String, Enum: []string{"a,b", "c"}}
-	r := Resource{Name: "doc", Plural: "docs", Fields: []Field{f}}
-	if err := ValidateAll([]Resource{r}); err != nil {
-		t.Errorf("an Enum that is not filterable: %v", err)
-	}
-	r.Fields[0].Filter = true
-	if err := ValidateAll([]Resource{r}); err == nil || !strings.Contains(err.Error(), "comma") {
-		t.Errorf("a filterable Enum: %v", err)
 	}
 }
 

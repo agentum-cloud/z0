@@ -65,7 +65,7 @@ func runHookAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.S
 		}
 		return nil
 	}}
-	closed := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50}}, // no rule: closed
+	closed := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50}}, Policy: model.Closed, // the rule the assembly gives a resource nothing rules
 		Hook: func(context.Context, model.Request, map[string]any) error { return errors.New("no plain") }}
 	rs := model.Link([]model.Resource{note, closed})
 	h, err := rest.Handler(rs, mk(t, rs))

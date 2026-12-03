@@ -46,9 +46,9 @@ func verifyHI(_ context.Context, tok string) (z0.Principal, error) {
 	return z0.Principal{Actor: w[0], Via: w[1], Kind: kind, Scopes: []string{"settings:read", "settings:update"}, Audience: aud}, nil
 }
 
-// probeHI answers what the settings say now: "rate fixed separate_person".
+// probeHI answers what the settings say now: "rate fixed".
 var probeHI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	_, _ = fmt.Fprintf(w, "%d %d %v", rate.Get(r.Context()), fixed.Get(r.Context()), settings.ConfirmSeparatePerson.Get(r.Context()))
+	_, _ = fmt.Fprintf(w, "%d %d", rate.Get(r.Context()), fixed.Get(r.Context()))
 })
 
 type hi struct {
@@ -61,10 +61,16 @@ func newHI(t *testing.T, extra ...z0.Option) hi { return newHIOf(t, settings.Set
 // newHIOf is newHI over the settings type of the app: the module's or an app's own with another Policy.
 func newHIOf(t *testing.T, schema z0.Interface, extra ...z0.Option) hi {
 	t.Helper()
+	return newHIWith(t, schema, testOptions(), extra...)
+}
+
+// newHIWith is newHIOf over the options the module and its rules come with.
+func newHIWith(t *testing.T, schema z0.Interface, base []z0.Option, extra ...z0.Option) hi {
+	t.Helper()
 	if len(extra) == 0 {
 		extra = []z0.Option{z0.InMemory()}
 	}
-	app, err := z0.New([]z0.Interface{schema}, append(append(settings.Options(),
+	app, err := z0.New([]z0.Interface{schema}, append(append(base,
 		z0.WithSettings(rate, fixed, limit), z0.WithAuth(aud, verifyHI, "https://idp.test"), z0.WithPublic(probeHI, "/probe")), extra...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -151,15 +157,15 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 		t.Fatalf("a create of a high-impact key proposes and a client cannot set status: %d %v", c, m)
 	}
 	time.Sleep(1300 * time.Millisecond)
-	if got := h.probe(); got != "10 5 false" {
+	if got := h.probe(); got != "10 5" {
 		t.Fatalf("a proposal changed what Get answers: %s", got)
 	}
-	// the person confirms the value they name; the same person may (separate_person is off)
+	// the person confirms the value they name; the allow-all rules of the test let the proposer confirm (who may is the policy rows, tested in contrib/policy)
 	if c, m = h.call("ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"60"}`); c != 422 {
 		t.Fatalf("a confirm of a value that is not the pending one: %d %v", c, m)
 	}
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"50"}`)
-	h.waitProbe("50 5 false")
+	h.waitProbe("50 5")
 	// a second proposal leaves the value in force; a newer one replaces it and the confirm of the old one is refused
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"value":"60"}`)
 	_, m = h.call("ann", "GET", "/settings/"+id, "")
@@ -182,12 +188,7 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 		t.Fatalf("reject: %v", m)
 	}
 	time.Sleep(1300 * time.Millisecond)
-	h.waitProbe("50 5 false")
-	// an agent never confirms
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"value":"80"}`)
-	if c, m = h.call("agent7", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"80"}`); c != 422 {
-		t.Fatalf("an agent confirms: %d %v", c, m)
-	}
+	h.waitProbe("50 5")
 	// a reset is a proposal too: DELETE is refused, the proposal of a reset applies by a confirm and never writes the default
 	if c, m = h.call("ann", "DELETE", "/settings/"+id, ``); c != 422 || !strings.Contains(fmt.Sprint(m), "proposal_required") {
 		t.Fatalf("a DELETE of a high-impact key in force: %d %v", c, m)
@@ -196,60 +197,11 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	if _, m = h.call("ann", "GET", "/settings/"+id, ""); str(m, "value") != "50" || str(m, "status") != "active" || str(m, "proposal") != "reset" {
 		t.Fatalf("a proposal to reset changed the override in force: %v", m)
 	}
-	h.waitProbe("50 5 false")
+	h.waitProbe("50 5")
 	h.must(200, "bob", "PATCH", "/settings/"+id, `{"proposal":"none"}`)
-	h.waitProbe("10 5 false")
+	h.waitProbe("10 5")
 	_, m = h.call("ann", "GET", "/settings/"+id, "")
 	if m["value"] != nil || str(m, "status") != "inactive" {
 		t.Fatalf("a confirmed reset leaves no override (the default is never written): %v", m)
 	}
-}
-
-func TestSeparatePersonIsASettingOfItsOwn(t *testing.T) {
-	h := newHI(t)
-	// turning the switch on is high impact itself: proposed, then confirmed by a person (the switch is still off)
-	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"settings.confirm.separate_person","value":"true"}`), "id")
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"true"}`)
-	h.waitProbe("10 5 true")
-	rid := str(h.must(201, "agent7", "POST", "/settings", `{"key":"shop.api.rate","value":"20"}`), "id")
-	for _, tok := range []string{"ann", "agent7"} { // the proposer's person, and the agent acting for them
-		if c, m := h.call(tok, "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"20"}`); c != 422 {
-			t.Fatalf("%s confirms what agent7 proposed for ann: %d %v", tok, c, m)
-		}
-	}
-	h.must(200, "bob", "PATCH", "/settings/"+rid, `{"value":"20"}`) // not a change of the value: nothing replaced
-	h.must(200, "bob", "PATCH", "/settings/"+rid, `{"value":"30"}`) // bob proposes: the proposer is bob alone now
-	if c, m := h.call("bob", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"30"}`); c != 422 {
-		t.Fatalf("bob confirms his own proposal: %d %v", c, m)
-	}
-	if c, m := h.call("ann", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"30"}`); c != 422 { // bob replaced it: ann proposed through agent7 earlier
-		t.Fatalf("ann confirms after her agent proposed and bob replaced the proposal: %d %v", c, m)
-	}
-	h.must(200, "carol", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"30"}`)
-	h.waitProbe("30 5 true")
-}
-
-// An agent proposes for ann, bob proposes the same value again: ann may not confirm while the switch is on, may when it is off (the
-// earlier proposers are kept when a proposal is replaced).
-func TestAReplacedProposalKeepsTheEarlierProposers(t *testing.T) {
-	h := newHI(t)
-	sid := str(h.must(201, "ann", "POST", "/settings", `{"key":"settings.confirm.separate_person","value":"true"}`), "id")
-	h.must(200, "ann", "PATCH", "/settings/"+sid, `{"proposal":"none","proposed_value":"true"}`)
-	h.waitProbe("10 5 true")
-	rid := str(h.must(201, "agent7", "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`), "id")
-	h.must(200, "bob", "PATCH", "/settings/"+rid, `{"value":"5"}`)
-	for _, tok := range []string{"ann", "bob", "agent7"} {
-		if c, m := h.call(tok, "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"5"}`); c != 422 {
-			t.Fatalf("%s confirms with the switch on: %d %v", tok, c, m)
-		}
-	}
-	h.must(200, "carol", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"5"}`)
-	h.waitProbe("5 5 true")
-	// the switch off: the proposer confirms
-	h.must(200, "carol", "PATCH", "/settings/"+sid, `{"value":"false"}`)
-	h.must(200, "ann", "PATCH", "/settings/"+sid, `{"proposal":"none","proposed_value":"false"}`) // ann proposed nothing here: carol did
-	h.waitProbe("5 5 false")
-	h.must(200, "agent7", "PATCH", "/settings/"+rid, `{"value":"6"}`)
-	h.must(200, "ann", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"6"}`)
-	h.waitProbe("6 5 false")
 }

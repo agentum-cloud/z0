@@ -16,7 +16,6 @@ import (
 	"io/fs"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/agentum-cloud/z0"
@@ -254,9 +253,6 @@ func Schemas(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, error
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseFirstParty(cat); err != nil {
-		return nil, err
-	}
 	runningMu.Lock()
 	defer runningMu.Unlock()
 	if running != nil && !reflect.DeepEqual(running, cat) {
@@ -316,16 +312,17 @@ func orNil(s string) any {
 	return s
 }
 
-// firstParty are the resources of the other modules whose Go rule holds mechanism a table cannot say yet (the reveal of a Redacted setting): the name,
-// the fields that tell it is that module's resource and not an app's own of the same name, and where it comes from.
+// firstParty is the resource of another module whose rows the engine knows by name: the fields that tell it is that module's resource and not
+// an app's own of the same name.
 var firstParty = []struct {
-	name, module string
-	fields       []string
+	name   string
+	fields []string
 }{
-	{"setting", "contrib/settings", []string{"key", "value", "proposal", "proposers", "redacted"}},
+	{"setting", []string{"key", "value", "proposal", "proposers", "redacted"}},
 }
 
-// testAllowFirstParty names first-party resources the refusal lets through: set only by tests of a module's moves, never by an app (nil).
+// testAllowFirstParty names first-party resources whose start check (the reveal row of a Redacted setting) a test lets through: set only by
+// tests of a module's moves, never by an app (nil).
 var testAllowFirstParty map[string]bool
 
 // holds is whether cat has the resource of that name of the first-party module (its fields tell it from an app's own of the same name).
@@ -340,19 +337,4 @@ func holds(cat Catalogue, name string) bool {
 		}
 	}
 	return false
-}
-
-// refuseFirstParty refuses an app that holds the resource of contrib/settings: once a version is in force the engine rules
-// EVERY resource, so their Go rules would no longer be asked, and a table cannot yet say what they say (the reveal filter of a Redacted value). ponytail: until the policy of that module moves to data.
-func refuseFirstParty(cat Catalogue) error {
-	var found []string
-	for _, f := range firstParty {
-		if !testAllowFirstParty[f.name] && f.name != "setting" && holds(cat, f.name) { // the settings: lifted once a version carries the reveal row (the start asks)
-			found = append(found, f.name+" ("+f.module+")")
-		}
-	}
-	if len(found) == 0 {
-		return nil
-	}
-	return fmt.Errorf("policy: the app holds %s: once a version is in force the engine rules every resource and their Go rules are not asked, and a table cannot yet say what those rules say (the reveal of a Redacted value): the engine cannot be wired in the same app until the policy of that module moves to data", strings.Join(found, ", "))
 }

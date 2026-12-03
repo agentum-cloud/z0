@@ -24,7 +24,6 @@ const unshownText = "the rule could not be shown to deny a request with no user"
 // openResource is a resource some rule lets a request with no user do something on, with the operations (and moves) it names.
 type openResource struct {
 	plural, name string
-	ruled        bool // false: no rule at all (WithUnsafeOpenAccess)
 	ops          []string
 	unshown      bool // a rule failed or panicked for a request with no user: it could not be shown to deny it
 }
@@ -36,7 +35,7 @@ func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) 
 	if c.auth != nil {
 		return nil, nil
 	}
-	rs = c.withRules(rs)
+	rs = closeUnruled(c.withRules(rs))
 	var open []openResource
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
@@ -49,7 +48,7 @@ func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) 
 				return err // the database or the clock, not a rule: the start cannot say, so it fails
 			}
 			if len(ops) > 0 {
-				open = append(open, openResource{plural: r.Plural, name: r.Name, ruled: r.Policy != nil, ops: ops, unshown: unshown})
+				open = append(open, openResource{plural: r.Plural, name: r.Name, ops: ops, unshown: unshown})
 			}
 		}
 		return nil
@@ -62,15 +61,11 @@ func described(open []openResource) (plurals, rules string) {
 	var ps, rs []string
 	for _, o := range open {
 		ps = append(ps, o.plural)
-		if o.ruled {
-			r := fmt.Sprintf("rule of %s: %s", o.name, strings.Join(o.ops, ", "))
-			if o.unshown {
-				r += " (" + unshownText + ")"
-			}
-			rs = append(rs, r)
-		} else {
-			rs = append(rs, fmt.Sprintf("%s, no rule: %s", openAccessName, strings.Join(o.ops, ", ")))
+		r := fmt.Sprintf("rule of %s: %s", o.name, strings.Join(o.ops, ", "))
+		if o.unshown {
+			r += " (" + unshownText + ")"
 		}
+		rs = append(rs, r)
 	}
 	return strings.Join(ps, ", "), strings.Join(rs, "; ")
 }

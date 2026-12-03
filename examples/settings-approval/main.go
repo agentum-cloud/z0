@@ -23,7 +23,7 @@ var (
 )
 
 // keys are the keys the document may list: a typo in high_impact would leave a key not high impact, so the catalogue checks them.
-var keys = []string{"settings.confirm.separate_person", "shop.api.page", "shop.api.burst", "shop.api.max", "shop.net.hosts"}
+var keys = []string{"shop.api.page", "shop.api.burst", "shop.api.max", "shop.net.hosts"}
 
 // scopes are the scopes the rows of the template z0/settings-approval test.
 var scopes = []string{"settings:read", "settings:update", "settings:reveal"}

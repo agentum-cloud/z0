@@ -22,7 +22,7 @@ type User struct {
 	identity.User
 }
 
-// Fields are the module's fields and ours; the Policy of identity.User is kept: a user reads their own record, nothing else.
+// Fields are the module's fields and ours.
 func (User) Fields() []z0.Field {
 	return append(identity.User{}.Fields(), z0.String("display_name").MaxLen(100).Optional())
 }
@@ -52,6 +52,41 @@ func (Note) Policy() z0.Rule {
 	}
 }
 
+// rules is what this app says about the module's two resources, as code (an app that wires contrib/policy says it as rows, z0/keys and
+// z0/owner-only; the module has no rule of its own, so without these two the users and the keys are closed): a user reads their own record
+// and nothing else; a user reads and lists their own keys and, with the scope identity:keys, renames or deletes one; the API makes none
+// (POST /auth/keys does, and asks this rule through a dry run of a create: a person's access token may make a key).
+func rules(resource string) z0.Rule {
+	switch resource {
+	case "user":
+		return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+			if req.Op == z0.OpGet && req.Actor != "" {
+				return z0.Allow(z0.Eq("id", req.Actor)), nil
+			}
+			return z0.Deny(), nil
+		}
+	case "api_key":
+		return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+			p, ok := z0.PrincipalFrom(ctx)
+			switch {
+			case req.Actor == "":
+				return z0.Deny(), nil
+			case req.Op == z0.OpGet || req.Op == z0.OpList:
+				return z0.Allow(z0.Eq("actor", req.Actor)), nil
+			case req.Op == z0.OpUpdate || req.Op == z0.OpPatch || req.Op == z0.OpDelete:
+				if !ok || !slices.Contains(p.Scopes, "identity:keys") {
+					return z0.Decision{}, z0.InsufficientScope("identity:keys")
+				}
+				return z0.Allow(z0.Eq("actor", req.Actor)), nil
+			case req.Op == z0.OpCreate && req.Kind == z0.KindPerson && req.Via == "" && p.Claims["token_kind"] == "access":
+				return z0.Allow(), nil
+			}
+			return z0.Deny(), nil
+		}
+	}
+	return nil
+}
+
 func main() {
 	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
@@ -76,6 +111,7 @@ func main() {
 	defer id.Close()
 	z0.Run(schemas, append(id.Options(),
 		z0.WithPool(pool),
+		z0.WithRules(rules),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),
 	)...)
 }

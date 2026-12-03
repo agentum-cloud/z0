@@ -35,16 +35,6 @@ func (User) Fields() []z0.Field {
 	}
 }
 
-// Policy lets an actor get their own record: the actor of a request is the user's id. Everything else is refused.
-func (User) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Op == z0.OpGet && req.Actor != "" {
-			return z0.Allow(z0.Eq("id", req.Actor)), nil
-		}
-		return z0.Deny(), nil
-	}
-}
-
 // Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at or disabled_at
 // (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled by the application's own SQL), and
 // none restores a deleted user, whoever rules the users: the module writes these through its own pool, which runs no Hook. A create must

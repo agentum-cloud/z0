@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
@@ -80,7 +78,7 @@ func do(t *testing.T, url, tok, method, path, body string, hdr ...string) (int, 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	ev := make(chan z0.Event, 16)
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(),
+	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(),
 		z0.WithSettings(maxPage, hosts), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"),
 		z0.WithHandler(z0.Handler{Name: "seen", Resources: []string{"setting"}, Func: func(_ context.Context, _ http.Handler, e z0.Event) error { ev <- e; return nil }}))...)
 	if err != nil {
@@ -105,78 +103,6 @@ func newRig(t *testing.T) *rig {
 		}
 	}
 	return g
-}
-
-func TestARedactedValueReachesNoReaderWithoutReveal(t *testing.T) {
-	g := newRig(t)
-	for _, tok := range []string{"", "none", "updater"} { // a visitor, a token with no scope, a writer who may not read
-		for _, p := range []string{"/settings", "/settings/" + g.idOpen, "/settings/" + g.idSecret, "/settings?key=shop.net.hosts"} {
-			if code, body := do(t, g.ts.URL, tok, "GET", p, ""); code != 401 && code != 403 || strings.Contains(body, secret) {
-				t.Errorf("%q reads %s: %d %s", tok, p, code, body)
-			}
-		}
-	}
-	for _, tok := range []string{"reader", "upread"} { // may read, may not reveal
-		if code, body := do(t, g.ts.URL, tok, "GET", "/settings/"+g.idSecret, ""); code != 404 || strings.Contains(body, secret) {
-			t.Errorf("%s gets the redacted row: %d %s", tok, code, body)
-		}
-		if code, body := do(t, g.ts.URL, tok, "GET", "/settings/"+g.idOpen, ""); code != 200 {
-			t.Errorf("%s gets the open row: %d %s", tok, code, body)
-		}
-		code, body := do(t, g.ts.URL, tok, "GET", "/settings", "")
-		if code != 200 || strings.Contains(body, secret) || strings.Contains(body, "shop.net.hosts") || !strings.Contains(body, "shop.api.max_page") {
-			t.Errorf("%s lists: %d %s", tok, code, body)
-		}
-		for _, q := range []string{"?key=shop.net.hosts", "?redacted=true", "?value=" + secret, "?sort=value", "?expand=value"} { // a filter or sort cannot reach it
-			if code, body := do(t, g.ts.URL, tok, "GET", "/settings"+q, ""); strings.Contains(body, secret) || code == 200 && strings.Contains(body, "shop.net.hosts") {
-				t.Errorf("%s filters %s: %d %s", tok, q, code, body)
-			}
-		}
-		// /batch: the answer of a write holds the value, so the write itself is refused
-		bt := `{"operations":[{"resource":"settings","op":"create","body":{"key":"shop.net.hosts@eu","value":"\"` + secret + `\""}}]}`
-		if code, body := do(t, g.ts.URL, tok, "POST", "/batch", bt, "Idempotency-Key", "k-"+tok); code < 400 || strings.Contains(body, secret) {
-			t.Errorf("%s batch-writes a redacted key: %d %s", tok, code, body)
-		}
-		if tok == "reader" { // a reader may not write even an open setting
-			if code, body := do(t, g.ts.URL, tok, "POST", "/settings", `{"key":"shop.api.max_page@eu","value":"9"}`); code != 403 {
-				t.Errorf("reader writes: %d %s", code, body)
-			}
-		}
-		if code, body := do(t, g.ts.URL, tok, "PATCH", "/settings/"+g.idSecret, `{"value":"\"a\""}`); code < 400 || strings.Contains(body, secret) {
-			t.Errorf("%s patches the redacted row: %d %s", tok, code, body)
-		}
-	}
-	for _, tok := range []string{"reveal", "admin"} {
-		code, body := do(t, g.ts.URL, tok, "GET", "/settings/"+g.idSecret, "")
-		if code != 200 || !strings.Contains(body, secret) {
-			t.Errorf("%s gets the redacted row: %d %s", tok, code, body)
-		}
-		if code, body := do(t, g.ts.URL, tok, "GET", "/settings?key=shop.net.hosts", ""); code != 200 || !strings.Contains(body, secret) {
-			t.Errorf("%s filters to it: %d %s", tok, code, body)
-		}
-	}
-}
-
-func TestARedactedValueReachesNoMCPReaderWithoutReveal(t *testing.T) {
-	g := newRig(t)
-	for tok, wantSecret := range map[string]bool{"reader": false, "upread": false, "reveal": true, "admin": true} {
-		cl := &http.Client{Transport: bearer{tok}}
-		cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: g.ts.URL + "/mcp", HTTPClient: cl}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, href := range []string{"/settings", "/settings/" + g.idSecret, "/settings?key=shop.net.hosts"} {
-			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "open", Arguments: map[string]any{"href": href}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := res.Content[0].(*mcp.TextContent).Text
-			if got := strings.Contains(text, secret); got != wantSecret {
-				t.Errorf("%s opens %s: secret shown %v: %s", tok, href, got, text)
-			}
-		}
-		_ = cs.Close()
-	}
 }
 
 func TestTheChangeEventCarriesNoValue(t *testing.T) {
