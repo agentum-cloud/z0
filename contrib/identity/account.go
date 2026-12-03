@@ -25,6 +25,8 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
 	case p.Claims["token_kind"] != "access" || tokenID == "":
 		problem(w, http.StatusForbidden, "forbidden", "only an access token makes this change", 0)
+	case fromClient(p): // fail closed: a token that does not say it is a login's is not one
+		problem(w, http.StatusForbidden, "forbidden", "a token issued to an application does not make this change: sign in", 0)
 	default:
 		return p, tokenID, true
 	}
@@ -37,7 +39,7 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 func callerToken(ctx context.Context, tx pgx.Tx, tokenID, actor string) (family string, fresh, found bool, err error) {
 	err = tx.QueryRow(ctx, `SELECT t.family::text, t.auth_time > now() - $2::float8 * interval '1 second'
 		FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.id = $1 AND t.kind = 'access' AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
+		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, tokenID, keyLogin.Seconds(), actor).Scan(&family, &fresh)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, false, nil

@@ -1,0 +1,52 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// consentAsker is the ONE question the provider puts to the policy engine about a consent: may the user of this browser session, with the
+// kind of that session, give this client these scopes and this audience? Who may is a row of the policy, never Go. The module has no
+// answer of its own: [allowedConsent] asks the engine, which is closed when no rule names the grants.
+type consentAsker interface {
+	MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error)
+}
+
+// allowedConsent is the asker of the module: it puts the question to the rules of the application with [z0.Allowed]. The question is the
+// create of a grant by the user of the browser session, with the kind of that session lowered to the client's ceiling (what a token of the
+// grant can never exceed), and the record a grant would be: the user, the client, the scopes and the audience. The rows of the policy say
+// who may (z0/consent); an application with no rule for the grants is closed, so a provider with no policy gives no grant. It must be
+// asked from the goroutine of the request, whose context is the application's.
+type allowedConsent struct{}
+
+func (allowedConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error) {
+	who := z0.Principal{Actor: bs.actor, Kind: meet(bs.kind, z0.ParseKind(c.ceiling))}
+	rec := map[string]any{"actor": bs.actor, "client_id": c.id, "scopes": strings.Join(scopes, " "), "audience": strings.Join(audience, " ")}
+	switch err := z0.Allowed(ctx, z0.Request{Resource: "oauth_grant", Op: z0.OpCreate, New: rec}, who); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, z0.ErrForbidden):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+var errNotAllowed = errors.New("identity: the policy does not let this session give this consent")
+
+// mayConsent is the question with the closed reading: a refusal and an error both answer no.
+func (m *Module) mayConsent(ctx context.Context, bs bsession, c client, scopes, aud []string) bool {
+	ok, err := m.consent.MayConsent(ctx, bs, c, scopes, aud)
+	if err != nil {
+		slog.Warn("identity: the consent question failed, so the answer is no", "error", err)
+		return false
+	}
+	return ok
+}

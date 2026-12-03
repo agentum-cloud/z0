@@ -75,9 +75,10 @@ the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when 
 
 ## The migrations in `z0/migrations`
 
-Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init` (the tables `users`, `notes` and `api_keys`, which z0 makes from the declarations),
-then the four files of `identity.Migrations()` copied in under names that sort after it (`20261130100000_identity.sql` and the three next: the module's own are
-dated earlier and must come after the migration that creates `users` and `api_keys`), then `go run . migrate hash`. `migrate check` and `migrate lint`
+Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init` (the tables `users`, `notes`, `api_keys`, `signing_keys`, `oauth_clients` and
+`oauth_grants`, which z0 makes from the declarations; the later ones are the same tables as new files), then the files of `identity.Migrations()` copied in under
+names that sort after the table they need (`20261130100000_identity.sql` and the files after it: the module's own are dated earlier and must come after the
+migration that creates `users` and `api_keys`), then `go run . migrate hash`. `migrate check` and `migrate lint`
 exit 0. `go run . migrate ...` and `ddl` read the declarations only: `main` calls `z0.Run` for them before `identity.New`, which needs the tables.
 
 ## Production
@@ -85,3 +86,7 @@ exit 0. `go run . migrate ...` and `ddl` read the declarations only: `main` call
 This is a demo. Before real users: a real `Sender`; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);
 `Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the roles of the database as in
 [docs/identity.md](../../docs/identity.md), "Operations".
+
+## The provider through the policy engine
+
+`provider_policy_test.go` starts this example's resources with `contrib/policy` in force (`testdata/seed.json`, made by `z0policy expand` from the shipped templates `z0/clients`, `z0/consent` and `z0/person-only`) and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and is skipped when none answers.

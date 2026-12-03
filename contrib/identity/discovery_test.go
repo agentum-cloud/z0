@@ -25,10 +25,21 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 	if doc["issuer"] != "https://id.example.com" || doc["jwks_uri"] != "https://id.example.com/.well-known/jwks.json" {
 		t.Errorf("%v", doc)
 	}
-	for _, f := range []string{"authorization_endpoint", "token_endpoint", "registration_endpoint", "revocation_endpoint", "userinfo_endpoint", "introspection_endpoint", "end_session_endpoint",
-		"response_types_supported", "grant_types_supported", "code_challenge_methods_supported", "token_endpoint_auth_methods_supported"} {
+	for _, f := range []string{"registration_endpoint", "revocation_endpoint", "userinfo_endpoint", "introspection_endpoint", "end_session_endpoint"} {
 		if _, ok := doc[f]; ok {
 			t.Errorf("%s is promised and nothing serves it yet", f)
+		}
+	}
+	want := map[string]string{
+		"authorization_endpoint": `"https://id.example.com/authorize"`, "token_endpoint": `"https://id.example.com/token"`,
+		"response_types_supported": `["code"]`, "grant_types_supported": `["authorization_code","refresh_token"]`,
+		"code_challenge_methods_supported":               `["S256"]`,
+		"token_endpoint_auth_methods_supported":          `["none","client_secret_basic","client_secret_post"]`,
+		"authorization_response_iss_parameter_supported": `true`,
+	}
+	for k, v := range want {
+		if b, _ := json.Marshal(doc[k]); string(b) != v {
+			t.Errorf("%s = %s, want %s", k, b, v)
 		}
 	}
 	if s, _ := json.Marshal(doc["scopes_supported"]); string(s) != `["notes:read"]` {

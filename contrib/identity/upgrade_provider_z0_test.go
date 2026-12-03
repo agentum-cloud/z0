@@ -1,0 +1,63 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// The upgrade of the provider's three files over the schema of the release before it, with tokens live in it: the new columns are NULL for
+// the old rows, the old access token still verifies, the old refresh token still rotates, a new login works, and the unique index of live grants
+// is in place.
+func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	ctx := context.Background()
+	_, tk := r.user(t, "old@example.com")
+	acc, ref := s(tk, "access_token"), s(tk, "refresh_token")
+	// the schema as the release before the provider left it
+	for _, q := range []string{`DROP INDEX identity.token_grant`, `DROP INDEX public.oauth_grants_one_live`, `DROP TRIGGER oauth_clients_deleted ON public.oauth_clients`, `DROP TRIGGER oauth_clients_removed ON public.oauth_clients`, `DROP FUNCTION identity.client_deleted()`, `DROP TABLE identity.auth_request`,
+		`ALTER TABLE identity.token DROP COLUMN redirect_uri, DROP COLUMN code_challenge, DROP COLUMN nonce`} {
+		r.exec(t, q)
+	}
+	if _, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err == nil || !strings.Contains(err.Error(), "identity.Migrations()") {
+		t.Fatalf("New on the old schema: %v", err)
+	}
+	for _, f := range []string{"20261204000000_identity_provider.sql", "20261204000001_identity_token_grant_index.sql", "20261204000002_identity_oauth_grants_index.sql"} {
+		sql, err := fs.ReadFile(identity.Migrations(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	m, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
+	if err != nil {
+		t.Fatalf("New after the files: %v", err)
+	}
+	m.Close()
+	if p, err := r.m.Verify(ctx, acc); err != nil || p.Actor == "" {
+		t.Fatalf("the old access token: %+v %v", p, err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE redirect_uri IS NOT NULL OR code_challenge IS NOT NULL OR nonce IS NOT NULL`); n != 0 {
+		t.Errorf("%d old rows have a value in a new column", n)
+	}
+	if c, out, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+url.QueryEscape(ref)); c != 200 || s(out, "refresh_token") == "" || s(out, "refresh_token") == ref {
+		t.Errorf("the old refresh token: %d %v", c, out)
+	}
+	if c, out, _ := r.do(t, "POST", "/auth/login", "", `{"email":"old@example.com","password":"correct horse battery"}`); c != 200 {
+		t.Errorf("a login after the upgrade: %d %v", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM pg_indexes WHERE indexname IN ('token_grant', 'oauth_grants_one_live')`); n != 2 {
+		t.Errorf("%d of the two indexes", n)
+	}
+}

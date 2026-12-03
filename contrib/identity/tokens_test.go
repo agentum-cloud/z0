@@ -329,7 +329,7 @@ func TestRefreshAfterRevokeWritesNothing(t *testing.T) {
 		_, _ = pool2.Exec(context.Background(), `UPDATE identity.token SET `+set+` WHERE kind = 'refresh'`)
 		var n int
 		tx, _ := pool2.Begin(context.Background())
-		rows, err := tx.Query(context.Background(), rotateSQL, digestOf(str(tk, "refresh_token")))
+		rows, err := tx.Query(context.Background(), rotateSQL, digestOf(str(tk, "refresh_token")), "")
 		if err != nil {
 			t.Fatal(err)
 		}

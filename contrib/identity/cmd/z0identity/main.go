@@ -6,6 +6,11 @@
 //	z0identity user add --email ADDRESS --password-stdin
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
 //	z0identity key rotate [--alg RS256|ES256]
+//	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce]
+//	z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling person|agent|service]
+//
+// client add and client set give the three values the API never gives anyone (trusted, no PKCE, a person ceiling) and record operator as who
+// did. client add prints the id and, for a client that authenticates, its secret: shown this once.
 //
 // user add makes the first person of a closed application: a verified address and the password read from standard input (one line), never
 // from an argument. It prints the id and the address and nothing secret.
@@ -27,7 +32,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -44,11 +49,21 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	email := fs.String("email", "", "the address of the user")
 	pwStdin := fs.Bool("password-stdin", false, "read the password from standard input")
 	alg := fs.String("alg", "RS256", "the signing algorithm")
+	var redirects stringList
+	fs.Var(&redirects, "redirect", "a redirect address of the client (repeat for more)")
+	name := fs.String("name", "", "the name of the client")
+	scope := fs.String("scope", "", "the scopes of the client, separated by spaces")
+	ceiling := fs.String("ceiling", "", "the kind ceiling of the client: person, agent or service")
+	auth := fs.String("auth", "", "the token endpoint auth method of the client")
+	confidential := fs.Bool("confidential", false, "the client has a secret the tool makes (client_secret_basic unless --auth says another)")
+	trusted := fs.Bool("trusted", false, "the client skips the consent page")
+	noPKCE := fs.Bool("no-pkce", false, "the client does not send a PKCE challenge")
+	cid := fs.String("id", "", "the id of the client")
 	if err := fs.Parse(args[2:]); err != nil {
 		return 2
 	}
 	cmd := args[0] + " " + args[1]
-	if cmd != "user add" && cmd != "key add-next" && cmd != "key rotate" {
+	if cmd != "user add" && cmd != "key add-next" && cmd != "key rotate" && cmd != "client add" && cmd != "client set" {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -72,6 +87,38 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail("the database cannot be reached")
 	}
 	defer pool.Close()
+	if cmd == "client add" {
+		if *confidential && *auth == "" {
+			*auth = "client_secret_basic"
+		}
+		id, secret, err := identity.AddClient(ctx, pool, identity.ClientSpec{Name: *name, RedirectURIs: redirects, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE})
+		if err != nil {
+			return fail(err)
+		}
+		_, _ = fmt.Fprintln(stdout, "created client", id)
+		if secret != "" {
+			_, _ = fmt.Fprintln(stdout, "secret", secret, "(shown once)")
+		}
+		return 0
+	}
+	if cmd == "client set" {
+		var c identity.ClientChange
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "trusted":
+				c.Trusted = trusted
+			case "no-pkce":
+				c.NoPKCE = noPKCE
+			case "ceiling":
+				c.Ceiling = ceiling
+			}
+		})
+		if err := identity.SetClient(ctx, pool, *cid, c); err != nil {
+			return fail(err)
+		}
+		_, _ = fmt.Fprintln(stdout, "client set ok", *cid)
+		return 0
+	}
 	if cmd == "user add" {
 		a, err := identity.AddUser(ctx, pool, *email, password)
 		if err != nil {
@@ -112,3 +159,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	_, _ = fmt.Fprintln(stdout, cmd, "ok", kid)
 	return 0
 }
+
+// stringList is a flag that may be repeated.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, " ") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }

@@ -65,7 +65,7 @@ func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken
 // The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
 // transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted.
 const (
-	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, '')
+	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, '')
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
@@ -81,17 +81,17 @@ const (
 // Verify is a z0.Verifier for the tokens of the module: an access token or a key. A refresh token, a token of another prefix, one
 // that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
-// (z0 answers 503): never anonymous. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
+// (z0 answers 503): never anonymous. A token issued to an OAuth client has CheckScopes set: z0 holds it to the scopes the user consented to. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
 // ("access" or "key"), "token_id" and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
 // and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
 // [z0.KindUnknown] until it is minted again.
 func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
 	switch {
 	case shaped(token, prefixAccess):
-		var id, actor, stored, via string
+		var id, actor, stored, via, clientID string
 		var scopes, aud, amr []string
 		var authTime time.Time
-		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via)
+		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via, &clientID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}
@@ -103,8 +103,8 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 			slog.Error("identity: an access token row stores a kind that is not one", "token_id", id, "principal_kind", stored)
 			return z0.Principal{}, invalidToken()
 		}
-		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, Claims: map[string]any{
-			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr}}, nil
+		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: clientID != "", Claims: map[string]any{
+			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID}}, nil
 	case shaped(token, prefixKey):
 		var id, actor, scopes, aud, kind string
 		var stale bool
@@ -137,4 +137,11 @@ func keyKind(stored string) z0.Kind {
 		return k
 	}
 	return z0.KindUnknown
+}
+
+// fromClient says the token was issued to an OAuth client: the routes of the account (sessions, password, email, keys) take a login's
+// token only, whatever audience or scope a client's token carries.
+func fromClient(p z0.Principal) bool {
+	id, _ := p.Claims["client_id"].(string)
+	return id != ""
 }

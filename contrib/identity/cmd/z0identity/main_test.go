@@ -98,7 +98,23 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 	step([]string{"user", "add", "--email", "first@example.com", "--password-stdin"}, "hunter2hunter2\n", 1) // taken
-	step([]string{"key", "add-next"}, "", 1)                                                                 // the application has not started: the command makes no first key
+	out := step([]string{"client", "add", "--name", "Console", "--redirect", "https://app.example.com/cb", "--scope", "notes:read notes:write", "--ceiling", "person", "--auth", "client_secret_basic", "--trusted", "--no-pkce"}, "", 0)
+	f := strings.Fields(out)
+	if len(f) < 5 || f[0] != "created" || f[2] == "" || f[3] != "secret" || len(f[4]) < 32 {
+		t.Fatalf("client add printed %q", out)
+	}
+	var trusted, pkce bool
+	var by string
+	if err := db.QueryRow(ctx, `SELECT trusted, pkce_required, trusted_set_by_kind FROM oauth_clients WHERE client_id = $1`, f[2]).Scan(&trusted, &pkce, &by); err != nil || !trusted || pkce || by != "operator" {
+		t.Errorf("the client row: %v %v %v %v", trusted, pkce, by, err)
+	}
+	step([]string{"client", "set", "--id", f[2], "--trusted=false", "--ceiling", "agent"}, "", 0)
+	if err := db.QueryRow(ctx, `SELECT trusted, pkce_required, kind_ceiling FROM oauth_clients WHERE client_id = $1`, f[2]).Scan(&trusted, &pkce, &by); err != nil || trusted || pkce || by != "agent" {
+		t.Errorf("after set: %v %v %v %v", trusted, pkce, by, err)
+	}
+	step([]string{"client", "set", "--id", "unknown", "--trusted"}, "", 1)
+	step([]string{"client", "add", "--name", "x", "--scope", "a", "--redirect", "http://evil.example.com/cb"}, "", 1)
+	step([]string{"key", "add-next"}, "", 1) // the application has not started: the command makes no first key
 	var n0 int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM signing_keys`).Scan(&n0); err != nil || n0 != 0 {
 		t.Fatalf("the command made %d keys, %v", n0, err)

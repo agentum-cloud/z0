@@ -1,0 +1,110 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The browser session: a cookie holding an opaque id, kept as a row of identity.token of kind browser by its digest (never the id). The
+// provider's pages read it and nothing else does: the API takes a bearer token only, so a request that carries the cookie to the API is
+// anonymous.
+const (
+	prefixBrowser = "z0bs_"
+	cookieSession = "__Host-z0_session"
+	cookieCSRF    = "__Host-z0_csrf"
+)
+
+type bsession struct {
+	actor    string
+	kind     z0.Kind
+	authTime time.Time
+	amr      []string
+	digest   []byte
+}
+
+// browser reads the session of the request's cookie: live (not revoked, within both lifetimes), of a user who is neither disabled nor
+// deleted. The last use is written at most once a minute. ok is false for no cookie or one that is not live.
+func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
+	ck, e := r.Cookie(cookieSession)
+	if e != nil || !shaped(ck.Value, prefixBrowser) {
+		return bs, false, nil
+	}
+	ctx := r.Context()
+	bs.digest = digestOf(ck.Value)
+	var kind string
+	var stale bool
+	err = m.pool.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute'
+		FROM identity.token t JOIN users u ON u.id = t.actor
+		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now()
+		  AND coalesce(t.used_at, t.created_at) > now() - $2::float8 * interval '1 second' AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+		bs.digest, m.prov.browserIdle.Get(ctx).Seconds()).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind, &stale)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bs, false, nil
+	}
+	if err != nil {
+		return bs, false, err
+	}
+	if bs.kind = z0.ParseKind(kind); bs.kind == z0.KindUnknown { // fails closed: a kind this release does not know is nobody's
+		slog.Error("identity: a browser session row stores a kind that is not one")
+		return bs, false, nil
+	}
+	if stale {
+		if e := m.serializable(ctx, false, func(tx pgx.Tx) error {
+			_, e := tx.Exec(ctx, `UPDATE identity.token SET used_at = now() WHERE digest = $1`, bs.digest)
+			return e
+		}); e != nil {
+			slog.Warn("identity: the last use of a browser session was not written", "error", e)
+		}
+	}
+	return bs, true, nil
+}
+
+// startBrowser makes the session of a login and sets its cookie. The old session of the request, if any, ends in the same transaction
+// (a new id at every login: a session id planted before the login is no use after it).
+func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr string) (digest []byte, err error) {
+	ctx := r.Context()
+	tok, d, err := newToken(prefixBrowser)
+	if err != nil {
+		return nil, err
+	}
+	fam, err := newUUID()
+	if err != nil {
+		return nil, err
+	}
+	abs := m.prov.browserAbsolute.Get(ctx)
+	old, _ := r.Cookie(cookieSession)
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		if old != nil && shaped(old.Value, prefixBrowser) {
+			if _, e := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`, digestOf(old.Value)); e != nil {
+				return e
+			}
+		}
+		_, e := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind)
+			VALUES ($1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person')`,
+			d, fam, actor, []string{amr}, abs.Seconds())
+		return e
+	})
+	if err != nil {
+		return nil, err
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(abs / time.Second)})
+	return d, nil
+}
+
+// browserLive says the session is still live, inside tx: a logout or a reset that committed before is seen.
+func browserLive(ctx context.Context, tx pgx.Tx, digest []byte) (bool, error) {
+	var live bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.token t JOIN users u ON u.id = t.actor
+		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, digest).Scan(&live)
+	return live, err
+}

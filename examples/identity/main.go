@@ -88,7 +88,7 @@ func rules(resource string) z0.Rule {
 }
 
 func main() {
-	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}}
+	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
 		z0.Run(schemas) // they read the declarations only, and identity.New needs the tables they are about to make
 		return

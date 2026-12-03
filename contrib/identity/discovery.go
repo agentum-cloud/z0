@@ -56,13 +56,20 @@ func (m *Module) Issuer() string {
 
 func (m *Module) provider() bool { return m.cfg.Issuer != "" }
 
-// metadata is the RFC 8414 document, made once at the start. It says only what a client can use now: the issuer, the keys and the scopes
-// an application declared. The response and grant types, the PKCE methods and the endpoints (authorization, token, registration,
-// revocation) come with the release that serves them: RFC 8414 requires the endpoints of the grants it lists, so a field here that has no
-// endpoint behind it would send a client to a failure. The scope identity:keys, which mints API keys, is not advertised to OAuth clients.
+// metadata is the RFC 8414 document, made once at the start. It says only what a client can use now: the endpoints of the authorization
+// code grant (at the root of the host), the response, grant and PKCE methods, the client authentication methods, the keys and the scopes an
+// application declared. Registration, revocation, introspection and userinfo come with the release that serves them: a field here that has
+// no endpoint behind it would send a client to a failure. The scope identity:keys, which mints API keys, is not advertised to OAuth clients.
 func (m *Module) metadata() []byte {
 	origin, _ := m.origin()
-	doc := map[string]any{"issuer": m.cfg.Issuer, "jwks_uri": origin + jwksPath}
+	doc := map[string]any{
+		"issuer": m.cfg.Issuer, "jwks_uri": origin + jwksPath,
+		"authorization_endpoint": origin + authorizePath, "token_endpoint": origin + tokenPath,
+		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_basic", "client_secret_post"},
+		"authorization_response_iss_parameter_supported": true,
+	}
 	if scopes := slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(m.opt.scopes), func(s string) bool { return s == keysScope }))); len(scopes) > 0 {
 		doc["scopes_supported"] = scopes
 	}

@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "template": "z0/clients",
+  "version": 1,
+  "title": "OAuth clients",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "default": "oauth_client"
+    }
+  },
+  "tables": [
+    {
+      "key": "clients",
+      "title": "Clients: a person or an agent registers clients and reads, changes and deletes their own",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        },
+        {
+          "key": "owner",
+          "title": "Owner of the client",
+          "source": "record",
+          "field": "owner"
+        },
+        {
+          "key": "ceiling",
+          "title": "Kind ceiling of the client",
+          "source": "record",
+          "field": "kind_ceiling"
+        },
+        {
+          "key": "trusted",
+          "title": "Trusted: skips the consent page",
+          "source": "record",
+          "field": "trusted"
+        }
+      ],
+      "rows": [
+        {
+          "key": "own-clients",
+          "title": "The owner gets and lists their clients",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "get",
+                "list"
+              ]
+            },
+            "owner": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        },
+        {
+          "key": "register",
+          "title": "A person or an agent registers a client whose ceiling is agent or service",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "create"
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            },
+            "ceiling": {
+              "in": [
+                "agent",
+                "service"
+              ]
+            }
+          }
+        },
+        {
+          "key": "own-change",
+          "title": "The owner changes a client that is neither trusted nor of a person ceiling",
+          "effect": "allow",
+          "fields": [
+            "name",
+            "allowed_scopes",
+            "kind_ceiling",
+            "token_endpoint_auth_method",
+            "pkce_required",
+            "trusted"
+          ],
+          "when": {
+            "action": {
+              "in": [
+                "update",
+                "patch"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            },
+            "owner": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            },
+            "ceiling": {
+              "in": [
+                "agent",
+                "service"
+              ]
+            },
+            "trusted": {
+              "eq": false
+            }
+          }
+        },
+        {
+          "key": "own-delete",
+          "title": "The owner deletes their client",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "delete"
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            },
+            "owner": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        }
+      ],
+      "description": "A person or an agent registers a client with a ceiling of agent or service (the module sets the owner and the id), reads their own, changes the ones that are not trusted and have no person ceiling, and deletes their own. Trusted, no PKCE and a person ceiling are the operator's (z0identity client): the module refuses them through the API whatever a row says, so no row names a who for them."
+    }
+  ]
+}

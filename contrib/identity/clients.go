@@ -1,0 +1,309 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The auth methods of a client at the token endpoint.
+const (
+	authNone  = "none"
+	authBasic = "client_secret_basic"
+	authPost  = "client_secret_post"
+)
+
+// The sources of a client: a static one is written by a person or an operator through the API; a dynamic one is registered by the client
+// itself (a later release). Only a static client may skip consent or skip PKCE.
+const (
+	sourceStatic  = "static"
+	sourceDynamic = "dynamic"
+)
+
+const (
+	maxRedirects  = 10
+	secretDigestP = "sha256:"
+)
+
+// OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
+// redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
+// as it is. The module's Hook fills client_id (random), owner (the requester) and who set the ceiling, trusted and pkce_required, and
+// refuses the three values that only the operator gives (trusted, pkce_required false, a person ceiling: z0identity client add and set).
+// The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer.
+type OAuthClient struct {
+	z0.Schema
+	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
+}
+
+// Fields of a client: kind_ceiling is the most a token issued to it may be (person, agent or service, never system or unknown).
+func (OAuthClient) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("client_id").MaxLen(64).Unique().Optional().Immutable().Comment("The id of the client; random, made at the create."),
+		z0.String("name").MaxLen(100).Comment("What the consent page calls the client: plain text, never HTML."),
+		z0.JSON("redirect_uris").Comment("The exact redirect addresses of the client: a list of at most 10 absolute https addresses (http only for localhost, 127.0.0.1 and [::1]), no fragment."),
+		z0.String("allowed_scopes").MaxLen(2000).Comment("The scopes a token of the client may carry, separated by spaces."),
+		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. person is set by the operator only (z0identity client)."),
+		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
+		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client, and only the operator turns it off (z0identity client). Who set it is kept in pkce_set_by_kind and pkce_set_by_actor."),
+		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and only the operator sets it (z0identity client). Who set it is kept in trusted_set_by_kind and trusted_set_by_actor."),
+		z0.Enum("source").Values(sourceStatic, sourceDynamic).Default(sourceStatic).Immutable().Comment("How the client was registered: a dynamic client never carries trusted or pkce_required false."),
+		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the operator (z0identity client add --confidential), never chosen through the API, never shown."),
+		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
+		z0.String("ceiling_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set the ceiling."),
+		z0.String("ceiling_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set the ceiling."),
+		z0.String("trusted_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set trusted."),
+		z0.String("trusted_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set trusted."),
+		z0.String("pkce_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set pkce_required."),
+		z0.String("pkce_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set pkce_required."),
+	}
+}
+
+// Hook completes a client and refuses a bad one. It runs for the writes of the API: the module reads clients, it never writes them.
+func (o OAuthClient) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		switch req.Op {
+		case z0.OpRestore:
+			return errors.New("a client that was deleted is not restored")
+		case z0.OpCreate, z0.OpUpdate, z0.OpPatch:
+		default:
+			return nil
+		}
+		create := req.Op == z0.OpCreate
+		for _, f := range []string{"client_id", "owner"} {
+			if !create && !same(req.Old[f], rec[f]) {
+				return errors.New("the member " + f + " of a client does not change")
+			}
+		}
+		if create {
+			id, err := randomID(24)
+			if err != nil {
+				return err
+			}
+			rec["client_id"], rec["owner"] = id, req.Actor
+		}
+		// Three values widen a client past what any registrant should give it: trusted, pkce_required false and kind_ceiling person. No row of the
+		// policy admits a who for them and no caller of the API sets them: the operator does, with z0identity (the database access they already
+		// hold), which writes the ghost fields as operator. A value already stored may stay while the rest of the client is changed or the value is
+		// lowered. Who set each of the three is kept in its pair of ghost fields, written here and never taken from the request.
+		for _, g := range []struct{ f, kind, actor string }{{"kind_ceiling", "ceiling_set_by_kind", "ceiling_set_by_actor"}, {"trusted", "trusted_set_by_kind", "trusted_set_by_actor"},
+			{"pkce_required", "pkce_set_by_kind", "pkce_set_by_actor"}} {
+			if elevating(g.f, rec[g.f]) && (create || !same(req.Old[g.f], rec[g.f])) {
+				return z0.FieldError{Field: "/" + g.f, Code: "operator_only", Detail: "this value is set by the operator with z0identity client, never through the API"}
+			}
+			if create || !same(req.Old[g.f], rec[g.f]) {
+				rec[g.kind], rec[g.actor] = string(req.Kind), req.Actor
+			} else {
+				rec[g.kind], rec[g.actor] = req.Old[g.kind], req.Old[g.actor]
+			}
+		}
+		if o.declared != nil {
+			as, _ := rec["allowed_scopes"].(string)
+			if i := slices.IndexFunc(strings.Fields(as), func(s string) bool { return !slices.Contains(o.declared, s) }); i >= 0 {
+				return z0.FieldError{Field: "/allowed_scopes", Code: "unknown_scope", Detail: "a client's scopes are among the ones the application declares: " + strings.Fields(as)[i] + " is not"}
+			}
+		}
+		if err := checkRedirects(rec["redirect_uris"]); err != nil {
+			return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: err.Error()}
+		}
+		// A secret is never a registrant's choice (RFC 6749 2.3.1, 10.10): the API makes public clients only, and a confidential client (a
+		// secret of 256 random bits, kept as a digest, shown once) is made by the operator with z0identity client add --confidential.
+		if s, _ := rec["secret"].(string); s != "" && (create || !same(req.Old["secret"], s)) {
+			return z0.FieldError{Field: "/secret", Code: "operator_only", Detail: "a client secret is made by the operator with z0identity client add --confidential, never chosen through the API"}
+		}
+		if m := rec["token_endpoint_auth_method"]; m != authNone && (create || !same(req.Old["token_endpoint_auth_method"], m)) {
+			return z0.FieldError{Field: "/token_endpoint_auth_method", Code: "operator_only", Detail: "a client made through the API is public (none, with PKCE): a confidential client is made by the operator with z0identity client add --confidential"}
+		}
+		return nil
+	}
+}
+
+// elevating reports whether v is the value of field f that only the operator sets.
+func elevating(f string, v any) bool {
+	switch f {
+	case "trusted":
+		return v == true
+	case "pkce_required":
+		return v == false
+	}
+	return v == "person" // kind_ceiling
+}
+
+func randomID(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// checkRedirects holds the list to what an exact match can trust: one to ten absolute addresses, https (http for a loopback host), no
+// fragment, no user, no control character, a clean host.
+func checkRedirects(v any) error {
+	list, ok := v.([]any)
+	if !ok || len(list) == 0 || len(list) > maxRedirects {
+		return errors.New("redirect_uris is a list of one to 10 addresses")
+	}
+	for _, e := range list {
+		s, ok := e.(string)
+		if !ok {
+			return errors.New("every address is a string")
+		}
+		if err := checkRedirect(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// responseParams are the names a redirect address may not carry in its query: they would collide with what the provider adds (OAuth 2.1 2.3).
+var responseParams = []string{"code", "state", "iss", "error", "error_description", "error_uri", "access_token", "id_token", "token_type", "expires_in", "refresh_token"}
+
+// isLoopback says h is a loopback host of RFC 8252 7.3.
+func isLoopback(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
+
+// checkRedirect accepts an https address, an http address of a loopback host, and a private-use scheme of RFC 8252 7.1: a reverse domain name
+// (it has a dot, so javascript: and data: are out) and one slash, `com.example.app:/path`, with no host.
+func checkRedirect(s string) error {
+	u, err := url.Parse(s)
+	bad := err != nil || len(s) > 2000 || !utf8.ValidString(s) || strings.ContainsAny(s, "\\\r\n\t #") || u.User != nil || u.Fragment != "" || u.Opaque != ""
+	if !bad {
+		switch u.Scheme {
+		case "https":
+			bad = u.Host == "" || u.Hostname() == ""
+		case "http":
+			bad = u.Hostname() == "" || !isLoopback(u.Hostname())
+		default: // private-use
+			bad = !strings.Contains(u.Scheme, ".") || u.Host != "" || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.Contains(s, "://")
+		}
+	}
+	if !bad {
+		for _, p := range responseParams {
+			bad = bad || u.Query().Has(p)
+		}
+	}
+	if bad {
+		return errors.New("a redirect address is absolute: https, http for localhost, 127.0.0.1 and [::1], or a private-use scheme com.example.app:/path; it has no fragment, user, space or response parameter (code, state, error...): " + trunc(s))
+	}
+	return nil
+}
+
+// redirectMatch says got is one of the registered addresses: the same string, or, for a registered loopback http address, the same address
+// with any port (RFC 8252 7.3: the app takes a free port at run time).
+func redirectMatch(registered []string, got string) bool {
+	if slices.Contains(registered, got) {
+		return true
+	}
+	g, err := url.Parse(got)
+	if err != nil || g.Scheme != "http" || !isLoopback(g.Hostname()) {
+		return false
+	}
+	return slices.ContainsFunc(registered, func(r string) bool {
+		u, err := url.Parse(r)
+		if err != nil || u.Scheme != "http" || u.Hostname() != g.Hostname() {
+			return false
+		}
+		u.Host, g.Host = u.Hostname(), g.Hostname() // the port is the one thing that may differ
+		return u.String() == g.String()
+	})
+}
+
+// identityProven says the provider knows who the client is: it authenticates with a secret, or it is the operator's trusted client, or its
+// address is an https one it owns. A public client on a loopback or a private-use address is not.
+func identityProven(c client, redirect string) bool {
+	return c.method != authNone || c.trusted || strings.HasPrefix(redirect, "https://")
+}
+
+func trunc(s string) string {
+	if len(s) > 60 {
+		return s[:60] + "..."
+	}
+	return s
+}
+
+// OAuthGrant is the resource of a user's consent to a client, the table oauth_grants: the scopes and the audience the user agreed to. The
+// module writes it (the consent page, a trusted client, a revoke) and no write comes through the API: its Hook refuses all of them. Before it
+// writes one the module asks the rules of the application with [z0.Allowed]: a create by the session's user (the policy z0/consent). Reads
+// are for the rows of the policy.
+type OAuthGrant struct{ z0.Schema }
+
+// Fields of a grant.
+func (OAuthGrant) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("actor").MaxLen(255).Filter().Comment("The id of the user who consented."),
+		z0.String("client_id").MaxLen(64).Filter().Comment("The client the user consented to."),
+		z0.String("scopes").MaxLen(2000).Comment("The scopes, separated by spaces."),
+		z0.String("audience").MaxLen(2000).Comment("The addresses a token of the grant is for, separated by spaces."),
+		z0.Enum("consent_kind").Values("person", "agent", "service").Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
+		z0.Time("revoked_at").Optional().Comment("Set: the grant is withdrawn and every token hung on it is revoked; nothing clears it."),
+	}
+}
+
+// Hook refuses every write of the API.
+func (OAuthGrant) Hook() z0.Hook {
+	return func(context.Context, z0.Request, map[string]any) error {
+		return errors.New("a grant is made by the consent page of the provider, not here")
+	}
+}
+
+// client is a row of oauth_clients as the provider reads it.
+type client struct {
+	id, name, ceiling, method string
+	secret                    string // "sha256:<hex>" or ""
+	redirects                 []string
+	scopes                    []string
+	pkce, trusted             bool
+}
+
+const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted
+	FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`
+
+type queryer interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// readClient reads the client with this id from q (the pool, or the transaction of a redemption, which must never use one read earlier).
+// found is false for an unknown, a deleted or an unreadable row (a ceiling that is not a kind is none).
+func readClient(ctx context.Context, q queryer, id string) (c client, found bool, err error) {
+	if id == "" || len(id) > 64 {
+		return c, false, nil
+	}
+	var redirects []byte
+	var scopes string
+	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, false, nil
+	}
+	if err != nil {
+		return c, false, err
+	}
+	if err := jsonUnmarshal(redirects, &c.redirects); err != nil || z0.ParseKind(c.ceiling) == z0.KindUnknown {
+		return c, false, nil
+	}
+	c.scopes = strings.Fields(scopes)
+	return c, true, nil
+}
+
+// secretOK compares a presented secret with the stored digest in constant time; a client with no secret never matches.
+func (c client) secretOK(presented string) bool {
+	want, ok := strings.CutPrefix(c.secret, secretDigestP)
+	if !ok || presented == "" {
+		return false
+	}
+	got := sha256.Sum256([]byte(presented))
+	return subtle.ConstantTimeCompare([]byte(hex.EncodeToString(got[:])), []byte(want)) == 1
+}

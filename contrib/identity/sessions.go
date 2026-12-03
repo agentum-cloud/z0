@@ -27,11 +27,11 @@ const (
 	liveToken   = `revoked_at IS NULL AND expires_at > now()`
 	sessionsSQL = `SELECT family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time), amr,
 		max(expires_at) FILTER (WHERE ` + liveToken + `)
-	FROM identity.token WHERE actor = $1
+	FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh')
 	GROUP BY family, amr
 	HAVING bool_or(` + liveToken + `)
 	ORDER BY min(created_at) DESC LIMIT $2`
-	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND ` + liveToken + `)`
+	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL AND kind IN ('access', 'refresh') AND ` + liveToken + `)`
 )
 
 type session struct {

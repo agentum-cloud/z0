@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"path"
 	"slices"
@@ -92,6 +93,7 @@ type options struct {
 	kek                    []byte
 	algs                   []string
 	jwksAge, retiredWindow time.Duration
+	pages                  http.Handler
 }
 
 // WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. A login gets all of them, a key any

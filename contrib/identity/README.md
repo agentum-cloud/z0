@@ -20,7 +20,7 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (four, dated 2026-11-29, 2026-11-30, 2026-12-01 and 2026-12-02). Copy them into your migration directory under names that sort **after** the
+`fs.FS` with the SQL files (twelve, from 20261129 to 20261204000002). Copy them into your migration directory under names that sort **after** the
 migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
 `examples/identity/z0/migrations` is a directory made that way. The tables:
 
@@ -140,6 +140,10 @@ here and wired by the password reset and change flows.
 ## Provider keys, JWKS and the first user
 
 `Config.Issuer`, `WithKeyEncryptionKey`, `WithSigningAlgorithms`, `WithJWKSMaxAge` and `WithRetiredKeyWindow` turn on the signing keys (resource `SigningKey`, table `signing_keys`, migrations `20261203000003` and `20261203000004`), `/.well-known/jwks.json`, the RFC 8414 document, `Module.AddNextKey`, `Module.Rotate`, `Module.Sign`; `identity.AddUser` and `cmd/z0identity` (`user add`, `key add-next`, `key rotate`) are the operator's way in: `user add` is the bootstrap for a closed app (the first person, with no sign-up and no mail; the password is read from standard input, never from an argument, and nothing secret is printed). The guide is [docs/identity.md](../../docs/identity.md#the-provider-keys-the-jwks-and-the-first-user); the JOSE code (RS256 and ES256 on the standard library, a verifier whose algorithm the caller pins and the key decides) is `internal/jose`.
+
+## The authorization server
+
+With `Config.Issuer` the module also serves `GET /authorize`, `/login`, `/consent` (pages, replaceable with `WithPageHandler`) and `POST /token` at the host root for the clients of the resources `OAuthClient` (`oauth_clients`) and `OAuthGrant` (`oauth_grants`); the migrations are `20261204000000`, `20261204000001` and `20261204000002` (the last two `atlas:txmode none`). `trusted`, `pkce_required` false, a `person` ceiling and a client's secret (`client add --confidential`) are set by the operator with `z0identity client add|set`, never through the API (a client made through the API is public); `POST /logout` ends the browser session; the settings are `identity.provider.code_ttl`, `identity.provider.request_ttl`, `identity.browser.idle_ttl`, `identity.browser.absolute_ttl`, `identity.throttle.attempts`, `identity.throttle.window`, `identity.provider.authorize_rate` and the caps of a public client's tokens `identity.token.public_access_ttl`, `public_idle_ttl`, `public_absolute_ttl`. `migrate check` reports two indexes it cannot see in the schemas, `signing_keys_one_live` and `oauth_grants_one_live`: they are partial unique indexes written by hand (z0 cannot declare one); keep them. The whole description, with what is not supported, is [docs/identity.md](../../docs/identity.md) "The authorization server".
 
 ## Login and signup
 

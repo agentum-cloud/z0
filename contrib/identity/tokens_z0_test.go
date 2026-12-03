@@ -39,6 +39,9 @@ func (Note) Policy() z0.Rule {
 			if strings.HasPrefix(n, "approve") && req.Kind != z0.KindPerson { // the app's own "only a person approves"
 				return z0.Deny(), nil
 			}
+			if strings.HasPrefix(n, "open") { // a note the Rule lets anyone make: the scopes are then z0's own check (Principal.CheckScopes) alone
+				return z0.Allow(), nil
+			}
 		}
 		need := "notes:write"
 		if req.Op == z0.OpGet || req.Op == z0.OpList {

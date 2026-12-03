@@ -43,21 +43,23 @@ func Migrations() fs.FS {
 
 // Module is the identity module of one application. It is safe for concurrent use. Close stops its pruning goroutine.
 type Module struct {
-	pool   *pgxpool.Pool
-	cfg    Config
-	opt    options
-	hash   *hasher
-	thr    *throttle
-	dummy  string
-	stop   context.CancelFunc
-	done   chan struct{}
-	life   lifetimes
-	keys   keySettings
-	thrSet throttleSettings
-	opened sync.Map // kid -> *jose.Private: the private keys opened with the key encryption key
-	live   atomic.Bool
-	bg     context.Context // ends at Close: the context of a Sender call
-	slots  chan struct{}   // the Sender calls in flight
+	pool    *pgxpool.Pool
+	cfg     Config
+	opt     options
+	hash    *hasher
+	thr     *throttle
+	dummy   string
+	stop    context.CancelFunc
+	done    chan struct{}
+	life    lifetimes
+	keys    keySettings
+	thrSet  throttleSettings
+	prov    providerSettings
+	consent consentAsker // the one question of a consent to the policy (the engine, z0.Allowed; a test double stands in for it in unit tests)
+	opened  sync.Map     // kid -> *jose.Private: the private keys opened with the key encryption key
+	live    atomic.Bool
+	bg      context.Context // ends at Close: the context of a Sender call
+	slots   chan struct{}   // the Sender calls in flight
 }
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
@@ -88,15 +90,22 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: Config.Issuer needs WithKeyEncryptionKey, 32 random bytes kept outside the database: the module has no default key")
 	}
 	if cfg.Issuer != "" {
-		var keys bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.signing_keys_one_live') AND indisvalid)`).Scan(&keys); err != nil {
+		var keys, prov bool
+		if err := pool.QueryRow(ctx, `SELECT
+			EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.signing_keys_one_live') AND indisvalid),
+			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
+			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_grant') AND indisvalid)
+			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.oauth_grants_one_live') AND indisvalid)`).Scan(&keys, &prov); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
 		}
 		if !keys {
 			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql and 20261203000004_identity_signing_keys_index.sql of identity.Migrations()")
 		}
+		if !prov {
+			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql and 20261204000002_identity_oauth_grants_index.sql of identity.Migrations()")
+		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), prov: newProviderSettings(), consent: allowedConsent{}, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -135,7 +144,7 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{}, SigningKey{}}
+		return []z0.Interface{User{}, APIKey{}, SigningKey{}, OAuthClient{declared: m.declaredScopes()}, OAuthGrant{}}
 	}
 	return []z0.Interface{User{}, APIKey{}}
 }
@@ -144,13 +153,17 @@ func (m *Module) Resources() []z0.Interface {
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all())...)}
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	return append([]string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
+	paths := append([]string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
+	if m.provider() {
+		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath)
+	}
+	return paths
 }
 
 // Public is the handler of those paths.
@@ -164,6 +177,7 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
 	if m.provider() {
 		mux.HandleFunc("GET "+jwksPath, m.jwks)
+		m.providerRoutes(mux)
 		doc := m.serveMetadata(m.metadata())
 		for _, p := range m.providerPaths()[1:] {
 			mux.HandleFunc("GET "+p, doc)
@@ -240,3 +254,10 @@ func (m *Module) once(ctx context.Context, mode pgx.TxAccessMode, fn func(pgx.Tx
 	}
 	return err
 }
+
+// oidcScopes are the scopes of OpenID Connect the provider knows without the application declaring them.
+var oidcScopes = []string{"openid", "email", "profile", "offline_access"}
+
+// declaredScopes are the scopes a client of this provider may be allowed: the ones the application declares (WithScopes) and the OIDC ones.
+// A client's scopes are cut to them at the Hook of its row and again at every issue.
+func (m *Module) declaredScopes() []string { return slices.Concat(m.opt.scopes, oidcScopes) }

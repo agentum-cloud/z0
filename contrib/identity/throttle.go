@@ -113,7 +113,11 @@ func (t *throttle) forgive(ctx context.Context, ids []string) {
 	if len(ids) == 0 {
 		return
 	}
-	if _, err := t.m.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM identity.attempt WHERE id = ANY($1::uuid[])`, ids); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := t.m.serializable(ctx, false, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, `DELETE FROM identity.attempt WHERE id = ANY($1::uuid[])`, ids)
+		return e
+	}); err != nil {
 		slog.Warn("identity: a successful login's attempts were not taken back", "error", err)
 	}
 }

@@ -29,6 +29,8 @@ type grant struct {
 	authTime      *time.Time // nil: now, a login
 	// who the tokens are for: kind is "person" for a login; via, client and grantID are "" when none (the row stores NULL)
 	kind, via, client, grantID string
+	public                     bool     // the client has no secret: its tokens live shorter
+	narrowed                   []string // a refresh that asked for fewer scopes: the access token carries these, the new refresh token keeps scopes (RFC 6749 6)
 }
 
 // pair is an access and a refresh token, as the client gets them.
@@ -50,35 +52,45 @@ const (
 	// The rotation: ONE statement, so that of two that read the same token one writes. It also needs the family alive and the user active.
 	rotateSQL = `UPDATE identity.token t SET used_at = now()
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
+		  AND t.client_id IS NOT DISTINCT FROM NULLIF($2::text, '')
 		  AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
 		RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr,
 		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.grant_id::text, '')`
 	// A token that is used, still live and used longer ago than the grace was presented again: its family is stolen.
 	reuseSQL = `SELECT family::text FROM identity.token
 		WHERE digest = $1 AND kind = 'refresh' AND used_at IS NOT NULL AND used_at + $2::float8 * interval '1 second' < now()
-		  AND revoked_at IS NULL AND expires_at > now()`
+		  AND revoked_at IS NULL AND expires_at > now() AND client_id IS NOT DISTINCT FROM NULLIF($3::text, '')`
 	revokeFamily = `UPDATE identity.token SET revoked_at = now() WHERE family = $1 AND revoked_at IS NULL`
 )
 
 // insertPair writes the two rows in tx. aud is what the access token names.
 func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []string) (pair, error) {
-	ttl := m.accessTTL(ctx) // read once: the row and expires_in agree
+	ttl := m.capped(ctx, m.accessTTL(ctx), g.public, m.life.publicAccess) // read once: the row and expires_in agree
 	acc, accD, err := newToken(prefixAccess)
 	if err != nil {
 		return pair{}, err
+	}
+	accScopes := g.scopes
+	if g.narrowed != nil {
+		accScopes = g.narrowed
+	}
+	if _, err = tx.Exec(ctx, insAccess, accD, g.family, g.actor, accScopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID); err != nil {
+		return pair{}, err
+	}
+	// A client's token comes with a refresh token only when the user consented to offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
+	if g.client != "" && !slices.Contains(g.scopes, "offline_access") {
+		return pair{acc, "", ttl, accScopes}, nil
 	}
 	ref, refD, err := newToken(prefixRefresh)
 	if err != nil {
 		return pair{}, err
 	}
-	if _, err = tx.Exec(ctx, insAccess, accD, g.family, g.actor, g.scopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID); err != nil {
-		return pair{}, err
-	}
-	if _, err = tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, m.refreshIdle(ctx).Seconds(), m.refreshAbsolute(ctx).Seconds(),
+	idle, abs := m.capped(ctx, m.refreshIdle(ctx), g.public, m.life.publicIdle), m.capped(ctx, m.refreshAbsolute(ctx), g.public, m.life.publicAbsolute)
+	if _, err = tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, idle.Seconds(), abs.Seconds(),
 		g.kind, g.via, g.client, g.grantID); err != nil {
 		return pair{}, err
 	}
-	return pair{acc, ref, ttl, g.scopes}, nil
+	return pair{acc, ref, ttl, accScopes}, nil
 }
 
 func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
@@ -104,19 +116,41 @@ func newUUID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
 }
 
-var errTarget = errors.New("identity: the resource is not an audience of the token")
+var (
+	errTarget = errors.New("identity: the resource is not an audience of the token")
+	errScope  = errors.New("identity: the scope is not one the token has")
+)
 
 // rotate turns a refresh token into a new pair of its family. It is ONE transaction that reads and writes: of several rotations of one token
 // one wins, and one after a revoke of its family writes nothing. refused is "" for a rotation, "invalid_grant" or "invalid_target".
-func (m *Module) rotate(ctx context.Context, refresh, resource string) (p pair, refused string, err error) {
+func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string) (p pair, refused string, err error) {
 	d := digestOf(refresh)
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		p, refused = pair{}, ""
 		var g grant
 		var at time.Time
-		e := tx.QueryRow(ctx, rotateSQL, d).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.via, &g.client, &g.grantID)
+		e := tx.QueryRow(ctx, rotateSQL, d, clientID).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.via, &g.client, &g.grantID)
 		if e == nil {
 			g.authTime = &at // a refresh is not a login: the instant and the methods of the parent stay
+			if g.grantID != "" {
+				// A client's family is judged again, in THIS transaction, by what the client and the grant are now: the ceiling that was
+				// lowered, a scope the client or the grant lost, a client or a grant that is gone. Nothing of the first issue is trusted.
+				live, e := m.reconsider(ctx, tx, &g)
+				if e != nil {
+					return e
+				}
+				if !live { // the family is dead: it is revoked, and the answer is a refusal that commits
+					refused = "invalid_grant"
+					_, e = tx.Exec(ctx, revokeFamily, g.family)
+					return e
+				}
+			}
+			if len(narrow) > 0 { // RFC 6749 6: a scope may only narrow what the token has
+				if slices.ContainsFunc(narrow, func(sc string) bool { return !slices.Contains(g.scopes, sc) }) {
+					return errScope // rolls the use of the token back
+				}
+				g.narrowed = slices.Clone(narrow)
+			}
 			aud := g.aud
 			if resource != "" {
 				if !slices.Contains(aud, resource) {
@@ -132,7 +166,7 @@ func (m *Module) rotate(ctx context.Context, refresh, resource string) (p pair, 
 		}
 		refused = "invalid_grant"
 		var fam string
-		switch e = tx.QueryRow(ctx, reuseSQL, d, m.reuseGrace(ctx).Seconds()).Scan(&fam); {
+		switch e = tx.QueryRow(ctx, reuseSQL, d, m.reuseGrace(ctx).Seconds(), clientID).Scan(&fam); {
 		case e == nil: // the revoke commits although the answer is a refusal
 			_, e = tx.Exec(ctx, revokeFamily, fam)
 			return e
@@ -143,6 +177,9 @@ func (m *Module) rotate(ctx context.Context, refresh, resource string) (p pair, 
 	})
 	if errors.Is(err, errTarget) {
 		return pair{}, "invalid_target", nil
+	}
+	if errors.Is(err, errScope) {
+		return pair{}, "invalid_scope", nil
 	}
 	return p, refused, err
 }
@@ -174,40 +211,12 @@ func form(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 	return r.PostForm, true
 }
 
-// token is POST {Prefix}/token: grant_type=refresh_token&refresh_token=...[&resource=...].
-func (m *Module) token(w http.ResponseWriter, r *http.Request) {
-	f, ok := form(w, r)
-	if !ok {
-		return
-	}
-	if len(f["grant_type"]) != 1 || len(f["refresh_token"]) != 1 || len(f["resource"]) > 1 {
-		oauthError(w, http.StatusBadRequest, "invalid_request")
-		return
-	}
-	if f.Get("grant_type") != "refresh_token" {
-		oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
-		return
-	}
-	rt := f.Get("refresh_token")
-	if !shaped(rt, prefixRefresh) { // an access token or a key here is not a refresh token
-		oauthError(w, http.StatusBadRequest, "invalid_grant")
-		return
-	}
-	p, refused, err := m.rotate(r.Context(), rt, f.Get("resource"))
-	switch {
-	case err != nil:
-		unavailable(w, err)
-	case refused != "":
-		oauthError(w, http.StatusBadRequest, refused)
-	default:
-		w.Header().Set("Pragma", "no-cache")
-		writeJSON(w, http.StatusOK, p.json())
-	}
-}
-
 func (p pair) json() map[string]any {
-	return map[string]any{"access_token": p.access, "token_type": "Bearer", "expires_in": int(p.expiresIn / time.Second),
-		"refresh_token": p.refresh, "scope": strings.Join(p.scopes, " ")}
+	out := map[string]any{"access_token": p.access, "token_type": "Bearer", "expires_in": int(p.expiresIn / time.Second), "scope": strings.Join(p.scopes, " ")}
+	if p.refresh != "" {
+		out["refresh_token"] = p.refresh
+	}
+	return out
 }
 
 // revoke is POST {Prefix}/revoke: token=... It answers 200 for any token, known or not (RFC 7009 §2.2), and 503 when it could not write.
@@ -255,10 +264,10 @@ func revokeAllOf(ctx context.Context, tx pgx.Tx, userID string) error {
 const softDeleteKeys = `UPDATE api_keys SET deleted_at = now(), deleted_by = actor, updated_by = actor, updated_at = now(), version = version + 1
 	WHERE deleted_at IS NULL AND `
 
-// revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID):
-// a password change.
+// revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys, the caller's family (familyID) and the
+// families of the applications the user consented to (a grant is withdrawn by its own revoke): a password change.
 func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string) error {
-	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family <> $2 AND revoked_at IS NULL`, userID, familyID)
+	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family <> $2 AND client_id IS NULL AND revoked_at IS NULL`, userID, familyID)
 	return err
 }
 
@@ -267,7 +276,7 @@ const (
 	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
 )
 
-// Prune deletes the tokens that have expired, found by their expiry (an index), and the keys that have expired, pruneBatch rows a
+// Prune deletes the tokens that have expired, found by their expiry (an index), the keys that have expired and the authorization requests that have expired (consumed or not), pruneBatch rows a
 // statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
 // expiry. Call it now and then (a cron, a timer): nothing runs it for you.
@@ -276,6 +285,7 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 	for _, q := range []string{
 		`DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`,
 		`DELETE FROM api_keys WHERE id IN (SELECT id FROM api_keys WHERE expires_at < now() LIMIT $1)`,
+		`DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`,
 	} {
 		for {
 			var n int64

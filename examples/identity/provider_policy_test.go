@@ -1,0 +1,487 @@
+// The provider asked THROUGH the real policy engine: a z0 app with identity and contrib/policy, whose consent and client registration are rows of
+// the shipped templates z0/consent and z0/clients (testdata/seed.json, made by `z0policy expand`), never Go. Needs PostgreSQL (Z0_TEST_PG, default
+// 127.0.0.1:5464); the test is skipped when none answers, and fails when Z0_REQUIRE_PG is set.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/policy"
+	"github.com/agentum-cloud/z0/lifecycle"
+)
+
+const (
+	apiAudience = "https://api.example.com"
+	appCallback = "https://app.example.com/cb"
+	csrfCookie  = "__Host-z0_csrf"
+	annMail     = "ann@example.com"
+	bobMail     = "bob@example.com"
+	userSecret  = "correct horse battery"
+)
+
+// TestMain prints the DDL of the policy module's tables when the test binary is run as `ddl` (the way the outbox example makes its database).
+func TestMain(m *testing.M) {
+	if os.Getenv("IDENTITY_EXAMPLE_DDL") != "" {
+		schemas, err := appSchemas()
+		if err != nil {
+			panic(err)
+		}
+		z0.Run(schemas, policy.Options()...) // exits; the options add the table of the engine's operator log
+	}
+	os.Exit(m.Run())
+}
+
+// appSchemas are the example's resources and the policy module's.
+func appSchemas() ([]z0.Interface, error) {
+	all, err := policy.Schemas([]z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthGrant{}})
+	return append(all, identity.APIKey{}, identity.SigningKey{}), err // the module's two tables with no resource route are not in the catalogue
+}
+
+// newDatabase makes a database of its own with the tables of the app (the example's, the policy module's), the identity module's SQL and the policy module's, and returns a pool on it.
+func newDatabase(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	dsn := os.Getenv("Z0_TEST_PG")
+	if dsn == "" {
+		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
+	}
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		if os.Getenv("Z0_REQUIRE_PG") != "" {
+			t.Fatalf("no PostgreSQL at %s: %v", dsn, err)
+		}
+		t.Skipf("no PostgreSQL at %s: %v", dsn, err)
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	name := "z0_idpolicy_" + hex.EncodeToString(b[:])
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
+		_ = admin.Close(ctx)
+	})
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	cmd := exec.Command(os.Args[0], "ddl")
+	cmd.Env = append(os.Environ(), "IDENTITY_EXAMPLE_DDL=1")
+	ddl, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the ddl of the app: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(ddl)); err != nil {
+		t.Fatalf("apply the ddl: %v", err)
+	}
+	files, _ := filepath.Glob("../../contrib/identity/migrations/*.sql") // the module's SQL, after the tables z0 makes
+	for _, f := range files {
+		sql, _ := os.ReadFile(f)
+		if _, err := pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	mig, _ := fs.Glob(policy.Migrations(), "*.sql")
+	for _, f := range mig {
+		sql, _ := fs.ReadFile(policy.Migrations(), f)
+		if _, err := pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	return pool
+}
+
+// rig is a z0 app with the identity provider on and the policy engine in force, over a database of its own.
+type rig struct {
+	t    *testing.T
+	pool *pgxpool.Pool
+	h    http.Handler
+}
+
+// newRig starts the app. The policy in force is testdata/seed.json after edit changed its document (nil: as it is).
+func newRig(t *testing.T, edit func(doc map[string]any)) *rig {
+	t.Helper()
+	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the partial indexes of the modules' SQL are not declarations of z0
+	pool := newDatabase(t)
+	raw, err := os.ReadFile("testdata/seed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if edit != nil {
+		edit(doc)
+	}
+	raw, _ = json.Marshal(doc)
+	seed := filepath.Join(t.TempDir(), "seed.json")
+	if err := os.WriteFile(seed, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	ctx := context.Background()
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: apiAudience, Issuer: "http://localhost"},
+		identity.WithKeyEncryptionKey(kek), identity.WithScopes("notes:read", "notes:write"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	schemas, err := appSchemas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	people := func(context.Context) ([]lifecycle.Present, error) {
+		return []lifecycle.Present{{Actor: "ann", Kind: z0.KindPerson}}, nil // the admin the seed names: the lock-out test counts them
+	}
+	opts := append(m.Options(), policy.Options(policy.WithPopulation(people), policy.WithSeedFile(seed))...)
+	opts = append(opts, z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()))
+	app, err := z0.New(schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	r := &rig{t: t, pool: pool, h: app}
+	for _, mail := range []string{annMail, bobMail} {
+		if _, err := identity.AddUser(ctx, pool, mail, userSecret); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
+}
+
+func (r *rig) serve(req *http.Request) *httptest.ResponseRecorder {
+	req.Host = "localhost"
+	w := httptest.NewRecorder()
+	r.h.ServeHTTP(w, req)
+	return w
+}
+
+// api is a JSON call with a bearer token ("" for none).
+func (r *rig) api(token, method, path, body string) (int, string) {
+	r.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := r.serve(req)
+	return w.Code, w.Body.String()
+}
+
+// login is the API login: an access token of the person.
+func (r *rig) login(email string) string {
+	r.t.Helper()
+	st, body := r.api("", "POST", "/auth/login", fmt.Sprintf(`{"email":%q,"password":%q}`, email, userSecret))
+	var out struct {
+		Access string `json:"access_token"`
+	}
+	if st != 200 || json.Unmarshal([]byte(body), &out) != nil || out.Access == "" {
+		r.t.Fatalf("login of %s: %d %s", email, st, body)
+	}
+	return out.Access
+}
+
+func (r *rig) count(q string, args ...any) (n int) {
+	r.t.Helper()
+	if err := r.pool.QueryRow(context.Background(), q, args...).Scan(&n); err != nil {
+		r.t.Fatal(err)
+	}
+	return n
+}
+
+// browser keeps cookies and goes through the app, not through the module alone: the consent question is put to the engine of the app.
+type browser struct {
+	r       *rig
+	cookies map[string]string
+}
+
+func (r *rig) browser() *browser { return &browser{r, map[string]string{}} }
+
+func (b *browser) do(method, target string, form url.Values) *httptest.ResponseRecorder {
+	var body *strings.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	} else {
+		body = strings.NewReader("")
+	}
+	req := httptest.NewRequest(method, target, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	for k, v := range b.cookies {
+		req.AddCookie(&http.Cookie{Name: k, Value: v})
+	}
+	w := b.r.serve(req)
+	for _, c := range w.Result().Cookies() {
+		if c.MaxAge < 0 {
+			delete(b.cookies, c.Name)
+		} else {
+			b.cookies[c.Name] = c.Value
+		}
+	}
+	return w
+}
+
+func pkcePair() (verifier, challenge string) {
+	var raw [32]byte
+	_, _ = rand.Read(raw[:])
+	verifier = base64.RawURLEncoding.EncodeToString(raw[:])
+	d := sha256.Sum256([]byte(verifier))
+	return verifier, base64.RawURLEncoding.EncodeToString(d[:])
+}
+
+// walk is the round trip of a person at the authorization endpoint: login, then the consent page when it is shown, answered "approve". It
+// returns the code ("" when none was issued), whether the consent page was shown, and the last answer.
+func (b *browser) walk(email, clientID, challenge string) (code string, shown bool, last *httptest.ResponseRecorder) {
+	q := url.Values{"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {appCallback}, "state": {"st-1"}, "scope": {"notes:read"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	w := b.do("GET", "/authorize?"+q.Encode(), nil)
+	for range 6 {
+		loc := w.Header().Get("Location")
+		u, _ := url.Parse(loc)
+		switch {
+		case strings.HasPrefix(loc, "/login"):
+			b.do("GET", loc, nil)
+			w = b.do("POST", "/login", url.Values{"request": {u.Query().Get("request")}, "csrf": {b.cookies[csrfCookie]}, "username": {email}, "password": {userSecret}})
+		case strings.HasPrefix(loc, "/consent"):
+			shown = true
+			page := b.do("GET", loc, nil)
+			switch page.Code {
+			case http.StatusOK:
+				w = b.do("POST", "/consent", url.Values{"request": {u.Query().Get("request")}, "csrf": {b.cookies[csrfCookie]}, "decision": {"approve"}})
+			case http.StatusSeeOther: // a trusted client has no page: the answer is already the redirect
+				shown = false
+				w = page
+			default:
+				return "", shown, page
+			}
+		case strings.HasPrefix(loc, "/"):
+			w = b.do("GET", loc, nil)
+		default:
+			if u != nil {
+				code = u.Query().Get("code")
+			}
+			return code, shown, w
+		}
+	}
+	return "", shown, w
+}
+
+// redeem exchanges the code at the token endpoint as a public client.
+func (b *browser) redeem(clientID, code, verifier string) (int, map[string]any) {
+	w := b.do("POST", "/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {appCallback}, "code_verifier": {verifier}, "client_id": {clientID}})
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+// operatorClient registers a client as the operator does (the CLI's code): the API may not set a person ceiling or trusted.
+func (r *rig) operatorClient(name, ceiling string, trusted bool) string {
+	r.t.Helper()
+	id, _, err := identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: name, RedirectURIs: []string{appCallback},
+		Scopes: []string{"notes:read", "notes:write"}, Ceiling: ceiling, Trusted: trusted})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return id
+}
+
+// apiClient registers a client by the API as the person with this token.
+func (r *rig) apiClient(token, name, ceiling string) (int, string, string) {
+	r.t.Helper()
+	body := fmt.Sprintf(`{"name":%q,"redirect_uris":[%q],"allowed_scopes":"notes:read notes:write","kind_ceiling":%q}`, name, appCallback, ceiling)
+	st, out := r.api(token, "POST", "/oauth_clients", body)
+	var rec struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.Unmarshal([]byte(out), &rec)
+	return st, out, rec.ClientID
+}
+
+// outcome runs the whole round trip for a client and says what the provider did: the consent page, the code, the grant, the token.
+type outcome struct {
+	shown            bool
+	code             bool
+	grants, codeRows int
+	tokenKind, via   string
+	redeemStatus     int
+	location         string
+	accessRows       int
+}
+
+func (r *rig) try(email, clientID string) outcome {
+	r.t.Helper()
+	verifier, challenge := pkcePair()
+	b := r.browser()
+	code, shown, last := b.walk(email, clientID, challenge)
+	o := outcome{shown: shown, code: code != "", location: last.Header().Get("Location")}
+	o.grants = r.count(`SELECT count(*) FROM oauth_grants WHERE client_id = $1`, clientID)
+	o.codeRows = r.count(`SELECT count(*) FROM identity.token WHERE kind = 'code' AND client_id = $1`, clientID)
+	if code != "" {
+		o.redeemStatus, _ = b.redeem(clientID, code, verifier)
+		o.accessRows = r.count(`SELECT count(*) FROM identity.token WHERE kind = 'access' AND client_id = $1`, clientID)
+		_ = r.pool.QueryRow(context.Background(), `SELECT principal_kind, coalesce(via, '') FROM identity.token WHERE kind = 'access' AND client_id = $1 LIMIT 1`, clientID).Scan(&o.tokenKind, &o.via)
+	}
+	return o
+}
+
+// TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest: the rows of z0/clients say who registers a client and with what ceiling; a
+// person may make one for themselves with a ceiling of agent, never a person ceiling or a trusted one (the operator-only fields), and nobody
+// reads or changes the client of another.
+func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) {
+	r := newRig(t, nil)
+	ann, bob := r.login(annMail), r.login(bobMail)
+	if st, out := r.api("", "POST", "/oauth_clients", `{"name":"x"}`); st != 401 && st != 403 {
+		t.Errorf("no token registers a client: %d %s", st, out)
+	}
+	st, out, id := r.apiClient(ann, "Ann's agent app", "agent")
+	if st != 201 || id == "" {
+		t.Fatalf("a person registers a client with a ceiling of agent: %d %s", st, out)
+	}
+	var owner string
+	if err := r.pool.QueryRow(context.Background(), `SELECT owner FROM oauth_clients WHERE client_id = $1`, id).Scan(&owner); err != nil || owner == "" {
+		t.Errorf("the client records its owner: %q %v", owner, err)
+	}
+	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st < 400 || !strings.Contains(out, "operator_only") {
+		t.Errorf("a person ceiling is the operator's: %d %s", st, out)
+	}
+	st, out = r.api(ann, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"Trusted","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","trusted":true}`, appCallback))
+	if st < 400 || !strings.Contains(out, "operator_only") {
+		t.Errorf("trusted is the operator's: %d %s", st, out)
+	}
+	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE name IN ('Elevated', 'Trusted')`); n != 0 {
+		t.Errorf("a refused registration left %d rows", n)
+	}
+	if st, out := r.api(ann, "GET", "/oauth_clients/"+rowID(r, id), ""); st != 200 {
+		t.Errorf("the owner reads the client: %d %s", st, out)
+	}
+	if st, out := r.api(bob, "GET", "/oauth_clients/"+rowID(r, id), ""); st == 200 {
+		t.Errorf("another person reads the client: %d %s", st, out)
+	}
+	if st, out := r.api(bob, "PATCH", "/oauth_clients/"+rowID(r, id), `{"name":"mine now"}`); st == 200 {
+		t.Errorf("another person changes the client: %d %s", st, out)
+	}
+}
+
+func rowID(r *rig, clientID string) (id string) {
+	r.t.Helper()
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1`, clientID).Scan(&id); err != nil {
+		r.t.Fatal(err)
+	}
+	return id
+}
+
+// TestConsentIsAskedOfTheEngineAndItsRowsDecide walks the code grant for each kind of client against the shipped rows of z0/consent: a person
+// consents (kind person), an agent client within its ceiling consents as an agent, a client whose ceiling is service is asked as a service and
+// the shipped rows have none for it, so it is closed: no grant, no code. A trusted client skips the page and still asks.
+func TestConsentIsAskedOfTheEngineAndItsRowsDecide(t *testing.T) {
+	r := newRig(t, nil)
+	ann := r.login(annMail)
+	st, out, agentApp := r.apiClient(ann, "Agent app", "agent")
+	if st != 201 {
+		t.Fatalf("register: %d %s", st, out)
+	}
+	cases := []struct {
+		name, client       string
+		wantCode, wantPage bool
+		wantKind           string
+	}{
+		{"a person ceiling: the person consents", r.operatorClient("Person app", "person", false), true, true, "person"},
+		{"an agent ceiling: asked as an agent, within it", agentApp, true, true, "agent"},
+		{"a service ceiling: asked as a service, closed", r.operatorClient("Service app", "service", false), false, true, ""},
+		{"a trusted client skips the page", r.operatorClient("First party", "person", true), true, false, "person"},
+		{"a trusted client still asks: a service ceiling is closed (it has the page, and approving it gives nothing)", r.operatorClient("First party service", "service", true), false, true, ""},
+	}
+	for _, c := range cases {
+		o := r.try(annMail, c.client)
+		if o.code != c.wantCode || o.shown != c.wantPage {
+			t.Errorf("%s: code %v page %v, want code %v page %v (%s)", c.name, o.code, o.shown, c.wantCode, c.wantPage, o.location)
+		}
+		if c.wantCode {
+			if o.grants != 1 || o.codeRows != 1 || o.redeemStatus != 200 || o.tokenKind != c.wantKind || o.via != c.client {
+				t.Errorf("%s: %+v, want a grant, a code, a token of kind %s via the client", c.name, o, c.wantKind)
+			}
+			continue
+		}
+		if o.grants != 0 || o.codeRows != 0 || o.accessRows != 0 || strings.Contains(o.location, "code=") {
+			t.Errorf("%s: a refused consent left %+v", c.name, o)
+		}
+	}
+}
+
+// TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling cuts one row at a time from z0/consent: with no person row a client
+// of ceiling person is closed (it is asked as a person) while a client of ceiling agent still gets its grant (asked as an agent, by the agent
+// row); with no agent row it is the other way round.
+func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *testing.T) {
+	without := func(row string) func(map[string]any) {
+		return func(doc map[string]any) {
+			for _, tb := range doc["tables"].([]any) {
+				if tb := tb.(map[string]any); tb["key"] == "consent-oauth_grant" {
+					rows := tb["rows"].([]any)
+					tb["rows"] = slices.DeleteFunc(rows, func(x any) bool { return x.(map[string]any)["key"] == row })
+				}
+			}
+		}
+	}
+	for _, c := range []struct{ cut, closed, open string }{
+		{"person-consents", "person", "agent"},
+		{"agent-consents", "agent", "person"},
+	} {
+		r := newRig(t, without(c.cut))
+		if o := r.try(annMail, r.operatorClient("closed", c.closed, false)); o.code || o.grants != 0 || o.codeRows != 0 {
+			t.Errorf("without %s a client of ceiling %s is refused: %+v", c.cut, c.closed, o)
+		}
+		if o := r.try(annMail, r.operatorClient("open", c.open, false)); !o.code || o.grants != 1 || o.tokenKind != c.open {
+			t.Errorf("without %s a client of ceiling %s is allowed: %+v", c.cut, c.open, o)
+		}
+	}
+}
+
+// TestWithNoRuleForGrantsEveryConsentIsRefused: a policy whose tables do not name the grants closes them (and a trusted client does not open them).
+func TestWithNoRuleForGrantsEveryConsentIsRefused(t *testing.T) {
+	r := newRig(t, func(doc map[string]any) {
+		doc["tables"] = slices.DeleteFunc(doc["tables"].([]any), func(x any) bool { return x.(map[string]any)["key"] == "consent-oauth_grant" })
+		doc["templates"] = slices.DeleteFunc(doc["templates"].([]any), func(x any) bool { return x.(map[string]any)["name"] == "z0/consent" })
+	})
+	for _, c := range []struct {
+		name    string
+		trusted bool
+	}{{"asking", false}, {"trusted", true}} {
+		if o := r.try(annMail, r.operatorClient(c.name, "person", c.trusted)); o.code || o.grants != 0 || o.codeRows != 0 || o.accessRows != 0 {
+			t.Errorf("%s client with no rule for the grants: %+v", c.name, o)
+		}
+	}
+	if n := r.count(`SELECT count(*) FROM oauth_grants`); n != 0 {
+		t.Errorf("%d grants without a rule", n)
+	}
+}

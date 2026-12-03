@@ -12,7 +12,10 @@ import (
 
 // lifetimes are the settings of the token lifetimes. Their defaults are the With...TTL options (the built-in ones when none is given); the
 // bounds stretch to hold the default, so an option never makes the start refuse.
-type lifetimes struct{ access, idle, absolute, grace *z0.Setting[time.Duration] }
+type lifetimes struct {
+	access, idle, absolute, grace            *z0.Setting[time.Duration]
+	publicAccess, publicIdle, publicAbsolute *z0.Setting[time.Duration] // the caps of a public client's tokens
+}
 
 func newLifetimes(o options) lifetimes {
 	set := func(key, doc string, def, lo, hi time.Duration) *z0.Setting[time.Duration] {
@@ -20,15 +23,18 @@ func newLifetimes(o options) lifetimes {
 	}
 	const day = 24 * time.Hour
 	return lifetimes{
-		access:   set("identity.token.access_ttl", "How long an access token lives.", o.access, time.Minute, day),
-		idle:     set("identity.token.idle_ttl", "How long a refresh token lives unused.", o.idle, time.Hour, 365*day),
-		absolute: set("identity.token.absolute_ttl", "How long a login's family of refresh tokens lives at most, counted from the login.", o.absolute, time.Hour, 3*365*day),
-		grace:    set("identity.token.reuse_grace", "How long after its use a refresh token is only refused; presented later, its family is revoked.", o.grace, 0, time.Hour),
+		access:         set("identity.token.access_ttl", "How long an access token lives.", o.access, time.Minute, day),
+		idle:           set("identity.token.idle_ttl", "How long a refresh token lives unused.", o.idle, time.Hour, 365*day),
+		absolute:       set("identity.token.absolute_ttl", "How long a login's family of refresh tokens lives at most, counted from the login.", o.absolute, time.Hour, 3*365*day),
+		publicAccess:   set("identity.token.public_access_ttl", "The most an access token of a public client (no secret: it cannot prove who it is) lives; the shorter of this and identity.token.access_ttl.", 5*time.Minute, time.Minute, day),
+		publicIdle:     set("identity.token.public_idle_ttl", "The most a refresh token of a public client lives unused; the shorter of this and identity.token.idle_ttl.", 7*day, time.Hour, 365*day),
+		publicAbsolute: set("identity.token.public_absolute_ttl", "The most a family of refresh tokens of a public client lives, counted from the login; the shorter of this and identity.token.absolute_ttl.", 30*day, time.Hour, 3*365*day),
+		grace:          set("identity.token.reuse_grace", "How long after its use a refresh token is only refused; presented later, its family is revoked.", o.grace, 0, time.Hour),
 	}
 }
 
 func (l lifetimes) all() []z0.AnySetting {
-	return []z0.AnySetting{l.access, l.idle, l.absolute, l.grace}
+	return []z0.AnySetting{l.access, l.idle, l.absolute, l.grace, l.publicAccess, l.publicIdle, l.publicAbsolute}
 }
 
 // The lifetimes read at the moment of an issue: the stored setting, or the default (the option) when the context is not the app's or
@@ -55,3 +61,11 @@ func newThrottleSettings() throttleSettings {
 }
 
 func (t throttleSettings) all() []z0.AnySetting { return []z0.AnySetting{t.attempts, t.window} }
+
+// capped is d, or the setting limit when the tokens are a public client's and it is the shorter.
+func (m *Module) capped(ctx context.Context, d time.Duration, public bool, limit *z0.Setting[time.Duration]) time.Duration {
+	if public {
+		return min(d, limit.Get(ctx))
+	}
+	return d
+}

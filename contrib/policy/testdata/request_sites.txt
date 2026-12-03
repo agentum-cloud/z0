@@ -35,3 +35,4 @@ contrib/flow/version.go:adoptedFrom # reads req.Outer into a local
 internal/storetest/hook.go:runHookAPI # the fixture of the shared store suite: its own rule and hook, the policy engine is not wired in it
 internal/storetest/outbox_match.go:matchSides # the fixture of the shared store suite: its own Match, the policy engine is not wired in it
 contrib/settings/settings.go:propose # reads req.Old into a local; it writes the record it makes, not the request
+contrib/identity/consent_ask.go:allowedConsent.MayConsent # asks z0.Allowed, which builds the request by internal/engine/policy.go:request (covered); the Principal is an actor with a token of kind person, agent or service, no via, create: a class possible() admits

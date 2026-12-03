@@ -137,6 +137,9 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	case p.Claims["token_kind"] != "access" || tokenID == "": // a key never makes a key, whoever the policy would let (its minter's chain is not recorded yet)
 		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
 		return
+	case fromClient(p): // a key made by a grant's token would outlive the consent: the keys scope is never given to a client, and its token makes none
+		problem(w, http.StatusForbidden, "forbidden", "a token issued to an application does not make a key: sign in", 0)
+		return
 	case !slices.Contains(p.Scopes, keysScope):
 		insufficient(w, keysScope)
 		return

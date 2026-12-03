@@ -68,7 +68,7 @@ func TestTheTokenPrincipalMigrationKeepsLiveTokensAndKeys(t *testing.T) {
 	}
 }
 
-// A login writes the kind person and no via, client or grant; the Principal reads both from the row; a refresh passes all four on.
+// A login writes the kind person and no via, client or grant; the Principal reads both from the row; a refresh passes them on (a family hung on a grant is judged again by the client and the grant: see the provider tests).
 func TestAnAccessTokenIsForTheKindItsRowStores(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -78,7 +78,7 @@ func TestAnAccessTokenIsForTheKindItsRowStores(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE principal_kind = 'person' AND via IS NULL AND client_id IS NULL AND grant_id IS NULL`); n != 2 {
 		t.Fatalf("a login wrote %d rows of a person with nothing else, want 2", n)
 	}
-	r.exec(t, `UPDATE identity.token SET principal_kind = 'agent', via = 'client-1', client_id = 'client-1', grant_id = gen_random_uuid()
+	r.exec(t, `UPDATE identity.token SET principal_kind = 'agent', via = 'client-1'
 		WHERE family = (SELECT family FROM identity.token LIMIT 1)`)
 	if p, err := r.m.Verify(ctx, acc); err != nil || p.Kind != z0.KindAgent || p.Via != "client-1" {
 		t.Fatalf("an agent's token: %+v %v", p, err)
@@ -90,7 +90,7 @@ func TestAnAccessTokenIsForTheKindItsRowStores(t *testing.T) {
 	if p, err := r.m.Verify(ctx, s(next, "access_token")); err != nil || p.Kind != z0.KindAgent || p.Via != "client-1" {
 		t.Fatalf("the rotated token lost who it is for: %+v %v", p, err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE principal_kind = 'agent' AND via = 'client-1' AND client_id = 'client-1' AND grant_id IS NOT NULL`); n != 4 {
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE principal_kind = 'agent' AND via = 'client-1' AND client_id IS NULL AND grant_id IS NULL`); n != 4 {
 		t.Errorf("%d rows carry the kind, via, client and grant, want the two of the login and the two of the rotation", n)
 	}
 	r.exec(t, `UPDATE identity.token SET principal_kind = 'service'`)
