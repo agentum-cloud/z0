@@ -78,14 +78,15 @@ and `Config.Resource/mcp` in its audience, and carries every scope of the module
 become `Principal.Scopes` as they are, so a `Rule` reads them with `z0.PrincipalFrom` and z0 never checks them for you. The row also keeps
 `auth_time` (the login) and `amr` (`["pwd"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 
-Set `Config.Tokens` instead to issue the login's token yourself (no refresh token then, and `Resource` is optional); the rest still works for
-the tokens of the module.
+The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`,
+`identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Options()` declares: with `contrib/settings` wired, a stored value
+changes them live and wins over the option; without it the options are the values.
 
 **Verify** (`id.Verify`, a `z0.Verifier`) takes an access token or a key. A refresh token and a token with another prefix are refused before
 any query; otherwise one indexed `SELECT` by the digest, in the autocommit of the pool: no cache (a revoke stops a token at once), no wait for
 an open write transaction, and a pool or context error is returned as it is (z0 answers 503, never anonymous). A token is valid while its row
 is not revoked or expired and its user is not disabled or deleted (one statement: disabling a user stops all their tokens and keys).
-`Claims["token_kind"]` is `"access"` or `"key"`, `Claims["token_id"]` the id of the row. `Principal.Kind` is `z0.KindPerson` for a login, the key's own `agent` or `service` for a key
+`Claims["token_kind"]` is `"access"` or `"key"`, `Claims["token_id"]` the id of the row. `Principal.Kind` and `Principal.Via` are the ones the row stores (`principal_kind`, `via`): a login is `z0.KindPerson` with no `Via`, and a row with any other word is refused; for a key it is the key's own `agent` or `service`
 (and an agent key sets `Principal.Via` to the key's id), and `z0.KindUnknown` for a key made before the kind existed (a NULL `kind`): it must be made again, see "Upgrading from v0.3.0" in docs/identity.md. A key's `last_used_at` is written at most once a
 minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
 serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.
@@ -127,7 +128,7 @@ The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under 
 API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
 spaces. The key and its digest are in no column of it (the digest is in `identity.key_digest`).
 
-`Prune(ctx)` deletes, `1000` rows at a time, the rows of the families with no live refresh token and the expired keys. Nothing calls it for
+`Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired and the expired keys; it never deletes a live token. Nothing calls it for
 you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
 
 **For flows that ask for a recent login** (a password change, a mail change): a key's Principal has no `auth_time` and no `amr`, so treat a missing `auth_time` as stale and refuse `Claims["token_kind"] == "key"`.
@@ -138,7 +139,7 @@ here and wired by the password reset and change flows.
 
 ## Login and signup
 
-`POST /login` `{"email","password"}`: 200 `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}` (only the first three with your own `Tokens`), or 401 `invalid_credentials` with the **same**
+`POST /login` `{"email","password"}`: 200 `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}` or 401 `invalid_credentials` with the **same**
 body for a wrong password, an unknown email, a disabled user and an unverified one; 429 `too_many_attempts` with `Retry-After`; 503
 when a decision cannot be made (a database error: the module fails closed, it never admits what it could not count).
 

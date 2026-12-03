@@ -232,7 +232,7 @@ A module has its own `go.mod` and its tests run in its own module, so this file 
 
 | Surface | Tier | Pinned by | Note |
 |---|---|---|---|
-| The Go names of contrib/identity | Not promised | none | `New`, `Config` and its members, the methods of `Module` (`Population` among them), `User`, `APIKey`, `Message`, `Sender`, `TokenIssuer`, the options `WithScopes WithAccessTTL WithRefreshTTL WithReuseGrace WithMaxKeyTTL`, `Migrations`, `Owns`, `EmailKey`, `ErrEmailTaken`, the purposes |
+| The Go names of contrib/identity | Not promised | none | `New`, `Config` and its members, the methods of `Module` (`Population` among them), `User`, `APIKey`, `Message`, `Sender`, the options `WithScopes WithAccessTTL WithRefreshTTL WithReuseGrace WithMaxKeyTTL`, `Migrations`, `Owns`, `EmailKey`, `ErrEmailTaken`, the purposes |
 | The routes of the module under its prefix | Not promised | none | `POST` `/signup /login /otp /otp/verify /token /revoke /keys /password /email`; bodies and statuses as docs/identity.md; held by TestKeyAsBearerEndToEnd, TestVerifyEffects, TestLifecycle and the end-to-end test of examples/identity; the best candidates to promote at v0.3.0: `/login`, `/token`, `/revoke`, `/otp/verify` |
 | The error codes of the module | Not promised | none | `invalid_credentials invalid_code too_many_attempts login_required email_taken` (problems), `invalid_grant invalid_target` (OAuth shape on `/token`); promote with the routes |
 | The token formats and the scope | Not promised | none | the prefixes `z0at_ z0rt_ z0k_` (the module's `Owns` and clients dispatch on them), the scope `identity:keys`, the claims `token_kind token_id auth_time amr`; held by TestKindSeparation |

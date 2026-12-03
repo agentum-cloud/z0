@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -114,16 +113,9 @@ func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
 	return pool
 }
 
-// tokens is the TokenIssuer of the tests: the token is "t-<user id>".
-type tokens struct{}
-
-func (tokens) Issue(_ context.Context, id string) (string, time.Duration, error) {
-	return "t-" + id, time.Hour, nil
-}
-
 func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
 	t.Helper()
-	cfg := Config{Prefix: "/auth", Tokens: tokens{}, SignupOpen: true}
+	cfg := Config{Prefix: "/auth", Resource: "https://api.example.com", SignupOpen: true}
 	if edit != nil {
 		edit(&cfg)
 	}

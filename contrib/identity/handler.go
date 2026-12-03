@@ -199,25 +199,14 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	m.session(w, r, acct.ID, "pwd")
 }
 
-// session answers 200 with the tokens of a login of the user, made with the method amr ("pwd", "otp"): the module's own pair, or what
-// Config.Tokens issues.
+// session answers 200 with the tokens of a login of the user, made with the method amr ("pwd", "otp").
 func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string) {
-	if m.cfg.Tokens == nil {
-		p, err := m.loginPair(r.Context(), userID, amr)
-		if err != nil {
-			busy(w, "issuing a token failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, p.json())
-		return
-	}
-	token, exp, err := m.cfg.Tokens.Issue(r.Context(), userID)
+	p, err := m.loginPair(r.Context(), userID, amr)
 	if err != nil {
-		slog.Error("identity: issuing a token failed", "error", err)
-		problem(w, http.StatusInternalServerError, "internal_error", "the token could not be issued", 0)
+		busy(w, "issuing a token failed", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": token, "token_type": "Bearer", "expires_in": int(exp / time.Second)})
+	writeJSON(w, http.StatusOK, p.json())
 }
 
 // rehash replaces a hash made with other parameters, compare-and-swap: a password changed in between is left alone. The hash is made

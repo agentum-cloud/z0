@@ -59,7 +59,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 			t.Fatal(err)
 		}
 	}
-	cfg := identity.Config{Prefix: "/auth", Tokens: identity.Tokens{}, SignupOpen: true}
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}
 	if edit != nil {
 		edit(&cfg)
 	}

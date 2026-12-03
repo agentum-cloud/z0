@@ -23,20 +23,20 @@ func TestTheDocumentedUpgradeOfTheKeyKind(t *testing.T) {
 	_, tk := r.user(t, "up@example.com")
 	acc := s(tk, "access_token")
 	old := r.mint(t, acc, mintBodyOf("agent"), 201)
-	// the database of the release before the kind: no column
-	if _, err := r.pool.Exec(ctx, `ALTER TABLE identity.key_digest DROP COLUMN kind`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "key_digest.kind") {
+	// the database of the release before the kind: no column (and none of the later ones)
+	previousRelease(t, r.pool)
+	if _, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity.Migrations()") {
 		t.Fatalf("New on the old database: %v", err)
 	}
-	// step 1: apply the file
-	sql, err := fs.ReadFile(identity.Migrations(), "20261202000000_identity_key_kind.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.pool.Exec(ctx, string(sql)); err != nil {
-		t.Fatal(err)
+	// step 1: apply the files, in order
+	for _, f := range []string{"20261202000000_identity_key_kind.sql", "20261203000000_identity_token_principal.sql", "20261203000001_identity_token_validate.sql", "20261203000002_identity_token_expires_index.sql"} {
+		sql, err := fs.ReadFile(identity.Migrations(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	m, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource})
 	if err != nil {

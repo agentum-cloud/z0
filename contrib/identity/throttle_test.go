@@ -15,18 +15,18 @@ import (
 	"time"
 )
 
-// counting is a TokenIssuer that counts the logins that got through: one per verified password.
-type counting struct{ n atomic.Int32 }
+// counting counts the logins that got through: one access token row per verified password (a closed pool wrote none).
+type counting struct{ m *Module }
 
-func (c *counting) Issue(_ context.Context, id string) (string, time.Duration, error) {
-	c.n.Add(1)
-	return "t-" + id, time.Hour, nil
+func (c counting) Load() (n int) {
+	_ = c.m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.token WHERE kind = 'access'`).Scan(&n)
+	return n
 }
 
-func newCounting(t *testing.T) (*Module, *counting) {
+func newCounting(t *testing.T) (*Module, counting) {
 	t.Helper()
-	c := &counting{}
-	return newModule(t, newDB(t, nil), func(cfg *Config) { cfg.Tokens = c }), c
+	m := newModule(t, newDB(t, nil), nil)
+	return m, counting{m}
 }
 
 // attempts counts the rows of a key.
@@ -101,7 +101,7 @@ func TestThrottleRace(t *testing.T) {
 		if judged > 5 || got[429] != 64-judged || len(got) > 2 {
 			t.Errorf("right=%v: judged %d, statuses %v", right, judged, got)
 		}
-		if n := int(tok.n.Load()); n != got[200] || n > 5 {
+		if n := int(tok.Load()); n != got[200] || n > 5 {
 			t.Errorf("right=%v: the verifier passed %d logins, %d answered 200", right, n, got[200])
 		}
 	}
@@ -122,8 +122,8 @@ func TestThrottleFailsClosed(t *testing.T) {
 		}
 	}
 	c, body, hdr := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword))
-	if c != 503 || !strings.Contains(body, "unavailable") || hdr.Get("Retry-After") == "" || tok.n.Load() != 0 {
-		t.Errorf("a failing count: %d %s (tokens %d)", c, body, tok.n.Load())
+	if c != 503 || !strings.Contains(body, "unavailable") || hdr.Get("Retry-After") == "" || tok.Load() != 0 {
+		t.Errorf("a failing count: %d %s (tokens %d)", c, body, tok.Load())
 	}
 	if c, _, _ := post(m, "/auth/signup", "192.0.2.2:1", cr("new@example.com", goodPassword)); c != 503 {
 		t.Errorf("signup with a failing count: %d", c)
@@ -147,8 +147,8 @@ func TestThrottleInsertFailsClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword)); c != 503 || tok.n.Load() != 0 {
-		t.Errorf("a failing insert: %d, tokens %d", c, tok.n.Load())
+	if c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword)); c != 503 || tok.Load() != 0 {
+		t.Errorf("a failing insert: %d, tokens %d", c, tok.Load())
 	}
 }
 
@@ -158,8 +158,8 @@ func TestThrottleStoppedPool(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	m.pool.Close()
 	c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword))
-	if c != 503 || tok.n.Load() != 0 {
-		t.Errorf("stopped pool: %d, tokens %d", c, tok.n.Load())
+	if c != 503 || tok.Load() != 0 {
+		t.Errorf("stopped pool: %d, tokens %d", c, tok.Load())
 	}
 }
 

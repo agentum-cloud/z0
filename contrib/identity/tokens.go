@@ -69,7 +69,7 @@ func (m *Module) Issuer() string { return m.cfg.Resource + m.cfg.Prefix }
 // The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
 // transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted.
 const (
-	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr
+	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, '')
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
@@ -86,23 +86,28 @@ const (
 // that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
 // (z0 answers 503): never anonymous. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
-// ("access" or "key"), "token_id" and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token is a person's;
-// a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
+// ("access" or "key"), "token_id" and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
+// and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
 // [z0.KindUnknown] until it is minted again.
 func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
 	switch {
 	case shaped(token, prefixAccess):
-		var id, actor string
+		var id, actor, stored, via string
 		var scopes, aud, amr []string
 		var authTime time.Time
-		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr)
+		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}
 		if err != nil {
 			return z0.Principal{}, err
 		}
-		return z0.Principal{Actor: actor, Scopes: scopes, Audience: aud, Kind: z0.KindPerson, Claims: map[string]any{
+		kind := z0.ParseKind(stored)
+		if kind == z0.KindUnknown { // fails closed: a kind this release does not know is nobody's
+			slog.Error("identity: an access token row stores a kind that is not one", "token_id", id, "principal_kind", stored)
+			return z0.Principal{}, invalidToken()
+		}
+		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, Claims: map[string]any{
 			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr}}, nil
 	case shaped(token, prefixKey):
 		var id, actor, scopes, aud, kind string

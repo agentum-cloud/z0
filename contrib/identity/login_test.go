@@ -24,16 +24,16 @@ func TestLoginRequiresAVerifiedEmail(t *testing.T) {
 	if wc != 401 || uc != 401 || nc != 401 || ubody != wbody || nbody != wbody || !strings.Contains(wbody, "invalid_credentials") {
 		t.Fatalf("wrong %d %s; unverified %d %s; unknown %d %s", wc, wbody, uc, ubody, nc, nbody)
 	}
-	if c, body, _ := post(m, "/auth/login", "192.0.2.4:1", cr("verified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "t-"+id) {
-		t.Errorf("verified: %d %s", c, body)
+	if c, body, _ := post(m, "/auth/login", "192.0.2.4:1", cr("verified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "z0at_") {
+		t.Errorf("verified %s: %d %s", id, c, body)
 	}
 }
 
 func TestLoginOfAnUnverifiedUserWhenAllowed(t *testing.T) {
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.AllowUnverifiedLogin = true })
 	id := signed(t, m, "unverified@example.com", goodPassword, false)
-	if c, body, _ := post(m, "/auth/login", "192.0.2.1:1", cr("unverified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "t-"+id) {
-		t.Errorf("%d %s", c, body)
+	if c, body, _ := post(m, "/auth/login", "192.0.2.1:1", cr("unverified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "z0at_") {
+		t.Errorf("%s: %d %s", id, c, body)
 	}
 }
 

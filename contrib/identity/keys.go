@@ -149,7 +149,7 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		problem(w, http.StatusBadRequest, "invalid_record", msg, 0)
 		return
 	}
-	ref := m.judge(r, next, p.Actor, b)
+	ref := m.askKey(r, next, p.Actor, b)
 	switch {
 	case ref != nil:
 		problem(w, ref.status, ref.code, ref.detail, 0)
@@ -184,15 +184,22 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	}
 }
 
-// judge asks the policy whether the caller may make this key: a dry run of the create through the API with the caller's own credentials, so
-// the rows see the caller's kind, token and agent chain as they do for any request. ref is the refusal when the policy says no, there is none
-// (the keys are closed) or it cannot answer.
-func (m *Module) judge(r *http.Request, next http.Handler, caller string, b mintBody) (ref *refusal) {
+// askKey asks the policy whether the caller may make this key.
+func (m *Module) askKey(r *http.Request, next http.Handler, caller string, b mintBody) *refusal {
 	rec := map[string]any{"name": b.Name, "actor": caller, "prefix": "z0k_dryrun", "scopes": strings.Join(b.Scopes, " "), "audience": strings.Join(b.Audience, " "), "kind": b.Kind}
 	if b.ExpiresAt != nil {
 		rec["expires_at"] = b.ExpiresAt
 	}
-	body, _ := json.Marshal(map[string]any{"dry_run": true, "operations": []any{map[string]any{"resource": "api_keys", "op": "create", "body": rec}}})
+	return ask(r, next, map[string]any{"resource": "api_keys", "op": "create", "body": rec},
+		"no rule lets this caller make a key; with no policy the keys are closed: contrib/policy, z0/keys", "a key could not be made")
+}
+
+// ask asks the policy whether the caller of r may do op, one operation of /batch ({resource, op, body, ...}): a dry run through the API
+// with the caller's own credentials, so the rows see the caller's kind, token and agent chain as they do for any request. ref is nil when
+// the policy allows it, and otherwise the refusal: forbidden (denied is its text) when the policy says no or there is none (the
+// resource is closed), unauthorized without a token, unavailable (failed is its text) when it cannot answer.
+func ask(r *http.Request, next http.Handler, op map[string]any, denied, failed string) (ref *refusal) {
+	body, _ := json.Marshal(map[string]any{"dry_run": true, "operations": []any{op}})
 	q := r.Clone(context.WithValue(r.Context(), dryKey{}, true))
 	q.Method, q.URL.Path, q.URL.RawQuery, q.RequestURI = http.MethodPost, "/batch", "", ""
 	q.Body, q.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
@@ -208,10 +215,10 @@ func (m *Module) judge(r *http.Request, next http.Handler, caller string, b mint
 	case c == http.StatusUnauthorized:
 		return &refusal{status: c, code: "unauthorized", detail: "a token is needed"}
 	case c == http.StatusForbidden || c == http.StatusNotFound:
-		return &refusal{status: http.StatusForbidden, code: "forbidden", detail: "no rule lets this caller make a key; with no policy the keys are closed: contrib/policy, z0/keys"}
+		return &refusal{status: http.StatusForbidden, code: "forbidden", detail: denied}
 	}
-	slog.Error("identity: the policy could not be asked about a key", "status", rr.Code)
-	return &refusal{status: http.StatusServiceUnavailable, code: "unavailable", detail: "a key could not be made"}
+	slog.Error("identity: the policy could not be asked", "status", rr.Code)
+	return &refusal{status: http.StatusServiceUnavailable, code: "unavailable", detail: failed}
 }
 
 type minted struct {

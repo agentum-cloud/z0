@@ -26,6 +26,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// newestMigration is the file whose columns New looks for: it is the last of Migrations().
+const newestMigration = "20261203000002_identity_token_expires_index.sql"
+
 //go:embed migrations/*.sql
 var migrations embed.FS
 
@@ -46,6 +49,7 @@ type Module struct {
 	dummy string
 	stop  context.CancelFunc
 	done  chan struct{}
+	life  lifetimes
 	live  atomic.Bool
 	bg    context.Context // ends at Close: the context of a Sender call
 	slots chan struct{}   // the Sender calls in flight
@@ -61,29 +65,21 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range []string{"public.users", "public.api_keys", "identity.password", "identity.attempt", "identity.token", "identity.key_digest"} {
-		var ok bool
-		if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, t).Scan(&ok); err != nil {
-			return nil, fmt.Errorf("identity: %w", err)
-		}
-		if !ok {
-			return nil, fmt.Errorf("identity: the table %s does not exist: copy identity.Migrations() into the migration directory and apply it", t)
-		}
-	}
-	var ok bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'key_digest' AND column_name = 'kind')`).Scan(&ok); err != nil {
+	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
+	// which its first file references, with them) and the column kind of the resource APIKey, which the app generates.
+	var migrated, keyKind bool
+	if err := pool.QueryRow(ctx, `SELECT
+		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid),
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind')`).Scan(&migrated, &keyKind); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
-	if !ok {
-		return nil, errors.New("identity: the column identity.key_digest.kind does not exist: apply 20261202000000_identity_key_kind.sql of identity.Migrations()")
+	if !migrated {
+		return nil, errors.New("identity: the schema identity is missing or old: copy identity.Migrations() into the migration directory and apply it (the newest file is " + newestMigration + ")")
 	}
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind')`).Scan(&ok); err != nil {
-		return nil, fmt.Errorf("identity: %w", err)
-	}
-	if !ok {
+	if !keyKind {
 		return nil, errors.New("identity: the column public.api_keys.kind does not exist: run z0 migrate diff and apply it (the resource APIKey has a field kind)")
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -111,11 +107,11 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface { return []z0.Interface{User{}, APIKey{}} }
 
-// Options are what the application passes to z0.New or z0.Run for the routes: z0.WithPublic and z0.WithDocs for the routes that need
+// Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes): z0.WithPublic and z0.WithDocs for the routes that need
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes)}
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(m.life.all()...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

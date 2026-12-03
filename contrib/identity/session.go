@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // A grant is what a pair of tokens carries; the refresh token carries all of it, the access token may name fewer audiences.
@@ -25,6 +27,8 @@ type grant struct {
 	scopes, aud   []string
 	amr           []string
 	authTime      *time.Time // nil: now, a login
+	// who the tokens are for: kind is "person" for a login; via, client and grantID are "" when none (the row stores NULL)
+	kind, via, client, grantID string
 }
 
 // pair is an access and a refresh token, as the client gets them.
@@ -35,17 +39,20 @@ type pair struct {
 }
 
 const (
-	insAccess = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
-		VALUES ($1, gen_random_uuid(), 'access', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7, now() + $8::float8 * interval '1 second')`
+	insAccess = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
+		VALUES ($1, gen_random_uuid(), 'access', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7, now() + $8::float8 * interval '1 second',
+		  $9, NULLIF($10::text, ''), NULLIF($11::text, ''), NULLIF($12::text, '')::uuid)`
 	// The refresh token ends at the idle limit, or, at the latest, absolute after the login (auth_time is copied by every refresh).
-	insRefresh = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
+	insRefresh = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
 		VALUES ($1, gen_random_uuid(), 'refresh', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7,
-		  LEAST(now() + $8::float8 * interval '1 second', COALESCE($6::timestamptz, now()) + $9::float8 * interval '1 second'))`
+		  LEAST(now() + $8::float8 * interval '1 second', COALESCE($6::timestamptz, now()) + $9::float8 * interval '1 second'),
+		  $10, NULLIF($11::text, ''), NULLIF($12::text, ''), NULLIF($13::text, '')::uuid)`
 	// The rotation: ONE statement, so that of two that read the same token one writes. It also needs the family alive and the user active.
 	rotateSQL = `UPDATE identity.token t SET used_at = now()
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
-		RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr`
+		RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr,
+		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.grant_id::text, '')`
 	// A token that is used, still live and used longer ago than the grace was presented again: its family is stolen.
 	reuseSQL = `SELECT family::text FROM identity.token
 		WHERE digest = $1 AND kind = 'refresh' AND used_at IS NOT NULL AND used_at + $2::float8 * interval '1 second' < now()
@@ -55,6 +62,7 @@ const (
 
 // insertPair writes the two rows in tx. aud is what the access token names.
 func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []string) (pair, error) {
+	ttl := m.accessTTL(ctx) // read once: the row and expires_in agree
 	acc, accD, err := newToken(prefixAccess)
 	if err != nil {
 		return pair{}, err
@@ -63,13 +71,14 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 	if err != nil {
 		return pair{}, err
 	}
-	if _, err = tx.Exec(ctx, insAccess, accD, g.family, g.actor, g.scopes, aud, g.authTime, g.amr, m.opt.access.Seconds()); err != nil {
+	if _, err = tx.Exec(ctx, insAccess, accD, g.family, g.actor, g.scopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID); err != nil {
 		return pair{}, err
 	}
-	if _, err = tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, m.opt.idle.Seconds(), m.opt.absolute.Seconds()); err != nil {
+	if _, err = tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, m.refreshIdle(ctx).Seconds(), m.refreshAbsolute(ctx).Seconds(),
+		g.kind, g.via, g.client, g.grantID); err != nil {
 		return pair{}, err
 	}
-	return pair{acc, ref, m.opt.access, g.scopes}, nil
+	return pair{acc, ref, ttl, g.scopes}, nil
 }
 
 func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
@@ -80,7 +89,7 @@ func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err 
 	if err != nil {
 		return p, err
 	}
-	g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}}
+	g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}, kind: string(z0.KindPerson)}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { p, e = m.insertPair(ctx, tx, g, g.aud); return e })
 	return p, err
 }
@@ -105,7 +114,7 @@ func (m *Module) rotate(ctx context.Context, refresh, resource string) (p pair, 
 		p, refused = pair{}, ""
 		var g grant
 		var at time.Time
-		e := tx.QueryRow(ctx, rotateSQL, d).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr)
+		e := tx.QueryRow(ctx, rotateSQL, d).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.via, &g.client, &g.grantID)
 		if e == nil {
 			g.authTime = &at // a refresh is not a login: the instant and the methods of the parent stay
 			aud := g.aud
@@ -123,7 +132,7 @@ func (m *Module) rotate(ctx context.Context, refresh, resource string) (p pair, 
 		}
 		refused = "invalid_grant"
 		var fam string
-		switch e = tx.QueryRow(ctx, reuseSQL, d, m.opt.grace.Seconds()).Scan(&fam); {
+		switch e = tx.QueryRow(ctx, reuseSQL, d, m.reuseGrace(ctx).Seconds()).Scan(&fam); {
 		case e == nil: // the revoke commits although the answer is a refusal
 			_, e = tx.Exec(ctx, revokeFamily, fam)
 			return e
@@ -253,17 +262,19 @@ func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string) error
 	return err
 }
 
-const pruneBatch = 1000
+const (
+	pruneBatch = 1000
+	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
+)
 
-// Prune deletes the rows of the families that have no live refresh token (expired, revoked or used up) and the keys that have expired,
-// pruneBatch rows a statement, and returns how many. Call it now and then (a cron, a timer): nothing runs it for you.
+// Prune deletes the tokens that have expired, found by their expiry (an index), and the keys that have expired, pruneBatch rows a
+// statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
+// expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
+// expiry. Call it now and then (a cron, a timer): nothing runs it for you.
 func (m *Module) Prune(ctx context.Context) (int64, error) {
 	var total int64
 	for _, q := range []string{
-		`DELETE FROM identity.token WHERE digest IN (
-			SELECT t.digest FROM identity.token t WHERE NOT EXISTS (
-				SELECT 1 FROM identity.token r WHERE r.family = t.family AND r.kind = 'refresh' AND r.revoked_at IS NULL AND r.expires_at > now())
-			LIMIT $1)`,
+		`DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`,
 		`DELETE FROM api_keys WHERE id IN (SELECT id FROM api_keys WHERE expires_at < now() LIMIT $1)`,
 	} {
 		for {
@@ -279,6 +290,11 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 			total += n
 			if n < pruneBatch {
 				break
+			}
+			select {
+			case <-ctx.Done():
+				return total, ctx.Err()
+			case <-time.After(prunePause):
 			}
 		}
 	}

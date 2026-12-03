@@ -18,13 +18,8 @@ type Config struct {
 	// Prefix is where the routes are mounted, such as "/auth": it starts with "/", does not end with one and is clean.
 	Prefix string
 	// Resource is the public address of the service, as given to z0.WithAuth (such as https://api.example.com, no trailing slash). The
-	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Module.Issuer] is Resource + Prefix. Required
-	// unless Tokens is set.
+	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Module.Issuer] is Resource + Prefix. Required.
 	Resource string
-	// Tokens turns a verified login into an access token. Nil (the default): the module issues its own access and refresh tokens
-	// and keys (see README.md). Set: POST /login and POST /otp/verify answer with the token it issues, with no refresh token (Issue
-	// gets the user id only, so the amr of the login is not in it).
-	Tokens TokenIssuer
 	// Sender delivers a code by mail or any other channel; the module renders no mail. Nil: no code is sent.
 	Sender Sender
 	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404.
@@ -64,22 +59,13 @@ type Message struct {
 // client is not changed (it must not tell whether the address exists). Queue inside it if you need the message to survive a crash.
 type Sender func(ctx context.Context, m Message) error
 
-// TokenIssuer makes the access token of a user who proved a password. The module never reads a token back.
-type TokenIssuer interface {
-	// Issue returns the token for the user with this id and how long it is valid.
-	Issue(ctx context.Context, userID string) (token string, expiresIn time.Duration, err error)
-}
-
 func (c Config) check() error {
 	var errs []error
 	if c.Prefix == "" || c.Prefix[0] != '/' || strings.HasSuffix(c.Prefix, "/") || path.Clean(c.Prefix) != c.Prefix || strings.ContainsAny(c.Prefix, "?#%") {
 		errs = append(errs, errors.New("identity: Config.Prefix must start with / , not end with one, be clean and hold no ? # or %, such as /auth"))
 	}
-	if c.Tokens == nil && c.Resource == "" {
-		errs = append(errs, errors.New("identity: Config.Resource is required when Config.Tokens is nil"))
-	}
-	if c.Resource != "" && (strings.HasSuffix(c.Resource, "/") || !strings.HasPrefix(c.Resource, "http")) {
-		errs = append(errs, errors.New("identity: Config.Resource must be an http(s) address with no trailing slash"))
+	if c.Resource == "" || strings.HasSuffix(c.Resource, "/") || !strings.HasPrefix(c.Resource, "http") {
+		errs = append(errs, errors.New("identity: Config.Resource is required: an http(s) address with no trailing slash"))
 	}
 	return errors.Join(errs...)
 }
@@ -99,6 +85,10 @@ type options struct {
 func WithScopes(scopes ...string) Option {
 	return func(o *options) { o.scopes = append(o.scopes, scopes...) }
 }
+
+// The four lifetimes below are the DEFAULTS of settings (identity.token.access_ttl, idle_ttl, absolute_ttl and reuse_grace) that
+// [Module.Options] declares: an app that wires contrib/settings lets an administrator change them live, and a stored value wins over
+// the option. Without it they are what the options say. A lifetime is whole milliseconds.
 
 // WithAccessTTL is the life of an access token (default 1 hour).
 func WithAccessTTL(d time.Duration) Option { return func(o *options) { o.access = d } }
@@ -124,6 +114,11 @@ func newOptions(opts []Option) (options, error) {
 	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second}
 	for _, f := range opts {
 		f(&o)
+	}
+	for _, d := range []time.Duration{o.access, o.idle, o.absolute, o.grace} {
+		if d%time.Millisecond != 0 {
+			return o, errors.New("identity: a lifetime is whole milliseconds")
+		}
 	}
 	if o.access <= 0 || o.idle <= 0 || o.absolute < o.idle || o.grace < 0 || o.maxKey < 0 {
 		return o, errors.New("identity: the lifetimes must be positive, the absolute refresh life at least the idle one, the grace and the longest life of a key not negative")

@@ -671,7 +671,7 @@ func TestRevokeRoute(t *testing.T) {
 	}
 }
 
-// Prune deletes the dead families and the expired keys, in batches, and nothing alive.
+// Prune deletes the expired tokens and keys, in batches, and nothing alive; a revoked token stays until its own expiry.
 func TestPruneTokens(t *testing.T) {
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
@@ -692,7 +692,7 @@ func TestPruneTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, err := m.Prune(ctx)
-	if err != nil || n != 2500+2+2+1 {
+	if err != nil || n != 2500+2+1 { // the expired family and the expired key; the revoked family lives until it expires
 		t.Errorf("pruned %d, %v", n, err)
 	}
 	if _, err := m.Verify(ctx, str(live, "access_token")); err != nil {
@@ -715,6 +715,13 @@ func TestPruneTokens(t *testing.T) {
 	}
 	if n, err := m.Prune(ctx); err != nil || n != 0 {
 		t.Errorf("a second prune: %d %v", n, err)
+	}
+	if _, err := m.Verify(ctx, str(revoked, "access_token")); err == nil {
+		t.Errorf("a revoked token verifies")
+	}
+	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE revoked_at IS NOT NULL`)
+	if n, err := m.Prune(ctx); err != nil || n != 2 {
+		t.Errorf("the revoked family once expired: %d %v", n, err)
 	}
 }
 

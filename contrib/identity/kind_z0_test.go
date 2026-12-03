@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -122,14 +124,36 @@ func TestVerifyKind(t *testing.T) {
 	}
 }
 
-// A database that lacks the newest migration is refused at New, with the file to apply, not at the first key.
-func TestNewNeedsTheKindColumn(t *testing.T) {
-	pool := identity.NewDB(t, nil)
+// previousRelease puts the database back as the release before the token principal left it: the column of the key kind, and the columns,
+// the check and the index of the token row, are gone.
+func previousRelease(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
 	if _, err := pool.Exec(context.Background(), `ALTER TABLE identity.key_digest DROP COLUMN kind`); err != nil {
 		t.Fatal(err)
 	}
+	revertTokenPrincipal(t, pool)
+}
+
+// revertTokenPrincipal undoes the migration of the token principal alone.
+func revertTokenPrincipal(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for _, q := range []string{
+		`DROP INDEX identity.token_expires`,
+		`ALTER TABLE identity.token DROP COLUMN principal_kind, DROP COLUMN via, DROP COLUMN client_id, DROP COLUMN grant_id`,
+		`ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind IN ('access', 'refresh'))`,
+	} {
+		if _, err := pool.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A database that lacks the newest migration is refused at New, with the file to apply, not at the first token.
+func TestNewNeedsTheNewestMigration(t *testing.T) {
+	pool := identity.NewDB(t, nil)
+	previousRelease(t, pool)
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err == nil || !strings.Contains(err.Error(), "20261202000000_identity_key_kind.sql") {
+	if err == nil || !strings.Contains(err.Error(), "20261203000002_identity_token_expires_index.sql") {
 		t.Fatalf("New: %v", err)
 	}
 }

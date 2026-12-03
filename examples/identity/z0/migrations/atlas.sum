@@ -1,7 +1,10 @@
-h1:kZsZqrIKzZl2FcXmdqLQWq23wVlfIVvnqYmIbGODr/s=
+h1:gtu5ZPfPkSdCGNDYkFmrhkotuWH2zSIebiykFZDnE18=
 20261130020426_init.sql h1:g6n3x0fG0vvccMoBEU4qxtjpFpqyfOO6gy+YgqBCFUA=
 20261130100000_identity.sql h1:O10oQjq73mS5eGQ7mSIQxRMdl+eJu/Ahq2sjyn2DnWQ=
 20261130100001_identity_tokens.sql h1:Yvl4ZNoPR/VKz8ciz7CbAPsIabPLq0Yct36UovTUgbk=
 20261130100002_identity_otp.sql h1:0IzjyAeUzW0AU+J3C5WIfjWbfSpiF4pf25iO6MIi4o4=
 20261130100003_identity_key_kind.sql h1:9UNi+T4C/KSVZj5Fu71xW5FZPROyHjHZ3P1zxsp6TAc=
 20261203000000_api_keys_kind.sql h1:/d3VlG03ja9F5bag+pwkUP4L5JYh3+7r9RPPXPtOyI0=
+20261203000001_identity_token_principal.sql h1:uRV/rIVF8QdjzXk/2I+NicVLOSZh6Q67+K/kmS7pboY=
+20261203000002_identity_token_validate.sql h1:FhFu7bvVKzwa3yQkmM5KENOSkDMgjjannW8LHe3VXo4=
+20261203000003_identity_token_expires_index.sql h1:uR7lEHkzudyeK66Y94XK2qZ7WaARmTyzb5K3CtsL+yw=

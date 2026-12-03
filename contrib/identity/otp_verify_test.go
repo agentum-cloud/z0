@@ -12,8 +12,8 @@ import (
 	"testing"
 )
 
-// ask makes a challenge for an address and returns it with its code, read from the mail.
-func ask(t *testing.T, m *Module, b *box, remote, email, purpose string) (challenge, code string) {
+// askOTP makes a challenge for an address and returns it with its code, read from the mail.
+func askOTP(t *testing.T, m *Module, b *box, remote, email, purpose string) (challenge, code string) {
 	t.Helper()
 	c, body, _ := post(m, "/auth/otp", remote, otpBodyOf(email, purpose))
 	if c != 202 {
@@ -58,8 +58,8 @@ func TestVerifyBindsEverything(t *testing.T) {
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
-	ch, code := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
-	ch2, _ := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	ch, code := askOTP(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	ch2, _ := askOTP(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
 	other := "an other password 1"
 	var failures []string
 	for i, f := range []func() (int, string){
@@ -102,7 +102,7 @@ func TestVerifyBindsEverything(t *testing.T) {
 		t.Errorf("a used code: %d", c)
 	}
 	// expiry
-	ch3, code3 := ask(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
+	ch3, code3 := askOTP(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
 	if _, err := m.pool.Exec(ctx, `UPDATE identity.otp SET expires_at = now() - interval '1 second' WHERE id_digest = $1`, idDigest(ch3)); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestVerifyBindsEverything(t *testing.T) {
 		t.Errorf("an expired code: %d", c)
 	}
 	// the third wrong guess spends the challenge: the right code after it is refused
-	ch4, code4 := ask(t, m, b, "192.0.2.3:1", "ann@example.com", "reset")
+	ch4, code4 := askOTP(t, m, b, "192.0.2.3:1", "ann@example.com", "reset")
 	for i := 0; i < 3; i++ {
 		prove(m, fmt.Sprintf("192.0.2.%d:1", 30+i), ch4, "ann@example.com", "reset", wrongCode(code4), other)
 	}
@@ -146,7 +146,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for round, right := range []func(int) bool{ // how many send the right code: half, a fifth, the last one only, all; however many, only one may win
 		func(i int) bool { return i%2 == 0 }, func(i int) bool { return i%5 == 0 }, func(i int) bool { return i == 39 }, func(int) bool { return true }} {
-		ch, code := ask(t, m, b, fmt.Sprintf("192.0.2.%d:1", round+1), "ann@example.com", "reset")
+		ch, code := askOTP(t, m, b, fmt.Sprintf("192.0.2.%d:1", round+1), "ann@example.com", "reset")
 		var wins, refused, hashBusy, others atomic.Int32
 		var wg sync.WaitGroup
 		start := make(chan struct{})
@@ -197,7 +197,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 // who is verified, disabled or deleted by now gets nothing; a reset for the old address after the address changed gets nothing.
 func TestVerifyEffects(t *testing.T) {
 	t.Parallel()
-	m, b := mailedModule(t, func(c *Config) { c.Tokens = nil; c.Resource = "https://api.example.com" })
+	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr("new@example.com", goodPassword))
 	if c != 202 {
@@ -269,7 +269,7 @@ func TestVerifyRefusalDoesNotTellWhoIsKnown(t *testing.T) {
 	b := newBox()
 	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
 	signed(t, m, "known@example.com", goodPassword, true)
-	ch, code := ask(t, m, b, "192.0.2.1:1", "known@example.com", "reset")
+	ch, code := askOTP(t, m, b, "192.0.2.1:1", "known@example.com", "reset")
 	post(m, "/auth/otp/verify", "192.0.2.99:1", creds{"challenge": ch, "email": "warm@example.com", "purpose": "verify", "code": "00000000"})
 	var stmts [2][]string
 	var bodies [2]string
@@ -293,8 +293,8 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
-	ch1, c1 := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
-	ch2, c2 := ask(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
+	ch1, c1 := askOTP(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	ch2, c2 := askOTP(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
 	var wg sync.WaitGroup
 	var codes [2]int
 	for i, a := range [][3]string{{ch1, c1, "first new password"}, {ch2, c2, "second new password"}} {
@@ -358,7 +358,7 @@ func TestVerifyGuessThrottle(t *testing.T) {
 	t.Parallel()
 	m, b := mailedModule(t, nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
-	ch, code := ask(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	ch, code := askOTP(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
 	var got []int
 	for i := 0; i < 5; i++ {
 		c, _ := prove(m, "192.0.2.9:1", ch, "ann@example.com", "reset", wrongCode(code), "a brand new password")
@@ -451,7 +451,7 @@ func TestVerifyGuessThrottleIsPerEmail(t *testing.T) {
 	var chs [3]string
 	var codes [3]string
 	for i := range chs {
-		chs[i], codes[i] = ask(t, m, b, fmt.Sprintf("192.0.2.%d:1", i+1), "ann@example.com", "reset")
+		chs[i], codes[i] = askOTP(t, m, b, fmt.Sprintf("192.0.2.%d:1", i+1), "ann@example.com", "reset")
 	}
 	var got []int
 	for i := 0; i < 6; i++ {

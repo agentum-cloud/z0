@@ -414,7 +414,7 @@ func TestCloseWaitsForThePruner(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	for i := 0; i < 20; i++ {
-		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Tokens: tokens{}})
+		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com"})
 		if err != nil {
 			t.Fatal(err)
 		}
