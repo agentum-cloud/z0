@@ -25,7 +25,7 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 	if doc["issuer"] != "https://id.example.com" || doc["jwks_uri"] != "https://id.example.com/.well-known/jwks.json" {
 		t.Errorf("%v", doc)
 	}
-	for _, f := range []string{"registration_endpoint", "revocation_endpoint", "userinfo_endpoint", "introspection_endpoint", "end_session_endpoint"} {
+	for _, f := range []string{"registration_endpoint", "userinfo_endpoint", "introspection_endpoint", "end_session_endpoint"} {
 		if _, ok := doc[f]; ok {
 			t.Errorf("%s is promised and nothing serves it yet", f)
 		}
@@ -36,6 +36,8 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 		"code_challenge_methods_supported":               `["S256"]`,
 		"token_endpoint_auth_methods_supported":          `["none","client_secret_basic","client_secret_post"]`,
 		"authorization_response_iss_parameter_supported": `true`,
+		"revocation_endpoint":                            `"https://id.example.com/revoke"`,
+		"revocation_endpoint_auth_methods_supported":     `["none","client_secret_basic","client_secret_post"]`,
 	}
 	for k, v := range want {
 		if b, _ := json.Marshal(doc[k]); string(b) != v {

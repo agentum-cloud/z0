@@ -60,17 +60,19 @@ func (m *Module) provider() bool { return m.cfg.Issuer != "" }
 // metadata is the RFC 8414 document, made for each request. It says only what a client can use now: the endpoints of the authorization
 // code grant (at the root of the host), the response, grant and PKCE methods, the client authentication methods, the keys and the scopes an
 // application declared; the registration endpoint only while dynamic registration is on, and the support of client metadata documents only
-// while those are on (both settings change at run time). Revocation, introspection and userinfo come with the release that serves them: a
+// while those are on (both settings change at run time). Introspection and userinfo come with the release that serves them: a
 // field here that has no endpoint behind it would send a client to a failure. The scope identity:keys, which mints API keys, is not advertised to OAuth clients.
 func (m *Module) metadata(ctx context.Context) []byte {
 	origin, _ := m.origin()
+	methods := []string{"none", "client_secret_basic", "client_secret_post"}
 	doc := map[string]any{
 		"issuer": m.cfg.Issuer, "jwks_uri": origin + jwksPath,
 		"authorization_endpoint": origin + authorizePath, "token_endpoint": origin + tokenPath,
 		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":               []string{"S256"},
-		"token_endpoint_auth_methods_supported":          []string{"none", "client_secret_basic", "client_secret_post"},
+		"token_endpoint_auth_methods_supported":          methods,
 		"authorization_response_iss_parameter_supported": true,
+		"revocation_endpoint":                            origin + revokePath, "revocation_endpoint_auth_methods_supported": methods,
 	}
 	if m.reg.dcr.Get(ctx) {
 		doc["registration_endpoint"] = origin + registerPath

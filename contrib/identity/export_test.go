@@ -31,3 +31,6 @@ func (m *Module) SetRegistration(on bool, rate, maxClients int) {
 
 // SetRegistrationPerAddress sets how many registered clients one address may have.
 func (m *Module) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n }
+
+// SetRevokeClients sets identity.password_change.revoke_clients before an app is built on the module.
+func (m *Module) SetRevokeClients(on bool) { m.prov.revokeClients.Default = on }

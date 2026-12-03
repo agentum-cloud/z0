@@ -289,7 +289,7 @@ func (m *Module) docs() []byte {
 			m.cfg.Prefix + "/login":      op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
 			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
 				"identity_token_request", 400, 503),
-			m.cfg.Prefix + "/revoke": formOp("Revoke the family of an access or a refresh token, or a key; the answer is 200 for any token", 200, "Done", "identity_empty",
+			m.cfg.Prefix + "/revoke": formOp("Revoke a token (RFC 7009): a refresh token ends its family, an access token of a client only itself, a login's access token its family, or a key; a client authenticates as at /token; the answer is 200 for a token that is none or unknown, 400 for an empty one or one issued to another party", 200, "Done", "identity_empty",
 				"identity_revoke_request", 400, 503),
 		},
 		"components": map[string]any{"schemas": map[string]any{

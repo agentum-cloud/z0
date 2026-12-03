@@ -419,22 +419,10 @@ func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes 
 // and every rotation of them) in ONE transaction. A redemption or a rotation racing it conflicts and runs again, so nothing is left live.
 // It reports whether a live grant was found.
 func (m *Module) RevokeGrant(ctx context.Context, actor, clientID string) (found bool, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		found = false
-		var gid string
-		e := tx.QueryRow(ctx, `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now(), updated_by = $1
-			WHERE actor = $1 AND client_id = $2 AND revoked_at IS NULL AND deleted_at IS NULL RETURNING id::text`, actor, clientID).Scan(&gid)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-		found = true
-		_, e = tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE grant_id = $1::uuid AND revoked_at IS NULL`, gid)
-		return e
-	})
-	return found, err
+	if clientID == "" {
+		return false, nil
+	}
+	return m.withdraw(ctx, actor, clientID, "")
 }
 
 // ---- the pages ----

@@ -572,7 +572,7 @@ func TestRevokeAllAndOthers(t *testing.T) {
 	key := mintDirect(t, m, str(a1, "access_token"))
 	var uid, fam string
 	_ = pool.QueryRow(ctx, `SELECT t.actor::text, t.family::text FROM identity.token t WHERE digest = $1`, digestOf(str(a1, "access_token"))).Scan(&uid, &fam)
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeOthers(ctx, tx, uid, fam) }); err != nil {
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeOthers(ctx, tx, uid, fam, false) }); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
@@ -604,14 +604,17 @@ func TestRevokeAllAndOthers(t *testing.T) {
 	}
 }
 
-// /revoke: 200 for anything; a key is deleted (soft) and stays so; a form is required; the body is capped.
+// /revoke: 200 for a token that is none (400 for an empty one); a key is deleted (soft) and stays so; a form is required; the body is capped.
 func TestRevokeRoute(t *testing.T) {
 	pool := newDB(t, nil)
 	m := tokModule(t, pool)
 	ctx := context.Background()
 	_, tk := loginAs(t, m, "ann@example.com")
 	key := mintDirect(t, m, str(tk, "access_token"))
-	for _, junk := range []string{"", "nonsense", "z0at_" + strings.Repeat("A", 43), "z0k_" + strings.Repeat("B", 43), str(tk, "access_token")[:10]} {
+	if code, body, _ := formPost(m, "/auth/revoke", "token", ""); code != 400 || str(body, "error") != "invalid_request" {
+		t.Errorf("an empty token: %d %v", code, body)
+	}
+	for _, junk := range []string{"nonsense", "z0at_" + strings.Repeat("A", 43), "z0k_" + strings.Repeat("B", 43), str(tk, "access_token")[:10]} {
 		if code, body, _ := formPost(m, "/auth/revoke", "token", junk); code != 200 || len(body) != 0 {
 			t.Errorf("revoke %q: %d %v", junk, code, body)
 		}

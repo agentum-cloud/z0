@@ -27,27 +27,8 @@ func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c, st, wait := m.authClient(r, f)
-	switch st {
-	case clientThrottled:
-		w.Header().Set("Retry-After", retryAfter(wait))
-		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
-		return
-	case clientBad:
-		if _, _, basic := r.BasicAuth(); basic {
-			w.Header().Set("WWW-Authenticate", `Basic realm="token"`)
-		}
-		oauthError(w, http.StatusUnauthorized, "invalid_client")
-		return
-	case clientErr:
-		unavailable(w, errors.New("the client could not be read"))
-		return
-	case clientUnavailable:
-		w.Header().Set("Retry-After", "30")
-		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
-		return
-	case clientMalformed:
-		oauthError(w, http.StatusBadRequest, "invalid_request")
+	c, ok := m.authenticate(w, r, f, "token")
+	if !ok {
 		return
 	}
 	if len(f["grant_type"]) > 1 { // RFC 6749 3.2: a parameter is not sent twice
@@ -68,6 +49,32 @@ func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
 	}
+}
+
+// authenticate is the client authentication of /token and /revoke, the same code: it answers the refusal itself and returns false, else the
+// authenticated client (nil when the request names none). realm is the one of the Basic challenge.
+func (m *Module) authenticate(w http.ResponseWriter, r *http.Request, f url.Values, realm string) (*client, bool) {
+	c, st, wait := m.authClient(r, f)
+	switch st {
+	case clientThrottled:
+		w.Header().Set("Retry-After", retryAfter(wait))
+		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
+	case clientBad:
+		if _, _, basic := r.BasicAuth(); basic {
+			w.Header().Set("WWW-Authenticate", `Basic realm="`+realm+`"`)
+		}
+		oauthError(w, http.StatusUnauthorized, "invalid_client")
+	case clientErr:
+		unavailable(w, errors.New("the client could not be read"))
+	case clientUnavailable:
+		w.Header().Set("Retry-After", "30")
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+	case clientMalformed:
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+	default:
+		return c, true
+	}
+	return nil, false
 }
 
 type clientStatus int

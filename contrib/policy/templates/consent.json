@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "template": "z0/consent",
-  "version": 1,
+  "version": 2,
   "title": "OAuth consent",
   "parameters": {
     "resource": {
@@ -12,7 +12,7 @@
   "tables": [
     {
       "key": "consent",
-      "title": "Consent: a person, or an agent, gives a grant for themselves",
+      "title": "Consent: a person, or an agent, gives a grant for themselves; a person sees and ends their own",
       "resource": {
         "param": "resource"
       },
@@ -72,9 +72,48 @@
               }
             }
           }
+        },
+        {
+          "key": "person-reads-own",
+          "title": "A person lists and reads the grants they gave (the connected applications)",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "get",
+                "list"
+              ]
+            },
+            "kind": {
+              "eq": "person"
+            },
+            "giver": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
+        },
+        {
+          "key": "person-ends-own",
+          "title": "A person ends a grant they gave (disconnects an application) or a browser session they hold",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "delete"
+            },
+            "kind": {
+              "eq": "person"
+            },
+            "giver": {
+              "eq": {
+                "ref": "$actor.id"
+              }
+            }
+          }
         }
       ],
-      "description": "The provider asks these rows by a dry run of a create of oauth_grants with the kind and actor of the browser session, before it shows the consent page and before a trusted client skips it. A person consents for themselves and an agent for itself. A token of the grant never exceeds the lower of the client's ceiling and the session's kind: the provider takes it at every issue."
+      "description": "The provider asks these rows by a dry run of a create of oauth_grants with the kind and actor of the browser session, before it shows the consent page and before a trusted client skips it. A person consents for themselves and an agent for itself. A token of the grant never exceeds the lower of the client's ceiling and the session's kind: the provider takes it at every issue. The connected applications ask it too: a person lists and ends their own grants and browser sessions."
     }
   ]
 }

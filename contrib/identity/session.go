@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -219,36 +220,109 @@ func (p pair) json() map[string]any {
 	return out
 }
 
-// revoke is POST {Prefix}/revoke: token=... It answers 200 for any token, known or not (RFC 7009 §2.2), and 503 when it could not write.
+// revoke is POST /revoke (and POST {Prefix}/revoke, the same handler), RFC 7009. A client authenticates as at /token (the same code and the
+// same throttle of failures); a request that names no client is the holder of a login's token. It answers 200 for a token that is not one
+// (§2.2), 400 invalid_request without a token, 400 unauthorized_client for a token issued to another party than the one that asks (§2.1: the
+// request is refused and the token stays as it is), and 503 when it could not write. A client's requests that END NOTHING are counted by
+// (client, address) in identity.revoke.rate (§5; a request that revokes a token is never refused for throttling, as a correct secret is accepted
+// at /token whatever the counters say, so junk in the name of a public client cannot stop its real revoke); the failures of client authentication
+// are counted by the throttle of /token; nothing is counted by the address alone and a request that names no client is not counted, so a
+// stranger's requests never stop a person's logout.
 func (m *Module) revoke(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
 	if !ok {
 		return
 	}
-	if len(f["token"]) != 1 {
+	if len(f["token"]) != 1 || f.Get("token") == "" || len(f["token_type_hint"]) > 1 { // an empty parameter counts as omitted (RFC 6749 3.2)
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	if err := m.revokeToken(r.Context(), f.Get("token")); err != nil {
+	clientID := ""
+	if m.provider() { // without the provider there are no clients: a client_id in the form is not read
+		c, ok := m.authenticate(w, r, f, "revoke")
+		if !ok {
+			return
+		}
+		if c != nil {
+			clientID = c.id
+		}
+	}
+	ctx := r.Context()
+	ended, err := m.revokeToken(ctx, f.Get("token"), clientID)
+	if err != nil && !errors.Is(err, errNotTheirs) {
 		unavailable(w, err)
 		return
 	}
+	if !ended && clientID != "" { // only a request that ended nothing is counted: one that revokes is never refused (a public client's id is public)
+		switch ok, retry, e := m.thr.pass(ctx, keyed{keyOf("revoke", "client", clientID, m.addr(r)), rule{int(m.thrSet.revokeRate.Get(ctx)), m.thrSet.window.Get(ctx)}}); {
+		case e != nil:
+			unavailable(w, e)
+			return
+		case !ok:
+			w.Header().Set("Retry-After", retryAfter(retry))
+			oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
+			return
+		}
+	}
+	if err != nil {
+		oauthError(w, http.StatusBadRequest, "unauthorized_client")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 
-// revokeToken revokes the family of an access or a refresh token, or deletes a key (a deleted key stays deleted: nothing restores it).
-func (m *Module) revokeToken(ctx context.Context, token string) error {
-	var q string
+// errNotTheirs is a token that exists and was issued to another party than the one that asks to revoke it (RFC 7009 2.1).
+var errNotTheirs = errors.New("identity: the token was issued to another client")
+
+// revokeToken revokes a token of the client clientID ("" is a login's), or deletes a key (a deleted key stays deleted: nothing restores it).
+// The prefix says what the token is; a hint is not read. A refresh token ends its family (its other refresh tokens and every access token
+// made from them); an access token of a client ends that token only (the client asked to be rid of it; ending the grant is the person's
+// act, in the connected applications), and one of a login ends its family (a logout). A token that is none, or unknown, changes nothing
+// and is answered as any other. A token or a key that exists and is not the asker's (another client's, a login's asked by a client, a
+// client's asked by a login, a key asked by a client) changes nothing and is errNotTheirs: the token is 256 bits and only an
+// authenticated client or the holder of a login can ask, so the answer tells a guesser nothing it can use.
+func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended bool, err error) {
+	digest := digestOf(token)
+	var find, then string // find reads (owner, what to end); then ends it
 	switch {
-	case shaped(token, prefixAccess), shaped(token, prefixRefresh):
-		q = `UPDATE identity.token SET revoked_at = now()
-			WHERE family = (SELECT family FROM identity.token WHERE digest = $1) AND revoked_at IS NULL`
+	case shaped(token, prefixRefresh), shaped(token, prefixAccess):
+		find = `SELECT client_id, kind = 'access' AND client_id IS NOT NULL, family::text FROM identity.token WHERE digest = $1`
+		then = `UPDATE identity.token SET revoked_at = now() WHERE revoked_at IS NULL AND family = $1::uuid`
 	case shaped(token, prefixKey):
-		q = softDeleteKeys + `id = (SELECT key_id FROM identity.key_digest WHERE digest = $1)`
+		find = `SELECT NULL::text, false, key_id::text FROM identity.key_digest WHERE digest = $1`
 	default:
-		return nil
+		return false, nil
 	}
-	return m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := tx.Exec(ctx, q, digestOf(token)); return e })
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		ended = false
+		var owner *string
+		var one bool
+		var what string
+		switch err := tx.QueryRow(ctx, find, digest).Scan(&owner, &one, &what); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil
+		case err != nil:
+			return err
+		}
+		if (owner == nil) != (clientID == "") || (owner != nil && *owner != clientID) {
+			return errNotTheirs
+		}
+		var tag pgconn.CommandTag
+		var err error
+		switch {
+		case then == "":
+			tag, err = tx.Exec(ctx, softDeleteKeys+`id = $1::uuid`, what)
+		case one:
+			tag, err = tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND revoked_at IS NULL`, digest)
+		default:
+			tag, err = tx.Exec(ctx, then, what)
+		}
+		ended = tag.RowsAffected() > 0
+		return err
+	})
+	return ended, err
 }
 
 // revokeAllOf revokes every token of a user, access, refresh and keys, in tx: a password reset (the lost password may have been used).
@@ -264,10 +338,11 @@ func revokeAllOf(ctx context.Context, tx pgx.Tx, userID string) error {
 const softDeleteKeys = `UPDATE api_keys SET deleted_at = now(), deleted_by = actor, updated_by = actor, updated_at = now(), version = version + 1
 	WHERE deleted_at IS NULL AND `
 
-// revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys, the caller's family (familyID) and the
-// families of the applications the user consented to (a grant is withdrawn by its own revoke): a password change.
-func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string) error {
-	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family <> $2 AND client_id IS NULL AND revoked_at IS NULL`, userID, familyID)
+// revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID): a password
+// change. The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
+// grant is withdrawn by its own revoke, so their consents stay either way.
+func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, clients bool) error {
+	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family <> $2 AND (client_id IS NULL OR $3) AND revoked_at IS NULL`, userID, familyID, clients)
 	return err
 }
 

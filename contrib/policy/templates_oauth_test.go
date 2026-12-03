@@ -67,7 +67,8 @@ func TestTemplateTheClientsRowsServeTheOwner(t *testing.T) {
 }
 
 // The consent rows: a person consents for themselves, an agent for itself; never for another user, never a service or a request with no
-// sign-in, never a change or a delete of a grant (the provider writes it).
+// sign-in, never a change of a grant (the provider writes it). A person lists, reads and ends their own grants (the connected applications),
+// never another's, and no agent, service or request with no sign-in does.
 func TestTemplateTheConsentRowsGiveTheGrantToTheSessionUserOnly(t *testing.T) {
 	cat := tplCatalogue()
 	cat["oauth_grant"] = Resource{Name: "oauth_grant", Actions: allActions, Fields: map[string]Field{
@@ -87,8 +88,19 @@ func TestTemplateTheConsentRowsGiveTheGrantToTheSessionUserOnly(t *testing.T) {
 		"a service":                {z0.OpCreate, z0.KindService, "svc", "svc", false},
 		"the system":               {z0.OpCreate, z0.KindSystem, "sys", "sys", false},
 		"no sign-in":               {z0.OpCreate, "", "", "", false},
-		"a person deletes a grant": {z0.OpDelete, z0.KindPerson, "ann", "ann", false},
+		"a person ends their own":  {z0.OpDelete, z0.KindPerson, "ann", "ann", true},
+		"a person ends another's":  {z0.OpDelete, z0.KindPerson, "ann", "bob", false},
+		"an agent ends its own":    {z0.OpDelete, z0.KindAgent, "ann", "ann", false},
+		"a service ends its own":   {z0.OpDelete, z0.KindService, "svc", "svc", false},
+		"no sign-in ends":          {z0.OpDelete, "", "", "ann", false},
+		"a person lists their own": {z0.OpList, z0.KindPerson, "ann", "ann", true},
+		"a person gets their own":  {z0.OpGet, z0.KindPerson, "ann", "ann", true},
+		"a person gets another's":  {z0.OpGet, z0.KindPerson, "ann", "bob", false},
+		"an agent lists":           {z0.OpList, z0.KindAgent, "ann", "ann", false},
+		"a service gets":           {z0.OpGet, z0.KindService, "svc", "svc", false},
 		"a person updates":         {z0.OpUpdate, z0.KindPerson, "ann", "ann", false},
+		"a person patches":         {z0.OpPatch, z0.KindPerson, "ann", "ann", false},
+		"a person restores":        {z0.OpRestore, z0.KindPerson, "ann", "ann", false},
 	} {
 		req := z0.Request{Resource: "oauth_grant", Op: c.op, Actor: c.actor, Kind: c.kind}
 		if got := evalTpl(t, d, cat, req, Credential{Held: c.actor != "", Kind: "session"}, map[string]any{"actor": c.giver}); got != c.want {

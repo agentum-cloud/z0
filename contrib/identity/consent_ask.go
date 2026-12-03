@@ -17,6 +17,9 @@ import (
 // answer of its own: [allowedConsent] asks the engine, which is closed when no rule names the grants.
 type consentAsker interface {
 	MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error)
+	// MayManage is the question about the person's own grants (the connected applications): may who list them (op list, no grant) or end this one
+	// (op delete, the grant as stored)? The same rows, z0/consent.
+	MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error)
 }
 
 // allowedConsent is the asker of the module: it puts the question to the rules of the application with [z0.Allowed]. The question is the
@@ -35,6 +38,18 @@ func (allowedConsent) MayConsent(ctx context.Context, bs bsession, c client, sco
 	case errors.Is(err, z0.ErrForbidden):
 		return false, nil
 	default:
+		return false, err
+	}
+}
+
+func (allowedConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
+	switch err := z0.Allowed(ctx, z0.Request{Resource: "oauth_grant", Op: op, Old: grant}, who); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, z0.ErrForbidden):
+		return false, nil
+	default:
+		slog.Warn("identity: the question about a person's grants failed, so the answer is no", "error", err)
 		return false, err
 	}
 }

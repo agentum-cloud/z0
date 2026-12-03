@@ -151,6 +151,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	clients := m.prov.revokeClients.Get(ctx) // read once: the transaction can run again
 	var refused string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		refused = ""
@@ -169,7 +170,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, c.id, hash); e != nil {
 			return e
 		}
-		if e = revokeOthers(ctx, tx, c.id, fam); e != nil {
+		if e = revokeOthers(ctx, tx, c.id, fam, clients); e != nil {
 			return e
 		}
 		return deleteOpenCodes(ctx, tx, c.id)

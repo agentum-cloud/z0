@@ -47,8 +47,8 @@ func (m *Module) reuseGrace(ctx context.Context) time.Duration      { return m.l
 // throttleSettings are the numbers of the throttle of the password routes. Both are high impact: a larger number or a shorter window lets a
 // stranger try more passwords.
 type throttleSettings struct {
-	attempts *z0.Setting[int]
-	window   *z0.Setting[time.Duration]
+	attempts, revokeRate *z0.Setting[int]
+	window               *z0.Setting[time.Duration]
 }
 
 func newThrottleSettings() throttleSettings {
@@ -57,10 +57,14 @@ func newThrottleSettings() throttleSettings {
 			Doc: "How many attempts one email may make from one address within the window (an address may make ten times as many, an account twenty times as many in an hour). A successful login is not counted."},
 		window: &z0.Setting[time.Duration]{Key: "identity.throttle.window", Default: 15 * time.Minute, Min: time.Minute, Max: 24 * time.Hour, Live: true, HighImpact: true,
 			Doc: "The window of the attempts of a pair of an email and an address."},
+		revokeRate: &z0.Setting[int]{Key: "identity.revoke.rate", Default: 100, Min: 1, Max: 100000, Live: true, HighImpact: true,
+			Doc: "How many revocations (POST /revoke, every attempt counted, a good one too) one client may make from one address within identity.throttle.window; an address may make ten times as many (RFC 7009 5)."},
 	}
 }
 
-func (t throttleSettings) all() []z0.AnySetting { return []z0.AnySetting{t.attempts, t.window} }
+func (t throttleSettings) all() []z0.AnySetting {
+	return []z0.AnySetting{t.attempts, t.window, t.revokeRate}
+}
 
 // capped is d, or the setting limit when the tokens are a public client's and it is the shorter.
 func (m *Module) capped(ctx context.Context, d time.Duration, public bool, limit *z0.Setting[time.Duration]) time.Duration {

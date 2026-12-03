@@ -108,8 +108,10 @@ family with the parent's scopes and audiences, never more, and **copies `auth_ti
 again after it was used: inside the grace (`WithReuseGrace`, 10 s) it is only refused, so a client that lost the answer can retry; after
 it, the whole family is revoked (the signal of a stolen token). An access token or a key at `/token` is `invalid_grant`.
 
-`POST {Prefix}/revoke`, form body `token=...`: 200 `{}` for any token, known or not (RFC 7009). It revokes the family of an access or a
-refresh token, or deletes a key. It answers 503 when the write failed. Both routes are public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
+`POST {Prefix}/revoke` (and `POST /revoke` with `Config.Issuer`), form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
+as at `/token` (`client_id`, and its secret) and revokes only the tokens it was issued (a token issued to another party is 400 `unauthorized_client` and untouched); a request that names no client revokes a login's token or key. A refresh
+token ends its family, an access token of a client that token only, one of a login its family; a key is deleted. It answers 503 when the write failed. With
+the provider on, `GET /apps` and `DELETE /apps/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md). Both routes are public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
 and their bodies are at most 16 KiB; the query string is never read.
 
 `POST {Prefix}/keys` `{"name","kind":"agent"|"service","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix","kind",...}`; **the key is in this answer only**. `kind` is required (a missing one,

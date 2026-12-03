@@ -42,6 +42,11 @@ func (a *asker) MayConsent(_ context.Context, bs bsession, _ client, scopes, _ [
 	return a.kinds[bs.kind], nil
 }
 
+// MayManage says yes to the kinds listed for the listing and the ending of a person's own grants, like the shipped rows do for a person.
+func (a *asker) MayManage(_ context.Context, who z0.Principal, _ z0.Op, _ map[string]any) (bool, error) {
+	return a.kinds[who.Kind], nil
+}
+
 // pm starts a provider module over a fresh database with a double that lets persons consent.
 func pm(t *testing.T) (*Module, *pgxpool.Pool, *asker) {
 	t.Helper()
@@ -612,6 +617,10 @@ func (failing) MayConsent(context.Context, bsession, client, []string, []string)
 	return true, context.DeadlineExceeded
 }
 
+func (failing) MayManage(context.Context, z0.Principal, z0.Op, map[string]any) (bool, error) {
+	return true, context.DeadlineExceeded
+}
+
 func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -894,7 +903,7 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 		_ = pool.QueryRow(ctx, `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(tok)).Scan(&f)
 		return f
 	}
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeOthers(ctx, tx, uid, famOf(mine.access)) }); err != nil {
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeOthers(ctx, tx, uid, famOf(mine.access), false) }); err != nil {
 		t.Fatal(err)
 	}
 	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 2 {

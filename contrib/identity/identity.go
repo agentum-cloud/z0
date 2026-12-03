@@ -165,7 +165,7 @@ func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
 	paths := append([]string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
 	if m.provider() {
-		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath, registerPath)
+		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath, revokePath, registerPath, accountPath, accountRevoke, accountEnd)
 	}
 	return paths
 }

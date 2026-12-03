@@ -93,7 +93,7 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 		h, ok := routes[r.URL.Path]
 		switch {
 		case !ok:
-			if !m.sessionRoute(w, r) {
+			if !m.sessionRoute(w, r) && !m.appRoute(w, r) {
 				next.ServeHTTP(w, r)
 			}
 		case r.Method != http.MethodPost:

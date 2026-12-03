@@ -53,12 +53,12 @@ func TestSessionsList(t *testing.T) {
 		if x["current"] == true {
 			cur++
 		}
-		for _, k := range []string{"id", "created_at", "last_used_at", "auth_time", "expires_at", "amr"} {
+		for _, k := range []string{"id", "created_at", "last_used_at", "auth_time", "expires_at", "amr", "type"} {
 			if x[k] == nil {
 				t.Errorf("no %s in %v", k, x)
 			}
 		}
-		if len(x) != 7 {
+		if len(x) != 8 || x["type"] != "login" {
 			t.Errorf("a member that is not in the contract: %v", x)
 		}
 	}

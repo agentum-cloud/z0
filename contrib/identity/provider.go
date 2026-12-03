@@ -23,12 +23,14 @@ const (
 	consentPath   = "/consent"
 	tokenPath     = "/token"
 	logoutPath    = "/logout"
+	revokePath    = "/revoke"
 )
 
 // providerSettings are the lifetimes of the provider. All are high impact: a longer one keeps a login, a code or a request alive longer.
 type providerSettings struct {
 	code, request, browserIdle, browserAbsolute *z0.Setting[time.Duration]
 	rate                                        *z0.Setting[int]
+	revokeClients                               *z0.Setting[bool]
 }
 
 func newProviderSettings() providerSettings {
@@ -37,6 +39,8 @@ func newProviderSettings() providerSettings {
 	}
 	const day = 24 * time.Hour
 	return providerSettings{
+		revokeClients: &z0.Setting[bool]{Key: "identity.password_change.revoke_clients", Default: false, Live: true,
+			Doc: "Whether a change of password also ends the tokens of the applications the person consented to (their consents stay). Off: it ends the person's other sign-ins only; a reset by mail always ends every token."},
 		code:            set("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
 		request:         set("identity.provider.request_ttl", "How long the login and the consent of one authorization request may take.", 10*time.Minute, time.Minute, time.Hour),
 		browserIdle:     set("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
@@ -47,7 +51,7 @@ func newProviderSettings() providerSettings {
 }
 
 func (p providerSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.rate}
+	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.rate, p.revokeClients}
 }
 
 // providerRoutes mounts the provider on mux. The state-changing routes sit behind net/http's CrossOriginProtection; every answer carries the
@@ -62,7 +66,11 @@ func (m *Module) providerRoutes(mux *http.ServeMux) {
 	get("GET "+consentPath, m.consentPage)
 	post("POST "+consentPath, m.consentSubmit)
 	post("POST "+logoutPath, m.logout)
+	get("GET "+accountPath, m.accountGet)
+	post("POST "+accountRevoke, m.accountRevokeApp)
+	post("POST "+accountEnd, m.accountEndSession)
 	post("POST "+tokenPath, m.token)
+	post("POST "+revokePath, m.revoke)
 	post("POST "+registerPath, m.register)
 }
 
@@ -102,6 +110,16 @@ var pages = template.Must(template.New("").Parse(`
 <button id="submit_button" name="decision" value="approve" type="submit">Allow</button>
 <button id="deny_button" name="decision" value="deny" type="submit">Deny</button></form>
 <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="logout_button" type="submit">Sign out</button></form></body></html>{{end}}
+{{define "account"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Your account</title></head><body><h1>Your account</h1>
+{{if .Notice}}<p id="notice">{{.Notice}}</p>{{end}}
+<h2>Connected applications</h2>{{if not .Apps}}<p id="no_apps">No application is connected.</p>{{end}}<ul id="apps">
+{{range .Apps}}<li><b>{{.Name}}</b>{{if .Host}} at <code>{{.Host}}</code>{{end}} ({{.Source}}): {{range .Scopes}}{{.}} {{end}}; allowed as {{.ConsentKind}} on {{.GrantedAt.Format "2006-01-02"}}{{if .LastUsedAt}}, last used {{.LastUsedAt.Format "2006-01-02 15:04 MST"}}{{end}}
+<form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit">Disconnect</button></form></li>
+{{end}}</ul>
+<h2>Sessions</h2><ul id="sessions">
+{{range .Sessions}}<li>{{.Type}} since {{.CreatedAt.Format "2006-01-02 15:04 MST"}}, last used {{.LastUsedAt.Format "2006-01-02 15:04 MST"}}{{if .Current}} <b>(this browser)</b>{{end}}
+<form method="post" action="/account/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit">{{if .Current}}Sign out{{else}}End{{end}}</button></form></li>
+{{end}}</ul></body></html>{{end}}
 {{define "signedout"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Signed out</title></head><body><h1>Signed out</h1><p id="message">You are signed out of this browser.</p></body></html>{{end}}
 {{define "error"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Error</title></head><body><h1>Error</h1><p id="message">{{.}}</p></body></html>{{end}}
 `))

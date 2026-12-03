@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"strings"
@@ -21,17 +22,18 @@ const maxSessions = 100
 // uuidShape is the text PostgreSQL prints for a uuid; any other id is the same 404 as an unknown one.
 var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// A session is the family of tokens of one login, read from identity.token: nothing is stored about the client (no address, no user agent).
-// One liveness for the list and for DELETE: a family is live while any of its tokens, access or refresh, is neither revoked nor expired.
+// A session is the family of tokens of one login (an API login: access and refresh tokens) or one browser session (kind browser), read from
+// identity.token: nothing is stored about the client (no address, no user agent). One liveness for the list and for DELETE: a family is live
+// while any of its tokens is neither revoked nor expired, and a browser session is also dead after its idle time ($3 seconds).
 const (
-	liveToken   = `revoked_at IS NULL AND expires_at > now()` // #nosec G101 -- a SQL condition, not a credential
+	liveToken   = `revoked_at IS NULL AND expires_at > now() AND (kind <> 'browser' OR coalesce(used_at, created_at) > now() - $3::float8 * interval '1 second')` // #nosec G101 -- a SQL condition, not a credential
 	sessionsSQL = `SELECT family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time), amr,
-		max(expires_at) FILTER (WHERE ` + liveToken + `)
-	FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh')
+		max(expires_at) FILTER (WHERE ` + liveToken + `), CASE WHEN bool_or(kind = 'browser') THEN 'browser' ELSE 'login' END
+	FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser')
 	GROUP BY family, amr
 	HAVING bool_or(` + liveToken + `)
 	ORDER BY min(created_at) DESC LIMIT $2`
-	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL AND kind IN ('access', 'refresh') AND ` + liveToken + `)`
+	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND ` + liveToken + `)`
 )
 
 type session struct {
@@ -41,7 +43,27 @@ type session struct {
 	AuthTime   time.Time `json:"auth_time"`
 	AMR        []string  `json:"amr"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	Type       string    `json:"type"` // "login" (an API login) or "browser" (the cookie of the pages)
 	Current    bool      `json:"current"`
+}
+
+// sessionsOf reads, in tx, the live sessions of actor, newest first, and marks the one whose id is current; idle is the idle time of a browser session.
+func sessionsOf(ctx context.Context, tx pgx.Tx, actor, current string, idle time.Duration) ([]session, error) {
+	rows, e := tx.Query(ctx, sessionsSQL, actor, maxSessions, idle.Seconds())
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []session{}
+	for rows.Next() {
+		var s session
+		if e = rows.Scan(&s.ID, &s.CreatedAt, &s.LastUsedAt, &s.AuthTime, &s.AMR, &s.ExpiresAt, &s.Type); e != nil {
+			return nil, e
+		}
+		s.Current = s.ID == current
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 // sessionRoute serves GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}; it reports whether path is one of them.
@@ -70,6 +92,12 @@ func (m *Module) sessionRoute(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// appCaller reads the caller of the connected-applications routes: the access token of a login, never one issued to a client (bearer refuses it).
+// What the person may do with their own grants is the rows of the policy, asked by the route, so no kind is refused here.
+func appCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	return bearer(w, r)
+}
+
 // sessionCaller reads the caller of both routes: the access token of a person's login (a key is 403, as in mint). The token itself is
 // checked in the transaction of the route with callerToken, so one revoked or expired in the database is a 401 there.
 func sessionCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
@@ -93,26 +121,14 @@ func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
 	out := []session{}
 	var current string
 	found := false
-	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
-		out, found = out[:0], false
-		var e error
+	idle := m.prov.browserIdle.Get(ctx)
+	err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
+		out, found = nil, false
 		if current, _, found, e = callerToken(ctx, tx, tokenID, p.Actor); e != nil || !found {
 			return e
 		}
-		rows, e := tx.Query(ctx, sessionsSQL, p.Actor, maxSessions)
-		if e != nil {
-			return e
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var s session
-			if e = rows.Scan(&s.ID, &s.CreatedAt, &s.LastUsedAt, &s.AuthTime, &s.AMR, &s.ExpiresAt); e != nil {
-				return e
-			}
-			s.Current = s.ID == current
-			out = append(out, s)
-		}
-		return rows.Err()
+		out, e = sessionsOf(ctx, tx, p.Actor, current, idle)
+		return e
 	})
 	switch {
 	case err != nil:
@@ -137,13 +153,25 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	ctx := r.Context()
 	owned, found := false, false
+	idle := m.prov.browserIdle.Get(ctx)
+	if m.provider() { // the cookie of the pages is the provider's: ending one is asked of the rows, as ending a grant is
+		var browser bool
+		if err := m.pool.QueryRow(ctx, `SELECT coalesce(bool_or(kind = 'browser'), false) FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL`, id, p.Actor).Scan(&browser); err != nil {
+			busy(w, "the session could not be ended", err)
+			return
+		}
+		if browser && !m.mayEnd(ctx, p, id) {
+			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you end a browser session", 0)
+			return
+		}
+	}
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
 		owned, found = false, false
 		var e error
 		if _, _, found, e = callerToken(ctx, tx, tokenID, p.Actor); e != nil || !found {
 			return e
 		}
-		if e = tx.QueryRow(ctx, ownsLiveSession, id, p.Actor).Scan(&owned); e != nil || !owned {
+		if e = tx.QueryRow(ctx, ownsLiveSession, id, p.Actor, idle.Seconds()).Scan(&owned); e != nil || !owned {
 			return e
 		}
 		_, e = tx.Exec(ctx, revokeFamily, id)

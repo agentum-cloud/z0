@@ -23,11 +23,12 @@ import (
 
 // regRig is an app with the provider whose dynamic registration is on (or not) and whose policy row for creating a client is the test's.
 type regRig struct {
-	pool *pgxpool.Pool
-	m    *identity.Module
-	srv  *httptest.Server
-	mode atomic.Value               // "": no row (refuses), "open": anyone, "person": a person only
-	last atomic.Pointer[z0.Request] // what the row was asked
+	pool   *pgxpool.Pool
+	m      *identity.Module
+	srv    *httptest.Server
+	mode   atomic.Value               // "": no row (refuses), "open": anyone, "person": a person only
+	last   atomic.Pointer[z0.Request] // what the row was asked
+	grants atomic.Bool                // the consent rows: a person gives and ends a grant of their own
 }
 
 func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
@@ -44,6 +45,14 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
 	rules := func(res string) z0.Rule {
+		if res == "oauth_grant" {
+			return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
+				if r.grants.Load() {
+					return z0.Allow(), nil
+				}
+				return ownRules(res)(ctx, rd, req)
+			}
+		}
 		if res != "oauth_client" {
 			return ownRules(res)
 		}

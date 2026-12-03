@@ -1,0 +1,98 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"crypto/rand"
+	"sync/atomic"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// A rig whose rules for the grants answer as say does, and keep the kind they were asked for.
+func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
+	t.Helper()
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	rules := func(res string) z0.Rule {
+		if res == "oauth_grant" {
+			return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+				kind.Store(req.Kind)
+				if say.Load() {
+					return z0.Allow(), nil
+				}
+				return z0.Deny(), nil
+			}
+		}
+		return ownRules(res)
+	}
+	return newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{z0.WithRules(rules)}, identity.WithKeyEncryptionKey(kek))
+}
+
+// Ending a browser session at DELETE {Prefix}/sessions/{id} is asked of the rules like ending a grant, and the kind of the caller is what the
+// rules are asked with, never a refusal of the code; ending an API login (not a browser session) is not asked, as before.
+func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
+	var say atomic.Bool
+	var kind atomic.Value
+	r := policyRig(t, &say, &kind)
+	id, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	ctx := context.Background()
+	var fam string
+	if err := r.pool.QueryRow(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
+		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), 'browser', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 hour', 'person')
+		RETURNING family::text`, id).Scan(&fam); err != nil {
+		t.Fatal(err)
+	}
+	liveOf := func() (n int) {
+		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL`, fam).Scan(&n)
+		return n
+	}
+	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+fam, acc, ""); c != 403 || liveOf() != 1 {
+		t.Fatalf("a no from the rules: %d %v, live %d", c, out, liveOf())
+	}
+	if kind.Load() != z0.KindPerson {
+		t.Errorf("the rules were asked for %v", kind.Load())
+	}
+	say.Store(true)
+	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+fam, acc, ""); c != 204 || liveOf() != 0 {
+		t.Errorf("a yes from the rules: %d %v, live %d", c, out, liveOf())
+	}
+
+	// an API login is not a browser session: no question, whatever the rules say
+	say.Store(false)
+	_, second := r.do2(t, "ann@example.com")
+	var other string
+	for _, x := range r.sessions(t, second) {
+		if x["current"] != true {
+			other, _ = x["id"].(string)
+		}
+	}
+	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+other, second, ""); c != 204 {
+		t.Errorf("an API login, the rules saying no: %d %v", c, out)
+	}
+}
+
+// Who has connected applications is the rows of the policy, not the code: an agent's login reaches the rules at the routes of the applications, which
+// answer by the kind, and a client's token still never reaches them.
+func TestTheKindOfTheCallerOfTheAppsRoutesIsLeftToThePolicy(t *testing.T) {
+	var say atomic.Bool
+	var kind atomic.Value
+	r := policyRig(t, &say, &kind)
+	id, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET principal_kind = 'agent' WHERE actor = $1::uuid`, id); err != nil {
+		t.Fatal(err)
+	}
+	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 403 || kind.Load() != z0.KindAgent {
+		t.Fatalf("an agent whose rows say no: %d %v, asked for %v", c, out, kind.Load())
+	}
+	say.Store(true)
+	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 200 {
+		t.Errorf("an agent whose rows say yes: %d %v", c, out)
+	}
+}
