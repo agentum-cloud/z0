@@ -167,10 +167,10 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 }
 
 // Authentication answers a request that the authentication of the root package stopped, as the problem of its status: 401 is
-// "unauthorized", 400 "invalid_header" (the Authorization header), 405 "method_not_allowed" (a metadata path), 503 and 500 "internal_error". The caller sets WWW-Authenticate
+// "unauthorized", 403 "forbidden" (a context made for a question of z0.Allowed), 400 "invalid_header" (the Authorization header), 405 "method_not_allowed" (a metadata path), 503 and 500 "internal_error". The caller sets WWW-Authenticate
 // and Cache-Control before.
 func Authentication(w http.ResponseWriter, status int, detail string) {
-	code := map[int]string{http.StatusUnauthorized: codeUnauthorized, http.StatusBadRequest: codeInvalidHeader, http.StatusMethodNotAllowed: codeMethodNotAllowed}[status]
+	code := map[int]string{http.StatusForbidden: codeForbidden, http.StatusUnauthorized: codeUnauthorized, http.StatusBadRequest: codeInvalidHeader, http.StatusMethodNotAllowed: codeMethodNotAllowed}[status]
 	problem(w, status, cmp.Or(code, codeInternal), detail)
 }
 

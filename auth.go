@@ -300,7 +300,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, ok := public[r.URL.Path]; ok {
-			h.ServeHTTP(w, stripped(r, r.Context()))
+			h.ServeHTTP(w, stripped(r, noPrincipal(r.Context())))
 			return
 		}
 		aud, meta := a.resource, metaURL("")
@@ -312,7 +312,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		headers := r.Header.Values("Authorization")
 		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0}
 		if a.anon && len(headers) == 0 && r.URL.Path != mcpPath {
-			ctx := rest.WithMetadata(model.WithActor(r.Context(), model.Actor{Anonymous: true}), meta)
+			ctx := rest.WithMetadata(model.WithActor(noPrincipal(r.Context()), model.Actor{Anonymous: true}), meta)
 			next.ServeHTTP(w, stripped(r, ctx))
 			return
 		}
@@ -390,6 +390,11 @@ func (c *cacheWriter) Write(b []byte) (int, error) {
 func (c *cacheWriter) Flush() {
 	c.fix(http.StatusOK)
 	_ = http.NewResponseController(c.ResponseWriter).Flush()
+}
+
+// noPrincipal is ctx without a Principal: a visitor and a public path have none, whatever the context they were reached with carried.
+func noPrincipal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, principalKey{}, nil)
 }
 
 func (c *cacheWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }

@@ -2,6 +2,8 @@
 # TestEveryRequestBuilderHasACoveredCase). A line with no reason is covered by cases of TestPossibleAdmitsEveryRequestZ0Sends (the map
 # requestSiteCases next to it names them); a line with a reason cannot send a request that a rule of an authenticated principal judges.
 # A new or moved site fails the test with the line to add.
+# z0.Allowed (allowed.go, internal/engine/allowed.go) builds no request of its own: it calls internal/engine/policy.go:request and overlays only the
+# move, the records, the writers, the instant and the id of a question whose shape a real request of its operation has (`shaped`).
 app.go:handlerAPI
 internal/engine/noone.go:NoUserOps # the start probe asks the rule with no principal; it sends no request
 internal/engine/policy.go:request

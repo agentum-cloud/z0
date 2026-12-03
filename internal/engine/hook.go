@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"sync"
 	"sync/atomic"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -77,6 +78,7 @@ func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Reque
 type hookReader struct {
 	rd   *reader
 	done atomic.Bool
+	mu   sync.Mutex // the reads of the hook and its questions (z0.Allowed) go one at a time over the one connection of the transaction
 }
 
 // errReaderClosed is what a Reader a hook kept answers once the hook has returned.
@@ -86,6 +88,8 @@ func (h *hookReader) Get(resource, id string) (map[string]any, bool, error) {
 	if h.done.Load() {
 		return nil, false, errReaderClosed
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return h.rd.Get(resource, id)
 }
 
@@ -93,6 +97,8 @@ func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]ma
 	if h.done.Load() {
 		return nil, errReaderClosed
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	return h.rd.List(resource, limit, conds...)
 }
 
@@ -126,6 +132,14 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)
 	hctx := model.WithPeers(model.WithReader(ctx, hr), r.Peers)
+	hctx = model.WithAsker(hctx, func(c context.Context, q model.Request) error { // reads through the transaction of the write, as the hook's Reader does
+		if hr.done.Load() {
+			return errReaderClosed
+		}
+		hr.mu.Lock() // a hook may ask from several goroutines: the transaction has one connection
+		defer hr.mu.Unlock()
+		return allowed(c, hr.rd, r.Peers, q)
+	})
 	var hw *hookWriter
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
 		hw = &hookWriter{ctx: ctx, q: q, peers: r.Peers}

@@ -561,6 +561,34 @@ func WithPeers(ctx context.Context, peers map[string]Resource) context.Context {
 	return context.WithValue(ctx, peersKey{}, peers)
 }
 
+type questionKey struct{}
+
+// WithQuestion marks ctx as the one a question of z0.Allowed hands to a rule: it carries a principal that no request made, so no entry that acts
+// (the API of the app, a handler's api) takes it.
+func WithQuestion(ctx context.Context) context.Context {
+	return context.WithValue(ctx, questionKey{}, true)
+}
+
+// IsQuestion says ctx was made by WithQuestion, or is derived from such a context.
+func IsQuestion(ctx context.Context) bool { v, _ := ctx.Value(questionKey{}).(bool); return v }
+
+type askerKey struct{}
+
+// An Asker answers whether the rules of the app allow req for the principal ctx carries: nil when they do, else the refusal. It only
+// answers; it executes nothing.
+type Asker func(ctx context.Context, req Request) error
+
+// WithAsker returns a context that carries a, the Asker of the app (a hook's own reads through its transaction).
+func WithAsker(ctx context.Context, a Asker) context.Context {
+	return context.WithValue(ctx, askerKey{}, a)
+}
+
+// AskerFrom returns the Asker ctx carries, nil for a context that carries none.
+func AskerFrom(ctx context.Context) Asker {
+	a, _ := ctx.Value(askerKey{}).(Asker)
+	return a
+}
+
 // GovernedIn says whether a rules source rules the resource in the request whose hook ctx is, false outside a hook or for a resource no
 // source rules. Any doubt of the source (it answered a fault) is true: the engine is then the one that decides, and it refuses.
 func GovernedIn(ctx context.Context, resource string) bool {

@@ -4,6 +4,8 @@ func All(fs ...Filter) Filter
 
 func Allow(filters ...Filter) Decision
 
+func Allowed(ctx context.Context, req Request, p Principal) error
+
 func Any(fs ...Filter) Filter
 
 type AnySetting interface {
@@ -104,6 +106,8 @@ type Env struct {
 }
 
 func Eq(field string, v any) Filter
+
+var ErrForbidden = model.ErrForbidden
 
 var ErrInvalidToken = errors.New("invalid token")
 

@@ -44,13 +44,15 @@ type App struct {
 	purged       chan struct{}
 	swept        chan struct{} // closed when the file sweep has stopped
 	closed       sync.Once
-	timeout      time.Duration // the deadline of the context of a request
-	snap         *settingSnap  // the settings of the app, nil when it registers none
+	timeout      time.Duration             // the deadline of the context of a request
+	snap         *settingSnap              // the settings of the app, nil when it registers none
+	peers        map[string]model.Resource // the resources as the engine serves them, for Allowed
 }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
 // the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.
 func (a *App) carry(ctx context.Context) context.Context {
+	ctx = model.WithAsker(ctx, a.ask)
 	if a.snap == nil {
 		return ctx
 	}
@@ -101,7 +103,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, ok := c.public[r.URL.Path]; ok {
-				mw.ServeHTTP(w, stripped(r, context.WithValue(r.Context(), publicMark{}, true)))
+				mw.ServeHTTP(w, stripped(r, noPrincipal(context.WithValue(r.Context(), publicMark{}, true))))
 				return
 			}
 			inner.ServeHTTP(w, r)
@@ -154,7 +156,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 			if r.Context().Value(publicMark{}) == nil {
 				api.ServeHTTP(w, r)
 			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
-				ph.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{})))
+				ph.ServeHTTP(w, stripped(r, model.WithActor(noPrincipal(context.WithValue(r.Context(), publicMark{}, nil)), model.Actor{})))
 			} else {
 				http.NotFound(w, r)
 			}
@@ -164,20 +166,28 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		h = c.mw[i](h)
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap}
+	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap, peers: peersOf(ers)}
 	a.swept = make(chan struct{})
 	if rows, st, ok := filesOf(store, c); ok && model.HasFile(rs) {
 		go func() { defer close(a.swept); sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery, stderr) }()
 	} else {
 		close(a.swept)
 	}
-	a.stopOutbox = startOutbox(store, handlerAPI(api), c, snap)
+	a.stopOutbox = startOutbox(store, handlerAPI(api), c, a.carry)
 	a.stopSettings = func() {}
 	if c.settingsRes != "" && snap != nil {
 		a.stopSettings = pollSettings(src, snap)
 	}
 	go func() { defer close(a.purged); purgeKeys(pctx, store, purgeEvery, stderr) }()
 	return a, nil
+}
+
+// peersOf is the resources of an app by name, as the engine serves them (the Peers of each is every resource).
+func peersOf(rs []model.Resource) map[string]model.Resource {
+	if len(rs) == 0 {
+		return nil
+	}
+	return model.Link(rs)[0].Peers
 }
 
 // plainHost says h is made of ASCII letters, digits, - _ and . only (_ because a Docker or Compose service name has one): a host name as the Host header spells it (an IP address is allowed
@@ -236,6 +246,10 @@ func originHost(u *url.URL) bool {
 // public name of a deployment behind a proxy) is refused with 403 invalid_host (a page of another site can make a browser reach this
 // address under its own name), and so is a cross-origin write of a browser (403 invalid_origin).
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if model.IsQuestion(r.Context()) { // before the middleware, which reads the principal of a context: a rule that kept its context cannot act as p
+		rest.Authentication(w, http.StatusForbidden, "this context was made to ask a question and cannot act")
+		return
+	}
 	ctx, cancel := context.WithTimeout(a.carry(r.Context()), a.timeout)
 	defer cancel()
 	a.h.ServeHTTP(w, r.WithContext(ctx))
@@ -355,7 +369,23 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		return nil, err
 	}
 	ropts = append(ropts, rest.WithPage("", "GET /catalogue.json", rest.CataloguePage(rs, ops, func(o Operation) string { return o.Resource })))
-	return rest.Handler(rs, store, ropts...)
+	h, err := rest.Handler(rs, store, ropts...)
+	if err != nil {
+		return nil, err
+	}
+	return refuseQuestion(h), nil
+}
+
+// refuseQuestion stops a request whose context is one z0.Allowed made for a rule: a rule that kept it must not act as the principal of the
+// question, through ServeHTTP, a handler's api or the mcp command.
+func refuseQuestion(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if model.IsQuestion(r.Context()) {
+			rest.Authentication(w, http.StatusForbidden, "this context was made to ask a question and cannot act")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery. A test sets both variables.
@@ -508,7 +538,7 @@ func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Wr
 // startOutbox starts a runner for each of c's handlers over s, if there are any, and returns what stops them: it tells them to stop,
 // waits for the handlers in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
 // the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
-func startOutbox(s model.Store, api http.Handler, c config, snap *settingSnap) (stop func()) {
+func startOutbox(s model.Store, api http.Handler, c config, carry func(context.Context) context.Context) (stop func()) {
 	if len(c.handlers) == 0 {
 		return func() {}
 	}
@@ -517,8 +547,8 @@ func startOutbox(s model.Store, api http.Handler, c config, snap *settingSnap) (
 	for i, h := range c.handlers {
 		for k := range max(h.Runners, 1) {
 			r := outbox.New(s, h.Name, func(ctx context.Context, m model.Message) error {
-				if snap != nil {
-					ctx = withSettings(ctx, snap)
+				if carry != nil { // the app's own context: its settings and its Allowed
+					ctx = carry(ctx)
 				}
 				return callHandler(ctx, h, api, m.Event)
 			})

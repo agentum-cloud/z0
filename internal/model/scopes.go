@@ -86,6 +86,12 @@ func WithScopeCheck(ctx context.Context, scopes []string) context.Context {
 	return context.WithValue(ctx, scopeCheckKey{}, tokenScopes{scopes})
 }
 
+// WithoutScopeCheck returns a context that carries no check of scopes, whatever ctx carried: a question asked for another principal must not
+// meet the check of the token of the request it is asked in.
+func WithoutScopeCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scopeCheckKey{}, nil)
+}
+
 // ScopeCheckFrom returns the scopes WithScopeCheck put in ctx, and whether it did.
 func ScopeCheckFrom(ctx context.Context) ([]string, bool) {
 	t, ok := ctx.Value(scopeCheckKey{}).(tokenScopes)

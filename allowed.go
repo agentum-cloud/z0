@@ -1,0 +1,59 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// ErrForbidden matches the error of a question [Allowed] answers no to: errors.Is(err, z0.ErrForbidden) (Experimental).
+var ErrForbidden = model.ErrForbidden
+
+// Allowed asks whether the rules of the app allow req by p, as they would judge a real request of p, and answers only that: nil for yes,
+// an error that matches [ErrForbidden] for no, and any other error (the database's, a context of a hook that has returned) for "could not
+// ask", which is never a yes (Experimental). It executes nothing and returns no context, so p never becomes the actor
+// of anything the caller does: it is for a module that has authenticated a person by a channel z0 does not see (a cookie page), or that
+// must judge an authority it stored (a step of a flow), and not a way to act as p. A rule cannot ask (a question inside a question is refused).
+// A Hook may ask from several goroutines: its questions and its own reads go one at a time over the one connection of the transaction. A rule
+// that asks reads through the transaction it is asked in (it takes no second connection); a handler or a public page, which holds none,
+// reads in a snapshot of its own. A rule must ask from the goroutine it is called on: the Reader a rule is given, which its question reads
+// through, is the one connection of the transaction and is not safe for several goroutines (only a Hook's reads and questions share a lock).
+//
+// The request is built as the API builds one for p: its Actor, Via, Kind (lowered as a token's is, so a kind a token cannot have is
+// unknown), Scopes, Audience and Claims are p's ([PrincipalFrom] in a rule), the check of scopes is p's CheckScopes, and At and ID are req's
+// when set, else those of the context (the instant and the id of the request a Hook is running in, else the time of the question and none);
+// the chain of writes of that request is not inherited: the rule meets no Outer, as p's own request would not have one.
+// The audience of p is not checked, as with [WithPrincipal]: the question never left the process, so there is no token of another service
+// to refuse; the caller vouches for p. Resource, Op, Move, Old, New and Writers say what is asked, in the
+// shape a real request of that operation has: a get, a delete and a restore name the stored record (Old), an update and a patch carry Old
+// and New, a create New only, a list neither; any other shape, and an Outer, are refused. An empty
+// or invalid Actor, a resource that does not exist or has no rule, a context that is not one of an app, and a rule that fails all refuse:
+// the answer is never yes by default: the errors are an error that matches [ErrForbidden] (the rules say no, or the question cannot be asked
+// as a real request), the database's error (the transaction may be run again by the Store) and the error of a Hook's context that has
+// returned; only nil is a yes, and the caller treats every other error as "not allowed", ErrForbidden being the only one that says the rules refused. The rule meets p in a context made for the question: marked, so that no request, handler api or
+// mcp command runs from it as p, and with no Reader and no Writer of a hook. A refusal holds no rule text and no row. Inside a [Hook] it reads through the transaction of the
+// write (a rule's Exists sees the rows the write sees) and writes nothing; anywhere else it reads in a snapshot of its own.
+//
+//	if err := z0.Allowed(ctx, z0.Request{Resource: "order", Op: z0.OpCreate, New: rec}, who); err != nil {
+//		return err // who may not create it
+//	}
+func Allowed(ctx context.Context, req Request, p Principal) error {
+	ask := model.AskerFrom(ctx)
+	if ask == nil || model.IsQuestion(ctx) || p.Actor == "" || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0) ||
+		!utf8.ValidString(p.Via) || strings.ContainsRune(p.Via, 0) {
+		return &model.Refusal{Resource: req.Resource}
+	}
+	// the rule meets p in a context of its own: marked, so no request runs from it as p, and with no Reader and no Writer of a hook
+	return ask(authConfig{}.into(model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil), p), req)
+}
+
+// ask is the Asker of the app outside a hook: the rules are asked in a read-only snapshot of the store.
+func (a *App) ask(ctx context.Context, req Request) error {
+	return a.store.View(ctx, func(tx model.Tx) error { return engine.AllowedIn(ctx, tx, a.peers, req) })
+}
