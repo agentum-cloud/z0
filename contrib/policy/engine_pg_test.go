@@ -166,7 +166,7 @@ func TestEngineForceActivateRefusesADocumentTheCatalogueRejects(t *testing.T) {
 	}
 }
 
-// An app that holds a resource of contrib/settings or contrib/identity is refused until their rules are data; an app's own resource of the
+// An app that holds the resource of contrib/settings is refused until its rules are data; an app's own resource of the
 // same name is not.
 func TestEngineRefusesTheFirstPartyResourcesOfOtherModules(t *testing.T) {
 	resetCatalogue()

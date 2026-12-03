@@ -44,6 +44,7 @@ CREATE TABLE "api_keys" (
   "expires_at" timestamptz NULL,
   "last_used_at" timestamptz NULL,
   "minted_by_family" text NULL,
+  "kind" text NULL,
   PRIMARY KEY ("id")
 );
 

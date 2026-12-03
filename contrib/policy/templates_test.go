@@ -192,6 +192,9 @@ func tplCatalogue(extra ...string) Catalogue {
 		if name == "setting" {
 			r.Scopes = []string{"settings:read", "settings:reveal", "settings:update"} // the module's scope, handed to the catalogue by WithScopes
 		}
+		if name == "api_key" {
+			r.Scopes = []string{"identity:keys"}
+		}
 		return r
 	}
 	cat := Catalogue{
@@ -200,7 +203,7 @@ func tplCatalogue(extra ...string) Catalogue {
 		"project":        res("project", nil),
 		"project_member": res("project_member", nil, f("person", "string", false), f("project", "ref", false)),
 		"setting":        res("setting", []string{"confirm", "reject"}, f("redacted", "bool", false)),
-		"api_key":        res("api_key", nil, f("actor", "string", false), f("kind", "string", false)),
+		"api_key":        res("api_key", nil, f("name", "string", false), f("actor", "string", false), f("kind", "string", false)),
 		"flow":           res("flow", []string{"publish", "activate"}, f("high_impact", "bool", false)),
 	}
 	for _, n := range extra {
@@ -629,6 +632,50 @@ func TestTemplateTheKeysRowsMint(t *testing.T) {
 			if got := evalTpl(t, d, cat, req, c.cr, map[string]any{"kind": c.declared, "actor": "ann"}); got != c.want {
 				t.Errorf("agents %v, %s: %v, want %v", agents, name, got, c.want)
 			}
+		}
+	}
+}
+
+// The keys rows for the owner: get and list their own; rename (the name only) and delete only with the scope identity:keys; never another
+// owner's key, never a changed scope, audience or kind, never a restore, never a request with no token, a visitor or a missing owner.
+func TestTemplateTheKeysRowsServeTheOwner(t *testing.T) {
+	cat := tplCatalogue()
+	d, _ := expandDoc(t, prov("keys", nil), prov("person-only", nil))
+	held := func(scopes ...string) Credential { return Credential{Held: true, Kind: "access", Scopes: scopes} }
+	old := map[string]any{"name": "a", "scopes": "notes:read", "kind": "agent", "actor": "ann"}
+	with := func(k string, v any) map[string]any { n := maps.Clone(old); n[k] = v; return n }
+	for name, c := range map[string]struct {
+		op      z0.Op
+		actor   string
+		cr      Credential
+		rec, nw map[string]any
+		want    bool
+	}{
+		"get own":                  {z0.OpGet, "ann", held(), old, nil, true},
+		"list own":                 {z0.OpList, "ann", held(), old, nil, true},
+		"get another's":            {z0.OpGet, "bob", held(), old, nil, false},
+		"rename own":               {z0.OpPatch, "ann", held("identity:keys"), old, with("name", "b"), true},
+		"update own, name only":    {z0.OpUpdate, "ann", held("identity:keys"), old, with("name", "b"), true},
+		"rename, other scope only": {z0.OpPatch, "ann", held("notes:read"), old, with("name", "b"), false},
+		"rename, no scopes":        {z0.OpPatch, "ann", held(), old, with("name", "b"), false},
+		"rename, no token":         {z0.OpPatch, "ann", Credential{}, old, with("name", "b"), false},
+		"rename another's":         {z0.OpPatch, "bob", held("identity:keys"), old, with("name", "b"), false},
+		"widen the scopes":         {z0.OpPatch, "ann", held("identity:keys"), old, with("scopes", "notes:read notes:write"), false},
+		"change the declared kind": {z0.OpPatch, "ann", held("identity:keys"), old, with("kind", "service"), false},
+		"change the owner":         {z0.OpPatch, "ann", held("identity:keys"), old, with("actor", "bob"), false},
+		"delete own":               {z0.OpDelete, "ann", held("identity:keys"), old, nil, true},
+		"delete own, no scope":     {z0.OpDelete, "ann", held("notes:read"), old, nil, false},
+		"delete another's":         {z0.OpDelete, "bob", held("identity:keys"), old, nil, false},
+		"restore own":              {z0.OpRestore, "ann", held("identity:keys"), old, nil, false},
+		"no owner on the record":   {z0.OpDelete, "ann", held("identity:keys"), with("actor", nil), nil, false},
+		"no sign-in, delete":       {z0.OpDelete, "", held("identity:keys"), old, nil, false},
+	} {
+		req := z0.Request{Resource: "api_key", Op: c.op, Actor: c.actor, Kind: z0.KindPerson, Old: c.rec, New: c.nw}
+		if c.actor == "" {
+			req.Kind = ""
+		}
+		if got := evalTpl(t, d, cat, req, c.cr, c.rec); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
 }

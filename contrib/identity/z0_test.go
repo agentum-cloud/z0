@@ -154,7 +154,7 @@ func TestUserThroughZ0(t *testing.T) {
 		"batch":          {"POST", "/batch", "t-" + ann.ID, `{"operations":[{"op":"delete","resource":"users","id":"` + bob.ID + `","if_match":1}]}`},
 	} {
 		code, body, _ := r.do(t, c.method, c.path, c.token, c.body, "If-Match", hdr.Get("ETag"))
-		if code != 401 && code != 403 && code != 404 && code != 412 && code != 428 {
+		if code != 401 && code != 403 && code != 404 && code != 412 && code != 422 && code != 428 { // 422: the Hook refuses a change of email before the Policy is asked
 			t.Errorf("%s: %d %s", name, code, body)
 		}
 		if code == 200 || code == 201 || code == 204 {

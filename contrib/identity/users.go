@@ -45,6 +45,40 @@ func (User) Policy() z0.Rule {
 	}
 }
 
+// Hook keeps the members of an account to the module: no write through the API changes email, email_key, email_verified_at or disabled_at
+// (the address changes at POST {Prefix}/email, an address is verified by a code, an account is disabled by the application's own SQL), and
+// none restores a deleted user, whoever rules the users: the module writes these through its own pool, which runs no Hook. A create must
+// carry the key of its address and no verification. Members an application adds are open to the rows.
+func (User) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		switch req.Op {
+		case z0.OpCreate:
+			email, _ := rec["email"].(string)
+			if key, err := EmailKey(email); err != nil || rec["email_key"] != key || rec["email_verified_at"] != nil {
+				return errors.New("a user is made by the identity module")
+			}
+		case z0.OpRestore:
+			return errors.New("a user that was deleted is not restored")
+		case z0.OpUpdate, z0.OpPatch:
+			for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at"} {
+				if !same(req.Old[f], rec[f]) {
+					return errors.New("the member " + f + " of a user does not change")
+				}
+			}
+		}
+		return nil
+	}
+}
+
+// same reports whether a member holds the same value before and after a write (a time by its instant, so a record sent back whole is not a change).
+func same(a, b any) bool {
+	if ta, ok := a.(time.Time); ok {
+		tb, ok := b.(time.Time)
+		return ok && ta.Equal(tb)
+	}
+	return a == b
+}
+
 // Account is a user as the module reads it.
 type Account struct {
 	ID              string

@@ -60,6 +60,7 @@ type tokRig struct {
 	srv  *httptest.Server
 	hook atomic.Value // func(): runs after the Verifier accepted a token
 	kind atomic.Value // z0.Kind: when set, the Verifier lowers every token to it (an app's own wrapper that narrows a login)
+	edit atomic.Value // func(z0.Principal) z0.Principal: when set, the Verifier hands the Principal on through it (a verifier of another issuer)
 }
 
 func newTokRig(t *testing.T, opts ...identity.Option) *tokRig { return newMailRig(t, nil, opts...) }
@@ -71,6 +72,11 @@ func newMailRig(t *testing.T, send identity.Sender, opts ...identity.Option) *to
 
 // newCfgRig is newMailRig with a change of the Config.
 func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, opts ...identity.Option) *tokRig {
+	return newAppRig(t, edit, send, nil, opts...)
+}
+
+// newAppRig is newCfgRig with options of the app too (a WithRules source of a test).
+func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
 	if _, err := pool.Exec(context.Background(), `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
@@ -92,12 +98,15 @@ func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 		if k, ok := r.kind.Load().(z0.Kind); ok {
 			p.Kind = k
 		}
+		if f, ok := r.edit.Load().(func(z0.Principal) z0.Principal); ok && err == nil {
+			p = f(p)
+		}
 		if h, _ := r.hook.Load().(func()); err == nil && h != nil {
 			h()
 		}
 		return p, err
 	}
-	app, err := z0.New(append(m.Resources(), Note{}), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer()))...)
+	app, err := z0.New(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer())), appOpts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +257,8 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 		t.Errorf("rename: %d %v", c, out)
 	}
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"someone"}`,
-		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "prefix": `{"prefix":"z0k_zzzzzz"}`, "last_used_at": `{"last_used_at":null}`, "minted_by_family": `{"minted_by_family":"x"}`} {
-		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 403 {
+		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "prefix": `{"prefix":"z0k_zzzzzz"}`, "last_used_at": `{"last_used_at":null}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
+		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 422 {
 			t.Errorf("patch of %s: %d %v", name, c, out)
 		}
 	}
@@ -266,7 +275,7 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	if dh.Get("ETag") == "" {
 		t.Fatal("no ETag of the deleted key")
 	}
-	if c, out, _ := r.do(t, "POST", "/api_keys/"+s(api, "id")+"/restore", acc, "", "If-Match", dh.Get("ETag")); c != 403 {
+	if c, out, _ := r.do(t, "POST", "/api_keys/"+s(api, "id")+"/restore", acc, "", "If-Match", dh.Get("ETag")); c != 422 {
 		t.Errorf("restore of a revoked key: %d %v", c, out)
 	}
 	if c, _, _ := r.do(t, "GET", "/notes", key, ""); c != 401 {

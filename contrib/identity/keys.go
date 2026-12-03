@@ -4,10 +4,14 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,11 +41,49 @@ func (APIKey) Fields() []z0.Field {
 		z0.Time("expires_at").Optional().Comment("When the key stops working; none: it does not expire."),
 		z0.Time("last_used_at").Optional().Comment("The last use, to the minute."),
 		z0.String("minted_by_family").MaxLen(36).Optional().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
+		z0.String("kind").MaxLen(10).Optional().Comment("What the key was declared at its mint: agent or service; none for a key made before the kind existed."),
 	}
 }
 
 // frozen are the members only the module writes.
-var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "last_used_at", "minted_by_family"}
+var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "last_used_at", "minted_by_family", "kind"}
+
+// dryKey marks the request of the mint that asks the policy whether the caller may make a key; only this module sets it (a client cannot).
+type dryKey struct{}
+
+// errUngoverned is what the Hook of a key answers a judging request when no policy rules the keys: the mint then judges by its own code.
+var errUngoverned = errors.New("api_key: no policy rules the keys")
+
+// Hook refuses every create of a key made through the API once a policy rules the keys (they are made at POST {Prefix}/keys only, which asks
+// the policy through a dry run of a create). Without a policy a create is refused by Policy, as it always was. It refuses a change of a
+// frozen member of an update or a patch whoever rules the keys: the verifier reads them, so no rule may widen a key or give it to another user.
+// It refuses a restore whoever rules the keys: a deleted key stays revoked (a restore would skip the checks of the mint).
+func (APIKey) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpRestore {
+			return errors.New("a key that was deleted is not restored")
+		}
+		if req.Op == z0.OpUpdate || req.Op == z0.OpPatch {
+			for _, f := range frozen {
+				if !same(req.Old[f], rec[f]) {
+					return errors.New("the member " + f + " of a key does not change")
+				}
+			}
+			return nil
+		}
+		if req.Op != z0.OpCreate {
+			return nil
+		}
+		governed, judging := z0.Governed(ctx, "api_key"), ctx.Value(dryKey{}) != nil
+		switch {
+		case governed && !judging:
+			return errors.New("a key is made at POST /keys, not here")
+		case !governed && judging:
+			return errUngoverned
+		}
+		return nil
+	}
+}
 
 // Policy lets an actor get and list their own keys, and (holding the scope identity:keys) rename or delete one of them; everything
 // else is refused. A key that has only notes:read cannot change its owner's other keys.
@@ -58,15 +100,7 @@ func (APIKey) Policy() z0.Rule {
 			if p, ok := z0.PrincipalFrom(ctx); !ok || !slices.Contains(p.Scopes, keysScope) {
 				return z0.Decision{}, z0.InsufficientScope(keysScope)
 			}
-			if req.Op == z0.OpDelete {
-				return z0.Allow(own), nil
-			}
-			for _, f := range frozen {
-				if req.Old[f] != req.New[f] {
-					return z0.Deny(), nil
-				}
-			}
-			return z0.Allow(own), nil
+			return z0.Allow(own), nil // a change of a frozen member never gets here: the Hook refused it
 		}
 		return z0.Deny(), nil // create, restore
 	}
@@ -82,7 +116,7 @@ const (
 // bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email, GET /sessions, DELETE /sessions/{id}) behind
 // WithAuth: they cannot be public.
 func (m *Module) bearerRoutes(next http.Handler) http.Handler {
-	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": m.mint, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
+	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": func(w http.ResponseWriter, r *http.Request) { m.mint(w, r, next) }, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h, ok := routes[r.URL.Path]
 		switch {
@@ -116,18 +150,19 @@ func insufficient(w http.ResponseWriter, scope string) {
 		"detail": "the token lacks what the key would carry"})
 }
 
-// mint makes a key for the caller. The caller is a person's ACCESS token with the scope identity:keys: a key never mints a key (an agent that
-// could would raise itself). The key has the kind the body says, agent or service. The actor
+// mint makes a key for the caller: an ACCESS token with the scope identity:keys, and a person's, unless a policy rules the keys (then the
+// policy's rows say who may, see [judge]; a key never mints a key until the chain of a key's minter is recorded, policy or not). The key has the kind
+// the body says, agent or service. The actor
 // is the caller's: the body has no owner, and a member the route does not know is refused. The key's scopes and audiences are
 // within the caller's (403 for more, 400 `invalid_record` for a scope the module does not have). The key is in the answer once.
-func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
+func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	p, ok := z0.PrincipalFrom(r.Context())
 	tokenID, _ := p.Claims["token_id"].(string)
 	switch {
 	case !ok:
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
 		return
-	case p.Claims["token_kind"] != "access" || tokenID == "" || p.Kind != z0.KindPerson:
+	case p.Claims["token_kind"] != "access" || tokenID == "": // a key never makes a key, whoever the policy would let (its minter's chain is not recorded yet)
 		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
 		return
 	case !slices.Contains(p.Scopes, keysScope):
@@ -140,6 +175,17 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := m.checkMint(b); msg != "" {
 		problem(w, http.StatusBadRequest, "invalid_record", msg, 0)
+		return
+	}
+	engine, ref := m.judge(r, next, p.Actor, b)
+	switch {
+	case ref != nil:
+		problem(w, ref.status, ref.code, ref.detail, 0)
+		return
+	case p.Via != "", p.Kind != z0.KindPerson && (!engine || b.Kind != string(p.Kind)):
+		// the attenuation is code, whoever the rows allow: no policy, only a person's own access token; a policy, no minter reached through an
+		// agent (the chain is not recorded on the key) and no minter that is not a person makes a key of another kind than its own
+		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
 		return
 	}
 	if m.opt.maxKey > 0 && b.ExpiresAt == nil { // WithMaxKeyTTL: a key with no end gets the longest one
@@ -164,6 +210,38 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]any{"id": res.id, "key": res.key, "prefix": res.key[:10], "name": b.Name,
 			"kind": b.Kind, "scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.created})
 	}
+}
+
+// judge asks the policy, when one rules the keys, whether the caller may make this key: a dry run of the create through the API with the
+// caller's own credentials, so the rows see the caller's kind, token and agent chain as they do for any request. engine is false when no
+// policy rules the keys (the Hook of APIKey says so); ref is the refusal when the policy says no or cannot answer.
+func (m *Module) judge(r *http.Request, next http.Handler, caller string, b mintBody) (engine bool, ref *refusal) {
+	rec := map[string]any{"name": b.Name, "actor": caller, "prefix": "z0k_dryrun", "scopes": strings.Join(b.Scopes, " "), "audience": strings.Join(b.Audience, " "), "kind": b.Kind}
+	if b.ExpiresAt != nil {
+		rec["expires_at"] = b.ExpiresAt
+	}
+	body, _ := json.Marshal(map[string]any{"dry_run": true, "operations": []any{map[string]any{"resource": "api_keys", "op": "create", "body": rec}}})
+	q := r.Clone(context.WithValue(r.Context(), dryKey{}, true))
+	q.Method, q.URL.Path, q.URL.RawQuery, q.RequestURI = http.MethodPost, "/batch", "", ""
+	q.Body, q.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	q.Header.Set("Content-Type", "application/json")
+	for _, h := range []string{"Idempotency-Key", "If-Match", "Content-Encoding"} {
+		q.Header.Del(h)
+	}
+	rr := httptest.NewRecorder()
+	next.ServeHTTP(rr, q)
+	switch c := rr.Code; {
+	case c/100 == 2:
+		return true, nil
+	case c == http.StatusUnprocessableEntity && strings.Contains(rr.Body.String(), errUngoverned.Error()):
+		return false, nil
+	case c == http.StatusUnauthorized:
+		return true, &refusal{status: c, code: "unauthorized", detail: "a token is needed"}
+	case c == http.StatusForbidden || c == http.StatusNotFound:
+		return true, &refusal{status: http.StatusForbidden, code: "forbidden", detail: "the policy does not let this caller make a key"}
+	}
+	slog.Error("identity: the policy could not be asked about a key", "status", rr.Code)
+	return true, &refusal{status: http.StatusServiceUnavailable, code: "unavailable", detail: "a key could not be made"}
 }
 
 type minted struct {
@@ -232,8 +310,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 		}
 		out.key = key
 		return tx.QueryRow(ctx, `WITH k AS (
-			INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, expires_at, minted_by_family)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $8) RETURNING id, created_at)
+			INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, expires_at, minted_by_family, kind)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $8, $9) RETURNING id, created_at)
 			, d AS (INSERT INTO identity.key_digest (digest, key_id, kind) SELECT $7, id, $9 FROM k)
 			SELECT id::text, created_at FROM k`,
 			actor, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), b.ExpiresAt, digest, family, b.Kind).Scan(&out.id, &out.created)

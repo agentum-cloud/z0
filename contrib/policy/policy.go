@@ -316,16 +316,13 @@ func orNil(s string) any {
 	return s
 }
 
-// firstParty are the resources of the other modules whose Go rule holds mechanism a table cannot say yet (the reveal of a Redacted setting,
-// a user's own record, the keys of a person): the name, the fields that tell it is that module's resource and not an app's own of the
-// same name, and where it comes from.
+// firstParty are the resources of the other modules whose Go rule holds mechanism a table cannot say yet (the reveal of a Redacted setting): the name,
+// the fields that tell it is that module's resource and not an app's own of the same name, and where it comes from.
 var firstParty = []struct {
 	name, module string
 	fields       []string
 }{
 	{"setting", "contrib/settings", []string{"key", "value", "proposal", "proposers", "redacted"}},
-	{"user", "contrib/identity", []string{"email", "email_verified_at", "disabled_at"}},
-	{"api_key", "contrib/identity", []string{"prefix", "minted_by_family", "scopes"}},
 }
 
 // testAllowFirstParty names first-party resources the refusal lets through: set only by tests of a module's moves, never by an app (nil).
@@ -345,9 +342,8 @@ func holds(cat Catalogue, name string) bool {
 	return false
 }
 
-// refuseFirstParty refuses an app that holds a resource of contrib/settings or contrib/identity: once a version is in force the engine rules
-// EVERY resource, so their Go rules would no longer be asked, and a table cannot yet say what they say (the reveal filter of a Redacted value,
-// a user's own record). ponytail: until the policy of those modules moves to data.
+// refuseFirstParty refuses an app that holds the resource of contrib/settings: once a version is in force the engine rules
+// EVERY resource, so their Go rules would no longer be asked, and a table cannot yet say what they say (the reveal filter of a Redacted value). ponytail: until the policy of that module moves to data.
 func refuseFirstParty(cat Catalogue) error {
 	var found []string
 	for _, f := range firstParty {
@@ -358,5 +354,5 @@ func refuseFirstParty(cat Catalogue) error {
 	if len(found) == 0 {
 		return nil
 	}
-	return fmt.Errorf("policy: the app holds %s: once a version is in force the engine rules every resource and their Go rules are not asked, and a table cannot yet say what those rules say (the reveal of a Redacted value, a user's own record): the engine cannot be wired in the same app until the policy of those modules moves to data", strings.Join(found, ", "))
+	return fmt.Errorf("policy: the app holds %s: once a version is in force the engine rules every resource and their Go rules are not asked, and a table cannot yet say what those rules say (the reveal of a Redacted value): the engine cannot be wired in the same app until the policy of that module moves to data", strings.Join(found, ", "))
 }
