@@ -55,9 +55,9 @@ a second, different catalogue, and a save with none is refused. `policy.Decision
 
 `"schema": 1`, `tables`, `meta`, `cases`. A member the format does not know is refused at any depth, a repeated member name too.
 
-- A table has a `resource`, `columns` (`key`, `title`, `source`, `field`; source `$request` with field `action`, `anonymous`, `kind`, `at` or `writers`; `$actor` with `id`; `record` with a field of the resource; `exists` with `resource.ref`) and `rows`.
+- A table has a `resource`, `columns` (`key`, `title`, `source`, `field`; source `$request` with field `action`, `anonymous`, `kind`, `at`, `writers`, `token` or `scopes`; `$actor` with `id`, `via` or `present`; `record` with a field of the resource; `exists` with `resource.ref`) and `rows`.
 - A row has `when` (a cell for each column it tests; a column left out is any), `effect` (`allow` or `deny`), and optionally `fields` (allow only), `disabled`, `mode` (`audit`, deny only).
-- A cell is an atom of a condition without its field: `eq ne in not_in lt lte gt gte between`, `includes_actor` (the writers column), `exists` (a list of conditions on the related record). A value is a literal, `{"ref": "$actor.id"}` or `{"now": "-72h"}`.
+- A cell is an atom of a condition without its field: `eq ne in not_in lt lte gt gte between`, `includes_actor` (the writers column), `has` and `lacks` (one constant, on `scopes` and `via` only), `exists` (a list of conditions on the related record). A value is a literal, `{"ref": "$actor.id"}` or `{"now": "-72h"}`.
 - `meta`: `who` (actors; left out, everyone), `classes` (each of `ordinary narrows widens meta`: `need`, `apart`, `moves`) and `person_only` (moves as `module.move`).
 
 `policy.ParseDocument` reads it; `Document.Validate(catalogue)` checks it against the running app (`policy.NewCatalogue(schemas)`): names, closed

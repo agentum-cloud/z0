@@ -243,9 +243,9 @@ func (PolicyActivation) Edges() []z0.Edge {
 
 // Schemas is the list of the app with the four resources added, and makes the catalogue of that list the one a document is checked
 // against: `schemas, err := policy.Schemas(schema.All)`, then `z0.Run(schemas)`.
-func Schemas(app []z0.Interface) ([]z0.Interface, error) {
+func Schemas(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, error) {
 	all := append(slicesClone(app), PolicyVersion{}, PolicyHead{}, PolicyApproval{}, PolicyActivation{})
-	cat, err := NewCatalogue(all)
+	cat, err := NewCatalogue(all, opts...)
 	if err != nil {
 		return nil, err
 	}

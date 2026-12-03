@@ -25,6 +25,10 @@ const (
 // readActions are the actions on which a request carries no writers (a record to write is not yet there).
 var readActions = []string{"read", "get", "list", "create"}
 
+// kindSet is the kind of a column that is a set of strings, $request.scopes and $actor.via: its cells are has and lacks of one constant, and
+// no other column takes them.
+const kindSet = "set"
+
 // col is a column as a cell is judged: where its value comes from, its kind and its closed domain (nil: open).
 type col struct {
 	Column
@@ -112,6 +116,10 @@ func resolve(res Resource, c Column) (col, string) {
 			out.kind, out.domain = "string", Kinds
 		case "anonymous":
 			out.kind, out.domain = "bool", []string{"true", "false"}
+		case "token":
+			out.kind, out.domain = "string", TokenKinds
+		case "scopes":
+			out.kind = kindSet
 		case "at":
 			out.kind = "time"
 		case "writers":
@@ -120,13 +128,19 @@ func resolve(res Resource, c Column) (col, string) {
 			}
 			out.kind = "writers"
 		default:
-			return out, fmt.Sprintf("$request has no %q (action, anonymous, kind, at, writers)", c.Field)
+			return out, fmt.Sprintf("$request has no %q (action, anonymous, kind, token, scopes, at, writers)", c.Field)
 		}
 	case srcActor:
-		if c.Field != "id" {
-			return out, fmt.Sprintf("$actor has no %q (id)", c.Field)
+		switch c.Field {
+		case "id":
+			out.kind = "string"
+		case "via":
+			out.kind = kindSet
+		case "present":
+			out.kind, out.domain = "bool", []string{"true", "false"}
+		default:
+			return out, fmt.Sprintf("$actor has no %q (id, via, present)", c.Field)
 		}
-		out.kind = "string"
 	case srcRecord:
 		fl, ok := res.Fields[c.Field]
 		if !ok {
@@ -322,7 +336,14 @@ func checkCell(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col, na
 		bad(FaultKind, "includes_actor is the cell of the $request.writers column only, and that column takes it only")
 		return
 	}
+	if (c.Op == OpHas || c.Op == OpLacks) != (cc.kind == kindSet) {
+		bad(FaultKind, "has and lacks are the cells of a set column ($request.scopes, $actor.via) only, and a set column takes no other: no order, no in over it")
+		return
+	}
 	switch c.Op {
+	case OpHas, OpLacks:
+		checkSetCell(f, cat, c, cc)
+		return
 	case OpExists:
 		checkExists(f, cat, res, r, c, cc)
 		return
@@ -384,6 +405,22 @@ func checkCell(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col, na
 		}
 	} else if err != nil {
 		bad(FaultBadValue, "%v", err)
+	}
+}
+
+// checkSetCell: has and lacks name one literal string; a scope is one the catalogue knows (a name it lacks is refused here, and the resource is
+// closed at run time as for any name it lost), a link of the chain any actor id.
+func checkSetCell(f *faults, cat Catalogue, c Cell, cc col) {
+	var s string
+	ok := len(c.Vals) == 1
+	if ok {
+		s, ok = c.Vals[0].Lit.(string)
+	}
+	switch {
+	case !ok || s == "":
+		f.add(c.Ptr, FaultBadValue, "%s names one constant, a non-empty string", c.Op)
+	case cc.Field == "scopes" && !slices.Contains(cat.Scopes(), s):
+		f.add(c.Ptr, FaultUnknownName, "the app has no scope %q", s)
 	}
 }
 

@@ -84,11 +84,17 @@ func Compile(doc Document, cat Catalogue, checked string) *Compiled {
 // Decide answers one request: Deny for a closed resource, else the scope the request leaves open. Request cells ($request, $actor, the
 // writers) are judged here, once; the record cells are the filters of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
 func (c *Compiled) Decide(req z0.Request) (z0.Decision, Trace, error) {
+	return c.DecideWith(req, Credential{})
+}
+
+// DecideWith is [Compiled.Decide] for a request whose token is cr (Decide is the request with no token). The sources of the token and the
+// chain are judged here, once, and never reach the store.
+func (c *Compiled) DecideWith(req z0.Request, cr Credential) (z0.Decision, Trace, error) {
 	p := c.plans[req.Resource]
 	if p == nil || p.closed != "" {
 		return z0.Deny(), Trace{}, nil
 	}
-	return p.decide(req)
+	return p.decide(req, cr)
 }
 
 // Governs says whether the version has a table for the resource: a resource it names is ruled by it, one it does not is not.
@@ -97,7 +103,7 @@ func (c *Compiled) Governs(resource string) bool { return c.plans[resource] != n
 func (c *Compiled) rule(name string) z0.Rule {
 	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 		req.Resource = name
-		d, tr, err := c.Decide(req)
+		d, tr, err := c.DecideWith(req, CredentialFrom(ctx))
 		if len(tr.Audit) > 0 {
 			slog.InfoContext(ctx, "policy: audit rows would deny", "resource", name, "op", req.Op, "move", req.Move, "rows", tr.Audit)
 		}
@@ -105,11 +111,11 @@ func (c *Compiled) rule(name string) z0.Rule {
 	}
 }
 
-func (p *plan) decide(req z0.Request) (z0.Decision, Trace, error) {
+func (p *plan) decide(req z0.Request, cr Credential) (z0.Decision, Trace, error) {
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}
-	f := factsOf(req, p.res)
+	f := factsOf(req, p.res, cr)
 	env := p.env(f)
 	var tr Trace
 	var as, ds [][]z0.Filter

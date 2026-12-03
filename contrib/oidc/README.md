@@ -62,7 +62,7 @@ signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA 
 | `Actor` | `sub`, with `WithActorPrefix(p)` before it |
 | `Scopes` | `scope` (a string of words, RFC 9068; Auth0 and Keycloak), else `scp` (a string or an array; Entra) |
 | `Audience` | `aud`, a string or an array, as it is |
-| `Claims` | every claim, so a rule reads `groups`, `roles` or `org_id` through `z0.PrincipalFrom(ctx)` |
+| `Claims` | every claim but `token_kind` and `token_id` (z0's own facts, never taken from an issuer; `WithClaims` may set them), so a rule reads `groups`, `roles` or `org_id` through `z0.PrincipalFrom(ctx)` |
 | `Kind` | `z0.KindUnknown`, unless `WithKindClaim(name)` is given: then the string value of that claim when it is exactly `person`, `agent` or `service` |
 
 **The kind.** An access token says nothing of whether a person, an AI or a machine holds it, so by default every principal of this verifier is `z0.KindUnknown`, and a Rule that needs a person (`req.Kind != z0.KindPerson`) refuses all of them until you say which claim carries the kind. `WithKindClaim("z0_kind")` reads a claim of that name (Keycloak: a hardcoded or user-attribute mapper on the client scope; Auth0: a namespaced claim added by an Action) and takes its value only when it is the word `person`, `agent` or `service`; a missing claim, a number or any other word stays unknown, never an error. A provider that says it in other words (`"human"`, `"user"`) is mapped by `WithClaims`, which runs after and may set `p.Kind`. z0 knows only the kind the token declares: see docs/auth.md "Who is calling".

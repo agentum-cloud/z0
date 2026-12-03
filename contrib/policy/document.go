@@ -45,7 +45,8 @@ type Table struct {
 	Rows                    []Row
 }
 
-// A Column is one thing a row tests. Source is "$request" (Field action, anonymous, kind, at or writers), "$actor" (Field id), "record"
+// A Column is one thing a row tests. Source is "$request" (Field action, anonymous, kind, token, scopes, at or writers), "$actor" (Field id,
+// via or present), "record"
 // (a field of the record) or "exists" (the records of a related resource, Field the Ref that names the record).
 type Column struct{ Key, Title, Source, Field string }
 
@@ -62,11 +63,13 @@ type Row struct {
 }
 
 // Cell ops. Between is stored as written and compiled to gte and lte; Ne and NotIn are expanded at compile time over the closed
-// domain of the column in the running catalogue; IncludesActor is the cell of the writers column.
+// domain of the column in the running catalogue; IncludesActor is the cell of the writers column; Has and Lacks are the cells of a set
+// column ($request.scopes, $actor.via) and take one value.
 const (
 	OpEq, OpNe, OpIn, OpNotIn            = "eq", "ne", "in", "not_in"
 	OpLt, OpLte, OpGt, OpGte             = "lt", "lte", "gt", "gte"
 	OpBetween, OpIncludesActor, OpExists = "between", "includes_actor", "exists"
+	OpHas, OpLacks                       = "has", "lacks"
 	maxIn                                = 200
 	allow, deny                          = "allow", "deny"
 	enforce, audit                       = "enforce", "audit"
@@ -312,7 +315,7 @@ func readRow(f *faults, v jv, ptr string, keys map[string]bool, cols map[string]
 	return r
 }
 
-var cellOps = []string{OpEq, OpNe, OpIn, OpNotIn, OpLt, OpLte, OpGt, OpGte, OpBetween, OpIncludesActor, OpExists}
+var cellOps = []string{OpEq, OpNe, OpIn, OpNotIn, OpLt, OpLte, OpGt, OpGte, OpBetween, OpIncludesActor, OpExists, OpHas, OpLacks}
 
 func readCell(f *faults, col string, v jv, ptr string) Cell {
 	c := Cell{Column: col, Ptr: ptr}

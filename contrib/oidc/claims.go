@@ -17,6 +17,11 @@ import (
 
 const maxSub = 255 // bytes, OpenID Connect Core section 2
 
+// ownClaims are the claim names that z0's own code reads from Principal.Claims as facts it set itself (contrib/identity sets them on its
+// tokens; contrib/policy reads the first as the token kind). An outside issuer's claim of one of these names is never copied: a token kind or
+// id from the IdP would pass for z0's own. A [WithClaims] mapper may still set them on purpose. List every such name here.
+var ownClaims = []string{"token_kind", "token_id"}
+
 // principal checks the claims of a token whose signature is good and makes the Principal of it.
 func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 	var claims map[string]any
@@ -67,6 +72,9 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 				return bad("an ID token, not an access token")
 			}
 		}
+	}
+	for _, k := range ownClaims {
+		delete(claims, k)
 	}
 	p := z0.Principal{Actor: v.c.prefix + sub, Scopes: scopes, Audience: aud, Claims: claims}
 	if k, _ := claims[v.c.kindName].(string); v.c.kindName != "" {

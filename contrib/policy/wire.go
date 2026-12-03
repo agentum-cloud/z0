@@ -103,7 +103,7 @@ func (e *engine) rules(resource string) z0.Rule {
 		case z0.Governing(ctx): // asked only whether the engine rules the resource: no decision, no log
 			return z0.Deny(), nil
 		}
-		d, tr, err := comp.Decide(req)
+		d, tr, err := comp.DecideWith(req, CredentialFrom(ctx))
 		if len(tr.Audit) > 0 {
 			slog.InfoContext(ctx, "policy: audit rows would deny", "resource", resource, "op", req.Op, "move", req.Move, "version", id, "rows", tr.Audit)
 		}

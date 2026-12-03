@@ -115,7 +115,7 @@ func (w *wit) facts(res Resource) facts {
 			req.Old[c], req.New[c] = "a", "b"
 		}
 	}
-	f := factsOf(req, res)
+	f := factsOf(req, res, Credential{}) // ponytail: a witness holds no token yet, so the token and scope cells read NULL in it; the check searches them next
 	w.f = &f
 	return f
 }

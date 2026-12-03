@@ -198,9 +198,9 @@ func (q lReq) field(col string) any {
 	switch col {
 	case "action":
 		return q.action
-	case "kind":
+	case "kind": // the kind is never NULL, "" is unknown
 		if q.kind == "" {
-			return nil
+			return "unknown"
 		}
 		return q.kind
 	case "anon":

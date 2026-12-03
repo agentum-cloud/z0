@@ -85,3 +85,28 @@ func TestKindClaimReachesTheRule(t *testing.T) {
 		}
 	}
 }
+
+// A claim of the names z0's own code trusts as facts (the token kind and id) is not copied from the issuer: the Principal reads as though the
+// token had none, and only a WithClaims mapper may set them.
+func TestOwnClaimsAreNotCopied(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	v, _ := verifierOf(t, p)
+	got := accept(t, v, k.sign(t, p.claims("token_kind", "access", "token_id", "x", "team", "a")))
+	for _, n := range ownClaims {
+		if _, has := got.Claims[n]; has {
+			t.Errorf("claim %q was copied: %v", n, got.Claims)
+		}
+	}
+	if got.Claims["team"] != "a" {
+		t.Errorf("another claim was dropped: %v", got.Claims)
+	}
+	set := WithClaims(func(c map[string]any, p z0.Principal) (z0.Principal, error) {
+		p.Claims["token_kind"] = "access"
+		return p, nil
+	})
+	v, _ = verifierOf(t, p, set)
+	if got := accept(t, v, k.sign(t, p.claims())); got.Claims["token_kind"] != "access" {
+		t.Errorf("a mapper could not set the token kind: %v", got.Claims)
+	}
+}

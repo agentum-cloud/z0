@@ -5,6 +5,7 @@ package policy
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -26,18 +27,50 @@ const (
 	triTrue
 )
 
-// facts are what a row may test of a request, read once: the action (the move, else the operation), the kind and the actor id ("" is NULL),
-// the ids of the requester and of every writer of the record (the actor and the agent behind each), and the fields a patch changes.
+// A Credential is what a request carries of its token, which a [z0.Request] does not: its kind and its scopes. Held is false for a request
+// with no token (a visitor, a request with no sign-in): then the token kind and the scopes are NULL. With a token the scopes are KNOWN, so a
+// token with none (Scopes nil or empty alike) has the empty set. Kind is the token's kind as the issuer set it, "" when it set none.
+type Credential struct {
+	Held   bool
+	Kind   string
+	Scopes []string
+}
+
+// CredentialFrom reads the credential of the request from the [z0.Principal] of ctx: none without a Principal, else its scopes and the claim
+// token_kind.
+func CredentialFrom(ctx context.Context) Credential {
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok {
+		return Credential{}
+	}
+	k, _ := p.Claims["token_kind"].(string)
+	return Credential{Held: true, Kind: k, Scopes: p.Scopes}
+}
+
+// facts are what a row may test of a request, read once: the action (the move, else the operation), the kind (never NULL: "" is unknown) and
+// the actor id ("" is NULL), whether there is an actor, the ids of the requester and of every writer of the record (the actor and the agent
+// behind each), the chain of agents behind the actor, the kind and the scopes of the token, and the fields a patch changes.
 type facts struct {
 	action, kind, actor string
-	anonymous           bool
+	anonymous, present  bool
 	at                  time.Time
 	ids, writers        []string
+	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
+	token               string   // "" is NULL: no token, or a kind outside TokenKinds
+	scopes              []string // known when held
+	held                bool
 	changed             []string
 }
 
-func factsOf(req z0.Request, res Resource) facts {
-	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: string(req.Kind), actor: req.Actor, anonymous: req.Anonymous, at: req.At}
+func factsOf(req z0.Request, res Resource, cr Credential) facts {
+	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, at: req.At,
+		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes}
+	if f.present && req.Via != "" {
+		f.via = []string{req.Via}
+	}
+	if cr.Held && slices.Contains(TokenKinds, cr.Kind) {
+		f.token = cr.Kind
+	}
 	for _, id := range []string{req.Actor, req.Via} {
 		if id != "" {
 			f.ids = append(f.ids, id)
@@ -99,7 +132,7 @@ func (f facts) ref(name string) (any, bool) {
 	case "$request.action":
 		return f.action, f.action != ""
 	case "$request.kind":
-		return f.kind, f.kind != ""
+		return f.kind, true
 	case "$request.anonymous":
 		return f.anonymous, true
 	case "$request.at":
@@ -337,8 +370,13 @@ func (f facts) requestTri(cc col, c Cell) tri {
 		}
 		return triFalse
 	}
+	if cc.kind == kindSet {
+		return f.setTri(cc, c)
+	}
 	var x any
 	switch {
+	case cc.Source == srcActor && cc.Field == "present":
+		x = f.present
 	case cc.Source == srcActor:
 		if f.actor != "" {
 			x = f.actor
@@ -346,8 +384,10 @@ func (f facts) requestTri(cc col, c Cell) tri {
 	case cc.Field == "action":
 		x = f.action
 	case cc.Field == "kind":
-		if f.kind != "" {
-			x = f.kind
+		x = f.kind
+	case cc.Field == "token":
+		if f.token != "" {
+			x = f.token
 		}
 	case cc.Field == "anonymous":
 		x = f.anonymous
@@ -357,6 +397,24 @@ func (f facts) requestTri(cc col, c Cell) tri {
 		}
 	}
 	return f.resolve(cc, c).h3(x)
+}
+
+// setTri judges has and lacks of a constant on a set source. The set is NULL (unknown) when it is absent: the scopes of a request with no token,
+// the chain of a request with no actor; a known set answers, the empty one included (has is false, lacks is true).
+func (f facts) setTri(cc col, c Cell) tri {
+	known, set := f.held, f.scopes
+	if cc.Source == srcActor {
+		known, set = f.present, f.via
+	}
+	x, _ := f.val(c.Vals[0])
+	if s, _ := x.(string); !known || s == "" {
+		return triUnknown
+	}
+	in := slices.Contains(set, x.(string))
+	if in == (c.Op == OpHas) {
+		return triTrue
+	}
+	return triFalse
 }
 
 // An Answer is the verdict of [Document.Eval]: Allow, the keys of the rows that decided (the allow rows that matched, or the deny rows that
@@ -371,6 +429,11 @@ type Answer struct {
 // resource matches the request and the record, and no enforced deny row fires. A cell on NULL is unknown: it fails an allow row and fires a
 // deny row. rd answers the exists cells (nil when there are none). Rows and tables are sets: the order changes nothing.
 func (d Document) Eval(cat Catalogue, rd z0.Reader, req z0.Request, rec map[string]any) (Answer, error) {
+	return d.EvalWith(cat, rd, req, Credential{}, rec)
+}
+
+// EvalWith is [Document.Eval] for a request whose token is cr (Eval is the request with no token).
+func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Credential, rec map[string]any) (Answer, error) {
 	var a Answer
 	res := cat[req.Resource]
 	var tables []Table
@@ -383,7 +446,7 @@ func (d Document) Eval(cat Catalogue, rd z0.Reader, req z0.Request, rec map[stri
 		a.Closed = closedReason(err, req.Resource)
 		return a, nil
 	}
-	f := factsOf(req, res)
+	f := factsOf(req, res, cr)
 	var allows, denies []string
 	for _, t := range tables {
 		if t.Disabled {

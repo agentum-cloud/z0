@@ -49,9 +49,12 @@ type world struct {
 }
 
 // newWorld makes the app over the store "memory" or "postgres" (skipped when no PostgreSQL answers).
-func newWorld(t *testing.T, store string) *world {
+func newWorld(t *testing.T, store string) *world { return newWorldWith(t, store, itemVerify) }
+
+// newWorldWith is newWorld with a verifier of its own (the principals a test draws).
+func newWorldWith(t *testing.T, store string, verify z0.Verifier) *world {
 	t.Helper()
-	opts := []z0.Option{z0.WithAuth(itemAud, itemVerify, "https://idp.test"), z0.WithAnonymous()}
+	opts := []z0.Option{z0.WithAuth(itemAud, verify, "https://idp.test"), z0.WithAnonymous()}
 	if store == "memory" {
 		opts = append(opts, z0.InMemory())
 	} else {

@@ -605,6 +605,17 @@ resource the hook writes: a person who may submit an invoice and may not write t
 writes nothing. A write of the hook is judged as a write of its own: it is not the move of the outer (`req.Move` is empty unless it is
 itself a move).
 
+## What a rule sees of the request
+
+A table of `contrib/policy` can name these sources of a request, besides `action`, `anonymous`, `kind`, `at` and `writers`:
+
+- `$request.token`: the kind of the token the request carries, one of `session`, `access`, `key`, `oauth` or `delegation` (`policy.TokenKinds`); NULL when there is no token, or the issuer set a kind outside the list (so a row that tests it fails closed). The kind is what z0's identity sets on its own tokens, or what a verifier sets on purpose; contrib/oidc never copies a `token_kind` claim from an outside issuer, so an outside token reads NULL (and a deny row on this column refuses it).
+- `$request.scopes`: the scopes of the token, a set. A token with no scopes has the known empty set; no token has NULL. The set takes `has` and `lacks` of ONE literal scope (any other op is refused, and `has` and `lacks` on any other column too); a scope must be one the catalogue knows: those of the operations of the schemas, and the ones a module declares with `policy.WithScopes` (for example `settings:reveal`). An unknown scope name is refused when the version is saved.
+- `$actor.via`: the ids an actor acts through, a set (`has` and `lacks`). A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
+- `$actor.present`: true when the request has an actor, false when it has none, never NULL; test it for "not signed in" (`$request.anonymous` says "a visitor").
+
+The kind of the caller is never NULL: a request with no kind reads as `unknown`. A row that allows `unknown`, or `ne system`, therefore also admits a caller with no sign-in, the anonymous visitor included; add a cell on `$request.anonymous` or `$actor.present` when a row is for the signed-in. Every one of these cells is judged once in Go, never in SQL. `Document.EvalWith` and `Compiled.DecideWith` take a `policy.Credential` (`CredentialFrom(ctx)` reads the one of a request): the token's kind and scopes, which a `z0.Request` does not carry.
+
 ## Templates
 
 The policy engine of `contrib/policy` ships its common tables as data, not code: JSON files under `contrib/policy/templates`, each with parameters (`resources`, `resource`, `actions`, `field`, `relation`; a list is a set, at most 32 resources and 16 actions) and defaults. The table templates are `z0/closed`, `z0/owner-only`, `z0/public-read`, `z0/team`, `z0/settings-approval`, `z0/keys` and `z0/flow-approval`; the meta rows are `z0/person-only` (a person decides every change), `z0/four-eyes` (a change that widens or touches the meta rows needs two persons, none its writer: it takes three persons present to pass the lock-out test) and `z0/policy-admin` (only a person approves; an agent may draft, check and activate). A table whose resource is a list of resources is copied once per resource and its key is `<key>-<resource>`.
@@ -613,7 +624,7 @@ The policy engine of `contrib/policy` ships its common tables as data, not code:
 
 `z0/public-read` lets every caller, a visitor or a signed-in one of any kind, get and list every record (the resource must also let a visitor read, `Public()`); with `z0/owner-only` the allows add up, so a signed-in caller reads every record and changes only their own, and a deny row of any table still wins.
 
-A template says only what a row of a table can say. A person acting through an agent is judged as the kind of the token until the source `$actor.via` exists: `z0/flow-approval` and `z0/settings-approval` test the kind, so such a caller is let through where a person is wanted (a later release adds the cell). Today `z0/owner-only` has no `dev_no_login` trial row (no row tests that the caller is absent), and the rows of `z0/settings-approval` and `z0/keys` that need the scopes or the kind of the token wait for the request sources a row can name.
+A template says only what a row of a table can say. A person acting through an agent is judged as the kind of the token: `z0/flow-approval` and `z0/settings-approval` test the kind, so such a caller is let through where a person is wanted (the source `$actor.via` exists, the rows that use it come in a later release). Today `z0/owner-only` has no `dev_no_login` trial row, and the rows of `z0/settings-approval` and `z0/keys` that need the scopes or the kind of the token are not there yet. A kind row is not a proof of sign-in (see "What a rule sees of the request").
 
 A new app gets its first policy from a file, not from Go. `z0 init` writes `policy/seed.json`: the expansion of `z0/owner-only` for the generated resource and one template of meta rows (`-meta person-only`, the default, `four-eyes` or `policy-admin`). The first start puts it in force, only while the head and the trail are empty; after that the policy changes through the API like any version. With no seed and no version in force every resource is closed, and the start warning names the absolute path where the seed belongs: put one there and restart (`policy force-activate` cannot help, no version exists yet).
 
