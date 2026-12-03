@@ -278,11 +278,15 @@ func populationDigest(people []lifecycle.Present, given bool) string {
 }
 
 // checker names the code that makes a check: the modules of z0 and of this one that the running binary was built from, with their versions
-// and sums, and the revision of its tree. The digests of a report cover its inputs; this covers the check itself, so a release that checks
-// otherwise (another lint rule, another search) never activates on the verdict of the release before it. It is "" when the build does not say
+// and sums, the revision of its tree, the version of the Go toolchain and the modules the check compares through ([checkedModules]). The
+// digests of a report cover its inputs; this covers the check itself, so a release that checks otherwise (another lint rule, another search) never activates on the verdict of the release before it. It is "" when the build does not say
 // (no build information, a development version with no revision, a modified tree): then the whole check runs at every activation.
 // A variable so that a test can say what it is.
 var checker = buildChecker
+
+// checkedModules are the modules whose code decides a verdict: z0 and this module, and golang.org/x/text, which compares the strings of a
+// document and a request (NFC). The standard library is covered by the toolchain version.
+var checkedModules = []string{"github.com/agentum-cloud/z0", "github.com/agentum-cloud/z0/contrib/policy", "golang.org/x/text"}
 
 func buildChecker() string {
 	bi, ok := debug.ReadBuildInfo()
@@ -297,7 +301,7 @@ func buildChecker() string {
 func checkerOf(bi *debug.BuildInfo) string {
 	var parts []string
 	for _, m := range append([]*debug.Module{&bi.Main}, bi.Deps...) {
-		if m.Path != "github.com/agentum-cloud/z0" && m.Path != "github.com/agentum-cloud/z0/contrib/policy" {
+		if !slices.Contains(checkedModules, m.Path) {
 			continue
 		}
 		main := m == &bi.Main
@@ -321,7 +325,7 @@ func checkerOf(bi *debug.BuildInfo) string {
 	if len(parts) == 0 || rev == "" && slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "(devel)") || strings.HasSuffix(p, "  ") }) {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\n") + "\n" + rev))
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n") + "\n" + rev + "\n" + bi.GoVersion))
 	return hex.EncodeToString(sum[:])
 }
 

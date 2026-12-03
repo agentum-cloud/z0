@@ -23,7 +23,7 @@ import (
 // document keeps the tables a template made, and which template it was in "templates"; the tables stay the truth and the provenance only
 // informs, so an edited row is a row of the document and a drift to report, never a refusal.
 //
-//go:embed templates/*.json
+//go:embed templates/*.json templates/previous/*.json
 var templateFS embed.FS
 
 // The bounds of a template's parameters: the lists are sets.
@@ -72,7 +72,7 @@ var shipped = sync.OnceValue(func() map[string]template {
 		panic("policy: templates: " + err.Error())
 	}
 	for _, e := range files {
-		if e.Name() == "digests.json" {
+		if e.IsDir() || e.Name() == "digests.json" {
 			continue
 		}
 		b, _ := templateFS.ReadFile(path.Join("templates", e.Name()))
@@ -84,6 +84,34 @@ var shipped = sync.OnceValue(func() map[string]template {
 			panic(fmt.Sprintf("policy: template %s: %v", e.Name(), err))
 		}
 		out[t.Name] = t
+	}
+	return out
+})
+
+// superseded is every older version of a shipped template, by "name@version", from templates/previous/<name with / as ->@<version>.json. A
+// stored document names a template at a version for as long as it lives, so a release keeps every version it ever shipped: a version is never
+// deleted, a changed template gets a new version and the old file moves to templates/previous. A new document cannot name a superseded
+// version (see [staleTemplates]); one already stored keeps resolving.
+var superseded = sync.OnceValue(func() map[string]template {
+	out := map[string]template{}
+	files, err := templateFS.ReadDir("templates/previous")
+	if err != nil {
+		panic("policy: templates/previous: " + err.Error())
+	}
+	for _, e := range files {
+		b, _ := templateFS.ReadFile(path.Join("templates/previous", e.Name()))
+		t, err := readTemplate(b)
+		want := fmt.Sprintf("%s@%d.json", strings.ReplaceAll(t.Name, "/", "-"), t.Version)
+		if err == nil && e.Name() != want {
+			err = fmt.Errorf("the file is named %q, its name and version say %q", e.Name(), want)
+		}
+		if err == nil && t.Version >= shipped()[t.Name].Version {
+			err = errors.New("a superseded version is older than the shipped one")
+		}
+		if err != nil {
+			panic(fmt.Sprintf("policy: template %s: %v", e.Name(), err))
+		}
+		out[fmt.Sprintf("%s@%d", t.Name, t.Version)] = t
 	}
 	return out
 })
@@ -148,9 +176,24 @@ func refs(v any, fn func(name string)) {
 	}
 }
 
+// lookup is the template at a version: the shipped one or a superseded one.
 func lookup(name string, version int) (template, bool) {
-	t, ok := shipped()[name]
-	return t, ok && t.Version == version
+	if t, ok := shipped()[name]; ok && t.Version == version {
+		return t, true
+	}
+	t, ok := superseded()[fmt.Sprintf("%s@%d", name, version)]
+	return t, ok
+}
+
+// staleTemplates refuses a document that names a superseded version: a document is written at the version this release ships, and one saved
+// earlier keeps the version it names (it still parses, see [lookup]).
+func staleTemplates(ps []Provenance) error {
+	for i, p := range ps {
+		if cur, ok := shipped()[p.Name]; ok && cur.Version != p.Version {
+			return fmt.Errorf("/templates/%d: %s is at version %d in this release, not %d: write the document at version %d", i, p.Name, cur.Version, p.Version, cur.Version)
+		}
+	}
+	return nil
 }
 
 var paramTypes = []string{"resources", "resource", "actions", "field", "relation", "actors", "bool"}
@@ -448,6 +491,9 @@ func (e expansion) document() []byte {
 // template of meta rows (z0/person-only, z0/four-eyes or z0/policy-admin), since a document without them could never be changed, and what it
 // returns is a document [ParseDocument] reads.
 func Expand(ps []Provenance) ([]byte, error) {
+	if err := staleTemplates(ps); err != nil {
+		return nil, fmt.Errorf("policy: %w", err)
+	}
 	e, err := expandAll(ps)
 	if err != nil {
 		return nil, fmt.Errorf("policy: %w", err)

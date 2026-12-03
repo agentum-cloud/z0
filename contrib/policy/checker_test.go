@@ -33,6 +33,29 @@ func TestCheckerOfABuild(t *testing.T) {
 	if b := checkerOf(build(app, []*debug.Module{z0("v0.5.0", "h1:aaa"), pol("v0.5.0", "h1:bbb")}, rev("r2"))); b == a {
 		t.Fatal("another revision of the tree is another checker")
 	}
+	// the toolchain and the modules the check compares through are part of it: the standard library and golang.org/x/text decide verdicts too
+	text := func(v, sum string) *debug.Module {
+		return &debug.Module{Path: "golang.org/x/text", Version: v, Sum: sum}
+	}
+	deps := []*debug.Module{z0("v0.5.0", "h1:aaa"), pol("v0.5.0", "h1:bbb"), text("v0.20.0", "h1:ttt")}
+	withGo := func(goVersion string, deps []*debug.Module) string {
+		bi := build(app, deps, rev("r1"))
+		bi.GoVersion = goVersion
+		return checkerOf(bi)
+	}
+	base := withGo("go1.25.0", deps)
+	if base == "" || base == a {
+		t.Fatalf("x/text is part of the checker: %q %q", base, a)
+	}
+	if got := withGo("go1.26.1", deps); got == "" || got == base {
+		t.Errorf("another Go toolchain is another checker: %q %q", base, got)
+	}
+	if got := withGo("go1.25.0", []*debug.Module{z0("v0.5.0", "h1:aaa"), pol("v0.5.0", "h1:bbb"), text("v0.30.0", "h1:uuu")}); got == "" || got == base {
+		t.Errorf("another golang.org/x/text is another checker: %q %q", base, got)
+	}
+	if got := withGo("go1.25.0", []*debug.Module{z0("v0.5.0", "h1:aaa"), pol("v0.5.0", "h1:bbb"), {Path: "golang.org/x/text", Version: "v0.20.0"}}); got != "" {
+		t.Errorf("x/text with no sum says nothing of its code: %q", got)
+	}
 	for name, bi := range map[string]*debug.BuildInfo{
 		"a directory replace":                 build(app, []*debug.Module{{Path: "github.com/agentum-cloud/z0", Version: "v0.0.0", Replace: &debug.Module{Path: "../z0"}}, pol("v0.5.0", "h1:bbb")}, rev("r1")),
 		"a modified tree":                     build(app, []*debug.Module{z0("v0.5.0", "h1:aaa")}, rev("r1"), dirty),

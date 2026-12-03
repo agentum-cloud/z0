@@ -1,11 +1,37 @@
-# The places of the root package and internal/ that build a z0.Request, one `file:function` per line (the scan of
-# TestEveryRequestBuilderHasACoveredCase). A line with no reason is covered by cases of TestPossibleAdmitsEveryRequestZ0Sends (the map
-# requestSiteCases next to it names them); a line with a reason cannot send a request that a rule of an authenticated principal judges.
-# A new or moved site fails the test with the line to add.
-# z0.Allowed (allowed.go, internal/engine/allowed.go) builds no request of its own: it calls internal/engine/policy.go:request and overlays only the
-# move, the records, the writers, the instant and the id of a question whose shape a real request of its operation has (`shaped`).
+# The places of the root package, internal/ and the contrib modules that build or rewrite a z0.Request, one `file:function` per line (the scan of
+# TestEveryRequestBuilderHasACoveredCase, decided by type). A line with no reason is covered by cases of TestPossibleAdmitsEveryRequestZ0Sends (the
+# map requestSiteCases next to it names them). A line with a reason either sends no request that a rule of an authenticated principal judges, or
+# only fills in the move, the records, the operation or the instant of a request the one builder `request` (or `handlerAPI`) made: its actor,
+# agent, kind and token are the ones the cases of that builder play, and no test plays the filled request itself. A new or moved site fails the
+# test with the line to add.
 app.go:handlerAPI
 internal/engine/noone.go:NoUserOps # the start probe asks the rule with no principal; it sends no request
 internal/engine/policy.go:request
 internal/model/vocabulary.go:Resource.Implications # asks a scope function whether a scope reads only the caller's own records: no rule is called
 rules.go:config.withRules # wraps the rule: it passes on the request it is given and builds none
+# Sites that rewrite a request they were given and build none of their own:
+internal/engine/hook.go:runHook # gives a hook a deep copy of the request it was given (Old copied); no rule is asked
+internal/engine/hook.go:refuseHook # sets Old to the stored record for a hook that may only refuse a delete or a restore; the hook is called, no rule
+internal/engine/hook.go:callHook # gives the hook `asked(req)`, a copy of the request it was given; the Asker it offers is z0.Allowed, which has its own line
+internal/engine/ops.go:match # the request a handler's Match gets (copies, Secrets hidden); no rule is asked
+internal/engine/policy.go:admits # fills Old and New of the request it is given and, for a move with another edit, asks the rule again with Move cleared: a patch of the same resource and principal, the shape `request` builds for a patch
+internal/engine/policy.go:asked # copies Old and New and cuts the writers out of Old, the shape every rule gets; no new principal
+internal/engine/policy.go:copyOuter # copies the Old, New and Writers of the writes above a request; no rule is asked
+internal/engine/policy.go:outerFrom # reads the outer request from the context; no rule is asked
+internal/engine/policy.go:ruleScope # asks the rule the copy `asked` makes of the request it was given
+internal/engine/allowed.go:allowed # overlays the move, the instant and the id on the request `request` builds (its actor, agent and kind are the caller's) and `shaped` lets through only the shapes a real request of the operation has
+# Sites that take the request `request` builds and fill in the move, the records, the operation or IncludeDeleted of the read or write they make:
+internal/engine/ops.go:OpCreate # sets New of the create
+internal/engine/ops.go:emit # sets the move and the records of the outbox event's Match; no rule is asked
+internal/engine/ops.go:target # sets Old of the write it targets
+internal/engine/read.go:ListExpand # sets IncludeDeleted of the list
+internal/engine/read.go:get # the request of a get
+internal/engine/writer.go:runQueue # the outer request of the writes a hook made, with the move and records of the outer write
+internal/engine/probe.go:prober.denies # asks admits the write a control stands for: the request `request` builds, with the operation patch and the move's name for a move control, the shape the write sends
+# Sites that read a request and send none:
+contrib/flow/hooks.go:headMove # reads req.Outer into a local
+contrib/flow/version.go:adoptedFrom # reads req.Outer into a local
+# Test support of the shared store suite (a fixture's own rule and hook; the policy engine is not wired in them):
+internal/storetest/hook.go:runHookAPI # the fixture of the shared store suite: its own rule and hook, the policy engine is not wired in it
+internal/storetest/outbox_match.go:matchSides # the fixture of the shared store suite: its own Match, the policy engine is not wired in it
+contrib/settings/settings.go:propose # reads req.Old into a local; it writes the record it makes, not the request

@@ -6,8 +6,6 @@ package policy
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -66,28 +64,6 @@ func edit(t *testing.T, b []byte, fn func(m map[string]any)) Document {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	return d
-}
-
-func TestTemplateDigestsAreTrue(t *testing.T) {
-	raw, err := templateFS.ReadFile("templates/digests.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want map[string]string
-	if err := json.Unmarshal(raw, &want); err != nil {
-		t.Fatal(err)
-	}
-	if len(want) != len(shipped()) {
-		t.Fatalf("digests.json has %d entries, the release ships %d templates", len(want), len(shipped()))
-	}
-	for name, tp := range shipped() {
-		b, _ := templateFS.ReadFile("templates/" + strings.TrimPrefix(name, "z0/") + ".json")
-		sum := sha256.Sum256(b)
-		key := fmt.Sprintf("%s@%d", name, tp.Version)
-		if got := hex.EncodeToString(sum[:]); want[key] != got {
-			t.Errorf("%s: digests.json says %q, the file is %s: a changed template is a new version, and the digest follows", key, want[key], got)
-		}
-	}
 }
 
 // A widening the check finds is activated only by naming its code, judged by the meta rows through policy.acknowledge: a shipped template of

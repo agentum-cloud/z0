@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "template": "z0/flow-approval",
+  "version": 1,
+  "title": "Flow approval",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "default": "flow"
+    }
+  },
+  "tables": [
+    {
+      "key": "flow-approval",
+      "title": "Flow approval: a person or an agent publishes and activates, a high-impact flow only a person who acts for themselves",
+      "description": "Activating a flow marked high impact needs a token of kind person and a person who acts for themselves: a person acting through an agent (the chain of the request is not empty) is refused, as is a request with no actor. A request with no sign-in has the kind unknown and is refused. A flow whose high_impact is NULL is treated as high impact for a caller who is not a person acting for themselves: a deny row fires on a value it cannot judge.",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        },
+        {
+          "key": "high_impact",
+          "title": "High impact",
+          "source": "record",
+          "field": "high_impact"
+        },
+        {
+          "key": "direct",
+          "title": "Acts for themselves",
+          "source": "$actor",
+          "field": "direct"
+        }
+      ],
+      "rows": [
+        {
+          "key": "publish-activate",
+          "title": "A person or an agent publishes and activates",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "publish",
+                "activate"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        },
+        {
+          "key": "high-impact-person",
+          "title": "A high-impact flow is activated by a person only",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "activate"
+            },
+            "kind": {
+              "ne": "person"
+            },
+            "high_impact": {
+              "eq": true
+            }
+          }
+        },
+        {
+          "key": "high-impact-direct",
+          "title": "A high-impact flow is not activated through an agent, even by a person's token",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "activate"
+            },
+            "direct": {
+              "ne": true
+            },
+            "high_impact": {
+              "eq": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

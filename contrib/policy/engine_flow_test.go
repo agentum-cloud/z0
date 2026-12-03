@@ -139,10 +139,12 @@ func fwSeed(t *testing.T, meta string) string {
 	return string(out)
 }
 
-// fwCreateOnly is a document whose table for the version lets a person create and nothing else (no read, no move).
+// fwCreateOnly is a document whose table for the version lets a person create and an agent read, nothing else (no person reads, no move): the
+// agent keeps the seed from being the lock-out the check finds when no one present can see a version.
 func fwCreateOnly(meta string) string {
 	return `{"schema":1,"tables":[{"key":"v","title":"v","resource":"flow_version","columns":` + setCols +
-		`,"rows":[{"key":"c","title":"create","when":{"action":{"in":["create"]},"kind":{"eq":"person"}},"effect":"allow"}]}],"meta":` + meta + `}`
+		`,"rows":[{"key":"c","title":"create","when":{"action":{"in":["create"]},"kind":{"eq":"person"}},"effect":"allow"},` +
+		`{"key":"r","title":"read","when":{"action":{"in":["read"]},"kind":{"eq":"agent"}},"effect":"allow"}]}],"meta":` + meta + `}`
 }
 
 func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {

@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "template": "z0/settings-approval",
+  "version": 1,
+  "title": "Settings approval",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "default": "setting"
+    }
+  },
+  "tables": [
+    {
+      "key": "settings-approval",
+      "title": "Settings approval: confirm and reject want a person who acts for themselves",
+      "description": "Confirm and reject want a token of kind person with an empty chain: a person through an agent, an agent, a service and a request with no actor are refused, by two deny rows that beat an allow row of another table. A table judges a resource of your own with moves named confirm and reject, Eval and a flow step; the settings resource of contrib/settings is judged by the meta rows alone (person_only, which the shipped meta templates set; the proposer may always withdraw).",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        },
+        {
+          "key": "direct",
+          "title": "Acts for themselves",
+          "source": "$actor",
+          "field": "direct"
+        }
+      ],
+      "rows": [
+        {
+          "key": "person-decides",
+          "title": "A person who acts for themselves confirms or rejects",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "confirm",
+                "reject"
+              ]
+            },
+            "kind": {
+              "eq": "person"
+            },
+            "direct": {
+              "eq": true
+            }
+          }
+        },
+        {
+          "key": "not-a-person-decides",
+          "title": "No caller of another kind confirms or rejects, whatever another row allows",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "in": [
+                "confirm",
+                "reject"
+              ]
+            },
+            "kind": {
+              "ne": "person"
+            }
+          }
+        },
+        {
+          "key": "not-direct-decides",
+          "title": "No person who acts through an agent, or with no actor, confirms or rejects, whatever another row allows",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "in": [
+                "confirm",
+                "reject"
+              ]
+            },
+            "direct": {
+              "ne": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "settings-reveal",
+      "title": "Settings reveal: the value of a redacted setting needs the reveal scope",
+      "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal, and from one with no token, for every action (the catalogue must declare the scope: policy.WithScopes). Reads need settings:read and writes settings:update; the Hook asks the scope a key declares itself, so a key with another write scope needs a row of its own. Dropping this row widens the policy, unless the same version also changes the meta rows: it is then judged as a meta change.",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "redacted",
+          "title": "Redacted",
+          "source": "record",
+          "field": "redacted"
+        },
+        {
+          "key": "scopes",
+          "title": "Scopes of the token",
+          "source": "$request",
+          "field": "scopes"
+        }
+      ],
+      "rows": [
+        {
+          "key": "hide",
+          "title": "A token without the reveal scope never sees a redacted setting",
+          "effect": "deny",
+          "when": {
+            "redacted": {
+              "eq": true
+            },
+            "scopes": {
+              "lacks": "settings:reveal"
+            }
+          }
+        },
+        {
+          "key": "read",
+          "title": "A token with settings:read reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "scopes": {
+              "has": "settings:read"
+            }
+          }
+        },
+        {
+          "key": "write",
+          "title": "A token with settings:update writes",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "create",
+                "update",
+                "patch",
+                "delete",
+                "restore"
+              ]
+            },
+            "scopes": {
+              "has": "settings:update"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

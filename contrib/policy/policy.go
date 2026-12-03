@@ -148,6 +148,9 @@ func versionDocument(req z0.Request, rec map[string]any) error {
 	}
 	doc, err := ParseDocument(b)
 	if err == nil {
+		err = staleTemplates(doc.Templates) // a new save names the version this release ships; a stored one keeps its own
+	}
+	if err == nil {
 		runningMu.Lock()
 		cat := running
 		runningMu.Unlock()

@@ -47,9 +47,12 @@ func lockOutFindings(m lifecycle.Meta, people []lifecycle.Present) []finding {
 }
 
 // denyLockOut is the lock-out the deny rows make on a decision move of another module (the confirm of a setting): the meta rows let some
-// principal present confirm, and an enforced deny row of the document's tables refuses every one of them. A document whose meta rows let nobody
-// confirm is not read here (that is the meta rows' own, as before); a deny row that needs a token or a record is not counted (the move is judged
-// with them), so this finds only what the principals' own kind and chain already close. The way back is a version that drops the row.
+// principal present confirm, and the document's tables refuse every one of them: an enforced deny row on the move fires, or the table shows
+// the principal no record (a deny row on read that fires on every request, or no allow row of read that can match), the two questions the engine asks of a confirm. A document whose
+// meta rows let nobody confirm is not read here (that is the meta rows' own, as before). What the principals' own kind and chain close is
+// counted, and a deny row on the kind of the token when it holds for every kind and for none; a row that needs the scopes, the instant or a
+// record is not (the move is judged with them), and neither is a deny row that fires only for some tokens. The way back is a version that
+// drops the row.
 func denyLockOut(cat Catalogue, d Document, people []lifecycle.Present) []finding {
 	m, c := toMeta(d.Meta), Compile(d, cat, "")
 	var out []finding
@@ -64,7 +67,7 @@ func denyLockOut(cat Catalogue, d Document, people []lifecycle.Present) []findin
 				continue
 			}
 			candidates++
-			if !c.refusesPrincipal(resource, dr.lockMove, p) {
+			if !c.refusesPrincipal(resource, dr.lockMove, p) && !c.hidesFrom(resource, p) {
 				free++
 				also := true
 				for _, mv := range dr.alsoMoves {
@@ -81,7 +84,7 @@ func denyLockOut(cat Catalogue, d Document, people []lifecycle.Present) []findin
 		}
 		if candidates > 0 && free == 0 {
 			out = append(out, finding{Code: "lock_out", Severity: severityOf["lock_out"], Pointer: "/tables", Resource: resource,
-				Detail: "an enforced deny row refuses " + dr.module + "." + dr.lockMove + " to every principal present that the meta rows let confirm (" + strconv.Itoa(candidates) + "): a pending change of " + resource + " could not be confirmed"})
+				Detail: "the tables refuse " + dr.module + "." + dr.lockMove + " to every principal present that the meta rows let confirm (" + strconv.Itoa(candidates) + "), by an enforced deny row or because they show none of them a " + resource + ": a pending change of " + resource + " could not be confirmed"})
 		}
 	}
 	return out

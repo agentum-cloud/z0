@@ -152,42 +152,102 @@ func (p *plan) scope(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, 
 
 // denial is what the enforced deny rows of the resource take from the request: fires is false when none holds, always when one holds for every
 // record, else f is what a record must satisfy to be taken away (z0.Unless(z0.All(), f) is what stays). A deny row only narrows: this never
-// says an allow. A resource that is closed refuses everything.
-func (c *Compiled) denial(req z0.Request, cr Credential) (f z0.Filter, fires, always bool, rows []string, err error) {
+// says an allow. A resource that is closed refuses everything. The trace carries the audit rows that would deny too: they never refuse, and
+// the caller says so in the log as the ordinary path does.
+func (c *Compiled) denial(req z0.Request, cr Credential) (f z0.Filter, fires, always bool, tr Trace, err error) {
 	p := c.plans[req.Resource]
 	if p == nil || p.closed != "" {
-		return z0.Filter{}, true, true, nil, nil
+		return z0.Filter{}, true, true, Trace{}, nil
 	}
 	_, ds, tr, err := p.gather(req, cr)
 	if err != nil || len(ds) == 0 {
-		return z0.Filter{}, false, false, nil, err
+		return z0.Filter{}, false, false, tr, err
 	}
 	f, always = union(ds)
-	return f, true, always, tr.Deny, nil
+	return f, true, always, tr, nil
 }
 
-// refusesPrincipal is whether an enforced deny row of the resource fires on a request of move by p, judged by what the request says of p alone
-// (the action, the kind, the actor and its chain): the population has no token and no record to read, so a row with a cell on the token, the
-// instant or a record is not counted here (the move is judged with them when it is made). A resource that is closed is a health line, not a
-// deny row: it is not counted either.
+// refusesPrincipal is whether an enforced deny row of the resource fires on every request of move by p, judged by what the request says of p
+// alone (the action, the kind, the actor and its chain) and of its token when that is decided without guessing: the kind of a token has a
+// finite domain (TokenKinds, and NULL for a request with no token or a kind of no list), so a deny row on it that fires for each value counts,
+// and the rows together must cover every value. A row with a cell on the scopes, the instant or a record is not counted (a population has no
+// token to read and no record: the move is judged with them when it is made). A resource that is closed is a health line, not a deny row: it
+// is not counted either.
 func (c *Compiled) refusesPrincipal(resource, move string, p lifecycle.Principal) bool {
+	return c.refuses(resource, z0.Request{Move: move, Actor: p.Actor, Via: p.Via, Kind: p.Kind})
+}
+
+// hidesFrom is whether the table shows p no record, the other question a confirm asks (the engine's sees): for every value of the token, an
+// enforced deny row on read fires, or every allow row of an enabled table has a cell the request alone makes false (so none can match). A row
+// that needs a record, the scopes or the instant is assumed possible, so a table that allows read to someone only through them hides nothing.
+func (c *Compiled) hidesFrom(resource string, p lifecycle.Principal) bool {
+	return c.everyToken(resource, z0.Request{Op: z0.OpGet, Actor: p.Actor, Via: p.Via, Kind: p.Kind}, func(pl *plan, f facts) bool {
+		return pl.denyFires(f) || !pl.allowMayMatch(f)
+	})
+}
+
+// requestFacts are the facts of the request once for each value its token may have: none (NULL), and each kind of TokenKinds.
+func requestFacts(req z0.Request, res Resource) []facts {
+	out := make([]facts, 0, 1+len(TokenKinds))
+	for _, tok := range slices.Concat([]string{""}, TokenKinds) {
+		out = append(out, factsOf(req, res, Credential{Held: tok != "", Kind: tok}))
+	}
+	return out
+}
+
+// knownCell is a column the request alone decides: the actor and its chain, the action, the kind, the token's kind, anonymous.
+func knownCell(cc col) bool {
+	return cc.kind != "writers" && (cc.Source == srcActor || cc.Source == srcRequest && slices.Contains([]string{"action", "kind", "anonymous", "token"}, cc.Field))
+}
+
+// refuses is whether an enforced deny row fires on req whatever its token is.
+func (c *Compiled) refuses(resource string, req z0.Request) bool {
+	return c.everyToken(resource, req, (*plan).denyFires)
+}
+
+// everyToken is whether ok holds of the facts of req for each value its token may have; false for a resource that is closed or not governed.
+func (c *Compiled) everyToken(resource string, req z0.Request, ok func(*plan, facts) bool) bool {
 	pl := c.plans[resource]
 	if pl == nil || pl.closed != "" {
 		return false
 	}
-	f := factsOf(z0.Request{Resource: resource, Move: move, Actor: p.Actor, Via: p.Via, Kind: p.Kind}, pl.res, Credential{})
-	for i, t := range pl.tables {
+	req.Resource = resource
+	for _, f := range requestFacts(req, pl.res) {
+		if !ok(pl, f) {
+			return false
+		}
+	}
+	return true
+}
+
+// denyFires is whether an enforced deny row holds for f: none of its cells is unknown-sourced, unresolved or false.
+func (p *plan) denyFires(f facts) bool {
+	for i, t := range p.tables {
 		if t.Disabled || t.Mode == audit {
 			continue
 		}
 		for _, r := range t.Rows {
-			if r.Disabled || r.Effect != deny || r.Mode == audit {
-				continue
+			if !r.Disabled && r.Effect == deny && r.Mode != audit && !slices.ContainsFunc(r.When, func(cell Cell) bool {
+				cc := p.cols[i][cell.Column]
+				return !knownCell(cc) || f.resolve(cc, cell).unknown || f.requestTri(cc, cell) == triFalse
+			}) {
+				return true
 			}
-			if !slices.ContainsFunc(r.When, func(cell Cell) bool {
-				cc := pl.cols[i][cell.Column]
-				known := cc.kind != "writers" && (cc.Source == srcActor || cc.Source == srcRequest && slices.Contains([]string{"action", "kind", "anonymous"}, cc.Field))
-				return !known || f.resolve(cc, cell).unknown || f.requestTri(cc, cell) == triFalse
+		}
+	}
+	return false
+}
+
+// allowMayMatch is whether an allow row of an enabled table may match f: none of its cells is one the request alone makes false.
+func (p *plan) allowMayMatch(f facts) bool {
+	for i, t := range p.tables {
+		if t.Disabled {
+			continue
+		}
+		for _, r := range t.Rows {
+			if !r.Disabled && r.Effect != deny && !slices.ContainsFunc(r.When, func(cell Cell) bool {
+				cc := p.cols[i][cell.Column]
+				return knownCell(cc) && !f.resolve(cc, cell).unknown && f.requestTri(cc, cell) == triFalse
 			}) {
 				return true
 			}
