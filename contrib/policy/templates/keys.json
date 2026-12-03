@@ -7,12 +7,16 @@
     "resource": {
       "type": "resource",
       "default": "api_key"
+    },
+    "agents": {
+      "type": "bool",
+      "default": false
     }
   },
   "tables": [
     {
       "key": "keys",
-      "title": "Keys: a caller reads the keys of their own",
+      "title": "Keys: a caller reads the keys of their own; a person mints keys",
       "resource": {
         "param": "resource"
       },
@@ -28,6 +32,24 @@
           "title": "Owner of the key",
           "source": "record",
           "field": "actor"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        },
+        {
+          "key": "token",
+          "title": "Kind of token",
+          "source": "$request",
+          "field": "token"
+        },
+        {
+          "key": "declared",
+          "title": "Declared kind of the new key",
+          "source": "record",
+          "field": "kind"
         }
       ],
       "rows": [
@@ -48,8 +70,54 @@
               }
             }
           }
+        },
+        {
+          "key": "person-mints",
+          "title": "A person's access token mints",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "eq": "create"
+            },
+            "kind": {
+              "eq": "person"
+            },
+            "token": {
+              "eq": "access"
+            }
+          }
+        },
+        {
+          "key": "agent-mints",
+          "title": "An agent mints",
+          "effect": "allow",
+          "only_if": {
+            "param": "agents"
+          },
+          "when": {
+            "action": {
+              "eq": "create"
+            },
+            "kind": {
+              "eq": "agent"
+            }
+          }
+        },
+        {
+          "key": "never-person",
+          "title": "No caller mints a key declared person",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "create"
+            },
+            "declared": {
+              "eq": "person"
+            }
+          }
         }
-      ]
+      ],
+      "description": "A person's access token mints a key; with agents true an agent mints too. Never a key declared person. That a minted key is no wider than its minter and names it stays a check of the identity code: a row cannot say it. A service, a person's key or a session mints nothing. The real key resource gains the field kind when it is wired to this engine; until then this validates only against a catalogue that has it. Updating or deleting a key waits for a later release."
     }
   ]
 }

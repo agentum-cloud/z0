@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -179,8 +180,16 @@ func (e *engine) inForce(rd z0.Reader) (id string, comp *Compiled, err error) {
 // Anything already in force, or no file, leaves everything as it is and reads nothing.
 func (e *engine) start(ctx context.Context, tx pgx.Tx) error {
 	var used bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM policy_head WHERE active_id IS NOT NULL) OR EXISTS (SELECT 1 FROM policy_activations)`).Scan(&used); err != nil || used {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM policy_head WHERE active_id IS NOT NULL) OR EXISTS (SELECT 1 FROM policy_activations)`).Scan(&used); err != nil {
 		return err
+	}
+	if used { // every start says who may change the policy now, read from the version in force (the admins change, the seed file does not)
+		var active []byte
+		if err := tx.QueryRow(ctx, `SELECT v.document FROM policy_head h JOIN policy_versions v ON v.id = h.active_id`).Scan(&active); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		sayWho(active, "the policy in force")
+		return nil
 	}
 	doc, err := os.ReadFile(e.seed)
 	if errors.Is(err, os.ErrNotExist) {
@@ -194,7 +203,21 @@ func (e *engine) start(ctx context.Context, tx pgx.Tx) error {
 	if err := Seed(withEngine(ctx, e), tx, doc, "the first policy, from "+e.seed); err != nil {
 		return fmt.Errorf("policy: the seed %s: %w", e.seed, err)
 	}
+	sayWho(doc, "the first policy is in force")
 	return nil
+}
+
+// sayWho logs who may change the policy: the admins of the meta rows of the document, or every person when it names none. A document that cannot
+// be read says nothing (the engine refuses it elsewhere).
+func sayWho(doc []byte, what string) {
+	d, err := ParseDocument(doc)
+	switch {
+	case err != nil:
+	case d.Meta.Who == nil:
+		slog.Warn("policy: " + what + "; the policy can be changed by: EVERY person who signs in (the meta rows name no admins)")
+	default:
+		slog.Info("policy: " + what + "; the policy can be changed by: " + strings.Join(d.Meta.Who, ", ") + "; add admins through a policy change approved by one of them")
+	}
 }
 
 // force is `policy force-activate`: the break glass of the operator, outside the API. The head is moved to an existing checked or retired

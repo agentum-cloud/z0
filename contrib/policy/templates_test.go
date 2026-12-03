@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"slices"
@@ -23,6 +24,9 @@ import (
 )
 
 func prov(name string, params map[string]any) Provenance {
+	if slices.Contains([]string{"person-only", "four-eyes", "policy-admin"}, name) && params["admins"] == nil && params["anyone"] == nil {
+		params = map[string]any{"anyone": true} // most tests do not look at who: no admins named, every person
+	}
 	return Provenance{Name: "z0/" + name, Version: 1, Parameters: params}
 }
 
@@ -185,6 +189,9 @@ func tplCatalogue(extra ...string) Catalogue {
 		for _, fl := range fields {
 			r.Fields[fl.Name] = fl
 		}
+		if name == "setting" {
+			r.Scopes = []string{"settings:reveal"} // the module's scope, handed to the catalogue by WithScopes
+		}
 		return r
 	}
 	cat := Catalogue{
@@ -192,8 +199,8 @@ func tplCatalogue(extra ...string) Catalogue {
 		"note":           res("note", nil),
 		"project":        res("project", nil),
 		"project_member": res("project_member", nil, f("person", "string", false), f("project", "ref", false)),
-		"setting":        res("setting", []string{"confirm", "reject"}),
-		"api_key":        res("api_key", nil, f("actor", "string", false)),
+		"setting":        res("setting", []string{"confirm", "reject"}, f("redacted", "bool", false)),
+		"api_key":        res("api_key", nil, f("actor", "string", false), f("kind", "string", false)),
 		"flow":           res("flow", []string{"publish", "activate"}, f("high_impact", "bool", false)),
 	}
 	for _, n := range extra {
@@ -282,6 +289,8 @@ func TestTemplatesAtTheirLargestFitTheLimits(t *testing.T) {
 	omni.Actions = slices.Concat(omni.Actions, []string{"confirm", "reject", "publish", "activate"})
 	omni.Fields = maps.Clone(cat["flow"].Fields)
 	maps.Copy(omni.Fields, cat["api_key"].Fields)
+	maps.Copy(omni.Fields, cat["setting"].Fields)
+	omni.Scopes = cat["setting"].Scopes
 	for i := 1; i <= maxTemplateActions; i++ {
 		a := fmt.Sprintf("a%02d", i)
 		acts = append(acts, a)
@@ -465,7 +474,7 @@ func TestTemplateJudgeAPersonThroughAnAgentAsAPerson(t *testing.T) {
 		}
 		return a.Allow
 	}
-	high := map[string]any{"high_impact": true}
+	high, plain := map[string]any{"high_impact": true}, map[string]any{"redacted": false}
 	for _, c := range []struct {
 		what string
 		got  bool
@@ -474,9 +483,9 @@ func TestTemplateJudgeAPersonThroughAnAgentAsAPerson(t *testing.T) {
 		{"a person activates a high-impact flow", eval(flow, "flow", "activate", z0.KindPerson, "", high), true},
 		{"an agent does not", eval(flow, "flow", "activate", z0.KindAgent, "", high), false},
 		{"a person through an agent does (the gap)", eval(flow, "flow", "activate", z0.KindPerson, "bot", high), true},
-		{"a person confirms a setting", eval(set, "setting", "confirm", z0.KindPerson, "", nil), true},
-		{"an agent does not", eval(set, "setting", "confirm", z0.KindAgent, "", nil), false},
-		{"a person through an agent does (the gap)", eval(set, "setting", "confirm", z0.KindPerson, "bot", nil), true},
+		{"a person confirms a setting", eval(set, "setting", "confirm", z0.KindPerson, "", plain), true},
+		{"an agent does not", eval(set, "setting", "confirm", z0.KindAgent, "", plain), false},
+		{"a person through an agent does (the gap)", eval(set, "setting", "confirm", z0.KindPerson, "bot", plain), true},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: allowed %v, pinned %v", c.what, c.got, c.want)
@@ -505,5 +514,284 @@ func TestTemplatePublicReadAndOwnerOnlyCombine(t *testing.T) {
 	}
 	if code := patch("ann", a); code != 200 {
 		t.Fatalf("ann changes her own: %d", code)
+	}
+}
+
+// evalTpl asks a document whether req (with the credential and the record) is allowed, the way the engine does.
+func evalTpl(t *testing.T, d Document, cat Catalogue, req z0.Request, cr Credential, rec map[string]any) bool {
+	t.Helper()
+	req.At = time.Now()
+	a, err := d.EvalWith(cat, nil, req, cr, rec)
+	if err != nil || a.Closed != "" {
+		t.Fatalf("eval: %v %q", err, a.Closed)
+	}
+	return a.Allow
+}
+
+// The trial row is the one door for a request with no sign-in, and only with dev_no_login: it reads and changes every record, as a Go rule
+// of the owner with a trial switch did (no user allowed, the system refused), and it admits neither a present actor that is not the creator
+// nor the anonymous visitor.
+func TestTemplateTheTrialRowAdmitsOnlyARequestWithNoSignIn(t *testing.T) {
+	cat := tplCatalogue()
+	rec := map[string]any{"created_by": "ann"}
+	for _, on := range []bool{false, true} {
+		d, _ := expandDoc(t, prov("owner-only", map[string]any{"resources": names("item"), "dev_no_login": on}), prov("person-only", nil))
+		for _, op := range []z0.Op{z0.OpGet, z0.OpList, z0.OpCreate, z0.OpPatch, z0.OpDelete} {
+			for name, c := range map[string]struct {
+				req  z0.Request
+				cr   Credential
+				want bool
+			}{
+				"the creator":            {z0.Request{Actor: "ann", Kind: z0.KindPerson}, Credential{Held: true, Kind: "access"}, true},
+				"another person":         {z0.Request{Actor: "bob", Kind: z0.KindPerson}, Credential{Held: true, Kind: "access"}, false},
+				"no sign-in":             {z0.Request{}, Credential{}, on},
+				"the visitor":            {z0.Request{Anonymous: true}, Credential{}, false},
+				"the system, no actor":   {z0.Request{Kind: z0.KindSystem}, Credential{}, false},
+				"a service, no actor":    {z0.Request{Kind: z0.KindService}, Credential{}, on}, // not the system: the door is for no sign-in, whatever the kind says
+				"another agent in":       {z0.Request{Actor: "bot", Kind: z0.KindAgent}, Credential{Held: true, Kind: "key"}, false},
+				"a person with no token": {z0.Request{Actor: "bob", Kind: z0.KindPerson}, Credential{}, false},
+			} {
+				c.req.Resource, c.req.Op = "item", op
+				if got := evalTpl(t, d, cat, c.req, c.cr, rec); got != c.want {
+					t.Errorf("dev_no_login %v, %s, %s: %v, want %v", on, op, name, got, c.want)
+				}
+			}
+		}
+	}
+}
+
+// The reveal row hides a redacted setting from every token without the reveal scope and from a request with no token, on every action; a
+// setting that is not redacted, and a token with the scope, are not touched by it.
+func TestTemplateTheRevealRowNeedsTheScope(t *testing.T) {
+	d, _ := expandDoc(t, prov("settings-approval", nil), prov("person-only", nil))
+	cat := tplCatalogue()
+	person := z0.Request{Resource: "setting", Op: z0.OpPatch, Move: "confirm", Actor: "ann", Kind: z0.KindPerson}
+	redacted, plain := map[string]any{"redacted": true}, map[string]any{"redacted": false}
+	for name, c := range map[string]struct {
+		cr   Credential
+		rec  map[string]any
+		want bool
+	}{
+		"the scope, redacted":       {Credential{Held: true, Kind: "access", Scopes: []string{"settings:reveal"}}, redacted, true},
+		"another scope, redacted":   {Credential{Held: true, Kind: "access", Scopes: []string{"items:read"}}, redacted, false},
+		"no scopes, redacted":       {Credential{Held: true, Kind: "access"}, redacted, false},
+		"no token, redacted":        {Credential{}, redacted, false},
+		"no scopes, not redacted":   {Credential{Held: true, Kind: "access"}, plain, true},
+		"no token, not redacted":    {Credential{}, plain, true},
+		"the scope, not redacted":   {Credential{Held: true, Kind: "access", Scopes: []string{"settings:reveal"}}, plain, true},
+		"two scopes with the right": {Credential{Held: true, Kind: "key", Scopes: []string{"a", "settings:reveal"}}, redacted, true},
+	} {
+		if got := evalTpl(t, d, cat, person, c.cr, c.rec); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	// a catalogue that does not declare the scope refuses the document: the row cannot be satisfied
+	bare := tplCatalogue()
+	r := bare["setting"]
+	r.Scopes = nil
+	bare["setting"] = r
+	if err := d.Validate(bare); err == nil {
+		t.Error("a catalogue with no settings:reveal scope accepted the reveal row")
+	}
+}
+
+// The keys rows: a person's ACCESS token mints; an agent mints only with agents true; a session, a key, a service, the system and a
+// request with no token mint nothing; a key declared person is minted by no one.
+func TestTemplateTheKeysRowsMint(t *testing.T) {
+	cat := tplCatalogue()
+	access, session, key := Credential{Held: true, Kind: "access"}, Credential{Held: true, Kind: "session"}, Credential{Held: true, Kind: "key"}
+	for _, agents := range []bool{false, true} {
+		d, _ := expandDoc(t, prov("keys", map[string]any{"agents": agents}), prov("person-only", nil))
+		for name, c := range map[string]struct {
+			kind     z0.Kind
+			cr       Credential
+			declared string
+			want     bool
+		}{
+			"a person, access, agent key":      {z0.KindPerson, access, "agent", true},
+			"a person, access, service key":    {z0.KindPerson, access, "service", true},
+			"a person, access, person key":     {z0.KindPerson, access, "person", false},
+			"a person, session":                {z0.KindPerson, session, "agent", false},
+			"a person, key":                    {z0.KindPerson, key, "agent", false},
+			"a person, oauth":                  {z0.KindPerson, Credential{Held: true, Kind: "oauth"}, "agent", false},
+			"a person, delegation":             {z0.KindPerson, Credential{Held: true, Kind: "delegation"}, "agent", false},
+			"an agent":                         {z0.KindAgent, key, "agent", agents},
+			"an agent, a person key":           {z0.KindAgent, key, "person", false},
+			"a service":                        {z0.KindService, key, "agent", false},
+			"the system":                       {z0.KindSystem, Credential{}, "agent", false},
+			"no sign-in":                       {"", Credential{}, "agent", false},
+			"a person, access, no declaration": {z0.KindPerson, access, "", true},
+		} {
+			req := z0.Request{Resource: "api_key", Op: z0.OpCreate, Actor: "ann", Kind: c.kind}
+			if c.kind == "" {
+				req.Actor = ""
+			}
+			if got := evalTpl(t, d, cat, req, c.cr, map[string]any{"kind": c.declared, "actor": "ann"}); got != c.want {
+				t.Errorf("agents %v, %s: %v, want %v", agents, name, got, c.want)
+			}
+		}
+	}
+}
+
+// The kind review (unknown is a kind of its own: the visitor and the request with no sign-in alike): on the three templates that test the
+// kind, no allow row names unknown, so neither the visitor nor a request with no sign-in does anything, whatever the action, the record or
+// the token. The answers for a known kind are the ones the rows always gave.
+func TestTemplateNoRowAdmitsAnUnknownKind(t *testing.T) {
+	cat := tplCatalogue()
+	flow, _ := expandDoc(t, prov("flow-approval", nil), prov("person-only", nil))
+	set, _ := expandDoc(t, prov("settings-approval", nil), prov("person-only", nil))
+	keys, _ := expandDoc(t, prov("keys", map[string]any{"agents": true}), prov("person-only", nil))
+	records := []map[string]any{{"high_impact": true, "redacted": false, "kind": "agent", "actor": "ann"}, {"high_impact": false, "redacted": true, "kind": "person", "actor": ""}}
+	for name, c := range map[string]struct {
+		d   Document
+		res string
+	}{"flow-approval": {flow, "flow"}, "settings-approval": {set, "setting"}, "keys": {keys, "api_key"}} {
+		for _, op := range []z0.Op{z0.OpGet, z0.OpList, z0.OpCreate, z0.OpPatch, z0.OpDelete} {
+			for _, move := range []string{"", "publish", "activate", "confirm", "reject"} {
+				for who, req := range map[string]z0.Request{"the visitor": {Anonymous: true}, "no sign-in": {}} {
+					req.Resource, req.Op, req.Move = c.res, op, move
+					for _, rec := range records {
+						for _, cr := range []Credential{{}, {Held: true, Kind: "access", Scopes: []string{"settings:reveal"}}} {
+							if evalTpl(t, c.d, cat, req, cr, rec) {
+								t.Errorf("%s admits %s: %s %q", name, who, op, move)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	// a known kind: the pinned answers
+	confirm := z0.Request{Resource: "setting", Op: z0.OpPatch, Move: "confirm", Actor: "ann", Kind: z0.KindPerson}
+	if !evalTpl(t, set, cat, confirm, Credential{Held: true, Kind: "access"}, map[string]any{"redacted": false}) {
+		t.Error("a person does not confirm a setting")
+	}
+	confirm.Actor, confirm.Kind = "bot", z0.KindAgent
+	if evalTpl(t, set, cat, confirm, Credential{Held: true, Kind: "key"}, map[string]any{"redacted": false}) {
+		t.Error("an agent confirms a setting")
+	}
+}
+
+// The meta templates name who may change the policy: no admins and no anyone is refused, both are refused, the admins are kept in a stable
+// order, and anyone drops the list (every person).
+func TestTemplateMetaNeedsAdminsOrAnyone(t *testing.T) {
+	for _, m := range []string{"person-only", "four-eyes", "policy-admin"} {
+		meta := func(params map[string]any) ([]byte, error) {
+			return Expand([]Provenance{{Name: "z0/owner-only", Version: 1, Parameters: one}, {Name: "z0/" + m, Version: 1, Parameters: params}})
+		}
+		for name, params := range map[string]map[string]any{
+			"nothing":      nil,
+			"empty admins": {"admins": []any{}},
+			"anyone false": {"anyone": false},
+			"both":         {"admins": names("ann"), "anyone": true},
+			"a bad id":     {"admins": names("ann smith")},
+		} {
+			if b, err := meta(params); err == nil {
+				t.Errorf("%s with %s: accepted: %s", m, name, b)
+			}
+		}
+		b, err := meta(map[string]any{"admins": names("bob", "ann")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := ParseDocument(b)
+		if err != nil || !slices.Equal(d.Meta.Who, []string{"ann", "bob"}) {
+			t.Errorf("%s: who %v, %v", m, d.Meta.Who, err)
+		}
+		if drift := TemplateDrift(d); len(drift) > 0 {
+			t.Errorf("%s: drift %v", m, drift)
+		}
+		b, err = meta(map[string]any{"anyone": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, err = ParseDocument(b); err != nil || d.Meta.Who != nil {
+			t.Errorf("%s: anyone left who = %v, %v", m, d.Meta.Who, err)
+		}
+	}
+}
+
+// kindGolden is the answer of every shipped row that tests the kind: for each template, a few of its requests, each over a person's access
+// token, a key and no token, against two records (high impact and not redacted, redacted and not high impact), one letter a case (X admitted,
+// - refused). The kinds are unknown, person, agent, service, system, and the anonymous visitor (no actor). It pins the kind review: a row that
+// gives a different answer for any kind is a change to decide, not an accident. Print the table again with -print-golden.
+var kindGolden = map[string]string{
+	"flow-approval/":            "------ ------ ------ ------",
+	"flow-approval/agent":       "-X-X-X XXXXXX ------ ------",
+	"flow-approval/person":      "XXXXXX XXXXXX ------ ------",
+	"flow-approval/service":     "------ ------ ------ ------",
+	"flow-approval/system":      "------ ------ ------ ------",
+	"flow-approval/visitor":     "------ ------ ------ ------",
+	"keys/":                     "------ X-X-X- X-X-X- ------",
+	"keys/agent":                "X-X-X- X-X-X- X-X-X- ------",
+	"keys/person":               "--X--- X-X-X- X-X-X- ------",
+	"keys/service":              "------ X-X-X- X-X-X- ------",
+	"keys/system":               "------ X-X-X- X-X-X- ------",
+	"keys/visitor":              "------ ------ ------ ------",
+	"settings-approval/":        "------ ------ ------ ------",
+	"settings-approval/agent":   "------ ------ ------ ------",
+	"settings-approval/person":  "X-XXX- X-XXX- ------ ------",
+	"settings-approval/service": "------ ------ ------ ------",
+	"settings-approval/system":  "------ ------ ------ ------",
+	"settings-approval/visitor": "------ ------ ------ ------",
+}
+
+var printGolden = flag.Bool("print-golden", false, "print the kind golden table")
+
+func TestTemplateKindGolden(t *testing.T) {
+	cat := tplCatalogue()
+	flow, _ := expandDoc(t, prov("flow-approval", nil), prov("person-only", nil))
+	set, _ := expandDoc(t, prov("settings-approval", nil), prov("person-only", nil))
+	keys, _ := expandDoc(t, prov("keys", map[string]any{"agents": true}), prov("person-only", nil))
+	records := []map[string]any{{"high_impact": true, "redacted": false, "kind": "agent", "actor": "ann"}, {"high_impact": false, "redacted": true, "kind": "person", "actor": ""}}
+	creds := []Credential{{}, {Held: true, Kind: "access", Scopes: []string{"settings:reveal"}}, {Held: true, Kind: "key"}}
+	type rq struct {
+		op   z0.Op
+		move string
+	}
+	got := map[string]string{}
+	for name, c := range map[string]struct {
+		d    Document
+		res  string
+		reqs []rq
+	}{
+		"flow-approval":     {flow, "flow", []rq{{z0.OpPatch, "activate"}, {z0.OpPatch, "publish"}, {z0.OpGet, ""}, {z0.OpCreate, ""}}},
+		"settings-approval": {set, "setting", []rq{{z0.OpPatch, "confirm"}, {z0.OpPatch, "reject"}, {z0.OpGet, ""}, {z0.OpList, ""}}},
+		"keys":              {keys, "api_key", []rq{{z0.OpCreate, ""}, {z0.OpGet, ""}, {z0.OpList, ""}, {z0.OpDelete, ""}}},
+	} {
+		for _, kind := range []z0.Kind{z0.KindUnknown, z0.KindPerson, z0.KindAgent, z0.KindService, z0.KindSystem, "visitor"} {
+			var cells []string
+			for _, r := range c.reqs {
+				req := z0.Request{Resource: c.res, Op: r.op, Move: r.move, Actor: "ann", Kind: kind}
+				if kind == "visitor" {
+					req.Actor, req.Kind, req.Anonymous = "", z0.KindUnknown, true
+				}
+				cell := ""
+				for _, cr := range creds {
+					for _, rec := range records {
+						if evalTpl(t, c.d, cat, req, cr, rec) {
+							cell += "X"
+						} else {
+							cell += "-"
+						}
+					}
+				}
+				cells = append(cells, cell)
+			}
+			got[name+"/"+string(kind)] = strings.Join(cells, " ")
+		}
+	}
+	if *printGolden {
+		for _, k := range slices.Sorted(maps.Keys(got)) {
+			fmt.Printf("\t%q: %q,\n", k, got[k])
+		}
+	}
+	for k, want := range kindGolden {
+		if got[k] != want {
+			t.Errorf("%s: admits %q, want %q", k, got[k], want)
+		}
+	}
+	if len(kindGolden) != len(got) {
+		t.Errorf("the golden has %d rows, %d answers", len(kindGolden), len(got))
 	}
 }

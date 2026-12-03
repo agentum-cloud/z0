@@ -9,7 +9,7 @@ Quickstart, in an empty directory (the five steps of [docs/schema.md](docs/schem
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
 go get github.com/agentum-cloud/z0/contrib/policy
-go tool z0 init
+go tool z0 init -owner ann   # or Z0_OWNER=ann: the one person who may change the policy
 go generate ./...
 # then PostgreSQL, DATABASE_URL, Z0_OWNER and a sign-in: the five steps of docs/schema.md
 ```

@@ -13,6 +13,7 @@ import (
 	"maps"
 	"path"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +57,7 @@ type template struct {
 	Name       string           `json:"template"`
 	Version    int              `json:"version"`
 	Title      string           `json:"title"`
+	Describes  string           `json:"description"`
 	Parameters map[string]param `json:"parameters"`
 	Tables     []map[string]any `json:"tables"`
 	Meta       map[string]any   `json:"meta"`
@@ -150,7 +152,13 @@ func lookup(name string, version int) (template, bool) {
 	return t, ok && t.Version == version
 }
 
-var paramTypes = []string{"resources", "resource", "actions", "field", "relation"}
+var paramTypes = []string{"resources", "resource", "actions", "field", "relation", "actors", "bool"}
+
+// maxTemplateActors bounds the list of actor ids of a template (the bound of "who"); actorRe is the form of one: the characters of an id a
+// sign-in gives, never a space or a control character.
+const maxTemplateActors = 1000
+
+var actorRe = regexp.MustCompile(`^[A-Za-z0-9._:@|+-]{1,128}$`)
 
 // coerce is the value of a parameter as its type keeps it (a string, or a sorted list for a set), or why it is not one. An unknown type
 // answers a message too.
@@ -161,7 +169,7 @@ func coerce(typ string, v any) (any, string) {
 		}
 		return nil, "is " + what
 	}
-	list := func(limit int) (any, string) {
+	list := func(limit, least int, re interface{ MatchString(string) bool }, form string) (any, string) {
 		var in []string
 		switch x := v.(type) {
 		case []string:
@@ -177,14 +185,14 @@ func coerce(typ string, v any) (any, string) {
 		default:
 			return nil, "is a list of names"
 		}
-		if len(in) == 0 || len(in) > limit {
-			return nil, fmt.Sprintf("holds 1 to %d names, not %d", limit, len(in))
+		if len(in) < least || len(in) > limit {
+			return nil, fmt.Sprintf("holds %d to %d names, not %d", least, limit, len(in))
 		}
-		out := slices.Clone(in)
+		out := append([]string{}, in...)
 		slices.Sort(out)
 		for i, s := range out {
-			if !fieldRe.MatchString(s) {
-				return nil, fmt.Sprintf("names %q: lower-case letters, digits and _", s)
+			if !re.MatchString(s) {
+				return nil, fmt.Sprintf("names %q: %s", s, form)
 			}
 			if i > 0 && out[i-1] == s {
 				return nil, fmt.Sprintf("names %q twice", s)
@@ -198,9 +206,16 @@ func coerce(typ string, v any) (any, string) {
 	case "relation":
 		return str(relRe, "resource.field, in lower-case letters, digits and _")
 	case "resources":
-		return list(maxTemplateResources)
+		return list(maxTemplateResources, 1, fieldRe, "lower-case letters, digits and _")
 	case "actions":
-		return list(maxTemplateActions)
+		return list(maxTemplateActions, 1, fieldRe, "lower-case letters, digits and _")
+	case "actors":
+		return list(maxTemplateActors, 0, actorRe, "1 to 128 characters, letters, digits and . _ : @ | + - only")
+	case "bool":
+		if b, ok := v.(bool); ok {
+			return b, ""
+		}
+		return nil, "is true or false"
 	}
 	return nil, "has a type this release does not know"
 }
@@ -234,6 +249,16 @@ func (t template) bind(given map[string]any) (map[string]any, []paramFault) {
 		}
 		out[n] = c
 	}
+	if _, ok := t.Parameters["admins"]; ok && len(fs) == 0 { // the meta rows say who may change the policy: no one by default, never everyone unasked
+		admins, _ := out["admins"].([]string)
+		anyone, _ := out["anyone"].(bool)
+		switch {
+		case anyone && len(admins) > 0:
+			fs = append(fs, paramFault{"anyone", FaultBadValue, fmt.Sprintf("the parameter %q of %s is true and admins names %d people: choose one", "anyone", t.Name, len(admins))})
+		case !anyone && len(admins) == 0:
+			fs = append(fs, paramFault{"admins", FaultRequired, fmt.Sprintf("the parameter %q of %s is required: name the people who may change the policy, or set \"anyone\" to true (every person who signs in may then rewrite it)", "admins", t.Name)})
+		}
+	}
 	return out, fs
 }
 
@@ -257,6 +282,25 @@ func subst(v any, params map[string]any) any {
 		return out
 	}
 	return v
+}
+
+// keepRows drops the rows of a table whose "only_if" (a boolean parameter, by now substituted) is false, and the word from the others.
+func keepRows(tb map[string]any) map[string]any {
+	rows, _ := tb["rows"].([]any)
+	kept := []any{}
+	for _, r := range rows {
+		row, _ := r.(map[string]any)
+		on, has := row["only_if"].(bool)
+		if has && !on {
+			continue
+		}
+		delete(row, "only_if")
+		kept = append(kept, row)
+	}
+	if rows != nil {
+		tb["rows"] = kept
+	}
+	return tb
 }
 
 // readTemplates reads the "templates" member: the provenance of the tables, judged against the shipped set.
@@ -347,12 +391,15 @@ func expandAll(ps []Provenance) (expansion, error) {
 				return e, errors.New("/templates: two templates bring meta rows")
 			}
 			e.meta = subst(t.Meta, params).(map[string]any)
+			if anyone, _ := params["anyone"].(bool); anyone {
+				delete(e.meta, "who") // a document with no "who" lets every person who may act decide
+			}
 		}
 		for _, tb := range t.Tables {
 			rp, _ := tb["resource"].(map[string]any)
 			name, _ := rp["param"].(string)
 			if name == "" {
-				e.tables = append(e.tables, subst(tb, params).(map[string]any))
+				e.tables = append(e.tables, keepRows(subst(tb, params).(map[string]any)))
 				continue
 			}
 			var names []string
@@ -365,7 +412,7 @@ func expandAll(ps []Provenance) (expansion, error) {
 			for _, r := range names {
 				bound := maps.Clone(params)
 				bound[name] = r
-				x := subst(tb, bound).(map[string]any)
+				x := keepRows(subst(tb, bound).(map[string]any))
 				x["key"] = x["key"].(string) + "-" + r
 				e.tables = append(e.tables, x)
 			}
@@ -420,7 +467,7 @@ func TemplateDrift(d Document) []string {
 	}
 	hasMeta := e.meta != nil
 	if !hasMeta {
-		e.meta = shipped()["z0/person-only"].Meta // only so that the expansion parses
+		e.meta = subst(shipped()["z0/person-only"].Meta, map[string]any{"admins": []string{}}).(map[string]any) // only so that the expansion parses
 	}
 	want, err := ParseDocument(e.document())
 	if err != nil {

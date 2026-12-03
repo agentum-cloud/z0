@@ -3,9 +3,21 @@
   "template": "z0/four-eyes",
   "version": 1,
   "title": "Four eyes: a change that widens or touches the meta rows needs two persons, none its writer",
-  "parameters": {},
+  "parameters": {
+    "admins": {
+      "type": "actors",
+      "default": []
+    },
+    "anyone": {
+      "type": "bool",
+      "default": false
+    }
+  },
   "tables": [],
   "meta": {
+    "who": {
+      "param": "admins"
+    },
     "classes": {
       "ordinary": {
         "need": 1,
@@ -54,5 +66,6 @@
       "settings.confirm",
       "settings.reject"
     ]
-  }
+  },
+  "description": "The people named in the parameter admins, and no one else, draft, check, approve and activate a change of the policy, and the lock-out check counts them: adding an admin is a change judged by these rows. With anyone true and no admins every person who signs in may rewrite the policy (an explicit widening that the start line names, for a trial). A document without admins and without anyone is refused."
 }

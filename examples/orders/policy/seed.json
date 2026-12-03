@@ -37,6 +37,10 @@
     "person_only": [
       "policy.approve",
       "policy.activate"
+    ],
+    "who": [
+      "alice",
+      "bob"
     ]
   },
   "schema": 1,
@@ -137,7 +141,12 @@
     },
     {
       "name": "z0/person-only",
-      "parameters": {},
+      "parameters": {
+        "admins": [
+          "alice",
+          "bob"
+        ]
+      },
       "version": 1
     }
   ]

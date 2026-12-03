@@ -24,7 +24,7 @@ import (
 // quickstart is the steps of the first application of docs/schema.md after `go get`: this file runs each of them (init through z0's own run,
 // the two piped ones as `go run`, the last as the built binary), and TestTheQuickstartIsWhatTheEndToEndRuns keeps the document to it.
 var quickstart = []string{
-	"go tool z0 init",
+	"go tool z0 init -owner ann",
 	"go generate ./...",
 	`go run . ddl | psql "$DATABASE_URL"`,
 	`go run github.com/agentum-cloud/z0/contrib/policy/cmd/z0policy migrations | psql "$DATABASE_URL"`,
@@ -73,7 +73,7 @@ func authOption() z0.Option {
 `
 
 // publicRead is the template spec of a switch: public-read on top of the first policy.
-const publicRead = `{"templates":[{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/public-read","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/person-only","version":1}]}`
+const publicRead = `{"templates":[{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/public-read","version":1,"parameters":{"resources":["invoice"]}},{"name":"z0/person-only","version":1,"parameters":{"admins":["ann"]}}]}`
 
 // newShop makes the module of a new app in dir that uses this checkout of z0 and of contrib/policy. Its go.mod gets the dependencies of
 // the policy module (a file that imports the offline command lets tidy add them, and goes before init). It returns a go runner for dir.
@@ -130,7 +130,7 @@ func builtInit(t *testing.T) (dir, exe string) {
 	dir = t.TempDir()
 	gocmd := newShop(t, dir)
 	var out bytes.Buffer
-	if code := run([]string{"init", dir}, &out, os.Stderr); code != 0 {
+	if code := run([]string{"init", "-owner", "ann", dir}, &out, os.Stderr); code != 0 {
 		t.Fatalf("init: exit %d", code)
 	}
 	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
@@ -315,11 +315,13 @@ func TestInitThenStartSeedsTheHead(t *testing.T) {
 		a.want(step.bobReads, "bob", "GET", "/invoices/"+inv.ID, "")
 	}
 
-	// An agent imports a draft; it cannot approve or activate it; the person does.
-	id := a.draft("bot", "by the agent", on.Bytes())
+	// An agent is not an admin: it cannot import a draft; it cannot approve or activate the owner's either; the person does.
+	body, _ := json.Marshal(map[string]any{"title": "by the agent", "reason": "a test", "document": json.RawMessage(on.Bytes())})
+	a.want(403, "bot", "POST", "/policy_versions", string(body))
+	id := a.draft("ann", "by the owner", on.Bytes())
 	a.move("ann", id, "check", 200)
 	a.move("bot", id, "approve", 403)
-	a.move("bot", id, "activate", 403)
+	a.move("bot", id, "activate", 404)
 	a.move("ann", id, "approve", 201)
 	a.move("ann", id, "activate", 200)
 	a.want(200, "bob", "GET", "/invoices/"+inv.ID, "")
@@ -329,10 +331,10 @@ func TestInitThenStartSeedsTheHead(t *testing.T) {
 	}
 }
 
-// TestInitANonOwnerPersonActsAndTheStartLineSaysSo: Z0_OWNER is only the one person the lock-out check counts. The start line says that, an
-// id that is not plain stops the start, a different person who signs in approves and activates an ordinary change alone (under person-only
-// any person may), and a change that needs more people than the one counted is refused with the way out named by the check.
-func TestInitANonOwnerPersonActsAndTheStartLineSaysSo(t *testing.T) {
+// TestInitANonAdminPersonCannotChangeThePolicy: the seed names the owner as the one admin. A second person who signs in cannot draft, check,
+// approve or activate a change (real requests); the owner can; adding an admin is a change judged by the rows in force; a document whose
+// four-eyes need more admins than are present is refused, and the start lines say who may change the policy.
+func TestInitANonAdminPersonCannotChangeThePolicy(t *testing.T) {
 	dir, exe := builtInit(t)
 	bad := exec.Command(exe)
 	bad.Dir, bad.Env = dir, append(os.Environ(), "Z0_STORE=memory", "Z0_OWNER=ann smith")
@@ -355,25 +357,40 @@ func TestInitANonOwnerPersonActsAndTheStartLineSaysSo(t *testing.T) {
 		return doc.Bytes()
 	}
 	owner := `{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoice"]}}`
-	admin := expandSpec("policy-admin.json", `{"templates":[`+owner+`,{"name":"z0/policy-admin","version":1}]}`)
-	four := expandSpec("four-eyes.json", `{"templates":[`+owner+`,{"name":"z0/four-eyes","version":1}]}`)
-	// bob is a person and not the owner: he drafts, checks, approves and activates a widening alone, and the app still works.
-	id := a.draft("bob", "agents may draft", admin)
+	meta := func(name, admins string) []byte {
+		return expandSpec(name+".json", `{"templates":[`+owner+`,{"name":"z0/`+name+`","version":1,"parameters":{"admins":`+admins+`}}]}`)
+	}
+	// bob is a person and not an admin: he cannot even draft; a draft of the owner's he cannot check, approve or activate.
+	body, _ := json.Marshal(map[string]any{"title": "bob's", "reason": "a test", "document": json.RawMessage(meta("person-only", `["bob"]`))})
+	a.want(403, "bob", "POST", "/policy_versions", string(body))
+	two := a.draft("ann", "bob becomes an admin", meta("person-only", `["ann","bob"]`))
+	a.want(404, "bob", "POST", "/policy_versions/"+two+"/check", `{}`, "If-Match", etagOf(a, two)) // a version of the policy is not visible to him
+	a.want(403, "bob", "POST", "/policy_approvals", `{"policy_version_id":"`+two+`","reason":"read it"}`)
+	a.want(404, "bob", "POST", "/policy_versions/"+two+"/activate", `{}`, "If-Match", etagOf(a, two))
+	// adding an admin is a change like any other: the owner approves and activates it, and then bob acts alone.
+	a.move("ann", two, "check", 200)
+	a.move("ann", two, "approve", 201)
+	a.move("ann", two, "activate", 200)
+	id := a.draft("bob", "bob drafts", meta("policy-admin", `["ann","bob"]`))
 	for _, m := range []string{"check", "approve", "activate"} {
 		a.move("bob", id, m, map[bool]int{true: 201, false: 200}[m == "approve"])
 	}
-	// a document that needs three people when one is counted is refused, whoever asks, and the refusal names the check.
-	id = a.draft("bob", "two-person confirmation", four)
+	// a document that needs more admins than there are present is refused, whoever asks, and the refusal names the check.
+	id = a.draft("bob", "two-person confirmation", meta("four-eyes", `["ann","bob"]`))
 	a.move("bob", id, "check", 200)
 	a.move("bob", id, "approve", 201)
-	_, body, _ := a.do("bob", "POST", "/policy_versions/"+id+"/activate", `{}`, "If-Match", etagOf(a, id))
-	if !strings.Contains(body, "could not be completed by the principals present") {
-		t.Errorf("the refusal does not say why: %s", body)
+	_, out, _ := a.do("bob", "POST", "/policy_versions/"+id+"/activate", `{}`, "If-Match", etagOf(a, id))
+	if !strings.Contains(out, "could not be completed by the principals present") {
+		t.Errorf("the refusal does not say why: %s", out)
 	}
 	errs := stop()
-	const line = "policy population: ann (from Z0_OWNER): the lock-out check counts this one person; who may approve and activate is in the policy (under person-only, any person who signs in); if nobody can sign in as a person, use `policy force-activate`"
-	if !strings.Contains(errs, line) {
-		t.Errorf("no start line: %q", errs)
+	for _, line := range []string{
+		"policy population: ann (from Z0_OWNER): the lock-out check counts this one person; who may draft, approve and activate is the list of admins in policy/seed.json",
+		"the policy can be changed by: ann; add admins through a policy change approved by one of them",
+	} {
+		if !strings.Contains(errs, line) {
+			t.Errorf("no start line %q in %q", line, errs)
+		}
 	}
 }
 
@@ -388,7 +405,7 @@ func TestInitTheStartLineOffersNoForceActivateWithNoSeed(t *testing.T) {
 	_, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_OWNER=ann", "Z0_SCHEMA_CHECK=warn")
 	errs := stop()
 	abs, _ := filepath.Abs(filepath.Join(dir, "policy", "seed.json"))
-	if !strings.Contains(errs, "policy population: ann (from Z0_OWNER)") || strings.Contains(errs, "population: ann (from Z0_OWNER): the lock-out check counts this one person; who may approve and activate is in the policy (under person-only, any person who signs in); if nobody") ||
+	if !strings.Contains(errs, "policy population: ann (from Z0_OWNER)") || strings.Contains(errs, "if nobody can sign in as a person, use `policy force-activate`") ||
 		!strings.Contains(errs, "put a seed at ") || !strings.Contains(errs, "seed.json and restart") {
 		t.Errorf("start output: %q (seed would be %s)", errs, abs)
 	}
@@ -420,7 +437,7 @@ func TestInitAParentWorkspaceCannotSwapTheCodeThatWritesTheSeed(t *testing.T) {
 	pwned := filepath.Join(parent, "PWNED")
 	t.Setenv("PWNED", pwned)
 	var out bytes.Buffer
-	if code := run([]string{"init", dir}, &out, os.Stderr); code != 0 {
+	if code := run([]string{"init", "-owner", "ann", dir}, &out, os.Stderr); code != 0 {
 		t.Fatalf("init: exit %d", code)
 	}
 	seed, err := os.ReadFile(filepath.Join(dir, "policy", "seed.json"))

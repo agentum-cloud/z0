@@ -49,6 +49,43 @@
           }
         }
       ]
+    },
+    {
+      "key": "settings-reveal",
+      "title": "Settings reveal: the value of a redacted setting needs the reveal scope",
+      "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal and from one with no token, for every action. The catalogue must declare the scope (policy.WithScopes(\"settings:reveal\")), else the document is refused. Dropping this row widens the policy. The real settings resource gains the field redacted when it is wired to this engine; until then this validates only against a catalogue that has it.",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "redacted",
+          "title": "Redacted",
+          "source": "record",
+          "field": "redacted"
+        },
+        {
+          "key": "scopes",
+          "title": "Scopes of the token",
+          "source": "$request",
+          "field": "scopes"
+        }
+      ],
+      "rows": [
+        {
+          "key": "hide",
+          "title": "A token without the reveal scope never sees a redacted setting",
+          "effect": "deny",
+          "when": {
+            "redacted": {
+              "eq": true
+            },
+            "scopes": {
+              "lacks": "settings:reveal"
+            }
+          }
+        }
+      ]
     }
   ]
 }

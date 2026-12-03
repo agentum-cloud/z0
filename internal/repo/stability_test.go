@@ -151,6 +151,8 @@ func surfaces(t *testing.T) map[string]string {
 					if arg(0) != "" {
 						add("flag", "-"+arg(0))
 					}
+				case name == "Var" && (strings.HasPrefix(call, "f.") || strings.HasPrefix(call, "fs.")) && len(n.Args) > 1: // a flag of a type of its own
+					add("flag", "-"+arg(1))
 				case headerCall.MatchString(call) || held[strings.TrimSuffix(call, "."+name)] && slices.Contains([]string{"Set", "Get", "Add", "Values", "Del"}, name):
 					add("header", arg(0))
 				}

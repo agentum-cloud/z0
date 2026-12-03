@@ -395,6 +395,33 @@ func TestLifecycleTheSeedOnlyOnAnEmptyHeadAndNeverWithALockOut(t *testing.T) {
 	l.want(200, "ann", "GET", "/policy_versions", "")
 }
 
+// The lock-out population is the admins: four eyes with one admin (or two, a writer needing two others) is refused at the seed although
+// three persons are present, and with three admins it is seeded.
+func TestLifecycleTheSeedCountsTheAdminsNotEveryPerson(t *testing.T) {
+	l := newLC(t, "")
+	ctx := context.Background()
+	seed := func(who string) error {
+		tx, err := l.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := strings_replace(metaFour, `{"classes"`, `{"who":`+who+`,"classes"`)
+		if err := Seed(seedCtx(ctx), tx, []byte(docOf(meta, `[`+rowA+`]`)), "first"); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	for _, who := range []string{`["ann"]`, `["ann","bob"]`} {
+		if seed(who) == nil {
+			t.Fatalf("seeded four eyes with the admins %s", who)
+		}
+	}
+	if err := seed(`["ann","bob","cat"]`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLifecycleADanglingHeadIsClosed(t *testing.T) {
 	l := newLC(t, docOf(metaOne, `[`+rowA+`]`))
 	v2, code := l.ship("ann", docOf(metaOne, `[`+rowA+`,`+rowB+`]`), "ann")

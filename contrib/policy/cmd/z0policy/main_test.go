@@ -13,14 +13,14 @@ import (
 	"github.com/agentum-cloud/z0/contrib/policy"
 )
 
-const spec = `{"templates":[{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoices"]}},{"name":"z0/person-only","version":1}]}`
+const spec = `{"templates":[{"name":"z0/owner-only","version":1,"parameters":{"resources":["invoices"]}},{"name":"z0/person-only","version":1,"parameters":{"admins":["ann"]}}]}`
 
 // TestInitExpandPrintsTheBytesOfExpand: the offline command prints exactly what policy.Expand returns, from a file and from standard input,
 // and the same again when it is given a whole document (only its provenance is read).
 func TestInitExpandPrintsTheBytesOfExpand(t *testing.T) {
 	want, err := policy.Expand([]policy.Provenance{
 		{Name: "z0/owner-only", Version: 1, Parameters: map[string]any{"resources": []any{"invoices"}}},
-		{Name: "z0/person-only", Version: 1},
+		{Name: "z0/person-only", Version: 1, Parameters: map[string]any{"admins": []any{"ann"}}},
 	})
 	if err != nil {
 		t.Fatal(err)

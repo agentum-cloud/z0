@@ -37,6 +37,10 @@
     "person_only": [
       "policy.approve",
       "policy.activate"
+    ],
+    "who": [
+      "ada",
+      "mona"
     ]
   },
   "schema": 1,
@@ -236,7 +240,12 @@
   "templates": [
     {
       "name": "z0/person-only",
-      "parameters": {},
+      "parameters": {
+        "admins": [
+          "ada",
+          "mona"
+        ]
+      },
       "version": 1
     }
   ]

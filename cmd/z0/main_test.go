@@ -65,6 +65,7 @@ func stubExpand(t *testing.T) *[]byte {
 // TestInitWritesTheSeedAsTheExpansionOfTheTemplates: the seed is what the offline command printed for owner-only on the generated
 // resource plus the meta template chosen (person-only by default), and the generated code holds no rule and no devNoLogin.
 func TestInitWritesTheSeedAsTheExpansionOfTheTemplates(t *testing.T) {
+	t.Setenv("Z0_OWNER", "ann")
 	spec := stubExpand(t)
 	for meta, want := range map[string]string{"": "z0/person-only", "four-eyes": "z0/four-eyes", "policy-admin": "z0/policy-admin"} {
 		dir := t.TempDir()
@@ -73,7 +74,7 @@ func TestInitWritesTheSeedAsTheExpansionOfTheTemplates(t *testing.T) {
 		}
 		args := []string{"init", dir}
 		if meta != "" {
-			args = []string{"init", "-meta", meta, dir}
+			args = []string{"init", "-meta", meta, "-owner", "ann", "-owner", "bob", "-owner", "cat", dir}
 		}
 		var out bytes.Buffer
 		if code := run(args, &out, io.Discard); code != 0 {
@@ -100,6 +101,7 @@ func TestInitWritesTheSeedAsTheExpansionOfTheTemplates(t *testing.T) {
 // TestInitWritesNothingWhenTheSeedCannotBeMade: an unknown -meta (exit 2), a failing expansion (exit 1) and an existing policy directory
 // (exit 2) leave the directory as it was.
 func TestInitWritesNothingWhenTheSeedCannotBeMade(t *testing.T) {
+	t.Setenv("Z0_OWNER", "ann")
 	stubExpand(t)
 	for name, c := range map[string]struct {
 		args []string
@@ -123,6 +125,7 @@ func TestInitWritesNothingWhenTheSeedCannotBeMade(t *testing.T) {
 
 // TestInitRefusesAModuleThatDoesNotRequireThePolicyModule: nothing is downloaded or run, exit 2, the exact go get line, nothing written.
 func TestInitRefusesAModuleThatDoesNotRequireThePolicyModule(t *testing.T) {
+	t.Setenv("Z0_OWNER", "ann")
 	ran := false
 	old := expand
 	expand = func(string, []byte) ([]byte, error) { ran = true; return nil, nil }
@@ -165,6 +168,7 @@ func TestPolicyExpandPrintsWhatTheCommandPrints(t *testing.T) {
 }
 
 func TestInitExitCodes(t *testing.T) {
+	t.Setenv("Z0_OWNER", "ann")
 	stubExpand(t)
 	write := func(dir, name, content string) {
 		t.Helper()
@@ -211,6 +215,7 @@ func TestInitExitCodes(t *testing.T) {
 
 // TestInitQuotesTheModule: a module path is text from the user's go.mod; main.go keeps it inside its import string.
 func TestInitQuotesTheModule(t *testing.T) {
+	t.Setenv("Z0_OWNER", "ann")
 	stubExpand(t)
 	for _, mod := range []string{"example.com/a/v2", `a"b`, `a\b`, "a`b", `a";import"os`} {
 		dir := t.TempDir()
@@ -277,5 +282,71 @@ func TestInitRequiresPolicyReadsRequireLinesOnly(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if code := run([]string{"policy", "expand", "-"}, io.Discard, io.Discard); code != 2 {
 		t.Errorf("policy expand in a module without the require: exit %d", code)
+	}
+}
+
+// TestInitSeveralAdmins: -owner repeats; the seed names all of them, the generated main.go lists the others for the first start, and a template
+// whose rule needs more admins than were named (four-eyes: 2 approvers apart from the writer = 3) is exit 2 with nothing written and the way out.
+func TestInitSeveralAdmins(t *testing.T) {
+	t.Setenv("Z0_OWNER", "")
+	spec := stubExpand(t)
+	mk := func() string {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644)
+		return dir
+	}
+	for name, args := range map[string][]string{
+		"one": {"-meta", "four-eyes", "-owner", "ann"}, "two": {"-meta", "four-eyes", "-owner", "ann", "-owner", "bob"},
+		"env only": {"-meta", "four-eyes"}, "twice": {"-owner", "ann", "-owner", "ann"}, "bad second": {"-owner", "ann", "-owner", "b b"},
+	} {
+		dir := mk()
+		var errb bytes.Buffer
+		if code := run(append(append([]string{"init"}, args...), dir), io.Discard, &errb); code != 2 || countFiles(t, dir) != 1 {
+			t.Errorf("%s: exit %d, %q, %d files", name, code, errb.String(), countFiles(t, dir))
+		}
+		if name == "one" && (!strings.Contains(errb.String(), "at least 3 admins") || !strings.Contains(errb.String(), "add another -owner, or use -meta person-only")) {
+			t.Errorf("one: the refusal names no number or way out: %q", errb.String())
+		}
+	}
+	t.Setenv("Z0_OWNER", "ann")
+	dir := mk()
+	var out bytes.Buffer
+	if code := run([]string{"init", "-meta", "four-eyes", "-owner", "ann", "-owner", "bob", "-owner", "cat", dir}, &out, io.Discard); code != 0 ||
+		!strings.Contains(string(*spec), `"admins":["ann","bob","cat"]`) || !strings.Contains(out.String(), "changed by: ann, bob, cat") {
+		t.Fatalf("three: exit %d, spec %s, out %q", code, *spec, out.String())
+	}
+	if src, _ := os.ReadFile(filepath.Join(dir, "main.go")); !strings.Contains(string(src), `var admins = []string{"bob", "cat"}`) {
+		t.Errorf("main.go does not list the other admins")
+	}
+	if code := run([]string{"init", "-meta", "four-eyes", "-anyone", mk()}, io.Discard, io.Discard); code != 0 {
+		t.Errorf("-anyone needs no admins: exit %d", code)
+	}
+}
+
+// TestInitRequiresTheOwner: no owner (neither -owner nor Z0_OWNER), or one that is not a plain actor id, is exit 2 and nothing is written; -owner
+// wins over Z0_OWNER; -anyone names every person in the spec and in the start line, and still needs the owner.
+func TestInitRequiresTheOwner(t *testing.T) {
+	t.Setenv("Z0_OWNER", "")
+	spec := stubExpand(t)
+	mk := func() string {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644)
+		return dir
+	}
+	for name, args := range map[string][]string{"none": {"init"}, "a space": {"init", "-owner", "ann smith"}, "anyone only": {"init", "-anyone"}} {
+		dir := mk()
+		var errb bytes.Buffer
+		if code := run(append(args, dir), io.Discard, &errb); code != 2 || !strings.Contains(errb.String(), "the owner is required") || countFiles(t, dir) != 1 {
+			t.Errorf("%s: exit %d, %q, %d files", name, code, errb.String(), countFiles(t, dir))
+		}
+	}
+	t.Setenv("Z0_OWNER", "env")
+	var out bytes.Buffer
+	if code := run([]string{"init", "-owner", "flag", mk()}, &out, io.Discard); code != 0 || !strings.Contains(string(*spec), `"admins":["flag"]`) {
+		t.Fatalf("-owner: exit %d, spec %s", code, *spec)
+	}
+	out.Reset()
+	if code := run([]string{"init", "-anyone", mk()}, &out, io.Discard); code != 0 || !strings.Contains(string(*spec), `"anyone":true`) || strings.Contains(string(*spec), "admins") || !strings.Contains(out.String(), "-anyone: EVERY person who signs in") {
+		t.Fatalf("-anyone: exit %d, spec %s, out %q", code, *spec, out.String())
 	}
 }

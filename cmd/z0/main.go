@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Command z0 is the tool of the z0 library. `z0 init [-meta T] [dir]` writes a first application (main.go, one example schema, z0/migrations,
+// Command z0 is the tool of the z0 library. `z0 init -owner ID [-meta T] [dir]` writes a first application (main.go, one example schema, z0/migrations,
 // policy/seed.json) into a directory that has a go.mod and neither main.go, z0 nor policy; `z0 policy expand FILE` prints the policy document the
 // shipped templates named in FILE make; `z0 generate [dir]` writes schemas_gen.go, the list of the schema types of the package in
 // dir (default "."); `z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date, for CI. Exit codes: 0 ok,
@@ -19,7 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/generate"
 )
 
-const usage = `usage: z0 init [-meta T] [dir]       write main.go, an example schema, z0/migrations and policy/seed.json into dir (default .); T is the template of meta rows (person-only, four-eyes, policy-admin)
+const usage = `usage: z0 init -owner ID [-owner ID ...] [-anyone] [-meta T] [dir]   write main.go, an example schema, z0/migrations and policy/seed.json into dir (default .); T is the template of meta rows (person-only, four-eyes, policy-admin)
        z0 generate [-check] [dir]   write schemas_gen.go, the list of the schema types of the package in dir (default .)
        z0 policy expand FILE        print the document the templates named in FILE make (offline; needs contrib/policy in go.mod)`
 
@@ -123,11 +123,20 @@ func runPolicy(args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
+// stringList is a flag that may be given more than once.
+type stringList []string
+
+func (l *stringList) String() string     { return strings.Join(*l, ",") }
+func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
+
 func runInit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
 	meta := fs.String("meta", "person-only", "the template of meta rows: "+strings.Join(metaTemplates, ", "))
+	var owners stringList
+	fs.Var(&owners, "owner", "the actor id of an admin who may change the policy; repeat it for more admins (default: the one id of Z0_OWNER)")
+	anyone := fs.Bool("anyone", false, "let EVERY person who signs in change the policy (the start line names it)")
 	if fs.Parse(args) != nil || fs.NArg() > 1 {
 		say(stderr, usage)
 		return 2
@@ -136,7 +145,10 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() == 1 {
 		dir = fs.Arg(0)
 	}
-	err := initApp(dir, *meta, stdout)
+	if len(owners) == 0 && os.Getenv("Z0_OWNER") != "" {
+		owners = stringList{os.Getenv("Z0_OWNER")}
+	}
+	err := initApp(dir, *meta, owners, *anyone, stdout)
 	var r refusal
 	switch {
 	case err == nil:
