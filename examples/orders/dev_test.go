@@ -146,7 +146,11 @@ func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 	}
 	move := func(who, name string) int {
 		_, _, etag := a.do(here, who, "GET", "/policy_versions/"+v.ID, "")
-		c, out, _ := a.do(here, who, "POST", "/policy_versions/"+v.ID+"/"+name, `{}`, "If-Match", etag)
+		body := `{}`
+		if name == "activate" {
+			body = `{"acknowledge":["widens"]}` // the trial widens reads: the person who activates acknowledges it
+		}
+		c, out, _ := a.do(here, who, "POST", "/policy_versions/"+v.ID+"/"+name, body, "If-Match", etag)
 		if c != 200 {
 			t.Logf("%s: %s", name, out)
 		}

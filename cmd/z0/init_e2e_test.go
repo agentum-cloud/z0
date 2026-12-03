@@ -246,7 +246,11 @@ func (a api) move(tok, id, move string, code int) {
 		a.want(code, tok, "POST", "/policy_approvals", `{"policy_version_id":"`+id+`","reason":"read it"}`)
 		return
 	}
-	a.want(code, tok, "POST", "/policy_versions/"+id+"/"+move, `{}`, "If-Match", etag)
+	body := `{}`
+	if move == "activate" { // a change that widens is acknowledged by the person, under the meta rows of the shipped template; a name the report lacks is ignored
+		body = `{"acknowledge":["widens"]}`
+	}
+	a.want(code, tok, "POST", "/policy_versions/"+id+"/"+move, body, "If-Match", etag)
 }
 
 // TestInitThenStartSeedsTheHead: z0 init writes the seed as data, the first start puts it in force (no Go rule), a company of one turns

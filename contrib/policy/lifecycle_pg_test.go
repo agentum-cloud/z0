@@ -48,16 +48,16 @@ func verifyLC(_ context.Context, tok string) (z0.Principal, error) {
 const (
 	// the one-person default: every class decided by one approval of anyone, the writer included
 	metaOne = `{"classes":{
- "ordinary":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "narrows":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "widens":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "meta":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]}}}`
+ "ordinary":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "narrows":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "widens":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "meta":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]}}}`
 	// four eyes: widening and meta changes need two persons, neither a writer
 	metaFour = `{"classes":{
- "ordinary":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "narrows":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "widens":{"need":2,"apart":true,"moves":["policy.approve","policy.activate"]},
- "meta":{"need":2,"apart":true,"moves":["policy.approve","policy.activate"]}},"person_only":["policy.approve","policy.activate"]}`
+ "ordinary":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "narrows":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "widens":{"need":2,"apart":true,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "meta":{"need":2,"apart":true,"moves":["policy.approve","policy.activate","policy.acknowledge"]}},"person_only":["policy.approve","policy.activate","policy.acknowledge"]}`
 )
 
 func docOf(meta, rows string) string {
@@ -162,8 +162,11 @@ func (l *lc) propose(tok, doc string) string {
 // move makes the move of the version as tok and answers the status code.
 func (l *lc) move(tok, id, name string) (int, string) {
 	l.t.Helper()
-	_, _, etag := l.get("ann", "/policy_versions/"+id)
-	return l.do(tok, "POST", "/policy_versions/"+id+"/"+name, `{}`, "If-Match", etag)
+	body := `{}`
+	if name == "activate" { // these tests are about the approvals and the moves: the widening a document carries is acknowledged
+		body = `{"acknowledge":["widens","may_widen","incomplete"]}`
+	}
+	return l.moveWith(tok, id, name, body)
 }
 
 func (l *lc) approve(tok, id string) int {
@@ -211,10 +214,10 @@ func TestLifecycleOnePersonDefaultOnThenOffByTheSamePerson(t *testing.T) {
 }
 
 const metaWho = `{"who":["ann","bob"],"classes":{
- "ordinary":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "narrows":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "widens":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]},
- "meta":{"need":1,"apart":false,"moves":["policy.approve","policy.activate"]}}}`
+ "ordinary":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "narrows":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "widens":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]},
+ "meta":{"need":1,"apart":false,"moves":["policy.approve","policy.activate","policy.acknowledge"]}}}`
 
 // ship makes a version of the document by tok, checks it, has each of approvers approve it and activates it as tok; it answers the last code.
 // A check the document fails (422: the lock-out refuses at the check) ends it there with that code, and the version stays a draft.
@@ -236,7 +239,7 @@ func (l *lc) ship(tok, doc string, approvers ...string) (string, int) {
 	}
 	// the activation acknowledges a may_lock_out the document can carry (three persons under four eyes): the tests of the class are about the approvals
 	_, _, etag := l.get("ann", "/policy_versions/"+id)
-	code, _ := l.do(tok, "POST", "/policy_versions/"+id+"/activate", `{"acknowledge":["may_lock_out"]}`, "If-Match", etag)
+	code, _ := l.do(tok, "POST", "/policy_versions/"+id+"/activate", `{"acknowledge":["may_lock_out","widens","may_widen","incomplete"]}`, "If-Match", etag)
 	return id, code
 }
 

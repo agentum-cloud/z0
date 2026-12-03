@@ -111,7 +111,7 @@ func cmpOr(a, b string) string {
 // change of a high-impact setting, which is judged as a change that widens (a person other than the proposers, a person only); metaSettingsTwo
 // asks two confirmers; metaNoSettings names no move of settings.
 const (
-	allMoves        = `"policy.approve","policy.activate","settings.confirm","settings.reject"`
+	allMoves        = `"policy.approve","policy.activate","policy.acknowledge","settings.confirm","settings.reject"`
 	metaSettingsOne = `{"classes":{
  "ordinary":{"need":1,"apart":false,"moves":[` + allMoves + `]},
  "narrows":{"need":1,"apart":false,"moves":[` + allMoves + `]},

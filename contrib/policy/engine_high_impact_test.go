@@ -85,9 +85,10 @@ func TestEngineSettingsValidateChecksTheKeysTheAppDeclares(t *testing.T) {
 }
 
 // A removed key widens (one person would apply what two applied): not provable, so the server classes it widens. A key added asks more:
-// narrows. The reveal row dropped is a deny row gone, which is no narrowing either. (Whether the class reads the check is another change.)
+// narrows. The reveal row dropped is a deny row gone: the check's own report of that change says widens, and the class reads it.
 func TestEngineSettingsTheClassOfAChangeOfHighImpactAndOfTheRevealRow(t *testing.T) {
 	two := revealDoc(`["a.b.c","d.e.f"]`, rwRow, hideRow)
+	cat := settingsCatalogue(t)
 	for name, c := range map[string]struct {
 		next string
 		want string // "" = not provable
@@ -100,7 +101,12 @@ func TestEngineSettingsTheClassOfAChangeOfHighImpactAndOfTheRevealRow(t *testing
 		"the reveal row dropped":  {revealDoc(`["a.b.c","d.e.f"]`, rwRow), ""},
 		"the reveal row disabled": {revealDoc(`["a.b.c","d.e.f"]`, rwRow, strings.Replace(hideRow, `"effect":"deny"`, `"effect":"deny","disabled":true`, 1)), ""},
 	} {
-		got, ok := classifier([]byte(two), []byte(c.next))
+		fs, _ := check(cat, []byte(c.next), []byte(two))
+		rep, err := reportMap(report{Findings: fs, Widening: wideningOf(fs, true)}) // the report the check makes of this very change
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := classifier([]byte(two), []byte(c.next), rep)
 		if (c.want == "") == ok || ok && string(got) != c.want {
 			t.Errorf("%s: class %q provable %v, want %q", name, got, ok, c.want)
 		}
@@ -157,7 +163,8 @@ func TestEngineSettingsStartAsksForTheRevealRow(t *testing.T) {
 	}
 }
 
-// shipVersion puts a document in force as the settings app's persons do: draft, check, an approval, activate.
+// shipVersion puts a document in force as the settings app's persons do: draft, check, an approval, activate (acknowledging whatever the
+// check says blocks, as a widening needs).
 func (a *setApp) shipVersion(doc string) {
 	a.t.Helper()
 	code, m := a.call("ann", "POST", "/policy_versions", `{"title":"v","reason":"why","document":`+doc+`}`)
@@ -172,8 +179,12 @@ func (a *setApp) shipVersion(doc string) {
 				a.t.Fatalf("approve: %d %v", code, m)
 			}
 		default:
+			body := `{}`
+			if step == "activate" {
+				body = `{"acknowledge":["may_lock_out","widens","may_widen","incomplete"]}`
+			}
 			_, _, h := send(a.t, "ann", "GET", a.url+"/policy_versions/"+id, "")
-			if code, out, _ := send(a.t, "ann", "POST", a.url+"/policy_versions/"+id+"/"+step, `{}`, "If-Match", h.Get("ETag")); code != 200 {
+			if code, out, _ := send(a.t, "ann", "POST", a.url+"/policy_versions/"+id+"/"+step, body, "If-Match", h.Get("ETag")); code != 200 {
 				a.t.Fatalf("%s: %d %s", step, code, out)
 			}
 		}

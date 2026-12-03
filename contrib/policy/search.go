@@ -17,6 +17,9 @@ import (
 // maxAlts bounds the values tried for one column.
 const maxAlts = 128
 
+// maxDomain is the largest closed domain whose every value is tried on a column.
+const maxDomain = 12
+
 type gkey struct {
 	id   string
 	cc   col
@@ -31,6 +34,14 @@ type baseGrid struct {
 	chg       [][]string
 	exf       []string
 	truncated bool
+}
+
+// signedIn puts the request that is not anonymous before the visitor on the column of the anonymous: the search for a widening reaches the
+// requests of the callers sooner, the lint reports a visitor first.
+func (b *baseGrid) signedIn() {
+	if i, ok := b.index["$request|anonymous"]; ok {
+		slices.SortStableFunc(b.keys[i].base, func(x, y any) int { return cmpBool(y == true, x == true) })
+	}
 }
 
 func altKey(x any) string { return fmt.Sprintf("%T|%v", x, x) }
@@ -48,7 +59,7 @@ func dedupe(xs []any) []any {
 }
 
 // newBase builds the columns of the rule sets, in a fixed order (by id, the actor last: it moves fastest). charge is told what it cost.
-func newBase(sets []*ruleSet, charge func(int)) *baseGrid {
+func newBase(sets []*ruleSet, scopes []string, charge func(int)) *baseGrid {
 	b := &baseGrid{wsN: 1, index: map[string]int{}}
 	byID := map[string]*gkey{}
 	pool := map[string][]any{}
@@ -79,21 +90,27 @@ func newBase(sets []*ruleSet, charge func(int)) *baseGrid {
 	for _, id := range []string{"$request|action", "$request|kind", "$request|anonymous", "$actor|id"} {
 		if byID[id] == nil {
 			cc := col{Column: Column{Source: strings.Split(id, "|")[0], Field: strings.Split(id, "|")[1]}, kind: "string"}
-			if id == "$request|anonymous" {
-				cc.kind = "bool"
+			if id == "$request|anonymous" || id == "$request|kind" { // no cell reads it: a request still carries one of the kinds, and is or is not anonymous
+				cc, _ = resolve(sets[0].res, cc.Column)
 			}
 			byID[id] = &gkey{id: id, cc: cc}
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(byID)) {
 		k := byID[id]
+		if k.cc.kind == kindSet {
+			pool[id] = append(pool[id], setAlts(pool[id], id == "$request|scopes", scopes)...)
+		}
 		var alts []any
-		if (k.cc.Source != srcRecord || !sets[0].res.Fields[k.cc.Field].Required) && id != "$request|action" {
+		nullable := (k.cc.Source != srcRecord || !sets[0].res.Fields[k.cc.Field].Required) && id != "$request|action" && id != "$request|anonymous"
+		if nullable {
 			alts = append(alts, nil)
 		}
 		alts = append(alts, pool[id]...)
 		alts = append(alts, domainValues(k.cc)...)
-		alts = append(alts, fresh(k.cc))
+		if f := unnamed(k.cc, pool[id]); f != nil || nullable {
+			alts = append(alts, f)
+		}
 		k.base = dedupe(alts)
 		if len(k.base) > maxAlts {
 			k.base, b.truncated = k.base[:maxAlts], true
@@ -116,6 +133,15 @@ func newBase(sets []*ruleSet, charge func(int)) *baseGrid {
 
 // samples are the values a cell names; the offsets of the instant of the request name the instants round the request's.
 func (c ccell) samples() []any {
+	if c.cc.kind == kindSet {
+		var out []any
+		for _, v := range c.c.Vals {
+			if s, ok := v.Lit.(string); ok {
+				out = append(out, []string{s})
+			}
+		}
+		return out
+	}
 	if c.plain {
 		return c.set.samples(c.cc)
 	}
@@ -133,7 +159,7 @@ func (c ccell) samples() []any {
 }
 
 func domainValues(cc col) []any {
-	if len(cc.domain) == 0 || len(cc.domain) > 12 {
+	if len(cc.domain) == 0 || len(cc.domain) > maxDomain {
 		return nil
 	}
 	var out []any
@@ -145,10 +171,61 @@ func domainValues(cc col) []any {
 	return out
 }
 
+// maxSubsetNamed is the most scopes named on a column whose every subset is tried (2^4 sets); beyond it the scopes named are tried one at a
+// time and all together.
+const maxSubsetNamed = 4
+
+// setAlts are the sets tried on a set column besides NULL: the empty set, the sets of one value the cells name (the singletons are in
+// named), the sets of several of them (every subset when few are named, else all together) and, for the scopes, every scope the catalogue
+// knows. The chain of an actor holds one agent, so a column of the chain takes the singletons only.
+func setAlts(named []any, scopes bool, all []string) []any {
+	out := []any{[]string{}}
+	if !scopes {
+		return out
+	}
+	var vals []string
+	for _, v := range named {
+		vals = append(vals, v.([]string)...)
+	}
+	slices.Sort(vals)
+	vals = slices.Compact(vals)
+	if len(vals) <= maxSubsetNamed {
+		for mask := 1; mask < 1<<len(vals); mask++ {
+			var sub []string
+			for i, v := range vals {
+				if mask>>i&1 == 1 {
+					sub = append(sub, v)
+				}
+			}
+			if len(sub) > 1 {
+				out = append(out, sub)
+			}
+		}
+	} else {
+		out = append(out, vals)
+	}
+	if len(all) > 1 {
+		out = append(out, slices.Clone(all))
+	}
+	return out
+}
+
+// unnamed is fresh, made different from every value the cells name (a column of strings is judged by equal values only).
+func unnamed(cc col, named []any) any {
+	f := fresh(cc)
+	if s, ok := f.(string); ok && cc.kind == "string" {
+		for slices.ContainsFunc(named, func(v any) bool { return v == f }) {
+			s += "_"
+			f = s
+		}
+	}
+	return f
+}
+
 // fresh is a value no cell names, for a column that has no closed domain.
 func fresh(cc col) any {
 	switch {
-	case len(cc.domain) > 0:
+	case len(cc.domain) > 0, cc.kind == kindSet:
 		return nil
 	case cc.kind == "int" || cc.kind == "decimal":
 		return "7777"
@@ -164,13 +241,14 @@ func fresh(cc col) any {
 // compares with $actor.id are not columns of their own: the witness copies the actor into them.
 type grid struct {
 	b     *baseGrid
-	guide [][]any
+	guide [][]any // the values the guide rows name, tried first
+	rest  [][]any // the values of the columns the guide rows do not name
 	tied  []string
 	dims  []int
 }
 
 func (b *baseGrid) forGuides(guides []*crow) *grid {
-	g := &grid{b: b, guide: make([][]any, len(b.keys))}
+	g := &grid{b: b, guide: make([][]any, len(b.keys)), rest: make([][]any, len(b.keys))}
 	for _, x := range guides {
 		for _, c := range x.cells {
 			if i, ok := b.index[c.id]; ok {
@@ -185,7 +263,16 @@ func (b *baseGrid) forGuides(guides []*crow) *grid {
 	}
 	for i := range g.guide {
 		g.guide[i] = dedupe(g.guide[i])
-		n := len(g.guide[i]) + len(b.keys[i].base)
+		seen := map[string]bool{}
+		for _, v := range g.guide[i] {
+			seen[altKey(v)] = true
+		}
+		for _, v := range b.keys[i].base {
+			if !seen[altKey(v)] {
+				g.rest[i] = append(g.rest[i], v)
+			}
+		}
+		n := len(g.guide[i]) + len(g.rest[i])
 		if slices.Contains(g.tied, b.keys[i].cc.Field) && b.keys[i].cc.Source == srcRecord {
 			n = 1
 		}
@@ -240,11 +327,12 @@ func (g *grid) alt(i, j int) any {
 	if n := len(g.guide[i]); j < n {
 		return g.guide[i][j]
 	}
-	return g.b.keys[i].base[j-len(g.guide[i])]
+	return g.rest[i][j-len(g.guide[i])]
 }
 
 func (g *grid) build(idx []int) *wit {
 	w := &wit{rec: map[string]any{}, at: fixedAt, exs: map[string]bool{}}
+	held := false // a column of the token gives a value: the request holds a token
 	for i, k := range g.b.keys {
 		v := g.alt(i, idx[i])
 		s, _ := v.(string)
@@ -262,14 +350,38 @@ func (g *grid) build(idx []int) *wit {
 		case "$actor|id":
 			w.actor = s
 		case "$actor|direct": // false: the actor acts through an agent (true, and no actor, leave the chain empty)
-			if b, ok := v.(bool); ok && !b {
+			if b, ok := v.(bool); ok && !b && w.via == "" {
 				w.via = "agent"
+			}
+		case "$request|token":
+			w.token = s
+			held = held || s != ""
+		case "$request|scopes":
+			w.scopes, _ = v.([]string)
+			held = held || v != nil
+			w.noToken = v == nil // NULL scopes with an actor: it holds no token (the empty set is the alternative that holds one with none)
+		case "$actor|via": // a chain holds one agent: the empty set and NULL are the direct actor
+			if set, _ := v.([]string); len(set) == 1 {
+				w.via = set[0]
 			}
 		default:
 			if k.cc.Source == srcRecord {
 				w.rec[k.cc.Field] = v
 			}
 		}
+	}
+	if w.actor == "" {
+		// NULL scopes, or no column of the token: a visitor, or a request with no sign-in, holds no token and has no agent behind. A token
+		// value: WithPrincipal given an empty Actor, a token held by no actor, of kind service or unknown, which keeps its token kind,
+		// scopes and agent.
+		w.tokenOnly = w.kind == "service" || held && w.kind == "" // a service with no actor can only be a Principal's
+		if !w.tokenOnly {
+			w.token, w.scopes, w.via = "", nil, ""
+		}
+		w.noToken = false
+	}
+	if w.noToken {
+		w.token = ""
 	}
 	for _, f := range g.tied {
 		if w.actor != "" {

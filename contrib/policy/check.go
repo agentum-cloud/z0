@@ -114,6 +114,8 @@ func check(cat Catalogue, draft []byte, active []byte) (fs []finding, exhausted 
 	if len(active) > 0 {
 		if o, err := ParseDocument(active); err == nil && o.Validate(cat) == nil {
 			old = &o
+		} else { // nothing can be proved against a version the running catalogue refuses
+			fs = append(fs, finding{Code: "incomplete", Severity: sevBlocks, Detail: "the version in force does not fit the running catalogue: the change cannot be compared with it"})
 		}
 	}
 	names := map[string]bool{}
@@ -124,6 +126,7 @@ func check(cat Catalogue, draft []byte, active []byte) (fs []finding, exhausted 
 	}
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		l := newLint(cat, d, old, name)
+		l.hasActive = old != nil
 		l.run()
 		fs = append(fs, l.findings...)
 		if l.exhausted {
@@ -169,10 +172,19 @@ func tableAt(ptr string) int {
 	return i
 }
 
-// wideningOf is what the check says of the change as a whole. Until the widening search exists a check proves no narrowing, so the change
-// is read as the widest it can be (fail closed).
-func wideningOf() string {
-	return "may_widen" // ponytail: the search that proves a change narrower, equal or wider comes with the widening analysis
+// wideningOf is what the check says of the change as a whole, read from its findings: widens, incomplete or may_widen when the search found
+// one (in that order), narrows when the version in force admits a request this one refuses, else pass. A change is never read as narrower than
+// the findings prove, and with no version in force there is nothing to widen.
+func wideningOf(fs []finding, hasActive bool) string {
+	if !hasActive {
+		return "pass"
+	}
+	for _, code := range []string{"widens", "incomplete", "may_widen", "narrows"} {
+		if slices.ContainsFunc(fs, func(f finding) bool { return f.Code == code }) {
+			return code
+		}
+	}
+	return "pass"
 }
 
 // freshCheck is the check as it stands now: the report of the document of old against the running catalogue and the version in force, with
@@ -217,7 +229,7 @@ func freshCheck(ctx context.Context, rd z0.Reader, old map[string]any) (map[stri
 		fs = append(fs, notSearched(exhausted)...)
 	}
 	slices.SortStableFunc(fs, func(a, b finding) int { return strings.Compare(a.sortKey(), b.sortKey()) })
-	r := report{Digest: str(old, "digest"), Active: activeID, Trail: trail, Catalogue: hash, Findings: fs, Widening: wideningOf(),
+	r := report{Digest: str(old, "digest"), Active: activeID, Trail: trail, Catalogue: hash, Findings: fs, Widening: wideningOf(fs, len(activeRaw) > 0),
 		Grid: run.Grid, Cases: run.Cases, LockOut: run.LockOut, Budget: map[string]any{"limit": strconv.Itoa(budgetSteps), "exhausted": exhausted}}
 	if r.Cases == nil {
 		r.Cases = []any{}

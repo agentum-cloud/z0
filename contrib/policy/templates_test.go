@@ -90,6 +90,39 @@ func TestTemplateDigestsAreTrue(t *testing.T) {
 	}
 }
 
+// A widening the check finds is activated only by naming its code, judged by the meta rows through policy.acknowledge: a shipped template of
+// meta rows that did not list the move would make every widening impossible to activate.
+func TestTemplateMetaRowsListTheAcknowledgeMoveInEveryClassAndKeepItToPersons(t *testing.T) {
+	for _, name := range []string{"person-only", "four-eyes", "policy-admin"} {
+		b, err := templateFS.ReadFile("templates/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tp struct {
+			Meta struct {
+				Classes map[string]struct {
+					Moves []string `json:"moves"`
+				} `json:"classes"`
+				PersonOnly []string `json:"person_only"`
+			} `json:"meta"`
+		}
+		if err := json.Unmarshal(b, &tp); err != nil {
+			t.Fatal(err)
+		}
+		if len(tp.Meta.Classes) != 4 {
+			t.Fatalf("%s: %d classes", name, len(tp.Meta.Classes))
+		}
+		for class, c := range tp.Meta.Classes {
+			if !slices.Contains(c.Moves, "policy.acknowledge") {
+				t.Errorf("%s: the class %s does not list policy.acknowledge", name, class)
+			}
+		}
+		if !slices.Contains(tp.Meta.PersonOnly, "policy.acknowledge") {
+			t.Errorf("%s: an agent, or a person through one, may acknowledge a finding", name)
+		}
+	}
+}
+
 func TestTemplateExpandIsPureAndCanonical(t *testing.T) {
 	a, err := Expand([]Provenance{prov("owner-only", map[string]any{"resources": names("note", "item")}), prov("person-only", nil)})
 	if err != nil {

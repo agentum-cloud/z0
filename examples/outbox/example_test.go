@@ -146,7 +146,11 @@ func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		req, _ := http.NewRequest("POST", base+"/policy_versions/"+v.ID+"/"+name, strings.NewReader(`{}`))
+		body := `{}`
+		if name == "activate" {
+			body = `{"acknowledge":["widens"]}` // the test people widen what is read: the person who activates acknowledges it
+		}
+		req, _ := http.NewRequest("POST", base+"/policy_versions/"+v.ID+"/"+name, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+who)
 		req.Header.Set("If-Match", resp.Header.Get("ETag"))

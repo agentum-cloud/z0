@@ -250,8 +250,20 @@ func TestEngineAResourceNoTableNamesIsClosedOnceAVersionIsInForce(t *testing.T) 
 	if c, out := l.move("ann", v2, "check"); c != 200 {
 		t.Fatalf("check: %d %s", c, out)
 	}
-	if got := classify([]byte(docOf(metaOne, `[`+rowA+`]`)), mustJSON(t, none)); got != lifecycle.ClassNarrows {
+	active := []byte(docOf(metaOne, `[`+rowA+`]`))
+	fs, _ := check(catalogue(t), []byte(none), active)
+	if fs == nil { // a stored report always carries a findings list, as the check endpoint writes it
+		fs = []finding{}
+	}
+	rep, err := reportMap(report{Findings: fs, Widening: wideningOf(fs, true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := classify(active, mustJSON(t, none), rep); got != lifecycle.ClassNarrows {
 		t.Fatalf("removing a table is %s, not a narrowing", got)
+	}
+	if got := classify(active, mustJSON(t, none), nil); got != lifecycle.ClassWidens {
+		t.Fatalf("a change with no report proves nothing: %s", got)
 	}
 	l.approve("ann", v2)
 	if c, out := l.move("ann", v2, "activate"); c != 200 {

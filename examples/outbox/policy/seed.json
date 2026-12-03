@@ -5,7 +5,8 @@
         "apart": false,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "policy.acknowledge"
         ],
         "need": 1
       },
@@ -13,7 +14,8 @@
         "apart": false,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "policy.acknowledge"
         ],
         "need": 1
       },
@@ -21,7 +23,8 @@
         "apart": false,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "policy.acknowledge"
         ],
         "need": 1
       },
@@ -29,14 +32,16 @@
         "apart": false,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "policy.acknowledge"
         ],
         "need": 1
       }
     },
     "person_only": [
       "policy.approve",
-      "policy.activate"
+      "policy.activate",
+      "policy.acknowledge"
     ],
     "who": [
       "ann",

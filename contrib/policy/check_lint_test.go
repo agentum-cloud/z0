@@ -319,7 +319,7 @@ func TestCheckLintAnExhaustedSearchIsNotSearchedAndNeverBlocks(t *testing.T) {
 		t.Fatalf("exhausted %v in %v", ex, fs)
 	}
 	got := notSearched(ex)
-	if got[0].Code != "not_searched" || got[0].Severity != "informs" || wideningOf() != "may_widen" {
+	if got[0].Code != "not_searched" || got[0].Severity != "informs" {
 		t.Fatalf("%+v", got)
 	}
 }

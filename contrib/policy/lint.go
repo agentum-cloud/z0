@@ -86,6 +86,10 @@ type wit struct {
 	rec                 map[string]any
 	writers             int // 0 the requester wrote the record, 1 nobody is known to, 2 someone else
 	changed             []string
+	token               string   // the kind of the token (a request with an actor holds one)
+	scopes              []string // the scopes of the token; none for a request with no actor
+	noToken             bool     // an actor that holds no token (WithActor, Z0_ACTOR): the token kind and the scopes are NULL, as a visitor's
+	tokenOnly           bool     // a token held by no actor (WithPrincipal given an empty Actor, kind service or unknown): the token kind, the scopes and the agent stay
 	exs                 map[string]bool
 	f                   *facts // read once, by factsOf
 }
@@ -116,16 +120,42 @@ func (w *wit) facts(res Resource) facts {
 			req.Old[c], req.New[c] = "a", "b"
 		}
 	}
-	f := factsOf(req, res, Credential{}) // ponytail: a witness holds no token yet, so the token and scope cells read NULL in it; the check searches them next
+	f := factsOf(req, res, w.credential())
 	w.f = &f
 	return f
 }
 
-// possible says the witness is a request a caller can send: an anonymous request has no actor and no kind, any other has both; only an update
-// or a patch changes fields; no writers are recorded for a get, a list or a create.
+// credential is the token a request with an actor holds (a visitor, the system and an actor with no token hold none, so the token kind and the scopes are NULL).
+func (w *wit) credential() Credential {
+	return Credential{Held: w.actor != "" && !w.noToken || w.tokenOnly, Kind: w.token, Scopes: w.scopes}
+}
+
+// possible says the witness is a request z0 can send. THE RULE: every class this refuses must be one z0 cannot send, because the search that
+// walks the whole grid and finds nothing is a proof (proved, widen.go): a request left out here is a widening the check cannot see. A class
+// z0 sends is added here, with its test (TestPossibleAdmitsEveryRequestZ0Sends), before it ships.
+//
+// The classes z0 sends: a person, agent or service with a token (every door, a delegation through an agent included): an actor, a kind of
+// the token, a token; an actor with no kind (a verifier that says none, WithActor, Z0_ACTOR); a visitor (anonymous: no actor, no kind, no
+// token); an actor that holds no token (a handler's write-back under WithActor, Z0_ACTOR over stdio, an embedding app that sets the actor
+// itself: noToken, the token kind and the scopes NULL); no sign-in (no actor, no kind, not anonymous); a token held by no actor (a handler's api
+// given a Principal with an empty Actor, which z0 documents as never empty but does not check: kind service or unknown, and the token kind,
+// the scopes and the agent stay: tokenOnly); and the SYSTEM (a handler's write-back through its api without WithPrincipal, the
+// stdio mcp command with neither Z0_ACTOR nor WithAuth): kind system, no actor, no token, no agent behind, not anonymous. Never sent: a
+// system with an actor (a token never has the kind: NarrowKind lowers it), a kind with no actor except the system's and a token's service, a visitor with a kind,
+// an agent behind no actor and no token. One class is left out because another stands for it: an actor with no kind is
+// read as the kind unknown (factsOf), so a witness spells it "unknown" and the empty kind belongs to the requests with no actor. Other
+// facts: only an update or a patch changes fields; no writers are recorded for a get, a list or a create.
 func (w *wit) possible() bool {
 	switch {
-	case w.action == "", w.anonymous != (w.actor == ""), w.actor == "" != (w.kind == ""), w.via != "" && w.actor == "":
+	case w.action == "", w.anonymous && w.actor != "", w.via != "" && w.actor == "" && !w.tokenOnly:
+		return false
+	case w.tokenOnly && (w.actor != "" || w.anonymous || (w.kind != "" && w.kind != "service")):
+		return false
+	case w.actor != "" && (w.kind == "" || w.kind == "system"):
+		return false
+	case w.actor == "" && w.kind == "system" && (w.anonymous || w.tokenOnly):
+		return false
+	case w.actor == "" && w.kind != "" && w.kind != "system" && (!w.tokenOnly || w.kind != "service"):
 		return false
 	case len(w.changed) > 0 && w.action != "update" && w.action != "patch":
 		return false
@@ -235,6 +265,18 @@ func (w *wit) out() map[string]any {
 	if len(w.changed) > 0 {
 		m["changes"] = slices.Clone(w.changed)
 	}
+	if w.token != "" {
+		m["token"] = w.token
+	}
+	if w.noToken {
+		m["no_token"] = true
+	}
+	if w.tokenOnly {
+		m["token_without_actor"] = true
+	}
+	if w.scopes != nil { // a known empty set is not NULL: it shows
+		m["scopes"] = append([]string{}, slices.Sorted(slices.Values(w.scopes))...)
+	}
 	var ex []string
 	for k, v := range w.exs {
 		if v {
@@ -319,6 +361,7 @@ type lint struct {
 	base      *baseGrid
 	budget    int
 	exhausted bool
+	hasActive bool // a version is in force: there is something to widen
 	findings  []finding
 }
 
@@ -361,7 +404,7 @@ func (l *lint) add(code string, x *crow, rows []*crow, w *wit, detail string) {
 // marked, and the check says so: it is a note, never a pass of anything the approvers rely on.
 func (l *lint) search(guides []*crow, must bool, test func(*wit) bool) *wit {
 	if l.base == nil {
-		l.base = newBase(l.sets, func(n int) { l.spend(n) })
+		l.base = newBase(l.sets, l.cat.Scopes(), func(n int) { l.spend(n) })
 	}
 	rows := 0
 	for _, s := range l.sets {
@@ -412,7 +455,9 @@ func (l *lint) run() {
 	l.nobody()
 	l.nullDenies()
 	l.selfGrant()
+	l.maskedUnion()
 	l.narrows()
+	l.widen()
 }
 
 func sameFields(a, b Row) bool {

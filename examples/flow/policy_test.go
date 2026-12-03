@@ -39,7 +39,11 @@ func TestThePeopleOfTheExampleCanChangeThePolicy(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+who)
 			w := httptest.NewRecorder()
 			e.app.ServeHTTP(w, req)
-			c, out := e.do(who, "POST", "/policy_versions/"+v.ID+"/"+name, `{}`, "If-Match", w.Header().Get("ETag"))
+			body := `{}`
+			if name == "activate" {
+				body = `{"acknowledge":["widens"]}` // the trial widens who creates: the person who activates acknowledges it
+			}
+			c, out := e.do(who, "POST", "/policy_versions/"+v.ID+"/"+name, body, "If-Match", w.Header().Get("ETag"))
 			if c != 200 {
 				t.Logf("%s: %s", name, out)
 			}

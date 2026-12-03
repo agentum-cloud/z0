@@ -128,12 +128,12 @@ func TestCheckRunAcknowledgeIsOnlyForAcknowledgeableCodesAndOnlyAtActivation(t *
 func TestCheckRunTheGateNamesEveryBlockingFindingItDoesNotAcknowledge(t *testing.T) {
 	st := &state{meta: toMeta(Meta{})}
 	f := func(code, sev string) any { return map[string]any{"code": code, "severity": sev, "pointer": "/x"} }
-	rep := map[string]any{"findings": []any{f("widens", sevBlocks), f("may_lock_out", sevBlocks), f("narrows", sevInforms)}}
+	rep := map[string]any{"widening": "widens", "findings": []any{f("widens", sevBlocks), f("may_lock_out", sevBlocks), f("narrows", sevInforms)}}
 	err := gate(st, z0.Request{}, nil, rep, []string{"may_lock_out"})
 	if err == nil || !strings.Contains(err.Error(), "widens") || strings.Contains(err.Error(), "may_lock_out at") {
 		t.Fatalf("only the unacknowledged one is named: %v", err)
 	}
-	only := map[string]any{"findings": []any{f("may_lock_out", sevBlocks)}}
+	only := map[string]any{"widening": "pass", "findings": []any{f("may_lock_out", sevBlocks)}}
 	if err := gate(st, z0.Request{}, nil, only, nil); err == nil {
 		t.Fatal("a may_lock_out passed with no acknowledgement")
 	}

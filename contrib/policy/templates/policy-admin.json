@@ -25,6 +25,7 @@
         "moves": [
           "policy.approve",
           "policy.activate",
+          "policy.acknowledge",
           "settings.confirm",
           "settings.reject"
         ]
@@ -35,6 +36,7 @@
         "moves": [
           "policy.approve",
           "policy.activate",
+          "policy.acknowledge",
           "settings.confirm",
           "settings.reject"
         ]
@@ -45,6 +47,7 @@
         "moves": [
           "policy.approve",
           "policy.activate",
+          "policy.acknowledge",
           "settings.confirm",
           "settings.reject"
         ]
@@ -55,6 +58,7 @@
         "moves": [
           "policy.approve",
           "policy.activate",
+          "policy.acknowledge",
           "settings.confirm",
           "settings.reject"
         ]
@@ -62,6 +66,7 @@
     },
     "person_only": [
       "policy.approve",
+      "policy.acknowledge",
       "settings.confirm",
       "settings.reject"
     ]

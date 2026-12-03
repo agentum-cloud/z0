@@ -99,18 +99,55 @@ func toMeta(m Meta) lifecycle.Meta {
 	return out
 }
 
-// classify is the class of a change of the active document into the candidate's, computed here from the two documents.
-func classify(active []byte, candidate any) lifecycle.Class {
+// classify is the class of a change of the active document into the candidate's: meta when a meta row differs, ordinary when no table row
+// does, narrows when the check's report of this change proves the candidate admits nothing the active document refuses, and widens
+// otherwise (no report, a report of another version in force, or a finding that widens, may widen or did not finish).
+func classify(active []byte, candidate any, report any) lifecycle.Class {
 	b, err := json.Marshal(candidate)
 	if err != nil {
 		return lifecycle.ClassWidens
 	}
-	return lifecycle.Classify(classifier, active, b)
+	return lifecycle.Classify(func(old, next []byte) (lifecycle.Class, bool) { return classifier(old, next, report) }, active, b)
 }
 
-// classifier shows a change is ordinary (no table or meta row differs, only cases and words), meta (a meta row differs), or narrows (each
-// table row that went was an allow row, each that came is a deny row, every other thing is as it was). Anything else it cannot show.
-func classifier(old, next []byte) (lifecycle.Class, bool) {
+// reportFor is the report of a version when it was made against the version in force, else nil: a report of another version in force says
+// nothing of this change.
+func reportFor(v map[string]any, st *state) any {
+	if r, ok := v["report"].(map[string]any); ok && str(r, "active") == st.activeID {
+		return r
+	}
+	return nil
+}
+
+// provesNoWider says the report proves the change no wider: its widening is pass or narrows and no finding widens, may widen or is incomplete.
+func provesNoWider(report any) bool {
+	r, ok := report.(map[string]any)
+	if !ok {
+		return false
+	}
+	if w, _ := r["widening"].(string); w != "pass" && w != "narrows" {
+		return false
+	}
+	fs, ok := r["findings"].([]any)
+	if !ok {
+		return false
+	}
+	for _, f := range fs {
+		m, ok := f.(map[string]any)
+		if !ok {
+			return false
+		}
+		switch m["code"] {
+		case "widens", "may_widen", "incomplete":
+			return false
+		}
+	}
+	return true
+}
+
+// classifier shows a change is ordinary (no table or meta row differs, only cases and words), meta (a meta row differs), or narrows (the
+// report proves the candidate no wider). Anything else it cannot show.
+func classifier(old, next []byte, report any) (lifecycle.Class, bool) {
 	o, err1 := ParseDocument(old)
 	n, err2 := ParseDocument(next)
 	if err1 != nil || err2 != nil {
@@ -126,7 +163,7 @@ func classifier(old, next []byte) (lifecycle.Class, bool) {
 	switch {
 	case tablesEqual(o.Tables, n.Tables) && !added:
 		return lifecycle.ClassOrdinary, true
-	case tablesEqual(o.Tables, n.Tables) || narrows(o.Tables, n.Tables): // a key made high impact asks more of a change
+	case tablesEqual(o.Tables, n.Tables) || provesNoWider(report): // a key made high impact asks more of a change
 		return lifecycle.ClassNarrows, true
 	}
 	return "", false
@@ -347,7 +384,7 @@ func activateAllowed(rd z0.Reader, st *state, req z0.Request, p lifecycle.Princi
 	if digest == "" {
 		return false, nil
 	}
-	c := classify(st.raw, req.Old["document"])
+	c := classify(st.raw, req.Old["document"], reportFor(req.Old, st))
 	if lifecycle.Judge(st.meta, c, module+"."+lifecycle.Activate, module, p, req.Writers) != nil {
 		return false, nil
 	}
@@ -365,7 +402,7 @@ func approveAllowed(rd z0.Reader, st *state, req z0.Request, p lifecycle.Princip
 	if err != nil || !ok || (v["status"] != StatusChecked && v["status"] != StatusRetired) { // only a version a check made can be approved
 		return false, err
 	}
-	c := classify(st.raw, v["document"])
+	c := classify(st.raw, v["document"], reportFor(v, st))
 	return lifecycle.Judge(st.meta, c, module+"."+lifecycle.Approve, module, p, authorsOf(v)) == nil, nil
 }
 
@@ -457,10 +494,25 @@ func versionMove(ctx context.Context, req z0.Request, rec map[string]any) error 
 	return activate(ctx, rd, req, rec, report, blockedBy(report, acked))
 }
 
-// blockedBy keeps of the codes an activation named those of a finding that blocks in the fresh report: an acknowledgement of a finding the
+// wideningBlock is the code the report's widening member asks the activation to name: none for pass and narrows, its own value for widens,
+// may_widen and incomplete, and incomplete for a member that is missing or unknown (fail closed: a report that does not say is not a proof).
+func wideningBlock(report map[string]any) string {
+	switch w := str(report, "widening"); w {
+	case "pass", "narrows":
+		return ""
+	case "widens", "may_widen", "incomplete":
+		return w
+	}
+	return "incomplete"
+}
+
+// blockedBy keeps of the codes an activation named those of a finding that blocks (or of the widening member) in the fresh report: an acknowledgement of a finding the
 // report does not have is nothing, and is neither judged nor put on the trail.
 func blockedBy(report map[string]any, acked []string) []string {
 	var out []string
+	if w := wideningBlock(report); w != "" && slices.Contains(acked, w) {
+		out = append(out, w)
+	}
 	findings, _ := report["findings"].([]any)
 	for _, f := range findings {
 		m, _ := f.(map[string]any)
@@ -528,6 +580,9 @@ func gate(st *state, req z0.Request, rec map[string]any, report map[string]any, 
 			open = append(open, str(m, "code")+" at "+str(m, "pointer"))
 		}
 	}
+	if w := wideningBlock(report); w != "" && !slices.Contains(acked, w) { // the member decides as the findings do, and a report that forgot a finding still says it
+		open = append(open, w+" (the widening of the report)")
+	}
 	if len(open) > 0 {
 		return fmt.Errorf("the activation is blocked by %s: a finding is acknowledged by naming its code in acknowledge, and only %s may be", strings.Join(open, ", "), strings.Join(acknowledgeable, ", "))
 	}
@@ -542,7 +597,7 @@ func gate(st *state, req z0.Request, rec map[string]any, report map[string]any, 
 		return errors.New("no class of the active meta rows lists " + module + ".acknowledge, so a finding cannot be acknowledged")
 	}
 	p := lifecycle.Principal{Actor: req.Actor, Via: req.Via, Kind: req.Kind}
-	if err := lifecycle.Judge(st.meta, classify(st.raw, rec["document"]), module+".acknowledge", module, p, req.Writers); err != nil {
+	if err := lifecycle.Judge(st.meta, classify(st.raw, rec["document"], reportFor(map[string]any{"report": report}, st)), module+".acknowledge", module, p, req.Writers); err != nil {
 		return fmt.Errorf("this principal may not acknowledge: %w", err)
 	}
 	return nil

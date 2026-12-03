@@ -96,7 +96,7 @@ func TestCheckFixTheAuditProbeStillLocksOutAtTheCheck(t *testing.T) {
 
 func TestCheckFixOnlyTheFindingsTheReportHasAreAcknowledgedAndRecorded(t *testing.T) {
 	l := newLC(t, docOf(ackMeta(1, false), `[`+rowA+`]`))
-	v2 := l.propose("ann", docOf(ackMeta(1, false), `[`+rowA+`,`+rowB+`]`))
+	v2 := l.propose("ann", docOf(ackMeta(1, false), `[`+strings.Replace(rowA, `"title":"A"`, `"title":"A, reworded"`, 1)+`]`)) // words only: nothing to acknowledge
 	if code, out := l.move("ann", v2, "check"); code != 200 || strings.Contains(out, `"code":"may_lock_out"`) {
 		t.Fatalf("check: %d", code)
 	}

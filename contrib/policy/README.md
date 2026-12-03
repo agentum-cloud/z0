@@ -103,7 +103,44 @@ kind of caller, next to the answer of the version in force. It holds at most 2,0
 `{"acknowledge": ["may_lock_out"]}`. A finding that refuses (`lock_out`, `case_failed`) is never acknowledged. The trail row (`acknowledged`) keeps the
 codes named that the fresh report has as blocking findings; a name the report has no finding for is ignored and not judged. The list is cleared by
 every check and no other move sets it, so an acknowledgement is never carried to another version. The meta rows in force judge it through the move
-`policy.acknowledge` (who, how many, who apart, `person_only`) like an approval; with no class that lists the move, an acknowledgement is refused.
+`policy.acknowledge` (who, how many, who apart, `person_only`) like an approval; with no class that lists the move, an acknowledgement is refused. The
+activation reads the `widening` of the report as well as its findings, and fails closed: `pass` and `narrows` need nothing, `widens`, `may_widen` and
+`incomplete` need that same code named, and a report with no `widening` or an unknown one counts as `incomplete`. The shipped meta templates
+(`z0/person-only`, `z0/four-eyes`, `z0/policy-admin`) list `policy.acknowledge` in the moves of every class, so a widening can be activated under them, and in
+`person_only`, so an agent, or a person through an agent, cannot acknowledge.
+
+### The widening search
+
+With a version in force, the check also asks the question an approver cannot answer by reading rows: does this version admit a request the version in force
+refuses? An allow row of this version that no allow row of the version in force covers, and a deny row of the version in force that no deny row of this one
+keeps, is searched (a deny row only against the allow rows of this version that can fire together with it, and not at all when none can). The candidates of
+the grid are judged by both versions, and the first that this version admits and the version in force refuses is a `widens` finding with that witness. The
+grid holds, for each column, NULL, every value a cell of either version names (and the values just outside an interval), a value no cell names and, for a
+column with a closed domain of at most 12 values, every value of it: the kinds of principal and token are always tried, a request with a signed-in actor, the
+visitor, the request with no sign-in, the system (kind `system`, no actor, no token: a handler's write-back through its api, the stdio mcp command with no actor) and an actor
+that holds no token (a handler under `z0.WithActor`, `Z0_ACTOR`: its scopes are NULL), and a token held by no actor (a handler's api given a `z0.Principal` with an empty `Actor`: kind service or unknown). The grid leaves out only a request z0 never sends, because a search that walks it all
+counts as a proof (`possible` in lint.go says which, and a test sends each class through a real app). For a set column (`$request.scopes`, `$actor.via`) it holds NULL, the empty set and each scope or agent a cell names
+alone; for the scopes also every set of several of the scopes the cells name (all the subsets while at most four are named, else all of them together) and the
+set of all the scopes the catalogue knows. `$actor.direct` is tried true, false and NULL (an actor that acts through an agent, one that does not, and no
+actor). An `exists` cell, with a condition that names the record asked by `{"ref": "$record.field"}` or not, is opaque to the search (one answer for the whole
+column): a row whose exists cell differs from every cell of the version in force is never proved no wider, it reads `may_widen` or `widens`.
+
+A search that walked its whole grid and found nothing has proved the row covered, and says nothing, when every row of both versions holds plain cells only
+(finite sets and intervals: no reference, instant offset, `exists`, `writers`, set of scopes or list of fields) and no column was cut short: merging
+`get person` and `get agent` into `get kind in [person, agent]` is no widening. Otherwise a row with no such candidate may still widen (the cover that
+spares it is sound, not complete): `may_widen`, a `blocks` finding (the activation names its code to go on: see Acknowledge). The `widening` of the report is the worst of the findings, in this
+order: `widens`, `incomplete`, `may_widen`, `narrows` (the version in force admits a request this one refuses, and nothing wider was found), else `pass`
+(nothing found either way, or no version in force). A reordered table, an added row, a deny row removed or narrowed, a deny row turned to audit or off, a `NULL`
+amount, an `exists` cell and a closed resource opened are all judged by the same search, never by reading the text.
+
+The widening search has a budget of its own, 200,000 steps for each resource (the columns, each candidate and each row judged on it; measured: of the realistic
+documents of 8 to 12 rows, none ran out, and the largest needed about 105,000, with the system request and the token held by no actor in the grid). A search that runs out says `incomplete`, which is a `blocks` finding like `may_widen` and
+is never a pass: unlike the lint's searches, whose missing finding only informs (`not_searched`), a change is not shown narrower by a search that stopped.
+
+`classify` reads this report and nothing else of the check: a change is `meta` when a meta row differs, `ordinary` when no table row does, and
+`narrows` only when the report stored for this version was made against the version now in force (its `active` is the head's), its `widening` is
+`pass` or `narrows` and its `findings` list is present and holds no `widens`, `may_widen` or `incomplete`. Anything else is `widens`: no report, the
+report of an earlier version in force, a report with no list of findings, or a forged `pass` beside a finding that widens. It fails closed.
 
 ## Tests
 
