@@ -107,7 +107,7 @@ header or sets an actor with `WithActor` is not heard, z0 removes both before `h
 does, and checks what it needs itself. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
 function serves the API and the public routes, so a constructor runs once. Without `WithAuth` it is a mounted route. `New` and
 `Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
-`catalogue.json`, `mcp`, `batch`, `healthz`, `_explorer`, `.well-known`), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
+`catalogue.json`, `mcp`, `batch`, `healthz`, `_explorer`), `/.well-known` itself and the paths z0 serves under it for RFC 9728 (`/.well-known/oauth-protected-resource` and anything after it; another exact path there, such as `/.well-known/jwks.json` or `/.well-known/oauth-authorization-server`, is allowed), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
 `http.MaxBytesReader`. A route that needs the token goes in a `WithMiddleware`, which sees `PrincipalFrom`.
 A middleware that requires a principal lets the public paths through, as it lets `/healthz` through:
 

@@ -80,29 +80,52 @@ func TestWithPublicWithoutAuthMountsARoute(t *testing.T) {
 	}
 }
 
+// A module may take an exact path under /.well-known that z0 does not serve itself, and only that exact path.
+func TestWithPublicTakesOtherPathsUnderWellKnown(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "mine "+r.URL.Path) })
+	_, ts := memoryApp(t, []Interface{Order{}}, WithPublic(h, "/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant"))
+	for path, code := range map[string]int{
+		"/.well-known/jwks.json": 200, "/.well-known/oauth-authorization-server/tenant": 200,
+		"/.well-known/jwks.json/x": 404, "/.well-known/jwks.json/": 404, "/.well-known/oauth-authorization-server": 404, "/.well-known/JWKS.json": 404,
+		"/.well-known/other": 404, "/.well-known": 404, "/orders": 200,
+	} {
+		got, body := send(t, "GET", ts.URL+path, "", "")
+		if got != code || (code == 200 && path != "/orders" && body != "mine "+path) {
+			t.Errorf("%s: %d %q, want %d", path, got, body, code)
+		}
+	}
+}
+
 func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 	ok := http.NotFoundHandler()
 	for name, opts := range map[string][]Option{
-		"no slash":       {WithPublic(ok, "auth")},
-		"root":           {WithPublic(ok, "/")},
-		"resource":       {WithPublic(ok, "/orders")},
-		"resource below": {WithPublic(ok, "/orders/x")},
-		"openapi":        {WithPublic(ok, "/openapi.json")},
-		"catalogue":      {WithPublic(ok, "/catalogue.json")},
-		"mcp":            {WithPublic(ok, "/mcp")},
-		"batch":          {WithPublic(ok, "/batch")},
-		"healthz":        {WithPublic(ok, "/healthz")},
-		"explorer":       {WithPublic(ok, "/_explorer")},
-		"well-known":     {WithPublic(ok, "/.well-known/x")},
-		"twice":          {WithPublic(ok, "/a"), WithPublic(ok, "/a")},
-		"twice at once":  {WithPublic(ok, "/a", "/a")},
-		"nil":            {WithPublic(nil, "/a")},
-		"no path":        {WithPublic(ok)},
-		"query":          {WithPublic(ok, "/auth?x")},
-		"fragment":       {WithPublic(ok, "/auth#x")},
-		"escape":         {WithPublic(ok, "/auth/%74oken")},
-		"double slash":   {WithPublic(ok, "//healthz")},
-		"dot dot":        {WithPublic(ok, "/auth/../healthz")},
+		"no slash":          {WithPublic(ok, "auth")},
+		"root":              {WithPublic(ok, "/")},
+		"resource":          {WithPublic(ok, "/orders")},
+		"resource below":    {WithPublic(ok, "/orders/x")},
+		"openapi":           {WithPublic(ok, "/openapi.json")},
+		"catalogue":         {WithPublic(ok, "/catalogue.json")},
+		"mcp":               {WithPublic(ok, "/mcp")},
+		"batch":             {WithPublic(ok, "/batch")},
+		"healthz":           {WithPublic(ok, "/healthz")},
+		"explorer":          {WithPublic(ok, "/_explorer")},
+		"well-known dir":    {WithPublic(ok, "/.well-known")},
+		"9728":              {WithPublic(ok, "/.well-known/oauth-protected-resource")},
+		"9728 mcp":          {WithPublic(ok, "/.well-known/oauth-protected-resource/mcp")},
+		"9728 below":        {WithPublic(ok, "/.well-known/oauth-protected-resource/x")},
+		"well-known slash":  {WithPublic(ok, "/.well-known/")},
+		"well-known query":  {WithPublic(ok, "/.well-known/jwks.json?x")},
+		"well-known dots":   {WithPublic(ok, "/.well-known/../x")},
+		"well-known escape": {WithPublic(ok, "/.well-known/%4awks.json")},
+		"twice":             {WithPublic(ok, "/a"), WithPublic(ok, "/a")},
+		"twice at once":     {WithPublic(ok, "/a", "/a")},
+		"nil":               {WithPublic(nil, "/a")},
+		"no path":           {WithPublic(ok)},
+		"query":             {WithPublic(ok, "/auth?x")},
+		"fragment":          {WithPublic(ok, "/auth#x")},
+		"escape":            {WithPublic(ok, "/auth/%74oken")},
+		"double slash":      {WithPublic(ok, "//healthz")},
+		"dot dot":           {WithPublic(ok, "/auth/../healthz")},
 	} {
 		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
 		if err == nil || !strings.Contains(err.Error(), "WithPublic") || exitCode(err) != 2 {

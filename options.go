@@ -138,7 +138,7 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 // and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
 // see no Authorization header and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
 // so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, catalogue.json, mcp, batch, healthz,
-// _explorer, .well-known); a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
+// _explorer) or, under /.well-known, with the paths z0 serves there for RFC 9728 (/.well-known/oauth-protected-resource and what follows it); other exact paths under /.well-known, such as /.well-known/jwks.json, are allowed; a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
 // size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
 func WithPublic(h http.Handler, paths ...string) Option {
 	return func(c *config) {
@@ -221,14 +221,18 @@ func (c config) specOptions() []rest.Option {
 
 // publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
 func (c config) publicFault(rs []model.Resource) error {
-	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, ".well-known": true, "catalogue.json": true}
+	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, "catalogue.json": true}
 	for _, r := range rs {
 		taken[r.Plural] = true
 	}
 	err := c.publicErr
 	for _, p := range slices.Sorted(maps.Keys(c.public)) {
 		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
-		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
+		// Under /.well-known z0 serves the RFC 9728 documents (wellKnown and what follows it: the path of the resource, /mcp): those are
+		// refused, and so is the directory itself; any other exact path there (an authorization server's jwks.json, its RFC 8414 document)
+		// is a module's to take.
+		core := p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
+		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || core || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
 			err = errors.Join(err, fmt.Errorf("WithPublic: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", p))
 		}
 	}
