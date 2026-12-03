@@ -63,6 +63,7 @@ func (m *Module) providerRoutes(mux *http.ServeMux) {
 	post("POST "+consentPath, m.consentSubmit)
 	post("POST "+logoutPath, m.logout)
 	post("POST "+tokenPath, m.token)
+	post("POST "+registerPath, m.register)
 }
 
 // secure sets what a page of the provider needs: not cached, no referrer (the request id and a code are in addresses), not framed (a consent
@@ -89,7 +90,11 @@ var pages = template.Must(template.New("").Parse(`
 <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required></label>
 <button id="submit_button" type="submit">Log in</button></form></body></html>{{end}}
 {{define "consent"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Allow access</title></head><body><h1>Allow access?</h1>
-<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>
+{{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
+<p id="self_registered">This application registered itself with this service: nobody has checked who made it.</p>{{if .LocalOnly}}
+<p id="local_only">It returns only to an address on this device, so another program on this device could pose as this application.</p>{{end}}
+<p id="client_name">It calls itself <i>{{.Client}}</i>.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>{{end}}
+<p id="redirect_host">When you decide, you are sent to <code>{{.RedirectHost}}</code>.</p>
 <p>It asks for:</p><ul>{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>
 <p>For: {{range .Audience}}<code>{{.}}</code> {{end}}</p>
 <p id="lifetime">{{.Lifetime}}</p>
@@ -124,6 +129,11 @@ type Page struct {
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
 	Lifetime         string   // consent: how long the consent and the tokens of it last, in words
+	// consent: the host of a client that is an address (a Client ID Metadata Document: its identity, never its name), where the user is sent after the
+	// decision (the host of the redirect address, or its scheme for a private-use one), and whether the client registered itself (a registration, a document)
+	Host, RedirectHost string
+	SelfRegistered     bool
+	LocalOnly          bool // consent: every redirect address of the client is on the device of the user (loopback, private-use scheme)
 }
 
 type pageKey struct{}

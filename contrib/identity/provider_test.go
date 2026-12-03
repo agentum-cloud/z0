@@ -56,14 +56,15 @@ type cfx struct{ id, secret string }
 
 type cOpts struct {
 	name, scopes, ceiling, method, secret string
+	source                                string // static (the operator's, the default) or api, as the Hook writes it for a client made through the API
 	pkce, trusted                         bool
 	redirects                             []string
 }
 
-// newClient inserts a client row as the API would have written it.
+// newClient inserts a client row: by default one of the operator (source static, as z0identity client add writes it).
 func newClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 	t.Helper()
-	o := cOpts{name: "Notes app", scopes: "notes:read notes:write offline_access", ceiling: "person", method: authNone, pkce: true, redirects: []string{cb}}
+	o := cOpts{name: "Notes app", scopes: "notes:read notes:write offline_access", ceiling: "person", method: authNone, source: sourceStatic, pkce: true, redirects: []string{cb}}
 	if edit != nil {
 		edit(&o)
 	}
@@ -74,8 +75,8 @@ func newClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 	}
 	rj, _ := json.Marshal(o.redirects)
 	_, err := pool.Exec(context.Background(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, name, redirect_uris, allowed_scopes, kind_ceiling,
-		token_endpoint_auth_method, pkce_required, trusted, secret, source) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, $6, $7, $8, NULLIF($9, ''), 'static')`,
-		id, o.name, string(rj), o.scopes, o.ceiling, o.method, o.pkce, o.trusted, secret)
+		token_endpoint_auth_method, pkce_required, trusted, secret, source) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)`,
+		id, o.name, string(rj), o.scopes, o.ceiling, o.method, o.pkce, o.trusted, secret, o.source)
 	if err != nil {
 		t.Fatal(err)
 	}

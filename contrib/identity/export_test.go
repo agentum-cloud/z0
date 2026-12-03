@@ -23,3 +23,11 @@ func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (chan
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { changed, e = markVerified(ctx, tx, id, signup); return e })
 	return changed, err
 }
+
+// SetRegistration turns dynamic registration on or off and sets its throttle and its cap, before an app is built on the module.
+func (m *Module) SetRegistration(on bool, rate, maxClients int) {
+	m.reg.dcr.Default, m.reg.dcrRate.Default, m.reg.dcrMax.Default = on, rate, maxClients
+}
+
+// SetRegistrationPerAddress sets how many registered clients one address may have.
+func (m *Module) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n }

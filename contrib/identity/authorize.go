@@ -11,10 +11,13 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/net/idna"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -91,7 +94,18 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	c, found, err := readClient(r.Context(), m.pool, q.Get("client_id"))
+	if err := m.refreshClient(r.Context(), r, q.Get("client_id")); err != nil { // a client identifier URL: the document, from the cache or the network (no request error is ever redirected to it)
+		switch {
+		case isTransient(err):
+			errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
+		case errors.As(err, new(*fetchError)):
+			errorPage(w, http.StatusBadRequest, "the client is unknown or its description is not valid")
+		default:
+			busyPage(w, err)
+		}
+		return
+	}
+	c, found, err := m.client(r.Context(), m.pool, q.Get("client_id"))
 	switch {
 	case err != nil:
 		busyPage(w, err)
@@ -249,7 +263,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		busyPage(w, err)
 		return
 	}
-	c, cfound, err2 := readClient(ctx, m.pool, a.client)
+	c, cfound, err2 := m.client(ctx, m.pool, a.client)
 	switch {
 	case err2 != nil:
 		busyPage(w, err2)
@@ -322,7 +336,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if e != nil {
 			return e
 		}
-		c, ok, e := readClient(ctx, tx, a.client)
+		c, ok, e := m.client(ctx, tx, a.client)
 		if e != nil {
 			return e
 		}
@@ -494,7 +508,7 @@ func (m *Module) showConsent(w http.ResponseWriter, r *http.Request, id string, 
 		busyPage(w, err)
 		return
 	}
-	c, cfound, err := readClient(r.Context(), m.pool, a.client)
+	c, cfound, err := m.client(r.Context(), m.pool, a.client)
 	if err != nil {
 		busyPage(w, err)
 		return
@@ -508,7 +522,49 @@ func (m *Module) showConsent(w http.ResponseWriter, r *http.Request, id string, 
 		busyPage(w, err)
 		return
 	}
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes)})
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes),
+		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: c.source != sourceStatic, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
+}
+
+// clientHost is the host a client is known by: the address of a document client; a registered one has none.
+func clientHost(c client) string {
+	if u, err := url.Parse(c.id); err == nil && c.source == sourceCIMD {
+		return u.Host
+	}
+	return ""
+}
+
+// redirectHost is where the user lands: the host of the redirect address, the scheme for a private-use one. A host with letters beyond ASCII is shown
+// in its ASCII (punycode) form, as the name that is resolved: shown as it is, a look-alike (a Cyrillic а for the Latin one) would pass for another host
+// (CIMD 10.6, MCP-auth-sec-20).
+func redirectHost(redirect string) string {
+	u, err := url.Parse(redirect)
+	switch {
+	case err != nil:
+		return ""
+	case u.Host == "":
+		return u.Scheme + ":"
+	case strings.IndexFunc(u.Host, func(r rune) bool { return r > unicode.MaxASCII }) < 0:
+		return u.Host
+	}
+	h, err := idna.Punycode.ToASCII(u.Hostname())
+	if err != nil {
+		h = strconv.QuoteToASCII(u.Hostname()) // never as it is
+	}
+	if strings.Contains(h, ":") {
+		h = "[" + h + "]"
+	}
+	if p := u.Port(); p != "" {
+		h += ":" + p
+	}
+	return h
+}
+
+// localOnly says every redirect address of a client is on the device of the user: a loopback address or a private-use scheme. Another program on the
+// device can then take the place of the application, and nothing on the server's side can tell them apart (MCP security considerations, "Localhost
+// Redirect URI Risks": MCP-auth-sec-19).
+func localOnly(redirects []string) bool {
+	return len(redirects) > 0 && !slices.ContainsFunc(redirects, func(r string) bool { return strings.HasPrefix(r, "https://") })
 }
 
 func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
@@ -532,7 +588,7 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		busyPage(w, err)
 		return
 	}
-	c, cfound, err := readClient(r.Context(), m.pool, a.client)
+	c, cfound, err := m.client(r.Context(), m.pool, a.client)
 	switch {
 	case err != nil:
 		busyPage(w, err)

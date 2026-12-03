@@ -43,23 +43,27 @@ func Migrations() fs.FS {
 
 // Module is the identity module of one application. It is safe for concurrent use. Close stops its pruning goroutine.
 type Module struct {
-	pool    *pgxpool.Pool
-	cfg     Config
-	opt     options
-	hash    *hasher
-	thr     *throttle
-	dummy   string
-	stop    context.CancelFunc
-	done    chan struct{}
-	life    lifetimes
-	keys    keySettings
-	thrSet  throttleSettings
-	prov    providerSettings
-	consent consentAsker // the one question of a consent to the policy (the engine, z0.Allowed; a test double stands in for it in unit tests)
-	opened  sync.Map     // kid -> *jose.Private: the private keys opened with the key encryption key
-	live    atomic.Bool
-	bg      context.Context // ends at Close: the context of a Sender call
-	slots   chan struct{}   // the Sender calls in flight
+	pool      *pgxpool.Pool
+	cfg       Config
+	opt       options
+	hash      *hasher
+	thr       *throttle
+	dummy     string
+	stop      context.CancelFunc
+	done      chan struct{}
+	life      lifetimes
+	keys      keySettings
+	thrSet    throttleSettings
+	prov      providerSettings
+	reg       registrationSettings
+	fetch     *fetcher      // the one fetch of a client metadata document (cimdfetch.go)
+	cimdSlots chan struct{} // the fetches in flight
+	cimdNew   atomic.Int64  // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
+	consent   consentAsker  // the one question of a consent to the policy (the engine, z0.Allowed; a test double stands in for it in unit tests)
+	opened    sync.Map      // kid -> *jose.Private: the private keys opened with the key encryption key
+	live      atomic.Bool
+	bg        context.Context // ends at Close: the context of a Sender call
+	slots     chan struct{}   // the Sender calls in flight
 }
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
@@ -93,7 +97,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		var keys, prov bool
 		if err := pool.QueryRow(ctx, `SELECT
 			EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.signing_keys_one_live') AND indisvalid),
-			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
+			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('identity.client_metadata') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_grant') AND indisvalid)
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.oauth_grants_one_live') AND indisvalid)`).Scan(&keys, &prov); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
@@ -102,10 +106,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql and 20261203000004_identity_signing_keys_index.sql of identity.Migrations()")
 		}
 		if !prov {
-			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql and 20261204000002_identity_oauth_grants_index.sql of identity.Migrations()")
+			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql of identity.Migrations()")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), prov: newProviderSettings(), consent: allowedConsent{}, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, hash: newHasher(), slots: make(chan struct{}, mailSlots)}
 	m.thr = &throttle{m: m}
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -153,7 +157,7 @@ func (m *Module) Resources() []z0.Interface {
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all())...)}
+	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all(), m.reg.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.
@@ -161,7 +165,7 @@ func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
 	paths := append([]string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
 	if m.provider() {
-		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath)
+		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath, registerPath)
 	}
 	return paths
 }
@@ -178,9 +182,8 @@ func (m *Module) Public() http.Handler {
 	if m.provider() {
 		mux.HandleFunc("GET "+jwksPath, m.jwks)
 		m.providerRoutes(mux)
-		doc := m.serveMetadata(m.metadata())
 		for _, p := range m.providerPaths()[1:] {
-			mux.HandleFunc("GET "+p, doc)
+			mux.HandleFunc("GET "+p, m.serveMetadata)
 		}
 	}
 	return mux

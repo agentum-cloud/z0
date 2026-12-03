@@ -28,11 +28,14 @@ const (
 	authPost  = "client_secret_post"
 )
 
-// The sources of a client: a static one is written by a person or an operator through the API; a dynamic one is registered by the client
-// itself (a later release). Only a static client may skip consent or skip PKCE.
+// The sources of a client: a static one is made by the operator (z0identity client add, AddClient) and is the only one the consent page presents as
+// the operator's; an api one is created through the API by a person, an agent or a service (the Hook writes it, never the request); a dynamic one is
+// registered by the client itself (POST /register). The consent page says that every client but a static one made itself known.
 const (
 	sourceStatic  = "static"
+	sourceAPI     = "api"
 	sourceDynamic = "dynamic"
+	sourceCIMD    = "cimd" // not a row: a client whose id is an https address, read from its metadata document
 )
 
 const (
@@ -61,7 +64,7 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
 		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client, and only the operator turns it off (z0identity client). Who set it is kept in pkce_set_by_kind and pkce_set_by_actor."),
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and only the operator sets it (z0identity client). Who set it is kept in trusted_set_by_kind and trusted_set_by_actor."),
-		z0.Enum("source").Values(sourceStatic, sourceDynamic).Default(sourceStatic).Immutable().Comment("How the client was registered: a dynamic client never carries trusted or pkce_required false."),
+		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the operator (z0identity client add --confidential), never chosen through the API, never shown."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 		z0.String("ceiling_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set the ceiling."),
@@ -95,6 +98,7 @@ func (o OAuthClient) Hook() z0.Hook {
 				return err
 			}
 			rec["client_id"], rec["owner"] = id, req.Actor
+			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
 		}
 		// Three values widen a client past what any registrant should give it: trusted, pkce_required false and kind_ceiling person. No row of the
 		// policy admits a who for them and no caller of the API sets them: the operator does, with z0identity (the database access they already
@@ -245,7 +249,7 @@ type OAuthGrant struct{ z0.Schema }
 func (OAuthGrant) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("actor").MaxLen(255).Filter().Comment("The id of the user who consented."),
-		z0.String("client_id").MaxLen(64).Filter().Comment("The client the user consented to."),
+		z0.String("client_id").MaxLen(255).Filter().Comment("The client the user consented to: its random id, or its Client Identifier URL."),
 		z0.String("scopes").MaxLen(2000).Comment("The scopes, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Comment("The addresses a token of the grant is for, separated by spaces."),
 		z0.Enum("consent_kind").Values("person", "agent", "service").Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
@@ -262,14 +266,14 @@ func (OAuthGrant) Hook() z0.Hook {
 
 // client is a row of oauth_clients as the provider reads it.
 type client struct {
-	id, name, ceiling, method string
-	secret                    string // "sha256:<hex>" or ""
-	redirects                 []string
-	scopes                    []string
-	pkce, trusted             bool
+	id, name, ceiling, method, source string
+	secret                            string // "sha256:<hex>" or ""
+	redirects                         []string
+	scopes                            []string
+	pkce, trusted                     bool
 }
 
-const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted
+const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source
 	FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`
 
 type queryer interface {
@@ -284,7 +288,7 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	}
 	var redirects []byte
 	var scopes string
-	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted)
+	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, false, nil
 	}

@@ -1,0 +1,62 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// MCP-auth-sec-9: a client a person creates through the resource API (the shipped template lets anyone) has the source api, whatever the body says about
+// source; a client of the operator (AddClient) is the only static one.
+func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t *testing.T) {
+	r := newRegRig(t, false, 10, 100)
+	r.mode.Store("person")
+	_, tok := r.person(t, "ann@example.com")
+	auth := []string{"Authorization", "Bearer " + tok}
+	source := func(name string) string {
+		t.Helper()
+		var s string
+		if err := r.pool.QueryRow(context.Background(), `SELECT source FROM oauth_clients WHERE name = $1`, name).Scan(&s); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return s
+	}
+	for i, in := range []string{"", `,"source":"static"`, `,"source":"dynamic"`} {
+		name := fmt.Sprintf("Notes %d", i)
+		body := `{"name":"` + name + `","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"` + in + `}`
+		if c, out, _ := r.do(t, "POST", "/oauth_clients", "application/json", body, auth...); c != http.StatusCreated {
+			t.Fatalf("create with %q: %d %v", in, c, out)
+		}
+		if got := source(name); got != "api" {
+			t.Errorf("a client created through the API with %q has the source %q", in, got)
+		}
+	}
+	// no write changes it: an owner who may update the client (an open row) cannot make it the operator's
+	r.mode.Store("open")
+	var id, cid, owner string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id, client_id, owner FROM oauth_clients WHERE name = 'Notes 0'`).Scan(&id, &cid, &owner); err != nil {
+		t.Fatal(err)
+	}
+	_, _, h := r.do(t, "GET", "/oauth_clients/"+id, "", "", auth...)
+	etag := h.Get("ETag")
+	for _, method := range []string{"PATCH", "PUT"} {
+		body := `{"source":"static"}`
+		if method == "PUT" {
+			body = `{"client_id":"` + cid + `","owner":"` + owner + `","name":"Notes 0","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","source":"static"}`
+		}
+		c, out, _ := r.do(t, method, "/oauth_clients/"+id, "application/json", body, append(auth, "If-Match", etag)...)
+		t.Logf("%s: %d %v", method, c, out)
+		if got := source("Notes 0"); got != "api" {
+			t.Errorf("%s of the source: %d, now %q", method, c, got)
+		}
+	}
+	if _, _, err := identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "Operator app", RedirectURIs: []string{"https://app.example.com/cb"}, Scopes: []string{"notes:read"}}); err != nil || source("Operator app") != "static" {
+		t.Errorf("a client of the operator: %v", err)
+	}
+}

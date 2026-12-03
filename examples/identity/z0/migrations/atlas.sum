@@ -1,4 +1,4 @@
-h1:EE6l5ulmXhmGiL/saopZuarxldhz0ZEX/+FENt8H408=
+h1:9xtus3Fd67QsFzp09SW6PGY8ZNiyJKrvfbx89CguPS4=
 20261130020426_init.sql h1:g6n3x0fG0vvccMoBEU4qxtjpFpqyfOO6gy+YgqBCFUA=
 20261130100000_identity.sql h1:O10oQjq73mS5eGQ7mSIQxRMdl+eJu/Ahq2sjyn2DnWQ=
 20261130100001_identity_tokens.sql h1:Yvl4ZNoPR/VKz8ciz7CbAPsIabPLq0Yct36UovTUgbk=
@@ -15,3 +15,4 @@ h1:EE6l5ulmXhmGiL/saopZuarxldhz0ZEX/+FENt8H408=
 20261204000001_identity_provider.sql h1:fgjFWz3r6PedrULRjT8+Z4AblKD/ELapiu0pxTVH7mk=
 20261204000002_identity_token_grant_index.sql h1:XQa3orSHQ451bFAX4iMc5G+SwFzC1YMxryWeRgmJOTs=
 20261204000003_identity_oauth_grants_index.sql h1:dUCOqYftbZVWj/NB6xL35EDkS0vi4nsp+ntvsT3u2so=
+20261205000000_identity_client_metadata.sql h1:2KKDS6UJxrpWoQko2V708AiRKYhP15w3eFcJWxmNPlc=

@@ -14,9 +14,9 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// The upgrade of the provider's three files over the schema of the release before it, with tokens live in it: the new columns are NULL for
+// The upgrade of the provider's four files over the schema of the release before it, with tokens live in it: the new columns are NULL for
 // the old rows, the old access token still verifies, the old refresh token still rotates, a new login works, and the unique index of live grants
-// is in place.
+// is in place, and the cache of the client metadata documents exists and is empty.
 func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -24,14 +24,14 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	_, tk := r.user(t, "old@example.com")
 	acc, ref := s(tk, "access_token"), s(tk, "refresh_token")
 	// the schema as the release before the provider left it
-	for _, q := range []string{`DROP INDEX identity.token_grant`, `DROP INDEX public.oauth_grants_one_live`, `DROP TRIGGER oauth_clients_deleted ON public.oauth_clients`, `DROP TRIGGER oauth_clients_removed ON public.oauth_clients`, `DROP FUNCTION identity.client_deleted()`, `DROP TABLE identity.auth_request`,
+	for _, q := range []string{`DROP INDEX identity.token_grant`, `DROP INDEX public.oauth_grants_one_live`, `DROP TRIGGER oauth_clients_deleted ON public.oauth_clients`, `DROP TRIGGER oauth_clients_removed ON public.oauth_clients`, `DROP FUNCTION identity.client_deleted()`, `DROP TABLE identity.auth_request`, `DROP TABLE identity.client_metadata`, `DROP TABLE identity.registration`,
 		`ALTER TABLE identity.token DROP COLUMN redirect_uri, DROP COLUMN code_challenge, DROP COLUMN nonce`} {
 		r.exec(t, q)
 	}
 	if _, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err == nil || !strings.Contains(err.Error(), "identity.Migrations()") {
 		t.Fatalf("New on the old schema: %v", err)
 	}
-	for _, f := range []string{"20261204000000_identity_provider.sql", "20261204000001_identity_token_grant_index.sql", "20261204000002_identity_oauth_grants_index.sql"} {
+	for _, f := range []string{"20261204000000_identity_provider.sql", "20261204000001_identity_token_grant_index.sql", "20261204000002_identity_oauth_grants_index.sql", "20261205000000_identity_client_metadata.sql"} {
 		sql, err := fs.ReadFile(identity.Migrations(), f)
 		if err != nil {
 			t.Fatal(err)
@@ -59,5 +59,8 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM pg_indexes WHERE indexname IN ('token_grant', 'oauth_grants_one_live')`); n != 2 {
 		t.Errorf("%d of the two indexes", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.client_metadata`); n != 0 {
+		t.Errorf("%d rows in the new cache", n)
 	}
 }

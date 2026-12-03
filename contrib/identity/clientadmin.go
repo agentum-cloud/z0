@@ -91,8 +91,8 @@ type ClientChange struct {
 	Ceiling *string
 }
 
-// SetClient sets trusted, pkce_required or the ceiling of a static client as the operator, and records operator as who set each. A client
-// that is dynamic never carries these values, so it is not found here.
+// SetClient sets trusted, pkce_required or the ceiling of a client of the operator (static) or one made through the API (api) as the operator, and
+// records operator as who set each. A client that is dynamic never carries these values, so it is not found here.
 func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChange) error {
 	if c.Ceiling != nil {
 		if k := z0.ParseKind(*c.Ceiling); k != z0.KindPerson && k != z0.KindAgent && k != z0.KindService {
@@ -110,7 +110,7 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 		trusted_set_by_kind = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_kind ELSE $6 END, trusted_set_by_actor = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_actor ELSE $1 END,
 		pkce_set_by_kind = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_kind ELSE $6 END, pkce_set_by_actor = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_actor ELSE $1 END,
 		ceiling_set_by_kind = CASE WHEN $5::text IS NULL THEN ceiling_set_by_kind ELSE $6 END, ceiling_set_by_actor = CASE WHEN $5::text IS NULL THEN ceiling_set_by_actor ELSE $1 END
-		WHERE client_id = $2 AND source = 'static' AND deleted_at IS NULL`, operatorActor, id, c.Trusted, pkce, c.Ceiling, operatorKind)
+		WHERE client_id = $2 AND source IN ('static', 'api') AND deleted_at IS NULL`, operatorActor, id, c.Trusted, pkce, c.Ceiling, operatorKind)
 	if err != nil {
 		return err
 	}

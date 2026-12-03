@@ -42,6 +42,10 @@ func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 	case clientErr:
 		unavailable(w, errors.New("the client could not be read"))
 		return
+	case clientUnavailable:
+		w.Header().Set("Retry-After", "30")
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+		return
 	case clientMalformed:
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return
@@ -69,11 +73,12 @@ func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 type clientStatus int
 
 const (
-	clientOK        clientStatus = iota // c is the authenticated client, or nil when the request names none
-	clientBad                           // unknown, or a secret that does not match, or the wrong method
-	clientErr                           // the database could not answer
-	clientMalformed                     // two methods at once, or a repeated parameter
-	clientThrottled                     // too many failed secrets for this client from this address (RFC 6749 2.3.1)
+	clientOK          clientStatus = iota // c is the authenticated client, or nil when the request names none
+	clientBad                             // unknown, or a secret that does not match, or the wrong method
+	clientErr                             // the database could not answer
+	clientMalformed                       // two methods at once, or a repeated parameter
+	clientThrottled                       // too many failed secrets for this client from this address (RFC 6749 2.3.1)
+	clientUnavailable                     // the document of a client could not be fetched now: 503 (CIMD 6.1)
 )
 
 // authClient authenticates the client of a token request as its row says (RFC 6749 2.3, 6.1): client_secret_basic by the Basic header,
@@ -100,7 +105,16 @@ func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatu
 		}
 		return nil, clientOK, 0
 	}
-	c, found, err := readClient(r.Context(), m.pool, id)
+	if err := m.refreshClient(r.Context(), r, id); err != nil { // a client identifier URL: its document (CIMD 6.1: invalid_client, or 503 when the failure is transient)
+		var fe *fetchError
+		switch {
+		case isTransient(err):
+			return nil, clientUnavailable, 0
+		case !errors.As(err, &fe):
+			return nil, clientErr, 0
+		}
+	}
+	c, found, err := m.client(r.Context(), m.pool, id)
 	if err != nil {
 		return nil, clientErr, 0
 	}
@@ -112,7 +126,10 @@ func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatu
 	}
 	var ok bool
 	switch c.method {
-	case authNone: // a public client has no secret: one in the request is ignored
+	case authNone: // a public client has no secret: one in the request is ignored, except a client of a document, which is refused (CIMD 5)
+		if c.source == sourceCIMD && (basic || secret != "") {
+			return m.clientFailed(r, c.id)
+		}
 		return &c, clientOK, 0
 	case authBasic:
 		ok = basic && c.secretOK(secret)
@@ -248,7 +265,7 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		}
 		// the client and the grant are read HERE, in the transaction: never what /authorize read, so a ceiling lowered or a consent withdrawn
 		// since is seen (and one that commits after this read makes this transaction run again)
-		cur, ok, e := readClient(ctx, tx, c.id)
+		cur, ok, e := m.client(ctx, tx, c.id)
 		if e != nil {
 			return e
 		}
@@ -296,7 +313,7 @@ var errRefused = errors.New("identity: the grant is refused")
 // lower of the client's ceiling now and the stored kind, the scopes are the stored ones the client allows and the grant holds (never the
 // keys scope), the audience the stored ones the grant holds. live is false when the client or the grant is gone or revoked, or nothing is left.
 func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (live bool, err error) {
-	c, found, err := readClient(ctx, tx, g.client)
+	c, found, err := m.client(ctx, tx, g.client)
 	if err != nil || !found {
 		return false, err
 	}

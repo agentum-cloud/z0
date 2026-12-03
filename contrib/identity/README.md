@@ -20,7 +20,7 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (twelve, from 20261129 to 20261204000002). Copy them into your migration directory under names that sort **after** the
+`fs.FS` with the SQL files (thirteen, from 20261129 to 20261205000000). Copy them into your migration directory under names that sort **after** the
 migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
 `examples/identity/z0/migrations` is a directory made that way. The tables:
 
@@ -33,6 +33,8 @@ identity.key_digest (digest bytea PRIMARY KEY, key_id uuid UNIQUE REFERENCES pub
 identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uuid NULL REFERENCES public.users ON DELETE CASCADE, email text,
                      purpose ('verify', 'reset', 'change'), attempts int, expires_at, used_at, signup bool, family uuid, created_at)
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
+identity.client_metadata (url text PRIMARY KEY, name, redirect_uris jsonb, scopes, fetched_at, expires_at, stale_until, requester)   -- the cache of the client metadata documents
+identity.registration (client_id text PRIMARY KEY, requester text)   -- the address that registered a client (the limit per address)
 ```
 
 The files need the table `api_keys` as well as `users`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
@@ -143,7 +145,7 @@ here and wired by the password reset and change flows.
 
 ## The authorization server
 
-With `Config.Issuer` the module also serves `GET /authorize`, `/login`, `/consent` (pages, replaceable with `WithPageHandler`) and `POST /token` at the host root for the clients of the resources `OAuthClient` (`oauth_clients`) and `OAuthGrant` (`oauth_grants`); the migrations are `20261204000000`, `20261204000001` and `20261204000002` (the last two `atlas:txmode none`). `trusted`, `pkce_required` false, a `person` ceiling and a client's secret (`client add --confidential`) are set by the operator with `z0identity client add|set`, never through the API (a client made through the API is public); `POST /logout` ends the browser session; the settings are `identity.provider.code_ttl`, `identity.provider.request_ttl`, `identity.browser.idle_ttl`, `identity.browser.absolute_ttl`, `identity.throttle.attempts`, `identity.throttle.window`, `identity.provider.authorize_rate` and the caps of a public client's tokens `identity.token.public_access_ttl`, `public_idle_ttl`, `public_absolute_ttl`. `migrate check` reports two indexes it cannot see in the schemas, `signing_keys_one_live` and `oauth_grants_one_live`: they are partial unique indexes written by hand (z0 cannot declare one); keep them. The whole description, with what is not supported, is [docs/identity.md](../../docs/identity.md) "The authorization server".
+With `Config.Issuer` the module also serves `GET /authorize`, `/login`, `/consent` (pages, replaceable with `WithPageHandler`) and `POST /token` at the host root for the clients of the resources `OAuthClient` (`oauth_clients`) and `OAuthGrant` (`oauth_grants`); the migrations are `20261204000000`, `20261204000001` and `20261204000002` (the last two `atlas:txmode none`). `trusted`, `pkce_required` false, a `person` ceiling and a client's secret (`client add --confidential`) are set by the operator with `z0identity client add|set`, never through the API (a client made through the API is public); `POST /logout` ends the browser session; the settings are `identity.provider.code_ttl`, `identity.provider.request_ttl`, `identity.browser.idle_ttl`, `identity.browser.absolute_ttl`, `identity.throttle.attempts`, `identity.throttle.window`, `identity.provider.authorize_rate` and the caps of a public client's tokens `identity.token.public_access_ttl`, `public_idle_ttl`, `public_absolute_ttl`. `migrate check` reports two indexes it cannot see in the schemas, `signing_keys_one_live` and `oauth_grants_one_live`: they are partial unique indexes written by hand (z0 cannot declare one); keep them. Two settings-gated ways, both off by default, let a client make itself known: `POST /register` (RFC 7591: `identity.registration.*`) and a `client_id` that is an https address read as a Client ID Metadata Document (`identity.client_metadata.*`, the migration `20261205000000`); see "Clients that make themselves known" in [docs/identity.md](../../docs/identity.md). The whole description, with what is not supported, is [docs/identity.md](../../docs/identity.md) "The authorization server".
 
 ## Login and signup
 

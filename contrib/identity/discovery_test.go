@@ -97,3 +97,29 @@ func TestTheIssuerOfAModuleWithoutTheProviderIsTheOldOne(t *testing.T) {
 		t.Error("the module served the provider's documents without being asked to")
 	}
 }
+
+// Spec CIMD-32, RFC 8414 3.2: the registration endpoint and the support of client metadata documents are said only while the settings are on,
+// and follow them at run time.
+func TestTheMetadataFollowsTheRegistrationSettings_Spec_CIMD32(t *testing.T) {
+	pool := newDB(t, nil)
+	m := provider(t, pool, "https://id.example.com")
+	read := func() map[string]any {
+		var doc map[string]any
+		if err := json.Unmarshal(get(m, "/.well-known/oauth-authorization-server").Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc
+	}
+	for _, c := range []struct{ dcr, cimd bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		m.reg.dcr.Default, m.reg.cimd.Default = c.dcr, c.cimd
+		doc := read()
+		ep, has := doc["registration_endpoint"]
+		if has != c.dcr || has && ep != "https://id.example.com/register" {
+			t.Errorf("dcr %v: registration_endpoint %v", c.dcr, ep)
+		}
+		sup, has := doc["client_id_metadata_document_supported"]
+		if has != c.cimd || has && sup != true {
+			t.Errorf("cimd %v: client_id_metadata_document_supported %v", c.cimd, sup)
+		}
+	}
+}

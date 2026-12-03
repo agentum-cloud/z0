@@ -286,11 +286,25 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 		`DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`,
 		`DELETE FROM api_keys WHERE id IN (SELECT id FROM api_keys WHERE expires_at < now() LIMIT $1)`,
 		`DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`,
+		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
+		// returns is compared with
+		deadDocuments,
+		// who registered a client that is gone
+		`DELETE FROM identity.registration WHERE client_id IN (SELECT r.client_id FROM identity.registration r WHERE NOT EXISTS
+			(SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1)`,
+		// a registered client nobody holds a consent for, after the time the setting gives (the delete revokes what is left: the trigger)
+		`DELETE FROM public.oauth_clients WHERE id IN (SELECT c.id FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
+			AND c.created_at < now() - make_interval(secs => $2)
+			AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL) LIMIT $1)`,
 	} {
+		args := []any{pruneBatch}
+		if strings.Contains(q, "$2") {
+			args = append(args, m.reg.dcrUnused.Get(ctx).Seconds())
+		}
 		for {
 			var n int64
 			err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-				tag, e := tx.Exec(ctx, q, pruneBatch)
+				tag, e := tx.Exec(ctx, q, args...)
 				n = tag.RowsAffected()
 				return e
 			})
