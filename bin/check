@@ -58,7 +58,7 @@ done
 # the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
 echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
 # the examples whose policy is data are modules of their own too (they import contrib/policy): vetted, linted and tested here
-for e in orders outbox flow settings-approval; do
+for e in orders outbox flow settings-approval memberships relations; do
 	echo "examples/$e"; (cd "examples/$e" && go vet ./... && golangci-lint run ./...)
 	if wanted "examples/$e"; then (cd "examples/$e" && go test -race -count=1 ./...); fi
 done

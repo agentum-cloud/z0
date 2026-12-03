@@ -125,15 +125,15 @@ func TestTemplateExpandIsPureAndCanonical(t *testing.T) {
 	if len(d.Templates) != 2 || fmt.Sprint(d.Templates[0].Parameters["resources"]) != "[item note]" {
 		t.Fatalf("the provenance is kept, sorted: %+v", d.Templates)
 	}
-	tm, _ := Expand([]Provenance{prov("team", map[string]any{"resource": "project", "members": "project_member.project"})})
+	tm, _ := Expand([]Provenance{prov("team", map[string]any{"resource": "project", "members": "project_member"})})
 	if tm != nil {
 		t.Fatalf("no meta rows: no document")
 	}
-	tm, err = Expand([]Provenance{prov("team", map[string]any{"resource": "project", "members": "project_member.project"}), prov("person-only", nil)})
+	tm, err = Expand([]Provenance{prov("team", map[string]any{"resource": "project", "members": "project_member"}), prov("person-only", nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(tm), `"actions":["get","list"]`) || !strings.Contains(string(tm), `"person_field":"person"`) {
+	if !strings.Contains(string(tm), `"actions":["create","get","list","patch","update"]`) || !strings.Contains(string(tm), `"person_field":"person"`) {
 		t.Fatalf("the defaults are filled in: %s", tm)
 	}
 }
@@ -200,8 +200,8 @@ func tplCatalogue(extra ...string) Catalogue {
 	cat := Catalogue{
 		"item":           res("item", nil),
 		"note":           res("note", nil),
-		"project":        res("project", nil),
-		"project_member": res("project_member", nil, f("person", "string", false), f("project", "ref", false)),
+		"project":        res("project", nil, f("team_id", "string", false)),
+		"project_member": res("project_member", nil, f("person", "string", false), f("team_id", "string", false), f("active", "bool", false), f("role", "string", false)),
 		"setting":        res("setting", []string{"confirm", "reject"}, f("redacted", "bool", false)),
 		"api_key":        res("api_key", nil, f("name", "string", false), f("actor", "string", false), f("kind", "string", false)),
 		"flow":           res("flow", []string{"publish", "activate"}, f("high_impact", "bool", false)),
@@ -215,7 +215,7 @@ func tplCatalogue(extra ...string) Catalogue {
 var one = map[string]any{"resources": names("item")}
 
 func TestTemplatesEachExpandToAValidDocument(t *testing.T) {
-	member := map[string]any{"resource": "project", "members": "project_member.project"}
+	member := map[string]any{"resource": "project", "members": "project_member"}
 	for name, ps := range map[string][]Provenance{
 		"closed":            {prov("closed", one)},
 		"owner-only":        {prov("owner-only", one)},
@@ -293,6 +293,7 @@ func TestTemplatesAtTheirLargestFitTheLimits(t *testing.T) {
 	omni.Fields = maps.Clone(cat["flow"].Fields)
 	maps.Copy(omni.Fields, cat["api_key"].Fields)
 	maps.Copy(omni.Fields, cat["setting"].Fields)
+	omni.Fields["team_id"] = Field{Name: "team_id", Kind: "string"}
 	omni.Scopes = cat["setting"].Scopes
 	for i := 1; i <= maxTemplateActions; i++ {
 		a := fmt.Sprintf("a%02d", i)
@@ -309,19 +310,30 @@ func TestTemplatesAtTheirLargestFitTheLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := map[string]any{"resource": "omni"}
-	team := map[string]any{"resource": "omni", "members": "project_member.project", "actions": names(acts...)}
+	team := map[string]any{"resource": "omni", "members": "project_member", "managers": true, "actions": names(acts...), "manager_actions": names(acts...)}
 	cat["project_member"] = tplCatalogue()["project_member"]
-	d, b = expandDoc(t, prov("closed", map[string]any{"resources": names("omni")}), prov("owner-only", map[string]any{"resources": names("omni")}),
-		prov("public-read", map[string]any{"resources": names("omni")}), prov("team", team), prov("settings-approval", on), prov("keys", on), prov("flow-approval", on), prov("person-only", nil))
-	if len(b) >= MaxDocument {
-		t.Fatalf("%d bytes", len(b))
+	// The worst case is run twice, once with each of z0/settings-approval and z0/flow-approval: a resource governed by BOTH of them, at the
+	// largest parameters, is refused at save (69 > 64; the documented behaviour is to fail closed, asserted after the loop). Every other pair
+	// of the shipped templates (closed, owner-only, public-read, team, keys, person-only, and settings-approval with its own reveal table, or
+	// flow-approval) can share a resource and is in the same omni. The approval rows carry deny rows that no allow row of another table may
+	// beat, and those rows count against the 64.
+	for _, approval := range []string{"settings-approval", "flow-approval"} {
+		d, b = expandDoc(t, prov("closed", map[string]any{"resources": names("omni")}), prov("owner-only", map[string]any{"resources": names("omni")}),
+			prov("public-read", map[string]any{"resources": names("omni")}), prov("team", team), prov(approval, on), prov("keys", on), prov("person-only", nil))
+		if len(b) >= MaxDocument {
+			t.Fatalf("%d bytes", len(b))
+		}
+		if err := d.Validate(cat); err != nil {
+			t.Fatalf("%s: %v", approval, err)
+		}
+		if n, e, dp := scopeSize(d.Tables); n > MaxConditions || e > MaxExistsPerResource || dp > MaxDepth {
+			t.Fatalf("one resource of every template with %s compiles to %d conditions, %d exists, depth %d", approval, n, e, dp)
+		}
 	}
-	if err := d.Validate(cat); err != nil {
-		t.Fatal(err)
-	}
-	if n, e, dp := scopeSize(d.Tables); n > MaxConditions || e > MaxExistsPerResource || dp > MaxDepth {
-		t.Fatalf("one resource of every template compiles to %d conditions, %d exists, depth %d", n, e, dp)
-	}
+	_, both := expandDoc(t, prov("closed", map[string]any{"resources": names("omni")}), prov("owner-only", map[string]any{"resources": names("omni")}),
+		prov("public-read", map[string]any{"resources": names("omni")}), prov("team", team), prov("settings-approval", on), prov("flow-approval", on),
+		prov("keys", on), prov("person-only", nil))
+	refused(t, string(both), cat, FaultTooMany, "")
 }
 
 func TestTemplateDriftSaysWhereTheTablesWentFromTheTemplate(t *testing.T) {
@@ -436,7 +448,7 @@ func TestTemplateExpandAlwaysMakesADocumentThatParses(t *testing.T) {
 		"closed":            {{"resources": names("item")}, {"resources": names("a", "b", "c")}},
 		"owner-only":        {{"resources": names("item")}, {"resources": names("z", "a")}},
 		"public-read":       {{"resources": names("item", "note")}},
-		"team":              {{"resource": "project", "members": "project_member.project"}, {"resource": "x", "members": "y.z", "person_field": "who", "actions": names("list", "get", "patch")}},
+		"team":              {{"resource": "project", "members": "project_member"}, {"resource": "x", "members": "y", "person_field": "who", "actions": names("list", "get", "patch")}},
 		"settings-approval": {nil, {"resource": "cfg"}},
 		"keys":              {nil, {"resource": "k"}},
 		"flow-approval":     {nil, {"resource": "wf"}},
@@ -464,35 +476,46 @@ func TestTemplateExpandAlwaysMakesADocumentThatParses(t *testing.T) {
 	}
 }
 
-// TestTemplateJudgeAPersonThroughAnAgentAsAPerson pins a known gap: no row can see Via yet, so a token of kind person that acts through an agent is
-// judged as a person. When the source $actor.via exists the rows gain a cell, and this test must change.
-func TestTemplateJudgeAPersonThroughAnAgentAsAPerson(t *testing.T) {
+// TestTemplateJudgeAPersonThroughAnAgentAsNotAPerson: the decision rows of a template want a person who acts for themselves. A token of kind
+// person that acts through an agent, an agent, a service and a request with no actor are each refused.
+func TestTemplateJudgeAPersonThroughAnAgentAsNotAPerson(t *testing.T) {
 	flow, _ := expandDoc(t, prov("flow-approval", nil), prov("person-only", nil))
 	set, _ := expandDoc(t, prov("settings-approval", nil), prov("person-only", nil))
 	cat := tplCatalogue()
-	eval := func(d Document, res, move string, kind z0.Kind, via string, rec map[string]any) bool {
-		a, err := d.Eval(cat, nil, z0.Request{Resource: res, Op: z0.OpPatch, Move: move, Actor: "ann", Kind: kind, Via: via, At: time.Now()}, rec)
+	eval := func(d Document, res, move string, req z0.Request, rec map[string]any) bool {
+		req.Resource, req.Op, req.Move, req.At = res, z0.OpPatch, move, time.Now()
+		a, err := d.Eval(cat, nil, req, rec)
 		if err != nil || a.Closed != "" {
 			t.Fatalf("%v %q", err, a.Closed)
 		}
 		return a.Allow
 	}
 	high, plain := map[string]any{"high_impact": true}, map[string]any{"redacted": false}
-	for _, c := range []struct {
-		what string
-		got  bool
+	for _, w := range []struct {
+		who  string
+		req  z0.Request
 		want bool
 	}{
-		{"a person activates a high-impact flow", eval(flow, "flow", "activate", z0.KindPerson, "", high), true},
-		{"an agent does not", eval(flow, "flow", "activate", z0.KindAgent, "", high), false},
-		{"a person through an agent does (the gap)", eval(flow, "flow", "activate", z0.KindPerson, "bot", high), true},
-		{"a person confirms a setting", eval(set, "setting", "confirm", z0.KindPerson, "", plain), true},
-		{"an agent does not", eval(set, "setting", "confirm", z0.KindAgent, "", plain), false},
-		{"a person through an agent does (the gap)", eval(set, "setting", "confirm", z0.KindPerson, "bot", plain), true},
+		{"a person who acts for themselves", z0.Request{Actor: "ann", Kind: z0.KindPerson}, true},
+		{"a person through an agent", z0.Request{Actor: "ann", Kind: z0.KindPerson, Via: "bot"}, false},
+		{"an agent", z0.Request{Actor: "bot", Kind: z0.KindAgent}, false},
+		{"a service", z0.Request{Actor: "svc", Kind: z0.KindService}, false},
+		{"no actor", z0.Request{Kind: z0.KindPerson}, false},
+		{"the anonymous visitor", z0.Request{Anonymous: true}, false},
 	} {
-		if c.got != c.want {
-			t.Errorf("%s: allowed %v, pinned %v", c.what, c.got, c.want)
+		if got := eval(set, "setting", "confirm", w.req, plain); got != w.want {
+			t.Errorf("%s confirms a setting: %v, want %v", w.who, got, w.want)
 		}
+		if got := eval(set, "setting", "reject", w.req, plain); got != w.want {
+			t.Errorf("%s rejects a setting: %v, want %v", w.who, got, w.want)
+		}
+		if got := eval(flow, "flow", "activate", w.req, high); got != w.want {
+			t.Errorf("%s activates a high-impact flow: %v, want %v", w.who, got, w.want)
+		}
+	}
+	// a flow that is not high impact is still activated by an agent, and by a person through one: only the high-impact flow wants a person
+	if !eval(flow, "flow", "activate", z0.Request{Actor: "ann", Kind: z0.KindPerson, Via: "bot"}, map[string]any{"high_impact": false}) {
+		t.Error("a person through an agent does not activate an ordinary flow")
 	}
 }
 

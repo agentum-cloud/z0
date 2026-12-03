@@ -1,39 +1,14 @@
 # Relations: declaring and using them
 
 z0 has one relation mechanism, the edge `z0.To`, and documents the rest as recipes over it. The Go
-block is `examples/relations/relations.go` and the transcripts are what `examples/relations/example_test.go` prints. Every
-section runs there but the frozen record, which was run by hand and is not in the example.
+block is `examples/relations/relations.go` and the transcripts are what `examples/relations/example_test.go` prints, against a PostgreSQL (the policy is
+`policy/seed.json`, which the memory store does not run: see its README). Every section runs there but the frozen record, which was run by hand and is not in the example.
 
 ```go
-// Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and a rule that keeps a tenant's records together.
+// Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and the tables of policy/seed.json that keep a tenant's records together.
 package relations
 
-import (
-	"context"
-
-	"github.com/agentum-cloud/z0"
-)
-
-// ownerRule lets a signed-in actor read and change the records they created, and nobody else: these four resources are about edges,
-// and this is the smallest real rule (Client and Job below carry a rule of their own).
-func ownerRule(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-	if req.Actor == "" {
-		return z0.Deny(), nil
-	}
-	return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-}
-
-// Policy of Customer, Order, Tag and OrderTag is ownerRule.
-func (Customer) Policy() z0.Rule { return ownerRule }
-
-// Policy of Order is ownerRule.
-func (Order) Policy() z0.Rule { return ownerRule }
-
-// Policy of Tag is ownerRule.
-func (Tag) Policy() z0.Rule { return ownerRule }
-
-// Policy of OrderTag is ownerRule.
-func (OrderTag) Policy() z0.Rule { return ownerRule }
+import "github.com/agentum-cloud/z0"
 
 // Customer is named by orders.
 type Customer struct{ z0.Schema }
@@ -69,19 +44,13 @@ func (OrderTag) Edges() []z0.Edge { return []z0.Edge{z0.To("order", Order{}), z0
 // Indexes lets a pair be linked once.
 func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }
 
-// Member is the companies of an actor. A real application reads them from a resource of its own, through the Reader.
-var Member = map[string][]any{"ann": {"acme", "beta"}, "bob": {"beta"}}
-
 // Client belongs to a company.
 type Client struct{ z0.Schema }
 
-// Fields lists the fields of a client. Its company is fixed at the create: the rule below checks the writes of the child only.
+// Fields lists the fields of a client. Its company is fixed at the create: the table of the job checks the writes of the child only.
 func (Client) Fields() []z0.Field {
 	return []z0.Field{z0.Enum("company").Values("acme", "beta").Immutable().Filter()}
 }
-
-// Policy is the rule of Client: an actor sees the clients of their companies.
-func (Client) Policy() z0.Rule { return sameCompany("", "") }
 
 // Job belongs to a company and names a client.
 type Job struct{ z0.Schema }
@@ -91,28 +60,6 @@ func (Job) Fields() []z0.Field { return []z0.Field{z0.Enum("company").Values("ac
 
 // Edges names the client of a job.
 func (Job) Edges() []z0.Edge { return []z0.Edge{z0.To("client", Client{})} }
-
-// Policy is the rule of Job.
-func (Job) Policy() z0.Rule { return sameCompany("client", "client") }
-
-// sameCompany lets an actor act on the records of their companies, and refuses a write whose edge names a record of
-// another company: the actor may get both, so the scope alone would let them mix.
-func sameCompany(edge, target string) z0.Rule {
-	return func(_ context.Context, r z0.Reader, req z0.Request) (z0.Decision, error) {
-		mine := Member[req.Actor]
-		if len(mine) == 0 {
-			return z0.Deny(), nil
-		}
-		if req.New != nil && edge != "" {
-			id, _ := req.New[edge+"_id"].(string)
-			t, ok, err := r.Get(target, id)
-			if err != nil || !ok || t["company"] != req.New["company"] {
-				return z0.Deny(), err
-			}
-		}
-		return z0.Allow(z0.In("company", mine...)), nil
-	}
-}
 ```
 
 An edge is declared by the resource that holds the key ([schema.md](schema.md#edges)).
@@ -200,14 +147,16 @@ batches first. A restore of the parent does not restore the children, and restor
 
 When the target of a record's edge leaves the actor's scope, every PATCH of that record (of any field, even `{}`) and every PUT is
 400 `unknown_reference`, because a write re-checks each edge: the actor must be able to get the target. GET and DELETE work. A
-rule that also compares the edge, like the one below, answers 403 instead. To change the record, bring the target back into
+table that also compares the edge, like the one below, answers 403 instead. To change the record, bring the target back into
 the scope, or write as an actor who has it.
 
 ## Tenancy through an edge
 
 A scope cannot cross an edge yet, so the tenant is a field copied onto every record, and the
-rule of the child compares it with the record its edge names. The scope alone is not enough for an actor of several companies:
-both records are theirs, but a job of one company could name a client of the other. `Job` and `sameCompany` above. The rule checks
+table of the child compares it with the record its edge names. The scope alone is not enough for an actor of several companies:
+both records are theirs, but a job of one company could name a client of the other. The `job-company` table of `policy/seed.json` has, for ann, the row
+`{"action": {"in": ["create", "update", "patch"]}, "actor": {"eq": "ann"}, "company": {"in": ["acme", "beta"]}, "client": {"exists": [{"field": "id", "eq": {"ref": "$record.client_id"}}, {"field": "company", "eq": {"ref": "$record.company"}}]}}`:
+the client the job names must be of the job's own company ([policy.md](policy.md), "The record in an exists"). The table checks
 only the write of the child, so the tenant of the parent must be `Immutable()`: else a client moved to another company freezes the jobs that name it.
 
 ```text

@@ -263,12 +263,15 @@ func (t template) bind(given map[string]any) (map[string]any, []paramFault) {
 	return out, fs
 }
 
-// subst copies v with each {"param": name} replaced by its value.
+// subst copies v with each {"param": name} replaced by its value and each {"record_param": name} by the reference "$record.<value>" to that field.
 func subst(v any, params map[string]any) any {
 	switch x := v.(type) {
 	case map[string]any:
 		if n, ok := x["param"].(string); ok && len(x) == 1 {
 			return params[n]
+		}
+		if n, ok := x["record_param"].(string); ok && len(x) == 1 {
+			return fmt.Sprintf("$record.%v", params[n])
 		}
 		out := make(map[string]any, len(x))
 		for k, e := range x {

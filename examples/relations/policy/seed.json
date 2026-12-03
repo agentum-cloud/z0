@@ -1,0 +1,478 @@
+{
+ "meta": {
+  "classes": {
+   "meta": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "narrows": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "ordinary": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "widens": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   }
+  },
+  "person_only": [
+   "policy.approve",
+   "policy.activate",
+   "settings.confirm",
+   "settings.reject"
+  ],
+  "who": [
+   "ann",
+   "bob"
+  ]
+ },
+ "schema": 1,
+ "tables": [
+  {
+   "columns": [
+    {
+     "field": "created_by",
+     "key": "creator",
+     "source": "record",
+     "title": "Creator"
+    },
+    {
+     "field": "present",
+     "key": "present",
+     "source": "$actor",
+     "title": "Has an actor"
+    },
+    {
+     "field": "anonymous",
+     "key": "anonymous",
+     "source": "$request",
+     "title": "Anonymous visitor"
+    },
+    {
+     "field": "kind",
+     "key": "kind",
+     "source": "$request",
+     "title": "Kind of caller"
+    }
+   ],
+   "description": "With dev_no_login true a second row lets in a request with no sign-in (no actor, not the anonymous visitor, not the system) to every record: an OPEN door for a trial on one machine; an app with it on refuses to listen on a public address, and the start line names it. A request with no sign-in has the kind unknown: a row meaning signed in or not tests $actor.present or $request.anonymous, not the kind.",
+   "key": "owner-only-customer",
+   "resource": "customer",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "own",
+     "title": "The creator reads and changes the record",
+     "when": {
+      "creator": {
+       "eq": {
+        "ref": "$actor.id"
+       }
+      }
+     }
+    }
+   ],
+   "title": "Owner only: a signed-in caller reaches the records they created"
+  },
+  {
+   "columns": [
+    {
+     "field": "created_by",
+     "key": "creator",
+     "source": "record",
+     "title": "Creator"
+    },
+    {
+     "field": "present",
+     "key": "present",
+     "source": "$actor",
+     "title": "Has an actor"
+    },
+    {
+     "field": "anonymous",
+     "key": "anonymous",
+     "source": "$request",
+     "title": "Anonymous visitor"
+    },
+    {
+     "field": "kind",
+     "key": "kind",
+     "source": "$request",
+     "title": "Kind of caller"
+    }
+   ],
+   "description": "With dev_no_login true a second row lets in a request with no sign-in (no actor, not the anonymous visitor, not the system) to every record: an OPEN door for a trial on one machine; an app with it on refuses to listen on a public address, and the start line names it. A request with no sign-in has the kind unknown: a row meaning signed in or not tests $actor.present or $request.anonymous, not the kind.",
+   "key": "owner-only-order",
+   "resource": "order",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "own",
+     "title": "The creator reads and changes the record",
+     "when": {
+      "creator": {
+       "eq": {
+        "ref": "$actor.id"
+       }
+      }
+     }
+    }
+   ],
+   "title": "Owner only: a signed-in caller reaches the records they created"
+  },
+  {
+   "columns": [
+    {
+     "field": "created_by",
+     "key": "creator",
+     "source": "record",
+     "title": "Creator"
+    },
+    {
+     "field": "present",
+     "key": "present",
+     "source": "$actor",
+     "title": "Has an actor"
+    },
+    {
+     "field": "anonymous",
+     "key": "anonymous",
+     "source": "$request",
+     "title": "Anonymous visitor"
+    },
+    {
+     "field": "kind",
+     "key": "kind",
+     "source": "$request",
+     "title": "Kind of caller"
+    }
+   ],
+   "description": "With dev_no_login true a second row lets in a request with no sign-in (no actor, not the anonymous visitor, not the system) to every record: an OPEN door for a trial on one machine; an app with it on refuses to listen on a public address, and the start line names it. A request with no sign-in has the kind unknown: a row meaning signed in or not tests $actor.present or $request.anonymous, not the kind.",
+   "key": "owner-only-order_tag",
+   "resource": "order_tag",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "own",
+     "title": "The creator reads and changes the record",
+     "when": {
+      "creator": {
+       "eq": {
+        "ref": "$actor.id"
+       }
+      }
+     }
+    }
+   ],
+   "title": "Owner only: a signed-in caller reaches the records they created"
+  },
+  {
+   "columns": [
+    {
+     "field": "created_by",
+     "key": "creator",
+     "source": "record",
+     "title": "Creator"
+    },
+    {
+     "field": "present",
+     "key": "present",
+     "source": "$actor",
+     "title": "Has an actor"
+    },
+    {
+     "field": "anonymous",
+     "key": "anonymous",
+     "source": "$request",
+     "title": "Anonymous visitor"
+    },
+    {
+     "field": "kind",
+     "key": "kind",
+     "source": "$request",
+     "title": "Kind of caller"
+    }
+   ],
+   "description": "With dev_no_login true a second row lets in a request with no sign-in (no actor, not the anonymous visitor, not the system) to every record: an OPEN door for a trial on one machine; an app with it on refuses to listen on a public address, and the start line names it. A request with no sign-in has the kind unknown: a row meaning signed in or not tests $actor.present or $request.anonymous, not the kind.",
+   "key": "owner-only-tag",
+   "resource": "tag",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "own",
+     "title": "The creator reads and changes the record",
+     "when": {
+      "creator": {
+       "eq": {
+        "ref": "$actor.id"
+       }
+      }
+     }
+    }
+   ],
+   "title": "Owner only: a signed-in caller reaches the records they created"
+  },
+  {
+   "columns": [
+    {
+     "field": "id",
+     "key": "actor",
+     "source": "$actor",
+     "title": "Actor"
+    },
+    {
+     "field": "company",
+     "key": "company",
+     "source": "record",
+     "title": "Company"
+    }
+   ],
+   "key": "client-company",
+   "resource": "client",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "ann",
+     "title": "Ann acts on the clients of acme and beta",
+     "when": {
+      "actor": {
+       "eq": "ann"
+      },
+      "company": {
+       "in": [
+        "acme",
+        "beta"
+       ]
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "bob",
+     "title": "Bob acts on the clients of beta",
+     "when": {
+      "actor": {
+       "eq": "bob"
+      },
+      "company": {
+       "in": [
+        "beta"
+       ]
+      }
+     }
+    }
+   ],
+   "title": "Clients: an actor acts on the clients of their companies"
+  },
+  {
+   "columns": [
+    {
+     "field": "action",
+     "key": "action",
+     "source": "$request",
+     "title": "Action"
+    },
+    {
+     "field": "id",
+     "key": "actor",
+     "source": "$actor",
+     "title": "Actor"
+    },
+    {
+     "field": "company",
+     "key": "company",
+     "source": "record",
+     "title": "Company"
+    },
+    {
+     "field": "client",
+     "key": "client",
+     "source": "exists",
+     "title": "Client"
+    }
+   ],
+   "key": "job-company",
+   "resource": "job",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "ann-read",
+     "title": "Ann gets, lists, deletes and restores the jobs of acme and beta",
+     "when": {
+      "action": {
+       "in": [
+        "get",
+        "list",
+        "delete",
+        "restore"
+       ]
+      },
+      "actor": {
+       "eq": "ann"
+      },
+      "company": {
+       "in": [
+        "acme",
+        "beta"
+       ]
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "ann-write",
+     "title": "Ann writes a job of acme and beta for a client of the same company",
+     "when": {
+      "action": {
+       "in": [
+        "create",
+        "update",
+        "patch"
+       ]
+      },
+      "actor": {
+       "eq": "ann"
+      },
+      "client": {
+       "exists": [
+        {
+         "eq": {
+          "ref": "$record.client_id"
+         },
+         "field": "id"
+        },
+        {
+         "eq": {
+          "ref": "$record.company"
+         },
+         "field": "company"
+        }
+       ]
+      },
+      "company": {
+       "in": [
+        "acme",
+        "beta"
+       ]
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "bob-read",
+     "title": "Bob gets, lists, deletes and restores the jobs of beta",
+     "when": {
+      "action": {
+       "in": [
+        "get",
+        "list",
+        "delete",
+        "restore"
+       ]
+      },
+      "actor": {
+       "eq": "bob"
+      },
+      "company": {
+       "in": [
+        "beta"
+       ]
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "bob-write",
+     "title": "Bob writes a job of beta for a client of the same company",
+     "when": {
+      "action": {
+       "in": [
+        "create",
+        "update",
+        "patch"
+       ]
+      },
+      "actor": {
+       "eq": "bob"
+      },
+      "client": {
+       "exists": [
+        {
+         "eq": {
+          "ref": "$record.client_id"
+         },
+         "field": "id"
+        },
+        {
+         "eq": {
+          "ref": "$record.company"
+         },
+         "field": "company"
+        }
+       ]
+      },
+      "company": {
+       "in": [
+        "beta"
+       ]
+      }
+     }
+    }
+   ],
+   "title": "Jobs: an actor acts on the jobs of their companies, and writes a job only for a client of the job's own company"
+  }
+ ],
+ "templates": [
+  {
+   "name": "z0/owner-only",
+   "parameters": {
+    "dev_no_login": false,
+    "resources": [
+     "customer",
+     "order",
+     "order_tag",
+     "tag"
+    ]
+   },
+   "version": 1
+  },
+  {
+   "name": "z0/person-only",
+   "parameters": {
+    "admins": [
+     "ann",
+     "bob"
+    ],
+    "anyone": false
+   },
+   "version": 1
+  }
+ ]
+}

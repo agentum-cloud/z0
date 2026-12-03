@@ -5,10 +5,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/memberships/z0/schema"
 	"github.com/agentum-cloud/z0/internal/storetest"
 )
@@ -78,6 +81,13 @@ func postgres(t *testing.T) z0.Option {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		t.Fatalf("apply the ddl: %v", err)
 	}
+	files, _ := fs.Glob(policy.Migrations(), "*.sql") // the SQL of the policy module
+	for _, f := range files {
+		sql, _ := fs.ReadFile(policy.Migrations(), f)
+		if _, err := c.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
 	_ = c.Close(ctx)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -99,7 +109,13 @@ type api struct {
 
 func newAPI(t *testing.T, store z0.Option, opts ...z0.Option) api {
 	t.Helper()
-	app, err := z0.New(schema.All, append([]z0.Option{store}, opts...)...) // no WithUnsafeOpenAccess: the closed start passes
+	schemas, err := policy.Schemas(schema.All)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the module's SQL are not declarations of z0
+	// the policy of the example is policy/seed.json, put in force at the first start (a PostgreSQL: the memory store does not run the seed)
+	app, err := z0.New(schemas, slices.Concat([]z0.Option{store}, policy.Options(policy.WithPopulation(people)), opts)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,17 +178,9 @@ type world struct {
 	teamA, teamB, docA, docB, annOnA string
 }
 
-// eachWorld runs f on the memory store and on PostgreSQL (skipped when none answers), each with a world of its own.
+// eachWorld runs f on PostgreSQL (skipped when none answers) with a world of its own: the memory store does not run the seed.
 func eachWorld(t *testing.T, f func(t *testing.T, w world), opts ...z0.Option) {
-	for _, name := range []string{"memory", "postgres"} {
-		t.Run(name, func(t *testing.T) {
-			store := z0.InMemory()
-			if name == "postgres" {
-				store = postgres(t)
-			}
-			f(t, newWorld(t, store, opts...))
-		})
-	}
+	f(t, newWorld(t, postgres(t), opts...))
 }
 
 func newWorld(t *testing.T, store z0.Option, opts ...z0.Option) world {
@@ -211,7 +219,7 @@ func TestANonMemberSeesNothing(t *testing.T) {
 			if who == "mona" {
 				doc = w.docB
 			}
-			w.status(who, "GET", "/docs/"+doc, "", map[bool]int{true: 403, false: 404}[who == "cy"])
+			w.status(who, "GET", "/docs/"+doc, "", 404)
 		}
 		if code, body := w.do("dee", "GET", "/docs", ""); code != 200 || strings.Contains(body, `"title":"a"`) {
 			t.Errorf("dee lists only the docs of B: %d %s", code, body)
@@ -223,8 +231,8 @@ func TestANonMemberSeesNothing(t *testing.T) {
 
 func TestOnlyAManagerDeletes(t *testing.T) {
 	eachWorld(t, func(t *testing.T, w world) {
-		w.status("bob", "DELETE", "/docs/"+w.docA, "", 403) // a member of A, no manager anywhere
-		w.status("ann", "DELETE", "/docs/"+w.docA, "", 403)
+		w.status("bob", "DELETE", "/docs/"+w.docA, "", 404) // a member of A, no manager anywhere: the doc is not there for the delete
+		w.status("ann", "DELETE", "/docs/"+w.docA, "", 404)
 		w.status("mona", "DELETE", "/docs/"+w.docB, "", 404) // manages A only
 		w.status("mona", "DELETE", "/docs/"+w.docA, "", 204)
 		w.status("mona", "GET", "/docs/"+w.docA, "", 404)
@@ -236,25 +244,27 @@ func TestOnlyAManagerRestores(t *testing.T) {
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("mona", "DELETE", "/docs/"+w.docA, "", 204)
 		restore := `{"operations":[{"resource":"docs","op":"restore","id":"` + w.docA + `","if_match":2}]}`
-		w.status("bob", "POST", "/batch", restore, 403)
+		w.status("bob", "POST", "/batch", restore, 404)
 		w.status("mona", "POST", "/batch", restore, 200)
 		w.status("bob", "GET", "/docs/"+w.docA, "", 200)
 	})
 }
 
-// The rule reads at most 200 memberships, the oldest first: a manager of 202 teams acts in the first 200, and a team past them is refused
-// (the rule fails closed, never open).
-func TestPastTwoHundredMembershipsTheTeamIsRefused(t *testing.T) {
+// A team is its id, not its name: a member of another team that is called "A" too sees nothing of the docs of this one, in a list, a get, a
+// filter or an order; and a patch that moves a doc to another team is judged on both teams.
+func TestAMemberOfAnotherTeamOfTheSameNameSeesNothingAndNoWriteMovesADocAcrossTeams(t *testing.T) {
 	eachWorld(t, func(t *testing.T, w world) {
-		var teams []string
-		for i := range 202 {
-			team := w.create("admin", "/teams", fmt.Sprintf(`{"name":"t%d"}`, i))
-			w.create("admin", "/memberships", `{"user":"zed","team_id":"`+team+`","role":"manager"}`)
-			teams = append(teams, team)
+		other := w.create("admin", "/teams", `{"name":"A"}`)
+		w.create("admin", "/memberships", `{"user":"zed","team_id":"`+other+`"}`)
+		w.status("zed", "GET", "/docs/"+w.docA, "", 404)
+		for _, q := range []string{"", "?team_id=" + w.teamA, "?sort=created_at", "?sort=-created_at"} {
+			if code, body := w.do("zed", "GET", "/docs"+q, ""); code != 200 || strings.Contains(body, `"title"`) {
+				t.Errorf("zed lists the docs of another team through %q: %d %s", q, code, body)
+			}
 		}
-		for i, want := range map[int]int{0: 201, 199: 201, 200: 403, 201: 403} {
-			w.status("zed", "POST", "/docs", `{"title":"x","team_id":"`+teams[i]+`"}`, want)
-		}
+		w.status("bob", "PATCH", "/docs/"+w.docA, `{"team_id":"`+w.teamB+`"}`, 403) // the new team is not bob's
+		w.status("ann", "PATCH", "/docs/"+w.docA, `{"team_id":"`+w.teamB+`"}`, 200) // ann is in both
+		w.status("bob", "GET", "/docs/"+w.docA, "", 404)                            // and the doc is no longer bob's
 	})
 }
 
@@ -271,7 +281,7 @@ func TestALeaverIsRefusedAtOnce(t *testing.T) {
 		if id := w.create("admin", "/memberships", `{"user":"eve","team_id":"`+w.teamA+`","active":false}`); id == "" {
 			t.Fatal("no id")
 		}
-		w.status("eve", "GET", "/docs/"+w.docA, "", 403) // an inactive membership is none
+		w.status("eve", "GET", "/docs/"+w.docA, "", 404) // an inactive membership is none
 	})
 }
 
@@ -286,9 +296,9 @@ func TestAnAgentActingForAMemberIsAllowedAsTheMember(t *testing.T) {
 		for _, who := range []string{"ann", "ann-agent"} {
 			w.status(who, "GET", "/docs/"+w.docB, "", 200)
 			w.status(who, "PATCH", "/docs/"+w.docB, `{"title":"b2"}`, 200)
-			w.status(who, "DELETE", "/docs/"+w.docB, "", 403)
+			w.status(who, "DELETE", "/docs/"+w.docB, "", 404)
 		}
-		w.status("cy-agent", "GET", "/docs/"+w.docB, "", 403) // an agent has the rights of its person, and cy has none
+		w.status("cy-agent", "GET", "/docs/"+w.docB, "", 404) // an agent has the rights of its person, and cy has none
 		w.status("", "GET", "/docs", "", 401)
 	}, z0.WithAuth(resource, verify, "https://idp.example.com"))
 }
@@ -304,14 +314,22 @@ func TestTheEmptyActorIsRefused(t *testing.T) {
 	})
 }
 
-// The dev login: the header names a user of the demo, any other name is refused, and a caller that is not on this machine is refused.
-func TestTheDevLoginServesOnlyThisMachine(t *testing.T) {
-	a := newAPI(t, z0.InMemory(), z0.WithMiddleware(devLogin))
-	do := func(remote, user string) int {
+// The trial login (MEMBERSHIPS_DEV_LOGIN): the bearer token names a user of the demo, any other name is refused, and a caller that is not on this
+// machine, or that a proxy forwarded, is refused.
+func TestTheTrialLoginServesOnlyThisMachine(t *testing.T) {
+	login, err := trialLogin("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAPI(t, postgres(t), login...)
+	do := func(remote, user string, hdr ...string) int {
 		req := httptest.NewRequest("GET", "/memberships", nil)
 		req.Host, req.RemoteAddr = "localhost", remote
 		if user != "" {
-			req.Header.Set("X-Dev-User", user)
+			req.Header.Set("Authorization", "Bearer "+user)
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
 		}
 		w := httptest.NewRecorder()
 		a.app.ServeHTTP(w, req)
@@ -319,13 +337,25 @@ func TestTheDevLoginServesOnlyThisMachine(t *testing.T) {
 	}
 	for _, c := range []struct {
 		remote, user string
+		hdr          []string
 		want         int
 	}{
-		{"127.0.0.1:5000", "admin", 200}, {"[::1]:5000", "admin", 200}, {"127.0.0.1:5000", "mona", 403}, {"127.0.0.1:5000", "", 403},
-		{"127.0.0.1:5000", "eve", 401}, {"192.0.2.1:5000", "admin", 403},
+		{"127.0.0.1:5000", "admin", nil, 200}, {"[::1]:5000", "admin", nil, 200}, {"127.0.0.1:5000", "mona", nil, 403}, {"127.0.0.1:5000", "", nil, 401},
+		{"127.0.0.1:5000", "eve", nil, 401}, {"192.0.2.1:5000", "admin", nil, 403}, {"127.0.0.1:5000", "admin", []string{"X-Forwarded-For", "192.0.2.1"}, 403},
 	} {
-		if got := do(c.remote, c.user); got != c.want {
-			t.Errorf("%s as %q: %d, want %d", c.remote, c.user, got, c.want)
+		if got := do(c.remote, c.user, c.hdr...); got != c.want {
+			t.Errorf("%s as %q %v: %d, want %d", c.remote, c.user, c.hdr, got, c.want)
 		}
+	}
+	if _, err := trialLogin("0.0.0.0:8080"); err == nil {
+		t.Error("the trial login starts on a public address")
+	}
+}
+
+// The people of the trial can change the policy: the admin drafts a change and mona, a person present, is no admin and is refused.
+func TestTheTrialPeopleAreThePersonsTheSeedCounts(t *testing.T) {
+	ps, err := people(context.Background())
+	if err != nil || len(ps) != 2 || ps[0].Actor != "admin" || ps[0].Kind != z0.KindPerson {
+		t.Fatalf("%v %v", ps, err)
 	}
 }

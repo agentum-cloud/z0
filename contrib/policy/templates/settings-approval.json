@@ -12,8 +12,8 @@
   "tables": [
     {
       "key": "settings-approval",
-      "title": "Settings approval: only a person confirms or rejects a change",
-      "description": "Only a token of kind person confirms or rejects. A person acting through an agent is judged as the kind of the token until a row tests $actor.via (a row can see it now; the rows come in a later release): keeping a decision to a person who acts for themselves is the job of the `person_only` meta row. A request with no sign-in has the kind unknown and is refused.",
+      "title": "Settings approval: confirm and reject want a person who acts for themselves",
+      "description": "Confirm and reject want a token of kind person with an empty chain: a person through an agent, an agent, a service and a request with no actor are refused, by two deny rows that beat an allow row of another table. A table judges a resource of your own with moves named confirm and reject, Eval and a flow step; the settings resource of contrib/settings is judged by the meta rows alone (person_only, which the shipped meta templates set; the proposer may always withdraw).",
       "resource": {
         "param": "resource"
       },
@@ -29,12 +29,18 @@
           "title": "Kind of caller",
           "source": "$request",
           "field": "kind"
+        },
+        {
+          "key": "direct",
+          "title": "Acts for themselves",
+          "source": "$actor",
+          "field": "direct"
         }
       ],
       "rows": [
         {
           "key": "person-decides",
-          "title": "A person confirms or rejects",
+          "title": "A person who acts for themselves confirms or rejects",
           "effect": "allow",
           "when": {
             "action": {
@@ -45,6 +51,41 @@
             },
             "kind": {
               "eq": "person"
+            },
+            "direct": {
+              "eq": true
+            }
+          }
+        },
+        {
+          "key": "not-a-person-decides",
+          "title": "No caller of another kind confirms or rejects, whatever another row allows",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "in": [
+                "confirm",
+                "reject"
+              ]
+            },
+            "kind": {
+              "ne": "person"
+            }
+          }
+        },
+        {
+          "key": "not-direct-decides",
+          "title": "No person who acts through an agent, or with no actor, confirms or rejects, whatever another row allows",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "in": [
+                "confirm",
+                "reject"
+              ]
+            },
+            "direct": {
+              "ne": true
             }
           }
         }

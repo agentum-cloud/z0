@@ -12,8 +12,8 @@
   "tables": [
     {
       "key": "flow-approval",
-      "title": "Flow approval: a person or an agent publishes and activates, a high-impact flow only a person",
-      "description": "Activating a flow marked high impact needs a token of kind person. A person acting through an agent is judged as the kind of the token until a row tests $actor.via (a row can see it now; the rows come in a later release): it is not yet kept to a person who acts for themselves. A request with no sign-in has the kind unknown and is refused.",
+      "title": "Flow approval: a person or an agent publishes and activates, a high-impact flow only a person who acts for themselves",
+      "description": "Activating a flow marked high impact needs a token of kind person and a person who acts for themselves: a person acting through an agent (the chain of the request is not empty) is refused, as is a request with no actor. A request with no sign-in has the kind unknown and is refused. A flow whose high_impact is NULL is treated as high impact for a caller who is not a person acting for themselves: a deny row fires on a value it cannot judge.",
       "resource": {
         "param": "resource"
       },
@@ -35,6 +35,12 @@
           "title": "High impact",
           "source": "record",
           "field": "high_impact"
+        },
+        {
+          "key": "direct",
+          "title": "Acts for themselves",
+          "source": "$actor",
+          "field": "direct"
         }
       ],
       "rows": [
@@ -67,6 +73,22 @@
             },
             "kind": {
               "ne": "person"
+            },
+            "high_impact": {
+              "eq": true
+            }
+          }
+        },
+        {
+          "key": "high-impact-direct",
+          "title": "A high-impact flow is not activated through an agent, even by a person's token",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "activate"
+            },
+            "direct": {
+              "ne": true
             },
             "high_impact": {
               "eq": true

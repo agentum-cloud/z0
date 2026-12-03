@@ -9,25 +9,52 @@
       "required": true
     },
     "members": {
-      "type": "relation",
+      "type": "resource",
       "required": true
+    },
+    "team_field": {
+      "type": "field",
+      "default": "team_id"
     },
     "person_field": {
       "type": "field",
       "default": "person"
     },
+    "active_field": {
+      "type": "field",
+      "default": "active"
+    },
     "actions": {
       "type": "actions",
       "default": [
         "get",
-        "list"
+        "list",
+        "create",
+        "update",
+        "patch"
+      ]
+    },
+    "managers": {
+      "type": "bool",
+      "default": false
+    },
+    "role_field": {
+      "type": "field",
+      "default": "role"
+    },
+    "manager_actions": {
+      "type": "actions",
+      "default": [
+        "delete",
+        "restore"
       ]
     }
   },
   "tables": [
     {
       "key": "team",
-      "title": "Team: the members of the group a record belongs to",
+      "title": "Team: the active members of the team a record names act on it",
+      "description": "A record names its team in team_field. A signed-in active member of that team (a members record with the same team_field, person_field equal to the actor, active_field true) does the actions. With managers true a member whose role_field is manager also does manager_actions. A record or a membership with no team matches nothing, and a request with no actor is refused. A person acting through an agent is let in as that person.",
       "resource": {
         "param": "resource"
       },
@@ -45,12 +72,26 @@
           "field": {
             "param": "members"
           }
+        },
+        {
+          "key": "manager",
+          "title": "Manager",
+          "source": "exists",
+          "field": {
+            "param": "members"
+          }
+        },
+        {
+          "key": "present",
+          "title": "Has an actor",
+          "source": "$actor",
+          "field": "present"
         }
       ],
       "rows": [
         {
           "key": "members",
-          "title": "A member of the group acts",
+          "title": "An active member of the record's team acts",
           "effect": "allow",
           "when": {
             "action": {
@@ -62,13 +103,84 @@
               "exists": [
                 {
                   "field": {
+                    "param": "team_field"
+                  },
+                  "eq": {
+                    "ref": {
+                      "record_param": "team_field"
+                    }
+                  }
+                },
+                {
+                  "field": {
                     "param": "person_field"
                   },
                   "eq": {
                     "ref": "$actor.id"
                   }
+                },
+                {
+                  "field": {
+                    "param": "active_field"
+                  },
+                  "eq": true
                 }
               ]
+            },
+            "present": {
+              "eq": true
+            }
+          }
+        },
+        {
+          "key": "managers",
+          "title": "An active manager of the record's team deletes and restores",
+          "effect": "allow",
+          "only_if": {
+            "param": "managers"
+          },
+          "when": {
+            "action": {
+              "in": {
+                "param": "manager_actions"
+              }
+            },
+            "manager": {
+              "exists": [
+                {
+                  "field": {
+                    "param": "team_field"
+                  },
+                  "eq": {
+                    "ref": {
+                      "record_param": "team_field"
+                    }
+                  }
+                },
+                {
+                  "field": {
+                    "param": "person_field"
+                  },
+                  "eq": {
+                    "ref": "$actor.id"
+                  }
+                },
+                {
+                  "field": {
+                    "param": "active_field"
+                  },
+                  "eq": true
+                },
+                {
+                  "field": {
+                    "param": "role_field"
+                  },
+                  "eq": "manager"
+                }
+              ]
+            },
+            "present": {
+              "eq": true
             }
           }
         }

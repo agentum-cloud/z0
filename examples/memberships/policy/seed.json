@@ -1,0 +1,285 @@
+{
+ "meta": {
+  "classes": {
+   "meta": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "narrows": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "ordinary": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   },
+   "widens": {
+    "apart": false,
+    "moves": [
+     "policy.approve",
+     "policy.activate",
+     "settings.confirm",
+     "settings.reject"
+    ],
+    "need": 1
+   }
+  },
+  "person_only": [
+   "policy.approve",
+   "policy.activate",
+   "settings.confirm",
+   "settings.reject"
+  ],
+  "who": [
+   "admin"
+  ]
+ },
+ "schema": 1,
+ "tables": [
+  {
+   "columns": [
+    {
+     "field": "action",
+     "key": "action",
+     "source": "$request",
+     "title": "Action"
+    },
+    {
+     "field": "membership",
+     "key": "member",
+     "source": "exists",
+     "title": "Member"
+    },
+    {
+     "field": "membership",
+     "key": "manager",
+     "source": "exists",
+     "title": "Manager"
+    },
+    {
+     "field": "present",
+     "key": "present",
+     "source": "$actor",
+     "title": "Has an actor"
+    }
+   ],
+   "description": "A record names its team in team_field. A signed-in active member of that team (a members record with the same team_field, person_field equal to the actor, active_field true) does the actions. With managers true a member whose role_field is manager also does manager_actions. A record or a membership with no team matches nothing, and a request with no actor is refused. A person acting through an agent is let in as that person.",
+   "key": "team-doc",
+   "resource": "doc",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "members",
+     "title": "An active member of the record's team acts",
+     "when": {
+      "action": {
+       "in": [
+        "create",
+        "get",
+        "list",
+        "patch",
+        "update"
+       ]
+      },
+      "member": {
+       "exists": [
+        {
+         "eq": {
+          "ref": "$record.team_id"
+         },
+         "field": "team_id"
+        },
+        {
+         "eq": {
+          "ref": "$actor.id"
+         },
+         "field": "user"
+        },
+        {
+         "eq": true,
+         "field": "active"
+        }
+       ]
+      },
+      "present": {
+       "eq": true
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "managers",
+     "title": "An active manager of the record's team deletes and restores",
+     "when": {
+      "action": {
+       "in": [
+        "delete",
+        "restore"
+       ]
+      },
+      "manager": {
+       "exists": [
+        {
+         "eq": {
+          "ref": "$record.team_id"
+         },
+         "field": "team_id"
+        },
+        {
+         "eq": {
+          "ref": "$actor.id"
+         },
+         "field": "user"
+        },
+        {
+         "eq": true,
+         "field": "active"
+        },
+        {
+         "eq": "manager",
+         "field": "role"
+        }
+       ]
+      },
+      "present": {
+       "eq": true
+      }
+     }
+    }
+   ],
+   "title": "Team: the active members of the team a record names act on it"
+  },
+  {
+   "columns": [
+    {
+     "field": "action",
+     "key": "action",
+     "source": "$request",
+     "title": "Action"
+    },
+    {
+     "field": "id",
+     "key": "actor",
+     "source": "$actor",
+     "title": "Actor"
+    },
+    {
+     "field": "present",
+     "key": "present",
+     "source": "$actor",
+     "title": "Has an actor"
+    }
+   ],
+   "key": "team-admin",
+   "resource": "team",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "admin",
+     "title": "The admin does everything",
+     "when": {
+      "actor": {
+       "eq": "admin"
+      }
+     }
+    },
+    {
+     "effect": "allow",
+     "key": "read",
+     "title": "A signed-in caller reads",
+     "when": {
+      "action": {
+       "in": [
+        "get",
+        "list"
+       ]
+      },
+      "present": {
+       "eq": true
+      }
+     }
+    }
+   ],
+   "title": "Teams: a signed-in caller reads, the admin changes"
+  },
+  {
+   "columns": [
+    {
+     "field": "id",
+     "key": "actor",
+     "source": "$actor",
+     "title": "Actor"
+    }
+   ],
+   "key": "membership-admin",
+   "resource": "membership",
+   "rows": [
+    {
+     "effect": "allow",
+     "key": "admin",
+     "title": "The admin does everything",
+     "when": {
+      "actor": {
+       "eq": "admin"
+      }
+     }
+    }
+   ],
+   "title": "Memberships: only the admin reads or changes them"
+  }
+ ],
+ "templates": [
+  {
+   "name": "z0/person-only",
+   "parameters": {
+    "admins": [
+     "admin"
+    ],
+    "anyone": false
+   },
+   "version": 1
+  },
+  {
+   "name": "z0/team",
+   "parameters": {
+    "actions": [
+     "create",
+     "get",
+     "list",
+     "patch",
+     "update"
+    ],
+    "active_field": "active",
+    "manager_actions": [
+     "delete",
+     "restore"
+    ],
+    "managers": true,
+    "members": "membership",
+    "person_field": "user",
+    "resource": "doc",
+    "role_field": "role",
+    "team_field": "team_id"
+   },
+   "version": 1
+  }
+ ]
+}
