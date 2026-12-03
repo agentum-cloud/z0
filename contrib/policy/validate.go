@@ -137,10 +137,10 @@ func resolve(res Resource, c Column) (col, string) {
 			out.kind = "string"
 		case "via":
 			out.kind = kindSet
-		case "present":
+		case "present", "direct":
 			out.kind, out.domain = "bool", []string{"true", "false"}
 		default:
-			return out, fmt.Sprintf("$actor has no %q (id, via, present)", c.Field)
+			return out, fmt.Sprintf("$actor has no %q (id, via, present, direct)", c.Field)
 		}
 	case srcRecord:
 		fl, ok := res.Fields[c.Field]
@@ -392,7 +392,8 @@ func checkCell(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col, na
 	}
 	cond, err := z0.ParseCondition(node)
 	if err == nil {
-		fi := z0.FieldInfo{Name: cc.Field, Kind: cc.kind, Enum: cc.domain != nil && cc.kind == "string", Scale: cc.scale}
+		// $actor.id is an open string, yet a list of constant ids is judged once in Go like any request cell: the shared check lets it take in
+		fi := z0.FieldInfo{Name: cc.Field, Kind: cc.kind, Enum: cc.domain != nil && cc.kind == "string" || cc.Source == srcActor && cc.Field == "id" && c.Op == OpIn, Scale: cc.scale}
 		err = cond.Check(z0.Decl{
 			z0.SubjectSlot: {fi},
 			"actor":        {{Name: "id", Kind: "string"}},
@@ -469,13 +470,14 @@ func condition(c Cell, field string) ([]byte, error) {
 }
 
 // checkExists: an exists cell is on an allow row only (a deny row reads no data), and its column names resource.ref of a resource of the
-// app whose Ref field points at the record asked; the conditions are judged by the shared check against the fields of that resource.
+// app whose Ref field points at the record asked, or only resource (no join: the conditions say which related records, and {"ref":
+// "$record.field"} is a field of the record asked, of the same kind as the related field it equals); the conditions are judged by the shared check against the fields of that resource.
 func checkExists(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col) {
 	if r.Effect == deny {
 		f.add(c.Ptr, FaultBadValue, "a deny row reads no data: an exists cell is for an allow row")
 		return
 	}
-	relName, ref, _ := strings.Cut(cc.Field, ".")
+	relName, ref, joined := strings.Cut(cc.Field, ".")
 	if isPolicyResource(relName) { // a read of the policy tables as a predicate would tell a drafter's rows from an approver's
 		f.add(c.Ptr, FaultBadValue, "%s is a table of the policy module: no exists asks it", relName)
 		return
@@ -485,13 +487,13 @@ func checkExists(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col) 
 		f.add(c.Ptr, FaultUnknownName, "the app has no resource %q to ask", relName)
 		return
 	}
-	if fl, ok := rel.Fields[ref]; !ok || fl.Kind != "ref" || fl.System {
+	if fl, ok := rel.Fields[ref]; joined && (!ok || fl.Kind != "ref" || fl.System) {
 		f.add(c.Ptr, FaultUnknownName, "%s has no reference %q to the record asked", relName, ref)
 		return
 	}
 	where := make([]json.RawMessage, len(c.Where))
 	copy(where, c.Where)
-	node, _ := json.Marshal(map[string]any{"exists": map[string]any{"resource": relName, "field": ref, "where": where}})
+	node, _ := json.Marshal(existsNode(relName, ref, where))
 	cond, err := z0.ParseCondition(node)
 	if err == nil {
 		err = cond.Check(z0.Decl{
@@ -510,11 +512,24 @@ func checkExists(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col) 
 	}
 }
 
+// existsNode is the shared condition of an exists column: the related resource, the Ref that joins on the id of the record asked (none: the
+// exists joins on nothing, and its conditions name the record by {"ref": "$record.field"}), and the conditions.
+func existsNode(rel, ref string, where []json.RawMessage) map[string]any {
+	m := map[string]any{"resource": rel, "where": where}
+	if ref != "" {
+		m["field"] = ref
+	}
+	return map[string]any{"exists": m}
+}
+
 // fieldInfos are the fields of a resource as a condition is checked against them.
 func fieldInfos(r Resource) []z0.FieldInfo {
 	out := make([]z0.FieldInfo, 0, len(r.Fields))
 	for _, fl := range r.Fields {
 		out = append(out, z0.FieldInfo{Name: fl.Name, Kind: fl.Kind, Enum: len(fl.Enum) > 0, Scale: fl.Scale})
+	}
+	for _, name := range r.Secrets {
+		out = append(out, z0.FieldInfo{Name: name, Kind: "string", Secret: true})
 	}
 	return out
 }

@@ -61,7 +61,7 @@ lets a caller read settings must ask the scopes of the request, or it shows ever
 
 `"schema": 1`, `tables`, `meta`, `cases`, `high_impact`. A member the format does not know is refused at any depth, a repeated member name too.
 
-- A table has a `resource`, `columns` (`key`, `title`, `source`, `field`; source `$request` with field `action`, `anonymous`, `kind`, `at`, `writers`, `token` or `scopes`; `$actor` with `id`, `via` or `present`; `record` with a field of the resource; `exists` with `resource.ref`) and `rows`.
+- A table has a `resource`, `columns` (`key`, `title`, `source`, `field`; source `$request` with field `action`, `anonymous`, `kind`, `at`, `writers`, `token` or `scopes`; `$actor` with `id`, `via`, `present` or `direct`; `record` with a field of the resource; `exists` with `resource.ref`, or `resource` alone: no join, the conditions name the record asked with `{"ref": "$record.field"}`) and `rows`.
 - A row has `when` (a cell for each column it tests; a column left out is any), `effect` (`allow` or `deny`), and optionally `fields` (allow only), `disabled`, `mode` (`audit`, deny only).
 - A cell is an atom of a condition without its field: `eq ne in not_in lt lte gt gte between`, `includes_actor` (the writers column), `has` and `lacks` (one constant, on `scopes` and `via` only), `exists` (a list of conditions on the related record). A value is a literal, `{"ref": "$actor.id"}` or `{"now": "-72h"}`.
 - `high_impact`: the setting keys a person must confirm (see docs/policy.md): only an addition to the `HighImpact` flag of the Go declaration, never a lowering; the keys the document may list are the catalogue's (`policy.WithSettingKeys`).

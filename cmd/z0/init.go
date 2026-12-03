@@ -47,7 +47,13 @@ func main() {
 		if _, err := os.Stat("policy/seed.json"); err != nil {
 			tail = "" // with no seed and no version in force the policy engine says where to put one
 		}
-		log.Printf("policy population: %s (from Z0_OWNER): the lock-out check counts this one person; who may draft, approve and activate is the list of admins in policy/seed.json (the meta rows' who)%s", owner, tail)
+		n := 1 // the owner and the other admins named at init, counted once each
+		for _, a := range admins {
+			if a != owner {
+				n++
+			}
+		}
+		log.Printf("policy population: %s (from Z0_OWNER); the lock-out check counts %d in all (the owner and the other admins named at init); who may draft, approve and activate is the list of admins in policy/seed.json (the meta rows' who)%s", owner, n, tail)
 	}
 	schemas, err := policy.Schemas(schema.All) // the resources and the four of the policy
 	if err != nil {
@@ -222,7 +228,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 	}
 	// The lock-out refuses a first policy that fewer people than the rule needs could complete: one more than "need" when the rule keeps the
 	// confirmers apart from the writer (lifecycle.LockOut). Refuse here the seed that check would always refuse.
-	if least := minAdmins[meta]; !anyone && len(owners) < least {
+	if least := minAdmins[meta]; len(owners) < least { // -anyone too: the population of the lock-out is the admins named, and four-eyes starts with fewer than it needs only to be refused
 		return refusal(fmt.Sprintf("-meta %s needs at least %d admins (two approvers apart from the writer), %d named: add another -owner, or use -meta person-only: nothing written", meta, least, len(owners)))
 	}
 	owner := owners[0]
@@ -265,7 +271,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 		return err
 	}
 	say(stdout, "z0 init: wrote main.go, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/, policy/seed.json")
-	say(stdout, "z0 init: the first start puts policy/seed.json in force (z0/owner-only, z0/"+meta+"); run it with Z0_OWNER="+owner+" (the one person the first start counts), and add a sign-in (docs/auth.md)")
+	say(stdout, "z0 init: the first start puts policy/seed.json in force (z0/owner-only, z0/"+meta+"); run it with Z0_OWNER="+owner+" (the first start counts "+strconv.Itoa(len(owners))+" in all: the owner and every other admin named with -owner), and add a sign-in (docs/auth.md)")
 	if anyone {
 		say(stdout, "z0 init: -anyone: EVERY person who signs in may draft, approve and activate a change of the policy; the start line names it")
 	} else {

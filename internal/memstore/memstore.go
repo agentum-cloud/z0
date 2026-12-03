@@ -188,7 +188,7 @@ func (tx *memTx) Update(resource string, rec model.Record) error {
 func (tx *memTx) check(fs []model.Where, inTree bool) error {
 	for _, f := range fs {
 		switch f.Cmp {
-		case model.Any, model.All, model.Exists, model.Unless:
+		case model.Any, model.All, model.Exists, model.Unless, model.Outer:
 			if f.Cmp == model.Unless && len(f.Sub) != 2 {
 				return fmt.Errorf("memstore: an Unless has %d sides, want 2", len(f.Sub))
 			}

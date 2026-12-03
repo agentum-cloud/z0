@@ -16,7 +16,8 @@ import (
 // A Where of Cmp Any, All, Unless or Exists is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
 // holds, none is false; All: every one holds, none is true; Unless: two, the allow side and the deny side, and a record is kept when
 // the first holds and the second is definitely false, a NULL on the deny side denying). Exists is the live records of Resource whose Field (a Ref to the
-// record in hand) holds the record's id and that satisfy every Sub. A Store reads them from the table of Cmps for a comparison
+// record in hand) holds the record's id, or of any when Field is empty, and that satisfy every Sub. Outer is a Sub of an Exists: the Field of
+// the related record equals the field named by Value of the record the Exists is asked of, and a NULL on either side never matches. A Store reads them from the table of Cmps for a comparison
 // and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
 type Where struct {
 	Field    string
@@ -46,6 +47,7 @@ const (
 	Any    = Cmp("any")
 	All    = Cmp("all")
 	Exists = Cmp("exists")
+	Outer  = Cmp("outer")  // inside an Exists: Field of the related record = the field named by Value of the record in hand
 	Unless = Cmp("unless") // its two Sub are the allow side and the deny side: a record is kept when the first holds and the second is definitely false
 )
 

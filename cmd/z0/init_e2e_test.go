@@ -383,7 +383,7 @@ func TestInitANonAdminPersonCannotChangeThePolicy(t *testing.T) {
 	}
 	errs := stop()
 	for _, line := range []string{
-		"policy population: ann (from Z0_OWNER): the lock-out check counts this one person; who may draft, approve and activate is the list of admins in policy/seed.json",
+		"policy population: ann (from Z0_OWNER); the lock-out check counts 1 in all (the owner and the other admins named at init); who may draft, approve and activate is the list of admins in policy/seed.json",
 		"the policy can be changed by: ann; add admins through a policy change approved by one of them",
 	} {
 		if !strings.Contains(errs, line) {

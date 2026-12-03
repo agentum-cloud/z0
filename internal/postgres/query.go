@@ -37,16 +37,23 @@ func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...a
 	return out, rows.Err()
 }
 
+// outerRef is the record an Exists is asked of, as its subquery names it: its table and the name (the table's or an alias) its columns carry.
+type outerRef struct {
+	t *table
+	q string
+}
+
 // conds is the SQL of the filters fs of the table t, one condition for each, to be ANDed. alias names t in the subquery of an
 // Exists ("" for the table of the list itself, whose columns are unqualified); n numbers the aliases of the query. A leaf names
 // a column of t; an Any is (a OR b) and FALSE for none, an All is (a AND b) and TRUE for none; an Exists is
-// EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters.
-func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) string, n *int, inTree bool) ([]string, error) {
+// EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters; an Exists with no
+// ref has no join, and an Outer in it is e.<field> = <outer>.<name>.
+func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg func(any) string, n *int, inTree bool) ([]string, error) {
 	var out []string
 	for _, f := range fs {
 		switch f.Cmp {
 		case model.Any, model.All:
-			parts, err := s.conds(t, alias, f.Sub, arg, n, true)
+			parts, err := s.conds(t, alias, up, f.Sub, arg, n, true)
 			if err != nil {
 				return nil, err
 			}
@@ -64,35 +71,46 @@ func (s *Store) conds(t *table, alias string, fs []model.Where, arg func(any) st
 			if len(f.Sub) != 2 {
 				return nil, fmt.Errorf("postgres: an Unless has %d sides, want 2", len(f.Sub))
 			}
-			a, err := s.conds(t, alias, f.Sub[:1], arg, n, true)
+			a, err := s.conds(t, alias, up, f.Sub[:1], arg, n, true)
 			if err != nil {
 				return nil, err
 			}
-			d, err := s.conds(t, alias, f.Sub[1:], arg, n, true)
+			d, err := s.conds(t, alias, up, f.Sub[1:], arg, n, true)
 			if err != nil {
 				return nil, err
 			}
 			out = append(out, "(("+a[0]+") AND (("+d[0]+") IS FALSE))")
+			continue
+		case model.Outer:
+			name, _ := f.Value.(string)
+			if up.t == nil || alias == "" || !t.cols[f.Field] || !up.t.cols[name] {
+				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
+			}
+			out = append(out, fmt.Sprintf(`%s."%s" = %s."%s"`, alias, f.Field, up.q, name))
 			continue
 		case model.Exists:
 			e, err := s.table(f.Resource)
 			if err != nil {
 				return nil, err
 			}
-			if !e.cols[f.Field] {
+			if f.Field != "" && !e.cols[f.Field] {
 				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
 			}
-			outer := t.name + `."id"`
+			here := t.name // how the record asked is named in the subquery
 			if alias != "" {
-				outer = alias + `."id"`
+				here = alias
 			}
 			*n++
 			ea := fmt.Sprintf("e%d", *n)
-			parts, err := s.conds(e, ea, f.Sub, arg, n, true)
+			parts, err := s.conds(e, ea, outerRef{t, here}, f.Sub, arg, n, true)
 			if err != nil {
 				return nil, err
 			}
-			parts = append([]string{fmt.Sprintf(`%s."%s" = %s`, ea, f.Field, outer), ea + "." + model.LiveSQL}, parts...)
+			head := []string{ea + "." + model.LiveSQL}
+			if f.Field != "" { // no field: the exists joins on nothing, its Outer atoms correlate it
+				head = append([]string{fmt.Sprintf(`%s."%s" = %s."id"`, ea, f.Field, here)}, head...)
+			}
+			parts = append(head, parts...)
 			out = append(out, "EXISTS (SELECT 1 FROM "+e.name+" AS "+ea+" WHERE "+strings.Join(parts, " AND ")+")")
 			continue
 		}
@@ -144,7 +162,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		where = append(where, model.LiveSQL)
 	}
 	n := 0
-	parts, err := tx.s.conds(t, "", q.Filters, arg, &n, false)
+	parts, err := tx.s.conds(t, "", outerRef{}, q.Filters, arg, &n, false)
 	if err != nil {
 		return nil, err
 	}

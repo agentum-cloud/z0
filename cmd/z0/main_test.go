@@ -317,9 +317,22 @@ func TestInitSeveralAdmins(t *testing.T) {
 	}
 	if src, _ := os.ReadFile(filepath.Join(dir, "main.go")); !strings.Contains(string(src), `var admins = []string{"bob", "cat"}`) {
 		t.Errorf("main.go does not list the other admins")
+	} else if !strings.Contains(string(src), "the lock-out check counts %d in all") || strings.Contains(string(src), "counts this one person") {
+		t.Errorf("the start line of main.go does not count every admin")
 	}
-	if code := run([]string{"init", "-meta", "four-eyes", "-anyone", mk()}, io.Discard, io.Discard); code != 0 {
-		t.Errorf("-anyone needs no admins: exit %d", code)
+	if !strings.Contains(out.String(), "the first start counts 3 in all") || strings.Contains(out.String(), "the one person") {
+		t.Errorf("the init message does not say the real count of the admins: %q", out.String())
+	}
+	// -anyone does not lift the need: four-eyes with one owner could never start (the lock-out counts three admins), so init refuses it as it
+	// refuses the one-owner case, and names the way out
+	dir = mk()
+	var errb bytes.Buffer
+	if code := run([]string{"init", "-meta", "four-eyes", "-anyone", dir}, io.Discard, &errb); code != 2 || countFiles(t, dir) != 1 ||
+		!strings.Contains(errb.String(), "at least 3 admins") || !strings.Contains(errb.String(), "-meta person-only") {
+		t.Errorf("-anyone with four-eyes: exit %d, %q, %d files", code, errb.String(), countFiles(t, dir))
+	}
+	if code := run([]string{"init", "-meta", "person-only", "-anyone", mk()}, io.Discard, io.Discard); code != 0 {
+		t.Errorf("-anyone with person-only: exit %d", code)
 	}
 }
 

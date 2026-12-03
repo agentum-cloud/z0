@@ -261,6 +261,10 @@ func (g *grid) build(idx []int) *wit {
 			}
 		case "$actor|id":
 			w.actor = s
+		case "$actor|direct": // false: the actor acts through an agent (true, and no actor, leave the chain empty)
+			if b, ok := v.(bool); ok && !b {
+				w.via = "agent"
+			}
 		default:
 			if k.cc.Source == srcRecord {
 				w.rec[k.cc.Field] = v

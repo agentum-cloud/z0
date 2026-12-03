@@ -75,7 +75,10 @@ func newWorldWith(t *testing.T, store string, verify z0.Verifier) *world {
 }
 
 // itemDB makes a database of its own with the table of the fixture and points DATABASE_URL at it.
-func itemDB(t *testing.T) {
+func itemDB(t *testing.T) { t.Helper(); itemDBWith(t, "testdata/fixture.sql") }
+
+// itemDBWith is itemDB with the DDL of another set of tables.
+func itemDBWith(t *testing.T, ddlFile string) {
 	t.Helper()
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
@@ -101,7 +104,7 @@ func itemDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close(ctx) })
-	ddl, err := os.ReadFile("testdata/fixture.sql")
+	ddl, err := os.ReadFile(ddlFile)
 	if err != nil {
 		t.Fatal(err)
 	}

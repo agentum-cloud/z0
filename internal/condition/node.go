@@ -221,8 +221,8 @@ func (b *builder) group(h member, depth int) Node {
 				b.f.addAt(m.name, FaultUnknownKey, "the member %q is not part of an exists", cut(m.name, maxTokenLen))
 			}
 		}
-		if n.Resource == "" || n.Field == "" {
-			b.f.add(FaultMissingField, "an exists has a resource and a field")
+		if n.Resource == "" {
+			b.f.add(FaultMissingField, "an exists has a resource, and a field when it joins on the record's id")
 		}
 		if where == nil {
 			return n
@@ -520,7 +520,10 @@ func (n Node) appendJSON(b *bytes.Buffer) {
 		n.appendList(b)
 		b.WriteByte('}')
 	case model.Exists:
-		b.WriteString(`{"exists":{"resource":` + quote(n.Resource) + `,"field":` + quote(n.Field))
+		b.WriteString(`{"exists":{"resource":` + quote(n.Resource))
+		if n.Field != "" { // no field: the exists joins on nothing
+			b.WriteString(`,"field":` + quote(n.Field))
+		}
 		if len(n.Subs) > 0 {
 			b.WriteString(`,"where":`)
 			n.appendList(b)

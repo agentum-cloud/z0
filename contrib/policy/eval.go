@@ -377,6 +377,10 @@ func (f facts) requestTri(cc col, c Cell) tri {
 	switch {
 	case cc.Source == srcActor && cc.Field == "present":
 		x = f.present
+	case cc.Source == srcActor && cc.Field == "direct": // known for a present actor (the empty chain is direct), NULL with no actor
+		if f.present {
+			x = len(f.via) == 0
+		}
 	case cc.Source == srcActor:
 		if f.actor != "" {
 			x = f.actor
@@ -463,7 +467,7 @@ func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Crede
 				if !fires {
 					break
 				}
-				v, err := cellTri(f, cols[c.Column], c, rec, rd, cat)
+				v, err := cellTri(f, cols[c.Column], c, rec, rd, cat, res)
 				if err != nil {
 					return Answer{}, err
 				}
@@ -512,7 +516,7 @@ func columns(res Resource, t Table) map[string]col {
 
 // cell judges one cell of a row on the record: the request cells from the request's facts, a record cell on the record's value, an exists
 // cell through the reader.
-func cellTri(f facts, cc col, c Cell, rec map[string]any, rd z0.Reader, cat Catalogue) (tri, error) {
+func cellTri(f facts, cc col, c Cell, rec map[string]any, rd z0.Reader, cat Catalogue, res Resource) (tri, error) {
 	switch cc.Source {
 	case srcRequest, srcActor:
 		return f.requestTri(cc, c), nil
@@ -531,13 +535,19 @@ func cellTri(f facts, cc col, c Cell, rec map[string]any, rd z0.Reader, cat Cata
 		return triUnknown, err
 	}
 	id, _ := rec["id"].(string)
+	// the record in hand is a slot of the bind: {"ref": "$record.f"} is its value, a NULL one a condition no record meets
 	filter, err := cond.Bind(z0.Env{At: f.at, Mode: z0.ModeScope, Slots: map[string]z0.Slot{
 		z0.SubjectSlot: {Fields: fieldInfos(cat[rel])}, "actor": {Fields: []z0.FieldInfo{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": nilIfEmpty(f.actor)}},
+		"record": {Fields: fieldInfos(res), Rec: rec},
 	}})
 	if err != nil {
 		return triUnknown, err
 	}
-	rows, err := rd.List(rel, 1, filter, z0.Eq(ref, id))
+	conds := []z0.Filter{filter}
+	if ref != "" {
+		conds = append(conds, z0.Eq(ref, id))
+	}
+	rows, err := rd.List(rel, 1, conds...)
 	if err != nil {
 		return triUnknown, err
 	}

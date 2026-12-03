@@ -34,6 +34,7 @@ type Resource struct {
 	Writers bool     // the resource keeps the set of the actors that wrote each record
 	Scopes  []string // the scopes of its operations: the names a $request.scopes cell may test
 	Keys    []string // of the resource "setting" only: the setting keys the app declares (WithSettingKeys); nil when the catalogue was not given them
+	Secrets []string // the Secret fields: no row tests them, and a condition that names one is told so
 }
 
 // A Catalogue is the running app as a document is checked against it: its resources by name. The closed domains of a column (an
@@ -159,6 +160,9 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		}
 		for _, f := range s.Fields() {
 			fi := f.Info()
+			if fi.Secret {
+				r.Secrets = append(r.Secrets, fi.Name)
+			}
 			if fi.Secret || !slices.Contains(comparableKinds, fi.Kind) {
 				continue
 			}

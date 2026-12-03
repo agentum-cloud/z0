@@ -289,7 +289,7 @@ func (p *plan) recordFilters(env z0.Env, cc col, c Cell, rc rcell) ([]z0.Filter,
 
 func (p *plan) existsFilter(env z0.Env, c Cell, cc col) (z0.Filter, error) {
 	rel, ref, _ := strings.Cut(cc.Field, ".")
-	node, _ := json.Marshal(map[string]any{"exists": map[string]any{"resource": rel, "field": ref, "where": c.Where}})
+	node, _ := json.Marshal(existsNode(rel, ref, c.Where))
 	cond, err := z0.ParseCondition(node)
 	if err != nil {
 		return z0.Filter{}, err

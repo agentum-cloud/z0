@@ -80,6 +80,7 @@ func newRuleSet(cat Catalogue, d Document, resource string) *ruleSet {
 // record.
 type wit struct {
 	action, kind, actor string
+	via                 string // the agent a present actor acts through: "" is the direct actor
 	anonymous           bool
 	at                  time.Time
 	rec                 map[string]any
@@ -97,7 +98,7 @@ func (w *wit) facts(res Resource) facts {
 	if w.f != nil {
 		return *w.f
 	}
-	req := z0.Request{Resource: res.Name, Kind: z0.Kind(w.kind), Actor: w.actor, Anonymous: w.anonymous, At: w.at}
+	req := z0.Request{Resource: res.Name, Kind: z0.Kind(w.kind), Actor: w.actor, Via: w.via, Anonymous: w.anonymous, At: w.at}
 	if slices.Contains(standardOps, w.action) {
 		req.Op = z0.Op(w.action)
 	} else {
@@ -124,7 +125,7 @@ func (w *wit) facts(res Resource) facts {
 // or a patch changes fields; no writers are recorded for a get, a list or a create.
 func (w *wit) possible() bool {
 	switch {
-	case w.action == "", w.anonymous != (w.actor == ""), w.actor == "" != (w.kind == ""):
+	case w.action == "", w.anonymous != (w.actor == ""), w.actor == "" != (w.kind == ""), w.via != "" && w.actor == "":
 		return false
 	case len(w.changed) > 0 && w.action != "update" && w.action != "patch":
 		return false
@@ -208,6 +209,9 @@ func (w *wit) out() map[string]any {
 	}
 	if w.actor != "" {
 		m["actor"] = w.actor
+	}
+	if w.via != "" {
+		m["via"] = w.via
 	}
 	if w.anonymous {
 		m["anonymous"] = true

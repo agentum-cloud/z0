@@ -57,7 +57,20 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 		case k < 9:
 			return model.Where{Cmp: model.All, Sub: genList(rng, depth+1, gen, 4)}
 		case k < 10:
-			return model.Where{Field: "v_ref", Type: model.Ref, Cmp: model.Exists, Resource: "specimen", Sub: genList(rng, depth+1, gen, 3)}
+			w := model.Where{Field: "v_ref", Type: model.Ref, Cmp: model.Exists, Resource: "specimen", Sub: genList(rng, depth+1, gen, 3)}
+			if rng.IntN(3) == 0 { // a free Exists joins on nothing: its Outer atoms correlate it
+				w.Field = ""
+			}
+			if w.Field == "" || rng.IntN(3) == 0 {
+				g := fields[rng.IntN(len(fields))]
+				same := slices.DeleteFunc(slices.Clone(fields), func(f string) bool { return typ(f) != typ(g) })
+				o := model.Where{Field: g, Type: typ(g), Cmp: model.Outer, Value: same[rng.IntN(len(same))]}
+				if rng.IntN(3) == 0 { // inside an Any, the other branch may hold alone
+					o = model.Where{Cmp: model.Any, Sub: []model.Where{o, gen(depth + 2)}}
+				}
+				w.Sub = append(w.Sub, o)
+			}
+			return w
 		default:
 			allow := model.Where{Cmp: model.All, Sub: genList(rng, depth+1, gen, 3)}
 			inDeny = true
@@ -93,19 +106,22 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 		}
 		return leaf3(w, rec)
 	}
-	var ref func(w model.Where, rec model.Record) bool // the reference evaluator, over the rows of all and nothing else
-	ref = func(w model.Where, rec model.Record) bool {
+	var ref func(w model.Where, rec, up model.Record) bool // the reference evaluator, over the rows of all and nothing else; up is the record an Exists is asked of
+	ref = func(w model.Where, rec, up model.Record) bool {
 		switch w.Cmp {
 		case model.Any:
-			return slices.ContainsFunc(w.Sub, func(x model.Where) bool { return ref(x, rec) })
+			return slices.ContainsFunc(w.Sub, func(x model.Where) bool { return ref(x, rec, up) })
 		case model.All:
-			return !slices.ContainsFunc(w.Sub, func(x model.Where) bool { return !ref(x, rec) })
+			return !slices.ContainsFunc(w.Sub, func(x model.Where) bool { return !ref(x, rec, up) })
 		case model.Unless:
-			return ref(w.Sub[0], rec) && refDeny(w.Sub[1], rec) == 0
+			return ref(w.Sub[0], rec, up) && refDeny(w.Sub[1], rec) == 0
 		case model.Exists:
 			return slices.ContainsFunc(all, func(c model.Record) bool {
-				return model.IsLive(c) && c[w.Field] == rec["id"] && !slices.ContainsFunc(w.Sub, func(x model.Where) bool { return !ref(x, c) })
+				return model.IsLive(c) && (w.Field == "" || c[w.Field] == rec["id"]) && !slices.ContainsFunc(w.Sub, func(x model.Where) bool { return !ref(x, c, rec) })
 			})
+		case model.Outer: // the related record's field equals the field of the record asked, and a NULL on either side matches nothing
+			name, _ := w.Value.(string)
+			return rec[w.Field] != nil && up[name] != nil && model.Compare(w.Type, rec[w.Field], up[name]) == 0
 		}
 		return leaf3(w, rec) == 2
 	}
@@ -118,7 +134,7 @@ func scopeTreeMatchesStore(t *testing.T, s model.Store) {
 				if !withDeleted && !model.IsLive(rec) {
 					continue
 				}
-				if !slices.ContainsFunc(fs, func(w model.Where) bool { return !ref(w, rec) }) {
+				if !slices.ContainsFunc(fs, func(w model.Where) bool { return !ref(w, rec, nil) }) {
 					want = append(want, rec["id"].(string))
 				}
 				in, err := model.Matches(tx, fs, rec)
