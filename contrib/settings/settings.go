@@ -20,7 +20,8 @@ import (
 
 // ConfirmSeparatePerson says whether the person who confirms a proposal must differ from the one who proposed it (the actor and the agent
 // of each are compared). It is a setting like any other, high impact: a change of it is itself confirmed under its value before the change.
-// It is not the approval mechanism's separation of duties (on by default): two switches.
+// It rules only an app that has no policy engine (contrib/policy): where an engine rules the resource, the confirmer is apart from the
+// proposers when the meta rows say so (their `apart`), and this setting is superseded by it (a stored ON value is still honoured by the engine).
 var ConfirmSeparatePerson = &z0.Setting[bool]{Key: "settings.confirm.separate_person", Live: true, HighImpact: true,
 	Doc: "A high-impact setting must be confirmed by a person other than the one who proposed it."}
 
@@ -82,7 +83,8 @@ func orNil(s string) any {
 
 // Hook checks every value against the declaration of its key now (a refusal is a 422; a write without the scopes is the 403 of errLacks) and keeps what the client cannot set: status,
 // the proposal and who made it. A write of a high-impact key proposes; a move out of the proposal applies or drops it. It asks the
-// scopes of the write itself, so none of this depends on which Rule the app runs.
+// scopes of the write itself, so none of this depends on which Rule the app runs. Who may confirm or reject is judged here (only a person,
+// apart from the proposer when ConfirmSeparatePerson is on) in an app with no policy engine, and by the meta rows of the engine where one rules.
 func (Setting) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		key := str(rec, "key")
@@ -113,6 +115,9 @@ func (Setting) Hook() z0.Hook {
 		}
 		if err := propose(ctx, req, rec, info); err != nil {
 			return err
+		}
+		if z0.Governed(ctx, req.Resource) { // a policy engine rules this resource: its meta rows judge who confirms or rejects, not this code
+			return nil
 		}
 		return confirmable(ctx, req.Resource, req.Old, rec)
 	}

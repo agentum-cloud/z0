@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -313,9 +314,26 @@ var firstParty = []struct {
 	name, module string
 	fields       []string
 }{
-	{"setting", "contrib/settings", []string{"key", "value", "proposal"}},
+	{"setting", "contrib/settings", []string{"key", "value", "proposal", "proposers"}},
 	{"user", "contrib/identity", []string{"email", "email_verified_at", "disabled_at"}},
 	{"api_key", "contrib/identity", []string{"prefix", "minted_by_family", "scopes"}},
+}
+
+// testAllowFirstParty names first-party resources the refusal lets through: set only by tests of a module's moves, never by an app (nil).
+var testAllowFirstParty map[string]bool
+
+// holds is whether cat has the resource of that name of the first-party module (its fields tell it from an app's own of the same name).
+func holds(cat Catalogue, name string) bool {
+	r, ok := cat[name]
+	if !ok {
+		return false
+	}
+	for _, f := range firstParty {
+		if f.name == name {
+			return !slices.ContainsFunc(f.fields, func(n string) bool { _, has := r.Fields[n]; return !has })
+		}
+	}
+	return false
 }
 
 // refuseFirstParty refuses an app that holds a resource of contrib/settings or contrib/identity: once a version is in force the engine rules
@@ -324,16 +342,7 @@ var firstParty = []struct {
 func refuseFirstParty(cat Catalogue) error {
 	var found []string
 	for _, f := range firstParty {
-		r, ok := cat[f.name]
-		if !ok {
-			continue
-		}
-		all := true
-		for _, n := range f.fields {
-			_, has := r.Fields[n]
-			all = all && has
-		}
-		if all {
+		if !testAllowFirstParty[f.name] && holds(cat, f.name) {
 			found = append(found, f.name+" ("+f.module+")")
 		}
 	}

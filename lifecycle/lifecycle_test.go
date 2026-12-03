@@ -61,6 +61,30 @@ func TestLifecycleJudgeTheOneEvaluation(t *testing.T) {
 	}
 }
 
+// Apart holds for the confirm of a setting as for the approval of a version: the confirmer is none of the proposers; a reject and an activation
+// are not asked apart.
+func TestLifecycleApartHoldsForAConfirm(t *testing.T) {
+	moves := []string{"settings.confirm", "settings.reject"}
+	m := lifecycle.Meta{Classes: map[lifecycle.Class]lifecycle.ClassRule{lifecycle.ClassOrdinary: rules(1, true, moves...)}}
+	w := []z0.Author{{Actor: "ann"}}
+	for name, tc := range map[string]struct {
+		move string
+		p    lifecycle.Principal
+		ok   bool
+	}{
+		"the proposer confirms": {"settings.confirm", person("ann"), false},
+		"a stranger confirms":   {"settings.confirm", person("bob"), true},
+		"the proposer rejects":  {"settings.reject", person("ann"), true},
+	} {
+		if got := lifecycle.Judge(m, lifecycle.ClassOrdinary, tc.move, "settings", tc.p, w) == nil; got != tc.ok {
+			t.Errorf("%s: allowed %v, want %v", name, got, tc.ok)
+		}
+	}
+	if lifecycle.Judge(m, lifecycle.ClassOrdinary, "settings.confirm", "policy", person("bob"), w) == nil {
+		t.Error("a settings move was judged as a decision of the policy module")
+	}
+}
+
 func TestLifecycleConfirmationsCountDistinctActors(t *testing.T) {
 	m := meta(nil, nil, rules(2, false, "policy.approve", "policy.activate"))
 	as := []lifecycle.Approval{person("ann"), {Actor: "ann", Via: "bot", Kind: z0.KindPerson}, person("bob"), {Actor: "x"}}

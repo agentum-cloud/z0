@@ -1,0 +1,176 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package policy
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"maps"
+	"slices"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/lifecycle"
+)
+
+// A decider is a resource whose moves decide a pending change of something other than a policy version: the module that owns the moves
+// (the "module" of "module.move" in the meta rows), the class of the change, who proposed the pending change (read from the record), whether
+// the actor proposed it, and whether a switch of the module that predates the rows still asks the confirmer to be apart.
+type decider struct {
+	module   string
+	class    lifecycle.Class
+	writers  func(old map[string]any) ([]z0.Author, bool)
+	proposer func(old map[string]any, actor, via string) bool
+	apart    func(rd z0.Reader, resource string) (bool, error)
+	edge     func(old, rec map[string]any) string
+}
+
+// deciders are the resources of the other modules whose decision moves the meta rows judge ([DecisionMoves]). A pending change of a setting
+// exists only for a high-impact key (a write of any other is in force at once), so every confirm is judged as a change that widens: the class
+// a high-impact change needs, whose need and apart the shipped meta templates set.
+var deciders = map[string]decider{"setting": {"settings", lifecycle.ClassWidens, settingWriters, settingProposer, settingApart, settingEdge}}
+
+// separateKey is the key of the switch of contrib/settings that asks the confirmer to differ from the proposers: the meta row `apart`
+// supersedes it, and a stored ON value is still honoured (this module cannot import the settings module, so the key is copied).
+const separateKey = "settings.confirm.separate_person"
+
+// settingApart is whether the stored switch separate_person is on now, read through the reader of the request's transaction: a value that does
+// not decode as a bool, or a null, reads as on (failing open would let a proposer confirm); no override in force is the default, off.
+func settingApart(rd z0.Reader, resource string) (bool, error) {
+	rows, err := rd.List(resource, 1, z0.Eq("key", separateKey))
+	if err != nil {
+		return false, err
+	}
+	if len(rows) == 0 || str(rows[0], "status") != "active" {
+		return false, nil
+	}
+	var on *bool
+	if json.Unmarshal([]byte(str(rows[0], "value")), &on) != nil || on == nil {
+		return true, nil
+	}
+	return *on, nil
+}
+
+// settingEdge is the decision move an edit of a setting makes whatever the route: a pending proposal (set or reset) that ends as none is a
+// confirm, as rejected a reject. The hook has rewritten every other field from old, so the edge is all a client chose. The write asked for
+// the move is asked again for its other edits (the value, the status) with no move: those are the move's own bookkeeping, judged with it.
+func settingEdge(old, rec map[string]any) string {
+	if p := str(old, "proposal"); p != "set" && p != "reset" {
+		return ""
+	}
+	switch str(rec, "proposal") {
+	case "none":
+		return "confirm"
+	case "rejected":
+		return "reject"
+	}
+	return ""
+}
+
+// settingProposer is whether the principal made the CURRENT proposal: the actor is the one in proposed_by and acts through the same agent
+// as proposed_via (none for none). An earlier proposer the current one replaced, and an agent that was only the via of an earlier proposal,
+// are not: their reject is a decision.
+func settingProposer(old map[string]any, actor, via string) bool {
+	return actor != "" && actor == str(old, "proposed_by") && via == str(old, "proposed_via")
+}
+
+// settingWriters are everyone who proposed to the pending change of a setting, as its record keeps them (a JSON list of ids: the person and
+// the agent of each proposal since the last decision). A list that cannot be read, is empty or holds an empty id gives false: nobody can be
+// shown apart from its writers.
+func settingWriters(old map[string]any) ([]z0.Author, bool) {
+	var ids []string
+	if json.Unmarshal([]byte(str(old, "proposers")), &ids) != nil || len(ids) == 0 || slices.Contains(ids, "") {
+		return nil, false
+	}
+	out := make([]z0.Author, 0, len(ids)+1)
+	for _, id := range ids {
+		out = append(out, z0.Author{Actor: id})
+	}
+	return append(out, z0.Author{Actor: str(old, "proposed_by"), Via: str(old, "proposed_via")}), true
+}
+
+// decide judges a request that makes a decision move of a resource of another module (the confirm or the reject of a setting) by the meta
+// rows of the version in force, with the same evaluation as an activation: the floor, the Who, the class of the change (widens: it is a high-impact setting),
+// the moves the class lets decide, the moves kept to a person, and the confirmer apart from the proposers. A table never gates the move
+// (no deny row, no missing row of its own action), and it does not gate the move's own other edits either: the edge makes the move whatever
+// the route. The table of the version in force decides only whether the principal may SEE the record (a table that does not show it makes
+// the move the 404 of an absent id, and with no table for the resource the move is closed). The proposer of a pending change may always
+// withdraw it (reject): only the floor holds for that. ok is false when the request is no such move, or the resource is an app's own that
+// only has the name of the settings module's.
+func (e *engine) decide(ctx context.Context, rd z0.Reader, resource string, req z0.Request) (d z0.Decision, ok bool, err error) {
+	dr, found := deciders[resource]
+	if !found || !holds(runningCatalogue(), resource) {
+		return z0.Decision{}, false, nil
+	}
+	if req.Move == "" {
+		req.Move = dr.edge(req.Old, req.New)
+	}
+	move := dr.module + "." + req.Move
+	if req.Move == "" || !slices.Contains(DecisionMoves, move) {
+		return z0.Decision{}, false, nil
+	}
+	st, err := loadState(rd)
+	if err != nil {
+		return z0.Deny(), true, err
+	}
+	refuse := func(reason string, args ...any) (z0.Decision, bool, error) {
+		slog.InfoContext(ctx, "policy: refused", append([]any{"resource", resource, "op", req.Op, "move", move, "reason", reason}, args...)...)
+		return z0.Deny(), true, nil
+	}
+	if st == nil {
+		return refuse("no version is in force, or the head cannot be read")
+	}
+	if !e.sees(ctx, rd, resource, req) {
+		return refuse("the table of the version in force does not show this record to the principal")
+	}
+	p := lifecycle.Principal{Actor: req.Actor, Via: req.Via, Kind: req.Kind}
+	writers, known := dr.writers(req.Old)
+	// A withdrawal: the principal made the current proposal (the actor and the agent it acted through). No one else, whatever they proposed before.
+	if req.Move == "reject" && dr.proposer(req.Old, req.Actor, req.Via) {
+		if err := lifecycle.MayDecide(lifecycle.Meta{}, p); err != nil {
+			return refuse(err.Error())
+		}
+		return z0.Allow(), true, nil
+	}
+	class, meta := dr.class, st.meta
+	sep, err := dr.apart(rd, resource)
+	if err != nil {
+		return z0.Deny(), true, err
+	}
+	if cr := meta.Classes[class]; sep && !cr.Apart { // the stored switch can only add the separation
+		meta.Classes = maps.Clone(meta.Classes)
+		cr.Apart = true
+		meta.Classes[class] = cr
+	}
+	if !known && meta.Classes[class].Apart { // the proposers cannot be read: nobody is shown apart from them
+		return refuse("the proposers of the pending change cannot be read")
+	}
+	if err := lifecycle.Judge(meta, class, move, dr.module, p, writers); err != nil {
+		return refuse(err.Error())
+	}
+	if req.Move == "confirm" && lifecycle.Need(meta, class) > 1 { // a change keeps one confirmation: it cannot gather the others
+		return refuse("confirmations_unsupported: the meta rows ask more than one confirmation of this change, which a setting cannot store yet", "need", lifecycle.Need(meta, class))
+	}
+	return z0.Allow(), true, nil
+}
+
+// sees is whether the table of the version in force lets the principal of req read the record of the request (the answer a get would give):
+// false when no table names the resource, none of its rows lets the principal read, or the record is outside what they let it read. An error of
+// the database is not an answer: the request stays refused.
+func (e *engine) sees(ctx context.Context, rd z0.Reader, resource string, req z0.Request) bool {
+	_, comp, err := e.inForce(rd)
+	id := str(req.Old, "id")
+	if err != nil || comp == nil || id == "" {
+		return false
+	}
+	f, all, ok, err := comp.visible(req, CredentialFrom(ctx))
+	if err != nil || !ok {
+		return false
+	}
+	if all {
+		return true
+	}
+	rows, err := rd.List(resource, 1, z0.Eq("id", id), f)
+	return err == nil && len(rows) == 1
+}

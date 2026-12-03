@@ -381,8 +381,8 @@ func TestDocumentAMetaRowNamesDecisionMovesOnly(t *testing.T) {
  "narrows"`, `"moves":["ghost.move"]},
  "narrows"`), cat, FaultUnknownName, "/meta/classes/ordinary/moves/0")
 	refused(t, replace(`"person_only":["policy.approve"]`, `"person_only":["policy.nothing"]`), cat, FaultUnknownName, "/meta/person_only/0")
-	// a move of another module joins with its consumer
-	refused(t, replace(`"person_only":["policy.approve"]`, `"person_only":["settings.confirm"]`), cat, FaultUnknownName, "/meta/person_only/0")
+	// a move of a module that has no consumer yet is refused
+	refused(t, replace(`"person_only":["policy.approve"]`, `"person_only":["flow.approve"]`), cat, FaultUnknownName, "/meta/person_only/0")
 }
 
 func TestDocumentNoTableDecidesTheTablesOfTheModule(t *testing.T) {

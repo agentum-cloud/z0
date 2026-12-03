@@ -35,6 +35,7 @@ const (
 // The moves a change is decided by: the vocabulary of the meta rows is "<module>.<move>", for example "policy.approve".
 const (
 	Approve  = "approve"
+	Confirm  = "confirm"
 	Activate = "activate"
 )
 
@@ -94,7 +95,7 @@ func MayDecide(m Meta, p Principal) error {
 }
 
 // Judge is the one evaluation of a decision move: nil when p may make move ("<module>.<name>") on a change of class c. The writers are those
-// of the change; for the move Approve a confirmer who shares an id (actor or agent) with a writer is refused when the class says apart.
+// of the change; for the moves Approve and Confirm a confirmer who shares an id (actor or agent) with a writer is refused when the class says apart.
 func Judge(m Meta, c Class, move, module string, p Principal, writers []z0.Author) error {
 	if err := MayDecide(m, p); err != nil {
 		return err
@@ -109,7 +110,7 @@ func Judge(m Meta, c Class, move, module string, p Principal, writers []z0.Autho
 	if !ok || !slices.Contains(cr.Moves, move) {
 		return fmt.Errorf("the meta rows do not let %q decide a change of class %q", move, c)
 	}
-	if cr.Apart && strings.HasSuffix(move, "."+Approve) && Shares(p, writers) {
+	if cr.Apart && (strings.HasSuffix(move, "."+Approve) || strings.HasSuffix(move, "."+Confirm)) && Shares(p, writers) {
 		return errors.New("a confirmer is apart from the writers of the change")
 	}
 	return nil

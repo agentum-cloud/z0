@@ -180,13 +180,7 @@ func TestEngineRefusesTheFirstPartyResourcesOfOtherModules(t *testing.T) {
 	resetCatalogue()
 }
 
-// A fixture of contrib/settings's resource and an app's own user.
-type Setting struct{ z0.Schema }
-
-func (Setting) Fields() []z0.Field {
-	return []z0.Field{z0.String("key").MaxLen(20), z0.String("value").MaxLen(20), z0.String("proposal").MaxLen(20)}
-}
-
+// An app's own user (the fixture Setting is in engine_settings_test.go).
 type User struct{ z0.Schema }
 
 func (User) Fields() []z0.Field { return []z0.Field{z0.String("email").MaxLen(20)} }

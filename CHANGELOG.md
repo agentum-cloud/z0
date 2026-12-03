@@ -4,6 +4,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## Unreleased
 
+### Changed
+
+- `contrib/settings` with `contrib/policy` (Experimental, Changed): where the policy engine rules, the confirm and the reject of a pending settings change are decision moves of the meta rows (`settings.confirm` and `settings.reject` join `policy.DecisionMoves`), judged like an activation as a change of the `widens` class; the principal who made the current proposal may always withdraw it. The table gates neither move nor the edits the hook makes with it; it decides only whether the caller can read the record (a record it does not show is the 404 of an absent id, and a resource no table names is closed). A confirm of a class that asks more than one confirmer is refused. An app that holds both is still refused at start. Upgrading: add both moves to the `widens` class of a document seeded before (and to `person_only` to keep them to persons); the shipped `z0/policy-admin` now keeps `settings.confirm` to a person (its digest follows). An app with no engine keeps the Go rules unchanged.
+
 ### Added
 
 - The examples `orders`, `outbox` and `flow` keep their policy as data (each is now a module of its own that imports `contrib/policy`): `policy/seed.json` holds the decision tables, put in force at the first start, and the Go rules are gone. Each ships a golden of the answers of its old rule for every kind of caller (an owner, another person, an agent, a service, an unknown caller, no token), which the new tables answer unchanged. They run on PostgreSQL (the memory store does not run the seed). One difference: an order with no creator (a row written outside the API) can no longer be paid, because the row `never-pay-your-own` refuses it (the old rule let the manager pay it). There is no open dev mode any more: `examples/orders` has a trial login only when `ORDERS_DEV_LOGIN` is set (a bearer token `alice` or `bob`, both persons; it refuses to start off loopback and refuses forwarded requests), and the demo logins of the examples are persons, so their policy can be changed. `examples/policy` stays the example of a Go `Policy()`.

@@ -12,7 +12,9 @@
         "apart": false,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "settings.confirm",
+          "settings.reject"
         ]
       },
       "narrows": {
@@ -20,7 +22,9 @@
         "apart": false,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "settings.confirm",
+          "settings.reject"
         ]
       },
       "widens": {
@@ -28,7 +32,9 @@
         "apart": true,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "settings.confirm",
+          "settings.reject"
         ]
       },
       "meta": {
@@ -36,13 +42,17 @@
         "apart": true,
         "moves": [
           "policy.approve",
-          "policy.activate"
+          "policy.activate",
+          "settings.confirm",
+          "settings.reject"
         ]
       }
     },
     "person_only": [
       "policy.approve",
-      "policy.activate"
+      "policy.activate",
+      "settings.confirm",
+      "settings.reject"
     ]
   }
 }

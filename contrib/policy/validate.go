@@ -518,9 +518,10 @@ func fieldInfos(r Resource) []z0.FieldInfo {
 	return out
 }
 
-// DecisionMoves are the moves a meta row may name: the moves that decide a change, each "module.move". Today they are the moves the
-// module owns; another module that decides (settings, flow) adds its own with its consumer.
-var DecisionMoves = []string{"policy.approve", "policy.activate"}
+// DecisionMoves are the moves a meta row may name: the moves that decide a change, each "module.move": a version's approval and activation,
+// and the confirm and the reject of a pending change of a setting. The meta rows of the version in force decide them, never a table. Another
+// module that decides (flow) adds its own with its consumer.
+var DecisionMoves = []string{"policy.approve", "policy.activate", "settings.confirm", "settings.reject"}
 
 // policyResources are the tables of the module itself: a table may not decide them (they are closed by their own rule).
 var policyResources = []string{"policy_version", "policy_head", "policy_approval", "policy_activation"}

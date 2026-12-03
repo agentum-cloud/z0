@@ -86,6 +86,11 @@ func (e *engine) rules(resource string) z0.Rule {
 	}
 	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 		req.Resource = resource
+		if !z0.Governing(ctx) { // a decision move of another module (the confirm of a setting) is judged by the meta rows, never by a table
+			if d, ok, err := e.decide(ctx, rd, resource, req); ok || err != nil {
+				return d, err
+			}
+		}
 		id, comp, err := e.inForce(rd)
 		switch {
 		case err != nil:

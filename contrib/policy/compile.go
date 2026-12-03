@@ -112,12 +112,24 @@ func (c *Compiled) rule(name string) z0.Rule {
 }
 
 func (p *plan) decide(req z0.Request, cr Credential) (z0.Decision, Trace, error) {
+	f, all, ok, tr, err := p.scope(req, cr)
+	switch {
+	case err != nil || !ok:
+		return z0.Deny(), tr, err
+	case all:
+		return z0.Allow(), tr, nil
+	}
+	return z0.Allow(f), tr, nil
+}
+
+// scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
+// every record, else f is what a record must satisfy.
+func (p *plan) scope(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, tr Trace, err error) {
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}
-	f := factsOf(req, p.res, cr)
-	env := p.env(f)
-	var tr Trace
+	fa := factsOf(req, p.res, cr)
+	env := p.env(fa)
 	var as, ds [][]z0.Filter
 	for i, t := range p.tables {
 		if t.Disabled {
@@ -128,15 +140,15 @@ func (p *plan) decide(req z0.Request, cr Credential) (z0.Decision, Trace, error)
 				continue
 			}
 			isDeny := r.Effect == deny
-			if !isDeny && !f.fieldsOK(r) {
+			if !isDeny && !fa.fieldsOK(r) {
 				continue
 			}
-			atoms, ok, err := p.row(env, f, p.cols[i], r, isDeny)
+			atoms, held, err := p.row(env, fa, p.cols[i], r, isDeny)
 			if err != nil {
-				return z0.Deny(), tr, err
+				return z0.Filter{}, false, false, tr, err
 			}
 			switch {
-			case !ok:
+			case !held:
 			case !isDeny:
 				tr.Allow = append(tr.Allow, r.Key)
 				as = append(as, atoms)
@@ -152,20 +164,29 @@ func (p *plan) decide(req z0.Request, cr Credential) (z0.Decision, Trace, error)
 	sort.Strings(tr.Deny)
 	sort.Strings(tr.Audit)
 	if len(as) == 0 || slices.ContainsFunc(ds, func(a []z0.Filter) bool { return len(a) == 0 }) {
-		return z0.Deny(), tr, nil // no row allows; or a deny row fires on the request alone
+		return z0.Filter{}, false, false, tr, nil // no row allows; or a deny row fires on the request alone
 	}
 	allowed, always := union(as)
 	if len(ds) == 0 {
-		if always {
-			return z0.Allow(), tr, nil
-		}
-		return z0.Allow(allowed), tr, nil
+		return allowed, always, true, tr, nil
 	}
 	if always {
 		allowed = z0.All()
 	}
 	denied, _ := union(ds)
-	return z0.Allow(z0.Unless(allowed, denied)), tr, nil
+	return z0.Unless(allowed, denied), false, true, tr, nil
+}
+
+// visible is the filter of the records the table of the resource lets the request's principal read (the request is asked as a get): ok is
+// false when the resource is closed or the principal reads none; all when every record.
+func (c *Compiled) visible(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, err error) {
+	p := c.plans[req.Resource]
+	if p == nil || p.closed != "" {
+		return z0.Filter{}, false, false, nil
+	}
+	req.Op, req.Move, req.Old, req.New = z0.OpGet, "", nil, nil
+	f, all, ok, _, err = p.scope(req, cr)
+	return f, all, ok, err
 }
 
 // union is the OR of the rows' atoms (each row the AND of its own); always is true when a row has none: it holds for every record.
