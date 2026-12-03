@@ -479,13 +479,44 @@ func TestEngineSettingsWhoOfTheMetaRowsBoundsTheDecision(t *testing.T) {
 	}
 }
 
-// A deny row of a table never gates a move the meta rows list: a deny on the action confirm and one on every kind still let the decision through.
-func TestEngineSettingsTheDenyRowsNeverGateAListedMove(t *testing.T) {
-	deny := `{"key":"no-confirm","title":"No confirm","when":{"action":{"in":["confirm","reject"]}},"effect":"deny"}`
+// A deny row of a table that fires on a move the meta rows list refuses it (a deny row only narrows, so a table never allows what the meta rows
+// do not): one on the move's action for agents refuses the confirm and the reject of an agent the meta rows let decide, a person still decides,
+// and the proposer still withdraws. (A deny row that refused every person present would be a lock-out, which the seed refuses.)
+func TestEngineSettingsADenyRowOnAListedMoveRefusesIt(t *testing.T) {
+	deny := `{"key":"no-agent-confirm","title":"No agent confirms","when":{"action":{"in":["confirm","reject"]},"kind":{"eq":"agent"}},"effect":"deny"}`
 	a := newSettingsApp(t, settingsDoc(metaSettingsOne, deny))
 	p := a.propose("ann")
+	if c := a.confirm("bot", p); c != 403 {
+		t.Fatalf("a deny row on the move let an agent confirm: %d", c)
+	}
+	if c := a.reject("bot", p); c != 403 {
+		t.Fatalf("a deny row on the move let an agent reject: %d", c)
+	}
+	if prop, _ := a.state(p); prop != "set" {
+		t.Fatalf("the refused move changed the proposal: %s", prop)
+	}
 	if c := a.confirm("bob", p); c != 200 {
-		t.Fatalf("a deny row gated the confirm: %d", c)
+		t.Fatalf("a person is not what the deny row names: %d", c)
+	}
+	code, m := a.call("bot", "POST", "/settings", `{"key":"shop.api.rate2","value":"5"}`)
+	if code != 201 {
+		t.Fatalf("an agent proposes: %d %v", code, m)
+	}
+	if c := a.reject("bot", "/settings/"+m["id"].(string)); c != 200 {
+		t.Fatalf("the proposer withdraws past a deny row: %d", c)
+	}
+}
+
+// A deny row on another action, and an audit row on the move, leave the confirm to the meta rows.
+func TestEngineSettingsADenyRowOnAnotherActionOrInAuditLeavesAListedMove(t *testing.T) {
+	for name, deny := range map[string]string{
+		"another action": `{"key":"no-delete","title":"No delete","when":{"action":{"eq":"delete"}},"effect":"deny"}`,
+		"audit":          `{"key":"watch","title":"Watch","when":{"action":{"in":["confirm","reject"]}},"effect":"deny","mode":"audit"}`,
+	} {
+		a := newSettingsApp(t, settingsDoc(metaSettingsOne, deny))
+		if c := a.confirm("bob", a.propose("ann")); c != 200 {
+			t.Errorf("%s: a confirm: %d", name, c)
+		}
 	}
 }
 
@@ -627,15 +658,14 @@ func (a *setApp) row() (id, proposal string, value *string) {
 	return id, proposal, value
 }
 
-// A table gates neither the move nor the edits the hook makes with it (the value, the status, who proposed): a deny row on patch and update,
-// a table with no patch row, and a deny row on the move itself leave a confirm and a reject the caller may read and the meta rows allow.
+// A table gates neither the move nor the edits the hook makes with it (the value, the status, who proposed) by what it says of other actions: a
+// deny row on patch and update, and a table with no patch row, leave a confirm and a reject the caller may read and the meta rows allow.
 func TestEngineSettingsATableNeverGatesAMoveItsOwnEditsOrItsName(t *testing.T) {
 	denyPatch := `{"key":"no-patch","title":"No patch","when":{"action":{"in":["update","patch"]}},"effect":"deny"}`
 	readCreate := `{"key":"rc","title":"Read and propose","when":{"action":{"in":["read","create"]}},"effect":"allow"}`
 	for name, doc := range map[string]string{
-		"a deny row on patch":    settingsDoc(metaSettingsOne, denyPatch),
-		"no patch row":           settingsRows(metaSettingsOne, readCreate),
-		"a deny row on the move": settingsDoc(metaSettingsOne, `{"key":"no-move","title":"No move","when":{"action":{"in":["confirm","reject"]}},"effect":"deny"}`),
+		"a deny row on patch": settingsDoc(metaSettingsOne, denyPatch),
+		"no patch row":        settingsRows(metaSettingsOne, readCreate),
 	} {
 		a := newSettingsApp(t, doc)
 		p := a.propose("ann")

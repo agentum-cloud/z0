@@ -1,0 +1,9 @@
+# The places of the root package and internal/ that build a z0.Request, one `file:function` per line (the scan of
+# TestEveryRequestBuilderHasACoveredCase). A line with no reason is covered by cases of TestPossibleAdmitsEveryRequestZ0Sends (the map
+# requestSiteCases next to it names them); a line with a reason cannot send a request that a rule of an authenticated principal judges.
+# A new or moved site fails the test with the line to add.
+app.go:handlerAPI
+internal/engine/noone.go:NoUserOps # the start probe asks the rule with no principal; it sends no request
+internal/engine/policy.go:request
+internal/model/vocabulary.go:Resource.Implications # asks a scope function whether a scope reads only the caller's own records: no rule is called
+rules.go:config.withRules # wraps the rule: it passes on the request it is given and builds none

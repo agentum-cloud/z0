@@ -5,16 +5,20 @@ package policy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/lifecycle"
 )
 
 // budgetSteps is the work the searches of a check may do for one resource, all of it counted: building the columns, each candidate request,
@@ -63,16 +67,18 @@ func (f finding) sortKey() string {
 // report is the report a check stores on a version. It holds no wall time and no map in an order: the same document, catalogue and version
 // in force give the same bytes (an activation runs the check again and compares).
 type report struct {
-	Digest    string         `json:"digest"`
-	Active    string         `json:"active"`
-	Trail     string         `json:"trail"`
-	Catalogue string         `json:"catalogue"`
-	Findings  []finding      `json:"findings"`
-	Widening  string         `json:"widening"`
-	Grid      []any          `json:"grid"`
-	Cases     []any          `json:"cases"`
-	LockOut   any            `json:"lock_out"`
-	Budget    map[string]any `json:"budget"`
+	Digest     string         `json:"digest"`
+	Active     string         `json:"active"`
+	Trail      string         `json:"trail"`
+	Catalogue  string         `json:"catalogue"`
+	Population string         `json:"population"`
+	Checker    string         `json:"checker"`
+	Findings   []finding      `json:"findings"`
+	Widening   string         `json:"widening"`
+	Grid       []any          `json:"grid"`
+	Cases      []any          `json:"cases"`
+	LockOut    any            `json:"lock_out"`
+	Budget     map[string]any `json:"budget"`
 }
 
 // reportMap is the report as a store reads it back: the JSON of the report decoded to maps, lists and strings, so that two checks compare
@@ -187,11 +193,17 @@ func wideningOf(fs []finding, hasActive bool) string {
 	return "pass"
 }
 
+// freshProbe, set by a test only, is called each time the whole check runs again.
+var freshProbe func()
+
 // freshCheck is the check as it stands now: the report of the document of old against the running catalogue and the version in force, with
 // the digest of the document, the version in force and the head of the trail chain (every activation moves it, so a report made before an
 // activation never matches again) and the hash of the catalogue. A finding that refuses is an error with the report in its text. The
 // report is deterministic, or no activation would match its own check.
 func freshCheck(ctx context.Context, rd z0.Reader, old map[string]any) (map[string]any, string, error) {
+	if freshProbe != nil {
+		freshProbe()
+	}
 	activeID, trail := "", ""
 	rows, err := rd.List("policy_head", 1)
 	if err != nil {
@@ -215,12 +227,14 @@ func freshCheck(ctx context.Context, rd z0.Reader, old map[string]any) (map[stri
 		return nil, "", err
 	}
 	fs, exhausted := check(runningCatalogue(), draft, activeRaw)
+	popDigest := ""
 	run := runReport{Cases: []any{}, Grid: []any{}, LockOut: map[string]any{"tested": false}}
 	if len(refusals(fs)) == 0 { // a document the check refuses is not run: its cases, grid and lock-out say nothing
 		people, given, err := populationOf(ctx)
 		if err != nil {
 			return nil, "", err
 		}
+		popDigest = populationDigest(people, given)
 		var extra []finding
 		extra, run = checkRun(runningCatalogue(), runningSchemaMap(), draft, activeRaw, people, given)
 		fs = append(fs, extra...)
@@ -229,7 +243,7 @@ func freshCheck(ctx context.Context, rd z0.Reader, old map[string]any) (map[stri
 		fs = append(fs, notSearched(exhausted)...)
 	}
 	slices.SortStableFunc(fs, func(a, b finding) int { return strings.Compare(a.sortKey(), b.sortKey()) })
-	r := report{Digest: str(old, "digest"), Active: activeID, Trail: trail, Catalogue: hash, Findings: fs, Widening: wideningOf(fs, len(activeRaw) > 0),
+	r := report{Digest: str(old, "digest"), Active: activeID, Trail: trail, Catalogue: hash, Population: popDigest, Checker: checker(), Findings: fs, Widening: wideningOf(fs, len(activeRaw) > 0),
 		Grid: run.Grid, Cases: run.Cases, LockOut: run.LockOut, Budget: map[string]any{"limit": strconv.Itoa(budgetSteps), "exhausted": exhausted}}
 	if r.Cases == nil {
 		r.Cases = []any{}
@@ -249,6 +263,101 @@ func freshCheck(ctx context.Context, rd z0.Reader, old map[string]any) (map[stri
 		return nil, "", fmt.Errorf("the check refuses this version (%s); report: %s", strings.Join(refusing, ", "), b)
 	}
 	return m, hash, nil
+}
+
+// populationDigest is the digest of the principals present as a check read them (and of whether a population was given at all): what the
+// lock-out of a report rests on besides the document, the version in force and the catalogue.
+func populationDigest(people []lifecycle.Present, given bool) string {
+	lines := make([]string, 0, len(people))
+	for _, p := range people {
+		lines = append(lines, strings.Join([]string{p.Actor, p.Via, string(p.Kind)}, "\x00"))
+	}
+	slices.Sort(lines)
+	sum := sha256.Sum256([]byte(strconv.FormatBool(given) + "\x01" + strings.Join(lines, "\x01")))
+	return hex.EncodeToString(sum[:])
+}
+
+// checker names the code that makes a check: the modules of z0 and of this one that the running binary was built from, with their versions
+// and sums, and the revision of its tree. The digests of a report cover its inputs; this covers the check itself, so a release that checks
+// otherwise (another lint rule, another search) never activates on the verdict of the release before it. It is "" when the build does not say
+// (no build information, a development version with no revision, a modified tree): then the whole check runs at every activation.
+// A variable so that a test can say what it is.
+var checker = buildChecker
+
+func buildChecker() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	return checkerOf(bi)
+}
+
+// checkerOf is [checker] for a build. A dependency (not the main module) that has no sum, a directory replace, says nothing of its code: the
+// revision of the tree is the app's, not the replaced checkout's, so an edited check could not be told: "".
+func checkerOf(bi *debug.BuildInfo) string {
+	var parts []string
+	for _, m := range append([]*debug.Module{&bi.Main}, bi.Deps...) {
+		if m.Path != "github.com/agentum-cloud/z0" && m.Path != "github.com/agentum-cloud/z0/contrib/policy" {
+			continue
+		}
+		main := m == &bi.Main
+		if m.Replace != nil {
+			m = m.Replace
+		}
+		if !main && m.Sum == "" {
+			return ""
+		}
+		parts = append(parts, m.Path+" "+m.Version+" "+m.Sum)
+	}
+	rev := ""
+	for _, s := range bi.Settings {
+		switch {
+		case s.Key == "vcs.modified" && s.Value == "true":
+			return ""
+		case s.Key == "vcs.revision":
+			rev = s.Value
+		}
+	}
+	if len(parts) == 0 || rev == "" && slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, "(devel)") || strings.HasSuffix(p, "  ") }) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n") + "\n" + rev))
+	return hex.EncodeToString(sum[:])
+}
+
+// storedCheck is the report a check stored on version old when the activation need not run the check again: the digests of its inputs (the
+// document, the version in force and the head of the trail, the catalogue, the principals present, the budget of the search) are what the
+// report holds, and every one is the same now. ok is false for anything else (a report that is missing, has no such member, was made for
+// other inputs, or holds a finding that refuses), and the activation runs the whole check as it always did: a stale report never activates.
+func storedCheck(ctx context.Context, rd z0.Reader, old map[string]any) (rep map[string]any, hash string, ok bool, err error) {
+	rep, _ = old["report"].(map[string]any)
+	if str(rep, "digest") == "" || str(rep, "digest") != str(old, "digest") || str(rep, "population") == "" || checker() == "" || str(rep, "checker") != checker() {
+		return nil, "", false, nil
+	}
+	rows, err := rd.List("policy_head", 1)
+	if err != nil || len(rows) == 0 {
+		return nil, "", false, err
+	}
+	hash, err = catalogueHash()
+	if err != nil {
+		return nil, "", false, err
+	}
+	people, given, err := populationOf(ctx)
+	if err != nil {
+		return nil, "", false, err
+	}
+	b, _ := rep["budget"].(map[string]any)
+	if str(rep, "active") != str(rows[0], "active_id") || str(rep, "trail") != str(rows[0], "trail_hash") || str(rep, "catalogue") != hash ||
+		hash != str(old, "catalogue_hash") || str(rep, "population") != populationDigest(people, given) || str(b, "limit") != strconv.Itoa(budgetSteps) {
+		return nil, "", false, nil
+	}
+	findings, _ := rep["findings"].([]any)
+	for _, f := range findings {
+		if m, _ := f.(map[string]any); str(m, "severity") == sevRefuses {
+			return nil, "", false, nil
+		}
+	}
+	return rep, hash, true, nil
 }
 
 // notSearched says a lint search stopped at its budget: the findings it would have made are not there. It informs; only the widening search

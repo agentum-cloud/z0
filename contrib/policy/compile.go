@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/lifecycle"
 )
 
 // Hash is the digest of the catalogue: the version of a check keeps it, and a version checked against another one still compiles (a ne is
@@ -131,12 +132,77 @@ func (p *plan) decide(req z0.Request, cr Credential) (z0.Decision, Trace, error)
 // scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
 // every record, else f is what a record must satisfy.
 func (p *plan) scope(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, tr Trace, err error) {
+	as, ds, tr, err := p.gather(req, cr)
+	if err != nil {
+		return z0.Filter{}, false, false, tr, err
+	}
+	if len(as) == 0 || slices.ContainsFunc(ds, func(a []z0.Filter) bool { return len(a) == 0 }) {
+		return z0.Filter{}, false, false, tr, nil // no row allows; or a deny row fires on the request alone
+	}
+	allowed, always := union(as)
+	if len(ds) == 0 {
+		return allowed, always, true, tr, nil
+	}
+	if always {
+		allowed = z0.All()
+	}
+	denied, _ := union(ds)
+	return z0.Unless(allowed, denied), false, true, tr, nil
+}
+
+// denial is what the enforced deny rows of the resource take from the request: fires is false when none holds, always when one holds for every
+// record, else f is what a record must satisfy to be taken away (z0.Unless(z0.All(), f) is what stays). A deny row only narrows: this never
+// says an allow. A resource that is closed refuses everything.
+func (c *Compiled) denial(req z0.Request, cr Credential) (f z0.Filter, fires, always bool, rows []string, err error) {
+	p := c.plans[req.Resource]
+	if p == nil || p.closed != "" {
+		return z0.Filter{}, true, true, nil, nil
+	}
+	_, ds, tr, err := p.gather(req, cr)
+	if err != nil || len(ds) == 0 {
+		return z0.Filter{}, false, false, nil, err
+	}
+	f, always = union(ds)
+	return f, true, always, tr.Deny, nil
+}
+
+// refusesPrincipal is whether an enforced deny row of the resource fires on a request of move by p, judged by what the request says of p alone
+// (the action, the kind, the actor and its chain): the population has no token and no record to read, so a row with a cell on the token, the
+// instant or a record is not counted here (the move is judged with them when it is made). A resource that is closed is a health line, not a
+// deny row: it is not counted either.
+func (c *Compiled) refusesPrincipal(resource, move string, p lifecycle.Principal) bool {
+	pl := c.plans[resource]
+	if pl == nil || pl.closed != "" {
+		return false
+	}
+	f := factsOf(z0.Request{Resource: resource, Move: move, Actor: p.Actor, Via: p.Via, Kind: p.Kind}, pl.res, Credential{})
+	for i, t := range pl.tables {
+		if t.Disabled || t.Mode == audit {
+			continue
+		}
+		for _, r := range t.Rows {
+			if r.Disabled || r.Effect != deny || r.Mode == audit {
+				continue
+			}
+			if !slices.ContainsFunc(r.When, func(cell Cell) bool {
+				cc := pl.cols[i][cell.Column]
+				known := cc.kind != "writers" && (cc.Source == srcActor || cc.Source == srcRequest && slices.Contains([]string{"action", "kind", "anonymous"}, cc.Field))
+				return !known || f.resolve(cc, cell).unknown || f.requestTri(cc, cell) == triFalse
+			}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// gather is the allow rows and the enforced deny rows that hold for the request, each as the filters of its record cells, and the trace.
+func (p *plan) gather(req z0.Request, cr Credential) (as, ds [][]z0.Filter, tr Trace, err error) {
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}
 	fa := factsOf(req, p.res, cr)
 	env := p.env(fa)
-	var as, ds [][]z0.Filter
 	for i, t := range p.tables {
 		if t.Disabled {
 			continue
@@ -151,7 +217,7 @@ func (p *plan) scope(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, 
 			}
 			atoms, held, err := p.row(env, fa, p.cols[i], r, isDeny)
 			if err != nil {
-				return z0.Filter{}, false, false, tr, err
+				return nil, nil, tr, err
 			}
 			switch {
 			case !held:
@@ -169,18 +235,7 @@ func (p *plan) scope(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, 
 	sort.Strings(tr.Allow)
 	sort.Strings(tr.Deny)
 	sort.Strings(tr.Audit)
-	if len(as) == 0 || slices.ContainsFunc(ds, func(a []z0.Filter) bool { return len(a) == 0 }) {
-		return z0.Filter{}, false, false, tr, nil // no row allows; or a deny row fires on the request alone
-	}
-	allowed, always := union(as)
-	if len(ds) == 0 {
-		return allowed, always, true, tr, nil
-	}
-	if always {
-		allowed = z0.All()
-	}
-	denied, _ := union(ds)
-	return z0.Unless(allowed, denied), false, true, tr, nil
+	return as, ds, tr, nil
 }
 
 // visible is the filter of the records the table of the resource lets the request's principal read (the request is asked as a get): ok is

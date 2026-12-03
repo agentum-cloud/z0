@@ -105,6 +105,18 @@ func doorVerify(_ context.Context, tok string) (z0.Principal, error) {
 	return p, nil
 }
 
+// doorCases are the requests TestPossibleAdmitsEveryRequestZ0Sends plays, each under its name.
+var doorCases = []string{"token person", "token agent", "token service", "token nokind", "token delegated", "token system", "visitor", "no sign-in", "system",
+	"handler actor", "handler principal", "empty principal", "empty principal via", "empty principal none"}
+
+// requestSiteCases are the cases of doorCases that play each place of testdata/request_sites.txt that builds an authenticated request: the REST
+// door, the batch, the HTTP and the stdio mcp door and the inner write of a Hook all reach z0 through the one builder `request`, so every case
+// of a token or a visitor stands for them; the handler's write-back and the outbox handler's api are the `handlerAPI` cases; the start probe sends none.
+var requestSiteCases = map[string][]string{
+	"internal/engine/policy.go:request": {"token person", "token agent", "token service", "token nokind", "token delegated", "token system", "visitor", "no sign-in"},
+	"app.go:handlerAPI":                 {"system", "handler actor", "handler principal", "empty principal", "empty principal via", "empty principal none"},
+}
+
 func TestPossibleAdmitsEveryRequestZ0Sends(t *testing.T) {
 	// a create names its class in its label; the one list is the visitor's
 	fixture.Set(func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
@@ -205,11 +217,9 @@ func TestPossibleAdmitsEveryRequestZ0Sends(t *testing.T) {
 	t.Cleanup(osrv.Close)
 	call(osrv.URL, "no sign-in", "POST", "/items", "")
 
-	want := []string{"token person", "token agent", "token service", "token nokind", "token delegated", "token system", "visitor", "no sign-in", "system",
-		"handler actor", "handler principal", "empty principal", "empty principal via", "empty principal none"}
 	sentMu.Lock()
 	defer sentMu.Unlock()
-	for _, name := range want {
+	for _, name := range doorCases {
 		s, ok := sentBy[name]
 		if !ok {
 			t.Errorf("%s: no request reached the rule", name)

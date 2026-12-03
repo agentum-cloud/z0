@@ -27,7 +27,7 @@ func prov(name string, params map[string]any) Provenance {
 	if slices.Contains([]string{"person-only", "four-eyes", "policy-admin"}, name) && params["admins"] == nil && params["anyone"] == nil {
 		params = map[string]any{"anyone": true} // most tests do not look at who: no admins named, every person
 	}
-	return Provenance{Name: "z0/" + name, Version: 1, Parameters: params}
+	return Provenance{Name: "z0/" + name, Version: shipped()["z0/"+name].Version, Parameters: params}
 }
 
 func names(ns ...string) []any {

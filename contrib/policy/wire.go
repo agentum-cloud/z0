@@ -110,7 +110,7 @@ func (e *engine) rules(resource string) z0.Rule {
 				return z0.Decision{}, z0.ErrUngoverned
 			}
 		}
-		if !z0.Governing(ctx) { // a decision move of another module (the confirm of a setting) is judged by the meta rows, never by a table
+		if !z0.Governing(ctx) { // a decision move of another module (the confirm of a setting) is judged by the meta rows and the deny rows of the tables, never allowed by a table
 			if d, ok, err := e.decide(ctx, rd, resource, req); ok || err != nil {
 				return d, err
 			}

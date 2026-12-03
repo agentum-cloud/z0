@@ -5,6 +5,7 @@ package policy
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,9 +56,8 @@ func evalDoc(t *testing.T, d Document, res string, op z0.Op, move string, req z0
 	return a.Allow
 }
 
-// TestDocumentEvalSettingsApprovalDenyRowsBeatAnExtraAllowRow tests the document evaluator (Document.Eval, the check, a flow run's step), not
-// the engine: under the engine the confirm and the reject of the setting resource are judged by the meta rows, see
-// TestEngineSettingsApprovalTablesAreInertForTheSettingsMoves. Another table that allows a confirm or a reject to a service, an agent, a person
+// TestDocumentEvalSettingsApprovalDenyRowsBeatAnExtraAllowRow tests the document evaluator (Document.Eval, the check, a flow run's step); the
+// engine reads the same deny rows for the confirm and the reject of the setting resource, see TestEngineSettingsApprovalDenyRowsRefuseTheSettingsMoves. Another table that allows a confirm or a reject to a service, an agent, a person
 // through an agent, or to every caller, does not make Eval allow it to anyone but a person who acts for themselves.
 func TestDocumentEvalSettingsApprovalDenyRowsBeatAnExtraAllowRow(t *testing.T) {
 	_, b := expandDoc(t, prov("settings-approval", nil), prov("person-only", nil))
@@ -122,13 +122,13 @@ func TestDocumentEvalSettingsApprovalDenyRowDoesNotBlockReadsOrOtherActions(t *t
 	}
 }
 
-// TestEngineSettingsApprovalTablesAreInertForTheSettingsMoves pins where the guarantee lives for the resource of contrib/settings: the engine
-// judges settings.confirm and settings.reject by the meta rows alone, so the person rows of z0/settings-approval do not run for them. With the
-// tables in force and meta rows that list the moves without person_only an agent, and a person through an agent, confirm; with person_only
-// listed they get 403. The proposer withdraws its own proposal either way.
-func TestEngineSettingsApprovalTablesAreInertForTheSettingsMoves(t *testing.T) {
+// TestEngineSettingsApprovalDenyRowsRefuseTheSettingsMoves pins where the guarantee lives for the resource of contrib/settings: the engine
+// judges settings.confirm and settings.reject by the meta rows AND the deny rows of z0/settings-approval, so with meta rows that list the
+// moves without person_only an agent, and a person through an agent, are still refused by the deny rows; with those two rows taken out they
+// confirm (the meta rows allow it, a table never allows). A person who acts for themselves confirms either way, and the proposer withdraws.
+func TestEngineSettingsApprovalDenyRowsRefuseTheSettingsMoves(t *testing.T) {
 	_, b := expandDoc(t, prov("settings-approval", map[string]any{"resource": "setting"}), prov("person-only", nil))
-	seedWith := func(meta string) string {
+	seedWith := func(meta string, dropDeny bool) string {
 		var m map[string]any
 		if err := json.Unmarshal(b, &m); err != nil {
 			t.Fatal(err)
@@ -139,6 +139,18 @@ func TestEngineSettingsApprovalTablesAreInertForTheSettingsMoves(t *testing.T) {
 		}
 		m["meta"] = rows
 		delete(m, "templates")
+		if dropDeny {
+			for _, tb := range m["tables"].([]any) {
+				tb := tb.(map[string]any)
+				var keep []any
+				for _, r := range tb["rows"].([]any) {
+					if r := r.(map[string]any); r["effect"] != "deny" || !strings.HasSuffix(r["key"].(string), "decides") {
+						keep = append(keep, r)
+					}
+				}
+				tb["rows"] = keep
+			}
+		}
 		seed, err := json.Marshal(m)
 		if err != nil {
 			t.Fatal(err)
@@ -156,30 +168,29 @@ func TestEngineSettingsApprovalTablesAreInertForTheSettingsMoves(t *testing.T) {
 		}
 		return "/settings/" + m["id"].(string)
 	}
-	open := newSettingsAppWith(t, seedWith(metaSettingsOne), true, scopes)
-	for _, tok := range []string{"bot", "viaann"} {
-		if c := open.confirm(tok, proposeBy(open, "ann")); c != 200 {
-			t.Errorf("no person_only: %s confirms, the table rows are inert: %d, want 200", tok, c)
+	for name, seed := range map[string]string{"no person_only": seedWith(metaSettingsOne, false), "person_only": seedWith(metaSettingsFour, false)} {
+		a := newSettingsAppWith(t, seed, true, scopes)
+		p := proposeBy(a, "ann")
+		for _, tok := range []string{"bot", "viaann"} {
+			if c := a.confirm(tok, p); c != 403 {
+				t.Errorf("%s: %s confirms past the deny rows: %d, want 403", name, tok, c)
+			}
+			if c := a.reject(tok, p); c != 403 {
+				t.Errorf("%s: %s rejects past the deny rows: %d, want 403", name, tok, c)
+			}
 		}
-	}
-	if c := open.reject("bot", proposeBy(open, "bot")); c != 200 {
-		t.Errorf("an agent withdraws its own proposal: %d, want 200", c)
+		if c := a.confirm("bob", p); c != 200 {
+			t.Errorf("%s: a person who acts for themselves confirms: %d, want 200", name, c)
+		}
+		if c := a.reject("bot", proposeBy(a, "bot")); c != 200 {
+			t.Errorf("%s: an agent withdraws its own proposal: %d, want 200", name, c)
+		}
 	}
 
-	kept := newSettingsAppWith(t, seedWith(metaSettingsFour), true, scopes)
-	p := proposeBy(kept, "ann")
+	bare := newSettingsAppWith(t, seedWith(metaSettingsOne, true), true, scopes) // the meta rows allow, no row denies
 	for _, tok := range []string{"bot", "viaann"} {
-		if c := kept.confirm(tok, p); c != 403 {
-			t.Errorf("person_only lists the move: %s confirms: %d, want 403", tok, c)
+		if c := bare.confirm(tok, proposeBy(bare, "ann")); c != 200 {
+			t.Errorf("no deny row, no person_only: %s confirms: %d, want 200", tok, c)
 		}
-		if c := kept.reject(tok, p); c != 403 {
-			t.Errorf("person_only lists the move: %s rejects: %d, want 403", tok, c)
-		}
-	}
-	if c := kept.confirm("bob", p); c != 200 {
-		t.Errorf("a person who acts for themselves confirms: %d, want 200", c)
-	}
-	if c := kept.reject("bot", proposeBy(kept, "bot")); c != 200 {
-		t.Errorf("an agent withdraws its own proposal where person_only lists the move: %d, want 200", c)
 	}
 }

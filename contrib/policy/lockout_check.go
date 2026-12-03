@@ -5,6 +5,8 @@ package policy
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/agentum-cloud/z0"
@@ -43,6 +45,36 @@ func lockOutFindings(m lifecycle.Meta, people []lifecycle.Present) []finding {
 	return nil
 }
 
+// denyLockOut is the lock-out the deny rows make on a decision move of another module (the confirm of a setting): the meta rows let some
+// principal present confirm, and an enforced deny row of the document's tables refuses every one of them. A document whose meta rows let nobody
+// confirm is not read here (that is the meta rows' own, as before); a deny row that needs a token or a record is not counted (the move is judged
+// with them), so this finds only what the principals' own kind and chain already close. The way back is a version that drops the row.
+func denyLockOut(cat Catalogue, d Document, people []lifecycle.Present) []finding {
+	m, c := toMeta(d.Meta), Compile(d, cat, "")
+	var out []finding
+	for _, resource := range slices.Sorted(maps.Keys(deciders)) {
+		dr := deciders[resource]
+		if !holds(cat, resource) || !c.Governs(resource) {
+			continue
+		}
+		candidates, free := 0, 0
+		for _, p := range people {
+			if lifecycle.Judge(m, dr.class, dr.module+".confirm", dr.module, p, nil) != nil {
+				continue
+			}
+			candidates++
+			if !c.refusesPrincipal(resource, "confirm", p) {
+				free++
+			}
+		}
+		if candidates > 0 && free == 0 {
+			out = append(out, finding{Code: "lock_out", Severity: severityOf["lock_out"], Pointer: "/tables", Resource: resource,
+				Detail: "an enforced deny row refuses " + dr.module + ".confirm to every principal present that the meta rows let confirm (" + strconv.Itoa(candidates) + "): a pending change of " + resource + " could not be confirmed"})
+		}
+	}
+	return out
+}
+
 // checkRun is what a check adds to the lint: the lock-out of the document's meta rows, its cases and the grid. It reads nothing but its
 // arguments. people nil says no population was given: the lock-out is then not tested (the report says so), and an activation still needs one.
 func checkRun(cat Catalogue, schemas map[string]z0.Interface, draft, active []byte, people []lifecycle.Present, tested bool) (fs []finding, r runReport) {
@@ -62,6 +94,7 @@ func checkRun(cat Catalogue, schemas map[string]z0.Interface, draft, active []by
 	if tested {
 		r.LockOut["present"] = strconv.Itoa(len(people)) // a report holds no number: a JSON value of strings, lists and maps
 		fs = append(fs, lockOutFindings(toMeta(d.Meta), people)...)
+		fs = append(fs, denyLockOut(cat, d, people)...)
 	}
 	return fs, r
 }

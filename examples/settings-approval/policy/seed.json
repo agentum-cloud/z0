@@ -84,7 +84,7 @@
      "title": "Acts for themselves"
     }
    ],
-   "description": "Confirm and reject want a token of kind person with an empty chain: a person through an agent, an agent, a service and a request with no actor are refused, by two deny rows that beat an allow row of another table. A table judges a resource of your own with moves named confirm and reject, Eval and a flow step; the settings resource of contrib/settings is judged by the meta rows alone (person_only, which the shipped meta templates set; the proposer may always withdraw).",
+   "description": "Confirm and reject want a token of kind person with an empty chain: a person through an agent, an agent, a service and a request with no actor are refused, by two deny rows that beat an allow row of another table. The settings resource of contrib/settings, a resource of your own with moves named confirm and reject, Eval and a flow step are all judged by them, besides the meta rows (person_only); the proposer may always withdraw.",
    "key": "settings-approval-setting",
    "resource": "setting",
    "rows": [
@@ -235,7 +235,7 @@
    "parameters": {
     "resource": "setting"
    },
-   "version": 1
+   "version": 2
   }
  ]
 }

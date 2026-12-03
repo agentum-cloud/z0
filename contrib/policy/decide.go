@@ -108,11 +108,12 @@ func settingWriters(old map[string]any) ([]z0.Author, bool) {
 
 // decide judges a request that makes a decision move of a resource of another module (the confirm or the reject of a setting) by the meta
 // rows of the version in force, with the same evaluation as an activation: the floor, the Who, the class of the change (widens: it is a high-impact setting),
-// the moves the class lets decide, the moves kept to a person, and the confirmer apart from the proposers. A table never gates the move
-// (no deny row, no missing row of its own action), and it does not gate the move's own other edits either: the edge makes the move whatever
-// the route. The table of the version in force decides only whether the principal may SEE the record (a table that does not show it makes
-// the move the 404 of an absent id, and with no table for the resource the move is closed). The proposer of a pending change may always
-// withdraw it (reject): only the floor holds for that. ok is false when the request is no such move, or the resource is an app's own that
+// the moves the class lets decide, the moves kept to a person, and the confirmer apart from the proposers. A table never ALLOWS the move (no
+// allow row, and no missing row of its own action, matters), but an enforced deny row of it that fires on the move (its action is the move's,
+// whatever the route: the edge makes the move, and the move's own other edits are asked with it) refuses it: a deny row only narrows. The table
+// of the version in force also decides whether the principal may SEE the record (a table that does not show it makes the move the 404 of an
+// absent id, and with no table for the resource the move is closed). The proposer of a pending change may always withdraw it (reject): only
+// the floor holds for that, no deny row either. ok is false when the request is no such move, or the resource is an app's own that
 // only has the name of the settings module's.
 func (e *engine) decide(ctx context.Context, rd z0.Reader, resource string, req z0.Request) (d z0.Decision, ok bool, err error) {
 	dr, found := judged(resource)
@@ -171,7 +172,36 @@ func (e *engine) decide(ctx context.Context, rd z0.Reader, resource string, req 
 	if req.Move == "confirm" && lifecycle.Need(meta, class) > 1 { // a change keeps one confirmation: it cannot gather the others
 		return refuse("confirmations_unsupported: the meta rows ask more than one confirmation of this change, which a setting cannot store yet", "need", lifecycle.Need(meta, class))
 	}
+	rows, err := e.denied(ctx, rd, resource, req)
+	switch {
+	case err != nil:
+		return z0.Deny(), true, err
+	case rows != nil:
+		return refuse("an enforced deny row of the tables of the version in force fires on this move", "rows", rows)
+	}
 	return z0.Allow(), true, nil
+}
+
+// denied is the keys of the enforced deny rows of the version in force that fire on the move of req for its principal and the record it
+// decides (nil when none does). A deny row only narrows: a move the meta rows allow is refused by one, and no row of a table ever allows it.
+// A deny row that holds for some records is applied to this one by the store, the way a get is; a NULL on a deny cell denies.
+func (e *engine) denied(ctx context.Context, rd z0.Reader, resource string, req z0.Request) ([]string, error) {
+	_, comp, err := e.inForce(rd)
+	if err != nil || comp == nil {
+		return []string{"(no version)"}, err // sees refused first: a version that cannot be read stays a refusal
+	}
+	f, fires, always, rows, err := comp.denial(req, CredentialFrom(ctx))
+	switch {
+	case err != nil || !fires:
+		return nil, err
+	case always:
+		return append([]string{}, rows...), nil
+	}
+	hit, err := rd.List(resource, 1, z0.Eq("id", str(req.Old, "id")), z0.Unless(z0.All(), f))
+	if err != nil || len(hit) == 1 {
+		return nil, err
+	}
+	return append([]string{}, rows...), nil // the record is outside what the deny rows leave
 }
 
 // sees is whether the table of the version in force lets the principal of req read the record of the request (the answer a get would give):

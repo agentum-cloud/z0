@@ -42,6 +42,9 @@ func Seed(ctx context.Context, tx pgx.Tx, document []byte, reason string) error 
 	if err := lifecycle.LockOut(toMeta(doc.Meta), module, people); err != nil {
 		return err
 	}
+	if fs := denyLockOut(cat, doc, people); len(fs) > 0 {
+		return errors.New(fs[0].Detail)
+	}
 	var headID *string
 	var active *string
 	switch err := tx.QueryRow(ctx, `SELECT id::text, active_id::text FROM policy_head WHERE deleted_at IS NULL FOR UPDATE`).Scan(&headID, &active); {

@@ -480,9 +480,20 @@ func versionMove(ctx context.Context, req z0.Request, rec map[string]any) error 
 	if ok, err := authorize(ctx, rd, req); err != nil || !ok {
 		return err // refused: the rule says so after the hook, with no reason given
 	}
-	report, hash, err := freshCheck(ctx, rd, req.Old)
-	if err != nil {
-		return err
+	var (
+		report map[string]any
+		hash   string
+		ok     bool
+	)
+	if req.Move == "activate" { // the activation compares the digests of the inputs of the stored report and keeps its verdict when they are the same
+		if report, hash, ok, err = storedCheck(ctx, rd, req.Old); err != nil {
+			return err
+		}
+	}
+	if !ok {
+		if report, hash, err = freshCheck(ctx, rd, req.Old); err != nil {
+			return err
+		}
 	}
 	if req.Move == "check" {
 		rec["report"], rec["catalogue_hash"] = report, hash
