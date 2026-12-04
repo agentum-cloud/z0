@@ -207,6 +207,9 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	ms, merrs := moves(v, r.Name, w)
 	r.Moves, errs = ms, append(errs, merrs...)
+	if a, ok := v.(interface{ ScopeActions() []string }); ok {
+		r.ScopeActions = slices.Clone(a.ScopeActions())
+	}
 	if h, ok := v.(interface{ Hook() Hook }); ok {
 		r.Hook = h.Hook()
 		if r.Hook == nil {

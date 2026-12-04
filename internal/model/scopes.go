@@ -13,12 +13,15 @@ import (
 // them. The names come from the declaration and nothing else; every scope of a resource implies its read, a "create" only of the
 // records its holder created, and none the read of a Secret (a Secret is cut at every exit, whatever the scope).
 
-// ScopeNames are the scope names of r: "<plural>:read", ":create", ":update", ":delete", ":restore" and one for each declared move
-// (":" and its name).
+// ScopeNames are the scope names of r: "<plural>:read", ":create", ":update", ":delete", ":restore", one for each declared move
+// (":" and its name) and one for each of its ScopeActions.
 func (r Resource) ScopeNames() []string {
 	out := []string{r.Plural + ":read", r.Plural + ":create", r.Plural + ":update", r.Plural + ":delete", r.Plural + ":restore"}
 	for _, m := range r.Moves {
 		out = append(out, r.Plural+":"+m.Name)
+	}
+	for _, a := range r.ScopeActions {
+		out = append(out, r.Plural+":"+a)
 	}
 	return out
 }
@@ -40,7 +43,7 @@ func HoldsScope(held []string, want string) bool {
 func (r Resource) scopeOf(req Request) string { return r.scopeFor(req.Op, req.Move) }
 
 // scopeFor is the scope an operation of r needs, and the one function that names it, for the check of a request and for the
-// catalogue: the read for a get and a list, the move's name for a write that is a move, else the verb of its operation (a patch is
+// catalogue: the read for a get and a list, the move's (or action's) name for a write that is one, else the verb of its operation (a patch is
 // an update).
 func (r Resource) scopeFor(op Op, move string) string {
 	p := r.Plural + ":"
@@ -48,7 +51,7 @@ func (r Resource) scopeFor(op Op, move string) string {
 	case OpCreate:
 		return p + "create"
 	case OpUpdate, OpPatch:
-		if _, ok := r.MoveByName(move); ok {
+		if _, ok := r.MoveByName(move); ok || slices.Contains(r.ScopeActions, move) {
 			return p + move
 		}
 		return p + "update"

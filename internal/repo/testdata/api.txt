@@ -550,6 +550,8 @@ func WithoutInternal(ctx context.Context) context.Context
 
 func WithoutMCP() Option
 
+func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) bool
+
 type Writer = model.Writer
 
 type Writer interface {

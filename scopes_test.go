@@ -13,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
 )
 
 // scopeToken is the verifier of these tests: the token is the base64 of "<actor>|<scopes separated by spaces>"; an actor that starts
@@ -313,5 +316,35 @@ func TestTheScopeCheckHoldsOnMCP(t *testing.T) {
 	href := hrefOf(t, cs, "/purchases")
 	if got := refusedRun(t, cs, map[string]any{"href": href, "control": "create", "input": map[string]any{}}); got.Status != 403 || got.Document["code"] != "insufficient_scope" || got.Document["scope"] != "purchases:create" {
 		t.Errorf("the refusal: %v", got)
+	}
+}
+
+type badAction struct{ Schema }
+
+func (badAction) Fields() []Field        { return []Field{String("name")} }
+func (badAction) ScopeActions() []string { return []string{"update"} }
+
+// TestAScopeActionIsNoOperationOrMove: a ScopeActions name that every resource already has would give two actions one scope.
+func TestAScopeActionIsNoOperationOrMove(t *testing.T) {
+	if _, err := Scopes([]Interface{badAction{}}); err == nil || !strings.Contains(err.Error(), `action "update"`) {
+		t.Fatalf("err = %v, want the refusal of the action", err)
+	}
+}
+
+// TestAScopeRefusalOfAQuestionIsAnsweredAsTheAPIDoes: only a refusal for scopes is written.
+func TestAScopeRefusalOfAQuestionIsAnsweredAsTheAPIDoes(t *testing.T) {
+	r := httptest.NewRequest("POST", "/x", nil)
+	for _, err := range []error{nil, ErrForbidden, &model.Refusal{Resource: "x"}} {
+		w := httptest.NewRecorder()
+		if WriteInsufficientScope(w, r, err) || w.Body.Len() > 0 {
+			t.Errorf("%v: written", err)
+		}
+	}
+	w := httptest.NewRecorder()
+	r = r.WithContext(rest.WithMetadata(r.Context(), "https://a.test/meta"))
+	if !WriteInsufficientScope(w, r, &model.Refusal{Resource: "x", Scopes: []string{"xs:go"}}) || w.Code != http.StatusForbidden ||
+		!strings.Contains(w.Body.String(), `"scope":"xs:go"`) ||
+		w.Header().Get("WWW-Authenticate") != `Bearer error="insufficient_scope", scope="xs:go", resource_metadata="https://a.test/meta"` {
+		t.Errorf("%d %v %s", w.Code, w.Header(), w.Body)
 	}
 }

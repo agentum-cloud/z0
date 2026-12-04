@@ -256,6 +256,20 @@ func WithMetadata(ctx context.Context, url string, scopes ...string) context.Con
 	return context.WithValue(ctx, metadataKey{}, metadata{url, scopes})
 }
 
+// stepUp sets the challenge that asks for scopes (under WithAuth) and returns the members of the problem that names them.
+func stepUp(w http.ResponseWriter, req *http.Request, scopes []string) map[string]any {
+	if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
+		w.Header().Set("WWW-Authenticate", BearerChallenge(codeInsufficientScope, m.url, scopes))
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	return map[string]any{"scope": strings.Join(scopes, " ")}
+}
+
+// InsufficientScope answers 403 insufficient_scope for scopes, as a refusal of the API does.
+func InsufficientScope(w http.ResponseWriter, req *http.Request, scopes []string) {
+	problemWith(w, http.StatusForbidden, codeInsufficientScope, textInsufficientScope, stepUp(w, req, scopes))
+}
+
 // forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule or a hook returned
 // z0.InsufficientScope; model.Refusal.Scopes holds them valid) is the code insufficient_scope with the member scope, and, under
 // WithAuth, the challenge of RFC 6750 section 3.1 that lets a client ask for them. The engine has already turned a refusal of a
@@ -277,12 +291,7 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 		extra = map[string]any{"decision": ref.Why.Decision, "row": ref.Why.Row}
 	}
 	if refused && len(ref.Scopes) > 0 {
-		scope := strings.Join(ref.Scopes, " ")
-		code, detail, extra = codeInsufficientScope, textInsufficientScope, map[string]any{"scope": scope}
-		if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
-			w.Header().Set("WWW-Authenticate", BearerChallenge(codeInsufficientScope, m.url, ref.Scopes))
-			w.Header().Set("Cache-Control", "no-store")
-		}
+		code, detail, extra = codeInsufficientScope, textInsufficientScope, stepUp(w, req, ref.Scopes)
 	}
 	if items := errorItems(err, status, code, detail); items != nil {
 		if extra == nil {

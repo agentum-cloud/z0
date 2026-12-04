@@ -5,11 +5,14 @@ package z0
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
 )
 
 // ErrForbidden matches the error of a question [Allowed] answers no to: errors.Is(err, z0.ErrForbidden) (Experimental).
@@ -51,6 +54,18 @@ func Allowed(ctx context.Context, req Request, p Principal) error {
 	}
 	// the rule meets p in a context of its own: marked, so no request runs from it as p, and with no Reader and no Writer of a hook
 	return ask(authConfig{}.into(model.WithHookWriter(model.WithReader(model.WithQuestion(model.WithoutScopeCheck(ctx)), nil), nil), p), req)
+}
+
+// WriteInsufficientScope answers r when err, an error of [Allowed], refuses for scopes the token lacks: the 403 insufficient_scope the
+// API gives, with the scope member and, under WithAuth, the WWW-Authenticate challenge; r is the request being served. It writes nothing
+// and says false for any other error. For a route a module serves itself (Experimental).
+func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) bool {
+	ref, ok := errors.AsType[*model.Refusal](err)
+	if !ok || len(ref.Scopes) == 0 {
+		return false
+	}
+	rest.InsufficientScope(w, r, ref.Scopes)
+	return true
 }
 
 // ask is the Asker of the app outside a hook: the rules are asked in a read-only snapshot of the store.

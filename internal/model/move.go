@@ -130,8 +130,8 @@ func (r Resource) MoveByName(name string) (Move, bool) {
 // fileWords are the last words of the paths of a File field (upload now, download and open for the read of its bytes): no move of a resource with a File field takes one.
 var fileWords = []string{"upload", "download", "open"}
 
-// checkMoves is the faults of the moves of r: a name that is reserved or repeated, a field that is no Enum, a value outside the
-// Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is not a mutable field of the record.
+// checkMoves is the faults of the actions of r (a name that is reserved, repeated or a move's) and of its moves: a name that is
+// reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is not a mutable field of the record.
 func (r Resource) checkMoves() (ps []*Problem) {
 	for _, f := range r.Fields {
 		if f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name }) {
@@ -205,6 +205,12 @@ func (r Resource) checkMoves() (ps []*Problem) {
 				fault("Input %q is the field of another move", name)
 			}
 		}
+	}
+	for _, a := range r.ScopeActions {
+		if !ident.MatchString(a) || slices.Contains(ReservedMoves, a) || seen[a] {
+			ps = append(ps, bad(r.Name, "", "resource %q: action %q: the name must match %s and be no operation, move or other action", r.Name, a, ident))
+		}
+		seen[a] = true
 	}
 	return ps
 }

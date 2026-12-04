@@ -92,7 +92,8 @@ owners of `WithOwners`, with a row of `z0_operator_log`; other tables stay. It n
 
 `POST /decisions/{id}/evaluate` (with the decision tables of `policy.Decisions`; Experimental) computes a table and writes nothing. It
 needs a token; who may ask is a row of the permission table of `decision` with `$request.action` `evaluate` (a token whose scopes are
-checked needs `decisions:evaluate`). It is in `/openapi.json`, not on `/mcp` or `/batch`.
+checked needs `decisions:evaluate`, with `decision_versions:read` for a `version_id` and the read of the resource for a `record_id`;
+without `decisions:evaluate` the answer is the API's 403 `insufficient_scope` with its challenge). It is in `/openapi.json`, not on `/mcp` or `/batch`.
 
 | | Body | Answer 200 |
 |---|---|---|

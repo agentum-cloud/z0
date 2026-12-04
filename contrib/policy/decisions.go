@@ -27,6 +27,9 @@ func (Decision) Fields() []z0.Field {
 	}
 }
 
+// ScopeActions gives evaluate, which is no move, its own scope: "decisions:evaluate".
+func (Decision) ScopeActions() []string { return []string{"evaluate"} }
+
 // Hook refuses a resource the app has not, and a client's write of active_version_id.
 func (Decision) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, rec map[string]any) error {

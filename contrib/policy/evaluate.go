@@ -106,6 +106,7 @@ func (j *judge) routes(next http.Handler) http.Handler {
 			case failed(w, seen):
 			case seen != nil:
 				notFound(w)
+			case z0.WriteInsufficientScope(w, r, err): // the rule allows; the token lacks decisions:evaluate
 			case why.decision != "": // a closed resource has no table to name
 				slog.WarnContext(r.Context(), "evaluate: refused", "decision", why.decision, "row", why.row, "version_id", why.version)
 				problem(w, http.StatusForbidden, why.code, "not allowed", map[string]any{"decision": why.decision, "row": why.row})

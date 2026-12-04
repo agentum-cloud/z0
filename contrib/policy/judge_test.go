@@ -23,7 +23,9 @@ type ruledApp struct {
 	open *atomic.Bool
 }
 
-func newJudged(t *testing.T) ruledApp {
+func newJudged(t *testing.T) ruledApp { t.Helper(); return newJudgedBy(t, verify) }
+
+func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principal, error)) ruledApp {
 	t.Helper()
 	resetCatalogue()
 	schemas, _, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}})
@@ -31,7 +33,7 @@ func newJudged(t *testing.T) ruledApp {
 		t.Fatal(err)
 	}
 	j, open := newJudge(schemas), &atomic.Bool{}
-	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithMiddleware(j.routes), z0.WithRules(func(resource string) z0.Rule {
+	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(j.routes), z0.WithRules(func(resource string) z0.Rule {
 		rule := j.rules(resource)
 		return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 			if open.Load() {

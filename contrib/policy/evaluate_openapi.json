@@ -14,7 +14,7 @@
      "200": {"description": "the answer of the table; a deny is a 200", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/decision_evaluation"}}}},
      "400": {"description": "invalid_body", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
      "401": {"description": "no token, or a token that is refused", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
-     "403": {"description": "the caller may not evaluate this decision: forbidden or undetermined, with decision and row", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
+     "403": {"description": "the caller may not evaluate this decision: forbidden or undetermined, with decision and row; or insufficient_scope, with scope: the token lacks decisions:evaluate", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
      "404": {"description": "not_found: the decision, the version or the record is not there for the caller", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
      "422": {"description": "undetermined: the table cannot be computed, with decision, row and version_id", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
      "500": {"description": "internal_error", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}}
