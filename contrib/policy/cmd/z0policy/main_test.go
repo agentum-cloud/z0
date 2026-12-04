@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
 )
 
 // TestInitMigrationsPrintsTheSQLOfTheModule: every file of policy.Migrations, in order, nothing else.
