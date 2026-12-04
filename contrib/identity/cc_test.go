@@ -186,7 +186,7 @@ func TestClientCredentialsScopeAndResource_Spec_RFC8707_2(t *testing.T) {
 	m, pool, _ := pm(t)
 	api := rs(t, pool, rsA)
 	c, actor := machine(t, m, nil)
-	st, out, _ := ccAsk(t, m, c, url.Values{"scope": {"notes:read admin"}, "resource": {rsA}})
+	st, out, _ := ccAsk(t, m, c, url.Values{"scope": {"notes:read admin"}, "resource": {"HTTPS://A.RS.Example/api"}})
 	tok := str(out, "access_token")
 	if st != 200 || out["scope"] != "notes:read" {
 		t.Fatalf("%d %v", st, out)

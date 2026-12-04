@@ -182,6 +182,13 @@ func TestANewPasswordIsCountedInCharactersAndIsNotACommonOne_Spec_ASVS_6_2(t *te
 	}
 }
 
+// No more than 100 consecutive failures can be allowed (NIST SP 800-63B 5.2.2).
+func TestTheLockoutCapCannotPass100_Spec_NIST_800_63B_5_2_2(t *testing.T) {
+	if got := newThrottleSettings().maxFailures.Max; got != 100 {
+		t.Errorf("identity.mfa.max_failures accepts up to %d", got)
+	}
+}
+
 func TestTheCommonPasswordList(t *testing.T) {
 	list := strings.Split(strings.TrimSuffix(commonPasswords, "\n"), "\n")
 	if len(list) != 3000 {
