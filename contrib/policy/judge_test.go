@@ -30,8 +30,8 @@ func newJudged(t *testing.T) ruledApp {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j, open := &judge{}, &atomic.Bool{}
-	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithRules(func(resource string) z0.Rule {
+	j, open := newJudge(schemas), &atomic.Bool{}
+	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithMiddleware(j.routes), z0.WithRules(func(resource string) z0.Rule {
 		rule := j.rules(resource)
 		return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 			if open.Load() {

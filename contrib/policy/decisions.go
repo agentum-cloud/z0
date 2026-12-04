@@ -216,15 +216,26 @@ func (DecisionApproval) Hook() z0.Hook {
 	}
 }
 
+func newJudge(schemas []z0.Interface) *judge {
+	j := &judge{moves: map[string][]z0.Move{}}
+	for _, s := range schemas {
+		if m, ok := s.(interface{ Moves() []z0.Move }); ok {
+			_, name := typeAndName(s)
+			j.moves[name] = m.Moves()
+		}
+	}
+	return j
+}
+
 // Decisions is the second engine, the decision tables as records: the list of the app with Decision, DecisionVersion and
 // DecisionApproval added, and the options that wire it. An app takes this or [Schemas] and [Options], never both. Every request is judged
-// by the version in force of the permission table of its resource; a resource with none is closed, whatever its Go Policy says.
-// Experimental.
+// by the version in force of the permission table of its resource; a resource with none is closed, whatever its Go Policy says. POST
+// /decisions/{id}/evaluate computes a table without writing. Experimental.
 func Decisions(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, []z0.Option, error) {
 	all := append(slicesClone(app), Decision{}, DecisionVersion{}, DecisionApproval{})
 	if err := register(all, opts...); err != nil {
 		return nil, nil, err
 	}
-	j := &judge{}
-	return all, []z0.Option{z0.WithRules(j.rules), z0.WithStartup(j.start)}, nil
+	j := newJudge(all)
+	return all, []z0.Option{z0.WithRules(j.rules), z0.WithStartup(j.start), z0.WithMiddleware(j.routes)}, nil
 }

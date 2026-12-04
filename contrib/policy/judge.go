@@ -24,8 +24,9 @@ const (
 // judge is the rule source of [Decisions]: every resource is judged by the version in force of its permission table, read in the
 // transaction of the request. A resource with no such table is closed.
 type judge struct {
-	mu   sync.Mutex
-	seen map[string]compiledTable // by resource
+	moves map[string][]z0.Move // by resource, for what evaluate leaves of a record
+	mu    sync.Mutex
+	seen  map[string]compiledTable // by resource
 }
 
 // compiledTable is the compiled form of the last table read for a resource. It is kept by the content of the table, not by the id of the
@@ -37,6 +38,10 @@ type compiledTable struct {
 
 func (j *judge) rules(resource string) z0.Rule {
 	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
+		if ev, ok := ctx.Value(evaluationKey{}).(*evaluation); ok && resource == "decision" && req.Op == z0.OpList { // the question of [judge.routes]
+			ev.ran, ev.err = true, j.run(ctx, rd, req, ev)
+			return z0.Deny(), ev.err
+		}
 		if activationStep(req, req.New) { // judged as the move it is a step of, which the table in force before it allowed
 			return z0.Allow(), nil
 		}

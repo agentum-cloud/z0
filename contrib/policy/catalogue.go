@@ -127,6 +127,9 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		if w, ok := any(s).(interface{ Writers() bool }); ok {
 			r.Writers = w.Writers()
 		}
+		if t == reflect.TypeOf(Decision{}) { // POST /decisions/{id}/evaluate is no generated operation, and a row names it
+			r.Actions, r.Scopes = append(r.Actions, "evaluate"), append(r.Scopes, "decisions:evaluate")
+		}
 		enums := map[string][]string{}
 		required := map[string]bool{}
 		for _, o := range rows {

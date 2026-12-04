@@ -57,6 +57,24 @@ proposer (the principal who made the current proposal, with the agent it acted t
 change, so its `widens` class names both (and `person_only` too, to keep them to persons). The Redacted reveal of a setting is not a meta row: a table that
 lets a caller read settings must ask the scopes of the request, or it shows every value; for that reason an app that holds the settings resource and wires the engine starts only when the version in force has the reveal row (a deny row on `redacted` true and `scopes` lacking `settings:reveal`, as in `testdata/examples/settings-approval.json`), and the module's own reads still narrow a get and a list besides. The resources `user` and `api_key` of `contrib/identity` are still refused until their own wiring. A complete app: `examples/settings-approval`.
 
+## Evaluate
+
+`POST /decisions/{id}/evaluate` (with the decision tables of `policy.Decisions`; Experimental) computes a table and writes nothing. It
+needs a token; who may ask is a row of the permission table of `decision` with `$request.action` `evaluate` (a token whose scopes are
+checked needs `decisions:evaluate`). It is not on `/mcp`, `/batch` or in `/openapi.json`.
+
+| | Body | Answer 200 |
+|---|---|---|
+| permission table in force | `{"record_id", "action"}`: an operation or a move of the resource; not `list`, `create`, `restore`. The caller must be able to get the record, else 404 | `{"effect", "version_id", "row"}`; a deny is a 200 |
+| value table in force | `{"inputs"}`: the inputs that have a `type`, all of them; computed inputs read data | `{"outputs", "version_id", "row"}` |
+| any `version_id` of the decision | `{"version_id", "action", "record", "old", "new", "inputs"}` (a value table: `version_id`, `inputs`): every input, the computed ones too. No data is read | as above |
+
+`row` is the key of the row that decided, or `default`. A table that cannot be computed (an input the body lacks, a row that cannot
+be judged and could change the result, a table the app no longer reads, no version in force) is 422 `undetermined` with `decision`,
+`version_id` and `row`, and one log line. On the version in force a permission table answers what the request itself would for a write
+that changes nothing but what its move sets. Two limits: `$request.writers` is not read, so a row on it cannot be judged here; and the
+refusal of a caller who may not evaluate is a plain 403.
+
 ## The document
 
 `"schema": 1`, `tables`, `meta`, `cases`, `high_impact`. A member the format does not know is refused at any depth, a repeated member name too.
