@@ -18,7 +18,7 @@ func TestScopeOfAList(t *testing.T) {
 		{Name: "name", Type: model.String},
 	}}
 	folder.Peers = map[string]model.Resource{"folder": folder}
-	from := &model.Expr{Op: model.ExprLit, Type: model.Ref, Value: "x"}
+	from := &model.Expr{Op: model.ExprLit, Type: model.Ref, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"}
 	path := func(key, edge string, from ...*model.Expr) *model.Expr {
 		return &model.Expr{Op: model.ExprPath, Resource: "folder", Key: key, Field: edge, Args: from}
 	}
