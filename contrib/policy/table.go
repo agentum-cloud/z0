@@ -179,6 +179,40 @@ func decoded(raw json.RawMessage) (v any) {
 	return v
 }
 
+// handlerRef is the name the reference $request.handler is bound under, NULL for a request through no handler: the atom's own field is "" then, so
+// a deny row on one handler leaves a person alone, but a field compared with the reference matches nothing, never a stored "". No document names
+// it ([checkDecl] leaves it out).
+const handlerRef = "handler_ref"
+
+// boundRefs rewrites the references to $request.handler of a condition or of inputs to [handlerRef]; whatever is parsed to be bound passes it.
+func boundRefs(raw json.RawMessage) json.RawMessage {
+	found := false
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case map[string]any:
+			if x["ref"] == "$request.handler" {
+				x["ref"], found = "$request."+handlerRef, true
+				return
+			}
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	v := decoded(raw)
+	walk(v)
+	if !found {
+		return raw
+	}
+	b, _ := json.Marshal(v) // a decoded value marshals
+	return b
+}
+
 // atoms calls fn for every atom of a decoded condition; a node that is neither an all nor an any is one.
 func atoms(v any, fn func(atom map[string]any)) {
 	n, _ := v.(map[string]any)

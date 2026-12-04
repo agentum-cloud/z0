@@ -83,6 +83,7 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 	for name, s := range env.Slots {
 		decl[name] = s.Fields
 	}
+	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi z0.FieldInfo) bool { return fi.Name == handlerRef })
 	var inputs []z0.Input
 	if t.Inputs != nil {
 		var err error

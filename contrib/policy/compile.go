@@ -397,14 +397,14 @@ func (p *plan) parse(tables []Table) error {
 		var inputs []z0.Input
 		if t.Inputs != nil {
 			var err error
-			if inputs, err = z0.ParseInputs(t.Inputs); err != nil {
+			if inputs, err = z0.ParseInputs(boundRefs(t.Inputs)); err != nil {
 				return err
 			}
 		}
 		for _, r := range t.Rows {
 			row := planRow{key: r.Key, then: r.Then, inputs: inputs, raw: t.Inputs, tree: decoded(r.When)}
 			if r.When != nil {
-				c, err := z0.ParseCondition(r.When)
+				c, err := z0.ParseCondition(boundRefs(r.When))
 				if err != nil {
 					return err
 				}
@@ -429,13 +429,15 @@ func (p *plan) known(f facts, atom map[string]any) (v tri, ok bool) {
 	if !strings.HasPrefix(field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, name)) {
 		return triUnknown, false
 	}
-	_, val := operator(atom)
-	refs, computed := refsOf(val)
-	if computed || slices.ContainsFunc(refs, func(r string) bool { return !have(r) }) {
-		return triUnknown, false
-	}
 	b, err := json.Marshal(atom)
 	if err != nil {
+		return triUnknown, false
+	}
+	b = boundRefs(b)
+	bound, _ := decoded(b).(map[string]any)
+	_, val := operator(bound)
+	refs, computed := refsOf(val)
+	if computed || slices.ContainsFunc(refs, func(r string) bool { return !have(r) }) {
 		return triUnknown, false
 	}
 	cond, err := z0.ParseCondition(b)

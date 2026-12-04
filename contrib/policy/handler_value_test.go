@@ -121,20 +121,20 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		}
 	}
 
-	// a record's field compared with it: "" is no handler, a value like any: it matches a field that is "" and no field that is absent
+	// a record's field compared with it: "" is no handler, so it matches no field, "" or absent, and the compiled decision drops the row
 	ref := itemDoc(itemTable("t", rowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":{"ref":"$request.handler"}}`)))
 	byName := itemDoc(itemTable("t", rowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":"flow"}`)))
-	none := itemDoc(itemTable("t", rowJSON("none", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":""}`)))
+	never := itemDoc(itemTable("t", rowJSON("never", "allow", `{"field":"$request.action","in":["delete"]}`)))
 	refC, refD := compiled(ref)
 	byNameC, _ := compiled(byName)
-	noneC, _ := compiled(none)
+	neverC, _ := compiled(never)
 	for _, rec := range []map[string]any{{"owner": ""}, {}, {"owner": "flow"}, {"owner": "other"}} {
 		for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
 			a, err := refD.EvalWith(cat, nil, via(h), Credential{}, rec)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := rec["owner"] == h; a.Allow != want {
+			if want := h != "" && rec["owner"] == h; a.Allow != want {
 				t.Errorf("owner %v, %s: the evaluator says %v, want %v", rec["owner"], who, a.Allow, want)
 			}
 		}
@@ -149,7 +149,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		case "flow":
 			want, _, _ = byNameC.DecideWith(via(h), Credential{})
 		case "":
-			want, _, _ = noneC.DecideWith(via(h), Credential{})
+			want, _, _ = neverC.DecideWith(via(h), Credential{})
 		default:
 			continue // another handler: the row is for "other" then, the same shape as for "flow"
 		}

@@ -121,6 +121,9 @@ func (f *facts) addChanged(res Resource, name string, req z0.Request) {
 func (f facts) env(res Resource) z0.Env {
 	actor := map[string]any{"present": f.present}
 	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
+	if f.handler != "" { // the reference is NULL for none
+		request[handlerRef] = f.handler
+	}
 	set := func(m map[string]any, name, v string) {
 		if v != "" {
 			m[name] = v
@@ -154,7 +157,7 @@ func (f facts) env(res Resource) z0.Env {
 		"actor": {Rec: actor, Fields: []z0.FieldInfo{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
 			field("writer", "string"), field("writer_via", "string")}},
 		"request": {Rec: request, Fields: []z0.FieldInfo{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
-			field("handler", "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
+			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string")}},
 	}}
 }
@@ -233,7 +236,7 @@ func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Crede
 		env := withRelated(f.env(res), cat, t.Inputs)
 		env.Slots["record"] = z0.Slot{Fields: fieldInfos(res), Rec: rec} // the record in hand: its fields are constants
 		if t.Inputs != nil {
-			in, err := z0.ParseInputs(t.Inputs)
+			in, err := z0.ParseInputs(boundRefs(t.Inputs))
 			if err != nil {
 				return Answer{}, err
 			}
@@ -290,7 +293,7 @@ func rowTri(env z0.Env, when json.RawMessage, resource string, rec map[string]an
 	if err != nil {
 		return triUnknown, err
 	}
-	cond, err := z0.ParseCondition(b)
+	cond, err := z0.ParseCondition(boundRefs(b))
 	if err != nil {
 		return triUnknown, err
 	}
