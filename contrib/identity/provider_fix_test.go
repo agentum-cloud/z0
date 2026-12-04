@@ -40,7 +40,7 @@ func tokenFrom(m *Module, remote string, id, secret string) (int, string) {
 	req.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))
 	req.RemoteAddr = remote
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	served(m).ServeHTTP(w, req)
 	return w.Code, w.Header().Get("Retry-After")
 }
 
@@ -112,7 +112,7 @@ func TestBasicAuthenticationDecodesAndRefusesTwoMethodsOrTwoIds_Spec_RFC6749_2_3
 	raw.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	raw.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(c.id+":"+secret)))
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, raw)
+	served(m).ServeHTTP(w, raw)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("an unencoded secret with a plus and a percent: %d", w.Code)
 	}
@@ -125,7 +125,7 @@ func TestBasicAuthenticationDecodesAndRefusesTwoMethodsOrTwoIds_Spec_RFC6749_2_3
 			req.Header.Del("Authorization")
 		}
 		w := httptest.NewRecorder()
-		m.Public().ServeHTTP(w, req)
+		served(m).ServeHTTP(w, req)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_request") {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body.String())
 		}

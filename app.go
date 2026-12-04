@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,7 +77,8 @@ func New(schemas []Interface, opts ...Option) (*App, error) {
 	return newApp(context.Background(), rs, os.Getenv, os.Stderr, newConfig(opts))
 }
 
-// publicMark is in the context of a request to a WithPublic path while it runs through the middleware functions.
+// publicMark is in the context of a request to a WithPublic path while it runs through the middleware functions. Its value is the
+// Authorization header the client sent, kept for the handler of a WithPublicAuthorization path and empty for every other.
 type publicMark struct{}
 
 func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
@@ -113,7 +115,11 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, ok := c.public[r.URL.Path]; ok {
-				mw.ServeHTTP(w, stripped(r, noPrincipal(context.WithValue(r.Context(), publicMark{}, true))))
+				var authorization []string
+				if c.ownAuth[r.URL.Path] {
+					authorization = r.Header.Values("Authorization")
+				}
+				mw.ServeHTTP(w, stripped(r, noPrincipal(context.WithValue(r.Context(), publicMark{}, authorization))))
 				return
 			}
 			inner.ServeHTTP(w, r)
@@ -163,10 +169,14 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	h := api
 	if len(c.public) > 0 { // only a request marked by newApp reaches a public handler, whatever path a middleware sets
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Context().Value(publicMark{}) == nil {
+			if authorization, marked := r.Context().Value(publicMark{}).([]string); !marked {
 				api.ServeHTTP(w, r)
 			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
-				ph.ServeHTTP(w, stripped(r, model.WithActor(noPrincipal(context.WithValue(r.Context(), publicMark{}, nil)), model.Actor{})))
+				pr := stripped(r, model.WithActor(noPrincipal(context.WithValue(r.Context(), publicMark{}, nil)), model.Actor{}))
+				if c.ownAuth[r.URL.Path] && len(authorization) > 0 { // what the client sent, never what a middleware added
+					pr.Header["Authorization"] = slices.Clone(authorization)
+				}
+				ph.ServeHTTP(w, pr)
 			} else {
 				http.NotFound(w, r)
 			}

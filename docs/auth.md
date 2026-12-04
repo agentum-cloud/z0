@@ -108,7 +108,10 @@ write) and the 30 second deadline, outside `WithAuth` and inside every `WithMidd
 other paths): a rate limiter, an access log or a request id covers the login too. A middleware sees the request with no `Authorization`
 header and no actor from z0, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
 header or sets an actor with `WithActor` is not heard, z0 removes both before `h`, which gets no actor or principal either, as `/healthz`
-does, and checks what it needs itself. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
+does, and checks what it needs itself. The one exception: `z0.WithPublicAuthorization("/auth/token")` gives `h` at those public paths, and
+only `h`, the `Authorization` header as the client sent it, for a route that checks credentials of its own (an OAuth token endpoint with
+`client_secret_basic`). z0 makes no principal and no actor from it, and the API still takes `Bearer` only. A browser can send Basic
+credentials by itself, so `h` never takes them as the proof of which person asks. A path that is not public is refused. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
 function serves the API and the public routes, so a constructor runs once. Without `WithAuth` it is a mounted route. `New` and
 `Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
 `catalogue.json`, `mcp`, `batch`, `healthz`, `_explorer`), `/.well-known` itself and the paths z0 serves under it for RFC 9728 (`/.well-known/oauth-protected-resource` and anything after it; another exact path there, such as `/.well-known/jwks.json` or `/.well-known/oauth-authorization-server`, is allowed), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in

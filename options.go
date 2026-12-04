@@ -35,6 +35,7 @@ type config struct {
 	auth        *authConfig                                                                                 // WithAuth; checked by openStore
 	auths       int                                                                                         // how many WithAuth options were given: more than one is refused
 	public      map[string]http.Handler                                                                     // WithPublic: exact path to handler
+	ownAuth     map[string]bool                                                                             // WithPublicAuthorization: the public paths whose handler sees the Authorization header
 	cross       map[string]bool                                                                             // WithCrossOrigin: exact paths
 	publicErr   error                                                                                       // a WithPublic handler or path that is refused, reported by newApp
 	docs        []rest.Docs                                                                                 // WithDocs: fragments of the OpenAPI document
@@ -139,7 +140,7 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 // WithPublic serves h at each of paths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with no
 // token, so a module can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
 // and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and h
-// see no Authorization header and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
+// see no Authorization header (h of a [WithPublicAuthorization] path does) and no [Principal] (z0 removes an Authorization header and an actor a middleware adds, before h), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/", must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %,
 // so it can match) and must not begin with a resource's plural or a name of z0 (openapi.json, catalogue.json, mcp, batch, healthz,
 // _explorer) or, under /.well-known, with the paths z0 serves there for RFC 9728 (/.well-known/oauth-protected-resource and what follows it); other exact paths under /.well-known, such as /.well-known/jwks.json, are allowed; a path given twice, a nil h or no path is refused by [New], [Run] and the mcp command (exit 2). z0 puts no limit on the
 // size of the body of a public request (only the 30 second deadline bounds the read): h should use [http.MaxBytesReader].
@@ -156,6 +157,22 @@ func WithPublic(h http.Handler, paths ...string) Option {
 				c.publicErr = errors.Join(c.publicErr, fmt.Errorf("WithPublic: %q is given twice", p))
 			}
 			c.public[p] = h
+		}
+	}
+}
+
+// WithPublicAuthorization gives the [WithPublic] handler of these exact paths the Authorization header as the client sent it, for a
+// route that checks credentials of its own, such as an OAuth token endpoint with client_secret_basic. Only that handler sees it: the
+// [WithMiddleware] functions do not, and z0 makes no [Principal] and no actor from it. A browser can send Basic credentials by itself,
+// so h must never take them as the proof of which person asks. A path that is not given to WithPublic is refused by [New], [Run] and
+// the mcp command (exit 2).
+func WithPublicAuthorization(paths ...string) Option {
+	return func(c *config) {
+		if c.ownAuth == nil {
+			c.ownAuth = map[string]bool{}
+		}
+		for _, p := range paths {
+			c.ownAuth[p] = true
 		}
 	}
 }
@@ -261,6 +278,11 @@ func (c config) publicFault(rs []model.Resource) error {
 	}
 	for _, p := range slices.Sorted(maps.Keys(c.cross)) {
 		check("WithCrossOrigin", p)
+	}
+	for _, p := range slices.Sorted(maps.Keys(c.ownAuth)) {
+		if _, ok := c.public[p]; !ok {
+			err = errors.Join(err, fmt.Errorf("WithPublicAuthorization: %q is not a path given to WithPublic", p))
+		}
 	}
 	return err
 }

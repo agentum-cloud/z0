@@ -343,3 +343,79 @@ func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
 		t.Errorf("recovered %v, handler reached %v, want the panic to reach net/http and no handler", got, reached.Load())
 	}
 }
+
+// TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly: the handler of a listed path sees the header the client sent; the
+// middleware does not, no principal is made from it, every other public path stays stripped (such a handler asked for no credential, and
+// a bearer token of the API in it would let a module, or what it logs and forwards, replay it), and the API takes no Basic.
+func TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly(t *testing.T) {
+	var mu sync.Mutex
+	saw := map[string]string{}
+	var principal, mwSaw bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		saw[r.URL.Path] = strings.Join(r.Header.Values("Authorization"), "|")
+		_, ok := PrincipalFrom(r.Context())
+		principal = principal || ok || model.ActorFrom(r.Context()).ID != ""
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mw := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			mwSaw = mwSaw || r.Header.Get("Authorization") != ""
+			mu.Unlock()
+			r.Header.Set("Authorization", "Basic added-by-middleware")
+			if to := r.Header.Get("X-To"); to != "" {
+				r = r.Clone(r.Context())
+				r.URL.Path = to
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	verify := func(context.Context, string) (Principal, error) {
+		return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
+	}
+	_, ts := memoryApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), mw,
+		WithPublic(h, "/token", "/other"), WithPublicAuthorization("/token"))
+	for path, want := range map[string]string{"/token": "Basic Y2xpZW50OnNlY3JldA==", "/other": ""} {
+		if code, body := send(t, "POST", ts.URL+path, "", "", "Authorization", "Basic Y2xpZW50OnNlY3JldA=="); code != 204 {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		mu.Lock()
+		if saw[path] != want {
+			t.Errorf("%s: the handler saw %q, want %q", path, saw[path], want)
+		}
+		mu.Unlock()
+	}
+	if code, body := send(t, "POST", ts.URL+"/token", "", ""); code != 204 {
+		t.Fatalf("with no header: %d %s", code, body)
+	}
+	mu.Lock()
+	if saw["/token"] != "" || principal || mwSaw {
+		t.Errorf("the handler saw %q with none sent, a principal %v, the middleware a header %v", saw["/token"], principal, mwSaw)
+	}
+	mu.Unlock()
+	if code, body := send(t, "GET", ts.URL+"/orders", "", "", "Authorization", "Basic Y2xpZW50OnNlY3JldA=="); code != 401 {
+		t.Errorf("Basic at the API: %d %s", code, body)
+	}
+	// a middleware that rewrites the path gives the header to no handler: not to the listed one from another path, nor from it to another
+	for from, to := range map[string]string{"/other": "/token", "/token": "/other", "/orders": "/token"} {
+		mu.Lock()
+		delete(saw, to)
+		mu.Unlock()
+		code, body := send(t, "POST", ts.URL+from, "", "", "Authorization", "Basic Y2xpZW50OnNlY3JldA==", "X-To", to)
+		want := 204
+		if from == "/orders" { // the API, before any rewrite
+			want = 401
+		}
+		mu.Lock()
+		got, reached := saw[to]
+		mu.Unlock()
+		if code != want || got != "" || reached != (want == 204) {
+			t.Errorf("%s rewritten to %s: %d %s, reached %v, saw %q", from, to, code, body, reached, got)
+		}
+	}
+	if _, err := New([]Interface{Order{}}, InMemory(), WithPublic(h, "/token"), WithPublicAuthorization("/orders")); err == nil || !strings.Contains(err.Error(), "WithPublicAuthorization") {
+		t.Errorf("a path that is not public: %v", err)
+	}
+}

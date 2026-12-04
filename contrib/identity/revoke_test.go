@@ -64,7 +64,7 @@ func revokeFrom(m *Module, remote string, form url.Values, hdr ...string) *httpt
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	served(m).ServeHTTP(w, req)
 	return w
 }
 
@@ -241,7 +241,7 @@ func TestRevokeAuthenticatesTheClientAsTheTokenEndpointDoes_Spec_RFC7009_2_1_RFC
 			t.Fatalf("%s revoked the token", name)
 		}
 	}
-	// a public client has no secret: its identifier is its authentication, and one that is sent is ignored (as at /token)
+	// and with its secret by its method it revokes
 	if w := revokeAt(m, url.Values{"token": {ref}}, good...); w.Code != 200 || canRefresh(t, m, conf, ref) || refreshStatus(t, m, conf, ref) != 400 {
 		t.Errorf("the right secret: %d %s", w.Code, w.Body)
 	}

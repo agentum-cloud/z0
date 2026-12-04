@@ -413,13 +413,15 @@ func TestAClientOfADocumentThatSendsASecretIsRefused_Spec_CIMD5(t *testing.T) {
 	}
 	f = exchange(code, v, r.client())
 	f.Del("client_id")
-	req := httptest.NewRequest("POST", "/token", strings.NewReader(f.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth(url.QueryEscape(r.id), "anything")
-	w := httptest.NewRecorder()
-	r.m.Public().ServeHTTP(w, req)
-	if w.Code != 401 {
-		t.Errorf("client_secret_basic: %d", w.Code)
+	for _, secret := range []string{"anything", ""} { // by Basic even an empty one: the client of a document has no such method
+		req := httptest.NewRequest("POST", "/token", strings.NewReader(f.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth(url.QueryEscape(r.id), secret)
+		w := httptest.NewRecorder()
+		served(r.m).ServeHTTP(w, req)
+		if w.Code != 401 {
+			t.Errorf("client_secret_basic %q: %d", secret, w.Code)
+		}
 	}
 	if st, out, _ := a.token(exchange(code, v, r.client())); st != 200 { // the refused attempts did not use the code
 		t.Errorf("the right request after them: %d %v", st, out)

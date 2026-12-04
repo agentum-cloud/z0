@@ -60,7 +60,7 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request, f url.Valu
 		w.Header().Set("Retry-After", retryAfter(wait))
 		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
 	case clientBad:
-		if _, _, basic := r.BasicAuth(); basic {
+		if len(r.Header.Values("Authorization")) > 0 { // RFC 6749 5.2: a failed header attempt; Basic is the one scheme served here
 			w.Header().Set("WWW-Authenticate", `Basic realm="`+realm+`"`)
 		}
 		oauthError(w, http.StatusUnauthorized, "invalid_client")
@@ -95,12 +95,23 @@ func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatu
 	if len(f["client_id"]) > 1 || len(f["client_secret"]) > 1 {
 		return nil, clientMalformed, 0
 	}
+	auth := r.Header.Values("Authorization")
+	if len(auth) > 1 {
+		return nil, clientMalformed, 0
+	}
 	id, secret, basic := r.BasicAuth()
+	// a header is an attempt to authenticate: another scheme, a Basic that cannot be read or one that names no client is a failed one, not none
+	if len(auth) == 1 && (!basic || id == "") {
+		return nil, clientBad, 0
+	}
 	if basic {
 		var e1, e2 error
 		id, e1 = url.QueryUnescape(id)
 		secret, e2 = url.QueryUnescape(secret)
-		if e1 != nil || e2 != nil || f.Has("client_secret") || (f.Has("client_id") && f.Get("client_id") != id) {
+		if e1 != nil || e2 != nil { // not the form encoding of RFC 6749 2.3.1: a failed authentication (5.2)
+			return nil, clientBad, 0
+		}
+		if f.Has("client_secret") || (f.Has("client_id") && f.Get("client_id") != id) {
 			return nil, clientMalformed, 0
 		}
 	} else {
@@ -133,8 +144,8 @@ func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatu
 	}
 	var ok bool
 	switch c.method {
-	case authNone: // a public client has no secret: one in the request is ignored, except a client of a document, which is refused (CIMD 5)
-		if c.source == sourceCIMD && (basic || secret != "") {
+	case authNone: // a secret is a method a public client does not have, an empty one is none (RFC 6749 2.3.1, 2.3.2); CIMD 5 takes no Basic at all
+		if secret != "" || (c.source == sourceCIMD && basic) {
 			return m.clientFailed(r, c.id)
 		}
 		return &c, clientOK, 0

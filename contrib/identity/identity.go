@@ -166,7 +166,12 @@ func (m *Module) Options() []z0.Option {
 	if m.provider() {
 		cross = []string{tokenPath, revokePath, userinfoPath}
 	}
-	return []z0.Option{z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all(), m.reg.all())...)}
+	// the routes that authenticate a client themselves, by the Basic header too (tokenendpoint.go); no other route sees an Authorization
+	clientAuth := []string{m.cfg.Prefix + "/token", m.cfg.Prefix + "/revoke"}
+	if m.provider() {
+		clientAuth = append(clientAuth, tokenPath, revokePath)
+	}
+	return []z0.Option{z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all(), m.reg.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.

@@ -501,6 +501,8 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context
 
 func WithPublic(h http.Handler, paths ...string) Option
 
+func WithPublicAuthorization(paths ...string) Option
+
 func WithRequestIDHeader() Option
 
 func WithRules(rules func(resource string) Rule) Option

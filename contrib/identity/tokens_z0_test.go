@@ -446,7 +446,7 @@ func TestKeyNeedsAFreshLogin(t *testing.T) {
 	if c != 403 || !strings.Contains(s(out, "detail"), "log in again") || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_user_authentication") {
 		t.Fatalf("an old login: %d %v %v", c, out, hdr)
 	}
-	_, tk2, _ := r.do(t, "POST", "/auth/token", s(tk, "refresh_token"), "grant_type=refresh_token&refresh_token="+url.QueryEscape(s(tk, "refresh_token")))
+	_, tk2, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+url.QueryEscape(s(tk, "refresh_token")))
 	if s(tk2, "access_token") == "" {
 		t.Fatalf("refresh: %v", tk2)
 	}

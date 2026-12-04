@@ -1,0 +1,145 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	"golang.org/x/oauth2"
+
+	"github.com/agentum-cloud/z0"
+)
+
+var servedApps sync.Map // *Module to its http.Handler
+
+// served is m in an assembled app, as a deployment has it: the routes that authenticate a client are tested through it, since what the
+// app does to a request before the module (the Authorization header of a public path) is part of the answer.
+// ponytail: the apps live to the end of the test binary; close them if a test ever counts goroutines.
+func served(m *Module) http.Handler {
+	if h, ok := servedApps.Load(m); ok {
+		return h.(http.Handler)
+	}
+	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	if err != nil {
+		panic(err)
+	}
+	h, _ := servedApps.LoadOrStore(m, http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "example.com" { // the default of httptest.NewRequest; the app takes localhost
+			r.Host = "localhost"
+		}
+		app.ServeHTTP(w, r)
+	})))
+	return h.(http.Handler)
+}
+
+// formThrough posts a form to path of the assembled app with each of authorization as an Authorization header.
+func formThrough(m *Module, path string, form url.Values, authorization ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header["Authorization"] = authorization
+	w := httptest.NewRecorder()
+	served(m).ServeHTTP(w, req)
+	return w
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// RFC 6749 2.3.1: an empty secret is no secret. golang.org/x/oauth2 as it comes sends a public client's id by Basic with an empty
+// password first; it is accepted at once, with no retry and so no counted failure.
+func TestAPublicClientByBasicWithNoSecret_Spec_RFC6749_2_3_1(t *testing.T) {
+	m, pool, _ := pm(t)
+	c := newClient(t, pool, nil)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	_, refresh := issuedTo(t, m, c, "ann@example.com")
+	for name, style := range map[string]oauth2.AuthStyle{"the default": oauth2.AuthStyleAutoDetect, "in the header": oauth2.AuthStyleInHeader} {
+		sent := 0
+		hc := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			sent++
+			if _, secret, ok := r.BasicAuth(); !ok || secret != "" {
+				t.Errorf("%s: not Basic with an empty password: %v", name, r.Header)
+			}
+			w := httptest.NewRecorder()
+			served(m).ServeHTTP(w, r)
+			return w.Result(), nil
+		})}
+		cfg := oauth2.Config{ClientID: c.id, Endpoint: oauth2.Endpoint{TokenURL: "http://example.com/token", AuthStyle: style}}
+		tok, err := cfg.TokenSource(context.WithValue(context.Background(), oauth2.HTTPClient, hc), &oauth2.Token{RefreshToken: refresh}).Token()
+		if err != nil || sent != 1 {
+			t.Fatalf("%s: %d requests, %v", name, sent, err)
+		}
+		refresh = tok.RefreshToken
+	}
+	if w := formThrough(m, "/revoke", url.Values{"token": {refresh}}, basic(c.id, "")[1]); w.Code != 200 || canRefresh(t, m, c, refresh) {
+		t.Errorf("revoke: %d %s", w.Code, w.Body)
+	}
+}
+
+// RFC 6749 2.3.1 and 5.2, RFC 7009 2.1, through the assembled app: a client_secret_basic client authenticates at both pairs of token and
+// revocation paths, a refusal of its header is a 401 with a Basic challenge, and a revoked token is dead.
+func TestClientSecretBasicThroughTheApp_Spec_RFC6749_2_3_1(t *testing.T) {
+	m, pool, _ := pm(t)
+	c := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, "s3cret" })
+	signed(t, m, "ann@example.com", goodPassword, true)
+	_, refresh := issuedTo(t, m, c, "ann@example.com")
+	good := basic(c.id, c.secret)
+	raw := func(pair string) string { return "Basic " + base64.StdEncoding.EncodeToString([]byte(pair)) }
+	a := newAgent(t, m)
+
+	st, out, w := a.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, good...)
+	if st != 200 || str(out, "access_token") == "" {
+		t.Fatalf("refresh with Basic: %d %v %v", st, out, w.Header())
+	}
+	access, refresh := str(out, "access_token"), str(out, "refresh_token")
+
+	for _, path := range []string{"/token", "/revoke", "/auth/token", "/auth/revoke"} {
+		for name, h := range map[string]string{
+			"a wrong secret": basic(c.id, "x")[1], "not base64": "Basic !!", "no colon": "Basic eHl6", "nothing": "Basic", "no client": basic("", "")[1],
+			"an id not form-encoded": raw("%zz:x"), "a secret not form-encoded": raw(c.id + ":%zz"),
+			"a tab": strings.Replace(good[1], " ", "\t", 1), "another scheme": "Bearer x", "an empty header": "",
+		} {
+			w := formThrough(m, path, url.Values{"grant_type": {"bogus"}, "token": {refresh}}, h)
+			if w.Code != 401 || !strings.HasPrefix(w.Header().Get("WWW-Authenticate"), "Basic ") || !strings.Contains(w.Body.String(), "invalid_client") {
+				t.Errorf("%s %s: %d %s %v", path, name, w.Code, w.Body, w.Header())
+			}
+		}
+		for name, v := range map[string]struct {
+			form url.Values
+			hdr  []string
+		}{
+			"two methods": {url.Values{"token": {refresh}, "client_secret": {c.secret}}, []string{good[1]}},
+			"two headers": {url.Values{"token": {refresh}}, []string{good[1], "Bearer x"}},
+		} {
+			if w := formThrough(m, path, v.form, v.hdr...); w.Code != 400 || !strings.Contains(w.Body.String(), "invalid_request") {
+				t.Errorf("%s %s: %d %s", path, name, w.Code, w.Body)
+			}
+		}
+		// the secret is right: authenticated, and then judged as a request
+		want := "unsupported_grant_type"
+		if strings.HasSuffix(path, "/revoke") {
+			want = ""
+		}
+		if w := formThrough(m, path, url.Values{"grant_type": {"bogus"}, "token": {"none"}}, good[1]); !strings.Contains(w.Body.String(), want) || w.Code == 401 {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	if !live(t, m, access) {
+		t.Fatal("a refused request revoked the token")
+	}
+	if w := formThrough(m, "/revoke", url.Values{"token": {refresh}}, good[1]); w.Code != 200 {
+		t.Fatalf("revoke with Basic: %d %s", w.Code, w.Body)
+	}
+	if live(t, m, access) || canRefresh(t, m, c, refresh) {
+		t.Error("the token lives after /revoke")
+	}
+}

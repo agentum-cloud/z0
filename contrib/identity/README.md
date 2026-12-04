@@ -108,6 +108,7 @@ family with the parent's scopes and audiences, never more, and **copies `auth_ti
 again after it was used: inside the grace (`WithReuseGrace`, 10 s, at most 60) it is only refused and the family lives; after
 it, the whole family is revoked (the signal of a stolen token). The grace is for two refreshes that race: it never returns the pair of an
 answer that was lost, so a client refreshes one at a time (single flight) and logs in again when it lost an answer. An access token or a key at `/token` is `invalid_grant`.
+Send no `Authorization` header to `/token` or `/revoke`: the token goes in the form, and a header there is a client's `Basic` or it is 401 `invalid_client`; a public client names itself by `client_id` in the form or by `Basic` with an empty password (not one of a metadata document, which sends no header), and a secret from it is 401 (without `Config.Issuer`, `{Prefix}/revoke` ignores it).
 
 `POST {Prefix}/revoke` (and `POST /revoke` with `Config.Issuer`), form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
 as at `/token` (`client_id`, and its secret) and revokes only the tokens it was issued (a token issued to another party is 400 `unauthorized_client` and untouched); a request that names no client revokes a login's token or key. A refresh

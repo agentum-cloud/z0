@@ -113,7 +113,11 @@ func (a *agent) do(method, target string, form url.Values, hdr ...string) *httpt
 		req.AddCookie(&http.Cookie{Name: k, Value: v})
 	}
 	w := httptest.NewRecorder()
-	a.m.Public().ServeHTTP(w, req)
+	h := a.m.Public()
+	if target == tokenPath || target == revokePath { // they authenticate the client: through the assembled app
+		h = served(a.m)
+	}
+	h.ServeHTTP(w, req)
 	for _, c := range w.Result().Cookies() {
 		if c.MaxAge < 0 {
 			delete(a.cookies, c.Name)
@@ -505,13 +509,25 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 	if st, out, _ := a.token(f, "Authorization", bh(basic.id, secret)); st != 200 {
 		t.Errorf("the right secret: %d %v", st, out)
 	}
-	// a public client's secret field is ignored; and with no PKCE it gets no code
+	// RFC 6749 2.3.1, 2.3.2: a public client has no secret; one sent by either way is 401 and the code is not used; with no PKCE it gets no code
 	v2, chal2 := pkce()
 	code2, _ := a.code(pub, "ann@example.com", chal2)
 	g := exchange(code2, v2, pub)
 	g.Set("client_secret", "whatever")
+	if st, out, _ := a.token(g); st != 401 || out["error"] != "invalid_client" {
+		t.Errorf("public client with a secret: %d %v", st, out)
+	}
+	g.Del("client_secret")
+	if st, out, w := a.token(g, "Authorization", bh(pub.id, "whatever")); st != 401 || out["error"] != "invalid_client" || w.Header().Get("WWW-Authenticate") == "" {
+		t.Errorf("public client by Basic with a made-up secret: %d %v %v", st, out, w.Header())
+	}
 	if st, out, _ := a.token(g); st != 200 {
-		t.Errorf("public client with a stray secret: %d %v", st, out)
+		t.Errorf("public client by its id: %d %v", st, out)
+	}
+	v3, chal3 := pkce()
+	code3, _ := a.code(pub, "ann@example.com", chal3)
+	if st, out, _ := a.token(exchange(code3, v3, pub), "Authorization", bh(pub.id, "")); st != 200 { // an empty secret is no secret (2.3.1)
+		t.Errorf("public client by Basic with an empty secret: %d %v", st, out)
 	}
 	if code, w := a.code(pub, "ann@example.com", ""); code != "" || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "(invalid_request)") {
 		t.Errorf("no PKCE: %d %v", w.Code, w.Header().Get("Location"))
