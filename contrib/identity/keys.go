@@ -85,7 +85,7 @@ const (
 	keyLogin    = 10 * time.Minute // a key is minted only by a token whose login (auth_time) is this recent
 )
 
-// bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email, GET /sessions, DELETE /sessions/{id}) behind
+// bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email, GET /sessions, DELETE /sessions/{id}, and the routes of /mfa) behind
 // WithAuth: they cannot be public.
 func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": func(w http.ResponseWriter, r *http.Request) { m.mint(w, r, next) }, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
@@ -101,7 +101,7 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 		h, ok := routes[r.URL.Path]
 		switch {
 		case !ok:
-			if !m.sessionRoute(w, r) && !m.appRoute(w, r) {
+			if !m.sessionRoute(w, r) && !m.appRoute(w, r) && !m.mfaRoute(w, r) {
 				next.ServeHTTP(w, r)
 			}
 		case r.Method != http.MethodPost:

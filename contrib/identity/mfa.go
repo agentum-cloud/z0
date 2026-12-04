@@ -1,0 +1,418 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The second factor of a person: a TOTP authenticator and its recovery codes. What may touch it is a fact about the credential (an access
+// token of the person's own login), not a row of the policy; where a second factor is asked for after a login is a row on $request.amr.
+const (
+	confirmTTL    = 10 * time.Minute // an unconfirmed factor older than this is confirmed by nothing
+	recoveryCodes = 10
+	recoveryChars = 26 // 128 random bits in base32
+)
+
+// factorCaller reads the caller of the routes of the second factor: the access token of a person's own login. A key, a token issued to an
+// application and an agent never hold a factor.
+func factorCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	if p, tokenID, ok = bearer(w, r); !ok {
+		return p, "", false
+	}
+	if p.Kind != z0.KindPerson {
+		problem(w, http.StatusForbidden, "forbidden", "only a person's login has a second factor", 0)
+		return p, "", false
+	}
+	return p, tokenID, true
+}
+
+// mfaRoute serves the routes of the second factor under {Prefix}/mfa; it reports whether path is one of them.
+func (m *Module) mfaRoute(w http.ResponseWriter, r *http.Request) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, m.cfg.Prefix+"/mfa")
+	if !ok {
+		return false
+	}
+	var allow string
+	var h http.HandlerFunc
+	switch rest {
+	case "":
+		allow = "GET, DELETE"
+		switch r.Method {
+		case http.MethodGet:
+			h = m.mfaState
+		case http.MethodDelete:
+			h = m.mfaRemove
+		}
+	case "/totp":
+		allow, h = "POST", m.mfaEnroll
+	case "/totp/confirm":
+		allow, h = "POST", m.mfaConfirm
+	case "/recovery":
+		allow, h = "POST", m.mfaRegenerate
+	default:
+		return false
+	}
+	if h == nil || allow == "POST" && r.Method != http.MethodPost {
+		w.Header().Set("Allow", allow)
+		problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes "+allow, 0)
+		return true
+	}
+	h(w, r)
+	return true
+}
+
+// factorNo is an answer a transaction of the second factor decided on; it wrote nothing.
+type factorNo struct {
+	status       int
+	code, detail string
+}
+
+var (
+	factorBadCode    = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired"}
+	factorEnabled    = &factorNo{http.StatusConflict, "mfa_enabled", "a second factor is on: remove it first"}
+	factorNotEnabled = &factorNo{http.StatusConflict, "mfa_not_enabled", "no second factor is on"}
+)
+
+// factorTx runs fn at SERIALIZABLE with the caller's token judged in the same transaction (needFresh: a login within keyLogin, unless the
+// current password already proved the caller). It answers every refusal itself and returns true when fn did its work.
+func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, fn func(pgx.Tx) (*factorNo, error)) bool {
+	var gone, stale bool
+	var no *factorNo
+	err := m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+		gone, stale, no = false, false, nil
+		_, fresh, found, err := callerToken(r.Context(), tx, c.tokenID, c.id)
+		switch {
+		case err != nil:
+			return err
+		case !found:
+			gone = true
+		case needFresh && !c.viaCurrent && !fresh:
+			stale = true
+		default:
+			no, err = fn(tx)
+		}
+		return err
+	})
+	switch {
+	case err != nil:
+		busy(w, "the second factor could not be changed", err)
+	case gone:
+		tokenGone(w)
+	case stale:
+		staleLogin(w)
+	case no != nil:
+		problem(w, no.status, no.code, no.detail, 0)
+	default:
+		return true
+	}
+	return false
+}
+
+func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := factorCaller(w, r)
+	if !ok {
+		return
+	}
+	var found bool
+	state, left := "none", 0
+	err := m.serializable(r.Context(), true, func(tx pgx.Tx) error {
+		state, left = "none", 0
+		var err error
+		if _, _, found, err = callerToken(r.Context(), tx, tokenID, p.Actor); err != nil || !found {
+			return err
+		}
+		var on bool
+		switch err := tx.QueryRow(r.Context(), `SELECT confirmed_at IS NOT NULL FROM identity.mfa
+			WHERE user_id = $1 AND (confirmed_at IS NOT NULL OR created_at > now() - $2::float8 * interval '1 second')`, p.Actor, confirmTTL.Seconds()).Scan(&on); {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return err
+		case on:
+			state = "on"
+		default:
+			state = "pending"
+		}
+		return tx.QueryRow(r.Context(), `SELECT count(*) FROM identity.recovery WHERE user_id = $1 AND used_at IS NULL`, p.Actor).Scan(&left)
+	})
+	switch {
+	case err != nil:
+		busy(w, "the database could not answer", err)
+	case !found:
+		tokenGone(w)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"totp": state, "recovery_left": left})
+	}
+}
+
+// totpIssuer is the name an authenticator app shows: the host of the issuer, or of the resource.
+func (m *Module) totpIssuer() string {
+	from := m.cfg.Issuer
+	if from == "" {
+		from = m.cfg.Resource
+	}
+	if u, err := url.Parse(from); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return from
+}
+
+// noKEK answers as a route that is off when there is no key encryption key to seal a secret with.
+func (m *Module) noKEK(w http.ResponseWriter) bool {
+	if len(m.opt.kek) == 32 {
+		return false
+	}
+	problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+	return true
+}
+
+// mfaEnroll writes an unconfirmed factor (it replaces an older unconfirmed one) and answers its secret, once.
+func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
+	if m.noKEK(w) {
+		return
+	}
+	p, tokenID, ok := factorCaller(w, r)
+	if !ok {
+		return
+	}
+	var b struct {
+		Current string `json:"current"`
+	}
+	if !decode(w, r, &b, "current") {
+		return
+	}
+	c, ok := m.reauth(w, r, "mfa-enroll", p, tokenID, b.Current)
+	if !ok {
+		return
+	}
+	secret := make([]byte, totpBytes)
+	if _, err := rand.Read(secret); err != nil {
+		busy(w, "no randomness", err)
+		return
+	}
+	sealed, err := m.seal(c.id, "totp", secret)
+	if err != nil {
+		busy(w, "sealing the secret failed", err)
+		return
+	}
+	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
+		tag, err := tx.Exec(r.Context(), `INSERT INTO identity.mfa AS f (user_id, sealed) VALUES ($1, $2)
+			ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = now() WHERE f.confirmed_at IS NULL`, c.id, sealed)
+		if err == nil && tag.RowsAffected() == 0 {
+			return factorEnabled, nil
+		}
+		return nil, err
+	}) {
+		return
+	}
+	text := base32Plain.EncodeToString(secret)
+	writeJSON(w, http.StatusCreated, map[string]string{"secret": text, "uri": otpauthURI(m.totpIssuer(), c.email, text)})
+}
+
+// newRecovery makes a set of recovery codes: what the person is shown, once, and what is stored.
+func newRecovery() (shown []string, digests [][]byte, err error) {
+	for range recoveryCodes {
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, nil, err
+		}
+		s := base32Plain.EncodeToString(b[:])
+		shown = append(shown, s[:5]+"-"+s[5:10]+"-"+s[10:15]+"-"+s[15:20]+"-"+s[20:])
+		d := sha256.Sum256([]byte(s))
+		digests = append(digests, d[:])
+	}
+	return shown, digests, nil
+}
+
+// replaceRecovery deletes the codes of the user and writes the new set.
+func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests [][]byte) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO identity.recovery (user_id, digest) SELECT $1, unnest($2::bytea[])`, userID, digests)
+	return err
+}
+
+// secondFactor judges a second factor of the user in tx: a recovery code when recovery is not empty, else a TOTP code of the confirmed
+// factor. What it accepts it spends by ONE conditional UPDATE; when it refuses it has written nothing. The caller has passed the throttle
+// (kind "mfa", keyed by the user) and commits what the factor was for in the same transaction.
+func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, recovery string) (bool, error) {
+	if recovery != "" {
+		s := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(recovery))
+		if len(s) != recoveryChars {
+			return false, nil
+		}
+		d := sha256.Sum256([]byte(s))
+		tag, err := tx.Exec(ctx, `UPDATE identity.recovery SET used_at = now() WHERE user_id = $1 AND digest = $2 AND used_at IS NULL`, userID, d[:])
+		return err == nil && tag.RowsAffected() == 1, err
+	}
+	step, ok, err := m.matchFactor(ctx, tx, userID, code, `confirmed_at IS NOT NULL`)
+	if err != nil || !ok {
+		return false, err
+	}
+	// RFC 6238 5.2: a step, and every step before it, is accepted once
+	tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2 WHERE user_id = $1 AND confirmed_at IS NOT NULL AND last_step < $2`, userID, step)
+	return err == nil && tag.RowsAffected() == 1, err
+}
+
+// matchFactor reads the factor of the user that satisfies where (a constant) and compares code with the codes of its OWN secret at the
+// database's step and the one before. Without the key encryption key, or when the sealed secret does not open (another key, a moved row),
+// no code matches.
+func (m *Module) matchFactor(ctx context.Context, tx pgx.Tx, userID, code, where string) (step int64, ok bool, err error) {
+	var sealed string
+	var now int64
+	err = tx.QueryRow(ctx, `SELECT sealed, `+totpStepSQL+` FROM identity.mfa WHERE user_id = $1 AND `+where, userID).Scan(&sealed, &now) // #nosec G202 -- constants only
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return 0, false, nil
+	case err != nil || len(m.opt.kek) != 32:
+		return 0, false, err
+	}
+	secret, e := m.open(userID, "totp", sealed)
+	if e != nil {
+		slog.Error("identity: a second factor does not open", "user", userID, "error", e)
+		return 0, false, nil
+	}
+	step, ok = totpMatch(secret, code, now)
+	return step, ok, nil
+}
+
+// mfaConfirm proves the unconfirmed factor with one of its codes, turns it on and answers the first recovery codes, once.
+func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
+	if m.noKEK(w) {
+		return
+	}
+	p, tokenID, ok := factorCaller(w, r)
+	if !ok {
+		return
+	}
+	var b struct {
+		Code string `json:"code"`
+	}
+	if !decode(w, r, &b, "code") {
+		return
+	}
+	shown, digests, err := newRecovery()
+	if err != nil {
+		busy(w, "no randomness", err)
+		return
+	}
+	ids, ok := m.gateIDs(w, r, "mfa", p.Actor, true)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if !m.factorTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(tx pgx.Tx) (*factorNo, error) {
+		step, ok, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(confirmTTL.Seconds())))
+		if err != nil || !ok {
+			return factorBadCode, err
+		}
+		// last_step too: the code that confirms is not accepted again as a second step
+		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2`, p.Actor, step)
+		if err != nil || tag.RowsAffected() != 1 {
+			return factorBadCode, err
+		}
+		return nil, replaceRecovery(ctx, tx, p.Actor, digests)
+	}) {
+		return
+	}
+	m.thr.forgive(ctx, ids)
+	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
+}
+
+// mfaRegenerate replaces the recovery codes: only from a login that used the second factor.
+func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := factorCaller(w, r)
+	if !ok {
+		return
+	}
+	var b struct {
+		Current string `json:"current"`
+	}
+	if !decode(w, r, &b, "current") {
+		return
+	}
+	if amr, _ := p.Claims["amr"].([]string); !slices.Contains(amr, "mfa") {
+		problem(w, http.StatusForbidden, "mfa_login_required", "new recovery codes need a login with the second factor", 0)
+		return
+	}
+	c, ok := m.reauth(w, r, "mfa-recovery", p, tokenID, b.Current)
+	if !ok {
+		return
+	}
+	shown, digests, err := newRecovery()
+	if err != nil {
+		busy(w, "no randomness", err)
+		return
+	}
+	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
+		var on bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL)`, c.id).Scan(&on); err != nil || !on {
+			return factorNotEnabled, err
+		}
+		return nil, replaceRecovery(r.Context(), tx, c.id, digests)
+	}) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
+}
+
+// mfaRemove deletes the factor and its codes, against a second factor judged as at a login.
+func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := factorCaller(w, r)
+	if !ok {
+		return
+	}
+	var b struct {
+		Current  string `json:"current"`
+		Code     string `json:"code"`
+		Recovery string `json:"recovery_code"`
+	}
+	if !decode(w, r, &b, "current and code or recovery_code") {
+		return
+	}
+	if (b.Code == "") == (b.Recovery == "") {
+		problem(w, http.StatusBadRequest, "invalid_record", "give code or recovery_code", 0)
+		return
+	}
+	c, ok := m.reauth(w, r, "mfa-remove", p, tokenID, b.Current)
+	if !ok {
+		return
+	}
+	ids, ok := m.gateIDs(w, r, "mfa", c.id, true)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
+		ok, err := m.secondFactor(ctx, tx, c.id, b.Code, b.Recovery)
+		if err != nil || !ok {
+			return factorBadCode, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1`, c.id); err != nil {
+			return nil, err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id)
+		return nil, err
+	}) {
+		return
+	}
+	m.thr.forgive(ctx, ids)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}

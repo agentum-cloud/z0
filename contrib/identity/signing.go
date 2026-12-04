@@ -123,7 +123,7 @@ func (m *Module) open(kid, alg, sealed string) ([]byte, error) {
 	}
 	raw, err := base64.StdEncoding.DecodeString(sealed)
 	if err != nil || len(raw) < 1+g.NonceSize()+g.Overhead() || raw[0] != sealV1 {
-		return nil, errors.New("identity: a signing key is not sealed as this module seals it")
+		return nil, errors.New("identity: a sealed secret is not sealed as this module seals it")
 	}
 	plain, err := g.Open(nil, raw[1:1+g.NonceSize()], raw[1+g.NonceSize():], []byte(kid+"\x00"+alg))
 	if err != nil {

@@ -153,8 +153,18 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 	pool := identity.NewDB(t, nil)
 	previousRelease(t, pool)
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err == nil || !strings.Contains(err.Error(), "20261203000002_identity_token_expires_index.sql") {
+	if err == nil || !strings.Contains(err.Error(), "20261208000001_identity_mfa_validate.sql") {
 		t.Fatalf("New: %v", err)
+	}
+	// the second factor's files alone missing, or its validate: refused too
+	for _, q := range []string{`DROP TABLE identity.recovery`, `ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind <> '') NOT VALID`} {
+		pool := identity.NewDB(t, nil)
+		if _, err := pool.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_mfa_validate.sql") {
+			t.Fatalf("New after %s: %v", q, err)
+		}
 	}
 }
 

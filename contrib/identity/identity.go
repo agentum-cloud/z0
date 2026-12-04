@@ -29,7 +29,7 @@ import (
 )
 
 // newestMigration is the file whose columns New looks for: it is the last of Migrations().
-const newestMigration = "20261203000002_identity_token_expires_index.sql"
+const newestMigration = "20261208000001_identity_mfa_validate.sql"
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -80,7 +80,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// which its first file references, with them) and the column kind of the resource APIKey, which the app generates.
 	var migrated, keyKind bool
 	if err := pool.QueryRow(ctx, `SELECT
-		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid),
+		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
+		  AND to_regclass('identity.recovery') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_kind_check' AND convalidated),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind')`).Scan(&migrated, &keyKind); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
@@ -160,7 +162,7 @@ func (m *Module) Resources() []z0.Interface {
 }
 
 // Options are what the application passes to z0.New or z0.Run for the routes (and the settings of the token lifetimes): z0.WithPublic and z0.WithDocs for the routes that need
-// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
+// no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id} and the routes of {Prefix}/mfa, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
 	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
