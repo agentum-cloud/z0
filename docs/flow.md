@@ -67,7 +67,7 @@ One refusal holds every fault, not the first: the `errors` member of the 422, ea
 record (`/definition/nodes/3/retry/max`) and `detail` saying what is allowed (core keeps the first 20; `flow.Validate(def)` returns them all). The codes:
 `syntax duplicate_key unknown_member schema too_large bad_name duplicate_name after_not_earlier unknown_node retry_unbounded retry_max wait_no_timeout
 bad_duration target_not_literal unknown_target compensate_many compensate_on_wait switch_cases switch_no_default then_not_later not_supported
-unknown_function unknown_connection`, and the codes of conditions (`not_refused`, `exists_in_flow`, `secret_field`, `unknown_path`, `kind_mismatch`...).
+unknown_function unknown_connection`, and the codes of conditions (`not_refused`, `secret_field`, `unknown_path`, `kind_mismatch`...).
 The same function runs at create, at `publish` and at `activate`.
 
 ## Publish, activate, renew, adopt

@@ -61,15 +61,15 @@ lets a caller read settings must ask the scopes of the request, or it shows ever
 
 `"schema": 1`, `tables`, `meta`, `cases`, `high_impact`. A member the format does not know is refused at any depth, a repeated member name too.
 
-- A table has a `resource`, `columns` (`key`, `title`, `source`, `field`; source `$request` with field `action`, `anonymous`, `kind`, `at`, `writers`, `token` or `scopes`; `$actor` with `id`, `via`, `present` or `direct`; `record` with a field of the resource; `exists` with `resource.ref`, or `resource` alone: no join, the conditions name the record asked with `{"ref": "$record.field"}`) and `rows`.
-- A row has `when` (a cell for each column it tests; a column left out is any), `effect` (`allow` or `deny`), and optionally `fields` (allow only), `disabled`, `mode` (`audit`, deny only).
-- A cell is an atom of a condition without its field: `eq ne in not_in lt lte gt gte between`, `includes_actor` (the writers column), `has` and `lacks` (one constant, on `scopes` and `via` only), `exists` (a list of conditions on the related record). A value is a literal, `{"ref": "$actor.id"}` or `{"now": "-72h"}`.
-- A cell is judged as a condition of core is (docs/policy.md, "Conditions as data"), TRUE, FALSE or NULL: an allow row needs every cell TRUE, a deny row fires unless one is FALSE. `ne` and `not_in` are SQL's `<>` and `NOT IN`: a stored value the schema no longer lists is not equal to the one named. `Document.Eval` reads a record in the Record form and answers an error for a value of another shape.
+- A table is the decision table of the draft beside `key` and `resource`: `hit` (`PRIORITY`), `inputs` (ordered `[{"name", "value"}]`: an expression or one aggregate of another resource, read by a row as `$input.name`; docs/policy.md, "Inputs and aggregates"), `outputs` (`effect` with the values `deny`, `allow`, and optionally `fields`, a list), `default` (`{"effect": "deny"}`) and `rows`.
+- A row is `{"key", "when", "then"}`: `when` is a condition (one atom, or `all` and `any` of them; left out: every request) and `then` is `{"effect": "allow" | "deny"}`, an allow row optionally with `fields`, the fields a patch may change (the union over the matching allow rows; a matching row without `fields` limits nothing).
+- An atom names its source in the field: `$request` with `action`, `anonymous`, `kind`, `at`, `writers`, `token`, `scopes`, `internal` or `handler`; `$actor` with `id`, `via`, `present` or `direct`; `$input.name`; `$old.f` and `$new.f` (the record before and after a write); or a field of the resource. Operators `eq ne in not_in lt lte gt gte has lacks`; a value is a literal, `{"ref": ...}`, `{"now": "-72h"}` or arithmetic `{"+": [a, b]}`.
+- A row is judged as a condition of core is (docs/policy.md, "Conditions as data"), TRUE, FALSE or NULL: an allow row needs its condition TRUE, a deny row fires unless it is FALSE. `ne` and `not_in` are SQL's `<>` and `NOT IN`: a stored value the schema no longer lists is not equal to the one named. `Document.Eval` reads a record in the Record form and answers an error for a value of another shape.
 - `high_impact`: the setting keys a person must confirm (see docs/policy.md): only an addition to the `HighImpact` flag of the Go declaration, never a lowering; the keys the document may list are the catalogue's (`policy.WithSettingKeys`).
 - `meta`: `who` (actors; left out, everyone), `classes` (each of `ordinary narrows widens meta`: `need`, `apart`, `moves`) and `person_only` (moves as `module.move`).
 
 `policy.ParseDocument` reads it; `Document.Validate(catalogue)` checks it against the running app (`policy.NewCatalogue(schemas)`): names, closed
-domains, the comparison each kind takes, the bounds (12 columns, 64 rows, 8 tables of a resource, 64 conditions and 8 exists of a resource, 256 KB).
+domains, the comparison each kind takes, the bounds (64 rows, 8 tables of a resource, 64 conditions and 8 aggregates of a resource, 256 KB).
 Every fault is in the error, each with its JSON pointer and a code.
 
 ## The check
