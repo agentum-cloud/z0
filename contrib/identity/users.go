@@ -245,7 +245,10 @@ func markVerified(ctx context.Context, tx pgx.Tx, userID string, signup bool) (c
 }
 
 // deleteOpenCodes deletes the open challenges of a user, in tx: a reset, a change of password or of address, and the proof of an address
-// that was not verified, each end what a code of before could still do.
+// that was not verified, each end what a code of before could still do. A transaction that calls it locks the user's row (FOR NO KEY
+// UPDATE) before anything else, so two of one user go one after the other: without it a proof holds its own code while the other
+// writer, who holds what the proof writes next, deletes that code: a deadlock, found only after deadlock_timeout, which spends half
+// the retry budget (409 contention under load).
 func deleteOpenCodes(ctx context.Context, tx pgx.Tx, userID string) error {
 	_, err := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, userID)
 	return err

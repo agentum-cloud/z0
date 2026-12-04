@@ -12,6 +12,8 @@ import (
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
 
+var HoldPasswordRow, WaitForLocks = holdPasswordRow, waitForLocks
+
 func (m *Module) ExportedAccount(ctx context.Context, key string) (Account, string, bool, error) {
 	return m.account(ctx, key)
 }

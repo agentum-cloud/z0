@@ -10,6 +10,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // askOTP makes a challenge for an address and returns it with its code, read from the mail.
@@ -287,6 +290,36 @@ func TestVerifyRefusalDoesNotTellWhoIsKnown(t *testing.T) {
 	}
 }
 
+// holdPasswordRow locks the password of a user until the returned function is run: a transaction that writes it waits.
+func holdPasswordRow(t *testing.T, pool *pgxpool.Pool, userID string) (release func()) {
+	t.Helper()
+	tx, err := pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release = func() { _ = tx.Rollback(context.Background()) }
+	t.Cleanup(release)
+	if tag, err := tx.Exec(context.Background(), `SELECT FROM identity.password WHERE user_id = $1 FOR UPDATE`, userID); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("hold the password row:", tag, err)
+	}
+	return release
+}
+
+// waitForLocks returns once n sessions of the test's database wait for a lock.
+func waitForLocks(t *testing.T, pool *pgxpool.Pool, n int) {
+	t.Helper()
+	var got int
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got == n {
+			return
+		}
+	}
+	t.Fatalf("%d sessions wait for a lock, want %d", got, n)
+}
+
 // Two codes of one user that succeed at once: exactly one reset wins and it ends the other's challenge; two users changing to one address:
 // one swaps, the other gets a conflict after the proof; the address stays unique.
 func TestVerifyParallelSuccesses(t *testing.T) {
@@ -295,6 +328,13 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	ch1, c1 := askOTP(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
 	ch2, c2 := askOTP(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
+	// Both are made to overlap: each is held in its transaction. The second waits at the user's row, before it holds its own code: if it held
+	// it, each would delete the other's, a deadlock that can spend the retry budget (409 contention).
+	var uid string
+	if err := m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email_key = 'ann@example.com'`).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	release := holdPasswordRow(t, m.pool, uid)
 	var wg sync.WaitGroup
 	var codes [2]int
 	for i, a := range [][3]string{{ch1, c1, "first new password"}, {ch2, c2, "second new password"}} {
@@ -304,6 +344,12 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 			codes[i], _ = prove(m, fmt.Sprintf("10.9.0.%d:1", i), a[0], "ann@example.com", "reset", a[1], a[2])
 		}()
 	}
+	waitForLocks(t, m.pool, 2)
+	var free int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT FROM identity.otp WHERE user_id = $1 AND used_at IS NULL FOR UPDATE SKIP LOCKED) f`, uid).Scan(&free); err != nil || free != 1 {
+		t.Errorf("codes the waiting reset holds none of: %d %v", free, err)
+	}
+	release()
 	wg.Wait()
 	if (codes[0] != 200 || codes[1] != 401) && (codes[0] != 401 || codes[1] != 200) {
 		t.Errorf("two resets: %v", codes)

@@ -13,15 +13,28 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// judgeSQL counts and judges a guess in ONE statement: a challenge that exists, is not used, not expired, has judged fewer than 3 guesses,
-// is of this address and of EXACTLY this purpose, and, for a change, is of a session that still lives (the family has a row that is neither
-// revoked nor expired), has its attempts counted and is spent when the code is right. Of any number of guesses at once at most 3 are judged
-// and at most one succeeds: they all update the one row. It returns whether the code was right, the user the challenge is for (NULL: none,
-// the row is dead), the sign-up flag and, for a change, the new address as typed.
+// judgeable is a challenge o that a guess may be judged against ($1 its id, $2 the address, $3 the purpose): it exists, is not used, not
+// expired, has judged fewer than 3 guesses, is of this address and of EXACTLY this purpose, and, for a change, is of a session that still
+// lives (the family has a row that is neither revoked nor expired).
+const judgeable = `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < 3
+  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND t.revoked_at IS NULL AND t.expires_at > now()))`
+
+// lockSQL takes the row of the user of a judgeable challenge, before anything else (see deleteOpenCodes). A guess that cannot be judged
+// takes nothing, so the lock says nothing of who is known (ASVS V6.3.8). A change whose new address is taken (no user_id) takes the asker's
+// row (the family's), as one to a free address does.
+// ponytail: a live reset or verify challenge of no user has no row to take, so only a known one waits behind another writer of its user,
+// for at most 3 guesses a challenge; closing that needs a lock that is not a row, which the project's rules do not allow.
+const lockSQL = `
+SELECT FROM users WHERE id = (SELECT coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))
+  FROM identity.otp o WHERE ` + judgeable + `) FOR NO KEY UPDATE`
+
+// judgeSQL counts and judges a guess ($4 the digest of the code) in ONE statement: a judgeable challenge has its attempts counted and is
+// spent when the code is right. Of any number of guesses at once at most 3 are judged and at most one succeeds: they all update the one
+// row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag and, for a
+// change, the new address as typed.
 const judgeSQL = `
-UPDATE identity.otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $2 THEN now() END
-WHERE id_digest = $1 AND email = $3 AND purpose = $4 AND used_at IS NULL AND expires_at > now() AND attempts < 3
-  AND (purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND t.revoked_at IS NULL AND t.expires_at > now()))
+UPDATE identity.otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
+WHERE ` + judgeable + `
 RETURNING used_at IS NOT NULL, user_id::text, signup, address`
 
 type verifyBody struct {
@@ -88,7 +101,10 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		out, userID, old, right = refusedCode, "", "", false
 		var signup bool
 		var uid, typed *string
-		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), codeDigest(b.Challenge, b.Code), key, b.Purpose).Scan(&right, &uid, &signup, &typed)
+		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose); e != nil { // first
+			return e
+		}
+		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code)).Scan(&right, &uid, &signup, &typed)
 		if errors.Is(e, pgx.ErrNoRows) {
 			right = false
 			return nil

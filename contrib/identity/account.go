@@ -155,6 +155,9 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	var refused string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		refused = ""
+		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil { // first: see deleteOpenCodes
+			return e
+		}
 		fam, fresh, found, e := callerToken(ctx, tx, tokenID, c.id)
 		switch {
 		case e != nil:

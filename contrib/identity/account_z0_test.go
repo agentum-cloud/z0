@@ -122,6 +122,116 @@ func (r *tokRig) do2(t *testing.T, email string) (int, string) {
 	return c, s(tk, "access_token")
 }
 
+// A change of password takes the user's row before it writes, as a proof does: without that the two can deadlock on each other.
+func TestPasswordChangeTakesTheUserFirst(t *testing.T) {
+	t.Parallel()
+	r := newMailRig(t, nil)
+	id, tk := r.user(t, "eve@example.com")
+	release := identity.HoldPasswordRow(t, r.pool, id)
+	done := make(chan int, 1)
+	go func() {
+		c, _, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"new":"a brand new password"}`)
+		done <- c
+	}()
+	identity.WaitForLocks(t, r.pool, 1)
+	var free int
+	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM (SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE SKIP LOCKED) f`, id).Scan(&free); err != nil || free != 0 {
+		t.Errorf("the user's row while the change waits: %d free %v", free, err)
+	}
+	release()
+	if c := <-done; c != 204 {
+		t.Errorf("the change: %d", c)
+	}
+}
+
+// The lock of a verify tells nothing about who is known (ASVS V6.3.8): while another writer holds the user's row, a guess that cannot be
+// judged (another address, 3 guesses spent, used, expired, the asking session revoked) answers at once, as one at a challenge of no user
+// does; and a live change to a taken address waits as one to a free address does.
+func TestVerifyLockTellsNothing(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 20)
+	r := newMailRig(t, mails.send)
+	ctx := context.Background()
+	id, tk := r.user(t, "eve@example.com")
+	r.user(t, "taken@example.com")
+	<-mails // the signups' mails
+	<-mails
+	ask := func(path, token, body string) string {
+		c, out, _ := r.do(t, "POST", path, token, body)
+		if c != 202 {
+			t.Fatalf("%s: %d %v", path, c, out)
+		}
+		return s(out, "challenge")
+	}
+	reset := ask("/auth/otp", "", `{"email":"eve@example.com","purpose":"reset"}`)
+	free := ask("/auth/email", s(tk, "access_token"), `{"email":"new@example.com"}`)
+	taken := ask("/auth/email", s(tk, "access_token"), `{"email":"taken@example.com"}`)
+	exec := func(sql string, args ...any) {
+		if _, err := r.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold := func() (release func()) {
+		tx, err := r.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = func() { _ = tx.Rollback(ctx) }
+		t.Cleanup(release)
+		if _, err := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, id); err != nil {
+			t.Fatal(err)
+		}
+		return release
+	}
+	guess := func(ch, email, purpose string) chan int {
+		pw := ""
+		if purpose == "reset" {
+			pw = "a brand new password"
+		}
+		done := make(chan int, 1)
+		go func() {
+			c, _ := r.prove(t, ch, email, purpose, "00000000", pw) // a right code is 1 in 10^8
+			done <- c
+		}()
+		return done
+	}
+	atOnce := func(what, ch, email, purpose string) {
+		release := hold()
+		defer release()
+		select {
+		case c := <-guess(ch, email, purpose):
+			if c != 401 {
+				t.Errorf("%s: %d", what, c)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: waits for the user's row", what)
+		}
+	}
+	atOnce("another address", reset, "bob@example.com", "reset")
+	for what, set := range map[string]string{
+		"3 guesses spent": `attempts = 3`,
+		"used":            `used_at = now()`,
+		"expired":         `expires_at = now() - interval '1 second'`,
+	} {
+		exec(`UPDATE identity.otp SET attempts = 0, used_at = NULL, expires_at = now() + interval '1 hour' WHERE purpose = 'reset'`)
+		exec(`UPDATE identity.otp SET ` + set + ` WHERE purpose = 'reset'`)
+		atOnce(what, reset, "eve@example.com", "reset")
+	}
+
+	for ch, email := range map[string]string{free: "new@example.com", taken: "taken@example.com"} {
+		release := hold()
+		done := guess(ch, email, "change")
+		identity.WaitForLocks(t, r.pool, 1)
+		release()
+		if got := <-done; got != 401 {
+			t.Errorf("a change to %s: %d", email, got)
+		}
+	}
+
+	exec(`UPDATE identity.token SET revoked_at = now() WHERE actor = $1`, id)
+	atOnce("a change of a revoked session", free, "new@example.com", "change")
+}
+
 // A fresh login needs no current password; a user with no password (the pre-hijack rule cleared it) sets one that way and only that way.
 func TestPasswordChangeFreshAndNoPassword(t *testing.T) {
 	t.Parallel()

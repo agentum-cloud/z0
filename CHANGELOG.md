@@ -77,6 +77,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `z0/policy-admin` lists `settings.reject` as a person-only move, as `z0/person-only` and `z0/four-eyes` do (before, only `settings.confirm`).
 - `z0 init` requires the owner (`-owner ID` or `Z0_OWNER`; exit 2 and nothing written without one) and writes it as the only admin of the policy in `policy/seed.json` (before, any person who signed in could approve and activate a change); `-anyone` writes the explicit widening instead, and the first start logs who may change the policy. The seeds of `examples/orders`, `outbox` and `flow` name their demo persons as admins.
 
+### Fixed
+
+- `contrib/identity`: two code proofs of one user at once, or a proof and a change of password, no longer deadlock on each other (under load one could answer 409 `contention`): each takes the user's row first. A guess that cannot be judged takes no row, so the lock tells nothing of who is known.
+
 ## v0.4.0 - 2026-12-02
 
 ### Breaking
