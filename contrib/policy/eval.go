@@ -31,26 +31,40 @@ const (
 // A Credential is what a request carries of its token, which a [z0.Request] does not: its kind and its scopes. Held is false for a request
 // with no token (a visitor, a request with no sign-in): then the token kind and the scopes are NULL. With a token the scopes are KNOWN, so a
 // token with none (Scopes nil or empty alike) has the empty set. Kind is the token's kind as the issuer set it, "" when it set none.
+// AMR is how the login was proven (RFC 8176), nil when the token says nothing of it (NULL; an empty list is the known empty set), and
+// AuthTime is the instant of that login, zero when the token has none.
 type Credential struct {
-	Held   bool
-	Kind   string
-	Scopes []string
+	Held     bool
+	Kind     string
+	Scopes   []string
+	AMR      []string
+	AuthTime time.Time
 }
 
-// CredentialFrom reads the credential of the request from the [z0.Principal] of ctx: none without a Principal, else its scopes and the claim
-// token_kind.
+// CredentialFrom reads the credential of the request from the [z0.Principal] of ctx: none without a Principal, else its scopes and the claims
+// token_kind, amr (a []string) and auth_time (an int64, Unix seconds). Those are the Go types contrib/identity sets: the claims of an outside
+// token, decoded from JSON, have other types ([]any, float64) and read as NULL.
 func CredentialFrom(ctx context.Context) Credential {
 	p, ok := z0.PrincipalFrom(ctx)
 	if !ok {
 		return Credential{}
 	}
-	k, _ := p.Claims["token_kind"].(string)
-	return Credential{Held: true, Kind: k, Scopes: p.Scopes}
+	return credentialOf(p)
+}
+
+func credentialOf(p z0.Principal) Credential {
+	cr := Credential{Held: true, Scopes: p.Scopes}
+	cr.Kind, _ = p.Claims["token_kind"].(string)
+	cr.AMR, _ = p.Claims["amr"].([]string)
+	if t, ok := p.Claims["auth_time"].(int64); ok {
+		cr.AuthTime = time.Unix(t, 0)
+	}
+	return cr
 }
 
 // facts are what a row may test of a request, read once: the action (the move, else the operation), the kind (never NULL: "" is unknown) and
 // the actor id ("" is NULL), whether there is an actor, the ids of the requester and of every writer of the record (the actor and the agent
-// behind each), the chain of agents behind the actor, the kind and the scopes of the token, and the fields a patch changes.
+// behind each), the chain of agents behind the actor, the kind and the scopes of the token, how and when its login was proven, and the fields a patch changes.
 type facts struct {
 	action, kind, actor string
 	anonymous, present  bool
@@ -62,13 +76,15 @@ type facts struct {
 	token               string   // "" is NULL: no token, or a kind outside TokenKinds
 	scopes              []string // known when held
 	held                bool
+	amr                 []string  // nil is NULL: the token says nothing of how its login was proven
+	authTime            time.Time // zero is NULL
 	changed             []string
 	old, new            map[string]any // $old and $new: the record before and after the write
 }
 
 func factsOf(req z0.Request, res Resource, cr Credential) facts {
 	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
-		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, old: req.Old, new: req.New}
+		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = []string{req.Via}
 	}
@@ -140,6 +156,9 @@ func (f facts) env(res Resource) z0.Env {
 	if f.held {
 		request["scopes"] = f.scopes
 	}
+	if f.amr != nil {
+		request["amr"] = f.amr
+	}
 	if len(f.writers) > 0 { // no recorded writer is NULL, not the empty set
 		request["writers"] = f.writers
 	}
@@ -148,6 +167,9 @@ func (f facts) env(res Resource) z0.Env {
 		at = time.Unix(0, 0)
 	} else {
 		request["at"] = at.UTC().Format(time.RFC3339Nano)
+		if !f.authTime.IsZero() { // whole seconds from the login to the request
+			request["auth_age"] = int64(at.Sub(f.authTime) / time.Second)
+		}
 	}
 	field := func(name, kind string) z0.FieldInfo { return z0.FieldInfo{Name: name, Kind: kind} }
 	return z0.Env{At: at, Slots: map[string]z0.Slot{
@@ -158,7 +180,7 @@ func (f facts) env(res Resource) z0.Env {
 			field("writer", "string"), field("writer_via", "string")}},
 		"request": {Rec: request, Fields: []z0.FieldInfo{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
-			field("writers", "[]string")}},
+			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int")}},
 	}}
 }
 

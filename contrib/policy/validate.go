@@ -142,6 +142,8 @@ func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr str
 		domain = TokenKinds
 	case "$request.scopes":
 		domain = cat.Scopes()
+	case "$request.amr":
+		domain = amrValues
 	default:
 		name := strings.TrimPrefix(strings.TrimPrefix(field, "$old."), "$new.")
 		domain = res.Fields[name].Enum
@@ -156,7 +158,7 @@ func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr str
 	for _, v := range vals {
 		if s, ok := v.(string); ok && !slices.Contains(domain, s) {
 			code := FaultBadValue
-			if op == "has" || op == "lacks" {
+			if (op == "has" || op == "lacks") && field != "$request.amr" { // a method of amr is a value, a scope is a name of the app
 				code = FaultUnknownName
 			}
 			f.add(ptr, code, "%q is no value of %s (%s)", s, field, strings.Join(domain, ", "))

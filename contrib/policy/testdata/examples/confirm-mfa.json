@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "tables": [
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "confirm-mfa-invoice",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "invoice",
+      "rows": [
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {"field": "$request.action", "in": ["get", "list"]},
+              {"field": "$request.kind", "eq": "person"}
+            ]
+          }
+        },
+        {
+          "key": "pay",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {"field": "$request.action", "eq": "pay"},
+              {"field": "$request.kind", "eq": "person"},
+              {"field": "$actor.direct", "eq": true},
+              {"field": "$request.amr", "has": "mfa"},
+              {"field": "$request.auth_age", "lte": 600}
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
