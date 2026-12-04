@@ -69,21 +69,22 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	return bs, true, nil
 }
 
-// startBrowser makes the session of a login and sets its cookie. The old session of the request, if any, ends in the same transaction
-// (a new id at every login: a session id planted before the login is no use after it).
-func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr string) (digest []byte, err error) {
+// newBrowser makes the id of the session of a login. write inserts its row in tx and ends the old session of the request, if any, in the
+// same transaction (a new id at every login: a session id planted before the login is no use after it); set gives the browser the cookie,
+// after the commit.
+func (m *Module) newBrowser(r *http.Request) (write func(tx pgx.Tx, actor string, amr []string) error, set func(http.ResponseWriter), err error) {
 	ctx := r.Context()
 	tok, d, err := newToken(prefixBrowser)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	fam, err := newUUID()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	abs := m.prov.browserAbsolute.Get(ctx)
 	old, _ := r.Cookie(cookieSession)
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	write = func(tx pgx.Tx, actor string, amr []string) error {
 		if old != nil && shaped(old.Value, prefixBrowser) {
 			if _, e := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`, digestOf(old.Value)); e != nil {
 				return e
@@ -91,14 +92,37 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 		}
 		_, e := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind)
 			VALUES ($1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person')`,
-			d, fam, actor, []string{amr}, abs.Seconds())
+			d, fam, actor, amr, abs.Seconds())
 		return e
-	})
-	if err != nil {
-		return nil, err
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(abs / time.Second)})
-	return d, nil
+	set = func(w http.ResponseWriter) {
+		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(abs / time.Second)})
+	}
+	return write, set, nil
+}
+
+// startBrowser makes the session of a login from a first factor and sets its cookie. For a user with a second factor it makes none and
+// returns [pendingLogin].
+func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr string) error {
+	write, set, err := m.newBrowser(r)
+	if err != nil {
+		return err
+	}
+	var challenge string
+	err = m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
+		if challenge, e = pendingStep(r.Context(), tx, actor, []string{amr}); e != nil || challenge != "" {
+			return e
+		}
+		return write(tx, actor, []string{amr})
+	})
+	switch {
+	case err != nil:
+		return err
+	case challenge != "":
+		return pendingLogin{challenge}
+	}
+	set(w)
+	return nil
 }
 
 // browserLive reads the session again inside tx and says whether it is still live (a logout or a reset that committed before is seen). The

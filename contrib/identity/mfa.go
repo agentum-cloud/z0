@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -415,4 +416,30 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	m.thr.forgive(ctx, ids)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ErrNoSecondFactor is what [ResetSecondFactor] returns when no live user of the address has a factor.
+var ErrNoSecondFactor = errors.New("identity: no user of this address has a second factor")
+
+// ResetSecondFactor deletes the factor and the recovery codes of the user of an address, for a person who lost both: the next login needs
+// no second step. It returns the user's id. It writes through pool, as [AddUser] does: whoever holds the database credentials may call it
+// (the command z0identity mfa reset, which logs who did).
+func ResetSecondFactor(ctx context.Context, pool *pgxpool.Pool, email string) (userID string, err error) {
+	key, err := EmailKey(email)
+	if err != nil {
+		return "", err
+	}
+	m := &Module{pool: pool}
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		userID = ""
+		if _, e := tx.Exec(ctx, `DELETE FROM identity.recovery r USING users u WHERE u.id = r.user_id AND u.email_key = $1 AND u.deleted_at IS NULL`, key); e != nil {
+			return e
+		}
+		e := tx.QueryRow(ctx, `DELETE FROM identity.mfa f USING users u WHERE u.id = f.user_id AND u.email_key = $1 AND u.deleted_at IS NULL RETURNING f.user_id::text`, key).Scan(&userID)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return ErrNoSecondFactor
+		}
+		return e
+	})
+	return userID, err
 }

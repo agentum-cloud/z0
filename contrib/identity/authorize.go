@@ -524,20 +524,29 @@ func (m *Module) loginPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
+// postedRequest reads a form of the login pages: its CSRF token and the authorization request it belongs to. It answers the refusal itself.
+func (m *Module) postedRequest(w http.ResponseWriter, r *http.Request) (id string, areqd areq, ok bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !csrfOK(r) {
 		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
-		return
+		return id, areqd, false
 	}
-	id := r.PostFormValue("request")
+	id = r.PostFormValue("request")
 	areqd, found, err := m.peekRequest(r.Context(), id)
 	switch {
 	case err != nil:
 		busyPage(w, err)
-		return
 	case !found:
 		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+	default:
+		return id, areqd, true
+	}
+	return id, areqd, false
+}
+
+func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
+	id, areqd, ok := m.postedRequest(w, r)
+	if !ok {
 		return
 	}
 	email, password := r.PostFormValue("username"), r.PostFormValue("password")
@@ -548,23 +557,15 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	user, st, wait := m.checkLogin(r, email, password)
 	switch st {
 	case loginOK:
-		if _, err := m.startBrowser(w, r, user, "pwd"); err != nil {
+		var step pendingLogin
+		switch err := m.startBrowser(w, r, user, "pwd"); {
+		case errors.As(err, &step):
+			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
+		case err != nil:
 			busyPage(w, err)
-			return
+		default:
+			m.signedIn(w, r, areqd, id, user)
 		}
-		if areqd.hintSub != "" && areqd.hintSub != user { // signed in as another user than the id_token_hint names: an error, never a code for this user
-			c, cfound, err := m.client(r.Context(), m.pool, areqd.client)
-			switch {
-			case err != nil:
-				busyPage(w, err)
-			case !cfound || !redirectMatch(c.redirects, areqd.redirect): // the address is checked again, as every path that redirects for a stored request does
-				errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
-			default:
-				m.promptError(w, r, areqd, c, "login_required", true)
-			}
-			return
-		}
-		redirectTo(w, consentPath, id) // the consent route goes on: a code when a grant covers the request, the page otherwise
 	case loginThrottled:
 		w.Header().Set("Retry-After", retryAfter(wait))
 		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
@@ -573,6 +574,23 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	default:
 		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
 	}
+}
+
+// signedIn goes on after a login at the pages made the browser session of user.
+func (m *Module) signedIn(w http.ResponseWriter, r *http.Request, areqd areq, id, user string) {
+	if areqd.hintSub != "" && areqd.hintSub != user { // signed in as another user than the id_token_hint names: an error, never a code for this user
+		c, cfound, err := m.client(r.Context(), m.pool, areqd.client)
+		switch {
+		case err != nil:
+			busyPage(w, err)
+		case !cfound || !redirectMatch(c.redirects, areqd.redirect): // the address is checked again, as every path that redirects for a stored request does
+			errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		default:
+			m.promptError(w, r, areqd, c, "login_required", true)
+		}
+		return
+	}
+	redirectTo(w, consentPath, id) // the consent route goes on: a code when a grant covers the request, the page otherwise
 }
 
 func (m *Module) consentPage(w http.ResponseWriter, r *http.Request) {

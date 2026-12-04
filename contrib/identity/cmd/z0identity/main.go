@@ -4,6 +4,7 @@
 // Command z0identity is the operator's door to the identity module, by the database (DATABASE_URL), off the API:
 //
 //	z0identity user add --email ADDRESS --password-stdin
+//	z0identity mfa reset --email ADDRESS (a person who lost the authenticator and the recovery codes)
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
 //	z0identity key rotate [--alg RS256|ES256]
 //	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce] [--resource URI]
@@ -27,7 +28,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/user"
 	"strings"
 	"time"
 
@@ -38,7 +41,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -75,7 +78,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 	cmd := args[0] + " " + args[1]
-	if cmd != "user add" && cmd != "key add-next" && cmd != "key rotate" && cmd != "client add" && cmd != "client set" && cmd != "client secret" {
+	if cmd != "user add" && cmd != "mfa reset" && cmd != "key add-next" && cmd != "key rotate" && cmd != "client add" && cmd != "client set" && cmd != "client secret" {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -115,6 +118,19 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if err != nil {
 			return fail(err)
 		}
+		return 0
+	}
+	if cmd == "mfa reset" {
+		id, err := identity.ResetSecondFactor(ctx, pool, *email)
+		if err != nil {
+			return fail(err)
+		}
+		operator := "unknown"
+		if u, err := user.Current(); err == nil {
+			operator = u.Username
+		}
+		slog.New(slog.NewTextHandler(stderr, nil)).Warn("identity: the second factor of a user was removed", "user", id, "operator", operator)
+		_, _ = fmt.Fprintln(stdout, "mfa reset ok", id)
 		return 0
 	}
 	if cmd == "user add" {

@@ -20,6 +20,7 @@ import (
 const (
 	authorizePath  = "/authorize"
 	loginPath      = "/login"
+	mfaPath        = "/mfa"
 	consentPath    = "/consent"
 	tokenPath      = "/token"
 	logoutPath     = "/logout"
@@ -65,6 +66,7 @@ func (m *Module) providerRoutes(mux *http.ServeMux) {
 	get("GET "+authorizePath, m.authorize)
 	get("GET "+loginPath, m.loginPage)
 	post("POST "+loginPath, m.loginSubmit)
+	post("POST "+mfaPath, m.mfaSubmit)
 	get("GET "+consentPath, m.consentPage)
 	post("POST "+consentPath, m.consentSubmit)
 	post("POST "+logoutPath, m.logout)
@@ -104,6 +106,11 @@ var pages = template.Must(template.New("").Parse(`
 <label>Email <input id="username" name="username" type="email" autocomplete="username" required></label>
 <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required></label>
 <button id="submit_button" type="submit">Log in</button></form></body></html>{{end}}
+{{define "mfa"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Second factor</title></head><body><h1>Second factor</h1>
+{{if .Failed}}<p id="error">The code is wrong, used or expired. After a while, start again from the application.</p>{{end}}
+<form method="post" action="/mfa"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
+<label>Code of your authenticator, or a recovery code <input id="code" name="code" type="text" autocomplete="one-time-code" required></label>
+<button id="submit_button" type="submit">Continue</button></form></body></html>{{end}}
 {{define "consent"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Allow access</title></head><body><h1>Allow access?</h1>
 {{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
 <p id="self_registered">This application registered itself with this service: nobody has checked who made it.</p>{{if .LocalOnly}}
@@ -149,14 +156,15 @@ func render(w http.ResponseWriter, status int, name string, data any) {
 }
 
 // Page is what an application's own handler ([WithPageHandler]) finds with [PageFrom] to write the login page or the consent page. Its
-// form posts to /login or /consent with the fields request (Request), csrf (CSRF), and username and password, or decision (approve or deny); the consent page also offers a form that posts csrf to /logout.
+// form posts to /login, /mfa or /consent with the fields request (Request), csrf (CSRF), and username and password, or challenge (Challenge) and code, or decision (approve or deny); the consent page also offers a form that posts csrf to /logout.
 // The values are plain text: the handler escapes them (html/template does). Failed says the last login was wrong. Status is the status to
 // write: 200, or 401 after a wrong login. The security headers are already set; the handler adds nothing that loosens them.
 type Page struct {
-	Name             string // "login" or "consent"
+	Name             string // "login", "mfa" or "consent"
 	Status           int
 	Request, CSRF    string
 	Failed           bool
+	Challenge        string   // mfa: the pending login, posted back to /mfa with code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
 	Lifetime         string   // consent: how long the consent and the tokens of it last, in words

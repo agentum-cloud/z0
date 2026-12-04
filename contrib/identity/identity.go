@@ -180,9 +180,9 @@ func (m *Module) Options() []z0.Option {
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	paths := append([]string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
+	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
 	if m.provider() {
-		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
+		paths = append(paths, authorizePath, loginPath, mfaPath, consentPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
 	}
 	return paths
 }
@@ -192,6 +192,7 @@ func (m *Module) Public() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/signup", m.signup)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/login", m.login)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa", m.loginMFA)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.token)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.revoke)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)

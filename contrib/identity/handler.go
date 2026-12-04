@@ -238,10 +238,16 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// session answers 200 with the tokens of a login of the user, made with the method amr ("pwd", "otp").
+// session answers 200 with the tokens of a login of the user, made with the first factor amr ("pwd", "email"), or 401 mfa_required for a
+// user with a second one.
 func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string) {
 	p, err := m.loginPair(r.Context(), userID, amr)
-	if err != nil {
+	var step pendingLogin
+	switch {
+	case errors.As(err, &step):
+		mfaRequired(w, step.challenge)
+		return
+	case err != nil:
 		busy(w, "issuing a token failed", err)
 		return
 	}
@@ -286,7 +292,9 @@ func (m *Module) docs() []byte {
 			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
 			m.cfg.Prefix + "/otp":        opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
 			m.cfg.Prefix + "/otp/verify": verifyOp(),
-			m.cfg.Prefix + "/login":      op("Log in with an email and a password", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
+			m.cfg.Prefix + "/login":      op("Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
+			m.cfg.Prefix + "/login/mfa": opOf("The second step of a login: the challenge with a code of the authenticator or with a recovery code", "application/json",
+				"identity_mfa_request", "application/problem+json", "identity_error", 200, "The pair of the login", "identity_token", 400, 401, 409, 413, 429, 503),
 			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
 				"identity_token_request", 400, 503),
 			m.cfg.Prefix + "/revoke": formOp("Revoke a token (RFC 7009): a refresh token ends its family, an access token of a client only itself, a login's access token its family, or a key; a client authenticates as at /token; the answer is 200 for a token that is none or unknown, 400 for an empty one or one issued to another party", 200, "Done", "identity_empty",
@@ -306,6 +314,8 @@ func (m *Module) docs() []byte {
 			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
 				"properties": map[string]any{"access_token": str, "token_type": map[string]any{"type": "string", "enum": []string{"Bearer"}}, "expires_in": map[string]any{"type": "integer"},
 					"refresh_token": str, "scope": map[string]any{"type": "string", "description": "The scopes, separated by spaces."}}},
+			"identity_mfa_request": map[string]any{"type": "object", "required": []string{"challenge"}, "additionalProperties": false,
+				"properties": map[string]any{"challenge": str, "code": map[string]any{"type": "string", "pattern": "^[0-9]{6}$"}, "recovery_code": str}},
 			"identity_token_request": map[string]any{"type": "object", "required": []string{"grant_type", "refresh_token"}, "properties": map[string]any{
 				"grant_type": map[string]any{"type": "string", "enum": []string{"refresh_token"}}, "refresh_token": str,
 				"resource": map[string]any{"type": "string", "description": "One of the audiences of the token (RFC 8707): the new access token names only it."}}},

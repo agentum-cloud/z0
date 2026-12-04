@@ -99,6 +99,20 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 	step([]string{"user", "add", "--email", "first@example.com", "--password-stdin"}, "hunter2hunter2\n", 1) // taken
+	// a person who lost the authenticator and the recovery codes
+	step([]string{"mfa", "reset", "--email", "first@example.com"}, "", 1) // no factor
+	if _, err := db.Exec(ctx, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) SELECT id, 'x', now() FROM users;
+		INSERT INTO identity.recovery (user_id, digest) SELECT id, decode(repeat('00', 32), 'hex') FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := runCmd([]string{"mfa", "reset", "--email", "First@example.com"}, "", env); code != 0 || !strings.HasPrefix(out, "mfa reset ok ") || !strings.Contains(errs, "operator=") {
+		t.Errorf("mfa reset: %d %q %q", code, out, errs)
+	}
+	var left int
+	if err := db.QueryRow(ctx, `SELECT (SELECT count(*) FROM identity.mfa) + (SELECT count(*) FROM identity.recovery)`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("after mfa reset: %d rows %v", left, err)
+	}
+	step([]string{"mfa", "reset"}, "", 1) // no address
 	out := step([]string{"client", "add", "--name", "Console", "--redirect", "https://app.example.com/cb", "--scope", "notes:read notes:write", "--ceiling", "person", "--auth", "client_secret_basic", "--trusted", "--no-pkce"}, "", 0)
 	f := strings.Fields(out)
 	if len(f) < 5 || f[0] != "created" || f[2] == "" || f[3] != "secret" || len(f[4]) < 32 {

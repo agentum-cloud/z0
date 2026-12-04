@@ -36,7 +36,7 @@ const (
 )
 
 // idToken is the claim set of an ID token: no claim of the user beyond sub (email and the rest are at /userinfo: RFC 7519 12), no azp (the
-// token has one audience), no acr (the module defines no assurance levels, so it says none), amr only what the login really did.
+// token has one audience), no acr (the module defines no assurance levels, so it says none), amr only what the login really did (RFC 8176 values, and email for a code of a mail).
 type idToken struct {
 	Iss      string   `json:"iss"`
 	Sub      string   `json:"sub"`
@@ -71,9 +71,8 @@ func atHash(access string) string {
 
 // idClaims makes the claims of the ID token of in. ttl is its lifetime.
 func idClaims(issuer string, in idInput, ttl time.Duration) ([]byte, error) {
-	amr := slices.DeleteFunc(slices.Clone(in.amr), func(s string) bool { return s != "pwd" && s != "otp" }) // RFC 8176 values only
 	return json.Marshal(idToken{Iss: issuer, Sub: in.sub, Aud: in.client, Exp: in.iat.Add(ttl).Unix(), Iat: in.iat.Unix(), AuthTime: in.authTime.Unix(),
-		Nonce: in.nonce, AtHash: atHash(in.access), AMR: amr, Sid: sessionID(in.sub, in.authTime)})
+		Nonce: in.nonce, AtHash: atHash(in.access), AMR: in.amr, Sid: sessionID(in.sub, in.authTime)})
 }
 
 // issueID signs the ID token of a code redemption with the algorithm of the client (RS256 when it registered none).

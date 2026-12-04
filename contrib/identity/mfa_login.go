@@ -1,0 +1,206 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The second step of a login. A first factor (a password, a code of a mail) of a user with a confirmed factor issues nothing: it makes a
+// pending row of identity.token of kind mfa, and only a code of the factor or a recovery code against that row issues the tokens or the
+// browser session.
+const (
+	prefixPending = "z0mf_"
+	pendingTTL    = 5 * time.Minute // ponytail: a constant until identity has a setting for it
+	pendingTries  = "5"             // wrong codes a pending row takes; a constant of the SQL
+	livePending   = ` kind = 'mfa' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < ` + pendingTries
+)
+
+// pendingLogin is what an issuing path returns instead of tokens or a session: the first factor passed and the second is asked.
+type pendingLogin struct{ challenge string }
+
+func (pendingLogin) Error() string { return "identity: the login needs its second factor" }
+
+// pendingStep is asked by every path that issues a login from a first factor, in the transaction that would issue it: for a user with a
+// confirmed factor it writes the pending row (amr is the first factor) and returns its challenge; for any other user it returns "".
+func pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string) (challenge string, err error) {
+	tok, d, err := newToken(prefixPending)
+	if err != nil {
+		return "", err
+	}
+	fam, err := newUUID()
+	if err != nil {
+		return "", err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
+		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person'
+		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND confirmed_at IS NOT NULL)`, d, fam, userID, amr, pendingTTL.Seconds())
+	if err != nil || tag.RowsAffected() == 0 {
+		return "", err
+	}
+	return tok, nil
+}
+
+// joinedAMR is what a login of two steps did (RFC 8176): the first factor and otp (a recovery code is a one-time password too), and mfa
+// when the first factor was the password. A code of a mail is not an authenticator (SP 800-63B 5.1.3.1), so it makes no mfa.
+func joinedAMR(first []string) []string {
+	amr := append(slices.Clone(first), "otp")
+	if slices.Contains(first, "pwd") {
+		amr = append(amr, "mfa")
+	}
+	return amr
+}
+
+var errSpent = errors.New("identity: the pending login was spent meanwhile")
+
+// secondStep judges the second factor of a pending login and, when it is right, spends the row and calls issue in the same transaction.
+// loginRefused is every refusal of a challenge or a code. The throttle is counted by the account before the code is judged, so a new
+// challenge does not reset it (RFC 4226 7.3). A wrong code is counted on the row; a success forgives its throttle rows.
+func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, issue func(tx pgx.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
+	ctx := r.Context()
+	if !shaped(challenge, prefixPending) {
+		return "", loginRefused, 0, nil
+	}
+	d := digestOf(challenge)
+	// whose account the attempt counts against; the transaction below reads the row again
+	err = m.pool.QueryRow(ctx, `SELECT actor::text FROM identity.token WHERE digest = $1 AND`+livePending, d).Scan(&userID) // #nosec G202 -- constants only
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", loginRefused, 0, nil
+	}
+	if err != nil {
+		return "", loginBusy, 0, err
+	}
+	ok, retry, ids, err := m.thr.attempt(ctx, "mfa", userID, m.addr(r), true)
+	switch {
+	case err != nil:
+		return "", loginBusy, 0, err
+	case !ok:
+		return "", loginThrottled, retry, nil
+	}
+	var done bool
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		done = false
+		var amr []string
+		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+livePending+`
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, d).Scan(&amr) // #nosec G202 -- constants only
+		if errors.Is(e, pgx.ErrNoRows) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		right, e := m.secondFactor(ctx, tx, userID, code, recovery)
+		if e != nil {
+			return e
+		}
+		if !right {
+			_, e = tx.Exec(ctx, `UPDATE identity.token SET attempts = attempts + 1 WHERE digest = $1 AND`+livePending, d) // #nosec G202 -- constants only
+			return e
+		}
+		tag, e := tx.Exec(ctx, `UPDATE identity.token SET used_at = now() WHERE digest = $1 AND`+livePending, d) // #nosec G202 -- constants only
+		if e != nil {
+			return e
+		}
+		if tag.RowsAffected() != 1 {
+			return errSpent // rolls the use of the code back
+		}
+		done = true
+		return issue(tx, userID, joinedAMR(amr))
+	})
+	switch {
+	case errors.Is(err, errSpent), err == nil && !done:
+		return "", loginRefused, 0, nil
+	case err != nil:
+		return "", loginBusy, 0, err
+	}
+	m.thr.forgive(ctx, ids)
+	return userID, loginOK, 0, nil
+}
+
+// mfaRequired is the answer of an API login whose first factor passed and whose user has a second one.
+func mfaRequired(w http.ResponseWriter, challenge string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusUnauthorized, "title": http.StatusText(http.StatusUnauthorized), "code": "mfa_required",
+		"detail": "send a code of the second factor or a recovery code with the challenge", "challenge": challenge, "expires_in": int(pendingTTL / time.Second)})
+}
+
+// loginMFA is POST {Prefix}/login/mfa: {challenge, code} or {challenge, recovery_code}, answered with the tokens of a login.
+func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Challenge string `json:"challenge"`
+		Code      string `json:"code"`
+		Recovery  string `json:"recovery_code"`
+	}
+	if !decode(w, r, &b, "challenge and code or recovery_code") {
+		return
+	}
+	if (b.Code == "") == (b.Recovery == "") {
+		problem(w, http.StatusBadRequest, "invalid_record", "give code or recovery_code", 0)
+		return
+	}
+	fam, err := newUUID()
+	if err != nil {
+		busy(w, "no randomness", err)
+		return
+	}
+	var p pair
+	_, st, wait, err := m.secondStep(r, b.Challenge, b.Code, b.Recovery, func(tx pgx.Tx, userID string, amr []string) (e error) {
+		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
+		p, e = m.insertPair(r.Context(), tx, g, g.aud)
+		return e
+	})
+	switch st {
+	case loginOK:
+		writeJSON(w, http.StatusOK, p.json())
+	case loginThrottled:
+		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", wait)
+	case loginBusy:
+		busy(w, "the second step could not be decided", err)
+	default:
+		badCode(w)
+	}
+}
+
+// mfaSubmit is POST /mfa of the provider: the second step of its login page. One field takes a code of the authenticator (6 digits) or a
+// recovery code.
+func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
+	id, areqd, ok := m.postedRequest(w, r)
+	if !ok {
+		return
+	}
+	challenge, code, recovery := r.PostFormValue("challenge"), strings.TrimSpace(r.PostFormValue("code")), ""
+	if len(code) != totpDigits {
+		code, recovery = "", code
+	}
+	write, set, err := m.newBrowser(r)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	user, st, wait, err := m.secondStep(r, challenge, code, recovery, write)
+	switch st {
+	case loginOK:
+		set(w)
+		m.signedIn(w, r, areqd, id, user)
+	case loginThrottled:
+		w.Header().Set("Retry-After", retryAfter(wait))
+		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+	case loginBusy:
+		busyPage(w, err)
+	default:
+		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: true})
+	}
+}

@@ -128,7 +128,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		m.session(w, r, userID, "otp")
+		m.session(w, r, userID, "email")
 	}
 }
 

@@ -215,7 +215,7 @@ func TestVerifyEffects(t *testing.T) {
 		t.Fatalf("verify: %d %s", c, body)
 	}
 	var amr string
-	if err := m.pool.QueryRow(ctx, `SELECT amr[1] FROM identity.token WHERE kind = 'access'`).Scan(&amr); err != nil || amr != "otp" {
+	if err := m.pool.QueryRow(ctx, `SELECT amr[1] FROM identity.token WHERE kind = 'access'`).Scan(&amr); err != nil || amr != "email" {
 		t.Errorf("amr %q %v", amr, err)
 	}
 	if c, _, _ := post(m, "/auth/login", "192.0.2.4:1", cr("new@example.com", goodPassword)); c != 200 {

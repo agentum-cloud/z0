@@ -96,14 +96,26 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 
 func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
 
-// loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "otp") as the way in.
+// loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "email") as the way in. amr is a
+// first factor: for a user with a second one it issues nothing and returns [pendingLogin].
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
 	fam, err := newUUID()
 	if err != nil {
 		return p, err
 	}
 	g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}, kind: string(z0.KindPerson)}
-	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { p, e = m.insertPair(ctx, tx, g, g.aud); return e })
+	var challenge string
+	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
+		p = pair{}
+		if challenge, e = pendingStep(ctx, tx, actor, g.amr); e != nil || challenge != "" {
+			return e
+		}
+		p, e = m.insertPair(ctx, tx, g, g.aud)
+		return e
+	})
+	if err == nil && challenge != "" {
+		err = pendingLogin{challenge}
+	}
 	return p, err
 }
 
