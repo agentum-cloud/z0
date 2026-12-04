@@ -262,6 +262,8 @@ Two things the engine closes. Once a version is in force, a resource no table na
 ## Scopes in a Rule
 
 The scopes of a token become `Principal.Scopes`; z0 does not check them for the module's own tokens: the Rule decides. An app that wants z0 to check them wraps the verifier: `z0.WithAuth(res, func(ctx context.Context, t string) (z0.Principal, error) { p, err := m.Verify(ctx, t); p.CheckScopes = err == nil; return p, err }, m.Issuer())`. Then every name must be one z0 derives (`notes:read`, `notes:create`, `notes:update`, `notes:delete`...), so `WithScopes` must list those, not names like `notes:write` (a token holding only such a name is refused every operation), and it must also list `api_keys:read`, `api_keys:update` and `api_keys:delete`, or a user cannot list, rename or delete their keys (`identity:keys` is not a derived name). A login has every scope of the module (`identity:keys` and the ones of `WithScopes`), a key a subset of its maker's: it copies only the scopes its maker holds exactly (a maker that holds `notes:write` does not hold `notes:read` by name, so it cannot make a key with it).
+So that a client learns what to ask for before its first token, give `z0.WithResourceScopes` the same list as `identity.WithScopes`, without `openid` and `offline_access`.
+
 The rule decides, and answers `z0.InsufficientScope(need)` for a 403 that names the scope:
 
 ```go

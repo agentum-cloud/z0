@@ -214,8 +214,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 
 // unauthenticated answers 401 with the challenge of the protected resource, to a visitor: the request needs a token.
 func unauthenticated(w http.ResponseWriter, req *http.Request) {
-	if meta, ok := req.Context().Value(metadataKey{}).(string); ok {
-		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+meta+`"`)
+	if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
+		w.Header().Set("WWW-Authenticate", BearerChallenge("", m.url, m.scopes))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	Authentication(w, http.StatusUnauthorized, "this path needs an access token: Authorization: Bearer <token>")
@@ -223,11 +223,31 @@ func unauthenticated(w http.ResponseWriter, req *http.Request) {
 
 type metadataKey struct{}
 
+type metadata struct {
+	url    string
+	scopes []string
+}
+
+// BearerChallenge is the WWW-Authenticate value of a request refused for its token (RFC 6750 section 3): the error code, "" for a
+// request that sent none, the scopes the resource asks for (a 401 only) and the metadata document of the path (RFC 9728). The
+// scopes are valid scope-tokens.
+func BearerChallenge(code, meta string, scopes []string) string {
+	ch := "Bearer "
+	if code != "" {
+		ch += `error="` + code + `", `
+	}
+	if len(scopes) > 0 {
+		ch += `scope="` + strings.Join(scopes, " ") + `", `
+	}
+	return ch + `resource_metadata="` + meta + `"`
+}
+
 // WithMetadata is ctx with the address of the protected resource metadata document of the path (RFC 9728): the authentication of the
 // root package sets it, and a 403 for missing scopes then carries the challenge that names it. Without it (no WithAuth) there is
-// no token to step up and no header.
-func WithMetadata(ctx context.Context, url string) context.Context {
-	return context.WithValue(ctx, metadataKey{}, url)
+// no token to step up and no header. scopes are
+// those of the 401 of a visitor.
+func WithMetadata(ctx context.Context, url string, scopes ...string) context.Context {
+	return context.WithValue(ctx, metadataKey{}, metadata{url, scopes})
 }
 
 // forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule or a hook returned
@@ -246,8 +266,8 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 	if ref, ok := errors.AsType[*model.Refusal](err); ok && len(ref.Scopes) > 0 {
 		scope := strings.Join(ref.Scopes, " ")
 		code, detail, extra = codeInsufficientScope, textInsufficientScope, map[string]any{"scope": scope}
-		if meta, ok := req.Context().Value(metadataKey{}).(string); ok {
-			w.Header().Set("WWW-Authenticate", `Bearer error="`+codeInsufficientScope+`", scope="`+scope+`", resource_metadata="`+meta+`"`)
+		if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
+			w.Header().Set("WWW-Authenticate", BearerChallenge(codeInsufficientScope, m.url, ref.Scopes))
 			w.Header().Set("Cache-Control", "no-store")
 		}
 	}

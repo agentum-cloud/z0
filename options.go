@@ -24,33 +24,35 @@ import (
 type Option func(*config)
 
 type config struct {
-	basePath    string
-	noExplorer  bool
-	requestID   bool // WithRequestIDHeader
-	noMCP       bool
-	pool        *pgxpool.Pool
-	memory      bool
-	mw          []func(http.Handler) http.Handler                                                           // WithMiddleware, first given first; a nil one is refused by openStore
-	handlers    []Handler                                                                                   // WithHandler, in the order given; checked by openStore
-	auth        *authConfig                                                                                 // WithAuth; checked by openStore
-	auths       int                                                                                         // how many WithAuth options were given: more than one is refused
-	public      map[string]http.Handler                                                                     // WithPublic: exact path to handler
-	ownAuth     map[string]bool                                                                             // WithPublicAuthorization: the public paths whose handler sees the Authorization header
-	cross       map[string]bool                                                                             // WithCrossOrigin: exact paths
-	publicErr   error                                                                                       // a WithPublic handler or path that is refused, reported by newApp
-	docs        []rest.Docs                                                                                 // WithDocs: fragments of the OpenAPI document
-	docsErrs    []error                                                                                     // a WithDocs fragment that is refused
-	anon        bool                                                                                        // WithAnonymous
-	settings    []AnySetting                                                                                // WithSettings; checked by config.check
-	settingSrc  settingSource                                                                               // where the stored values come from: none until a module gives one
-	settingsRes string                                                                                      // WithSettingsResource: the resource that holds the overrides
-	storage     Storage                                                                                     // WithStorage; nil for the default of the store
-	rules       func(resource string) Rule                                                                  // WithRules
-	rulesGiven  int                                                                                         // how many times WithRules was given
-	highImpact  func(ctx context.Context, rd Reader, resource, key string) (high, governed bool, err error) // WithHighImpact
-	highGiven   int                                                                                         // how many times WithHighImpact was given
-	startup     func(context.Context, pgx.Tx) error
-	force       func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
+	basePath       string
+	noExplorer     bool
+	requestID      bool // WithRequestIDHeader
+	noMCP          bool
+	pool           *pgxpool.Pool
+	memory         bool
+	mw             []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
+	handlers       []Handler                         // WithHandler, in the order given; checked by openStore
+	auth           *authConfig                       // WithAuth; checked by openStore
+	auths          int                               // how many WithAuth options were given: more than one is refused
+	resScopes      []string                          // WithResourceScopes; checked by config.check
+	resScopesGiven int
+	public         map[string]http.Handler                                                                     // WithPublic: exact path to handler
+	ownAuth        map[string]bool                                                                             // WithPublicAuthorization: the public paths whose handler sees the Authorization header
+	cross          map[string]bool                                                                             // WithCrossOrigin: exact paths
+	publicErr      error                                                                                       // a WithPublic handler or path that is refused, reported by newApp
+	docs           []rest.Docs                                                                                 // WithDocs: fragments of the OpenAPI document
+	docsErrs       []error                                                                                     // a WithDocs fragment that is refused
+	anon           bool                                                                                        // WithAnonymous
+	settings       []AnySetting                                                                                // WithSettings; checked by config.check
+	settingSrc     settingSource                                                                               // where the stored values come from: none until a module gives one
+	settingsRes    string                                                                                      // WithSettingsResource: the resource that holds the overrides
+	storage        Storage                                                                                     // WithStorage; nil for the default of the store
+	rules          func(resource string) Rule                                                                  // WithRules
+	rulesGiven     int                                                                                         // how many times WithRules was given
+	highImpact     func(ctx context.Context, rd Reader, resource, key string) (high, governed bool, err error) // WithHighImpact
+	highGiven      int                                                                                         // how many times WithHighImpact was given
+	startup        func(context.Context, pgx.Tx) error
+	force          func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
 }
 
 // plurals lists the URL names of the resources that have no Policy (and so no rule from a source), in the order given.
@@ -338,6 +340,17 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option {
 // An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
 func WithAnonymous() Option { return func(c *config) { c.anon = true } }
 
+// WithResourceScopes names the scopes a client needs to use this resource: every 401 challenge of [WithAuth] then carries them as
+// scope="a b", and both metadata documents (RFC 9728) list them in scopes_supported, so a client knows what to ask its
+// authorization server for. They are that server's names, which z0 cannot derive. Without the option neither says anything about
+// scopes. It needs [WithAuth]. New and Run refuse (exit 2) no scope, a value that is not a scope-token of RFC 6749 section 3.3,
+// offline_access and openid (neither is a requirement of a resource) and a second WithResourceScopes. Experimental.
+func WithResourceScopes(scopes ...string) Option {
+	return func(c *config) {
+		c.resScopes, c.resScopesGiven = slices.Clone(scopes), c.resScopesGiven+1
+	}
+}
+
 // WithPool makes the App use pool, which the caller opened and closes; [App.Close] leaves it open. It cannot be used with
 // [InMemory] or Z0_STORE. A pool you build lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request closes
 // its connection instead of keeping it.
@@ -351,6 +364,7 @@ func InMemory() Option { return func(c *config) { c.memory = true } }
 func (c config) check(rs []model.Resource) error {
 	faults := []func() error{
 		c.authErr,
+		c.scopesErr,
 		func() error { return c.anonErr(rs) },
 		func() error { return c.publicFault(rs) },
 		func() error { return c.docsFault(rs) },

@@ -31,6 +31,11 @@ It runs inside the `Host` and `Origin` check and the 30 second deadline, before 
 The `mcp` command (stdio) reads `Z0_TOKEN` once at start and verifies it for `resource/mcp`; a missing or refused token, or a set `Z0_ACTOR`, is exit 2.
 Without `WithAuth`, `Z0_TOKEN` is not read. The actor of `mcp` is at most an agent ("Who is calling").
 
+`z0.WithResourceScopes("orders:read", "orders:pay")` (Experimental) says which scopes a client needs for this resource: every 401
+challenge then carries `scope="orders:read orders:pay"` and both metadata documents list them in `scopes_supported`, so an MCP
+client knows what to ask for. They are the names of your authorization server, which z0 cannot know; without the option neither
+says anything about scopes. `offline_access` and `openid` are refused at start: neither is a requirement of a resource.
+
 ## Three deployments
 
 1. Stdio or development: `Z0_TOKEN` of the agent's host, or no `WithAuth` at all.

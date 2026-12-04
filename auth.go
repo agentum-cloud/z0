@@ -85,7 +85,8 @@ type authConfig struct {
 	resource string
 	verify   Verifier
 	issuers  []string
-	anon     bool // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
+	anon     bool     // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
+	scopes   []string // WithResourceScopes: what every 401 asks for and the metadata lists
 }
 
 const (
@@ -102,6 +103,29 @@ func (c config) anonErr(rs []model.Resource) error {
 		return errors.New("WithAnonymous needs WithAuth: a visitor is a request with no token, in an app that asks for one")
 	case !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Public) > 0 }):
 		return errors.New("WithAnonymous is given and no resource declares Public(): name the reads a visitor may make, or drop the option")
+	}
+	return nil
+}
+
+// scopesErr is the declaration error of WithResourceScopes, nil when it was not given or is right.
+func (c config) scopesErr() error {
+	switch {
+	case c.resScopesGiven == 0:
+		return nil
+	case c.resScopesGiven > 1:
+		return errors.New("WithResourceScopes is given twice")
+	case c.auths == 0:
+		return errors.New("WithResourceScopes needs WithAuth: scopes are asked of a token")
+	case len(c.resScopes) == 0:
+		return errors.New("WithResourceScopes is given no scope: name some, or drop the option")
+	}
+	for _, s := range c.resScopes {
+		switch {
+		case s == "offline_access" || s == "openid":
+			return fmt.Errorf("WithResourceScopes: %q is not a requirement of a resource: a client asks its authorization server for it on its own", s)
+		case model.ScopesOf(&model.ScopeError{Scopes: []string{s}}) == nil:
+			return fmt.Errorf("WithResourceScopes: %q is not a scope (RFC 6749 section 3.3: printable ASCII with no space, quote or backslash)", s)
+		}
 	}
 	return nil
 }
@@ -276,7 +300,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	metaURL := func(suffix string) string { return u.Scheme + "://" + u.Host + wellKnown + u.Path + suffix }
 	// The metadata is public: the CORS of the SDK's handler (any origin) lets a browser client discover it.
 	metadata := func(suffix string) http.Handler {
-		h := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{Resource: a.resource + suffix, AuthorizationServers: a.issuers, BearerMethodsSupported: []string{"header"}})
+		h := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{Resource: a.resource + suffix, AuthorizationServers: a.issuers, BearerMethodsSupported: []string{"header"}, ScopesSupported: a.scopes})
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case http.MethodGet, http.MethodOptions:
@@ -312,18 +336,18 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		headers := r.Header.Values("Authorization")
 		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0}
 		if a.anon && len(headers) == 0 && r.URL.Path != mcpPath {
-			ctx := rest.WithMetadata(model.WithActor(noPrincipal(r.Context()), model.Actor{Anonymous: true}), meta)
+			ctx := rest.WithMetadata(model.WithActor(noPrincipal(r.Context()), model.Actor{Anonymous: true}), meta, a.scopes...)
 			next.ServeHTTP(w, stripped(r, ctx))
 			return
 		}
 		refuse := func(status int, param, detail string) {
 			h := w.Header()
 			if status == http.StatusUnauthorized || status == http.StatusBadRequest {
-				ch := "Bearer "
-				if param != "" {
-					ch += `error="` + param + `", `
+				var scopes []string
+				if status == http.StatusUnauthorized {
+					scopes = a.scopes
 				}
-				h.Set("WWW-Authenticate", ch+`resource_metadata="`+meta+`"`)
+				h.Set("WWW-Authenticate", rest.BearerChallenge(param, meta, scopes))
 			}
 			if status == http.StatusServiceUnavailable {
 				h.Set("Retry-After", "1")

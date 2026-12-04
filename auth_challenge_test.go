@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -89,4 +90,84 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 			t.Errorf("with every scope of the challenge: %d %s", c, b)
 		}
 	})
+}
+
+// TestTheResourceScopesAreInEveryChallengeAndMetadata: MCP authorization, index-12 and -34. With WithResourceScopes every 401 asks
+// for them and both metadata documents list them; without it neither says a word of scopes.
+func TestTheResourceScopesAreInEveryChallengeAndMetadata(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		opts   []Option
+		scopes []string
+	}{
+		{"with", []Option{WithResourceScopes("orders:read", "orders:pay")}, []string{"orders:read", "orders:pay"}},
+		{"without", nil, nil},
+	} {
+		f := newAuth(t, nil, []Interface{Order{}}, c.opts...)
+		want := ""
+		if c.scopes != nil {
+			want = `scope="orders:read orders:pay", `
+		}
+		for _, path := range []string{"/mcp", "/orders"} {
+			meta := authMeta
+			if path == "/mcp" {
+				meta += "/mcp"
+			}
+			for _, r := range []struct {
+				method string
+				hdr    []string
+				status int
+				ch     string
+			}{
+				{"GET", nil, 401, `Bearer ` + want + `resource_metadata="` + meta + `"`},
+				{"POST", bearerOf("nonsense"), 401, `Bearer error="invalid_token", ` + want + `resource_metadata="` + meta + `"`},
+				{"POST", bearerOf("a b"), 400, `Bearer error="invalid_request", resource_metadata="` + meta + `"`},
+			} {
+				w := f.do(r.method, path, r.hdr...)
+				if w.Code != r.status || w.Header().Get("WWW-Authenticate") != r.ch {
+					t.Errorf("%s: %s %s %v: %d %q, want %d %q", c.name, r.method, path, r.hdr, w.Code, w.Header().Get("WWW-Authenticate"), r.status, r.ch)
+				}
+			}
+		}
+		for _, doc := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"} {
+			var m map[string]any
+			w := f.do("GET", doc)
+			if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+				t.Fatalf("%s: %s: %v %s", c.name, doc, err, w.Body)
+			}
+			got, has := m["scopes_supported"]
+			if has != (c.scopes != nil) || has && fmt.Sprint(got) != fmt.Sprint(c.scopes) {
+				t.Errorf("%s: %s: scopes_supported %v, want %v", c.name, doc, got, c.scopes)
+			}
+		}
+	}
+	// a visitor is asked for the same
+	f := newAuth(t, nil, []Interface{Article{}}, WithAnonymous(), WithResourceScopes("articles:create"))
+	if w := f.do("POST", "/articles"); w.Code != 401 || w.Header().Get("WWW-Authenticate") != `Bearer scope="articles:create", resource_metadata="`+authMeta+`"` {
+		t.Errorf("a visitor writes: %d %q", w.Code, w.Header().Get("WWW-Authenticate"))
+	}
+}
+
+// TestResourceScopesAreCheckedAtStart: index-34, neither offline_access nor openid is a requirement of a resource.
+func TestResourceScopesAreCheckedAtStart(t *testing.T) {
+	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
+	auth := WithAuth(authRes, ok, "https://idp.example.com")
+	for _, c := range []struct {
+		opts []Option
+		want string
+	}{
+		{[]Option{auth, WithResourceScopes()}, "no scope"},
+		{[]Option{auth, WithResourceScopes("a", "offline_access")}, "offline_access"},
+		{[]Option{auth, WithResourceScopes("openid")}, "openid"},
+		{[]Option{auth, WithResourceScopes("a b")}, "not a scope"},
+		{[]Option{auth, WithResourceScopes(`a"b`)}, "not a scope"},
+		{[]Option{auth, WithResourceScopes("")}, "not a scope"},
+		{[]Option{auth, WithResourceScopes("a"), WithResourceScopes("b")}, "twice"},
+		{[]Option{WithResourceScopes("a")}, "needs WithAuth"},
+	} {
+		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, c.opts...)...)
+		if err == nil || !strings.Contains(err.Error(), c.want) || exitCode(err) != 2 {
+			t.Errorf("%q: %v", c.want, err)
+		}
+	}
 }

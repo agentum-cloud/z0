@@ -43,6 +43,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- `z0.WithResourceScopes(scopes...)` (Experimental): the scopes of the resource, in the `scope` of every 401 challenge and in `scopes_supported` of both metadata documents (RFC 9728). docs/auth.md.
 - `Operation.Op` and `Operation.Result` (Experimental), with the type `Result` and `ResultNone`, `ResultRecord`, `ResultPage`, `ResultFile`, `ResultBatch`: what the rule is asked for a row and what its success answers with, also the members `op` and `result` of `/catalogue.json`.
 - `ResourceName(s)` and `ConditionFields(s)` (Experimental): the name of the resource of a schema in the catalogue, and its fields as a condition is checked against them (a Secret is marked, and refused).
 - MCP `run` takes `key` (Experimental), sent as the `Idempotency-Key` of a write.

@@ -98,7 +98,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	mw := h
 	if c.auth != nil {
 		a := *c.auth
-		a.anon = c.anon
+		a.anon, a.scopes = c.anon, c.resScopes
 		h = authenticate(h, a, !c.noMCP)
 	}
 	if c.auth != nil && len(c.cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
