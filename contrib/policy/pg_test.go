@@ -23,6 +23,24 @@ import (
 // newPG makes a database of its own with the four tables (testdata/schema.sql: what "ddl" prints for Schemas) and the module's SQL.
 func newPG(t *testing.T) *pgx.Conn {
 	t.Helper()
+	d := emptyPG(t, "testdata/schema.sql")
+	ctx := context.Background()
+	files, _ := fs.Glob(Migrations(), "*.sql")
+	if len(files) == 0 {
+		t.Fatal("no module SQL")
+	}
+	for _, f := range files {
+		b, _ := fs.ReadFile(Migrations(), f)
+		if _, err := d.Exec(ctx, string(b)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	return d
+}
+
+// emptyPG is a new database with the tables of the file ddl, which the apps of the test open.
+func emptyPG(t *testing.T, ddl string) *pgx.Conn {
+	t.Helper()
 	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 	if u := os.Getenv("Z0_TEST_PG"); u != "" {
 		admin = u
@@ -47,22 +65,12 @@ func newPG(t *testing.T) *pgx.Conn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close(ctx) })
-	schema, err := os.ReadFile("testdata/schema.sql")
+	schema, err := os.ReadFile(ddl)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
-	}
-	files, _ := fs.Glob(Migrations(), "*.sql")
-	if len(files) == 0 {
-		t.Fatal("no module SQL")
-	}
-	for _, f := range files {
-		b, _ := fs.ReadFile(Migrations(), f)
-		if _, err := d.Exec(ctx, string(b)); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
 	}
 	t.Setenv("Z0_STORE", "")
 	t.Setenv("DATABASE_URL", u.String())

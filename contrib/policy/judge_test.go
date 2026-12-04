@@ -253,3 +253,41 @@ func TestStaleReferenceCloses(t *testing.T) {
 		t.Fatal("a stale version was activated")
 	}
 }
+
+// stale_reference_closes at start: a version in force the catalogue no longer reads is said before the first request, and closes.
+func TestStaleReferenceClosesAtStart(t *testing.T) {
+	db := emptyPG(t, "testdata/schema_decisions.sql")
+	const id, v = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	table := permTable("", row("all", "allow", actionIn(versionActions))+","+row("old", "deny", `{"field":"dropped","ne":null}`))
+	ctx := context.Background()
+	if _, err := db.Exec(ctx, `INSERT INTO decisions (id, version, created_at, updated_at, name, resource, active_version_id) VALUES ($1, 1, now(), now(), 'tables-access', 'decision_version', $2)`, id, v); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO decision_versions (id, version, created_at, updated_at, "table", status, decision_id) VALUES ($1, 1, now(), now(), $2::jsonb, 'active', $3)`, v, table, id); err != nil {
+		t.Fatal(err)
+	}
+	resetCatalogue()
+	t.Cleanup(resetCatalogue)
+	schemas, opts, err := Decisions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLog(t)
+	app, err := z0.New(schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	said := func(when string) {
+		if n := strings.Count(logs.String(), "closed, no rule: decision_version"); n != 1 {
+			t.Fatalf("%s: %d lines, want one: %s", when, n, logs)
+		}
+	}
+	said("at start")
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1/decision_versions", nil))
+	if rec.Code != 401 && rec.Code != 403 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	said("after a request")
+}
