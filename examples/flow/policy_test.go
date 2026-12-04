@@ -25,8 +25,8 @@ func TestThePeopleOfTheExampleCanChangeThePolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		orders := whole["tables"].([]any)[0].(map[string]any)
-		orders["rows"] = append(orders["rows"].([]any), map[string]any{"key": "admin-creates", "title": "The admin creates", "effect": "allow",
-			"when": map[string]any{"action": map[string]any{"eq": "create"}, "actor": map[string]any{"eq": "ada"}}})
+		orders["rows"] = append(orders["rows"].([]any), map[string]any{"key": "admin-creates", "then": map[string]any{"effect": "allow"},
+			"when": map[string]any{"all": []any{map[string]any{"field": "$request.action", "eq": "create"}, map[string]any{"field": "$actor.id", "eq": "ada"}}}})
 		draft, _ := json.Marshal(map[string]any{"title": "the admin creates", "reason": "a trial", "document": whole})
 		c, out := e.do("mona", "POST", "/policy_versions", string(draft))
 		var v struct{ ID string }

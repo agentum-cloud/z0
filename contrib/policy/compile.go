@@ -301,7 +301,7 @@ func (p *plan) allowMayMatch(f facts) bool {
 }
 
 // certain walks the condition of a row knowing the request only. An atom the request does not decide counts as holding unless fires is
-// asked: a deny row fires for sure only through atoms that are known and not false, an allow row may match unless one is known false.
+// asked: a deny row fires for sure only through atoms that are known and not false, an allow row may match unless one is known false or NULL.
 func (p *plan) certain(f facts, r planRow, tree any, fires bool) bool {
 	if tree == nil {
 		return true // no condition
@@ -317,7 +317,7 @@ func (p *plan) certain(f facts, r planRow, tree any, fires bool) bool {
 	if !known {
 		return !fires
 	}
-	return v != triFalse
+	return v == triTrue || fires && v == triUnknown // a NULL never lets an allow row hold; on a deny row it fires
 }
 
 // gather is the allow rows and the deny rows that may hold for the request, each as the filter its record leaves, the fields the write
