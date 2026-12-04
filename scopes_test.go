@@ -156,13 +156,14 @@ func TestAnyScopeOfAResourceImpliesItsRead(t *testing.T) {
 				wantScope(t, "held "+held+" reads "+path, c, h, b, "purchases:read")
 			}
 		}
-		// a write scope does not give a field that is hidden: a Secret is in no answer whatever the token holds
+		// a write scope does not give a field that is hidden: a Secret is in no answer whatever the token holds. pin is no part of an id
+		// or of a time, as "1234" can be.
 		v := newScoped(t, mk, []Interface{Strongbox{}})
-		_, _, b = v.call("u|strongboxes:create strongboxes:update", "POST", "/strongboxes", `{"name":"a","pin":"1234"}`)
-		if strings.Contains(b, "1234") || !strings.Contains(b, `"name"`) {
+		_, _, b = v.call("u|strongboxes:create strongboxes:update", "POST", "/strongboxes", `{"name":"a","pin":"`+pin+`"}`)
+		if strings.Contains(b, pin) || !strings.Contains(b, `"name"`) {
 			t.Errorf("the answer of a create holds the secret: %s", b)
 		}
-		if c, _, b := v.call("u|strongboxes:update", "GET", "/strongboxes/"+idOf(t, b), ""); c != 200 || strings.Contains(b, "1234") {
+		if c, _, b := v.call("u|strongboxes:update", "GET", "/strongboxes/"+idOf(t, b), ""); c != 200 || strings.Contains(b, pin) {
 			t.Errorf("the read of an update scope: %d %s", c, b)
 		}
 	})
