@@ -116,6 +116,7 @@ type Operation struct {
 	Needs      RecState
 	Writes     bool
 	Body       BodyKind
+	Op         Op // the op the rule of a resource is asked for this row; "" for batch and an upload
 	Result     ResultKind
 	Success    int
 	SuccessMsg string
@@ -158,11 +159,11 @@ func Catalogue(r Resource) []Operation {
 		rows = append(rows, uploadRow(r, f), fileReadRow(r, f, "download"), fileReadRow(r, f, "open"))
 	}
 	for i, o := range rows {
-		op, move := Op(o.Name), ""
+		op, move := o.Op, ""
 		edge := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref })
 		if o.Move != nil {
 			edge = slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref && slices.Contains(o.Move.Input, f.Name) })
-			op, move = OpPatch, o.Move.Name // a move is a write the rule sees as a patch
+			move = o.Move.Name
 			rows[i].From, rows[i].To = slices.Clone(o.Move.From), o.Move.To
 		}
 		rows[i].Scope = r.scopeFor(op, move)
@@ -212,7 +213,7 @@ func (op *Operation) describe(r Resource, edge bool) {
 
 func table(r Resource) []Operation {
 	op := func(name, id, method, path string, o Operation) Operation {
-		o.Name, o.ID, o.Method, o.Path = name, id, method, path
+		o.Name, o.Op, o.ID, o.Method, o.Path = name, Op(name), id, method, path
 		if o.Summary == "" {
 			o.Summary = words(id)
 		}
@@ -238,7 +239,7 @@ func table(r Resource) []Operation {
 			Outcomes: []Outcome{{400, "invalid parameter", IfEdge, "invalid_query"}, notFound},
 		}),
 		op("update", "update_"+r.Name, "PUT", "/{id}", Operation{
-			Needs: StateLive, Writes: true, Body: BodyRecord, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: "updated", Version: true,
+			Needs: StateLive, Writes: true, Body: BodyRecord, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: "updated", Version: true, Idempotent: true,
 			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}},
 		}),
 		op("patch", "patch_"+r.Name, "PATCH", "/{id}", Operation{
@@ -248,7 +249,7 @@ func table(r Resource) []Operation {
 		}),
 		op("delete", "delete_"+r.Name, "DELETE", "/{id}", Operation{ //nolint:dupl // one row per verb: the two rows repeat by design
 			Summary: "hide the record; restore brings it back",
-			Needs:   StateLive, Writes: true, Hooked: true, Result: ResultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true,
+			Needs:   StateLive, Writes: true, Hooked: true, Result: ResultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true, Idempotent: true,
 			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextReferenced, IfReferenced, "referenced"}},
 		}),
 		op("restore", "restore_"+r.Name, "POST", "/{id}/restore", Operation{ //nolint:dupl // one row per verb: the two rows repeat by design
@@ -295,7 +296,7 @@ func moveRow(r Resource, m Move) Operation {
 		body = BodyMove
 	}
 	return Operation{
-		Name: m.Name, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Move: &m,
+		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Move: &m,
 		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: true,
 		Outcomes: []Outcome{{400, "the body is not valid, or the record cannot take the move from where it is (move_refused)", Always, "invalid_record"}, {404, TextNotFound, Always, "not_found"}, {409, TextClash, IfUnique, "unique_conflict"}, {409, TextBusy, IfNotUnique, "contention"}},
 	}
@@ -323,7 +324,7 @@ func uploadRow(r Resource, f Field) Operation {
 func fileReadRow(r Resource, f Field, kind string) Operation {
 	row := Operation{
 		Name: kind + "_" + f.Name, ID: kind + "_" + r.Name + "_" + f.Name, Method: "GET", Path: "/{id}/" + f.Name + "/" + kind, On: OnRecord,
-		Summary: kind + " the file of the field " + f.Name, Needs: StateLive, Result: ResultFile, Success: 200, SuccessMsg: "the bytes of the file", Field: f.Name,
+		Summary: kind + " the file of the field " + f.Name, Op: OpGet, Needs: StateLive, Result: ResultFile, Success: 200, SuccessMsg: "the bytes of the file", Field: f.Name,
 		Outcomes: []Outcome{{404, TextNotFound, Always, "not_found"}},
 	}
 	if kind == "open" {

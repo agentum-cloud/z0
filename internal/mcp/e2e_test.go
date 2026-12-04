@@ -176,6 +176,32 @@ func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
 	}
 }
 
+// TestARunSentAgainWithItsKeyWritesOnce: the second patch under one key, with the version the first one was made on, answers what
+// the first answered and writes nothing.
+func TestARunSentAgainWithItsKeyWritesOnce(t *testing.T) {
+	a := start(t, startApp(t, "", ""), "")
+	var tickets string
+	for _, it := range a.open("").Document["_links"].(map[string]any)["item"].([]any) {
+		if m := it.(map[string]any); m["name"] == "ticket" {
+			tickets = m["href"].(string)
+		}
+	}
+	made, isErr := a.run(tickets, "create", bodyFor(a.open(tickets).Document["_fields"].([]any), "once"), nil)
+	if isErr {
+		t.Fatalf("create: %d %v", made.Status, made.Document)
+	}
+	self := hrefOf(made.Document, "self")
+	args := map[string]any{"href": self, "control": "patch", "version": made.ETag, "key": "p1", "input": map[string]any{"title": "once"}}
+	first, firstErr := a.call("run", args)
+	again, againErr := a.call("run", args)
+	if firstErr || againErr || again.Status != 200 || again.ETag != first.ETag {
+		t.Errorf("a patch sent twice with one key: %d %s, then %d %s %v", first.Status, first.ETag, again.Status, again.ETag, again.Document)
+	}
+	if now := a.open(self); now.ETag != first.ETag {
+		t.Errorf("the record was written again: %s, want %s", now.ETag, first.ETag)
+	}
+}
+
 func knowsOnlyTheEntry(t *testing.T, dbURL string) {
 	a := start(t, startApp(t, "", dbURL), "")
 

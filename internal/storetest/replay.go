@@ -169,6 +169,36 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		t.Errorf("the replay of a record deleted since: %d %s, want the kept answer", r.code, r.body)
 	}
 
+	// TestAReplayedDeleteUnderAScopedRuleAnswersTheKeptAnswer: a delete takes the key; its replay is the answer kept, plain or
+	// hypermedia, not the 404 a GET of the deleted record gives, and the record is gone still
+	for _, accept := range []string{"application/json", "application/vnd.z0+json"} {
+		made := call(alice, "POST", "/notes", `{"title":"dk","team":"a"}`)
+		dpath := "/notes/" + made.rec["id"].(string)
+		send := func() reply {
+			return call(alice, "DELETE", dpath, "", "If-Match", `"1"`, "Idempotency-Key", "del-"+accept, "Accept", accept)
+		}
+		want := 204
+		if accept != "application/json" {
+			want = 200
+		}
+		done := send()
+		if done.code != want {
+			t.Fatalf("delete (%s): %d %s", accept, done.code, done.body)
+		}
+		if r := send(); r.code != want || r.body != done.body || r.hdr.Get("Idempotent-Replayed") != "true" {
+			t.Errorf("the replay of a delete (%s): %d %s, want %d %s", accept, r.code, r.body, want, done.body)
+		}
+		leave(member1) // the rule puts the record outside alice's scope now
+		r := send()
+		if accept == "application/json" && (r.code != 204 || r.body != "" || r.hdr.Get("Idempotent-Replayed") != "true") {
+			t.Errorf("the replay of a plain delete under a rule that now refuses: %d %s, want 204 and no body", r.code, r.body)
+		}
+		if accept != "application/json" && (r.code != 404 || r.body != absent.body) {
+			t.Errorf("the replay of a delete that shows a record outside the scope: %d %s, want 404", r.code, r.body)
+		}
+		member1 = join()
+	}
+
 	// a batch of two resources: every record against the rule of its own resource, one refusal refuses all, and says nothing of which
 	ops := `{"operations":[{"resource":"notes","op":"create","body":{"title":"b","team":"a"}},{"resource":"docs","op":"create","body":{"title":"b"}}]}`
 	b := call(alice, "POST", "/batch", ops, "Idempotency-Key", "b1")

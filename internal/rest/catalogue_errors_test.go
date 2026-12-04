@@ -200,11 +200,12 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 			q.hdr["Idempotency-Key"] = "a b"
 		}
 	case "key_reused":
+		q = w.good(res, row, 1) // the first record of a client is named by a deal, so a delete of it answers 409 and keeps no key
 		q.hdr["Idempotency-Key"] = "k1"
 		if first := w.run(q); first.Code >= 300 {
 			w.t.Fatalf("%s %s: the first request answered %d %s", res, row.Name, first.Code, first.Body)
 		}
-		q = w.good(res, row, 1)
+		q = w.good(res, row, 0)
 		q.hdr["Idempotency-Key"] = "k1"
 	case "contention":
 		w.fail = model.ErrContention

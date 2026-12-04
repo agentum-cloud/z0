@@ -352,6 +352,9 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 					return fmt.Errorf("z0: the answer kept under the key cannot be read: %w", err)
 				}
 				found, replayed = true, true
+				if res.code == http.StatusNoContent && !wantsHyper(req) {
+					return nil // the answer shows no record: the rule is not asked (see send)
+				}
 				if visible, err := h.replayable(req.Context(), tx, res); err != nil || !visible {
 					found = false // not found, as a GET of an absent id; a refusal is err; the key stays either way
 					return err

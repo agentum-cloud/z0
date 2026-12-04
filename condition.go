@@ -81,6 +81,24 @@ type Env struct {
 	Slots map[string]Slot
 }
 
+// ConditionFields lists the fields of s as a condition reads them: the system columns, then the declared fields and the edges
+// (customer_id), never a Secret. A JSON field is listed with its kind, and no comparison reads it. It is what a [Decl] holds for s. The
+// error is that of a schema [New] would refuse by its type or a builder.
+//
+// Experimental: see docs/stability.md.
+func ConditionFields(s Interface) ([]FieldInfo, error) {
+	r, _, err := resourceOf(s)
+	if err != nil {
+		return nil, err
+	}
+	var out []FieldInfo
+	for _, v := range r.Vocabulary() {
+		f, _ := r.Field(v.Name) // the zero Field for a system column, which has no scale
+		out = append(out, FieldInfo{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale})
+	}
+	return out, nil
+}
+
 func fields(fs []FieldInfo) []condition.Field {
 	out := make([]condition.Field, len(fs))
 	for i, f := range fs {

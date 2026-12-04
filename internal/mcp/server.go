@@ -58,6 +58,7 @@ type RunIn struct {
 	Control string         `json:"control" jsonschema:"the name of the control in that document: create, update, patch, delete, restore, search; the entry (empty href) has batch, the changes of several resources in one transaction, whose input is {\"operations\": [{resource, op, id, if_match, body}]}"`
 	Input   map[string]any `json:"input,omitempty" jsonschema:"the fields of the body, taken from the _fields of the document; for search, the values of its fields (limit among them). For a patch only the fields to change, and null clears one; for an update every field kept. Never id (a create may carry one, a UUID v4, to name a record in a batch before using it), version or fields ending in _at"`
 	Version any            `json:"version,omitempty" jsonschema:"the etag of your last open or run of the record (3.z0 or \"3.z0\") or its version number; required by a control that carries If-Match"`
+	Key     string         `json:"key,omitempty" jsonschema:"an Idempotency-Key for a write, your own, one for each change: sent again with the same key and the same input, the change is made once"`
 }
 
 // Server holds what the two tools share.
@@ -324,6 +325,9 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 		if sv, ok := v.(string); ok {
 			header.Set(name, sv)
 		}
+	}
+	if in.Key != "" && method != http.MethodGet { // a row that takes none ignores it
+		header.Set("Idempotency-Key", in.Key)
 	}
 	var body []byte
 	typ, _ := ctl["type"].(string)

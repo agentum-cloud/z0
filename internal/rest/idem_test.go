@@ -273,12 +273,12 @@ func TestSpecDocumentsTheKey(t *testing.T) {
 		op := string(spec.Paths[path][method])
 		return strings.Contains(op, `"Idempotency-Key"`), strings.Contains(op, `"422"`)
 	}
-	for _, c := range [][2]string{{"/orders", "post"}, {"/orders/{id}", "patch"}, {"/orders/{id}/restore", "post"}} {
+	for _, c := range [][2]string{{"/orders", "post"}, {"/orders/{id}", "put"}, {"/orders/{id}", "patch"}, {"/orders/{id}", "delete"}, {"/orders/{id}/restore", "post"}} {
 		if key, c422 := has(c[0], c[1]); !key || !c422 {
 			t.Errorf("%s %s should document the key and 422", c[1], c[0])
 		}
 	}
-	for _, c := range [][2]string{{"/orders", "get"}, {"/orders/{id}", "get"}, {"/orders/{id}", "put"}, {"/orders/{id}", "delete"}} {
+	for _, c := range [][2]string{{"/orders", "get"}, {"/orders/{id}", "get"}} {
 		if key, _ := has(c[0], c[1]); key {
 			t.Errorf("%s %s takes no key", c[1], c[0])
 		}
@@ -288,29 +288,53 @@ func TestSpecDocumentsTheKey(t *testing.T) {
 	}
 }
 
-// TestTheKeyIsForPostAndPatch: idemKey reads Idempotency-Key on a POST or a PATCH and ignores it
-// on a PUT or a DELETE, which are idempotent already; the table says the same, and the spec follows it.
-func TestTheKeyIsForPostAndPatch(t *testing.T) {
+// TestEveryWriteOfARecordTakesTheKey: every row that writes a record takes Idempotency-Key, a PUT and a DELETE too; sent twice
+// with one key they write once.
+func TestEveryWriteOfARecordTakesTheKey(t *testing.T) {
 	for _, op := range operations(order) {
-		want := op.Writes && (op.Method == http.MethodPost || op.Method == http.MethodPatch)
-		if op.Idempotent != want {
-			t.Errorf("%s %s: the table says it takes the key: %v, the code: %v", op.Method, op.Path, op.Idempotent, want)
+		if op.Idempotent != op.Writes {
+			t.Errorf("%s %s: the table says it takes the key: %v, it writes a record: %v", op.Method, op.Path, op.Idempotent, op.Writes)
 		}
 	}
 	h := newServer(t)
 	id := create(t, h, `{"number":"K1"}`)
-	for _, c := range []struct{ method, path, body, key string }{
-		{"PATCH", "/orders/" + id, `{"total":5}`, "patch-1"},
-		{"POST", "/orders/" + id + "/restore", "", "restore-1"},
-	} {
-		if c.method == "POST" {
-			do(h, "DELETE", "/orders/"+id, "") // restore needs a deleted record
+	path := "/orders/" + id
+	twice := func(method, path, body, key string) {
+		t.Helper()
+		first := keyed(h, method, path, body, key)
+		version := currentVersion(h, path)
+		again := keyed(h, method, path, body, key)
+		if first.Code >= 300 || again.Code != first.Code || again.Body.String() != first.Body.String() || again.Header().Get("Idempotent-Replayed") != "true" {
+			t.Errorf("%s with a key sent twice: %d then %d %s, replayed %q", method, first.Code, again.Code, again.Body, again.Header().Get("Idempotent-Replayed"))
 		}
-		first := keyed(h, c.method, c.path, c.body, c.key)
-		again := keyed(h, c.method, c.path, c.body, c.key)
-		if first.Code != again.Code || again.Header().Get("Idempotent-Replayed") != "true" {
-			t.Errorf("%s with a key sent twice: %d then %d, replayed %q", c.method, first.Code, again.Code, again.Header().Get("Idempotent-Replayed"))
+		if v := currentVersion(h, path); v != version {
+			t.Errorf("%s sent again with its key wrote: version %d, then %d", method, version, v)
 		}
+	}
+	twice("PUT", path, `{"number":"K1","total":3}`, "put-1")
+	twice("PATCH", path, `{"total":5}`, "patch-1")
+	twice("DELETE", path, "", "delete-1")
+	do(h, "POST", path+"/restore", "")
+	do(h, "DELETE", path, "")
+	restored := keyed(h, "POST", path+"/restore", "", "restore-1")
+	if again := keyed(h, "POST", path+"/restore", "", "restore-1"); restored.Code != 200 || again.Code != 200 || again.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("restore with a key sent twice: %d then %d, replayed %q", restored.Code, again.Code, again.Header().Get("Idempotent-Replayed"))
+	}
+}
+
+// TestADeleteUnderAKeyThatPatchedIsKeyReused: one key is for one request, so a DELETE under the key of a PATCH is refused and
+// deletes nothing.
+func TestADeleteUnderAKeyThatPatchedIsKeyReused(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"K2"}`)
+	if w := keyed(h, "PATCH", "/orders/"+id, `{"total":5}`, "k"); w.Code != 200 {
+		t.Fatalf("patch: %d %s", w.Code, w.Body)
+	}
+	if w := keyed(h, "DELETE", "/orders/"+id, "", "k"); w.Code != 422 || !strings.Contains(w.Body.String(), `"key_reused"`) {
+		t.Errorf("a delete under the key of a patch: %d %s, want 422 key_reused", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/orders/"+id, ""); w.Code != 200 {
+		t.Errorf("the record after the refused delete: %d, want it live", w.Code)
 	}
 }
 

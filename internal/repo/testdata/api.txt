@@ -49,6 +49,8 @@ func (c Condition) MarshalJSON() ([]byte, error)
 
 type ConditionError = condition.Error
 
+func ConditionFields(s Interface) ([]FieldInfo, error)
+
 func Date(name string) *FieldBuilder
 
 func Decimal(name string, precision, scale int) *FieldBuilder
@@ -336,6 +338,8 @@ type Operation struct {
 	Method     string   `json:"method"`
 	Path       string   `json:"path"`
 	Effect     Effect   `json:"effect"`
+	Op         Op       `json:"op,omitempty"`
+	Result     Result   `json:"result"`
 	Scope      string   `json:"scope,omitempty"`
 	From       []string `json:"from,omitempty"`
 	To         string   `json:"to,omitempty"`
@@ -408,6 +412,18 @@ type Request struct {
 	Internal bool
 	Handler  string
 }
+
+func ResourceName(s Interface) string
+
+type Result string
+
+const (
+	ResultNone   Result = "none"
+	ResultRecord Result = "record"
+	ResultPage   Result = "page"
+	ResultFile   Result = "file"
+	ResultBatch  Result = "batch"
+)
 
 func RetryAt(t time.Time) error
 

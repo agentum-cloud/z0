@@ -359,6 +359,29 @@ func TestASearchIsMadeFromItsFields(t *testing.T) {
 	}
 }
 
+// TestMCPRunSendsTheKey: the key of the agent is the Idempotency-Key of a write, over one the control names; a search sends none.
+func TestMCPRunSendsTheKey(t *testing.T) {
+	cs, st := start(t)
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "key": "mine", "input": map[string]any{"title": "x"}}); isErr {
+		t.Fatal(text)
+	}
+	if got := st.last().Header.Values("Idempotency-Key"); !slices.Equal(got, []string{"mine"}) {
+		t.Errorf("the key of a patch: %q", got)
+	}
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "create", "key": "c1", "input": map[string]any{"title": "x"}}); isErr {
+		t.Fatal(text)
+	}
+	if got := st.last().Header.Get("Idempotency-Key"); got != "c1" {
+		t.Errorf("the key of a create: %q", got)
+	}
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "key": "s1"}); isErr {
+		t.Fatal(text)
+	}
+	if r := st.last(); r.Method != "GET" || r.Header.Get("Idempotency-Key") != "" {
+		t.Errorf("a search with a key: %s %q", r.Method, r.Header.Get("Idempotency-Key"))
+	}
+}
+
 func TestACreateSendsItsInputAsJSON(t *testing.T) {
 	cs, st := start(t)
 	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "create", "input": map[string]any{"title": "x", "n": 1.5, "nested": map[string]any{"a": []any{1}}}}); isErr {
@@ -482,7 +505,7 @@ func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]struct{ props, required string }{"open": {"href", ""}, "run": {"control href input version", "control href"}}
+	want := map[string]struct{ props, required string }{"open": {"href", ""}, "run": {"control href input key version", "control href"}}
 	for _, tl := range tools.Tools {
 		raw, _ := json.Marshal(tl.InputSchema)
 		var sc struct {

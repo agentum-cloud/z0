@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -52,9 +53,9 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		"list_purchases":   {effect: EffectRead, scope: "purchases:read", errorHas: "invalid_query"},
 		"get_purchase":     {effect: EffectRead, scope: "purchases:read", errorHas: "not_found"},
 		"create_purchase":  {effect: EffectWrite, scope: "purchases:create", idem: true, errorHas: "invalid_record"},
-		"update_purchase":  {effect: EffectWrite, scope: "purchases:update", ifMatch: true, errorHas: "precondition_failed"},
+		"update_purchase":  {effect: EffectWrite, scope: "purchases:update", ifMatch: true, idem: true, errorHas: "precondition_failed"},
 		"patch_purchase":   {effect: EffectWrite, scope: "purchases:update", ifMatch: true, idem: true, errorHas: "contention"},
-		"delete_purchase":  {effect: EffectWrite, scope: "purchases:delete", ifMatch: true, errorHas: "not_found"},
+		"delete_purchase":  {effect: EffectWrite, scope: "purchases:delete", ifMatch: true, idem: true, errorHas: "not_found"},
 		"restore_purchase": {effect: EffectWrite, scope: "purchases:restore", ifMatch: true, idem: true, errorHas: "precondition_required"},
 		"pay_purchase":     {effect: EffectWrite, scope: "purchases:pay", from: []string{"new"}, to: "paid", ifMatch: true, idem: true, errorHas: "invalid_header"},
 		"ship_purchase":    {effect: EffectWrite, scope: "purchases:ship", from: []string{"paid"}, to: "shipped", ifMatch: true, idem: true, errorHas: "invalid_header"},
@@ -146,5 +147,112 @@ func TestTheBatchListsTheCodesOfAnEdgeOnlyInAnAppThatHasOne(t *testing.T) {
 				t.Errorf("batch of %d schemas lists %v, %s should be listed: %v", len(c.schemas), got, code, c.edge)
 			}
 		}
+	}
+}
+
+// TestTheRowSaysItsOpAndResult: a module reads from a row what it is to the rule and what it answers, never from its name; the
+// scopes are those of the rows before Op was one of their members.
+func TestTheRowSaysItsOpAndResult(t *testing.T) {
+	ops, err := Operations([]Interface{Purchase{}, Claim{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		op     Op
+		result Result
+		scope  string
+	}
+	want := map[string]row{
+		"batch":       {"", ResultBatch, ""},
+		"list_claims": {OpList, ResultPage, "claims:read"}, "get_claim": {OpGet, ResultRecord, "claims:read"},
+		"create_claim": {OpCreate, ResultRecord, "claims:create"}, "update_claim": {OpUpdate, ResultRecord, "claims:update"},
+		"patch_claim": {OpPatch, ResultRecord, "claims:update"}, "delete_claim": {OpDelete, ResultNone, "claims:delete"},
+		"restore_claim":          {OpRestore, ResultRecord, "claims:restore"},
+		"upload_claim_receipt":   {"", ResultNone, "claims:create"},
+		"download_claim_receipt": {OpGet, ResultFile, "claims:read"}, "open_claim_receipt": {OpGet, ResultFile, "claims:read"},
+		"list_purchases": {OpList, ResultPage, "purchases:read"}, "get_purchase": {OpGet, ResultRecord, "purchases:read"},
+		"create_purchase": {OpCreate, ResultRecord, "purchases:create"}, "update_purchase": {OpUpdate, ResultRecord, "purchases:update"},
+		"patch_purchase": {OpPatch, ResultRecord, "purchases:update"}, "delete_purchase": {OpDelete, ResultNone, "purchases:delete"},
+		"restore_purchase": {OpRestore, ResultRecord, "purchases:restore"},
+		"pay_purchase":     {OpPatch, ResultRecord, "purchases:pay"}, "ship_purchase": {OpPatch, ResultRecord, "purchases:ship"},
+		"cancel_purchase": {OpPatch, ResultRecord, "purchases:cancel"}, "reopen_purchase": {OpPatch, ResultRecord, "purchases:reopen"},
+	}
+	if len(ops) != len(want) {
+		t.Errorf("%d rows, want %d", len(ops), len(want))
+	}
+	for _, o := range ops {
+		if got := (row{o.Op, o.Result, o.Scope}); got != want[o.ID] {
+			t.Errorf("%s: got %+v, want %+v", o.ID, got, want[o.ID])
+		}
+	}
+	b, err := json.Marshal([]Operation{mustOp(t, ops, "get_claim"), mustOp(t, ops, "batch")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members []map[string]any
+	if err := json.Unmarshal(b, &members); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := members[1]["op"]; has || members[0]["op"] != "get" || members[0]["result"] != "record" || members[1]["result"] != "batch" {
+		t.Errorf("the members op and result: %s", b)
+	}
+}
+
+// TestResourceNameIsTheCatalogueName: ResourceName is the name the rows of the schema carry.
+func TestResourceNameIsTheCatalogueName(t *testing.T) {
+	if got := ResourceName(APIKey{}); got != "api_key" || ResourceName(&APIKey{}) != got {
+		t.Errorf("ResourceName(APIKey{}) = %q, want api_key, of a pointer too", got)
+	}
+	for _, s := range []Interface{APIKey{}, Purchase{}, Claim{}, Customer{}} {
+		ops, err := Operations([]Interface{s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range ops {
+			if o.ID != "batch" && o.Resource != ResourceName(s) {
+				t.Errorf("%T: the row %s names %q, ResourceName %q", s, o.ID, o.Resource, ResourceName(s))
+			}
+		}
+	}
+}
+
+type Shelf struct{ Schema }
+
+func (Shelf) Fields() []Field {
+	return []Field{Enum("state").Values("open", "full"), Decimal("price", 10, 2), String("pin").Secret(), JSON("extra").Optional()}
+}
+func (Shelf) Edges() []Edge { return []Edge{To("owner", Customer{})} }
+
+// TestConditionFieldsAreWhatAConditionReads: the system columns, the declared fields and the edges, never a Secret; a Check against
+// them takes an edge and refuses the Secret.
+func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
+	got, err := ConditionFields(Shelf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []FieldInfo{
+		{Name: "id", Kind: "ref"}, {Name: "created_at", Kind: "time"}, {Name: "updated_at", Kind: "time"},
+		{Name: "created_by", Kind: "string"}, {Name: "updated_by", Kind: "string"},
+		{Name: "state", Kind: "string", Enum: true}, {Name: "price", Kind: "decimal", Scale: 2}, {Name: "extra", Kind: "json"},
+		{Name: "owner_id", Kind: "ref"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	check := func(doc string) error {
+		c, err := ParseCondition([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Check(Decl{SubjectSlot: got}, ModeScope)
+	}
+	if err := check(`{"field":"owner_id","eq":"0b7b2c3a-0000-4000-8000-000000000001"}`); err != nil {
+		t.Errorf("an edge: %v", err)
+	}
+	if err := check(`{"field":"pin","eq":"1"}`); err == nil {
+		t.Error("a Secret was accepted")
+	}
+	if _, err := ConditionFields(nil); err == nil {
+		t.Error("no schema was accepted")
 	}
 }

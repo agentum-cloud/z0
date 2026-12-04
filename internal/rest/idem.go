@@ -21,8 +21,8 @@ import (
 )
 
 // Idempotency-Key (the IETF httpapi draft, as Stripe uses it): a client that
-// sends a POST or a PATCH with a key and has no answer can send it again with
-// the same key and get the answer the first one made, and no second record.
+// sends a write of a record with a key and has no answer can send it again with
+// the same key and get the answer the first one made, and no second write.
 //
 // The key and the answer are kept in the same transaction as the write, so a
 // replay is exact: either both are there or neither is. Two requests with one
@@ -45,9 +45,8 @@ const maxKey = 255
 
 var validKey = regexp.MustCompile(fmt.Sprintf(`^[\x21-\x7e]{1,%d}$`, maxKey))
 
-// idemKey reads the Idempotency-Key of a request whose row takes it ("" for none; the other rows are idempotent already and
-// ignore it). It answers 400 itself when the
-// key cannot be used. The header is a quoted string in the draft and a bare one
+// idemKey reads the Idempotency-Key of a request whose row takes it ("" for none; the other rows ignore it). It answers 400
+// itself when the key cannot be used. The header is a quoted string in the draft and a bare one
 // in Stripe's API; both are taken, and they name the same key.
 func idemKey(w http.ResponseWriter, req *http.Request, takes bool) (string, bool) {
 	if !takes {
@@ -132,7 +131,7 @@ func decodeKept(value []byte) (response, error) {
 	return response{code: k.Status, location: k.Location, rec: rec, requestID: k.RequestID}, nil
 }
 
-// replayable says whether the kept answer res may be sent again: only when a GET of the kept record by the actor would be
+// replayable says whether the record of the kept answer res may be shown again (a plain-JSON delete shows none, so it is not asked): only when a GET of the kept record by the actor would be
 // answered now. The rule of the record's resource is asked once with the op get (once for each resource of a batch) and the
 // snapshot in res, not the record as it is now, is tested against the scope it gives; no row of the record is read (an Exists of
 // the scope asks for the rows that point at it), so a record that was deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while

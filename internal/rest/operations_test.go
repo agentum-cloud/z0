@@ -59,7 +59,7 @@ func TestTheTableSaysWhatEachOperationNeeds(t *testing.T) {
 		idempotent bool
 	}{
 		"list": {model.StateAny, false, false}, "create": {model.StateAny, false, true}, "get": {model.StateLive, false, false},
-		"update": {model.StateLive, true, false}, "patch": {model.StateLive, true, true}, "delete": {model.StateLive, true, false},
+		"update": {model.StateLive, true, true}, "patch": {model.StateLive, true, true}, "delete": {model.StateLive, true, true},
 		"restore": {model.StateDeleted, true, true},
 	}
 	for _, op := range operations(order) {

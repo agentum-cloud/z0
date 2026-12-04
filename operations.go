@@ -25,6 +25,30 @@ const (
 	EffectPure       Effect = Effect(model.EffectPure)       // reserved: no authority, no write, no outside call, no clock, the same output for the same input; the flow module sets it
 )
 
+// Result is what an [Operation] answers with on success.
+//
+// Experimental: see docs/stability.md.
+type Result string
+
+const (
+	ResultNone   Result = "none"   // no record: a delete answers no body, an upload the metadata of the file
+	ResultRecord Result = "record" // one record
+	ResultPage   Result = "page"   // a page of records
+	ResultFile   Result = "file"   // the bytes of a file
+	ResultBatch  Result = "batch"  // the results of a batch
+)
+
+var results = [...]Result{model.ResultNone: ResultNone, model.ResultRecord: ResultRecord, model.ResultPage: ResultPage, model.ResultFile: ResultFile, model.ResultBatch: ResultBatch}
+
+// ResourceName is the name of the resource of s, what [Operation.Resource] carries: APIKey is "api_key". It is "" for a type with no
+// name. A schema [New] refuses has a name too.
+//
+// Experimental: see docs/stability.md.
+func ResourceName(s Interface) string {
+	r, _, _ := resourceOf(s) // its errors are those of the declaration, which New reports
+	return r.Name
+}
+
 // Operation is one thing the API can do, read as data: the same row the routes, the OpenAPI description and the hypermedia controls
 // are made from.
 //
@@ -36,6 +60,8 @@ type Operation struct {
 	Method     string   `json:"method"`             // "GET"
 	Path       string   `json:"path"`               // "/orders/{id}/approve"
 	Effect     Effect   `json:"effect"`             // read, write or high_impact
+	Op         Op       `json:"op,omitempty"`       // what the rule of the resource is asked for it; "" for batch and an upload
+	Result     Result   `json:"result"`             // what a success answers with
 	Scope      string   `json:"scope,omitempty"`    // the scope a token needs ("orders:approve"), "" for batch, which needs those of its operations
 	From       []string `json:"from,omitempty"`     // of a move: the values of its field it starts from, empty for a move from any value
 	To         string   `json:"to,omitempty"`       // of a move: the value it ends in, "" when the body chooses it
@@ -105,7 +131,7 @@ func operationsOf(rs []model.Resource) ([]Operation, error) {
 }
 
 func publicOperation(r *model.Resource, path string, o model.Operation, n rest.Node) Operation {
-	op := Operation{Name: o.Name, ID: o.ID, Method: o.Method, Path: path, Effect: Effect(o.Effect), Scope: o.Scope,
+	op := Operation{Name: o.Name, ID: o.ID, Method: o.Method, Path: path, Effect: Effect(o.Effect), Op: o.Op, Result: results[o.Result], Scope: o.Scope,
 		From: slices.Clone(o.From), To: o.To, Idempotent: o.Idempotent, IfMatch: o.Version, Errors: slices.Clone(o.Errors),
 		Label: o.Summary, InputSchema: n.Input, OutputSchema: n.Output, Outputs: []string{"ok", "error"}}
 	if r != nil {
