@@ -389,7 +389,8 @@ func TestForeignECDSAIsBoundToItsCurve(t *testing.T) {
 		}
 		half := len(raw) / 2
 		padded := slices.Concat([]byte{0}, raw[:half], []byte{0}, raw[half:])
-		for _, sig := range [][]byte{der, raw[:len(raw)-1], append(slices.Clone(raw), 0), padded} {
+		wide := slices.Concat(raw[:half], []byte{0}, raw[half:]) // S with a leading zero: the same two integers, another length
+		for _, sig := range [][]byte{der, raw[:len(raw)-1], append(slices.Clone(raw), 0), padded, wide} {
 			refuses(t, set, in+"."+b64.EncodeToString(sig))
 		}
 		for _, other := range []string{"ES256", "ES384", "ES512"} {
