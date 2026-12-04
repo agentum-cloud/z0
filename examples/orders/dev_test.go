@@ -135,9 +135,9 @@ func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 	if err := json.Unmarshal(seed, &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc["tables"] = append(doc["tables"].([]any), map[string]any{"key": "everyone-reads-products", "title": "Everyone reads products", "resource": "product",
-		"columns": []any{map[string]any{"key": "action", "title": "Action", "source": "$request", "field": "action"}},
-		"rows":    []any{map[string]any{"key": "read", "title": "Read", "effect": "allow", "when": map[string]any{"action": map[string]any{"in": []any{"get", "list"}}}}}})
+	doc["tables"] = append(doc["tables"].([]any), map[string]any{"key": "everyone-reads-products", "resource": "product",
+		"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []any{"deny", "allow"}}}, "default": map[string]any{"effect": "deny"},
+		"rows": []any{map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}}}})
 	draft, _ := json.Marshal(map[string]any{"title": "everyone reads products", "reason": "a trial", "document": doc})
 	c, out, _ := a.do(here, "alice", "POST", "/policy_versions", string(draft))
 	var v struct{ ID string }

@@ -32,7 +32,7 @@ func validateNote(t *testing.T, cat Catalogue, resource, when string) error {
 	t.Helper()
 	d, err := ParseDocument([]byte(itemDoc(tableJSON(resource, "t", "", rowJSON("r", "allow", when)))))
 	if err != nil {
-		t.Fatal(err)
+		return err // a nested exists is refused when the document is read: there is no exists node, and an aggregate holds no aggregate
 	}
 	return d.Validate(cat)
 }
@@ -43,8 +43,8 @@ func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *te
 		t.Fatal(err)
 	}
 	for name, tc := range map[string]struct{ when, want string }{
-		"a nested exists names a team":         {nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`), "an exists is not part"},
-		"a nested exists names a user":         {nestedMember(`{"field":"user","eq":{"ref":"$record.user"}}`), "an exists is not part"},
+		"a nested exists names a team":         {nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`), "unknown_key"},
+		"a nested exists names a user":         {nestedMember(`{"field":"user","eq":{"ref":"$record.user"}}`), "unknown_key"},
 		"the record has no field user":         {`{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"field":"user","eq":{"ref":"$record.user"}}]}`, "user"},
 		"the record has no field of that name": {`{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"field":"team_id","eq":{"ref":"$record.active"}}]}`, "active"},
 	} {
@@ -71,20 +71,12 @@ func TestRecordsANestedReferenceCannotGrantAccessToARecordOfAnotherTeam(t *testi
 			n1 := w.make("notes", `{"title":"n1","team_id":"Z"}`)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
 			w.make("seats", `{"team_id":"A","user":"boss","active":true}`)
-			d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "",
-				rowJSON("members", "allow", nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`))))))
-			if err != nil {
-				t.Fatal(err)
-			}
-			c := Compile(d, w.cat, "")
-			if len(c.Health) == 0 {
+			// the document is refused when it is read, so nothing of it is in force: the resource stays closed
+			if _, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "",
+				rowJSON("members", "allow", nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`)))))); err == nil {
 				t.Fatal("the document is accepted")
 			}
-			if r, ok := c.Rules["note"]; ok { // whatever the compile left in force for the resource, it must not open n1
-				recRules.Store("note", r)
-			} else {
-				recRules.Store("note", z0.Rule(recDeny))
-			}
+			recRules.Store("note", z0.Rule(recDeny))
 			if code, out := w.call("mona", "GET", "/notes/"+n1, ""); code == 200 {
 				t.Fatalf("mona reads a note of team Z: %s", out)
 			}
