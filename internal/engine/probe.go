@@ -45,7 +45,7 @@ func newProber(tx model.Tx, offers Offers) *prober {
 	if offers == nil {
 		return nil
 	}
-	return &prober{tx: tx, offers: offers, memo: &memo{gets: map[[2]string]getAnswer{}, lists: map[string][]map[string]any{}}, denied: Denied{}}
+	return &prober{tx: tx, offers: offers, memo: &memo{gets: map[[2]string]getAnswer{}, lists: map[string][]map[string]any{}, aggs: map[string]aggAnswer{}}, denied: Denied{}}
 }
 
 // result is the probe's answer; nil *prober answers nil, which denies nothing.

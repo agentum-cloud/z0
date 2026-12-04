@@ -52,5 +52,5 @@ type Memo struct{ m *memo }
 
 // NewMemo is an empty Memo.
 func NewMemo() *Memo {
-	return &Memo{&memo{gets: map[[2]string]getAnswer{}, lists: map[string][]map[string]any{}}}
+	return &Memo{&memo{gets: map[[2]string]getAnswer{}, lists: map[string][]map[string]any{}, aggs: map[string]aggAnswer{}}}
 }

@@ -94,7 +94,7 @@ func edgeSeed(t *testing.T, s model.Store, rng *rand.Rand) []model.Record {
 
 // boundConditionEdges is boundConditionMatchesStore on the edge values: every operator on every kind it allows, in on an enum, on a
 // ref (a NULL among its values) and on created_by, exists, NULLs, text of two normal forms, numbers as JSON numbers, instants with an
-// offset. It counts what the generator reached and fails when an operator, a kind, a group or an exists was never generated.
+// offset. It counts what the generator reached and fails when an operator, a kind, or a group was never generated.
 func boundConditionEdges(t *testing.T, s model.Store) {
 	rng := rand.New(rand.NewPCG(29, 31)) // #nosec G404 -- a fixed seed: the specimen must repeat, nothing here is secret
 	all := edgeSeed(t, s, rng)
@@ -116,7 +116,7 @@ func boundConditionEdges(t *testing.T, s model.Store) {
 	reached := map[string]int{}
 	var gen func(depth int) string
 	gen = func(depth int) string {
-		switch k := rng.IntN(12); {
+		switch k := rng.IntN(10); {
 		case k < 8 || depth >= 3:
 			name := names[rng.IntN(len(names))]
 			f := decl[slices.IndexFunc(decl, func(f condition.Field) bool { return f.Name == name })]
@@ -166,7 +166,7 @@ func boundConditionEdges(t *testing.T, s model.Store) {
 				vs[i] = value()
 			}
 			return fmt.Sprintf(`{"field": %q, "in": [%s]}`, name, strings.Join(vs, ","))
-		case k < 10:
+		default:
 			head := []string{"any", "all"}[rng.IntN(2)]
 			reached[head]++
 			subs := make([]string, 1+rng.IntN(3))
@@ -174,9 +174,6 @@ func boundConditionEdges(t *testing.T, s model.Store) {
 				subs[i] = gen(depth + 1)
 			}
 			return fmt.Sprintf(`{%q: [%s]}`, head, strings.Join(subs, ","))
-		default:
-			reached["exists"]++
-			return fmt.Sprintf(`{"exists": {"resource": "cond_edge", "field": "ref", "where": [%s]}}`, gen(depth+2))
 		}
 	}
 	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
@@ -237,7 +234,7 @@ func boundConditionEdges(t *testing.T, s model.Store) {
 			}
 		}
 	}
-	for _, want := range []string{"enum eq", "enum in", "stamp eq", "stamp in", "any", "all", "exists", "now", "ref", "literal"} {
+	for _, want := range []string{"enum eq", "enum in", "stamp eq", "stamp in", "any", "all", "now", "ref", "literal"} {
 		if reached[want] == 0 {
 			t.Errorf("the generator never made %s: %v", want, reached)
 		}

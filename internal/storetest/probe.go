@@ -318,7 +318,7 @@ func nextVersion(t *testing.T, h http.Handler, id string) string {
 	return strconv.Itoa(v + 1)
 }
 
-// countingStore counts the Lists of a peer resource that rules make, to tell a memoized read from a repeated one.
+// countingStore counts the Lists and the aggregates of a peer resource that rules make, to tell a memoized read from a repeated one.
 type countingStore struct {
 	model.Store
 	n    *atomic.Int64
@@ -347,6 +347,17 @@ func (c countingTx) List(resource string, q model.Query) ([]model.Record, error)
 		}
 	}
 	return c.Tx.List(resource, q)
+}
+
+// Aggregate counts the aggregates over a peer as it counts its Lists: an aggregate is how a rule asks "is there a peer".
+func (c countingTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
+	if resource == "peer" {
+		c.n.Add(1)
+		if c.fail.Load() {
+			return "", false, errors.New("the database failed")
+		}
+	}
+	return c.Tx.Aggregate(resource, g, field, filters)
 }
 
 // runProbeMemo: the reads of the rules that the probe makes are shared inside one read's View, so a list of five records whose

@@ -220,6 +220,12 @@ type reader struct {
 type memo struct {
 	gets  map[[2]string]getAnswer
 	lists map[string][]map[string]any
+	aggs  map[string]aggAnswer
+}
+
+type aggAnswer struct {
+	v  string
+	ok bool
 }
 
 type getAnswer struct {
@@ -227,8 +233,8 @@ type getAnswer struct {
 	ok  bool
 }
 
-// readTx is the Tx an Exists of the scope reads through: the transaction itself, and for a probe the transaction behind its memo, so
-// that each Exists is one read for each record however many controls ask it.
+// readTx is the Tx an aggregate of the scope reads through: the transaction itself, and for a probe the transaction behind its memo, so
+// that each aggregate is one read for each record however many controls ask it.
 func (rd *reader) readTx() model.Tx {
 	if rd.memo == nil {
 		return rd.tx
@@ -261,6 +267,21 @@ func (t memoTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	t.m.putList(key, out)
 	return recs, nil
+}
+
+// Aggregate answers an equal aggregate already computed from the memo of the probe: a count of the peers is one read however many
+// controls ask it.
+func (t memoTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
+	key := fmt.Sprintf("%s %v %s %s", resource, g, field, model.FilterDigest(filters))
+	if a, hit := t.m.aggs[key]; hit {
+		return a.v, a.ok, nil
+	}
+	v, ok, err := t.Tx.Aggregate(resource, g, field, filters)
+	if err != nil {
+		return "", false, err
+	}
+	t.m.aggs[key] = aggAnswer{v, ok}
+	return v, ok, nil
 }
 
 func (rd *reader) fail(err error) {
