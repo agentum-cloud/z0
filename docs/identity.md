@@ -90,9 +90,12 @@ no browser session until the second step. Only a person's own login manages a fa
 - **What the login says** (`amr`, RFC 8176): a password `["pwd"]`, a code of a mail `["email"]`, with the second factor `["pwd","otp","mfa"]` or `["email","otp"]`. A recovery
   code counts as `otp`. A refresh copies it; a key and a `client_credentials` token have none. A rule or a row of the policy reads it, with the age of the login, to ask a
   fresh second factor for a move (`$request.amr`, `$request.auth_age`: [policy.md](policy.md)); the module itself requires no factor of anybody.
-- **Not done by a confirm.** Sessions and refresh families made before the factor was confirmed stay, with the `amr` they had. A reset or a change of password keeps the factor
+- **Not done by a confirm.** Sessions and refresh families made before the factor was confirmed stay, with the `amr` they had. A confirm, a new set of recovery codes and a
+  removal end no other session: the person ends them at `GET /sessions` and `DELETE /sessions/{id}`. A reset or a change of password keeps the factor
   and its recovery codes; a reset still revokes every token and then answers `mfa_required`.
 - **A lost authenticator**: a recovery code. Both lost: `z0identity mfa reset --email ADDRESS` (the database credentials, as `user add`; it logs the operating-system user). There is no HTTP route for it.
+  It ends no session and no key, and a lost authenticator is often a lost device: the person then resets the password (`/otp/request` with purpose `reset`: every token,
+  browser session and key of the user is revoked), or ends sessions one by one with `DELETE /sessions/{id}` (keys stay). No command of the operator ends them.
 - **Without `WithKeyEncryptionKey`** nobody can enrol; an enrolled user is still asked, and a recovery code works.
 
 Written deviations:

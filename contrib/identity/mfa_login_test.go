@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -241,5 +242,20 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 	var step pendingLogin
 	if p, err := m.loginPair(context.Background(), uid, "pwd"); !errors.As(err, &step) || p.access != "" {
 		t.Fatal(p, err)
+	}
+}
+
+// The M1 migration rewrites the amr of a login by a mail code made before it ({otp}, which a rule reads as a second factor) and no other.
+func TestMFAMigrationRewritesOldOTPAmr(t *testing.T) {
+	m, pool, _ := pm(t)
+	uid, _ := loginAs(t, m, "ann@example.com")
+	exec(t, pool, `UPDATE identity.token SET amr = CASE kind WHEN 'access' THEN '{otp}'::text[] ELSE '{pwd,otp,mfa}' END WHERE actor = $1`, uid)
+	sql, err := os.ReadFile("migrations/20261208000001_identity_mfa_validate.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, string(sql))
+	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE actor = $1 AND (kind = 'access' AND amr = '{email}' OR kind = 'refresh' AND amr = '{pwd,otp,mfa}')`, uid); n != 2 {
+		t.Fatalf("rows with the wanted amr: %d, want 2", n)
 	}
 }
