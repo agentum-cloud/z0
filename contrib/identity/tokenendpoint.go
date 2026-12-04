@@ -305,19 +305,8 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		g.scopes = slices.DeleteFunc(g.scopes, func(s string) bool {
 			return !slices.Contains(cur.scopes, s) || !slices.Contains(m.declaredScopes(), s) || s == keysScope || !slices.Contains(strings.Fields(gs), s)
 		})
-		granted := g.aud
-		g.aud = nil
-		for _, a := range granted { // in the grant, and still an audience a token may have: a resource server that is gone gets none
-			if !slices.Contains(strings.Fields(ga), a) {
-				continue
-			}
-			known, e := m.issuable(ctx, tx, a)
-			if e != nil {
-				return e
-			}
-			if known {
-				g.aud = append(g.aud, a)
-			}
+		if g.aud, e = m.heldAudience(ctx, tx, g.aud, ga); e != nil {
+			return e
 		}
 		if len(g.scopes) == 0 || len(g.aud) == 0 {
 			return errRefused
@@ -356,9 +345,27 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 
 var errRefused = errors.New("identity: the grant is refused")
 
+// heldAudience is what of aud a new token may have, at a redemption and at a refresh alike: in the grant (granted, separated by spaces) and
+// still issuable, so a resource server that is gone gets none.
+func (m *Module) heldAudience(ctx context.Context, q queryer, aud []string, granted string) (held []string, err error) {
+	for _, a := range aud {
+		if !slices.Contains(strings.Fields(granted), a) {
+			continue
+		}
+		ok, err := m.issuable(ctx, q, a)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			held = append(held, a)
+		}
+	}
+	return held, nil
+}
+
 // reconsider re-reads, inside tx, the client and the grant a refresh token hangs on and lowers g to what they allow now: the kind is the
 // lower of the client's ceiling now and the stored kind, the scopes are the stored ones the client allows and the grant holds (never the
-// keys scope), the audience the stored ones the grant holds. live is false when the client or the grant is gone or revoked, or nothing is left.
+// keys scope), the audience the stored ones heldAudience keeps. live is false when the client or the grant is gone or revoked, or nothing is left.
 func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (live bool, err error) {
 	c, found, err := m.client(ctx, tx, g.client)
 	if err != nil || !found {
@@ -377,7 +384,9 @@ func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (live bool
 	g.scopes = slices.DeleteFunc(g.scopes, func(s string) bool {
 		return s == keysScope || !slices.Contains(c.scopes, s) || !slices.Contains(m.declaredScopes(), s) || !slices.Contains(strings.Fields(gs), s)
 	})
-	g.aud = slices.DeleteFunc(g.aud, func(s string) bool { return !slices.Contains(strings.Fields(ga), s) })
+	if g.aud, err = m.heldAudience(ctx, tx, g.aud, ga); err != nil {
+		return false, err
+	}
 	g.kind, g.public = string(kind), c.method == authNone
 	return kind != z0.KindUnknown && len(g.scopes) > 0 && len(g.aud) > 0, nil
 }

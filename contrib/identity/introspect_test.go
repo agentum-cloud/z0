@@ -198,6 +198,10 @@ func TestATokenForAResourceServer_Spec_RFC8707(t *testing.T) {
 	if st, body, _ := ag.token(exchange(code, v, c)); st != 400 || body["error"] != "invalid_grant" {
 		t.Errorf("a code for a resource server that is gone: %d %v", st, body)
 	}
+	// nor does a refresh: whoever next takes the address would see the token
+	if st, body, _ := ag.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s2(next["refresh_token"])}, "client_id": {c.id}}); st != 400 || body["error"] != "invalid_grant" {
+		t.Errorf("a refresh for a resource server that is gone: %d %v", st, body)
+	}
 	unknown(rsA)
 }
 
