@@ -30,7 +30,7 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 	}
 	want := map[string]string{
 		"authorization_endpoint": `"https://id.example.com/authorize"`, "end_session_endpoint": `"https://id.example.com/end_session"`, "token_endpoint": `"https://id.example.com/token"`,
-		"response_types_supported": `["code"]`, "grant_types_supported": `["authorization_code","refresh_token"]`,
+		"response_types_supported": `["code"]`, "grant_types_supported": `["authorization_code","refresh_token","client_credentials"]`,
 		"code_challenge_methods_supported":               `["S256"]`,
 		"token_endpoint_auth_methods_supported":          `["none","client_secret_basic","client_secret_post"]`,
 		"authorization_response_iss_parameter_supported": `true`,

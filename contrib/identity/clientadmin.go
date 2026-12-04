@@ -6,10 +6,11 @@ package identity
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -40,6 +41,9 @@ type ClientSpec struct {
 	Trusted                bool     // skips the consent page, never the consent question
 	NoPKCE                 bool     // a conformance client that does not send a challenge
 	Resource               string   // the https address of the resource server the client is (it needs a secret), "" for none
+	// Actor is the id of the user a machine acts as: the client then signs in as itself (client_credentials). It needs a secret, an agent or
+	// service ceiling, no redirect address and neither openid nor offline_access among its scopes. It never changes.
+	Actor string
 }
 
 // AddClient registers a static client and returns its id and, for a client that authenticates, its secret, which is shown this once (only a
@@ -67,7 +71,11 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	for i, r := range s.RedirectURIs {
 		redirects[i] = r
 	}
-	if err := checkRedirects(redirects); err != nil {
+	if s.Actor == "" {
+		if err := checkRedirects(redirects); err != nil {
+			return "", "", err
+		}
+	} else if err := checkMachine(ctx, pool, s); err != nil {
 		return "", "", err
 	}
 	postLogout := make([]any, len(s.PostLogoutRedirectURIs))
@@ -88,16 +96,61 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 		d := secretDigestP + hex.EncodeToString(digestOf(secret))
 		digest = &d
 	}
-	rj, _ := json.Marshal(s.RedirectURIs)
 	_, err = pool.Exec(ctx, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
 		kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, secret,
-		ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, post_logout_redirect_uris, resource)
-		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, 'static', $10, $11, $1, $11, $1, $11, $1, $12::jsonb, NULLIF($13, ''))`,
-		operatorActor, id, s.Name, string(rj), strings.Join(s.Scopes, " "), s.Ceiling, s.Method, !s.NoPKCE, s.Trusted, digest, operatorKind, jsonList(s.PostLogoutRedirectURIs), s.Resource)
+		ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, post_logout_redirect_uris, resource, actor)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, 'static', $10, $11, $1, $11, $1, $11, $1, $12::jsonb, NULLIF($13, ''), NULLIF($14, ''))`,
+		operatorActor, id, s.Name, jsonList(s.RedirectURIs), strings.Join(s.Scopes, " "), s.Ceiling, s.Method, !s.NoPKCE, s.Trusted, digest, operatorKind, jsonList(s.PostLogoutRedirectURIs), s.Resource, s.Actor)
 	if err != nil {
 		return "", "", err
 	}
 	return id, secret, nil
+}
+
+// checkMachine judges a client with an actor.
+func checkMachine(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) error {
+	switch {
+	case s.Method == authNone:
+		return errors.New("identity: a client with an actor is confidential: it signs in with its secret")
+	case z0.ParseKind(s.Ceiling) == z0.KindPerson:
+		return errors.New("identity: a client with an actor is an agent or a service, never a person")
+	case len(s.RedirectURIs) > 0:
+		return errors.New("identity: a client with an actor has no redirect address")
+	case slices.Contains(s.Scopes, "openid") || slices.Contains(s.Scopes, "offline_access"):
+		return errors.New("identity: a client with an actor gets no ID token and no refresh token: neither openid nor offline_access")
+	}
+	var live bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, s.Actor).Scan(&live); err != nil {
+		return err
+	}
+	if !live {
+		return errors.New("identity: the actor is the id of a live user")
+	}
+	return nil
+}
+
+// RotateClientSecret gives a confidential static client a new secret, shown this once, and keeps the one it replaces valid for overlap (by
+// the database clock; 0 ends it now). At most two secrets work: a second rotation ends the older at once. Tokens already issued live on.
+func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, overlap time.Duration) (secret string, err error) {
+	if overlap < 0 {
+		return "", errors.New("identity: the overlap is not negative")
+	}
+	if secret, err = randomID(32); err != nil {
+		return "", err
+	}
+	// the right sides read the row as it was: secret_previous takes the secret this statement replaces
+	tag, err := pool.Exec(ctx, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1, secret = $3,
+		secret_previous = CASE WHEN $4::float8 > 0 THEN secret END,
+		secret_previous_until = CASE WHEN $4::float8 > 0 THEN now() + $4::float8 * interval '1 second' END
+		WHERE client_id = $2 AND source = 'static' AND token_endpoint_auth_method <> 'none' AND deleted_at IS NULL`,
+		operatorActor, id, secretDigestP+hex.EncodeToString(digestOf(secret)), overlap.Seconds())
+	if err != nil {
+		return "", err
+	}
+	if tag.RowsAffected() == 0 {
+		return "", fmt.Errorf("%w that has a secret", ErrNoClient)
+	}
+	return secret, nil
 }
 
 // ClientChange is what [SetClient] changes: a nil field is left alone.
@@ -119,6 +172,15 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 	}
 	if c.Resource != nil && !resourceURI(*c.Resource) {
 		return errors.New("identity: " + resourceRule)
+	}
+	if c.Ceiling != nil && z0.ParseKind(*c.Ceiling) == z0.KindPerson { // actor never changes, so this read cannot be stale
+		var machine bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id = $1 AND actor IS NOT NULL)`, id).Scan(&machine); err != nil {
+			return err
+		}
+		if machine {
+			return errors.New("identity: a client with an actor is an agent or a service, never a person")
+		}
 	}
 	var pkce *bool
 	if c.NoPKCE != nil {

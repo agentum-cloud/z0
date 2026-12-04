@@ -20,7 +20,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// token is POST /token (and POST {Prefix}/token): ONE endpoint for the code grant and the refresh grant, with one form reader and one OAuth
+// token is POST /token (and POST {Prefix}/token): ONE endpoint for the code, refresh and client credentials grants, with one form reader and one OAuth
 // error writer. A client authenticates as its row says; a request that names no client is a login's refresh (a family with no client).
 func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
@@ -46,6 +46,16 @@ func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 		m.codeGrant(w, r, *c, f)
 	case "refresh_token":
 		m.refreshGrant(w, r, c, f)
+	case "client_credentials":
+		switch {
+		case !m.provider(): // without the provider there are no clients
+			oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
+		case c == nil:
+			w.Header().Set("WWW-Authenticate", `Basic realm="token"`)
+			oauthError(w, http.StatusUnauthorized, "invalid_client")
+		default:
+			m.clientGrant(w, r, *c, f)
+		}
 	default:
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
 	}

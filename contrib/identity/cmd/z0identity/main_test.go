@@ -114,6 +114,19 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Errorf("after set: %v %v %v %v", trusted, pkce, by, err)
 	}
 	step([]string{"client", "set", "--id", "unknown", "--trusted"}, "", 1)
+	// a machine: --actor names a user; its secret is rotated
+	var uid string
+	if err := db.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'first@example.com'`).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	machine := []string{"client", "add", "--name", "robot", "--scope", "notes:read", "--actor", uid}
+	step(machine, "", 1) // no --confidential
+	mf := strings.Fields(step(append(machine, "--confidential"), "", 0))
+	step([]string{"client", "set", "--id", mf[2], "--ceiling", "person"}, "", 1)
+	if out := step([]string{"client", "secret", "--id", mf[2], "--overlap", "0"}, "", 0); !strings.HasPrefix(out, "secret ") || strings.Fields(out)[1] == mf[4] {
+		t.Errorf("client secret printed %q", out)
+	}
+	step([]string{"client", "secret", "--id", "unknown"}, "", 1)
 	step([]string{"client", "set", "--id", f[2], "--resource", "https://rs.example.com"}, "", 0)
 	step([]string{"client", "add", "--name", "x", "--scope", "a", "--redirect", "https://app.example.com/cb", "--resource", "https://rs2.example.com"}, "", 1) // no secret
 	step([]string{"client", "add", "--name", "x", "--scope", "a", "--redirect", "https://app.example.com/cb", "--confidential", "--resource", "https://rs2.example.com"}, "", 0)

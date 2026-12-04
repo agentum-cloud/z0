@@ -273,7 +273,7 @@ func TestTheTokenEndpointRefusesWhatItDoesNotOffer_Spec_RFC6749_3_2_4_3_4_4_2_3_
 	post := newClient(t, pool, func(o *cOpts) { o.method = authPost; o.secret = secret })
 	pub := newClient(t, pool, nil)
 	a := newAgent(t, m)
-	for _, g := range []string{"client_credentials", "password", "implicit", "urn:ietf:params:oauth:grant-type:jwt-bearer", "urn:ietf:params:oauth:grant-type:device_code", "Authorization_Code", "refresh token"} {
+	for _, g := range []string{"password", "implicit", "urn:ietf:params:oauth:grant-type:jwt-bearer", "urn:ietf:params:oauth:grant-type:device_code", "Authorization_Code", "refresh token"} {
 		st, out, w := a.token(url.Values{"grant_type": {g}, "client_id": {pub.id}, "username": {"ann@example.com"}, "password": {goodPassword}, "scope": {"notes:read"}})
 		if st != 400 || out["error"] != "unsupported_grant_type" || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Pragma") != "no-cache" {
 			t.Errorf("grant_type %q: %d %v", g, st, out)

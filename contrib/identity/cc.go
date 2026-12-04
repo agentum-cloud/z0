@@ -1,0 +1,90 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// clientGrant is the client credentials grant (RFC 6749 4.4): c authenticated with its secret and the operator gave it an actor. It writes
+// ONE access token, for that user, of the client's ceiling (agent or service, never a person); no refresh token, no grant, no ID token.
+func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f url.Values) {
+	switch {
+	case len(f["scope"]) > 1:
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	case len(f["resource"]) > 1:
+		oauthError(w, http.StatusBadRequest, "invalid_target")
+		return
+	}
+	ctx := r.Context()
+	family, err := newUUID()
+	if err != nil {
+		unavailable(w, err)
+		return
+	}
+	var p pair
+	var refused string
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		p, refused = pair{}, ""
+		// the client and the actor are read HERE: a delete or a disable that commits after this read makes the transaction run again
+		cur, ok, e := m.client(ctx, tx, c.id)
+		if e != nil {
+			return e
+		}
+		kind := z0.ParseKind(cur.ceiling)
+		var live bool
+		if ok && cur.method != authNone && cur.actor != "" && (kind == z0.KindAgent || kind == z0.KindService) {
+			if e = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, cur.actor).Scan(&live); e != nil {
+				return e
+			}
+		}
+		if !live {
+			refused = "unauthorized_client"
+			return nil
+		}
+		// there is no user at the other end to identify or to be away from: never openid nor offline_access, whatever the row says now
+		scopes := slices.DeleteFunc(m.grantable(cur, strings.Fields(f.Get("scope"))), func(s string) bool { return s == "openid" || s == "offline_access" })
+		if len(scopes) == 0 {
+			refused = "invalid_scope"
+			return nil
+		}
+		aud := m.cfg.Resource
+		if res := f.Get("resource"); res != "" {
+			known, e := m.issuable(ctx, tx, res)
+			if e != nil {
+				return e
+			}
+			if !known {
+				refused = "invalid_target"
+				return nil
+			}
+			aud = res
+		}
+		ttl := m.accessTTL(ctx)
+		token, digest, e := newToken(prefixAccess)
+		if e != nil {
+			return e
+		}
+		_, e = tx.Exec(ctx, insAccess, digest, family, cur.actor, scopes, []string{aud}, nil, []string{}, ttl.Seconds(), string(kind), "", cur.id, "")
+		p = pair{access: token, expiresIn: ttl, scopes: scopes}
+		return e
+	})
+	switch {
+	case err != nil:
+		unavailable(w, err)
+	case refused != "":
+		oauthError(w, http.StatusBadRequest, refused)
+	default:
+		w.Header().Set("Pragma", "no-cache")
+		writeJSON(w, http.StatusOK, p.json())
+	}
+}

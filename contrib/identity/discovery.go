@@ -68,7 +68,7 @@ func (m *Module) metadata(ctx context.Context) []byte {
 	doc := map[string]any{
 		"issuer": m.cfg.Issuer, "jwks_uri": origin + jwksPath,
 		"authorization_endpoint": origin + authorizePath, "token_endpoint": origin + tokenPath,
-		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
+		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token", "client_credentials"},
 		"code_challenge_methods_supported":               []string{"S256"},
 		"token_endpoint_auth_methods_supported":          methods,
 		"authorization_response_iss_parameter_supported": true,

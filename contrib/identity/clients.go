@@ -48,7 +48,7 @@ const (
 // as it is. The module's Hook fills client_id (random), owner (the requester) and who set the ceiling, trusted and pkce_required, and
 // refuses the three values that only the operator gives (trusted, pkce_required false, a person ceiling: z0identity client add and set).
 // The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer; the operator alone also
-// gives the resource.
+// gives the resource and the actor, and rotates the secret.
 type OAuthClient struct {
 	z0.Schema
 	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
@@ -71,6 +71,9 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the operator (z0identity client add --confidential), never chosen through the API, never shown."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the operator (z0identity client), never through the API."),
+		z0.String("secret_previous").MaxLen(200).Secret().Optional().Comment("The digest of the secret a rotation replaced (z0identity client secret), accepted until secret_previous_until."),
+		z0.Time("secret_previous_until").Optional().Comment("When the replaced secret stops working."),
+		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the operator (z0identity client add --actor), never through the API."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 		z0.String("ceiling_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set the ceiling."),
 		z0.String("ceiling_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set the ceiling."),
@@ -126,7 +129,22 @@ func (o OAuthClient) Hook() z0.Hook {
 				return z0.FieldError{Field: "/allowed_scopes", Code: "unknown_scope", Detail: "a client's scopes are among the ones the application declares: " + strings.Fields(as)[i] + " is not"}
 			}
 		}
-		if err := checkRedirects(rec["redirect_uris"]); err != nil {
+		// A resource server asks about other clients' tokens, and a machine acts as a user: which one, and which replaced secret still proves it,
+		// is the operator's word alone.
+		for _, f := range []string{"resource", "actor", "secret_previous", "secret_previous_until"} {
+			if create && rec[f] != nil || !create && !same(req.Old[f], rec[f]) {
+				if _, ok := rec[f]; !ok {
+					rec[f] = nil // a member the write removed: the pointer of the refusal must resolve
+				}
+				return z0.FieldError{Field: "/" + f, Code: "operator_only", Detail: "this value of a client is set by the operator with z0identity client, never through the API"}
+			}
+		}
+		actor, _ := rec["actor"].(string)
+		if actor != "" { // no redirect address: /authorize never matches, the client has the one grant client_credentials
+			if l, ok := rec["redirect_uris"].([]any); !ok || len(l) != 0 {
+				return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: "a client with an actor signs in as itself (client_credentials) and has no redirect address"}
+			}
+		} else if err := checkRedirects(rec["redirect_uris"]); err != nil {
 			return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: err.Error()}
 		}
 		if err := checkPostLogout(rec["post_logout_redirect_uris"], rec["token_endpoint_auth_method"] == authNone); err != nil {
@@ -140,11 +158,7 @@ func (o OAuthClient) Hook() z0.Hook {
 		if s, _ := rec["secret"].(string); s != "" && (create || !same(req.Old["secret"], s)) {
 			return z0.FieldError{Field: "/secret", Code: "operator_only", Detail: "a client secret is made by the operator with z0identity client add --confidential, never chosen through the API"}
 		}
-		// A resource server asks about other clients' tokens: which one it is is the operator's word alone.
-		if create && rec["resource"] != nil || !create && !same(req.Old["resource"], rec["resource"]) {
-			return z0.FieldError{Field: "/resource", Code: "operator_only", Detail: "the resource of a client is set by the operator with z0identity client, never through the API"}
-		}
-		if m := rec["token_endpoint_auth_method"]; m != authNone && (create || !same(req.Old["token_endpoint_auth_method"], m)) {
+		if m := rec["token_endpoint_auth_method"]; (m != authNone || actor != "") && (create || !same(req.Old["token_endpoint_auth_method"], m)) { // a machine keeps its secret
 			return z0.FieldError{Field: "/token_endpoint_auth_method", Code: "operator_only", Detail: "a client made through the API is public (none, with PKCE): a confidential client is made by the operator with z0identity client add --confidential"}
 		}
 		return nil
@@ -302,6 +316,8 @@ func (OAuthGrant) Hook() z0.Hook {
 type client struct {
 	id, name, ceiling, method, source string
 	secret                            string // "sha256:<hex>" or ""
+	previous                          string // the digest a rotation replaced, "" once its window has ended
+	actor                             string // the user a machine acts as, "" for a client that is not one
 	resource                          string // the resource server it is, "" for none
 	redirects                         []string
 	postLogout                        []string // where a logout the client asked for may return to
@@ -310,7 +326,8 @@ type client struct {
 	idAlg                             string // the algorithm of its ID tokens; empty is RS256
 }
 
-const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, ''), coalesce(post_logout_redirect_uris, '[]'::jsonb), coalesce(resource, '')
+const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, ''), coalesce(post_logout_redirect_uris, '[]'::jsonb), coalesce(resource, ''),
+	coalesce(actor, ''), coalesce(CASE WHEN secret_previous_until > now() THEN secret_previous END, '')
 	FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`
 
 type queryer interface {
@@ -325,7 +342,7 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	}
 	var redirects, postLogout []byte
 	var scopes string
-	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout, &c.resource)
+	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout, &c.resource, &c.actor, &c.previous)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, false, nil
 	}
@@ -342,12 +359,13 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	return c, true, nil
 }
 
-// secretOK compares a presented secret with the stored digest in constant time; a client with no secret never matches.
+// secretOK compares a presented secret with the stored digest, and with the one a rotation replaced, in constant time; a client with no
+// secret never matches.
 func (c client) secretOK(presented string) bool {
-	want, ok := strings.CutPrefix(c.secret, secretDigestP)
-	if !ok || presented == "" {
+	if presented == "" {
 		return false
 	}
 	got := sha256.Sum256([]byte(presented))
-	return subtle.ConstantTimeCompare([]byte(hex.EncodeToString(got[:])), []byte(want)) == 1
+	d := []byte(secretDigestP + hex.EncodeToString(got[:]))
+	return subtle.ConstantTimeCompare(d, []byte(c.secret))|subtle.ConstantTimeCompare(d, []byte(c.previous)) == 1
 }
