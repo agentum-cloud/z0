@@ -201,6 +201,7 @@ type FieldInfo struct {
 	Secret bool
 	Enum   bool
 	Scale  int
+	Target string
 }
 
 func File(name string) *FieldBuilder
