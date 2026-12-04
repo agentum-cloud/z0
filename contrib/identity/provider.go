@@ -75,7 +75,7 @@ func (m *Module) providerRoutes(mux *http.ServeMux) {
 	get("GET "+accountPath, m.accountGet)
 	post("POST "+accountRevoke, m.accountRevokeApp)
 	post("POST "+accountEnd, m.accountEndSession)
-	for pattern, h := range map[string]http.HandlerFunc{tokenPath: m.token, revokePath: m.revoke} { // another origin's script: cors.go
+	for pattern, h := range map[string]http.HandlerFunc{tokenPath: m.logged("token", true, m.token), revokePath: m.logged("revoke", false, m.revoke)} { // another origin's script: cors.go
 		mux.Handle("POST "+pattern, secure(m.registeredOrigin(cop, h)))
 		mux.Handle("OPTIONS "+pattern, secure(preflight("POST", "*")))
 	}

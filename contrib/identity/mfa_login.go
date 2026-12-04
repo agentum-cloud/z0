@@ -81,6 +81,12 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 	if err != nil {
 		return "", loginBusy, 0, err
 	}
+	who := userID // a refusal answers no user, the record names the one it was for
+	defer func() {
+		if o := outcomes[st]; o != "" {
+			m.event(r, "second_factor", o, "user", who, "factor", factorName(recovery))
+		}
+	}()
 	ok, retry, ids, err := m.thr.attempt(ctx, "mfa", userID, m.addr(r), true)
 	switch {
 	case err != nil:

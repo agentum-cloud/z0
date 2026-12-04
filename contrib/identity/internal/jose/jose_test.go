@@ -259,3 +259,14 @@ func TestJWKSHasNoPrivateMember(t *testing.T) {
 		}
 	}
 }
+
+// A new RSA key has 3072 bits (ASVS V11.2.3); a stored key of 2048 is still read.
+func TestNewRSAKeysAre3072Bits_Spec_ASVS_11_2_3(t *testing.T) {
+	k, err := Generate(RS256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := k.key.Public().(*rsa.PublicKey).N.BitLen(); n != 3072 {
+		t.Errorf("%d bits", n)
+	}
+}

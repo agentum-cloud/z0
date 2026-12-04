@@ -198,8 +198,8 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/signup", m.signup)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/login", m.login)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa", m.loginMFA)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.token)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.revoke)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.logged("token", true, m.token))
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.logged("revoke", false, m.revoke))
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
 	if m.provider() {

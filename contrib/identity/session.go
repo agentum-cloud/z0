@@ -138,8 +138,9 @@ var (
 // one wins, and one after a revoke of its family writes nothing. refused is "" for a rotation, "invalid_grant" or "invalid_target".
 func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string) (p pair, refused string, err error) {
 	d := digestOf(refresh)
+	var reused string // the family a spent token's second use ended
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		p, refused = pair{}, ""
+		p, refused, reused = pair{}, "", ""
 		var g grant
 		var at time.Time
 		e := tx.QueryRow(ctx, rotateSQL, d, clientID).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.via, &g.client, &g.grantID)
@@ -181,6 +182,7 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 		var fam string
 		switch e = tx.QueryRow(ctx, reuseSQL, d, m.reuseGrace(ctx).Seconds(), clientID).Scan(&fam); {
 		case e == nil: // the revoke commits although the answer is a refusal
+			reused = fam
 			_, e = tx.Exec(ctx, revokeFamily, fam)
 			return e
 		case errors.Is(e, pgx.ErrNoRows):
@@ -188,6 +190,9 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 		}
 		return e
 	})
+	if err == nil && reused != "" {
+		slog.Warn("identity: a spent refresh token was presented again: its family is ended", "event", "refresh_reuse", "family", reused, "client_id", clientID)
+	}
 	if errors.Is(err, errTarget) {
 		return pair{}, "invalid_target", nil
 	}

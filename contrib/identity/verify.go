@@ -118,6 +118,13 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		out, old, e = m.win(r.Context(), tx, b.Purpose, key, userID, signup, hash, typed)
 		return e
 	})
+	if err == nil {
+		o := "ok"
+		if !right || out == refusedCode || out == taken {
+			o = "refused"
+		}
+		m.event(r, "otp", o, "user", userID, "purpose", b.Purpose)
+	}
 	switch {
 	case err != nil:
 		busy(w, "the database could not answer", err)

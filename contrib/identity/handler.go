@@ -85,6 +85,9 @@ func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, 
 // gateIDs is gate that also returns the ids of the attempt rows, for a login to take back with [throttle.forgive] when it succeeds.
 func (m *Module) gateIDs(w http.ResponseWriter, r *http.Request, kind, key string, account bool) ([]string, bool) {
 	ok, retry, ids, err := m.thr.attempt(r.Context(), kind, key, m.addr(r), account)
+	if err == nil && !ok {
+		m.event(r, "throttle", "refused", "kind", kind)
+	}
 	return ids, refuse(w, ok, retry, err)
 }
 
@@ -177,6 +180,12 @@ const (
 // Retry-After of loginThrottled. The hash runs for every failure (an unknown email against a dummy).
 func (m *Module) checkLogin(r *http.Request, email, password string) (userID string, st loginStatus, wait time.Duration) {
 	ctx := r.Context()
+	var acct Account
+	defer func() { // one record for each attempt that was decided; the user is named when the address has one, never the typed text
+		if o := outcomes[st]; o != "" {
+			m.event(r, "login", o, "user", acct.ID, "amr", "pwd")
+		}
+	}()
 	key, err := EmailKey(email)
 	valid := err == nil
 	if !valid {
@@ -190,7 +199,6 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID str
 	case !ok:
 		return "", loginThrottled, retry
 	}
-	var acct Account
 	var stored string
 	var found bool
 	if valid {

@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -275,10 +276,10 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 	d := digestOf(code)
 	var p pair
 	won := false
-	var in idInput // what the ID token is made of, kept from the transaction that redeemed the code (signing waits for its commit)
-	var family string
+	var in idInput            // what the ID token is made of, kept from the transaction that redeemed the code (signing waits for its commit)
+	var family, reused string // reused: the family a used code's second use ended
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		p, won, in = pair{}, false, idInput{}
+		p, won, in, reused = pair{}, false, idInput{}, ""
 		var g grant
 		var at time.Time
 		var kind string
@@ -287,6 +288,7 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 			var fam string // a used code presented again with a valid binding: its family was stolen or raced; the revoke commits although the answer is a refusal
 			switch e = tx.QueryRow(ctx, usedCodeSQL, d, c.id, ru, chal).Scan(&fam); {
 			case e == nil:
+				reused = fam
 				_, e = tx.Exec(ctx, revokeFamily, fam)
 				return e
 			case errors.Is(e, pgx.ErrNoRows):
@@ -335,6 +337,9 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		}
 		return e
 	})
+	if err == nil && reused != "" {
+		slog.Warn("identity: a used authorization code was presented again: its family is ended", "event", "code_reuse", "family", reused, "client_id", c.id)
+	}
 	switch {
 	case errors.Is(err, errRefused) || (err == nil && !won):
 		oauthError(w, http.StatusBadRequest, "invalid_grant")

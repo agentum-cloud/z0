@@ -94,6 +94,9 @@ func (m *Module) sendGate(w http.ResponseWriter, r *http.Request, key string) bo
 	_, addrLimit, _ := m.limits(r.Context())
 	ok, retry, err := m.thr.pass(r.Context(),
 		keyed{keyOf("send", "pair", key, addr), sendPair}, keyed{keyOf("send", "email", key), sendEmail}, keyed{keyOf("send", "addr", addr), addrLimit})
+	if err == nil && !ok {
+		m.event(r, "throttle", "refused", "kind", "send")
+	}
 	return refuse(w, ok, retry, err)
 }
 

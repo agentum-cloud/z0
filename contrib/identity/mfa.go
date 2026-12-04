@@ -453,8 +453,10 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
+	var judgment *judged // nil until a code was judged
+	removed := m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
 		j, err := m.secondFactor(ctx, tx, c.id, b.Code, b.Recovery)
+		judgment = &j
 		switch {
 		case err != nil:
 			return nil, err
@@ -470,7 +472,18 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id)
 		return nil, err
-	}) {
+	})
+	if judgment != nil && (removed || !judgment.ok) { // an accepted code whose transaction did not commit is no event
+		o := "refused"
+		switch {
+		case judgment.ok:
+			o = "ok"
+		case judgment.locked:
+			o = "locked"
+		}
+		m.event(r, "second_factor", o, "user", c.id, "factor", factorName(b.Recovery))
+	}
+	if !removed {
 		return
 	}
 	m.thr.forgive(ctx, ids)

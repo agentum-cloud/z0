@@ -57,13 +57,13 @@ type Public struct {
 	key crypto.PublicKey
 }
 
-// Generate makes a key: RSA 2048 bits for RS256, P-256 for ES256. Its id is the RFC 7638 thumbprint of its public JWK.
+// Generate makes a key: RSA 3072 bits for RS256 (ASVS V11.2.3; a stored key of 2048 bits is still read), P-256 for ES256. Its id is the RFC 7638 thumbprint of its public JWK.
 func Generate(alg string) (*Private, error) {
 	var k crypto.Signer
 	var err error
 	switch alg {
 	case RS256:
-		k, err = rsa.GenerateKey(rand.Reader, 2048)
+		k, err = rsa.GenerateKey(rand.Reader, 3072)
 	case ES256:
 		k, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	default:
@@ -96,7 +96,7 @@ func ParsePrivate(der []byte, alg, kid string) (*Private, error) {
 	switch k := k.(type) {
 	case *rsa.PrivateKey:
 		if alg != RS256 || k.N.BitLen() < 2048 {
-			return nil, errors.New("jose: the private key is not an RS256 key of 2048 bits")
+			return nil, errors.New("jose: the private key is not an RS256 key of 2048 bits or more")
 		}
 		p.key = k
 	case *ecdsa.PrivateKey:

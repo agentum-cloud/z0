@@ -6,8 +6,10 @@ package identity_test
 // The count of the wrong codes of a second factor (RFC 4226 7.2) and its cap, identity.mfa.max_failures.
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"log/slog"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -67,6 +69,25 @@ func TestMFAWrongCodesAreCounted(t *testing.T) {
 	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "login_required")
 	if n := r.failures(t); n != 0 {
 		t.Fatalf("a stale login counted: %d", n)
+	}
+}
+
+// A second factor that is judged writes one record, at the second step and at the remove. Not parallel: it reads the default logger.
+func TestSecondFactorEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
+	r := enrolledUser(t)
+	old := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	r.second(t, r.password(t), "code", r.code(t, r.secret, 3), 401)
+	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code")
+	r.second(t, r.password(t), "recovery_code", r.codes[0], 200)
+	log := buf.String()
+	if n := strings.Count(log, "event=second_factor outcome=refused"); n != 2 {
+		t.Errorf("%d refusals in:\n%s", n, log)
+	}
+	if !strings.Contains(log, "event=second_factor outcome=ok") || !strings.Contains(log, "factor=recovery") || strings.Contains(log, r.codes[0]) {
+		t.Errorf("%s", log)
 	}
 }
 
