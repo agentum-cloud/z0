@@ -24,6 +24,9 @@ type Field struct {
 	Scale    int
 	Required bool // the record never holds NULL here (the schema requires it, or z0 sets it): a deny row cannot meet a NULL on it
 	System   bool // id, created_at, updated_at, created_by, updated_by: a row may test them, a patch never sets them
+	// Target is the resource a reference points to, "" for any other field: a path walks it. Omitted when empty, so the hash of a
+	// catalogue changes only where there is an edge.
+	Target string `json:",omitempty"`
 }
 
 // A Resource is what a table may name of a resource of the running app: the actions a row may test and the fields of its record.
@@ -171,6 +174,16 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 				continue
 			}
 			r.Fields[fi.Name] = Field{Name: fi.Name, Kind: fi.Kind, Enum: enums[fi.Name], Scale: fi.Scale, Required: required[fi.Name]}
+		}
+		infos, err := z0.ConditionFields(s) // the one list with the edges, which are not among Fields()
+		if err != nil {
+			return nil, fmt.Errorf("policy: the fields of %s: %w", name, err)
+		}
+		for _, fi := range infos {
+			if fl, ok := r.Fields[fi.Name]; ok {
+				fl.Target = fi.Target
+				r.Fields[fi.Name] = fl
+			}
 		}
 		for _, sc := range o.scopes {
 			if !slices.Contains(r.Scopes, sc) {

@@ -209,7 +209,7 @@ func b2i(b bool) int {
 func fieldInfos(r Resource) []z0.FieldInfo {
 	out := make([]z0.FieldInfo, 0, len(r.Fields))
 	for _, fl := range r.Fields {
-		out = append(out, z0.FieldInfo{Name: fl.Name, Kind: fl.Kind, Enum: len(fl.Enum) > 0, Scale: fl.Scale})
+		out = append(out, z0.FieldInfo{Name: fl.Name, Kind: fl.Kind, Enum: len(fl.Enum) > 0, Scale: fl.Scale, Target: fl.Target})
 	}
 	for _, name := range r.Secrets {
 		out = append(out, z0.FieldInfo{Name: name, Kind: "string", Secret: true})

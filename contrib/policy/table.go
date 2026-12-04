@@ -266,9 +266,10 @@ func requestOnly(atom map[string]any) bool {
 	return own(field) && !computed && !slices.ContainsFunc(refs, func(r string) bool { return !own(r) })
 }
 
-var aggregates = []string{"count", "sum", "min", "max", "mean", "median"}
+// aggregates are the members of an input that read other records: the aggregates and the two lists.
+var aggregates = []string{"count", "sum", "min", "max", "mean", "median", "values", "path"}
 
-// aggregated lists the resources the aggregates of decoded inputs read.
+// aggregated lists the resources the aggregates and the lists of decoded inputs read.
 func aggregated(v any) (out []string) {
 	switch x := v.(type) {
 	case []any:

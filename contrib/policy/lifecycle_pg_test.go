@@ -95,8 +95,14 @@ func people() ([]lifecycle.Present, error) {
 // newLC starts an app over PostgreSQL with the seed document in force.
 func newLC(t *testing.T, seed string) *lc {
 	t.Helper()
+	return newLCWith(t, seed, "testdata/schema_app.sql", []z0.Interface{Order{}, Tag{}, Membership{}})
+}
+
+// newLCWith is newLC for an app of other resources, whose tables are in ddlFile.
+func newLCWith(t *testing.T, seed, ddlFile string, resources []z0.Interface) *lc {
+	t.Helper()
 	db := newPG(t)
-	app, err := os.ReadFile("testdata/schema_app.sql")
+	app, err := os.ReadFile(ddlFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +112,7 @@ func newLC(t *testing.T, seed string) *lc {
 	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the module's SQL are not declarations of z0
 	resetCatalogue()
 	theEngine = newEngine(WithPopulation(func(context.Context) ([]lifecycle.Present, error) { return people() }))
-	schemas, err := Schemas([]z0.Interface{Order{}, Tag{}, Membership{}})
+	schemas, err := Schemas(resources)
 	if err != nil {
 		t.Fatal(err)
 	}
