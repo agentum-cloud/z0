@@ -234,16 +234,9 @@ func TestAHookScopeRefusalReachesTheMCPToolAsAProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	text, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/strongrooms"), "control": "create", "input": map[string]any{"text": "no"}})
-	var got struct {
-		Status   int
-		Document map[string]any
-	}
-	if err := json.Unmarshal([]byte(text), &got); err != nil {
-		t.Fatalf("%v: %s", err, text)
-	}
-	if !isErr || got.Status != 403 || got.Document["code"] != "insufficient_scope" || got.Document["scope"] != "strongrooms:write" {
-		t.Errorf("the tool result: %v %s", isErr, text)
+	got := refusedRun(t, cs, map[string]any{"href": hrefOf(t, cs, "/strongrooms"), "control": "create", "input": map[string]any{"text": "no"}})
+	if got.Status != 403 || got.Document["code"] != "insufficient_scope" || got.Document["scope"] != "strongrooms:write" {
+		t.Errorf("the refusal: %v", got)
 	}
 }
 

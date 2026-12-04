@@ -225,8 +225,8 @@ the built-in scopes the token lacks ([policy.md](policy.md) "Scopes"). Without
   An idempotent replay asks the get rule: a replay refused for scopes is the same 403. An answer that shows no record is
   replayed without asking the rule ([policy.md](policy.md)): the plain-JSON 204 of a delete still asks the token's scope for
   the delete (403 `insufficient_scope`), a delete inside a batch asks nothing.
-- `/mcp`: the hop to the API returns the 403 to the tool, so the agent reads the step-up in the problem document of the tool
-  result (`code`, `scope`). The challenge on the HTTP response of `/mcp` itself is later (see [mcp.md](mcp.md)).
+- `/mcp`: the tool call answers HTTP 403 with the challenge of `/mcp`, and a JSON-RPC error that holds the problem (`code`,
+  `scope`) ([mcp.md](mcp.md)).
 - A `Hook` may ask for scopes too: it returns `z0.InsufficientScope` (wrapped or not) and is refused as a rule is: the 403 with the `scope` member and the challenge for a record the actor can get and on a create, the 404 of an absent id for a record the actor cannot get (the log line is the rule's). Any other error of a hook is its 422 `hook_refused`.
 - The header never appears on a hook's 422, a 400, a refused reference or an expand: a target whose rule asks for scopes is left
   out of the answer.

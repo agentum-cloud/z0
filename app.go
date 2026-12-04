@@ -359,14 +359,41 @@ func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler,
 	// Vary: the SDK answers 400 unless Accept lists both application/json and text/event-stream, so the answer of /mcp depends on Accept.
 	// The other answers outside the router do not: the refusals of the Host and Origin check (rest.Guard) and of the authentication
 	// pipeline, and the metadata documents, are the same whatever Accept says, so they carry no Vary (RFC 9110 12.5.5).
-	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true})
+	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true, JSONResponse: true})
 	mux.Handle(mcpPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept")
-		mcpHandler.ServeHTTP(w, r)
+		ctx, box := mcp.WithStepUp(r.Context())
+		mcpHandler.ServeHTTP(&stepUpWriter{ResponseWriter: w, box: box}, r.WithContext(ctx))
 	}))
 	mux.Handle("/", api)
 	return mux, nil
 }
+
+// stepUpWriter answers 403 with the challenge of box in place of the 200 of the SDK, whose JSON answer is written only after the tool
+// call ended, so the header is still open. Only a single response is lifted: an answer that holds a batch ("[") keeps its 200, since a
+// client that stepped up would send again the calls that already wrote.
+type stepUpWriter struct {
+	http.ResponseWriter
+	box  *mcp.StepUp
+	sent bool
+}
+
+func (w *stepUpWriter) WriteHeader(code int) {
+	w.sent = w.sent || code >= 200
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *stepUpWriter) Write(b []byte) (int, error) {
+	if c := w.box.Challenge(); !w.sent && c != "" && len(b) > 0 && b[0] == '{' {
+		w.Header().Set("WWW-Authenticate", c)
+		w.WriteHeader(http.StatusForbidden)
+	}
+	w.sent = true
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets [http.ResponseController] reach the writer below.
+func (w *stepUpWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // mcpPath is where the MCP endpoint is served, and the suffix of its audience and of its metadata document.
 const mcpPath = "/mcp"

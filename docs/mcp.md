@@ -83,13 +83,19 @@ A record is about 400 tokens and a page of 25 about 7,000 as the service sends i
 is at most 1 MiB and a response body is read to 4 MiB. Result values come from users: they are only inside the JSON of a
 result, never in the program's own words. The tools send no `Authorization` header and no token is in a result, an error or a log. `run` is marked destructive so that a host asks before each call.
 
+Under `WithAuth`, a tool call of `/mcp` that the API refuses for the scopes of the token answers **HTTP 403** with the header
+`WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="<.../oauth-protected-resource/mcp>"` and
+`Cache-Control: no-store`, so a client can step up and send the call again (a refusal writes nothing and is not kept as the answer of
+its `key`). The body is a JSON-RPC error with the code `-32010`, the message `insufficient_scope` and as `data` what the tool result
+would have held (`status`, `url`, the problem `document` with `code` and `scope`); the session lives on. Answers of `/mcp` are
+`application/json`, not an event stream. An answer to a JSON-RPC batch (clients before 2025-06-18) keeps its 200, with the error in its
+place. On stdio there is no HTTP to challenge: the tool result holds the problem.
+
 ## 5. Left out, on purpose
 
 `describe` and `explain`; a tool of its own for the batch (`run` with the entry's `batch` control does it); a tool for each resource or operation; the `query` of `open` (a `search` does it);
 the cut of a page; the compact form of items (about 60% fewer tokens, to be done only if a real session shows the size
-to matter); the host's confirmation by elicitation; `Z0_TIMEOUT` (when someone asks); MCP resources and prompts; the `WWW-Authenticate` challenge of `insufficient_scope` on the HTTP response
-of `/mcp` itself (the hop returns the 403 to the tool, so the agent reads `code` and `scope` in the problem document of the tool
-result; lifting the challenge onto `/mcp` needs support of the SDK).
+to matter); the host's confirmation by elicitation; `Z0_TIMEOUT` (when someone asks); MCP resources and prompts.
 
 ## 6. Tests
 

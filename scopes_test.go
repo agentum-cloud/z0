@@ -311,15 +311,7 @@ func TestTheScopeCheckHoldsOnMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	href := hrefOf(t, cs, "/purchases")
-	text, isErr := tool(t, cs, "run", map[string]any{"href": href, "control": "create", "input": map[string]any{}})
-	var got struct {
-		Status   int
-		Document map[string]any
-	}
-	if err := json.Unmarshal([]byte(text), &got); err != nil {
-		t.Fatalf("%v: %s", err, text)
-	}
-	if !isErr || got.Status != 403 || got.Document["code"] != "insufficient_scope" || got.Document["scope"] != "purchases:create" {
-		t.Errorf("the tool result: %v %s", isErr, text)
+	if got := refusedRun(t, cs, map[string]any{"href": href, "control": "create", "input": map[string]any{}}); got.Status != 403 || got.Document["code"] != "insufficient_scope" || got.Document["scope"] != "purchases:create" {
+		t.Errorf("the refusal: %v", got)
 	}
 }
