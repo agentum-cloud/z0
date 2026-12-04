@@ -29,10 +29,10 @@ type decisionsAPI struct {
 	url string
 }
 
-func newDecisions(t *testing.T) decisionsAPI {
+func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 	t.Helper()
 	resetCatalogue()
-	schemas, _, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}})
+	schemas, _, err := Decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,4 +203,16 @@ func TestApprovalFutureVersion409(t *testing.T) {
 	if code, body, _ := send(t, "ann", "POST", a.url+first+"/restore", "", "If-Match", `"2"`); code != 422 || !strings.Contains(body, "not restored") {
 		t.Fatalf("a withdrawn approval came back: %d %s", code, body)
 	}
+}
+
+// A decision table in the new format reads the two lists, values and path, in its inputs; they are saved as any input is.
+func TestDecisionVersionSavesValuesAndPath(t *testing.T) {
+	a := newDecisions(t, Folder{})
+	d := a.decision("refunds-access", "refund")
+	inputs := `[{"name":"approved","value":{"values":{"resource":"refund_approval","field":"refund_id","where":{"field":"refund_version","eq":1}}}},
+		{"name":"above","value":{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$actor.id"}}}}]`
+	rows := row("mine", "allow", `{"field":"id","in":{"ref":"$input.approved"}}`) + "," +
+		row("frozen", "deny", `{"field":"id","in":{"ref":"$input.above"}}`)
+	a.want(201, "POST", "/decision_versions", versionOf(d, permTable(inputs, rows)))
+	a.want(422, "POST", "/decision_versions", versionOf(d, permTable(strings.Replace(inputs, "parent_id", "name", 1), rows)), "hook_refused")
 }
