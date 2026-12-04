@@ -338,7 +338,9 @@ func (p *plan) gather(req z0.Request, cr Credential) (as, ds []match, changed []
 			}
 			v, constantly := constant(m.f)
 			m.always = constantly && (v == triTrue || v == triUnknown && r.then.Effect == deny)
-			if constantly && !m.always {
+			// never TRUE for this request: a constant that is not always, or an allow row with a NULL or FALSE atom of the request alone
+			// (the binder does not fold an all[] that holds a NULL)
+			if constantly && !m.always || !constantly && r.then.Effect == allow && !p.certain(fa, *r, r.tree, false) {
 				continue
 			}
 		}
