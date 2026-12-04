@@ -43,7 +43,7 @@ type Condition struct {
 
 func (c Condition) Bind(env Env) (Filter, error)
 
-func (c Condition) Check(d Decl, mode Mode) error
+func (c Condition) Check(d Decl, mode Mode, inputs ...Input) error
 
 func (c Condition) MarshalJSON() ([]byte, error)
 
@@ -105,6 +105,8 @@ type Env struct {
 	At    time.Time
 	Mode  Mode
 	Slots map[string]Slot
+
+	Inputs []Input
 }
 
 func Eq(field string, v any) Filter
@@ -266,6 +268,8 @@ type Index struct {
 	// contains filtered or unexported fields
 }
 
+type Input = condition.Input
+
 func InsufficientScope(scopes ...string) error
 
 func Int(name string) *FieldBuilder
@@ -370,6 +374,8 @@ type OperatorEntry struct{ Action, Key, OldDigest, NewDigest string }
 type Option func(*config)
 
 func ParseCondition(data []byte) (Condition, error)
+
+func ParseInputs(data []byte) ([]Input, error)
 
 func ParseKind(s string) Kind
 

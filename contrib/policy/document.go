@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 )
 
 // MaxDocument is the largest document, in bytes: one compile, one cache entry.
@@ -15,12 +14,21 @@ const MaxDocument = 256 << 10
 
 // The bounds of a document. A document over one is refused when it is saved.
 const (
-	MaxColumns   = 12
 	MaxRows      = 64
 	MaxTables    = 8 // per resource
-	MaxExists    = 2 // exists columns of one table
 	MaxCases     = 200
 	maxClassNeed = 16
+)
+
+const (
+	allow, deny = "allow", "deny"
+	moveForm    = `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`
+	keyForm     = `^[a-z][a-z0-9_-]{0,63}$`
+)
+
+var (
+	keyRe  = regexp.MustCompile(keyForm)
+	moveRe = regexp.MustCompile(moveForm)
 )
 
 // A Document is one version of a policy: the decision tables of the resources and the meta rows that say who may change the document.
@@ -33,88 +41,6 @@ type Document struct {
 	// applying it): data of the version, a set of keys without qualifier. Absent or empty: no key is high impact under this version.
 	HighImpact []string
 	Cases      []Case
-}
-
-// A Table decides one resource: its columns and its rows. A deny row wins over an allow row across every table of the resource; a
-// request no row allows is denied.
-type Table struct {
-	Key, Title, Description string
-	Resource                string
-	Disabled                bool
-	Mode                    string // "", "enforce" or "audit"
-	Columns                 []Column
-	Rows                    []Row
-}
-
-// A Column is one thing a row tests. Source is "$request" (Field action, anonymous, kind, token, scopes, at or writers), "$actor" (Field id,
-// via or present), "record"
-// (a field of the record) or "exists" (the records of a related resource, Field the Ref that names the record).
-type Column struct{ Key, Title, Source, Field string }
-
-// A Row holds when every cell of When holds (a column left out is any). Effect is "allow" or "deny"; Fields, on an allow row, are the
-// only fields a patch may touch; Mode "audit", on a deny row, logs a would-deny and never decides.
-type Row struct {
-	Key, Title, Description string
-	When                    []Cell // in the order written; the order decides nothing
-	Effect                  string
-	Fields                  []string
-	HasFields               bool
-	Disabled                bool
-	Mode                    string
-}
-
-// Cell ops. A cell is stored as written and compiled to the shared conditions of core (between is a gte and a lte, the action "read" is
-// get and list); Ne and NotIn are for a column with a closed domain; IncludesActor is the cell of the writers column; Has and Lacks are the cells of a set
-// column ($request.scopes, $actor.via) and take one value.
-const (
-	OpEq, OpNe, OpIn, OpNotIn            = "eq", "ne", "in", "not_in"
-	OpLt, OpLte, OpGt, OpGte             = "lt", "lte", "gt", "gte"
-	OpBetween, OpIncludesActor, OpExists = "between", "includes_actor", "exists"
-	OpHas, OpLacks                       = "has", "lacks"
-	maxIn                                = 200
-	allow, deny                          = "allow", "deny"
-	enforce, audit                       = "enforce", "audit"
-	srcRequest, srcActor                 = "$request", "$actor"
-	srcRecord, srcExists                 = "record", "exists"
-	moveForm                             = `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`
-	keyForm                              = `^[a-z][a-z0-9_-]{0,63}$`
-	fieldForm                            = `^[a-z][a-z0-9_]{0,62}$`
-)
-
-var (
-	keyRe   = regexp.MustCompile(keyForm)
-	moveRe  = regexp.MustCompile(moveForm)
-	fieldRe = regexp.MustCompile(fieldForm)
-	relRe   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$`)
-)
-
-// A Cell is a condition atom without its field: the operator and its value or values. Ptr is where it was written.
-type Cell struct {
-	Column string
-	Op     string
-	Vals   []Value           // one value, none for includes_actor and exists, two for between
-	Where  []json.RawMessage // of exists: the conditions the related records satisfy, each {"field": ..., "eq": ...}
-	Ptr    string
-}
-
-// A Value is a literal (a string, a number as written or a boolean), a reference ({"ref":"$actor.id"}) or an offset of the instant of the
-// request ({"now":"-72h"}).
-type Value struct {
-	Lit      any // string, json.Number or bool; nil for a Ref or a Now
-	Ref, Now string
-}
-
-func (v Value) json() []byte {
-	switch {
-	case v.Ref != "":
-		b, _ := json.Marshal(map[string]string{"ref": v.Ref})
-		return b
-	case v.Now != "":
-		b, _ := json.Marshal(map[string]string{"now": v.Now})
-		return b
-	}
-	b, _ := json.Marshal(v.Lit)
-	return b
 }
 
 // A Meta is the meta rows: who may decide a change of the document, and how. They are data like any row: the engine reads those of the
@@ -192,57 +118,6 @@ func ParseDocument(data []byte) (Document, error) {
 	return d, f.err()
 }
 
-func readTable(f *faults, v jv, ptr string, keys map[string]bool) (t Table) {
-	o := object(f, v, ptr)
-	if o == nil {
-		return
-	}
-	t.Key = key(o, f, keys)
-	t.Title = o.str("title", true, 1, 120)
-	t.Description = o.str("description", false, 0, 500)
-	t.Resource = o.str("resource", true, 1, 63)
-	t.Disabled = o.boolean("disabled")
-	t.Mode = o.enum("mode", false, enforce, audit)
-	cols := map[string]string{}
-	if cv, p, ok := o.get("columns"); !ok {
-		f.add(p, FaultRequired, `"columns" is required`)
-	} else if cv.k != kArr {
-		f.add(p, FaultWrongType, "an array is expected, not %s", cv.k)
-	} else {
-		if len(cv.arr) > MaxColumns {
-			f.add(p, FaultTooMany, "at most %d columns are expected, not %d", MaxColumns, len(cv.arr))
-		}
-		ck := map[string]bool{}
-		exists := 0
-		for i, c := range cv.arr {
-			col := readColumn(f, c, fmt.Sprintf("%s/%d", p, i), ck)
-			t.Columns = append(t.Columns, col)
-			cols[col.Key] = col.Source
-			if col.Source == srcExists {
-				exists++
-			}
-		}
-		if exists > MaxExists {
-			f.add(p, FaultTooMany, "at most %d exists columns are expected, not %d", MaxExists, exists)
-		}
-	}
-	if rv, p, ok := o.get("rows"); !ok {
-		f.add(p, FaultRequired, `"rows" is required`)
-	} else if rv.k != kArr {
-		f.add(p, FaultWrongType, "an array is expected, not %s", rv.k)
-	} else {
-		if len(rv.arr) > MaxRows {
-			f.add(p, FaultTooMany, "at most %d rows are expected, not %d", MaxRows, len(rv.arr))
-		}
-		rk := map[string]bool{}
-		for i, r := range rv.arr {
-			t.Rows = append(t.Rows, readRow(f, r, fmt.Sprintf("%s/%d", p, i), rk, cols))
-		}
-	}
-	o.done()
-	return t
-}
-
 // key reads the "key" member: a name of the form of keyRe, new among keys.
 func key(o *obj, f *faults, keys map[string]bool) string {
 	k := o.str("key", true, 1, 64)
@@ -256,151 +131,6 @@ func key(o *obj, f *faults, keys map[string]bool) string {
 	}
 	keys[k] = true
 	return k
-}
-
-func readColumn(f *faults, v jv, ptr string, keys map[string]bool) (c Column) {
-	o := object(f, v, ptr)
-	if o == nil {
-		return
-	}
-	c.Key = key(o, f, keys)
-	c.Title = o.str("title", true, 1, 120)
-	c.Source = o.enum("source", true, srcRequest, srcActor, srcRecord, srcExists)
-	c.Field = o.str("field", true, 1, 63)
-	formOK := fieldRe.MatchString(c.Field) || c.Source == srcExists && relRe.MatchString(c.Field)
-	if _, p, _ := o.get("field"); c.Field != "" && !formOK {
-		f.add(p, FaultBadValue, "a field is lower-case letters, digits and _ (an exists column: resource.ref)")
-	}
-	o.done()
-	return c
-}
-
-func readRow(f *faults, v jv, ptr string, keys map[string]bool, cols map[string]string) (r Row) {
-	o := object(f, v, ptr)
-	if o == nil {
-		return
-	}
-	r.Key = key(o, f, keys)
-	r.Title = o.str("title", true, 1, 120)
-	r.Description = o.str("description", false, 0, 500)
-	r.Effect = o.enum("effect", true, allow, deny)
-	r.Disabled = o.boolean("disabled")
-	r.Mode = o.enum("mode", false, enforce, audit)
-	r.Fields, r.HasFields = o.strs("fields", false, 64, 63)
-	if r.HasFields && len(r.Fields) == 0 {
-		_, p, _ := o.get("fields")
-		f.add(p, FaultBadValue, `"fields" names at least one field (leave it out to allow every field)`)
-	}
-	if r.HasFields && r.Effect == deny {
-		_, p, _ := o.get("fields")
-		f.add(p, FaultBadValue, "only an allow row names fields")
-	}
-	if r.Mode == audit && r.Effect == allow {
-		_, p, _ := o.get("mode")
-		f.add(p, FaultBadValue, "only a deny row is audit")
-	}
-	if wv, p, ok := o.get("when"); !ok {
-		f.add(p, FaultRequired, `"when" is required (an empty object matches every request)`)
-	} else if wo := object(f, wv, p); wo != nil {
-		for _, m := range wv.mem {
-			wo.seen[m.name] = true
-			if _, ok := cols[m.name]; !ok {
-				f.add(p+"/"+esc(m.name), FaultUnknownName, "the table has no column %q", m.name)
-			}
-			r.When = append(r.When, readCell(f, m.name, m.v, p+"/"+esc(m.name)))
-		}
-	}
-	o.done()
-	return r
-}
-
-var cellOps = []string{OpEq, OpNe, OpIn, OpNotIn, OpLt, OpLte, OpGt, OpGte, OpBetween, OpIncludesActor, OpExists, OpHas, OpLacks}
-
-func readCell(f *faults, col string, v jv, ptr string) Cell {
-	c := Cell{Column: col, Ptr: ptr}
-	if v.k != kObj {
-		f.add(ptr, FaultWrongType, "a cell is an object like {\"eq\": 1}, not %s", v.k)
-		return c
-	}
-	if len(v.mem) != 1 {
-		f.add(ptr, FaultBadValue, "a cell has one operator, not %d", len(v.mem))
-		return c
-	}
-	m := v.mem[0]
-	mp := ptr + "/" + esc(m.name)
-	if !slices.Contains(cellOps, m.name) {
-		f.add(mp, FaultUnknown, "%q is no operator of a cell (%v)", m.name, cellOps)
-		return c
-	}
-	c.Op = m.name
-	switch c.Op {
-	case OpIncludesActor:
-		if m.v.k != kBool || !m.v.b {
-			f.add(mp, FaultBadValue, `includes_actor is true`)
-		}
-	case OpExists:
-		if m.v.k != kArr || len(m.v.arr) == 0 || len(m.v.arr) > 8 {
-			f.add(mp, FaultBadValue, "exists is a list of 1 to 8 conditions of the related record")
-			return c
-		}
-		for _, e := range m.v.arr {
-			c.Where = append(c.Where, e.bytes())
-		}
-	case OpIn, OpNotIn, OpBetween:
-		if m.v.k != kArr {
-			f.add(mp, FaultWrongType, "an array is expected, not %s", m.v.k)
-			return c
-		}
-		if lo, hi := 1, maxIn; c.Op == OpBetween {
-			if len(m.v.arr) != 2 {
-				f.add(mp, FaultBadValue, "between takes two values, the bounds, both inclusive")
-				return c
-			}
-		} else if len(m.v.arr) < lo || len(m.v.arr) > hi {
-			f.add(mp, FaultTooMany, "%d to %d values are expected, not %d", lo, hi, len(m.v.arr))
-			return c
-		}
-		for i, e := range m.v.arr {
-			c.Vals = append(c.Vals, readValue1(f, e, fmt.Sprintf("%s/%d", mp, i)))
-		}
-	default:
-		c.Vals = []Value{readValue1(f, m.v, mp)}
-	}
-	return c
-}
-
-func readValue1(f *faults, v jv, ptr string) Value {
-	switch v.k {
-	case kStr:
-		return Value{Lit: v.s}
-	case kNum:
-		return Value{Lit: v.n}
-	case kBool:
-		return Value{Lit: v.b}
-	case kObj:
-		o := object(f, v, ptr)
-		if o == nil {
-			return Value{}
-		}
-		var out Value
-		if r, p, ok := o.get("ref"); ok {
-			if r.k != kStr || r.s == "" {
-				f.add(p, FaultWrongType, "a reference is a string like \"$actor.id\"")
-			}
-			out.Ref = r.s
-		} else if n, p, ok := o.get("now"); ok {
-			if n.k != kStr || n.s == "" {
-				f.add(p, FaultWrongType, "an offset is a string like \"-72h\"")
-			}
-			out.Now = n.s
-		} else {
-			f.add(ptr, FaultRequired, `a value is a literal, {"ref": ...} or {"now": ...}`)
-		}
-		o.done()
-		return out
-	}
-	f.add(ptr, FaultWrongType, "a value is a string, a number, a boolean, a reference or a now, not %s", v.k)
-	return Value{}
 }
 
 func readMeta(f *faults, v jv, ptr string) (m Meta) {

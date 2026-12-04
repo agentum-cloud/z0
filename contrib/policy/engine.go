@@ -133,39 +133,27 @@ func classifier(old, next []byte) (lifecycle.Class, bool) {
 	return lifecycle.ClassOrdinary, true
 }
 
-// plain is a row or a table without what no decision reads: the words, and where in the text it was written.
-func plainRow(r Row) Row {
-	r.Title, r.Description = "", ""
-	r.When = slices.Clone(r.When)
-	for i := range r.When {
-		r.When[i].Ptr = ""
-	}
-	return r
-}
-
-func plainTable(t Table) Table {
-	t.Title, t.Description, t.Rows = "", "", nil
-	return t
-}
-
 func rowsByKey(t Table) map[string]Row {
 	m := map[string]Row{}
 	for _, r := range t.Rows {
-		m[r.Key] = plainRow(r)
+		m[r.Key] = r
 	}
 	return m
 }
 
-// tablesEqual says two lists of tables decide the same: the same tables and rows by key, whatever their order and their words.
+// tablesEqual says two lists of tables decide the same: the same tables and rows by key, whatever their order.
 func tablesEqual(a, b []Table) bool {
 	read := func(ts []Table) map[string]any {
 		m := map[string]any{}
 		for _, t := range ts {
-			m[t.Key] = []any{plainTable(t), rowsByKey(t)}
+			rows := rowsByKey(t)
+			t.Rows = nil
+			m[t.Key] = []any{t, rows}
 		}
 		return m
 	}
 	return len(a) == len(b) && reflect.DeepEqual(read(a), read(b))
+
 }
 
 // catalogueHash is the hash of the catalogue a check ran against.

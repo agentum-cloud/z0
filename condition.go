@@ -79,6 +79,8 @@ type Env struct {
 	At    time.Time
 	Mode  Mode
 	Slots map[string]Slot
+	// Inputs are the named values "$input.x" reads, in order.
+	Inputs []Input
 }
 
 // ConditionFields lists the fields of s as a condition reads them: the system columns, then the declared fields and the edges
@@ -113,12 +115,19 @@ func fields(fs []FieldInfo) []condition.Field {
 	return out
 }
 
+// An Input is a named value computed for the record judged: an expression or an aggregate, which "$input.name" reads. An input reads
+// the inputs declared before it. It is Experimental.
+type Input = condition.Input
+
+// ParseInputs reads the ordered list [{"name": ..., "value": ...}]. Every fault is in the *[ConditionError], each at its pointer.
+func ParseInputs(data []byte) ([]Input, error) { return condition.ParseInputs(data) }
+
 var errZeroCondition = errors.New("z0: the zero Condition holds nothing to judge")
 
 // Check says, at publish, whether the condition can ever be judged against d: every field and reference exists, a reference has the kind
 // of the field it is compared with, a Secret is neither referenced nor tested, the comparison suits the field's kind, a literal fits it
 // (a decimal within its scale) and, in [ModeFlow], there is no exists. The error is a *[ConditionError] of every fault at its pointer.
-func (c Condition) Check(d Decl, mode Mode) error {
+func (c Condition) Check(d Decl, mode Mode, inputs ...Input) error {
 	if c.n == nil {
 		return errZeroCondition
 	}
@@ -126,7 +135,7 @@ func (c Condition) Check(d Decl, mode Mode) error {
 	for k, v := range d {
 		decl[k] = fields(v)
 	}
-	return c.n.Check(decl, mode)
+	return c.n.Check(decl, mode, inputs...)
 }
 
 // Bind turns the condition into a [Filter]: every reference is read from env and every now is env.At plus its offset, so the filter
@@ -139,7 +148,7 @@ func (c Condition) Bind(env Env) (Filter, error) {
 	if c.n == nil {
 		return Filter{}, errZeroCondition
 	}
-	e := condition.Env{At: env.At, Mode: env.Mode, Slots: make(map[string]condition.Slot, len(env.Slots))}
+	e := condition.Env{At: env.At, Mode: env.Mode, Slots: make(map[string]condition.Slot, len(env.Slots)), Inputs: env.Inputs}
 	for k, s := range env.Slots {
 		e.Slots[k] = condition.Slot{Fields: fields(s.Fields), Rec: s.Rec, Skipped: s.Skipped}
 	}

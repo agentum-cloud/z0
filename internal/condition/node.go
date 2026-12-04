@@ -205,10 +205,10 @@ func (b *builder) name(m member, at string) string {
 func (b *builder) tested(m member) string {
 	if m.v.k == kStr && strings.HasPrefix(m.v.s, "$") {
 		slot, f, _ := strings.Cut(m.v.s[1:], ".")
-		if (slot == "request" || slot == actorSlot || slot == RecordSlot || slot == InputSlot) && ident(f) {
+		if (slot == "request" || slot == actorSlot || slot == RecordSlot || slot == InputSlot || slot == "old" || slot == "new") && ident(f) {
 			return m.v.s
 		}
-		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f or $input.x")
+		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f, $old.f, $new.f or $input.x")
 		return ""
 	}
 	return b.name(m, "field")

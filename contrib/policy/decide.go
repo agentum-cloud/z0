@@ -280,9 +280,6 @@ func (e *engine) denied(ctx context.Context, rd z0.Reader, resource string, req 
 		return []string{"(no version)"}, err // sees refused first: a version that cannot be read stays a refusal
 	}
 	f, fires, always, tr, err := comp.denial(req, CredentialFrom(ctx))
-	if len(tr.Audit) > 0 {
-		slog.InfoContext(ctx, "policy: audit rows would deny", "resource", resource, "op", req.Op, "move", req.Move, "rows", tr.Audit)
-	}
 	rows := tr.Deny
 	switch {
 	case err != nil || !fires:

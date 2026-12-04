@@ -158,6 +158,7 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		for _, k := range []string{"created_by", "updated_by"} {
 			r.Fields[k] = Field{Name: k, Kind: "string", System: true}
 		}
+		r.Fields["version"] = Field{Name: "version", Kind: "int", System: true, Required: true} // "$old.version"
 		for _, f := range s.Fields() {
 			fi := f.Info()
 			if fi.Secret {

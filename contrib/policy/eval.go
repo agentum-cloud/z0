@@ -7,8 +7,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,9 +17,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// tri is a three-valued answer, as SQL's: a cell on a NULL is unknown. An allow row matches when every cell is true; a deny row fires
-// when no cell is false, so a deny row whose cell cannot be judged denies (closed by default). The one judge is the binder and the
-// evaluator of core: a cell is the conditions of [desugar].
+// tri is a three-valued answer, as SQL's: a condition on a NULL is unknown. An allow row matches when it is true; a deny row fires
+// when it is not false, so a deny row that cannot be judged denies (closed by default). The one judge is the binder and the
+// evaluator of core: a row is its [z0.Condition].
 type tri int8
 
 const (
@@ -63,11 +63,12 @@ type facts struct {
 	scopes              []string // known when held
 	held                bool
 	changed             []string
+	old, new            map[string]any // $old and $new: the record before and after the write
 }
 
 func factsOf(req z0.Request, res Resource, cr Credential) facts {
 	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
-		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes}
+		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = []string{req.Via}
 	}
@@ -114,25 +115,12 @@ func (f *facts) addChanged(res Resource, name string, req z0.Request) {
 	}
 }
 
-// fieldsOK is true when the row names no fields, or every field the request changes.
-func (f facts) fieldsOK(r Row) bool {
-	if !r.HasFields {
-		return true
-	}
-	for _, c := range f.changed {
-		if !slices.Contains(r.Fields, c) {
-			return false
-		}
-	}
-	return true
-}
-
 // env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
-// NULL. The columns of a row read the slots, and so do the references of its values; the names no reference of a document may say
-// (actor.writer, request.handler_value, request.token, the sets) are read by [desugar] alone.
+// NULL. $old and $new are the record before and after the write; $actor.writer and
+// $actor.writer_via are the actor and the agent behind them, as $request.writers is asked for each.
 func (f facts) env(res Resource) z0.Env {
 	actor := map[string]any{"present": f.present}
-	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler_value": f.handler}
+	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal}
 	set := func(m map[string]any, name, v string) {
 		if v != "" {
 			m[name] = v
@@ -142,7 +130,7 @@ func (f facts) env(res Resource) z0.Env {
 	if f.present { // the chain of a present actor is known, empty when direct
 		actor["direct"], actor["via"] = len(f.via) == 0, f.via
 	}
-	if len(f.ids) > 0 { // the requester and the agent behind them, as the writers cell asks each
+	if len(f.ids) > 0 { // the requester and the agent behind them
 		actor["writer"], actor["writer_via"] = f.ids[0], f.ids[len(f.ids)-1]
 	}
 	set(request, "handler", f.handler)
@@ -162,79 +150,22 @@ func (f facts) env(res Resource) z0.Env {
 	field := func(name, kind string) z0.FieldInfo { return z0.FieldInfo{Name: name, Kind: kind} }
 	return z0.Env{At: at, Mode: z0.ModeScope, Slots: map[string]z0.Slot{
 		z0.SubjectSlot: {Fields: fieldInfos(res)},
+		"old":          {Fields: fieldInfos(res), Rec: f.old},
+		"new":          {Fields: fieldInfos(res), Rec: f.new},
 		"actor": {Rec: actor, Fields: []z0.FieldInfo{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
 			field("writer", "string"), field("writer_via", "string")}},
 		"request": {Rec: request, Fields: []z0.FieldInfo{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
-			field("handler", "string"), field("handler_value", "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
+			field("handler", "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string")}},
 	}}
 }
 
-// resolved says whether every value of the cell is not NULL for the request of env.
-func (f facts) resolved(env z0.Env, c Cell) bool {
-	return !slices.ContainsFunc(c.Vals, func(v Value) bool {
-		slot, field, _ := strings.Cut(strings.TrimPrefix(v.Ref, "$"), ".")
-		return v.Ref != "" && env.Slots[slot].Rec[field] == nil || v.Now != "" && f.at.IsZero()
-	})
-}
-
-// desugar is the cell of the table format as the nodes of a [z0.Condition] on field, all of which it asks: between is a gte and a lte, the
-// action "read" is get and list, includes_actor is that the writers have either id of the requester.
-func desugar(cc col, c Cell, field string) []any {
-	one := func(op string, v any) any { return map[string]any{"field": field, op: v} }
-	val := func(v Value) json.RawMessage { return v.json() }
-	switch c.Op {
-	case OpExists:
-		rel, ref, _ := strings.Cut(cc.Field, ".")
-		return []any{existsNode(rel, ref, c.Where)}
-	case OpIncludesActor:
-		writers := func(ref string) any { return one(OpHas, map[string]string{"ref": ref}) }
-		return []any{map[string]any{"any": []any{writers("$actor.writer"), writers("$actor.writer_via")}}}
-	case OpBetween:
-		return []any{one(OpGte, val(c.Vals[0])), one(OpLte, val(c.Vals[1]))}
+// withRelated adds the declared fields of every resource the inputs aggregate.
+func withRelated(env z0.Env, cat Catalogue, inputs json.RawMessage) z0.Env {
+	for _, rel := range aggregated(decoded(inputs)) {
+		env.Slots[z0.ExistsSlot(rel)] = z0.Slot{Fields: fieldInfos(cat[rel])}
 	}
-	vals, read := []json.RawMessage{}, false
-	for _, v := range c.Vals {
-		if isAction(cc) && v.Lit == "read" {
-			vals, read = append(vals, val(Value{Lit: "get"}), val(Value{Lit: "list"})), true
-		} else {
-			vals = append(vals, val(v))
-		}
-	}
-	switch {
-	case c.Op == OpIn || c.Op == OpNotIn:
-		return []any{one(c.Op, vals)}
-	case read && c.Op == OpEq:
-		return []any{one(OpIn, vals)}
-	case read && c.Op == OpNe:
-		return []any{one(OpNotIn, vals)}
-	}
-	return []any{one(c.Op, vals[0])}
-}
-
-// parseCell is the cell as the shared conditions it stands for, all of which must hold. A column of the request or the actor is the left
-// side $request.f or $actor.f, a record column is the field named by prefix and its name.
-func parseCell(cc col, c Cell, prefix string) ([]z0.Condition, error) {
-	field := prefix + cc.Field
-	switch {
-	case cc.Source == srcRequest && cc.Field == "handler": // the column reads "" for a request through no handler, a value; the reference is NULL
-		field = "$request.handler_value"
-	case cc.Source == srcRequest || cc.Source == srcActor:
-		field = cc.Source + "." + cc.Field
-	}
-	var out []z0.Condition
-	for _, n := range desugar(cc, c, field) {
-		b, err := json.Marshal(n)
-		if err != nil {
-			return nil, err
-		}
-		cond, err := z0.ParseCondition(b)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, cond)
-	}
-	return out, nil
+	return env
 }
 
 // null is the constant NULL of a bound condition, which no constructor of a [z0.Filter] writes: it is asked of the binder.
@@ -264,17 +195,17 @@ func constant(f z0.Filter) (v tri, ok bool) {
 }
 
 // An Answer is the verdict of [Document.Eval]: Allow, the keys of the rows that decided (the allow rows that matched, or the deny rows that
-// fired), the audit rows that would have denied, and Closed, the reason the resource is closed (the catalogue lacks a name a row uses).
+// fired), and Closed, the reason the resource is closed (the catalogue lacks a name a row uses).
 type Answer struct {
-	Allow       bool
-	Rows, Audit []string
-	Closed      string
+	Allow  bool
+	Rows   []string
+	Closed string
 }
 
-// Eval is the reference of the engine, the meaning the compiled [z0.Rule] must have: some enabled allow row of an enabled table of the
-// resource matches the request and the record, and no enforced deny row fires. A cell on NULL is unknown: it fails an allow row and fires a
-// deny row. rd answers the exists cells (nil when there are none). Rows and tables are sets: the order changes nothing.
-// rec is in the Record form, as a store gives it: a value of another shape under a record cell is an error.
+// Eval is the reference of the engine, the meaning the compiled [z0.Rule] must have: some allow row of a table of the resource matches
+// the request and the record, no deny row fires, and a patch changes only fields the matching allow rows give (all of them when one gives
+// no list). A condition on NULL is unknown: it fails an allow row and fires a deny row. rec is in the Record form, as a store gives it.
+// A row that reads an aggregate is judged on the stored record, which rd lists (rd may be nil when no row does).
 func (d Document) Eval(cat Catalogue, rd z0.Reader, req z0.Request, rec map[string]any) (Answer, error) {
 	return d.EvalWith(cat, rd, req, Credential{}, rec)
 }
@@ -297,48 +228,41 @@ func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Crede
 		req.At = time.Now()
 	}
 	f := factsOf(req, res, cr)
-	env := f.env(res)
-	env.Slots["record"] = z0.Slot{Fields: fieldInfos(res), Rec: rec} // the record in hand: its columns and $record.f are constants
 	var allows, denies []string
+	given, free := map[string]bool{}, false
 	for _, t := range tables {
-		if t.Disabled {
-			continue
-		}
-		cols := columns(res, t)
-		for _, r := range t.Rows {
-			if r.Disabled {
-				continue
+		env := withRelated(f.env(res), cat, t.Inputs)
+		env.Slots["record"] = z0.Slot{Fields: fieldInfos(res), Rec: rec} // the record in hand: its fields are constants
+		if t.Inputs != nil {
+			in, err := z0.ParseInputs(t.Inputs)
+			if err != nil {
+				return Answer{}, err
 			}
-			deny := r.Effect == "deny"
-			fires := f.fieldsOK(r) || deny
-			for _, c := range r.When {
-				if !fires {
-					break
-				}
-				v, err := cellTri(env, cols[c.Column], c, rec, rd, cat)
-				if err != nil {
-					return Answer{}, err
-				}
-				fires = v == triTrue || deny && v == triUnknown
+			env.Inputs = in
+		}
+		for _, r := range t.Rows {
+			v, err := rowTri(env, r.When, res.Name, rec, rd)
+			if err != nil {
+				return Answer{}, err
 			}
 			switch {
-			case !fires:
-			case !deny:
-				allows = append(allows, r.Key)
-			case t.Mode == audit || r.Mode == audit:
-				a.Audit = append(a.Audit, r.Key)
-			default:
+			case r.Then.Effect == deny && v != triFalse:
 				denies = append(denies, r.Key)
+			case r.Then.Effect == allow && v == triTrue:
+				allows = append(allows, r.Key)
+				free = free || !r.Then.HasFields
+				for _, name := range r.Then.Fields {
+					given[name] = true
+				}
 			}
 		}
 	}
 	slices.Sort(allows)
 	slices.Sort(denies)
-	slices.Sort(a.Audit)
 	switch {
 	case len(denies) > 0:
 		a.Rows = denies
-	case len(allows) > 0:
+	case len(allows) > 0 && (free || !slices.ContainsFunc(f.changed, func(c string) bool { return !given[c] })):
 		a.Allow, a.Rows = true, allows
 	}
 	return a, nil
@@ -351,63 +275,45 @@ func closedReason(err error, resource string) string {
 	return fmt.Sprintf("%s: the app has no such resource", resource)
 }
 
-// columns resolves the columns of a table (a column the catalogue lacks is left out: Validate has closed the resource).
-func columns(res Resource, t Table) map[string]col {
-	cols := map[string]col{}
-	for _, c := range t.Columns {
-		if cc, bad := resolve(res, c); bad == "" {
-			cols[c.Key] = cc
-		}
+// rowTri judges the condition of a row on the record in hand: a field of the record is read as "$record.f", so the bind folds to a
+// constant, but for an aggregate, which asks rd whether the stored record meets the condition, and whether it meets its negation.
+func rowTri(env z0.Env, when json.RawMessage, resource string, rec map[string]any, rd z0.Reader) (tri, error) {
+	if when == nil {
+		return triTrue, nil
 	}
-	return cols
-}
-
-// cellTri judges one cell of a row on the record in hand: the bind of its conditions folds to a constant, but for an exists, which asks the
-// reader.
-func cellTri(env z0.Env, cc col, c Cell, rec map[string]any, rd z0.Reader, cat Catalogue) (tri, error) {
-	if cc.Source != srcExists {
-		conds, err := parseCell(cc, c, "$record.")
-		if err != nil {
-			return triUnknown, err
+	tree := decoded(when)
+	atoms(tree, func(a map[string]any) {
+		if field, _ := a["field"].(string); !strings.HasPrefix(field, "$") {
+			a["field"] = "$record." + field
 		}
-		out := triTrue
-		for _, cond := range conds {
-			filter, err := cond.Bind(env)
-			if err != nil {
-				return triUnknown, err
-			}
-			v, _ := constant(filter)
-			out = min(out, v)
-		}
-		return out, nil
-	}
-	if rd == nil {
-		return triUnknown, fmt.Errorf("policy: an exists cell needs a reader")
-	}
-	rel, ref, _ := strings.Cut(cc.Field, ".")
-	node, _ := json.Marshal(map[string]any{"all": c.Where})
-	cond, err := z0.ParseCondition(node)
+	})
+	b, err := json.Marshal(tree)
 	if err != nil {
 		return triUnknown, err
 	}
-	id, _ := rec["id"].(string)
-	// the record in hand is a slot of the bind: {"ref": "$record.f"} is its value, a NULL one a condition no record meets
-	env.Slots = maps.Clone(env.Slots)
-	env.Slots[z0.SubjectSlot] = z0.Slot{Fields: fieldInfos(cat[rel])}
+	cond, err := z0.ParseCondition(b)
+	if err != nil {
+		return triUnknown, err
+	}
 	filter, err := cond.Bind(env)
 	if err != nil {
 		return triUnknown, err
 	}
-	conds := []z0.Filter{filter}
-	if ref != "" {
-		conds = append(conds, z0.Eq(ref, id))
+	if v, ok := constant(filter); ok {
+		return v, nil
 	}
-	rows, err := rd.List(rel, 1, conds...)
-	if err != nil {
-		return triUnknown, err
+	id, _ := rec["id"].(string)
+	if rd == nil || id == "" {
+		return triUnknown, errors.New("policy: an aggregate is judged on a stored record, with a reader")
 	}
-	if len(rows) > 0 {
-		return triTrue, nil
+	for v, f := range map[tri]z0.Filter{triTrue: filter, triFalse: z0.Unless(z0.All(), filter)} {
+		rows, err := rd.List(resource, 1, f, z0.Eq("id", id))
+		if err != nil {
+			return triUnknown, err
+		}
+		if len(rows) > 0 {
+			return v, nil
+		}
 	}
-	return triFalse, nil
+	return triUnknown, nil
 }
