@@ -44,11 +44,11 @@ func (m *Module) refreshIdle(ctx context.Context) time.Duration     { return m.l
 func (m *Module) refreshAbsolute(ctx context.Context) time.Duration { return m.life.absolute.Get(ctx) }
 func (m *Module) reuseGrace(ctx context.Context) time.Duration      { return m.life.grace.Get(ctx) }
 
-// throttleSettings are the numbers of the throttle of the password routes. Both are high impact: a larger number or a shorter window lets a
-// stranger try more passwords.
+// throttleSettings are the numbers of the throttle of the password routes and of the second factor. All are high impact: a larger number or
+// a shorter window lets a stranger try more passwords or codes.
 type throttleSettings struct {
-	attempts, revokeRate *z0.Setting[int]
-	window               *z0.Setting[time.Duration]
+	attempts, revokeRate, maxFailures *z0.Setting[int]
+	window                            *z0.Setting[time.Duration]
 }
 
 func newThrottleSettings() throttleSettings {
@@ -59,11 +59,14 @@ func newThrottleSettings() throttleSettings {
 			Doc: "The window of the attempts of a pair of an email and an address."},
 		revokeRate: &z0.Setting[int]{Key: "identity.revoke.rate", Default: 100, Min: 1, Max: 100000, Live: true, HighImpact: true,
 			Doc: "How many revocations (POST /revoke, every attempt counted, a good one too) one client may make from one address within identity.throttle.window; an address may make ten times as many (RFC 7009 5)."},
+		// at most 100 (NIST SP 800-63B 5.2.2)
+		maxFailures: &z0.Setting[int]{Key: "identity.mfa.max_failures", Default: 100, Min: 1, Max: 100, Live: true, HighImpact: true,
+			Doc: "How many authenticator (TOTP) codes of one person may be wrong since the last right code or recovery code before no authenticator code is judged any more (RFC 4226 7.2); a recovery code unlocks."},
 	}
 }
 
 func (t throttleSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{t.attempts, t.window, t.revokeRate}
+	return []z0.AnySetting{t.attempts, t.window, t.revokeRate, t.maxFailures}
 }
 
 // capped is d, or the setting limit when the tokens are a public client's and it is the shorter.

@@ -165,6 +165,7 @@ const (
 	loginRefused               // the same 401 for every reason: a wrong password, an unknown email, no password, disabled, unverified
 	loginThrottled             // 429, the answer is written with its Retry-After
 	loginBusy                  // the throttle, the database or the hash could not decide: 503
+	loginLocked                // the second step only: the authenticator is locked, a recovery code is the way back
 )
 
 // checkLogin is the check of a login and nothing of HTTP but the request's address and language: the throttle (counted before the hash,

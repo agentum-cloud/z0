@@ -181,7 +181,7 @@ Sender: func(ctx context.Context, m identity.Message) error {
 	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits, valid for m.ExpiresIn (10 minutes)
 		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
-	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged: // no code
+	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged, identity.PurposeFactorLocked: // no code
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
 	}
 	return nil

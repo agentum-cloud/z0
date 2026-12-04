@@ -107,7 +107,7 @@ var pages = template.Must(template.New("").Parse(`
 <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required></label>
 <button id="submit_button" type="submit">Log in</button></form></body></html>{{end}}
 {{define "mfa"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Second factor</title></head><body><h1>Second factor</h1>
-{{if .Failed}}<p id="error">The code is wrong, used or expired. After a while, start again from the application.</p>{{end}}
+{{if .Locked}}<p id="locked">Too many codes of your authenticator were wrong. Use a recovery code.</p>{{else if .Failed}}<p id="error">The code is wrong, used or expired. After a while, start again from the application.</p>{{end}}
 <form method="post" action="/mfa"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
 <label>Code of your authenticator, or a recovery code <input id="code" name="code" type="text" autocomplete="one-time-code" required></label>
 <button id="submit_button" type="submit">Continue</button></form></body></html>{{end}}
@@ -158,13 +158,15 @@ func render(w http.ResponseWriter, status int, name string, data any) {
 // Page is what an application's own handler ([WithPageHandler]) finds with [PageFrom] to write the login page or the consent page. Its
 // form posts to /login, /mfa or /consent with the fields request (Request), csrf (CSRF), and username and password, or challenge (Challenge) and code, or decision (approve or deny); the consent page also offers a form that posts csrf to /logout.
 // The values are plain text: the handler escapes them (html/template does). Failed says the last login was wrong. Status is the status to
-// write: 200, or 401 after a wrong login. The security headers are already set; the handler adds nothing that loosens them.
+// write: 200, or 401 after a wrong login. Locked, with Failed, says the authenticator of the second factor is locked and only a recovery
+// code is taken. The security headers are already set; the handler adds nothing that loosens them.
 type Page struct {
 	Name             string // "login", "mfa" or "consent"
 	Status           int
 	Request, CSRF    string
 	Failed           bool
 	Challenge        string   // mfa: the pending login, posted back to /mfa with code
+	Locked           bool     // mfa: ask for a recovery code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
 	Lifetime         string   // consent: how long the consent and the tokens of it last, in words

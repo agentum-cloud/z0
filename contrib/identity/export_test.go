@@ -39,7 +39,11 @@ func (m *Module) SetRevokeClients(on bool) { m.prov.revokeClients.Default = on }
 
 // Judge runs the judge of a second factor in a transaction of its own.
 func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok bool, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { ok, e = m.secondFactor(ctx, tx, userID, code, recovery); return e })
+	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
+		j, e := m.secondFactor(ctx, tx, userID, code, recovery)
+		ok = j.ok
+		return e
+	})
 	return ok, err
 }
 

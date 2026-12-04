@@ -65,7 +65,7 @@ func joinedAMR(first []string) []string {
 var errSpent = errors.New("identity: the pending login was spent meanwhile")
 
 // secondStep judges the second factor of a pending login and, when it is right, spends the row and calls issue in the same transaction.
-// loginRefused is every refusal of a challenge or a code. The throttle is counted by the account before the code is judged, so a new
+// loginRefused is every refusal of a challenge or a code but a TOTP code of a locked factor (loginLocked). The throttle is counted by the account before the code is judged, so a new
 // challenge does not reset it (RFC 4226 7.3). A wrong code is counted on the row; a success forgives its throttle rows.
 func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, issue func(tx pgx.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
@@ -89,8 +89,9 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		return "", loginThrottled, retry, nil
 	}
 	var done bool
+	var j judged
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		done = false
+		done, j = false, judged{}
 		var amr []string
 		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+livePending+`
 			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, d).Scan(&amr) // #nosec G202 -- constants only
@@ -100,11 +101,11 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		if e != nil {
 			return e
 		}
-		right, e := m.secondFactor(ctx, tx, userID, code, recovery)
+		j, e = m.secondFactor(ctx, tx, userID, code, recovery)
 		if e != nil {
 			return e
 		}
-		if !right {
+		if !j.ok {
 			_, e = tx.Exec(ctx, `UPDATE identity.token SET attempts = attempts + 1 WHERE digest = $1 AND`+livePending, d) // #nosec G202 -- constants only
 			return e
 		}
@@ -118,7 +119,12 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		done = true
 		return issue(tx, userID, joinedAMR(amr))
 	})
+	if err == nil {
+		m.tellLocked(r, userID, j)
+	}
 	switch {
+	case err == nil && j.locked:
+		return "", loginLocked, 0, nil
 	case errors.Is(err, errSpent), err == nil && !done:
 		return "", loginRefused, 0, nil
 	case err != nil:
@@ -169,6 +175,8 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", wait)
 	case loginBusy:
 		busy(w, "the second step could not be decided", err)
+	case loginLocked:
+		problem(w, http.StatusUnauthorized, factorLocked.code, factorLocked.detail, 0)
 	default:
 		badCode(w)
 	}
@@ -201,6 +209,6 @@ func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 	case loginBusy:
 		busyPage(w, err)
 	default:
-		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: true})
+		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: true, Locked: st == loginLocked})
 	}
 }
