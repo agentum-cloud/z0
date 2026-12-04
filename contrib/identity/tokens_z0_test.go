@@ -6,6 +6,7 @@ package identity_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -478,33 +479,175 @@ func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
 	}
 }
 
-// WithMaxKeyTTL: a key with no expires_at gets the longest life, a later one is refused, an earlier one is kept; without it a key may never end.
+// WithMaxKeyTTL, and its default of 90 days: a key with no expires_at gets the longest life, a later one is refused, an earlier one is
+// kept; with 0 there is no cap and a key may never end. The times asked are counted from the database's clock, which ends a key.
 func TestMaxKeyTTL(t *testing.T) {
-	r := newTokRig(t, identity.WithMaxKeyTTL(24*time.Hour))
-	_, tk := r.user(t, "ann@example.com")
-	acc := s(tk, "access_token")
 	pre := `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]`
-	out := r.mint(t, acc, pre+`}`, 201)
-	if out["expires_at"] == nil {
-		t.Errorf("no expires_at in the answer: %v", out)
-	}
-	r.mint(t, acc, pre+`,"expires_at":"`+time.Now().Add(48*time.Hour).UTC().Format(time.RFC3339)+`"}`, 400)
-	r.mint(t, acc, pre+`,"expires_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`, 201)
-	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at > now() + interval '23 hours' AND expires_at < now() + interval '25 hours'`); n != 1 {
-		t.Errorf("the default life: %d", n)
-	}
-	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at > now() + interval '30 minutes' AND expires_at < now() + interval '90 minutes'`); n != 1 {
-		t.Errorf("the earlier expiry was not kept: %d", n)
-	}
-	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
-		t.Errorf("%d keys, want 2 (the refused one made none)", n)
+	for _, c := range []struct {
+		name string
+		life time.Duration
+		opts []identity.Option
+	}{
+		{"default", 90 * 24 * time.Hour, nil},
+		{"option", 24 * time.Hour, []identity.Option{identity.WithMaxKeyTTL(24 * time.Hour)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newTokRig(t, c.opts...)
+			_, tk := r.user(t, "ann@example.com")
+			acc := s(tk, "access_token")
+			at := dbIn(t, r)
+			if out := r.mint(t, acc, pre+`}`, 201); out["expires_at"] == nil {
+				t.Errorf("no expires_at in the answer: %v", out)
+			}
+			r.mint(t, acc, pre+`,"expires_at":"`+at(c.life+time.Minute)+`"}`, 400)
+			r.mint(t, acc, pre+`,"expires_at":"`+at(c.life-time.Minute)+`"}`, 201)
+			r.mint(t, acc, pre+`,"expires_at":"`+at(time.Hour)+`"}`, 201)
+			within := func(d time.Duration) int {
+				return r.count(t, fmt.Sprintf(`SELECT count(*) FROM api_keys WHERE abs(extract(epoch FROM expires_at - created_at) - %d) < 30`, int64(d.Seconds())))
+			}
+			if a, b, e := within(c.life), within(c.life-time.Minute), within(time.Hour); a != 1 || b != 1 || e != 1 {
+				t.Errorf("the default life %d, just under the longest %d, the earlier end %d: want 1 each", a, b, e)
+			}
+			if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 3 {
+				t.Errorf("%d keys, want 3 (the refused one made none)", n)
+			}
+		})
 	}
 
-	r2 := newTokRig(t)
-	_, tk2 := r2.user(t, "ann@example.com")
-	r2.mint(t, s(tk2, "access_token"), pre+`}`, 201)
-	if n := r2.count(t, `SELECT count(*) FROM api_keys WHERE expires_at IS NULL`); n != 1 {
-		t.Errorf("by default a key does not expire: %d", n)
+	t.Run("none", func(t *testing.T) {
+		r := newTokRig(t, identity.WithMaxKeyTTL(0))
+		_, tk := r.user(t, "ann@example.com")
+		acc := s(tk, "access_token")
+		r.mint(t, acc, pre+`}`, 201)
+		r.mint(t, acc, pre+`,"expires_at":"`+dbIn(t, r)(10*365*24*time.Hour)+`"}`, 201)
+		if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at IS NULL`); n != 1 {
+			t.Errorf("with no cap a key with no expires_at does not expire: %d", n)
+		}
+	})
+}
+
+// The policy judges the key that is stored: a POST /keys without expires_at shows the rows the default end, so a row that refuses a
+// key without an end lets it through, and with no cap it does not.
+func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
+	for name, c := range map[string]struct {
+		opts []identity.Option
+		want int
+	}{"default": {nil, 201}, "no cap": {[]identity.Option{identity.WithMaxKeyTTL(0)}, 403}} {
+		t.Run(name, func(t *testing.T) {
+			var seen atomic.Pointer[string]
+			rules := func(resource string) z0.Rule {
+				own := ownRules(resource)
+				if resource != "api_key" {
+					return own
+				}
+				return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
+					if req.Op == z0.OpCreate && !z0.Governing(ctx) {
+						if req.New["expires_at"] == nil {
+							return z0.Deny(), nil
+						}
+						b, err := json.Marshal(req.New["expires_at"])
+						v := strings.Trim(string(b), `"`)
+						seen.Store(&v)
+						if err != nil {
+							return z0.Decision{}, err
+						}
+					}
+					return own(ctx, rd, req)
+				}
+			}
+			r := newAppRig(t, nil, nil, []z0.Option{z0.WithRules(rules)}, c.opts...)
+			_, tk := r.user(t, "ann@example.com")
+			r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, c.want)
+			if c.want != 201 {
+				return
+			}
+			if seen.Load() == nil {
+				t.Fatal("the rows saw no expires_at")
+			}
+			if n := r.count(t, `SELECT count(*) FROM api_keys WHERE abs(extract(epoch FROM expires_at - '`+*seen.Load()+`'::timestamptz)) < 0.001`); n != 1 {
+				t.Errorf("the rows saw the end %s, not the one stored", *seen.Load())
+			}
+		})
+	}
+}
+
+// dbIn writes the time that is d after the database's now, as a request writes it.
+func dbIn(t *testing.T, r *tokRig) func(d time.Duration) string {
+	t.Helper()
+	var now time.Time
+	if err := r.pool.QueryRow(context.Background(), `SELECT now()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339) }
+}
+
+// A key stored with no end (made before there was a default, or under WithMaxKeyTTL(0)) keeps none under the default: it still works.
+func TestStoredKeyWithNoExpiryIsNotShortened(t *testing.T) {
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	if _, err := r.pool.Exec(context.Background(), `UPDATE api_keys SET expires_at = NULL, created_at = now() - interval '2 years'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Verify(context.Background(), key); err != nil {
+		t.Errorf("a stored key with no expiry: %v", err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at IS NULL`); n != 1 {
+		t.Errorf("its end was set: %d", n)
+	}
+}
+
+// SettingRow is the resource that holds the stored settings, as WithSettingsResource reads it.
+type SettingRow struct{ z0.Schema }
+
+// Fields of a stored setting.
+func (SettingRow) Fields() []z0.Field {
+	return []z0.Field{z0.String("key").MaxLen(165).Unique(), z0.String("value").MaxLen(100), z0.Enum("status").Values("active", "inactive")}
+}
+
+// The reuse grace is capped at a minute: a stored value above it is outside the bounds declared now, so it is ignored and the default
+// (10 seconds) is in force; one inside it is used. A token used 40 seconds ago tells them apart.
+func TestStoredReuseGraceAboveTheCap(t *testing.T) {
+	for stored, revoked := range map[string]bool{"3600000": true, "61000": true, "60000": false} {
+		t.Run(stored, func(t *testing.T) {
+			r := newTokRig(t)
+			ctx := context.Background()
+			if _, err := r.pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+				created_by text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
+				CREATE UNIQUE INDEX setting_rows_key_key ON setting_rows (key) WHERE deleted_at IS NULL;
+				CREATE TABLE z0_operator_log (id uuid PRIMARY KEY, at timestamptz NOT NULL, actor text NOT NULL, kind text NOT NULL, action text NOT NULL, key text NOT NULL,
+					old_digest text, new_digest text, reason text NOT NULL, request_id text)`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.pool.Exec(ctx, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status)
+				VALUES (gen_random_uuid(), 1, now(), now(), 'identity.token.reuse_grace', $1, 'active')`, stored); err != nil {
+				t.Fatal(err)
+			}
+			app, err := z0.New(append(r.m.Resources(), Note{}, SettingRow{}),
+				append(r.m.Options(), z0.WithPool(r.pool), z0.WithRules(ownRules), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer()))...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(app.Close)
+			r.srv = httptest.NewServer(app)
+			t.Cleanup(r.srv.Close)
+			_, tk := r.user(t, "ann@example.com")
+			form := "grant_type=refresh_token&refresh_token=" + s(tk, "refresh_token")
+			c, next, _ := r.do(t, "POST", "/auth/token", "", form)
+			if c != 200 {
+				t.Fatalf("refresh: %d %v", c, next)
+			}
+			if _, err := r.pool.Exec(ctx, `UPDATE identity.token SET used_at = now() - interval '40 seconds' WHERE used_at IS NOT NULL`); err != nil {
+				t.Fatal(err)
+			}
+			if c, out, _ := r.do(t, "POST", "/auth/token", "", form); c != 400 {
+				t.Errorf("reuse: %d %v", c, out)
+			}
+			_, err = r.m.Verify(ctx, s(next, "access_token"))
+			if (err != nil) != revoked {
+				t.Errorf("stored %s ms: the family is revoked: %v, want %v", stored, err != nil, revoked)
+			}
+		})
 	}
 }
 

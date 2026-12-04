@@ -105,8 +105,9 @@ verify := func(ctx context.Context, t string) (z0.Principal, error) {
 refusal is 400 `{"error":"invalid_grant"}` (`invalid_target` for a `resource` that is not an audience of the token; the token is then not
 used up). One transaction, one conditional `UPDATE`: of eight clients that refresh one token at once, one wins. The new pair is in the same
 family with the parent's scopes and audiences, never more, and **copies `auth_time` and `amr`** (a refresh is not a login). A token presented
-again after it was used: inside the grace (`WithReuseGrace`, 10 s) it is only refused, so a client that lost the answer can retry; after
-it, the whole family is revoked (the signal of a stolen token). An access token or a key at `/token` is `invalid_grant`.
+again after it was used: inside the grace (`WithReuseGrace`, 10 s, at most 60) it is only refused and the family lives; after
+it, the whole family is revoked (the signal of a stolen token). The grace is for two refreshes that race: it never returns the pair of an
+answer that was lost, so a client refreshes one at a time (single flight) and logs in again when it lost an answer. An access token or a key at `/token` is `invalid_grant`.
 
 `POST {Prefix}/revoke` (and `POST /revoke` with `Config.Issuer`), form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
 as at `/token` (`client_id`, and its secret) and revokes only the tokens it was issued (a token issued to another party is 400 `unauthorized_client` and untouched); a request that names no client revokes a login's token or key. A refresh
@@ -121,8 +122,8 @@ come from a **login within the last 10 minutes** (`auth_time`): an older session
 and never makes it fresh), gets 403 `login_required` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, and
 the detail says to log in again, so a stolen session cannot mint a key that outlives it. The key's user is the
 caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
-400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default none: a key may never expire) caps the life: a key
-with no `expires_at` gets `now + d`, one that asks for later is a 400 `invalid_record`. The route reads the caller's token inside its own transaction, so a revoke or a reset
+400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default 90 days; `0` is no cap, and then a key may never expire) caps the life: a key
+with no `expires_at` gets `now + d` (and the rows judge it with that end), one that asks for later is a 400 `invalid_record`. The route reads the caller's token inside its own transaction, so a revoke or a reset
 that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
 Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
 does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a

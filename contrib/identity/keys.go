@@ -156,6 +156,10 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		problem(w, http.StatusBadRequest, "invalid_record", msg, 0)
 		return
 	}
+	if m.opt.maxKey > 0 && b.ExpiresAt == nil { // WithMaxKeyTTL: a key with no end gets the longest one, before the rows judge it
+		end := time.Now().Add(m.opt.maxKey)
+		b.ExpiresAt = &end
+	}
 	ref := m.askKey(r, next, p.Actor, b)
 	switch {
 	case ref != nil:
@@ -166,10 +170,6 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		// minter that is not a person makes a key of another kind than its own
 		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
 		return
-	}
-	if m.opt.maxKey > 0 && b.ExpiresAt == nil { // WithMaxKeyTTL: a key with no end gets the longest one
-		end := time.Now().Add(m.opt.maxKey)
-		b.ExpiresAt = &end
 	}
 	res, ref, err := m.mintKey(r.Context(), tokenID, p.Actor, b)
 	switch {

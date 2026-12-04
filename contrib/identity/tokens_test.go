@@ -247,14 +247,14 @@ func TestReuseAfterTheGrace(t *testing.T) {
 	}
 }
 
-// With a grace of an hour, a reuse a minute later only fails; with none, any reuse revokes.
+// With the longest grace, a reuse half a minute later only fails.
 func TestReuseGraceOption(t *testing.T) {
 	pool := newDB(t, nil)
-	m := tokModule(t, pool, WithReuseGrace(time.Hour))
+	m := tokModule(t, pool, WithReuseGrace(time.Minute))
 	_, tk := loginAs(t, m, "ann@example.com")
 	ref := str(tk, "refresh_token")
 	_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
-	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - interval '1 minute' WHERE used_at IS NOT NULL`)
+	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - interval '30 seconds' WHERE used_at IS NOT NULL`)
 	formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref)
 	if _, err := m.Verify(context.Background(), str(tk2, "access_token")); err != nil {
 		t.Errorf("revoked inside a long grace: %v", err)
@@ -398,7 +398,7 @@ func TestRefreshLifetimes(t *testing.T) {
 	if d := ttl("refresh"); d > 31*time.Minute || d < 29*time.Minute {
 		t.Errorf("the absolute limit does not cap the refresh token: %v", d)
 	}
-	for _, bad := range [][]Option{{WithAccessTTL(0)}, {WithRefreshTTL(time.Hour, time.Minute)}, {WithReuseGrace(-1)}, {WithScopes("a b")}, {WithScopes(`a"b`)}, {WithScopes("")}} {
+	for _, bad := range [][]Option{{WithAccessTTL(0)}, {WithRefreshTTL(time.Hour, time.Minute)}, {WithReuseGrace(-1)}, {WithReuseGrace(time.Minute + time.Millisecond)}, {WithScopes("a b")}, {WithScopes(`a"b`)}, {WithScopes("")}} {
 		if _, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: tokResource}, bad...); err == nil {
 			t.Errorf("accepted %d options", len(bad))
 		}

@@ -116,18 +116,22 @@ func WithRefreshTTL(idle, absolute time.Duration) Option {
 }
 
 // WithReuseGrace is how long after its use a refresh token is only refused; presented after it, the whole family is revoked (default
-// 10 seconds): the answer a client lost can be retried inside it.
+// 10 seconds, at most 60). The grace is for two refreshes that race: the second is refused and the family lives. It does not give a
+// lost answer back: a retry inside it is invalid_grant too, so a client refreshes one at a time and logs in again when it lost one.
 func WithReuseGrace(d time.Duration) Option { return func(o *options) { o.grace = d } }
 
-// WithMaxKeyTTL caps the life of a key: a POST /keys without expires_at gets this one, one that asks for later is a 422. Default: none,
-// a key may never expire.
+// WithMaxKeyTTL caps the life of a key (default 90 days): a POST /keys without expires_at gets this one, one that asks for later is a
+// 400. WithMaxKeyTTL(0) is no cap: a key without expires_at never expires. A key that is already stored keeps the end it has, or none.
 func WithMaxKeyTTL(d time.Duration) Option { return func(o *options) { o.maxKey = d } }
+
+// maxGrace is the longest reuse grace, of the option and of the setting: inside it a replay of a stolen refresh token goes unnoticed.
+const maxGrace = time.Minute
 
 // keysScope is the scope that POST {Prefix}/keys needs; every login has it.
 const keysScope = "identity:keys"
 
 func newOptions(opts []Option) (options, error) {
-	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour}
+	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, maxKey: 90 * 24 * time.Hour, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour}
 	for _, f := range opts {
 		f(&o)
 	}
@@ -138,6 +142,9 @@ func newOptions(opts []Option) (options, error) {
 	}
 	if o.access <= 0 || o.idle <= 0 || o.absolute < o.idle || o.grace < 0 || o.maxKey < 0 || o.jwksAge < 0 || o.retiredWindow <= 0 {
 		return o, errors.New("identity: the lifetimes must be positive, the absolute refresh life at least the idle one, the grace and the longest life of a key not negative")
+	}
+	if o.grace > maxGrace {
+		return o, errors.New("identity: the reuse grace is at most 60 seconds")
 	}
 	seen := map[string]bool{keysScope: true}
 	scopes := []string{keysScope}
