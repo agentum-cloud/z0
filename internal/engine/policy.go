@@ -126,7 +126,7 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 	if rec != nil {
 		if in, err := model.Matches(rd.readTx(), fs, rec); err != nil || !in {
 			if err == nil {
-				err = &model.Refusal{Resource: r.Name}
+				err = leftOut(ctx, rd, r, rec, asks...)
 			}
 			return false, err
 		}
@@ -134,7 +134,25 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 	if old == nil {
 		return true, nil
 	}
-	return model.Matches(rd.readTx(), fs, old)
+	in, err := model.Matches(rd.readTx(), fs, old)
+	if err != nil || in {
+		return in, err
+	}
+	// a restore, whose record the rule cannot test itself: a refusal when the rule says why, else the record is not found
+	why, err := whyOut(ctx, rd, r, old, asks...)
+	if why != nil {
+		err = &model.Refusal{Resource: r.Name, Why: why}
+	}
+	return false, err
+}
+
+// leftOut is the refusal of rec, a record the scopes of reqs leave out, or the error of the database met while asking why.
+func leftOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record, reqs ...model.Request) error {
+	why, err := whyOut(ctx, rd, r, rec, reqs...)
+	if err != nil {
+		return err
+	}
+	return &model.Refusal{Resource: r.Name, Why: why}
 }
 
 // checkToken is the automatic check of the scopes of the token, run AFTER the rules and only when none denied (a denial stays a
@@ -424,4 +442,54 @@ func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Where, 
 		return nil, false, nil
 	}
 	return fs, err == nil, err
+}
+
+// whyOut is why rec is outside the rule of r, when the decision that leaves it out says (model.Explain): nil when none does. Each rule
+// of reqs is asked again (it is a pure function of its arguments and reads). The error is the database's, which is not a refusal.
+func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record, reqs ...model.Request) (why *model.Why, err error) {
+	if r.Policy == nil {
+		return nil, nil
+	}
+	defer func() { // an explainer that panics says nothing, as a rule that panics refuses
+		if p := recover(); p != nil {
+			slog.ErrorContext(ctx, "z0: the rule panicked", "resource", r.Name, "panic", p)
+			why, err = nil, nil
+		}
+	}()
+	var readErr error
+	holds := func(c model.Cond) (bool, error) {
+		fs, err := r.Scope([]model.Cond{c})
+		if err != nil {
+			return false, err
+		}
+		in, err := model.Matches(rd.readTx(), fs, rec)
+		readErr = cmp.Or(readErr, err)
+		return in, err
+	}
+	for _, req := range reqs {
+		d, askErr := ask(ctx, r, rd, asked(req))
+		allowed, conds := model.ScopeOf(d)
+		told := model.ExplainerOf(d)
+		if rd.dbErr != nil || askErr != nil || !allowed || told == nil {
+			continue
+		}
+		fs, scopeErr := r.Scope(conds)
+		if scopeErr != nil {
+			continue
+		}
+		if in, err := model.Matches(rd.readTx(), fs, rec); err != nil {
+			return nil, err
+		} else if in {
+			continue
+		}
+		said, saidErr := told(holds)
+		if err := cmp.Or(rd.dbErr, readErr); err != nil {
+			return nil, err
+		}
+		if saidErr != nil {
+			slog.ErrorContext(ctx, "z0: policy error", "resource", r.Name, "error", saidErr)
+		}
+		return model.WhyOf(said), nil
+	}
+	return nil, rd.dbErr
 }

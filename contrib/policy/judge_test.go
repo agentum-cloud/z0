@@ -165,10 +165,23 @@ func TestActivateJudgedByActive(t *testing.T) {
 func TestRefusedRowOfAStoredRecord(t *testing.T) {
 	a := newJudged(t)
 	a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+
-		row("frozen", "deny", `{"all":[`+actionIn(`"activate","patch"`)+`,{"field":"reason","eq":"frozen"}]}`)))
+		row("frozen", "deny", `{"all":[`+actionIn(`"activate","create","patch","restore"`)+`,{"field":"reason","eq":"frozen"}]}`)))
 	d := a.decision("level", "")
-	a.want(403, "PATCH", a.draft(d, "frozen", levelTable), `{"reason":"thawed"}`, `"row":"frozen"`, `"code":"forbidden"`)
+	a.open.Store(true)
+	frozen := a.draft(d, "frozen", levelTable)
+	a.open.Store(false)
+	a.want(403, "PATCH", frozen, `{"reason":"thawed"}`, `"row":"frozen"`, `"code":"forbidden"`)
+	// refused by core against the scope, and the row is named all the same: a create, a new record, a restore
+	a.want(403, "POST", "/decision_versions", `{"decision_id":"`+d+`","reason":"frozen","table":`+levelTable+`}`, `"row":"frozen"`, `"decision":"tables-access"`)
+	a.want(403, "PATCH", a.draft(d, "warm", levelTable), `{"reason":"frozen"}`, `"row":"frozen"`)
+	a.want(204, "DELETE", frozen, "")
+	if code, body, _ := send(t, "ann", "POST", a.url+frozen+"/restore", "", "If-Match", `"2"`); code != 403 || !strings.Contains(body, `"row":"frozen"`) {
+		t.Fatalf("a refused restore: %d %s", code, body)
+	}
+	a.want(403, "POST", "/decision_versions", versionOf(d, levelTable), `"row":"frozen"`, `"code":"undetermined"`)
+	a.open.Store(true)
 	none := "/decision_versions/" + a.want(201, "POST", "/decision_versions", versionOf(d, levelTable))["id"].(string)
+	a.open.Store(false)
 	a.want(403, "PATCH", none, `{"reason":"x"}`, `"row":"frozen"`, `"code":"undetermined"`) // the reason is NULL: the deny row cannot be judged
 }
 

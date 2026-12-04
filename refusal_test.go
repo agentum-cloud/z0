@@ -189,3 +189,82 @@ func TestAStaleRecordIsHiddenAndCapped(t *testing.T) {
 		}
 	}
 }
+
+type Hatbox struct{ Schema }
+
+func (Hatbox) Fields() []Field { return []Field{String("owner"), String("note")} }
+func (Hatbox) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		scope := Eq("note", "ok")
+		switch req.Op {
+		case OpGet, OpList:
+			return Allow(Eq("owner", req.Actor)), nil
+		case OpDelete:
+			return Allow(), nil
+		case OpRestore:
+			scope = Eq("note", "never")
+		}
+		return Explain(Allow(scope), func(holds func(Filter) (bool, error)) (Decision, error) {
+			row := "default"
+			bad, err := holds(Eq("note", "bad"))
+			if bad {
+				row = "bad-note"
+			}
+			return Refuse("reliquaries-access", row, "forbidden"), err
+		}), nil
+	}
+}
+
+// What core refuses against a scope says why: a create, the new record of a write and a restore. A record the actor cannot get is 404.
+func TestAScopeRefusalSaysWhy(t *testing.T) {
+	actor := "ann"
+	a, err := New([]Interface{Hatbox{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	serve := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("If-Match", `"1"`)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), actor)))
+		return w
+	}
+	refused := func(method, path, body, row string) {
+		t.Helper()
+		w := serve(method, path, body)
+		if w.Code != 403 {
+			t.Errorf("%s %s %s: %d %s", method, path, body, w.Code, w.Body)
+			return
+		}
+		refusalBody(t, w.Body.Bytes(), "forbidden", row)
+	}
+	refused("POST", "/hatboxes", `{"owner":"ann","note":"bad"}`, "bad-note")
+	refused("POST", "/hatboxes", `{"owner":"ann","note":"other"}`, "default")
+	w := serve("POST", "/hatboxes", `{"owner":"ann","note":"ok"}`)
+	var rec struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &rec); err != nil || w.Code != 201 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	path := "/hatboxes/" + rec.ID
+	refused("PATCH", path, `{"note":"bad"}`, "bad-note")
+	actor = "bob"
+	if w := serve("PATCH", path, `{"note":"bad"}`); w.Code != 404 || strings.Contains(w.Body.String(), "bad-note") {
+		t.Errorf("a patch of an unseen record: %d %s", w.Code, w.Body)
+	}
+	actor = "ann"
+	if w := serve("DELETE", path, ""); w.Code != 204 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	r := path + "/restore"
+	w = serve("POST", r, "")
+	if w.Code != 403 {
+		t.Fatalf("a restore: %d %s", w.Code, w.Body)
+	}
+	refusalBody(t, w.Body.Bytes(), "forbidden", "default")
+	actor = "bob"
+	if w := serve("POST", r, ""); w.Code != 404 {
+		t.Errorf("a restore of an unseen record: %d %s", w.Code, w.Body)
+	}
+}

@@ -146,6 +146,8 @@ func (*Event) UnmarshalJSON([]byte) error
 
 func ExistsSlot(resource string) string
 
+func Explain(d Decision, why func(holds func(Filter) (bool, error)) (Decision, error)) Decision
+
 type Field interface {
 	Info() FieldInfo
 	// contains filtered or unexported methods

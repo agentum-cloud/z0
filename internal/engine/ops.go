@@ -238,7 +238,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		if err != nil {
 			return nil, err
 		}
-		return nil, &model.Refusal{Resource: r.Name}
+		return nil, leftOut(ctx, &reader{tx: tx, peers: r.Peers}, r, rec, req)
 	}
 	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
 		return nil, err

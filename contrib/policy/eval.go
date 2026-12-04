@@ -333,16 +333,26 @@ func rowTri(env z0.Env, when json.RawMessage, resource string, rec map[string]an
 	return storedTri(rd, resource, id, filter)
 }
 
-// storedTri judges a bound condition on the stored record id: true when it meets it, false when it meets its negation, else unknown.
+// storedTri judges a bound condition on the stored record id.
 func storedTri(rd z0.Reader, resource, id string, filter z0.Filter) (tri, error) {
-	for v, f := range map[tri]z0.Filter{triTrue: filter, triFalse: z0.Unless(z0.All(), filter)} {
+	return triOn(onStored(rd, resource, id), filter)
+}
+
+// onStored says whether the stored record id meets a condition.
+func onStored(rd z0.Reader, resource, id string) func(z0.Filter) (bool, error) {
+	return func(f z0.Filter) (bool, error) {
 		rows, err := rd.List(resource, 1, f, z0.Eq("id", id))
-		if err != nil {
-			return triUnknown, err
-		}
-		if len(rows) > 0 {
-			return v, nil
-		}
+		return len(rows) > 0, err
+	}
+}
+
+// triOn judges a bound condition on one record: true when it meets it, false when it meets its negation, else unknown.
+func triOn(holds func(z0.Filter) (bool, error), filter z0.Filter) (tri, error) {
+	if in, err := holds(filter); err != nil || in {
+		return triTrue, err
+	}
+	if in, err := holds(z0.Unless(z0.All(), filter)); err != nil || in {
+		return triFalse, err
 	}
 	return triUnknown, nil
 }

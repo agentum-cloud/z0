@@ -155,10 +155,24 @@ type Decision struct {
 	allow bool
 	conds []Cond
 	why   *Why // of a Refuse
+	told  Explainer
 }
 
 // Why is what a refusal of a decision table says of itself: the table, the row that refused and the code. The client sees all three.
 type Why struct{ Decision, Row, Code string }
+
+// Explainer is asked when core refuses a record the scope of a decision leaves out: holds says whether that record meets a condition,
+// and the answer is a Refuse.
+type Explainer = func(holds func(Cond) (bool, error)) (Decision, error)
+
+// Explain is d with the explainer of its refusals.
+func Explain(d Decision, why Explainer) Decision {
+	d.told = why
+	return d
+}
+
+// ExplainerOf is the explainer of d, nil when it has none.
+func ExplainerOf(d Decision) Explainer { return d.told }
 
 // Allow is the decision to allow what satisfies every cond; none allows every record.
 func Allow(conds ...Cond) Decision { return Decision{allow: true, conds: slices.Clone(conds)} }

@@ -73,6 +73,13 @@ func Deny() Decision { return model.Deny() }
 // cannot get still answers 404, a visitor 401, and [Allowed] says only no.
 func Refuse(decision, row, code string) Decision { return model.Refuse(decision, row, code) }
 
+// Explain is d, saying why core refuses a record the scope of d leaves out (Experimental): the record of a create, the record a write
+// leaves, and the record of a restore, none of which a rule can test itself. why is asked only then, with the rule asked again for it:
+// holds says whether that record meets a filter, and why answers the [Refuse] of the 403. A record the actor cannot get still answers 404.
+func Explain(d Decision, why func(holds func(Filter) (bool, error)) (Decision, error)) Decision {
+	return model.Explain(d, why)
+}
+
 // Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt], [Gte], [Any] or [All].
 type Filter = model.Cond
 

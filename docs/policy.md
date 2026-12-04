@@ -35,9 +35,14 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Refuse(decision, row, code)` (Experimental) refuses and says why, for a rule that reads a decision table. The 403, over REST,
   `/batch` and `/mcp`, is the problem with `code` (`forbidden`, or `undetermined` when the table could not be computed; any other
   is answered as `forbidden`), `decision` and `row`, and one line of the log (`z0: refused`) names the resource, the request id,
-  the table and the row. The client sees `decision` and `row` as they are: they are public text, never a value of a record or of
-  an input. A write to a record the actor cannot get is still 404, a visitor still 401, and `z0.Allowed` says only no.
+  the table and the row. The client sees `decision`
+  and `row` as they are: they are public text, never a value of a record or of an input. A write to a record the actor cannot get is still 404, a visitor still 401, and `z0.Allowed` says only no.
   The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
+- `z0.Explain(allow, why)` (Experimental): the record of a create, the record a write leaves and the record of a restore are refused
+  by core against the scope, since a rule cannot test a record that is not stored. With `Explain` that 403 says why: core asks the
+  rule again and calls `why` with `holds`, which says whether the record meets a filter, and `why` answers a `z0.Refuse`. A record
+  the actor cannot get is still 404. A restore of a record outside an explained scope is that 403 where the actor can get it
+  (without `Explain`: 404).
 - A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref`, an `Enum`, `created_by`, `updated_by`, `created_kind` and `created_via` can be
   in a list) or a range, `z0.Lt`, `z0.Lte`, `z0.Gt` and `z0.Gte(field, v)` (only an `Int`, a `Time`, a `Date` and a `Decimal` have an
   order; a record with no value for the field is outside the scope). `field` is `id`, `created_at`, `updated_at`,

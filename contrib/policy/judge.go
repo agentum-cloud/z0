@@ -40,29 +40,36 @@ func (j *judge) rules(resource string) z0.Rule {
 		if activationStep(req, req.New) { // judged as the move it is a step of, which the table in force before it allowed
 			return z0.Allow(), nil
 		}
-		name, p, err := j.inForce(rd, resource)
+		in, p, err := j.inForce(rd, resource)
 		if err != nil || p == nil || p.closed != "" {
 			return z0.Deny(), err
 		}
-		return p.answer(rd, name, req, CredentialFrom(ctx))
+		return p.answer(rd, in, req, CredentialFrom(ctx))
 	}
 }
 
-// inForce is the name of the decision of resource and its version in force, compiled; a nil plan: there is none.
-func (j *judge) inForce(rd z0.Reader, resource string) (string, *plan, error) {
+// source is the decision table that judges a resource: its name and the id of its version in force.
+type source struct{ decision, version string }
+
+func (s source) refuse(row, code string) z0.Decision {
+	return z0.Refuse(s.decision, row, code)
+}
+
+// inForce is the decision of resource and its version in force, compiled; a nil plan: there is none.
+func (j *judge) inForce(rd z0.Reader, resource string) (source, *plan, error) {
 	ds, err := rd.List("decision", 1, z0.Eq("resource", resource))
 	if err != nil || len(ds) == 0 {
-		return "", nil, err
+		return source{}, nil, err
 	}
 	id := str(ds[0], "active_version_id")
 	if id == "" {
-		return "", nil, nil
+		return source{}, nil, nil
 	}
 	v, found, err := rd.Get("decision_version", id)
 	if err != nil || !found || v["status"] != StatusActive || v["decision_id"] != ds[0]["id"] {
-		return "", nil, err
+		return source{}, nil, err
 	}
-	return str(ds[0], "name"), j.compiled(resource, v["table"]), nil
+	return source{str(ds[0], "name"), id}, j.compiled(resource, v["table"]), nil
 }
 
 // compiled is the plan of the table of resource against the running catalogue. A table that names what the catalogue lacks gives a closed
@@ -95,11 +102,10 @@ func (j *judge) compiled(resource string, table any) *plan {
 	return p
 }
 
-// answer is the compiled scope of the request, and when it refuses, the row that did: for what the request alone decides, and for a write
-// of a stored record that is outside the scope.
-// ponytail: a create, and a write whose new record alone is outside the scope, are refused by core with no row (core matches a record
-// that is not stored, the Reader cannot); a Decision that carries its reasons per filter when a caller needs the row there.
-func (p *plan) answer(rd z0.Reader, name string, req z0.Request, cr Credential) (z0.Decision, error) {
+// answer is the compiled scope of the request, and when it refuses, the row that did. What the request alone decides and a write of a
+// stored record outside the scope are refused here; a record that is not stored (a create, the record a write leaves, a restore) is
+// core's to refuse, and it asks for the row then (z0.Explain).
+func (p *plan) answer(rd z0.Reader, in source, req z0.Request, cr Credential) (z0.Decision, error) {
 	f, all, ok, _, err := p.scope(req, cr)
 	if err != nil {
 		return z0.Deny(), err
@@ -112,24 +118,35 @@ func (p *plan) answer(rd z0.Reader, name string, req z0.Request, cr Credential) 
 		id = str(req.Old, "id")
 	}
 	if ok {
-		if id == "" {
-			return z0.Allow(f), nil
+		stored := true
+		if id != "" {
+			found, err := rd.List(req.Resource, 1, f, z0.Eq("id", id))
+			if err != nil {
+				return z0.Deny(), err
+			}
+			stored = len(found) > 0
 		}
-		in, err := rd.List(req.Resource, 1, f, z0.Eq("id", id))
-		if err != nil || len(in) > 0 {
-			return z0.Allow(f), err
+		if stored {
+			return z0.Explain(z0.Allow(f), func(holds func(z0.Filter) (bool, error)) (z0.Decision, error) {
+				row, code, err := p.refusal(req, cr, holds)
+				return in.refuse(row, code), err
+			}), nil
 		}
 	}
-	row, code, err := p.refusal(rd, req, cr, id)
+	var holds func(z0.Filter) (bool, error)
+	if id != "" {
+		holds = onStored(rd, req.Resource, id)
+	}
+	row, code, err := p.refusal(req, cr, holds)
 	if err != nil {
 		return z0.Deny(), err
 	}
-	return z0.Refuse(name, row, code), nil
+	return in.refuse(row, code), nil
 }
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
-// allow row is true, one of them that cannot be judged; else the default. A row on the record is judged on the stored record id.
-func (p *plan) refusal(rd z0.Reader, req z0.Request, cr Credential, id string) (row, code string, err error) {
+// allow row is true, one of them that cannot be judged; else the default. A row on the record is judged by holds (nil: no record).
+func (p *plan) refusal(req z0.Request, cr Credential, holds func(z0.Filter) (bool, error)) (row, code string, err error) {
 	as, ds, _, _, err := p.gather(req, cr)
 	if err != nil {
 		return "", "", err
@@ -141,10 +158,10 @@ func (p *plan) refusal(rd z0.Reader, req z0.Request, cr Credential, id string) (
 		if v, ok := constant(m.f); ok {
 			return v, nil
 		}
-		if id == "" { // nothing to judge it on: it says nothing
+		if holds == nil { // nothing to judge it on: it says nothing
 			return triFalse, nil
 		}
-		return storedTri(rd, req.Resource, id, m.f)
+		return triOn(holds, m.f)
 	}
 	unknown := ""
 	for _, m := range ds {
