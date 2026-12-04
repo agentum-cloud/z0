@@ -112,7 +112,7 @@ func everyType(t *testing.T, s model.Store) {
 
 // unknownOp: a Filter with an Op that Ops has no row for is an error in every Store, not a guess.
 func unknownOp(t *testing.T, s model.Store) {
-	for _, op := range []model.Cmp{"", "ne", "GT", "like"} {
+	for _, op := range []model.Cmp{"", "has", "GT", "like"} {
 		err := s.View(ctx, func(tx model.Tx) error {
 			_, err := tx.List("order", model.Query{SortField: "created_at", SortType: model.Time, Limit: 1,
 				Filters: []model.Where{flt("total", model.Int, op, json.Number("1"))}})

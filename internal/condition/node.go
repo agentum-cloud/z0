@@ -20,6 +20,7 @@ const (
 	Literal ValueKind = iota // a JSON string, number or boolean
 	Ref                      // {"ref": "$trigger.amount"}
 	Now                      // {"now": "-72h"}
+	Nil                      // null, of an eq or a ne: the field is empty, or holds a value
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -50,7 +51,17 @@ type Node struct {
 	Subs            []Node
 }
 
-var ops = []model.Cmp{model.Eq, model.In, model.Gt, model.Gte, model.Lt, model.Lte}
+// The operators of a set, which only a slot holds ($request.writers): no filter of a Store has them.
+const (
+	has   = model.Cmp("has")
+	lacks = model.Cmp("lacks")
+)
+
+var ops = []model.Cmp{model.Eq, model.Ne, model.In, model.NotIn, model.Gt, model.Gte, model.Lt, model.Lte, has, lacks}
+
+const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks"
+
+func isList(op model.Cmp) bool { return op == model.In || op == model.NotIn }
 
 func isOp(name string) (model.Cmp, bool) {
 	for _, o := range ops {
@@ -128,7 +139,7 @@ func (b *builder) node(v jv, depth int) Node {
 	}
 	switch {
 	case len(heads) == 0:
-		b.f.add(FaultMissingOp, "a condition has one of eq, in, gt, gte, lt, lte, all, any or exists")
+		b.f.add(FaultMissingOp, "a condition has one of %s, all, any or exists", opNames)
 		return Node{}
 	case len(heads) > 1:
 		b.f.add(FaultTwoOperators, "a condition has one operator, not %d", len(heads))
@@ -145,7 +156,7 @@ func (b *builder) node(v jv, depth int) Node {
 	if field == nil {
 		b.f.add(FaultMissingField, "an atom has a field")
 	} else {
-		n.Field = b.name(*field, "field")
+		n.Field = b.tested(*field)
 	}
 	n.Atom, _ = b.atom(rest)
 	return n
@@ -155,7 +166,7 @@ func isOpName(s string) bool { _, ok := isOp(s); return ok }
 
 func isNot(s string) bool {
 	t := strings.ToLower(strings.Trim(s, "_- !$"))
-	return t == "not" || t == "ne" || t == "neq" || t == "nin" || t == "nor"
+	return t == "not" || t == "neq" || t == "nin" || t == "nor"
 }
 
 // name reads a member that must be an identifier; at is the pointer step the string is found under.
@@ -171,6 +182,19 @@ func (b *builder) name(m member, at string) string {
 		return ""
 	}
 	return m.v.s
+}
+
+// tested reads the field of an atom: a name of the record's field, or $request.f or $actor.f.
+func (b *builder) tested(m member) string {
+	if m.v.k == kStr && strings.HasPrefix(m.v.s, "$") {
+		slot, f, _ := strings.Cut(m.v.s[1:], ".")
+		if (slot == "request" || slot == actorSlot) && ident(f) {
+			return m.v.s
+		}
+		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f or $actor.f")
+		return ""
+	}
+	return b.name(m, "field")
 }
 
 // ident says whether s is a name: a letter or an underscore, then letters, digits and underscores, at most 64 bytes.
@@ -266,25 +290,29 @@ func (b *builder) atom(mem []member) (a Atom, ok bool) {
 		}
 	}
 	if op == nil {
-		b.f.add(FaultMissingOp, "an atom has one of eq, in, gt, gte, lt or lte")
+		b.f.add(FaultMissingOp, "an atom has one of %s", opNames)
 		return Atom{}, false
 	}
 	a.Op = model.Cmp(op.name)
 	b.f.push(op.name)
 	defer b.f.pop()
-	if a.Op != model.In {
-		a.Vals = []Value{b.value(op.v)}
+	if !isList(a.Op) {
+		if op.v.k == kNull && (a.Op == model.Eq || a.Op == model.Ne) {
+			a.Vals = []Value{{Kind: Nil}}
+		} else {
+			a.Vals = []Value{b.value(op.v)}
+		}
 		return a, true
 	}
 	if op.v.k != kArr {
-		b.f.add(FaultWrongType, "in takes a list, not %s", op.v.k)
+		b.f.add(FaultWrongType, "%s takes a list, not %s", a.Op, op.v.k)
 		return a, true
 	}
 	switch n := len(op.v.arr); {
 	case n == 0:
-		b.f.add(FaultEmptyList, "an in has 1 to %d values", model.MaxIn)
+		b.f.add(FaultEmptyList, "an %s has 1 to %d values", a.Op, model.MaxIn)
 	case n > model.MaxIn:
-		b.f.add(FaultListTooLong, "an in has 1 to %d values, not %d", model.MaxIn, n)
+		b.f.add(FaultListTooLong, "an %s has 1 to %d values, not %d", a.Op, model.MaxIn, n)
 	default:
 		for i, v := range op.v.arr {
 			b.f.pushIdx(i)
@@ -471,6 +499,8 @@ func marshalString(s string) ([]byte, error) { return json.Marshal(s) }
 
 func (v Value) appendJSON(b *bytes.Buffer) {
 	switch v.Kind {
+	case Nil:
+		b.WriteString("null")
 	case Ref:
 		b.WriteString(`{"ref":` + quote(v.RefText()) + `}`)
 	case Now:
@@ -490,7 +520,7 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 // appendMembers writes the operator and its value or values, as `"eq":3`, with no braces: the part a node and a table cell share.
 func (a Atom) appendMembers(b *bytes.Buffer) {
 	b.WriteString(quote(string(a.Op)) + `:`)
-	if a.Op != model.In {
+	if !isList(a.Op) {
 		a.Vals[0].appendJSON(b)
 		return
 	}

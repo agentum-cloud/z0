@@ -29,6 +29,8 @@ type Field interface {
 // FieldInfo is what [Field.Info] says of a field. Kind is the name of its type as the hypermedia API gives it: "string", "int",
 // "bool", "time", "text", "date", "decimal", "ip", "cidr", "email", "phone", "url", "domain", "json" (an [Enum] is a "string").
 //
+// A set of a slot of a condition ($request.writers) has the kind "[]" and the kind of its members.
+//
 // Enum says the field has a list of values, and Scale is the digits after the point of a "decimal" (0 for another kind); the check of a
 // condition reads them.
 type FieldInfo struct {

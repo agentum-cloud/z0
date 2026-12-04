@@ -114,14 +114,33 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 			parts = append(head, parts...)
 			out = append(out, "EXISTS (SELECT 1 FROM "+e.name+" AS "+ea+" WHERE "+strings.Join(parts, " AND ")+")")
 			continue
+		case model.Null:
+			out = append(out, "NULL")
+			continue
 		}
-		op, ok := model.Cmps[f.Cmp]
+		col := `"` + f.Field + `"`
+		if alias != "" {
+			col = alias + "." + col
+		}
+		if f.Cmp == model.IsNull || f.Cmp == model.NotNull {
+			if !t.cols[f.Field] {
+				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
+			}
+			sql := " IS NULL"
+			if f.Cmp == model.NotNull {
+				sql = " IS NOT NULL"
+			}
+			out = append(out, col+sql)
+			continue
+		}
+		base, neg := f.Cmp.Base()
+		op, ok := model.Cmps[base]
 		vals := []any{f.Value}
 		if op.List {
 			vals, _ = f.Value.([]any)
 		}
-		if ok && op.List && len(vals) == 0 && inTree && t.cols[f.Field] { // an empty In is FALSE inside a tree (at the top it is a mistake of the caller)
-			out = append(out, "FALSE")
+		if ok && op.List && len(vals) == 0 && inTree && t.cols[f.Field] { // an empty In is FALSE inside a tree (at the top it is a mistake of the caller), an empty NotIn TRUE
+			out = append(out, map[bool]string{false: "FALSE", true: "TRUE"}[neg])
 			continue
 		}
 		if !ok || len(vals) == 0 || len(vals) > model.MaxIn || !t.cols[f.Field] {
@@ -129,6 +148,10 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 		}
 		marks := make([]string, len(vals)) // one parameter for each value, not = ANY($1): a generic plan for an array is far slower
 		for i, x := range vals {
+			if x == nil && op.List { // SQL's NULL in a list
+				marks[i] = "NULL"
+				continue
+			}
 			v, vok := t.r.ColumnValue(f.Field, x)
 			if !vok {
 				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
@@ -139,11 +162,11 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 		if op.List {
 			rhs = "(" + strings.Join(marks, ", ") + ")"
 		}
-		col := `"` + f.Field + `"`
-		if alias != "" {
-			col = alias + "." + col
+		sql := op.SQL
+		if neg {
+			sql = map[string]string{"=": "<>", "IN": "NOT IN"}[sql]
 		}
-		out = append(out, col+" "+op.SQL+" "+rhs)
+		out = append(out, col+" "+sql+" "+rhs)
 	}
 	return out, nil
 }

@@ -11,7 +11,8 @@ import (
 )
 
 // Where is one condition of a list: the field, a comparison and a value in its
-// Record form (a string, a json.Number or a bool). A NULL never matches.
+// Record form (a string, a json.Number or a bool). It is TRUE, FALSE or NULL, as in SQL, and a list keeps what is TRUE: a comparison
+// with a NULL on either side is NULL. A value of an in list may be nil, SQL's NULL.
 //
 // A Where of Cmp Any, All, Unless or Exists is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
 // holds, none is false; All: every one holds, none is true; Unless: two, the allow side and the deny side, and a record is kept when
@@ -57,6 +58,31 @@ const (
 	Outer  = Cmp("outer")  // inside an Exists: Field of the related record compared with a field of the record in hand (Value is an OuterRef)
 	Unless = Cmp("unless") // its two Sub are the allow side and the deny side: a record is kept when the first holds and the second is definitely false
 )
+
+// The comparisons only a tree has, written by a Condition. Like the nodes they are not rows of Cmps: a Store judges Ne and NotIn as the
+// not of Eq and In (see Base), IsNull and NotNull ask whether the field is empty (never NULL themselves), and Null is the constant NULL
+// (TRUE is an All of none, FALSE an Any of none).
+const (
+	Ne      = Cmp("ne")
+	NotIn   = Cmp("not_in")
+	IsNull  = Cmp("is_null")
+	NotNull = Cmp("not_null")
+	Null    = Cmp("null")
+)
+
+// Base is the row of Cmps a comparison is judged by, and whether its answer is negated: ne is the not of eq, not_in of in. IsNull and
+// NotNull take a field as Eq does.
+func (c Cmp) Base() (row Cmp, neg bool) {
+	switch c {
+	case Ne:
+		return Eq, true
+	case NotIn:
+		return In, true
+	case IsNull, NotNull:
+		return Eq, false
+	}
+	return c, false
+}
 
 // The bounds of a scope's tree (tuning, not promised): a flat OR of ANDs of the same rule grows past 65,000 terms against 52 nodes of
 // a tree, so a rule's tree is cut off at a depth and a size, and an Exists is a read of the transaction (a write asks it of the record

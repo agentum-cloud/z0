@@ -133,8 +133,8 @@ func TestRecordADeclaredRecordSlotIsAnOrdinaryReference(t *testing.T) {
 	if w := bind(map[string]any{"region": "eu"}); w.Cmp != model.Eq || w.Value != "eu" {
 		t.Fatalf("a value of the record binds as a constant: %+v", w)
 	}
-	if w := bind(map[string]any{"region": nil}); w.Cmp != model.Any || len(w.Sub) != 0 {
-		t.Fatalf("a NULL binds a condition nothing meets: %+v", w)
+	if w := bind(map[string]any{"region": nil}); w.Cmp != model.Null {
+		t.Fatalf("a NULL binds the constant NULL: %+v", w)
 	}
 }
 

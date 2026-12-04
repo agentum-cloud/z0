@@ -106,6 +106,58 @@ func CondOuter(field, outer string, op Cmp) Cond {
 	return Cond{field: field, op: Outer, vals: []any{OuterRef{Field: outer, Cmp: op}}}
 }
 
+// CondNotIn is the condition that field is none of vs; with a NULL among them it is never TRUE.
+func CondNotIn(field string, vs ...any) Cond {
+	return Cond{field: field, op: NotIn, vals: slices.Clone(vs)}
+}
+
+// CondTri is the constant condition t: an All of none (TRUE), an Any of none (FALSE) or the Null node.
+func CondTri(t Tri) Cond {
+	switch t {
+	case TriTrue:
+		return CondAll()
+	case TriFalse:
+		return CondAny()
+	}
+	return Cond{op: Null}
+}
+
+func constOf(c Cond) (Tri, bool) {
+	switch {
+	case c.op == Null:
+		return TriUnknown, true
+	case c.op == All && len(c.subs) == 0:
+		return TriTrue, true
+	case c.op == Any && len(c.subs) == 0:
+		return TriFalse, true
+	}
+	return TriUnknown, false
+}
+
+// Fold is the All or the Any (op) of cs with its constants simplified as Kleene's logic does: the same value on every record.
+func Fold(op Cmp, cs ...Cond) Cond {
+	unit, zero := TriTrue, TriFalse
+	if op == Any {
+		unit, zero = TriFalse, TriTrue
+	}
+	var out []Cond
+	open := false // one of out is not a constant
+	for _, c := range cs {
+		t, ok := constOf(c)
+		switch {
+		case ok && t == zero:
+			return CondTri(zero)
+		case ok && t == unit:
+			continue
+		}
+		out, open = append(out, c), open || !ok
+	}
+	if len(out) > 0 && !open { // NULLs only
+		return CondTri(TriUnknown)
+	}
+	return Cond{op: op, subs: out}
+}
+
 // CondUnless is the condition that allow holds and deny is definitely false: a record whose deny field is empty (NULL) is denied.
 // The deny side holds no Exists and no Unless; Scope refuses one.
 func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{allow, deny}} }
@@ -228,6 +280,10 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 				return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
 			}
 		}
+		if c.op == Null {
+			fs = append(fs, Where{Cmp: Null})
+			continue
+		}
 		if c.op == Outer {
 			w, err := r.outerAtom(c, size)
 			if err != nil {
@@ -251,19 +307,25 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 		if err != nil {
 			return nil, err
 		}
-		if c.op == In && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
+		if c.op == IsNull || c.op == NotNull {
+			fs = append(fs, Where{Field: c.field, Type: t, Cmp: c.op})
+			continue
+		}
+		base, _ := c.op.Base()
+		list := Cmps[base].List
+		if list && (len(c.vals) == 0 && depth == 0 || len(c.vals) > MaxIn) { // inside a tree an empty In is FALSE, as in the Lean law; at the top it is a mistake of the caller
 			return nil, fmt.Errorf("the scope asks %s.%s to be in a list of %d values: one to %d", r.Name, c.field, len(c.vals), MaxIn)
 		}
 		vals := make([]any, len(c.vals))
 		for i, v := range c.vals {
 			x, ok := recordValue(t, v)
-			if !ok {
+			if !ok && (v != nil || !list) { // a nil in a list is SQL's NULL
 				return nil, fmt.Errorf("the scope gives %s.%s the value %v (%T), which is not %s", r.Name, c.field, v, v, Types[t].Form)
 			}
 			vals[i] = x
 		}
 		f := Where{Field: c.field, Type: t, Cmp: c.op}
-		if c.op == In {
+		if list {
 			f.Value = vals
 		} else {
 			f.Value = vals[0]
@@ -365,6 +427,7 @@ func (r Resource) fieldCmp(name string, op Cmp) (Type, bool, error) {
 	if t == JSON {
 		return 0, false, fmt.Errorf("the scope names %s.%s, a JSON field: no comparison reads one", r.Name, name)
 	}
+	op, _ = op.Base()
 	if !Cmps[op].Allows(t, enum, name == "created_by" || name == "updated_by") {
 		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, name)
 	}
@@ -428,70 +491,116 @@ func recordValue(t Type, v any) (any, bool) {
 	return ParamValue(t, s)
 }
 
-// Matches says whether rec satisfies every filter; a field that is NULL satisfies nothing, which for a tree of Any and All (no
-// Not) is what SQL's three-valued logic decides too. The one exception is the deny side of an Unless: a NULL there is unknown, and
-// the record is kept only when the deny side is definitely false (SQL's (D) IS FALSE). It is the one place a filter is tested in memory: a Store keeps its own
-// list, and the engine uses this for the record it has in hand. An Exists asks tx, so tx may be nil only for filters that have none;
-// the answer is that of a List with the same filters, deleted records out.
+// Matches says whether every filter is TRUE on rec. It is the one place a filter is tested in memory: a Store keeps its own list, and
+// the engine uses this for the record it has in hand. An Exists asks tx, so tx may be nil only for filters that have none; the answer is
+// that of a List with the same filters, deleted records out.
 func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
 	for _, f := range fs {
-		if ok, err := holds(tx, f, rec); err != nil || !ok {
+		if t, err := Eval(tx, f, rec); err != nil || t != TriTrue {
 			return false, err
 		}
 	}
 	return true, nil
 }
 
-func holds(tx Tx, f Where, rec Record) (bool, error) {
+// Tri is a three-valued answer, as SQL's, in the order Kleene's logic gives: an Any is the greatest of its parts, an All the least.
+type Tri int
+
+const (
+	TriFalse Tri = iota
+	TriUnknown
+	TriTrue
+)
+
+func triOf(b bool) Tri {
+	if b {
+		return TriTrue
+	}
+	return TriFalse
+}
+
+// Eval is the value of f on rec, what SQL says of the same filter: a comparison with a NULL is unknown, an empty In false and an empty
+// NotIn true, an Any of none false and an All of none true, an Exists never unknown, and an Unless its allow side when the deny side is
+// definitely false, else false.
+func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 	switch f.Cmp {
-	case Any:
+	case Any, All:
+		out, last := TriFalse, TriTrue // last is the value that decides the node alone
+		if f.Cmp == All {
+			out, last = TriTrue, TriFalse
+		}
 		for _, s := range f.Sub {
-			if ok, err := holds(tx, s, rec); err != nil || ok {
-				return ok, err
+			t, err := Eval(tx, s, rec)
+			switch {
+			case err != nil:
+				return TriFalse, err
+			case t == last:
+				return t, nil
+			case t == TriUnknown:
+				out = t
 			}
 		}
-		return false, nil
-	case All:
-		return Matches(tx, f.Sub, rec)
+		return out, nil
 	case Unless:
 		if len(f.Sub) != 2 {
-			return false, errors.New("an Unless needs an allow side and a deny side")
+			return TriFalse, errors.New("an Unless needs an allow side and a deny side")
 		}
-		if ok, err := holds(tx, f.Sub[0], rec); err != nil || !ok {
-			return false, err
+		a, err := Eval(tx, f.Sub[0], rec)
+		if err != nil || a == TriFalse {
+			return TriFalse, err
 		}
-		d, err := deny(f.Sub[1], rec)
-		return d == triFalse, err
+		if d, err := Eval(tx, f.Sub[1], rec); err != nil || d != TriFalse {
+			return TriFalse, err
+		}
+		return a, nil
 	case Outer:
-		return false, errors.New("an Outer is read inside an Exists, bound to a record")
+		return TriFalse, errors.New("an Outer is read inside an Exists, bound to a record")
 	case Exists:
 		filters := []Where{{Cmp: All, Sub: bindOuter(f.Sub, rec)}}
 		if f.Field != "" {
 			id, _ := rec["id"].(string)
 			if id == "" { // a record with no id has nothing that points at it
-				return false, nil
+				return TriFalse, nil
 			}
 			filters = slices.Insert(filters, 0, Where{Field: f.Field, Type: Ref, Cmp: Eq, Value: id})
 		}
 		if tx == nil {
-			return false, errors.New("an Exists needs the transaction")
+			return TriFalse, errors.New("an Exists needs the transaction")
 		}
 		recs, err := tx.List(f.Resource, Query{
 			Filters:   filters,
 			SortField: "created_at", SortType: Time, Limit: 1,
 		})
-		return len(recs) > 0, err
+		return triOf(len(recs) > 0), err
+	case Null:
+		return TriUnknown, nil
+	case IsNull:
+		return triOf(rec[f.Field] == nil), nil
+	case NotNull:
+		return triOf(rec[f.Field] != nil), nil
 	}
-	v := rec[f.Field]
-	if v == nil {
-		return false, nil
+	base, neg := f.Cmp.Base()
+	op, ok := Cmps[base]
+	if !ok {
+		return TriFalse, fmt.Errorf("cannot judge %q by %q", f.Field, f.Cmp)
 	}
-	op := Cmps[f.Cmp]
-	if !op.List {
-		return op.Holds(Compare(f.Type, v, f.Value)), nil
+	want := []any{f.Value}
+	if op.List {
+		want, _ = f.Value.([]any)
 	}
-	xs, _ := f.Value.([]any)
-	return slices.ContainsFunc(xs, func(x any) bool { return op.Holds(Compare(f.Type, v, x)) }), nil
+	v, out := rec[f.Field], TriFalse
+	for _, x := range want {
+		switch {
+		case v == nil || x == nil:
+			out = max(out, TriUnknown)
+		case op.Holds(Compare(f.Type, v, x)):
+			out = TriTrue
+		}
+	}
+	if neg {
+		out = TriTrue - out
+	}
+	return out, nil
 }
 
 // bindOuter is ws with each Outer atom turned into a comparison with the value rec holds, as a constant: the write of a record reads
@@ -514,51 +623,6 @@ func bindOuter(ws []Where, rec Record) []Where {
 		out[i] = w
 	}
 	return out
-}
-
-// tri is a three-valued answer, as SQL's: the deny side of an Unless is judged in it.
-type tri int
-
-const (
-	triFalse tri = iota
-	triUnknown
-	triTrue
-)
-
-// deny judges a filter of the deny side of an Unless in Kleene's logic: an atom on a NULL is unknown, an empty In false, Any is the
-// greatest and All the least of its parts (none: false and true), as SQL's OR and AND.
-func deny(f Where, rec Record) (tri, error) {
-	switch f.Cmp {
-	case Any, All:
-		out := triFalse
-		if f.Cmp == All {
-			out = triTrue
-		}
-		for _, s := range f.Sub {
-			d, err := deny(s, rec)
-			if err != nil {
-				return triUnknown, err
-			}
-			if f.Cmp == Any {
-				out = max(out, d)
-			} else {
-				out = min(out, d)
-			}
-		}
-		return out, nil
-	case Exists, Unless:
-		return triUnknown, errors.New("the deny side of an Unless holds no Exists and no Unless")
-	}
-	if xs, _ := f.Value.([]any); Cmps[f.Cmp].List && len(xs) == 0 {
-		return triFalse, nil
-	}
-	if rec[f.Field] == nil {
-		return triUnknown, nil
-	}
-	if ok, _ := holds(nil, f, rec); ok {
-		return triTrue, nil
-	}
-	return triFalse, nil
 }
 
 type readerKey struct{}

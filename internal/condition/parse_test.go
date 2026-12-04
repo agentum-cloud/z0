@@ -84,7 +84,7 @@ func TestParseTable(t *testing.T) {
 		{"in not a list", `{"field":"a","in":3}`, []pc{{"/in", FaultWrongType}}},
 		{"in over cap", list(201), []pc{{"/in", FaultListTooLong}}},
 		{"list value", `{"field":"a","eq":[1]}`, []pc{{"/eq", FaultNotScalar}}},
-		{"null value", `{"field":"a","eq":null}`, []pc{{"/eq", FaultNotScalar}}},
+		{"null value", `{"field":"a","gt":null}`, []pc{{"/gt", FaultNotScalar}}},
 		{"object value", `{"field":"a","eq":{"x":1}}`, []pc{{"/eq", FaultNotScalar}}},
 		{"object value two members", `{"field":"a","eq":{"ref":"$a.b","now":"1h"}}`, []pc{{"/eq", FaultNotScalar}}},
 		{"nested list in in", `{"field":"a","in":[[1]]}`, []pc{{"/in/0", FaultNotScalar}}},
@@ -165,7 +165,7 @@ func TestAtomAloneEqualsAtomInNode(t *testing.T) {
 		`"eq":5`, `"gt":500.00`, `"lte":"x"`, `"eq":true`, `"in":["create","ship"]`, `"in":[{"ref":"$actor.id"}]`,
 		`"eq":{"ref":"$request.action"}`, `"gte":{"now":"-72h"}`, `"lt":{"now":"1h30m"}`,
 		// faults
-		`"eq":1,"gt":2`, `"like":1`, `"in":[]`, `"in":3`, `"eq":[1]`, `"eq":null`, `"eq":{"x":1}`, `"eq":{"ref":"$a"}`,
+		`"eq":1,"gt":2`, `"like":1`, `"in":[]`, `"in":3`, `"eq":[1]`, `"eq":null`, `"gt":null`, `"eq":{"x":1}`, `"eq":{"ref":"$a"}`,
 		`"gt":{"now":"-3d"}`, `"not":1`, `"in":[[1]]`, `"eq":"a\u0000"`,
 	}
 	for _, a := range atoms {
@@ -225,7 +225,7 @@ func TestErrorJSON(t *testing.T) {
 	_, err := ParseNode([]byte(`{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"}]}`))
 	b, _ := json.Marshal(err)
 	want := `{"errors":[{"field":"/all/0/eq","code":"duplicate_key","detail":"the member \"eq\" is given twice"},` +
-		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, in, gt, gte, lt, lte, all, any or exists"}]}`
+		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, all, any or exists"}]}`
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", b, want)
 	}

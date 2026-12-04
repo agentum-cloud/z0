@@ -198,6 +198,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"ScopeUnless":         scopeUnlessKeepsWhatTheDenyDoesNotDeny,
 		"BoundCondition":      boundConditionMatchesStore,
 		"BoundConditionEdges": boundConditionEdges,
+		"TwoValuedDenyBreaks": twoValuedDenyBreaks,
 		"UnknownOp":           unknownOp,
 		"Unique":              unique,
 		"UniqueTuple":         uniqueTuple,

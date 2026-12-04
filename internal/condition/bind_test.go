@@ -216,9 +216,9 @@ func TestBindRefuses(t *testing.T) {
 	}
 }
 
-// A NULL from a step that ran binds to a condition that is false, never a value of Go's zero kind, and a NULL in an in list matches
+// A NULL from a step that ran binds to a condition that is never true, never a value of Go's zero kind, and a NULL in an in list matches
 // nothing; a declared field absent from a record is NULL too.
-func TestNullBindsFalse(t *testing.T) {
+func TestNullBindsNull(t *testing.T) {
 	rec := map[string]any{"count": json.Number("0"), "region": "", "flag": false, "owner": "11111111-1111-4111-8111-111111111111"}
 	e := env(map[string]any{"region": nil}, map[string]any{}, nil)
 	for _, doc := range []string{

@@ -13,7 +13,7 @@ import (
 )
 
 // A Condition is a [Filter] written as data: a JSON tree of the nodes of a scope, {"field": "amount", "gt": 500} for an atom (one
-// of eq, in, gt, gte, lt, lte), {"all": [...]} and {"any": [...]} for a group, {"exists": {"resource": ..., "field": ..., "where":
+// of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks; the field is the record's, or "$request.f" or "$actor.f"), {"all": [...]} and {"any": [...]} for a group, {"exists": {"resource": ..., "field": ..., "where":
 // [...]}} for an [Exists], whose values are JSON literals, references to the values of a run ({"ref": "$trigger.amount"}) or an
 // offset of the instant of the request ({"now": "-72h"}). It is read by [ParseCondition], which reports every fault of the document
 // at its JSON pointer; it holds no [Filter] until it is bound. It is Experimental.
@@ -25,7 +25,7 @@ type ConditionError = condition.Error
 
 // ParseCondition reads a condition. A document that is not JSON, has a repeated member name, has two operators in one node, says
 // not, has an empty group, nests deeper than a scope does (4), holds more than 64 nodes or 8 exists, has an in list of more than 200
-// values, or has a value that is a list, an object or null, is refused with a *[ConditionError] listing every fault, and no more
+// values, or has a value that is a list, an object or null (but of an eq or a ne), is refused with a *[ConditionError] listing every fault, and no more
 // than 256 KiB of it is read.
 func ParseCondition(data []byte) (Condition, error) {
 	n, err := condition.ParseNode(data)
@@ -132,7 +132,8 @@ func (c Condition) Check(d Decl, mode Mode) error {
 // Bind turns the condition into a [Filter]: every reference is read from env and every now is env.At plus its offset, so the filter
 // holds constants only, judged by the same evaluator as any other. A fault is an error of the run (a *[ConditionError] with the codes
 // unknown_path, step_not_run, kind_mismatch, secret_field, exists_in_flow, value_not_scalar, scale_exceeded), never a filter that is
-// false; a NULL from a step that ran binds to a filter no record satisfies, and a NULL in an in list matches nothing. Bind again for every
+// false. A NULL stays NULL, as in SQL: a comparison with it is neither TRUE nor FALSE, so it matches no record and denies on the deny side
+// of an Unless. Bind again for every
 // judgement: a bound filter belongs to one At and one run.
 func (c Condition) Bind(env Env) (Filter, error) {
 	if c.n == nil {
