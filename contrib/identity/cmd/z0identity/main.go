@@ -120,25 +120,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
-	if cmd == "mfa reset" {
-		id, err := identity.ResetSecondFactor(ctx, pool, *email)
-		if err != nil {
+	if cmd == "user add" || cmd == "mfa reset" {
+		if err := userCommand(ctx, pool, cmd, *email, password, stdout, stderr); err != nil {
 			return fail(err)
 		}
-		operator := "unknown"
-		if u, err := user.Current(); err == nil {
-			operator = u.Username
-		}
-		slog.New(slog.NewTextHandler(stderr, nil)).Warn("identity: the second factor of a user was removed", "user", id, "operator", operator)
-		_, _ = fmt.Fprintln(stdout, "mfa reset ok", id)
-		return 0
-	}
-	if cmd == "user add" {
-		a, err := identity.AddUser(ctx, pool, *email, password)
-		if err != nil {
-			return fail(err)
-		}
-		_, _ = fmt.Fprintln(stdout, "created user", a.ID, a.Email)
 		return 0
 	}
 	kek, err := hex.DecodeString(getenv("Z0_IDENTITY_KEK"))
@@ -170,6 +155,28 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	_, _ = fmt.Fprintln(stdout, cmd, "ok", kid)
 	return 0
+}
+
+// userCommand is user add, or mfa reset: it removes the second factor of a person and logs who did it.
+func userCommand(ctx context.Context, pool *pgxpool.Pool, cmd, email, password string, stdout, stderr io.Writer) error {
+	if cmd == "user add" {
+		a, err := identity.AddUser(ctx, pool, email, password)
+		if err == nil {
+			_, _ = fmt.Fprintln(stdout, "created user", a.ID, a.Email)
+		}
+		return err
+	}
+	id, err := identity.ResetSecondFactor(ctx, pool, email)
+	if err != nil {
+		return err
+	}
+	operator := "unknown"
+	if u, err := user.Current(); err == nil {
+		operator = u.Username
+	}
+	slog.New(slog.NewTextHandler(stderr, nil)).Warn("identity: the second factor of a user was removed", "user", id, "operator", operator)
+	_, _ = fmt.Fprintln(stdout, "mfa reset ok", id)
+	return nil
 }
 
 // addClient makes the client and prints its id, and its secret the one time it can be read.
