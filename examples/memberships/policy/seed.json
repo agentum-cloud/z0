@@ -279,41 +279,5 @@
    ],
    "title": "Memberships: only the admin reads or changes them"
   }
- ],
- "templates": [
-  {
-   "name": "z0/person-only",
-   "parameters": {
-    "admins": [
-     "admin"
-    ],
-    "anyone": false
-   },
-   "version": 2
-  },
-  {
-   "name": "z0/team",
-   "parameters": {
-    "actions": [
-     "create",
-     "get",
-     "list",
-     "patch",
-     "update"
-    ],
-    "active_field": "active",
-    "manager_actions": [
-     "delete",
-     "restore"
-    ],
-    "managers": true,
-    "members": "membership",
-    "person_field": "user",
-    "resource": "doc",
-    "role_field": "role",
-    "team_field": "team_id"
-   },
-   "version": 1
-  }
  ]
 }

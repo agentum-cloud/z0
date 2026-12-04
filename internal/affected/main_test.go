@@ -62,7 +62,7 @@ var fakePkgs = []Pkg{
 }
 
 var fakeMods = []Mod{
-	{Dir: "contrib/casbin", Deps: []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}},
+	{Dir: "contrib/oidc", Deps: []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}},
 	{Dir: "contrib/identity", Deps: []string{".", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}},
 	{Dir: "examples/identity", Deps: []string{".", "contrib/identity", "internal/rest", "internal/engine", "internal/model", "internal/postgres", "internal/explorer"}},
 }
@@ -85,7 +85,7 @@ func rels(l []string) []string {
 
 // TestSelect names, for each change, what is skipped; everything else runs.
 func TestSelect(t *testing.T) {
-	const allMods = "contrib/casbin contrib/identity examples/identity"
+	const allMods = "contrib/identity contrib/oidc examples/identity"
 	for _, c := range []struct{ name, changed, skipPkgs, runMods string }{
 		{"nothing", "", "internal/affected internal/explorer internal/generate internal/mcp internal/migrate internal/model internal/outbox internal/postgres internal/memstore internal/engine internal/rest internal/storetest internal/repo . cmd/z0 internal/probe internal/xprobe", ""},
 		{"model: its importers and the tree readers", "internal/model/x.go", "internal/explorer", allMods},
@@ -102,7 +102,7 @@ func TestSelect(t *testing.T) {
 		{"the example alone", "examples/identity/e2e_test.go", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "examples/identity"},
 		{"identity runs cmd/z0 generate", "cmd/z0/main.go", ". internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", "contrib/identity"},
 		{"identity runs the generator", "internal/generate/g.go", "internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", "contrib/identity"},
-		{"a module's go.mod stays in the module", "contrib/casbin/go.mod", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "contrib/casbin"},
+		{"a module's go.mod stays in the module", "contrib/oidc/go.mod", "internal/affected internal/engine internal/explorer internal/generate internal/mcp internal/memstore internal/migrate internal/model internal/outbox internal/postgres internal/rest internal/storetest . cmd/z0 internal/probe internal/xprobe", "contrib/oidc"},
 		{"a deleted file counts", "internal/rest/gone.go", "internal/engine internal/explorer internal/memstore internal/outbox internal/postgres internal/storetest internal/probe internal/xprobe", allMods},
 		{"go.mod", "go.mod", "", allMods},
 		{"go.sum", "go.sum", "", allMods},

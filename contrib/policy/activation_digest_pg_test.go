@@ -31,7 +31,7 @@ func checkedAndApproved(t *testing.T) (l *lc, v2 string, runs *int) {
 	return l, v2, runs
 }
 
-// With the digests of its inputs the same, the activation keeps the verdict the check stored: the search does not run again.
+// With the digests of its inputs the same, the activation keeps the verdict the check stored: the check does not run again.
 func TestActivationKeepsTheStoredVerdictWhenTheDigestsOfItsInputsAreTheSame(t *testing.T) {
 	l, v2, runs := checkedAndApproved(t)
 	before := *runs

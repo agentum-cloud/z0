@@ -100,8 +100,8 @@ func toMeta(m Meta) lifecycle.Meta {
 }
 
 // classify is the class of a change of the active document into the candidate's: meta when a meta row differs, ordinary when no table row
-// does, narrows when the tables are the same and a key was made high impact, and widens otherwise. No analyzer reads a change of the tables:
-// whatever it does, it is judged as widening.
+// does, narrows when the tables are the same and a key was made high impact, and widens otherwise. The tables are only compared for equality:
+// whatever a change of them does, it is judged as widening.
 func classify(active []byte, candidate any) lifecycle.Class {
 	b, err := json.Marshal(candidate)
 	if err != nil {

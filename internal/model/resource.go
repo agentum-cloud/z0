@@ -59,10 +59,6 @@ type Resource struct {
 // Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural.
 type Inbound struct{ Name, From, Plural, Field string }
 
-// GrantNames are the names, singular and plural, that no resource may take: the grants of actions, the delegations and the approvals
-// z0 keeps for itself, as the catalogue is the vocabulary of what a grant allows.
-var GrantNames = []string{"grant", "grants", "delegation", "delegations", "approval", "approvals"}
-
 // reserved are the names of links every record has.
 var reserved = []string{"self", "collection"}
 
@@ -331,12 +327,6 @@ func ValidateAll(rs []Resource) error {
 		if r.Plural == "batch" || r.Plural == "mcp" || r.Plural == "healthz" {
 			ps = append(ps, bad(r.Name, "", "resource %q: the plural %q is a path of z0 itself (the batch of operations, the MCP endpoint, the liveness probe)", r.Name, r.Plural))
 			ok[i] = false
-		}
-		for _, n := range slices.Compact([]string{r.Name, r.Plural}) { // type GRANTS: one name, one problem
-			if slices.Contains(GrantNames, n) {
-				ps = append(ps, bad(r.Name, "", "resource %q: the name %q is one z0 keeps for its grants, delegations and approvals (%s)", r.Name, n, strings.Join(GrantNames, " ")))
-				ok[i] = false
-			}
 		}
 		if names[r.Name] || plurals[r.Plural] {
 			ps = append(ps, bad(r.Name, "", "resource %q: name or plural %q already used", r.Name, r.Plural))

@@ -5,7 +5,6 @@ package policy
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -40,13 +39,6 @@ func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
-}
-
-// colsI is the columns of the widening tests with one on $request.internal in place of the second amount.
-var colsI = strings.Replace(colsW, `{"key":"amount2","title":"A2","source":"record","field":"amount"}`, `{"key":"internal","title":"Internal","source":"$request","field":"internal"}`, 1)
-
-func docI(rows ...string) string {
-	return lintDoc(tbl("orders", "order", colsI, "["+strings.Join(rows, ",")+"]"))
 }
 
 // A deny row on $request.internal is one the request alone decides: it refuses the engine's own request whatever its token, and no other.

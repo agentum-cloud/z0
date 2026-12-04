@@ -1,5 +1,5 @@
-// The provider asked THROUGH the real policy engine: a z0 app with identity and contrib/policy, whose consent and client registration are rows of
-// the shipped templates z0/consent and z0/clients (testdata/seed.json, made by `z0policy expand`), never Go. Needs PostgreSQL (Z0_TEST_PG, default
+// The provider asked THROUGH the real policy engine: a z0 app with identity and contrib/policy, whose consent and client registration are rows of data
+// (testdata/seed.json), never Go. Needs PostgreSQL (Z0_TEST_PG, default
 // 127.0.0.1:5464); the test is skipped when none answers, and fails when Z0_REQUIRE_PG is set.
 package main
 
@@ -471,7 +471,6 @@ func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *tes
 func TestWithNoRuleForGrantsEveryConsentIsRefused(t *testing.T) {
 	r := newRig(t, func(doc map[string]any) {
 		doc["tables"] = slices.DeleteFunc(doc["tables"].([]any), func(x any) bool { return x.(map[string]any)["key"] == "consent-oauth_grant" })
-		doc["templates"] = slices.DeleteFunc(doc["templates"].([]any), func(x any) bool { return x.(map[string]any)["name"] == "z0/consent" })
 	})
 	for _, c := range []struct {
 		name    string

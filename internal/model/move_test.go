@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// TestEveryOpIsReservedForMoves: a move and an action are one string to a Rule and to Casbin, so a constant of type Op that
+// TestEveryOpIsReservedForMoves: a move and an action are one string to a Rule, so a constant of type Op that
 // policy.go gains must be in Ops, and so in ReservedMoves. The constants are read from the source, so a new one cannot be missed.
 func TestEveryOpIsReservedForMoves(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "policy.go", nil, 0)

@@ -34,16 +34,16 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const all = "contrib/casbin contrib/oidc contrib/identity contrib/settings contrib/storage-s3 contrib/policy contrib/flow examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/flow examples/memberships examples/relations examples/settings-approval"
+	const all = "contrib/oidc contrib/identity contrib/settings contrib/storage-s3 contrib/policy contrib/flow examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/flow examples/memberships examples/relations examples/settings-approval"
 	for _, c := range []struct {
 		name, planned, broken string
 		fails                 bool
 	}{
-		{"one planned, broken", "contrib/casbin", "contrib/casbin", true},
-		{"three planned, the first broken", "contrib/casbin contrib/identity examples/identity", "contrib/casbin", true},
-		{"three planned, the middle broken", "contrib/casbin contrib/identity examples/identity", "contrib/identity", true},
-		{"three planned, the last broken", "contrib/casbin contrib/identity examples/identity", "examples/identity", true},
-		{"three planned, a module that is not planned broken", "contrib/casbin contrib/identity examples/identity", "contrib/oidc", false},
+		{"one planned, broken", "contrib/oidc", "contrib/oidc", true},
+		{"three planned, the first broken", "contrib/oidc contrib/identity examples/identity", "contrib/oidc", true},
+		{"three planned, the middle broken", "contrib/oidc contrib/identity examples/identity", "contrib/identity", true},
+		{"three planned, the last broken", "contrib/oidc contrib/identity examples/identity", "examples/identity", true},
+		{"three planned, a module that is not planned broken", "contrib/oidc contrib/identity examples/identity", "contrib/settings", false},
 		{"none planned, one broken", "", "contrib/identity", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

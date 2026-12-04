@@ -44,14 +44,6 @@ func exampleDoc(t *testing.T, tables, meta string, admins ...string) (Document, 
 	return d, b
 }
 
-func names(ns ...string) []any {
-	out := make([]any, len(ns))
-	for i, n := range ns {
-		out[i] = n
-	}
-	return out
-}
-
 // tplCatalogue is a catalogue the examples are checked against: hand built, with the resources of each example's own words.
 func tplCatalogue(extra ...string) Catalogue {
 	std := []string{"read", "get", "list", "create", "update", "patch", "delete", "restore"}
@@ -136,11 +128,3 @@ func edit(t *testing.T, b []byte, fn func(m map[string]any)) Document {
 	}
 	return d
 }
-
-// colsW is colsL, the columns of the tests of the sources.
-var colsW = strings.Replace(cols, `{"key":"writers"`, `{"key":"amount2","title":"A2","source":"record","field":"amount"},
- {"key":"token","title":"Token","source":"$request","field":"token"},
- {"key":"scopes","title":"Scopes","source":"$request","field":"scopes"},
- {"key":"via","title":"Via","source":"$actor","field":"via"},
- {"key":"present","title":"Present","source":"$actor","field":"present"},
- {"key":"writers"`, 1)

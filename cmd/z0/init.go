@@ -156,22 +156,6 @@ func requiresPolicy(file string) bool {
 	return false
 }
 
-// goMod finds the go.mod of the module dir is in: dir or the nearest parent that has one.
-func goMod(dir string) string {
-	abs, err := filepath.Abs(dir)
-	for err == nil {
-		if _, err := os.Stat(filepath.Join(abs, "go.mod")); err == nil {
-			return filepath.Join(abs, "go.mod")
-		}
-		next := filepath.Dir(abs)
-		if next == abs {
-			break
-		}
-		abs = next
-	}
-	return filepath.Join(dir, "go.mod")
-}
-
 // noPolicyModule is the refusal of a module that does not require the policy module, with the line to run.
 func noPolicyModule() refusal {
 	return refusal("go.mod does not require " + policyModule + ": run `go get " + policyModule + "` first (nothing is downloaded by z0): nothing written")

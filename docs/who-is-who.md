@@ -87,7 +87,6 @@ ann in teams A and B, bob in A, mona managing A:
 | A membership resource, read by the rule | The app decides who belongs where, and it changes at runtime. The default. |
 | A token claim (`PrincipalFrom`, `Claims`) | Your identity provider already holds a coarse role or group (`groups`, `org_id`) and you trust its token ([auth.md](auth.md)). |
 | Token scopes | A token is limited to some actions whoever carries it: a key for a script, an agent ([policy.md](policy.md), "Scopes"). |
-| Casbin (`contrib/casbin`) | A team already writes its rules as a Casbin model ([policy.md](policy.md), "Another engine"). |
 
 ## The leaver
 

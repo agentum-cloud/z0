@@ -141,26 +141,5 @@
         }
       ]
     }
-  ],
-  "templates": [
-    {
-      "name": "z0/owner-only",
-      "parameters": {
-        "resources": [
-          "task"
-        ]
-      },
-      "version": 1
-    },
-    {
-      "name": "z0/person-only",
-      "parameters": {
-        "admins": [
-          "ann",
-          "bob"
-        ]
-      },
-      "version": 2
-    }
   ]
 }

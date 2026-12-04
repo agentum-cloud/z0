@@ -40,7 +40,7 @@ func widens(string, map[string]any, map[string]any) lifecycle.Class { return lif
 
 // deciders are the resources of the other modules whose decision moves the meta rows judge ([DecisionMoves]). A pending change of a setting
 // exists only for a high-impact key (a write of any other is in force at once), so every confirm is judged as a change that widens: the class
-// a high-impact change needs, whose need and apart the shipped meta templates set. A flow version's moves are judged by the class of what they do:
+// a high-impact change needs, whose need and apart the meta rows set. A flow version's moves are judged by the class of what they do:
 // publish, activate and adopt widen, retire, discard and renew narrow ([flowClass]); none of the moves of a flow gathers confirmations, so a class that
 // asks more than one refuses them all.
 var deciders = map[string]decider{

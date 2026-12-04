@@ -246,25 +246,5 @@
    ],
    "title": "Settings reveal: the value of a redacted setting needs the reveal scope"
   }
- ],
- "templates": [
-  {
-   "name": "z0/person-only",
-   "parameters": {
-    "admins": [
-     "alice",
-     "bob"
-    ],
-    "anyone": false
-   },
-   "version": 2
-  },
-  {
-   "name": "z0/settings-approval",
-   "parameters": {
-    "resource": "setting"
-   },
-   "version": 2
-  }
  ]
 }

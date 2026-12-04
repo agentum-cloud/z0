@@ -5,11 +5,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"go/parser"
 	"go/token"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -52,57 +54,59 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// stubExpand replaces the offline command of the policy module by one that records the spec it was given and returns a small document.
-func stubExpand(t *testing.T) *[]byte {
-	t.Helper()
-	var got []byte
-	old := expand
-	expand = func(_ string, spec []byte) ([]byte, error) { got = spec; return []byte(`{"schema":1}`), nil }
-	t.Cleanup(func() { expand = old })
-	return &got
-}
-
-// TestInitWritesTheSeedAsTheExpansionOfTheTemplates: the seed is what the offline command printed for owner-only on the generated
-// resource plus the meta template chosen (person-only by default), and the generated code holds no rule and no devNoLogin.
-func TestInitWritesTheSeedAsTheExpansionOfTheTemplates(t *testing.T) {
+// TestInitWritesTheSeedOfTheMetaChosen: the seed is the owner-only rows on the generated resource plus the meta rows chosen (person-only by
+// default), "who" names the admins and -anyone names none, and the generated code holds no rule and no devNoLogin.
+func TestInitWritesTheSeedOfTheMetaChosen(t *testing.T) {
 	t.Setenv("Z0_OWNER", "ann")
-	spec := stubExpand(t)
-	for meta, want := range map[string]string{"": "z0/person-only", "four-eyes": "z0/four-eyes", "policy-admin": "z0/policy-admin"} {
+	for _, c := range []struct {
+		args        []string
+		who         string // the "who" of meta, joined
+		widens      int    // approvals a widening change needs
+		personMoves bool   // whether activate is a person's move
+	}{
+		{nil, "ann", 1, true},
+		{[]string{"-meta", "four-eyes", "-owner", "ann", "-owner", "bob", "-owner", "cat"}, "ann bob cat", 2, true},
+		{[]string{"-meta", "policy-admin", "-anyone"}, "", 1, false},
+	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		args := []string{"init", dir}
-		if meta != "" {
-			args = []string{"init", "-meta", meta, "-owner", "ann", "-owner", "bob", "-owner", "cat", dir}
-		}
 		var out bytes.Buffer
-		if code := run(args, &out, io.Discard); code != 0 {
-			t.Fatalf("%q: exit %d", meta, code)
+		if code := run(append(append([]string{"init"}, c.args...), dir), &out, io.Discard); code != 0 {
+			t.Fatalf("%v: exit %d", c.args, code)
 		}
-		if !strings.Contains(string(*spec), `"z0/owner-only"`) || !strings.Contains(string(*spec), want) {
-			t.Errorf("%q: the spec was %s", meta, *spec)
+		var seed struct {
+			Meta struct {
+				Who        []string                      `json:"who"`
+				PersonOnly []string                      `json:"person_only"`
+				Classes    map[string]struct{ Need int } `json:"classes"`
+			} `json:"meta"`
+			Tables []struct{ Key string } `json:"tables"`
 		}
-		if seed, err := os.ReadFile(filepath.Join(dir, "policy", "seed.json")); err != nil || string(seed) != "{\"schema\":1}\n" {
-			t.Errorf("%q: seed %q, %v", meta, seed, err)
+		b, err := os.ReadFile(filepath.Join(dir, "policy", "seed.json"))
+		if err == nil {
+			err = json.Unmarshal(b, &seed)
+		}
+		if err != nil || len(seed.Tables) != 1 || seed.Tables[0].Key != "owner-only-invoice" || strings.Join(seed.Meta.Who, " ") != c.who ||
+			seed.Meta.Classes["widens"].Need != c.widens || slices.Contains(seed.Meta.PersonOnly, "policy.activate") != c.personMoves {
+			t.Errorf("%v: seed %s, %v", c.args, b, err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "z0", "schema", "owned.go")); err == nil {
-			t.Errorf("%q: init still writes owned.go", meta)
+			t.Errorf("%v: init still writes owned.go", c.args)
 		}
 		if !strings.Contains(out.String(), "a trial with no sign-in is not available until a later release") {
-			t.Errorf("%q: no line about the trial: %q", meta, out.String())
+			t.Errorf("%v: no line about the trial: %q", c.args, out.String())
 		}
 		if src, _ := os.ReadFile(filepath.Join(dir, "z0", "schema", "invoice.go")); strings.Contains(string(src), "Policy") || strings.Contains(string(src), "devNoLogin") {
-			t.Errorf("%q: the schema holds a rule", meta)
+			t.Errorf("%v: the schema holds a rule", c.args)
 		}
 	}
 }
 
-// TestInitWritesNothingWhenTheSeedCannotBeMade: an unknown -meta (exit 2), a failing expansion (exit 1) and an existing policy directory
-// (exit 2) leave the directory as it was.
+// TestInitWritesNothingWhenTheSeedCannotBeMade: an unknown -meta, an existing policy directory and an unknown flag (each exit 2) leave the directory as it was.
 func TestInitWritesNothingWhenTheSeedCannotBeMade(t *testing.T) {
 	t.Setenv("Z0_OWNER", "ann")
-	stubExpand(t)
 	for name, c := range map[string]struct {
 		args []string
 		pre  func(dir string)
@@ -110,7 +114,6 @@ func TestInitWritesNothingWhenTheSeedCannotBeMade(t *testing.T) {
 	}{
 		"unknown meta":    {[]string{"init", "-meta", "open"}, func(string) {}, 2},
 		"policy exists":   {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "policy"), 0o755) }, 2},
-		"expand fails":    {[]string{"init"}, func(string) { expand = func(string, []byte) ([]byte, error) { return nil, io.EOF } }, 1},
 		"flag after args": {[]string{"init", "-nope"}, func(string) {}, 2},
 	} {
 		dir := t.TempDir()
@@ -123,13 +126,9 @@ func TestInitWritesNothingWhenTheSeedCannotBeMade(t *testing.T) {
 	}
 }
 
-// TestInitRefusesAModuleThatDoesNotRequireThePolicyModule: nothing is downloaded or run, exit 2, the exact go get line, nothing written.
+// TestInitRefusesAModuleThatDoesNotRequireThePolicyModule: nothing is downloaded, exit 2, the exact go get line, nothing written.
 func TestInitRefusesAModuleThatDoesNotRequireThePolicyModule(t *testing.T) {
 	t.Setenv("Z0_OWNER", "ann")
-	ran := false
-	old := expand
-	expand = func(string, []byte) ([]byte, error) { ran = true; return nil, nil }
-	t.Cleanup(func() { expand = old })
 	dir := t.TempDir()
 	// a comment and a longer module path that merely starts with the name do not count
 	gomod := "module example.com/shop\n\n// require github.com/agentum-cloud/z0/contrib/policy v0.0.0\nrequire github.com/agentum-cloud/z0/contrib/policy-x v0.0.0\n"
@@ -137,39 +136,14 @@ func TestInitRefusesAModuleThatDoesNotRequireThePolicyModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	var errb bytes.Buffer
-	if code := run([]string{"init", dir}, io.Discard, &errb); code != 2 || ran || countFiles(t, dir) != 1 ||
+	if code := run([]string{"init", dir}, io.Discard, &errb); code != 2 || countFiles(t, dir) != 1 ||
 		!strings.Contains(errb.String(), "run `go get github.com/agentum-cloud/z0/contrib/policy` first") {
-		t.Fatalf("exit %d, expand ran %v, %q", code, ran, errb.String())
-	}
-}
-
-// TestPolicyExpandPrintsWhatTheCommandPrints: `z0 policy expand FILE` writes the bytes of the offline command and nothing else.
-func TestPolicyExpandPrintsWhatTheCommandPrints(t *testing.T) {
-	spec := stubExpand(t)
-	mod := t.TempDir()
-	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(mod)
-	file := filepath.Join(t.TempDir(), "spec.json")
-	if err := os.WriteFile(file, []byte(`{"templates":[]}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if code := run([]string{"policy", "expand", file}, &out, io.Discard); code != 0 || out.String() != `{"schema":1}` || string(*spec) != `{"templates":[]}` {
-		t.Fatalf("exit %d, out %q, spec %q", code, out.String(), *spec)
-	}
-	if code := run([]string{"policy", "expand"}, io.Discard, io.Discard); code != 2 {
-		t.Errorf("no file: exit %d", code)
-	}
-	if code := run([]string{"policy", "expand", file + ".missing"}, io.Discard, io.Discard); code != 1 {
-		t.Errorf("missing file: exit %d", code)
+		t.Fatalf("exit %d, %q", code, errb.String())
 	}
 }
 
 func TestInitExitCodes(t *testing.T) {
 	t.Setenv("Z0_OWNER", "ann")
-	stubExpand(t)
 	write := func(dir, name, content string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
@@ -216,7 +190,6 @@ func TestInitExitCodes(t *testing.T) {
 // TestInitQuotesTheModule: a module path is text from the user's go.mod; main.go keeps it inside its import string.
 func TestInitQuotesTheModule(t *testing.T) {
 	t.Setenv("Z0_OWNER", "ann")
-	stubExpand(t)
 	for _, mod := range []string{"example.com/a/v2", `a"b`, `a\b`, "a`b", `a";import"os`} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+mod+" // c\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644); err != nil {
@@ -281,15 +254,22 @@ func TestInitRequiresPolicyReadsRequireLinesOnly(t *testing.T) {
 	}
 	t.Chdir(t.TempDir())
 	if code := run([]string{"policy", "expand", "-"}, io.Discard, io.Discard); code != 2 {
-		t.Errorf("policy expand in a module without the require: exit %d", code)
+		t.Errorf("init in a module without the require: exit %d", code)
 	}
 }
 
-// TestInitSeveralAdmins: -owner repeats; the seed names all of them, the generated main.go lists the others for the first start, and a template
+// seedOf is the seed init wrote into dir, without white space; "" when there is none.
+func seedOf(dir string) string {
+	b, _ := os.ReadFile(filepath.Join(dir, "policy", "seed.json"))
+	var out bytes.Buffer
+	_ = json.Compact(&out, b)
+	return out.String()
+}
+
+// TestInitSeveralAdmins: -owner repeats; the seed names all of them, the generated main.go lists the others for the first start, and meta rows
 // whose rule needs more admins than were named (four-eyes: 2 approvers apart from the writer = 3) is exit 2 with nothing written and the way out.
 func TestInitSeveralAdmins(t *testing.T) {
 	t.Setenv("Z0_OWNER", "")
-	spec := stubExpand(t)
 	mk := func() string {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644)
@@ -312,8 +292,8 @@ func TestInitSeveralAdmins(t *testing.T) {
 	dir := mk()
 	var out bytes.Buffer
 	if code := run([]string{"init", "-meta", "four-eyes", "-owner", "ann", "-owner", "bob", "-owner", "cat", dir}, &out, io.Discard); code != 0 ||
-		!strings.Contains(string(*spec), `"admins":["ann","bob","cat"]`) || !strings.Contains(out.String(), "changed by: ann, bob, cat") {
-		t.Fatalf("three: exit %d, spec %s, out %q", code, *spec, out.String())
+		!strings.Contains(seedOf(dir), `"who":["ann","bob","cat"]`) || !strings.Contains(out.String(), "changed by: ann, bob, cat") {
+		t.Fatalf("three: exit %d, seed %s, out %q", code, seedOf(dir), out.String())
 	}
 	if src, _ := os.ReadFile(filepath.Join(dir, "main.go")); !strings.Contains(string(src), `var admins = []string{"bob", "cat"}`) {
 		t.Errorf("main.go does not list the other admins")
@@ -337,10 +317,9 @@ func TestInitSeveralAdmins(t *testing.T) {
 }
 
 // TestInitRequiresTheOwner: no owner (neither -owner nor Z0_OWNER), or one that is not a plain actor id, is exit 2 and nothing is written; -owner
-// wins over Z0_OWNER; -anyone names every person in the spec and in the start line, and still needs the owner.
+// wins over Z0_OWNER; -anyone names nobody in the seed and every person in the start line, and still needs the owner.
 func TestInitRequiresTheOwner(t *testing.T) {
 	t.Setenv("Z0_OWNER", "")
-	spec := stubExpand(t)
 	mk := func() string {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0/contrib/policy v0.0.0\n"), 0o644)
@@ -355,11 +334,13 @@ func TestInitRequiresTheOwner(t *testing.T) {
 	}
 	t.Setenv("Z0_OWNER", "env")
 	var out bytes.Buffer
-	if code := run([]string{"init", "-owner", "flag", mk()}, &out, io.Discard); code != 0 || !strings.Contains(string(*spec), `"admins":["flag"]`) {
-		t.Fatalf("-owner: exit %d, spec %s", code, *spec)
+	dir := mk()
+	if code := run([]string{"init", "-owner", "flag", dir}, &out, io.Discard); code != 0 || !strings.Contains(seedOf(dir), `"who":["flag"]`) {
+		t.Fatalf("-owner: exit %d, seed %s", code, seedOf(dir))
 	}
 	out.Reset()
-	if code := run([]string{"init", "-anyone", mk()}, &out, io.Discard); code != 0 || !strings.Contains(string(*spec), `"anyone":true`) || strings.Contains(string(*spec), "admins") || !strings.Contains(out.String(), "-anyone: EVERY person who signs in") {
-		t.Fatalf("-anyone: exit %d, spec %s, out %q", code, *spec, out.String())
+	dir = mk()
+	if code := run([]string{"init", "-anyone", dir}, &out, io.Discard); code != 0 || seedOf(dir) == "" || strings.Contains(seedOf(dir), `"who"`) || !strings.Contains(out.String(), "-anyone: EVERY person who signs in") {
+		t.Fatalf("-anyone: exit %d, seed %s, out %q", code, seedOf(dir), out.String())
 	}
 }

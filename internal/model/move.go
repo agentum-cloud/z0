@@ -12,7 +12,7 @@ import (
 // CodeMoveRefused is the field code of a write that is not a legal step of the moves a resource declares (the 400 invalid_record).
 const CodeMoveRefused = "move_refused"
 
-// ReservedMoves are the names a move may not take: every Op (a Rule and a Casbin policy name a move and an action by one string,
+// ReservedMoves are the names a move may not take: every Op (a Rule names a move and an action by one string,
 // so a move called "list" would be granted by the grant of the list), "read" (the scope "<plural>:read" is the read every
 // scope implies, not a move's), the route words "search" and "batch", and the names "mcp" and "healthz" that a resource may not be called either.
 var ReservedMoves = append(func() (out []string) {

@@ -216,7 +216,7 @@ func populationDigest(people []lifecycle.Present, given bool) string {
 
 // checker names the code that makes a check: the modules of z0 and of this one that the running binary was built from, with their versions
 // and sums, the revision of its tree, the version of the Go toolchain and the modules the check compares through ([checkedModules]). The
-// digests of a report cover its inputs; this covers the check itself, so a release that checks otherwise (another lint rule, another search) never activates on the verdict of the release before it. It is "" when the build does not say
+// digests of a report cover its inputs; this covers the check itself, so a release that checks otherwise never activates on the verdict of the release before it. It is "" when the build does not say
 // (no build information, a development version with no revision, a modified tree): then the whole check runs at every activation.
 // A variable so that a test can say what it is.
 var checker = buildChecker
@@ -267,7 +267,7 @@ func checkerOf(bi *debug.BuildInfo) string {
 }
 
 // storedCheck is the report a check stored on version old when the activation need not run the check again: the digests of its inputs (the
-// document, the version in force and the head of the trail, the catalogue, the principals present, the budget of the search) are what the
+// document, the version in force and the head of the trail, the catalogue, the principals present) are what the
 // report holds, and every one is the same now. ok is false for anything else (a report that is missing, has no such member, was made for
 // other inputs, or holds a finding that refuses), and the activation runs the whole check as it always did: a stale report never activates.
 func storedCheck(ctx context.Context, rd z0.Reader, old map[string]any) (rep map[string]any, hash string, ok bool, err error) {

@@ -482,31 +482,5 @@
    ],
    "title": "Jobs: an actor acts on the jobs of their companies, and writes a job only for a client of the job's own company"
   }
- ],
- "templates": [
-  {
-   "name": "z0/owner-only",
-   "parameters": {
-    "dev_no_login": false,
-    "resources": [
-     "customer",
-     "order",
-     "order_tag",
-     "tag"
-    ]
-   },
-   "version": 1
-  },
-  {
-   "name": "z0/person-only",
-   "parameters": {
-    "admins": [
-     "ann",
-     "bob"
-    ],
-    "anyone": false
-   },
-   "version": 2
-  }
  ]
 }

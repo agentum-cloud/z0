@@ -11,25 +11,6 @@ import (
 	"testing"
 )
 
-type Grant struct{ Schema }
-type Delegation struct{ Schema }
-type Approval struct{ Schema }
-type Pledge struct{ Schema }
-type Lend struct{ Schema }
-type Okay struct{ Schema }
-type GRANTS struct{ Schema }
-
-func (Grant) Fields() []Field      { return []Field{String("n").Optional()} }
-func (Delegation) Fields() []Field { return []Field{String("n").Optional()} }
-func (Approval) Fields() []Field   { return []Field{String("n").Optional()} }
-func (Pledge) Fields() []Field     { return []Field{String("n").Optional()} }
-func (Lend) Fields() []Field       { return []Field{String("n").Optional()} }
-func (GRANTS) Fields() []Field     { return []Field{String("n").Optional()} }
-func (Okay) Fields() []Field       { return []Field{String("n").Optional()} }
-func (Pledge) Plural() string      { return "grants" }
-func (Lend) Plural() string        { return "delegations" }
-func (Okay) Plural() string        { return "approvals" }
-
 func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	ops, err := Operations([]Interface{Purchase{}})
 	if err != nil {
@@ -111,24 +92,6 @@ func TestOperationsRefusesWhatNewRefuses(t *testing.T) {
 	_, got := Operations(bad)
 	if want == nil || got == nil || got.Error() != want.Error() {
 		t.Errorf("Operations: %v, New: %v", got, want)
-	}
-}
-
-func TestAGrantNameIsKeptForZ0(t *testing.T) {
-	for name, s := range map[string]Interface{"grant": Grant{}, "delegation": Delegation{}, "approval": Approval{},
-		"grants": Pledge{}, "delegations": Lend{}, "approvals": Okay{}} {
-		_, err := Operations([]Interface{s})
-		if err == nil || !strings.Contains(err.Error(), `"`+name+`" is one z0 keeps`) {
-			t.Errorf("%s: want a refusal naming it, got %v", name, err)
-		}
-	}
-}
-
-// TestAGrantNameWhoseNameIsItsPluralIsRefusedOnce: type GRANTS has the name and the plural "grants", and one problem.
-func TestAGrantNameWhoseNameIsItsPluralIsRefusedOnce(t *testing.T) {
-	_, err := Operations([]Interface{GRANTS{}})
-	if err == nil || strings.Count(err.Error(), "is one z0 keeps") != 1 {
-		t.Errorf("want one refusal, got %v", err)
 	}
 }
 

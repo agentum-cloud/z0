@@ -60,7 +60,7 @@ func TestCheckRunDenyRowsThatRefuseEveryCandidateConfirmerAreALockOut(t *testing
 	}
 }
 
-// The shipped templates still seed: z0/settings-approval with the meta rows of z0/person-only leaves a person who acts for themselves to confirm,
+// The example documents still seed: settings-approval with the meta rows of person-only leaves a person who acts for themselves to confirm,
 // so the lock-out that reads deny rows finds nothing.
 func TestCheckRunTheShippedSettingsTemplatesAreNoLockOut(t *testing.T) {
 	cat, err := NewCatalogue([]z0.Interface{Setting{}}, WithScopes("settings:reveal", "settings:read", "settings:update"))

@@ -89,4 +89,4 @@ This is a demo. Before real users: a real `Sender`; `Z0_RESOURCE` and `Z0_ALLOWE
 
 ## The provider through the policy engine
 
-`provider_policy_test.go` starts this example's resources with `contrib/policy` in force (`testdata/seed.json`, made by `z0policy expand` from the shipped templates `z0/clients`, `z0/consent` and `z0/person-only`) and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and is skipped when none answers.
+`provider_policy_test.go` starts this example's resources with `contrib/policy` in force (`testdata/seed.json`) and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and is skipped when none answers.

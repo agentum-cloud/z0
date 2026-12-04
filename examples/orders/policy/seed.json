@@ -170,28 +170,5 @@
       ],
       "title": "Owner only: a signed-in caller reaches the records they created"
     }
-  ],
-  "templates": [
-    {
-      "name": "z0/owner-only",
-      "parameters": {
-        "resources": [
-          "customer",
-          "order",
-          "product"
-        ]
-      },
-      "version": 1
-    },
-    {
-      "name": "z0/person-only",
-      "parameters": {
-        "admins": [
-          "alice",
-          "bob"
-        ]
-      },
-      "version": 2
-    }
   ]
 }
