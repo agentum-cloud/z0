@@ -140,6 +140,26 @@ func TestWithDocsDefaultsSecurity(t *testing.T) {
 	}
 }
 
+// A route of the module that is behind the token: every operation states the bearer security. It keeps it; in an app
+// with no token the document states none.
+func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
+	frag := WithDocs([]byte(`{"paths": {"/orders/{id}/price": {"post": {"security": [{"bearer": []}], "responses": {"200": {"description": "x"}}}}}}`))
+	op := func(opts ...Option) map[string]any {
+		return docsOf(t, opts...)["paths"].(map[string]any)["/orders/{id}/price"].(map[string]any)["post"].(map[string]any)
+	}
+	with := op(WithAuth("http://127.0.0.1", verifyAny, "https://idp.example.com"), frag)
+	if got, _ := json.Marshal(with["security"]); string(got) != `[{"bearer":[]}]` {
+		t.Errorf("with a token: %v", with)
+	}
+	if sec, ok := op(frag)["security"].([]any); !ok || len(sec) != 0 {
+		t.Errorf("with no token: security %v", sec)
+	}
+	half := WithDocs([]byte(`{"paths": {"/x": {"get": {"security": [{"bearer": []}], "responses": {}}, "post": {"responses": {}}}}}`))
+	if _, err := New([]Interface{Order{}}, InMemory(), half); err == nil || !strings.Contains(err.Error(), `"/x" is not a path given to WithPublic`) {
+		t.Errorf("one operation without the requirement: %v", err)
+	}
+}
+
 // Every refusal names its offender, comes from New and from serve and mcp with exit 2, and says the same on every run.
 func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
 	pub := WithPublic(http.NotFoundHandler(), "/auth/login", "/other")

@@ -243,5 +243,5 @@ func Decisions(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, []z
 	}
 	j := newJudge(all)
 	j.owners = o.owners
-	return all, []z0.Option{z0.WithRules(j.rules), z0.WithStartup(j.start), z0.WithForceActivate(j.force), z0.WithMiddleware(j.routes)}, nil
+	return all, []z0.Option{z0.WithRules(j.rules), z0.WithStartup(j.start), z0.WithForceActivate(j.force), z0.WithMiddleware(j.routes), z0.WithDocs(evaluateDocs)}, nil
 }

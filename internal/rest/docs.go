@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -103,6 +104,9 @@ func mergeDocs(doc obj, docs []Docs) error {
 					errs = append(errs, fmt.Errorf("WithDocs: %s %q is not an operation", m, p))
 				case !has:
 					op["security"] = []any{}
+				case isBearer(s) && doc["security"] == nil: // an app with no token: no operation of the document asks one
+					op["security"] = []any{}
+				case isBearer(s):
 				case !isEmptyList(s):
 					errs = append(errs, fmt.Errorf("WithDocs: %s %q states a security requirement: a public route states security: []", m, p))
 				}
@@ -149,6 +153,35 @@ func mergeDocs(doc obj, docs []Docs) error {
 	}
 	return nil
 }
+
+// PathFaults tells the paths of d that public and protected routes may not state. A public path states no security requirement; a path
+// that is not public is described only as a route behind the token: every operation of it states security: [{"bearer": []}].
+func (d Docs) PathFaults(public func(string) bool) []error {
+	var errs []error
+	for p, item := range d.Paths {
+		ops, behind := 0, 0
+		for _, m := range httpMethods {
+			op, ok := item[m].(obj)
+			if !ok {
+				continue
+			}
+			ops++
+			if !isBearer(op["security"]) {
+				continue
+			}
+			behind++
+			if public(p) {
+				errs = append(errs, fmt.Errorf("WithDocs: %s %q states a security requirement: a public route states security: []", m, p))
+			}
+		}
+		if !public(p) && (ops == 0 || behind < ops) {
+			errs = append(errs, fmt.Errorf("WithDocs: path %q is not a path given to WithPublic: only public routes are described", p))
+		}
+	}
+	return errs
+}
+
+func isBearer(v any) bool { return reflect.DeepEqual(v, []any{obj{"bearer": []any{}}}) }
 
 func has(m obj, k string) bool { _, ok := m[k]; return ok }
 

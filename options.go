@@ -196,14 +196,15 @@ func WithCrossOrigin(paths ...string) Option {
 	}
 }
 
-// WithDocs describes in /openapi.json the routes a module serves with [WithPublic], so a client generated from the document and an AI
+// WithDocs describes in /openapi.json the routes a module serves itself, so a client generated from the document and an AI
 // agent see them. fragment is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member
-// optional and no other allowed; z0 merges it into the document it makes, and the document without any fragment does not change. Only
-// public routes are described: every path must be exactly a path given to WithPublic, so a module cannot redefine a resource or invent a
-// protected route. An operation states security: [] (z0 adds it when absent, so the route does not inherit the bearer requirement of the
-// document; any other requirement is refused). The only $ref allowed are #/components/schemas/<name>, of a schema of the fragment or one
+// optional and no other allowed; z0 merges it into the document it makes, and the document without any fragment does not change. A path is
+// either exactly a path given to [WithPublic], whose operations state security: [] (z0 adds it when absent, so the route does not inherit
+// the bearer requirement of the document; any other requirement is refused), or a route behind the token that a [WithMiddleware] function
+// serves, every operation of which states security: [{"bearer": []}] (the fragment gives its 401; with no [WithAuth] z0 states []). A module cannot
+// redefine a path of z0. Only the document says this: z0 does not check that the route exists or asks a token. The only $ref allowed are #/components/schemas/<name>, of a schema of the fragment or one
 // z0 generates. A path or a schema name that z0 generates or that is given twice, a fragment that is not valid JSON or has another
-// member, and a path that is no WithPublic path are refused by [New], [Run] and the mcp command (exit 2), with a text that does not
+// member, and a path that is neither a WithPublic path nor behind the token are refused by [New], [Run] and the mcp command (exit 2), with a text that does not
 // depend on the order of the options. The entry document and /mcp are not changed: an agent follows the links of the resources.
 func WithDocs(fragment []byte) Option {
 	return func(c *config) {
@@ -223,11 +224,7 @@ func (c config) docsFault(rs []model.Resource) error {
 	}
 	errs := slices.Clone(c.docsErrs)
 	for _, d := range c.docs {
-		for p := range d.Paths {
-			if _, ok := c.public[p]; !ok {
-				errs = append(errs, fmt.Errorf("WithDocs: path %q is not a path given to WithPublic: only public routes are described", p))
-			}
-		}
+		errs = append(errs, d.PathFaults(func(p string) bool { _, ok := c.public[p]; return ok })...)
 	}
 	if len(errs) == 0 {
 		var err error

@@ -7,7 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -351,4 +354,57 @@ func TestEvaluateRefusalNamesTheRow(t *testing.T) {
 	a.put(access, "no bots", permTable("", row("all", "allow", actionIn(crud+`,"evaluate"`))+","+
 		row("no-bots", "deny", `{"all":[`+actionIn(`"evaluate"`)+`,{"field":"$request.kind","eq":"agent"}]}`)))
 	refused("no-bots")
+}
+
+// The owner of an app gets the endpoint from its /openapi.json: both request bodies and the answer, behind the token.
+func TestEvaluateIsInTheOpenAPI(t *testing.T) {
+	resetCatalogue()
+	t.Cleanup(resetCatalogue)
+	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}}) // the options of an app, as it wires them
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := z0.New(schemas, append(opts, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	status, text, _ := send(t, "ann", "GET", ts.URL+"/openapi.json", "")
+	var doc struct {
+		Paths      map[string]map[string]json.RawMessage `json:"paths"`
+		Components struct {
+			Schemas map[string]json.RawMessage `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal([]byte(text), &doc); err != nil || status != 200 {
+		t.Fatalf("/openapi.json: %d %v", status, err)
+	}
+	op := string(doc.Paths["/decisions/{id}/evaluate"]["post"])
+	for _, want := range []string{`"bearer"`, "decision_evaluate_in_force", "decision_evaluate_version", "decision_evaluation"} {
+		if !strings.Contains(op, want) {
+			t.Errorf("the operation lacks %s: %s", want, op)
+		}
+	}
+	// the schemas name every member the route reads, and no other
+	var named []string
+	for _, n := range []string{"decision_evaluate_in_force", "decision_evaluate_version"} {
+		var s struct {
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal(doc.Components.Schemas[n], &s); err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		named = append(named, slices.Collect(maps.Keys(s.Properties))...)
+	}
+	slices.Sort(named)
+	var read []string
+	for f := range reflect.TypeFor[evaluateBody]().Fields() {
+		read = append(read, f.Tag.Get("json"))
+	}
+	slices.Sort(read)
+	if got := slices.Compact(named); !slices.Equal(got, read) {
+		t.Errorf("the schemas name %v, the route reads %v", got, read)
+	}
 }

@@ -1,0 +1,58 @@
+{
+ "paths": {
+  "/decisions/{id}/evaluate": {
+   "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+   "post": {
+    "operationId": "evaluate_decision",
+    "summary": "Compute a decision table and write nothing",
+    "security": [{"bearer": []}],
+    "requestBody": {"required": true, "content": {"application/json": {"schema": {"oneOf": [
+     {"$ref": "#/components/schemas/decision_evaluate_in_force"},
+     {"$ref": "#/components/schemas/decision_evaluate_version"}
+    ]}}}},
+    "responses": {
+     "200": {"description": "the answer of the table; a deny is a 200", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/decision_evaluation"}}}},
+     "400": {"description": "invalid_body", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
+     "401": {"description": "no token, or a token that is refused", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
+     "403": {"description": "the caller may not evaluate this decision: forbidden or undetermined, with decision and row", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
+     "404": {"description": "not_found: the decision, the version or the record is not there for the caller", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
+     "422": {"description": "undetermined: the table cannot be computed, with decision, row and version_id", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}},
+     "500": {"description": "internal_error", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/problem"}}}}
+    }
+   }
+  }
+ },
+ "components": {"schemas": {
+  "decision_evaluate_in_force": {
+   "description": "The version in force on stored data: record_id and action for a permission table, inputs for a value table.",
+   "type": "object", "additionalProperties": false,
+   "properties": {
+    "record_id": {"type": "string"},
+    "action": {"type": "string", "description": "an operation or a move of the resource; not list, create or restore"},
+    "inputs": {"type": "object", "description": "the inputs of a value table that have a type, all of them"}
+   }
+  },
+  "decision_evaluate_version": {
+   "description": "A version on what the body gives, every input; no data is read. A value table takes version_id and inputs only.",
+   "type": "object", "additionalProperties": false, "required": ["version_id"],
+   "properties": {
+    "version_id": {"type": "string"},
+    "action": {"type": "string"},
+    "record": {"type": "object"},
+    "old": {"type": "object"},
+    "new": {"type": "object"},
+    "inputs": {"type": "object"}
+   }
+  },
+  "decision_evaluation": {
+   "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default.",
+   "type": "object", "required": ["version_id", "row"],
+   "properties": {
+    "effect": {"type": "string", "enum": ["allow", "deny"]},
+    "outputs": {"type": "object"},
+    "version_id": {"type": "string"},
+    "row": {"type": "string"}
+   }
+  }
+ }}
+}

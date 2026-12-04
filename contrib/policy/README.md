@@ -92,7 +92,7 @@ owners of `WithOwners`, with a row of `z0_operator_log`; other tables stay. It n
 
 `POST /decisions/{id}/evaluate` (with the decision tables of `policy.Decisions`; Experimental) computes a table and writes nothing. It
 needs a token; who may ask is a row of the permission table of `decision` with `$request.action` `evaluate` (a token whose scopes are
-checked needs `decisions:evaluate`). It is not on `/mcp`, `/batch` or in `/openapi.json`.
+checked needs `decisions:evaluate`). It is in `/openapi.json`, not on `/mcp` or `/batch`.
 
 | | Body | Answer 200 |
 |---|---|---|

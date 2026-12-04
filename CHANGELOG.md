@@ -12,6 +12,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/identity` (Experimental, Changed): new RSA signing keys have 3072 bits; the scheme and host of a `resource` compare without case.
 - `z0.ErrStale` (Experimental): a Hook that returns it, wrapped or not, is answered 409 `stale_record` with its text.
 - contrib/policy (Experimental): `policy.Decisions` with the resources `Decision`, `DecisionVersion` and `DecisionApproval`, the decision tables kept as records; the version in force of a resource's permission table judges it.
+- `WithDocs` (Experimental) also describes a route behind the token: a path that is not public, every operation stating `security: [{"bearer": []}]`. `POST /decisions/{id}/evaluate` is in `/openapi.json` with it.
 - contrib/policy (Experimental): `POST /decisions/{id}/evaluate` computes a table and writes nothing: the version in force on stored data, any other version on what the body gives, which the caller must be able to get (contrib/policy/README.md, "Evaluate").
 - contrib/policy (Experimental): `policy.WithOwners` and the first tables of `policy.Decisions`, put in force at the first start (no approval asked), put back by `policy force-activate -reason TEXT seed`; the four-eyes rows are a documented example (contrib/policy/README.md, "Decisions").
 - `z0.Move.Target` (Experimental): the name, the field and the value of a move.

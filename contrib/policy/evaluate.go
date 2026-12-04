@@ -5,6 +5,7 @@ package policy
 
 import (
 	"context"
+	_ "embed" // evaluateDocs
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,11 @@ import (
 
 	"github.com/agentum-cloud/z0"
 )
+
+// evaluateDocs is the entry of the route in /openapi.json.
+//
+//go:embed evaluate_openapi.json
+var evaluateDocs []byte
 
 // POST /decisions/{id}/evaluate computes a table and writes nothing. Without version_id it is the version in force, on stored data: a
 // permission table takes record_id and action, a value table inputs. With version_id it is that version on what the body gives (action,
