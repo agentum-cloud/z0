@@ -221,6 +221,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	} {
 		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
 	}
+	runValuesPath(t, mk)
 }
 
 func roundTrip(t *testing.T, s model.Store) {

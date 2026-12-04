@@ -215,6 +215,9 @@ func ColumnLiteral(t Type, v any) (col any, ok bool) {
 	return Types[t].codec.enc(v), true
 }
 
+// FromColumn is the Record form of a value a column of type t holds, as the driver reads it: the way back of ColumnLiteral.
+func FromColumn(t Type, col any) any { return Types[t].codec.dec(col) }
+
 // UniqueIndex is the partial unique index of a field with Unique, or of a tuple of Uniques. The name is the plural and the
 // columns, cut and hashed to fit PostgreSQL's 63 bytes, so it does not change when fields are added or moved, and a Store finds the
 // columns of a violated index by it.

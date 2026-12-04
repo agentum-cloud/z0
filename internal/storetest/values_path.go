@@ -4,6 +4,8 @@
 package storetest
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -18,13 +20,28 @@ func ref(name, target string) model.Field {
 	return model.Field{Name: name, Type: model.Ref, Target: target, Optional: true}
 }
 
+// second is an edge to a target that its resource points to already, or another does by the same name: its link needs a name.
+func second(name, target, link string) model.Field {
+	f := ref(name, target)
+	f.Inverse = link
+	return f
+}
+
+// scalars are a field of each kind a Store hands back in a form of its own.
+func scalars() []model.Field {
+	return []model.Field{
+		{Name: "n", Type: model.Int, Optional: true}, {Name: "price", Type: model.Decimal, Precision: 8, Scale: 2, Optional: true},
+		{Name: "day", Type: model.Date, Optional: true}, {Name: "at", Type: model.Time, Optional: true},
+	}
+}
+
 // listResources: item is the record judged, folder has a self edge, link joins two groups.
 var listResources = []model.Resource{
 	{Name: "folder", Plural: "folders", Fields: []model.Field{ref("parent", "folder")}},
 	{Name: "group", Plural: "groups"},
-	{Name: "link", Plural: "links", Fields: []model.Field{ref("child", "group"), ref("parent", "group")}},
-	{Name: "grant", Plural: "grants", Fields: []model.Field{ref("folder", "folder"), {Name: "who", Type: model.String, MaxLength: 5, Optional: true}}},
-	{Name: "item", Plural: "items", Fields: []model.Field{ref("folder", "folder"), ref("other", "folder"), ref("team", "group"), ref("banned", "group")}},
+	{Name: "link", Plural: "links", Fields: []model.Field{ref("child", "group"), second("parent", "group", "child_links")}},
+	{Name: "grant", Plural: "grants", Fields: append([]model.Field{ref("folder", "folder"), {Name: "who", Type: model.String, MaxLength: 5, Optional: true}}, scalars()...)},
+	{Name: "item", Plural: "items", Fields: append([]model.Field{ref("folder", "folder"), second("other", "folder", "others"), ref("team", "group"), second("banned", "group", "bans")}, scalars()...)},
 }
 
 const (
@@ -137,10 +154,8 @@ func (w *listWorld) in(what, inputs, field, list string, rec model.Record, want 
 	}
 }
 
-// RunValuesPath holds a Store to the two lists.
-//
-// ponytail: apart from Run until the PostgreSQL Store compiles them (story 15.4b P4); move the call into Run then.
-func RunValuesPath(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
+// runValuesPath holds a Store to the two lists.
+func runValuesPath(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	for name, fn := range map[string]func(*listWorld){
 		"FolderStory":   folderStory,
 		"UnlinkBreaks":  unlinkBreaks,
@@ -151,6 +166,7 @@ func RunValuesPath(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 		"PathFromList":  pathFromList,
 		"PathFromFails": pathFromFails,
 		"WhereReadsUp":  whereReadsUp,
+		"ValuesKinds":   valuesKinds,
 	} {
 		t.Run(name, func(t *testing.T) { fn(&listWorld{t: t, s: mk(t, listResources)}) })
 	}
@@ -206,6 +222,7 @@ func emptyFrom(w *listWorld) {
 	w.in("an empty from", upInput, "other", "up", w.add("item", model.Record{"other": a}), model.TriFalse)
 	w.in("NULL in nothing", upInput, "other", "up", w.add("item", model.Record{}), model.TriFalse)
 	w.in("NULL in a list", upInput, "other", "up", w.add("item", model.Record{"folder": a}), model.TriUnknown)
+	w.in("NULL in no grants", mineInput, "other", "mine", w.add("item", model.Record{}), model.TriFalse)
 }
 
 // values holds the non-empty field of the live rows its where keeps: a NULL there would make every not_in unknown.
@@ -268,4 +285,40 @@ func whereReadsUp(w *listWorld) {
 	granted := upInput + `,{"name":"hit","value":{"values":{"resource":"grant","field":"folder","where":{"field":"folder","in":{"ref":"$input.up"}}}}}`
 	w.in("a grant above the folder", granted, "other", "hit", w.add("item", model.Record{"folder": c, "other": a["id"]}), model.TriTrue)
 	w.in("no grant above it", granted, "other", "hit", w.add("item", model.Record{"folder": mark, "other": a["id"]}), model.TriFalse)
+}
+
+// The members of a values list come back in the form a record holds, of each kind: the get compares them in Go, the list in SQL. A
+// condition document reads a list only against an id, a reference, an enum or an actor, so the filter is written by hand.
+func valuesKinds(w *listWorld) {
+	held := model.Record{"n": json.Number("7"), "price": "1.50", "day": "2026-01-02", "at": "2026-01-02T03:04:05Z"}
+	other := model.Record{"n": json.Number("8"), "price": "1.51", "day": "2026-01-03", "at": "2026-01-02T03:04:06Z"}
+	w.add("grant", maps.Clone(held))
+	hit, miss := w.add("item", maps.Clone(held)), w.add("item", maps.Clone(other))
+	for field, typ := range map[string]model.Type{"n": model.Decimal, "price": model.Decimal, "day": model.Date, "at": model.Time} {
+		f := model.Where{Field: field, Type: typ, Cmp: model.In, Value: &model.Expr{Op: model.ExprValues, Type: typ, Resource: "grant", Field: field}}
+		err := w.s.View(ctx, func(tx model.Tx) error {
+			for _, c := range []struct {
+				rec  model.Record
+				want model.Tri
+			}{{hit, model.TriTrue}, {miss, model.TriFalse}} {
+				get, err := model.Eval(tx, f, c.rec)
+				if err != nil {
+					return err
+				}
+				if get != c.want {
+					w.t.Errorf("%s: the get says %v, want %v", field, get, c.want)
+				}
+			}
+			q := newest()
+			q.Filters = []model.Where{f}
+			got, err := tx.List("item", q)
+			if len(got) != 1 || got[0]["id"] != hit["id"] {
+				w.t.Errorf("%s: the list is %v", field, got)
+			}
+			return err
+		})
+		if err != nil {
+			w.t.Fatalf("%s: %v", field, err)
+		}
+	}
 }

@@ -9,7 +9,6 @@
 package postgres
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
@@ -31,9 +30,26 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 	return *out, true, nil
 }
 
-// Members is not compiled yet: story 15.4b, phase P4.
-func (t *pgTx) Members(*model.Expr) ([]any, bool, error) {
-	return nil, false, errors.New("postgres: a values or path list cannot be read yet")
+// Members asks the database for the list a filter inlines. e names no record judged: the caller has bound it.
+func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
+	var args []any
+	n := 0
+	q, ok, err := t.s.members(e, nil, params(&args), &n)
+	if err != nil {
+		return nil, false, err
+	}
+	var out any // NULL: the list cannot be computed, which the empty array is not
+	if err := t.q.QueryRow(t.ctx, "SELECT CASE WHEN "+ok+" THEN ARRAY("+q+") END", args...).Scan(&out); err != nil || out == nil {
+		return nil, false, err
+	}
+	cols, isArray := out.([]any)
+	if !isArray {
+		return nil, false, fmt.Errorf("postgres: a list came back as %T", out)
+	}
+	for i, c := range cols {
+		cols[i] = model.FromColumn(e.Type, c)
+	}
+	return cols, true, nil
 }
 
 // exprCond is the SQL of a comparison with an expression on either side; a nil Left tests the column Field of t, named by alias.
@@ -43,10 +59,11 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 	base, neg := f.Cmp.Base()
 	op, known := model.Cmps[base]
 	var vals []any
-	if e, _ := f.Value.(*model.Expr); e.IsList() { // read as no values it would be an empty list: refuse until the SQL is here
+	list, _ := f.Value.(*model.Expr)
+	if list.IsList() && (!known || !op.List) {
 		return "", cannot
 	}
-	if !null {
+	if !null && !list.IsList() {
 		vals = []any{f.Value}
 		if op.List {
 			vals, _ = f.Value.([]any)
@@ -79,6 +96,17 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 		return "CASE WHEN " + ok + " THEN " + left + " IS NULL END", nil
 	case model.NotNull:
 		return "CASE WHEN " + ok + " THEN (" + left + " IS NULL) IS FALSE END", nil
+	}
+	if list.IsList() { // ONE subquery, no values of its own: over an empty one the left is not read, a NULL included
+		q, computes, err := s.members(list, root, arg, n)
+		if err != nil {
+			return "", err
+		}
+		cmp := " = ANY"
+		if neg {
+			cmp = " <> ALL"
+		}
+		return "CASE WHEN " + computes + " THEN " + left + cmp + "(ARRAY(" + q + ")) END", nil
 	}
 	rhs := make([]string, len(vals))
 	for i, x := range vals {
@@ -162,26 +190,22 @@ func both(a, b string) string {
 	return a + " AND " + b
 }
 
-// aggregate is expr of an aggregate: a subquery on the live records of its resource, correlated to root by its filters. It can be
-// computed only if the where is TRUE or FALSE on every one of them (Cond3 rowsOk).
+// records is the FROM and WHERE of the live records of t that satisfy ws, each named a and correlated to root, and the guard: ws is
+// TRUE or FALSE on every live record (Cond3 rowsOk).
 // The guard that looks for such a record is narrowed by each conjunct `column = v` of the where, v never NULL: a record neither TRUE nor
 // FALSE has no FALSE conjunct (Cond3 allK_false_iff), so its column is v or NULL, which an index of the column finds.
 // ponytail: a where with no such conjunct (a range, `in`, an `any`, a v that may be NULL) is still read whole for each record judged, and
 // under SERIALIZABLE that read conflicts with any write of the table. Narrow by `in` too if it is met.
-func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *int) (v, ok string, err error) {
-	t, err := s.table(e.Resource)
-	if err != nil {
-		return "", "", err
-	}
+func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) string, n *int) (a, from, guard string, err error) {
 	*n++
-	a := fmt.Sprintf("e%d", *n)
-	where := conjuncts(e.Where)
+	a = fmt.Sprintf("e%d", *n)
+	where := conjuncts(ws)
 	parts, err := s.conds(t, a, outerRef{root: root}, where, arg, n, true)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	live := " FROM " + t.name + " AS " + a + " WHERE " + a + "." + model.LiveSQL
-	from, guard := live, "TRUE"
+	from, guard = live, "TRUE"
 	if len(parts) > 0 {
 		w := strings.Join(parts, " AND ") // written twice, with the same parameters
 		from += " AND " + w
@@ -197,6 +221,19 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 			}
 		}
 		guard = "NOT EXISTS (SELECT 1" + near + " AND (" + w + ") IS NULL)"
+	}
+	return a, from, guard, nil
+}
+
+// aggregate is expr of an aggregate: a subquery on the records of its resource. It can be computed only if the guard of records holds.
+func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *int) (v, ok string, err error) {
+	t, err := s.table(e.Resource)
+	if err != nil {
+		return "", "", err
+	}
+	a, from, guard, err := s.records(t, e.Where, root, arg, n)
+	if err != nil {
+		return "", "", err
 	}
 	guarded := func(v string) string {
 		if guard == "TRUE" {
@@ -225,6 +262,60 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 	}
 	computes := "count(*) = count(" + col + ") AND count(*) > 0"
 	return guarded("(SELECT CASE WHEN " + computes + " THEN " + g + " END" + from + ")"), both(guard, "(SELECT "+computes+from+")"), nil
+}
+
+// members is a values or path list as SQL (Cond3 SQ): q the subquery of its members, no NULL among them, and ok the condition that the
+// list can be computed. Over a list that cannot, q says nothing: it is never read as the empty one.
+// ponytail: a path is a recursive query run again at each use and for each row listed, about 0.1 ms a row inside an aggregate; a join
+// resource needs an index on its key column (declare Filter on the edge), else each step reads the whole table.
+func (s *Store) members(e *model.Expr, root *table, arg func(any) string, n *int) (q, ok string, err error) {
+	t, err := s.table(e.Resource)
+	if err != nil {
+		return "", "", err
+	}
+	switch e.Op {
+	case model.ExprValues:
+		a, from, guard, err := s.records(t, e.Where, root, arg, n)
+		if err != nil {
+			return "", "", err
+		}
+		if !t.cols[e.Field] {
+			return "", "", fmt.Errorf("postgres: cannot list %q of %q", e.Field, e.Resource)
+		}
+		col := a + `."` + e.Field + `"`
+		x := col
+		if e.Type == model.Decimal { // an Int too, as ExprOuter
+			x += "::numeric"
+		}
+		return "SELECT " + x + from + " AND " + col + " IS NOT NULL", guard, nil
+	case model.ExprPath:
+		// a self edge goes from a row by its id, deleted ones too; a join resource through its live link rows only
+		key, live := "id", ""
+		if e.Key != "" {
+			key, live = e.Key, " AND p."+model.LiveSQL
+		}
+		if !t.cols[key] || !t.cols[e.Field] || len(e.Args) != 1 {
+			return "", "", fmt.Errorf("postgres: cannot walk %q of %q", e.Field, e.Resource)
+		}
+		var seeds string
+		if from := e.Args[0]; from.IsList() {
+			seeds, ok, err = s.members(from, root, arg, n)
+		} else {
+			var v string
+			v, ok, err = s.expr(from, root, arg, n)
+			seeds = "SELECT (" + v + ")::uuid" // a bare NULL would be text
+		}
+		if err != nil {
+			return "", "", err
+		}
+		*n++
+		up := fmt.Sprintf(`"up %d"`, *n) // the space: no table is named so, the walked one included
+		// UNION, never UNION ALL: that is what stops a cycle (Path.path_stops)
+		return "WITH RECURSIVE " + up + "(id) AS (SELECT x FROM (" + seeds + ") t(x) WHERE x IS NOT NULL UNION SELECT p.\"" + e.Field +
+			"\" FROM " + t.name + " AS p JOIN " + up + " ON p.\"" + key + "\" = " + up + ".id WHERE p.\"" + e.Field + "\" IS NOT NULL" + live +
+			") SELECT id FROM " + up, ok, nil
+	}
+	return "", "", fmt.Errorf("postgres: %q is not a list", e.Op)
 }
 
 // conjuncts are the filters ws, every All among them replaced by its own: the same condition.
