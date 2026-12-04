@@ -201,6 +201,9 @@ func (tx *memTx) check(fs []model.Where, inTree bool) error {
 		}
 		base, _ := f.Cmp.Base()
 		op, ok := model.Cmps[base]
+		if e, _ := f.Value.(*model.Expr); op.List && e.IsList() {
+			continue
+		}
 		if xs, _ := f.Value.([]any); !ok || op.List && (len(xs) == 0 && !inTree || len(xs) > model.MaxIn) { // inside a tree an empty In is FALSE
 			return fmt.Errorf("memstore: cannot filter %q by %q", f.Field, f.Cmp)
 		}
@@ -216,26 +219,107 @@ func (tx *memTx) Aggregate(resource string, g model.Agg, field string, filters [
 	if err := tx.check(filters, true); err != nil {
 		return "", false, err
 	}
-	rows, vals := 0, []any{}
+	rows, ok, err := tx.matching(t, filters)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	vals := []any{}
+	for _, rec := range rows {
+		if v := rec[field]; v != nil {
+			vals = append(vals, v)
+		}
+	}
+	v, ok := model.Aggregate(g, len(rows), vals)
+	return v, ok, nil
+}
+
+// matching is the live records of t that satisfy every filter. Three values: one record neither TRUE nor FALSE and nothing can be
+// said of the set (Cond3 where_unknown_refuses), so ok is false.
+func (tx *memTx) matching(t *memTable, filters []model.Where) (rows []model.Record, ok bool, err error) {
 	for _, id := range t.order {
 		rec := t.rows[id]
 		if !model.IsLive(rec) {
 			continue
 		}
-		// three values: one record neither TRUE nor FALSE and nothing can be said of the set (Cond3 where_unknown_refuses)
 		switch in, err := model.Eval(tx, model.Where{Cmp: model.All, Sub: filters}, rec); {
 		case err != nil || in == model.TriUnknown:
-			return "", false, err
-		case in == model.TriFalse:
-			continue
-		}
-		rows++
-		if v := rec[field]; v != nil {
-			vals = append(vals, v)
+			return nil, false, err
+		case in == model.TriTrue:
+			rows = append(rows, rec)
 		}
 	}
-	v, ok := model.Aggregate(g, rows, vals)
-	return v, ok, nil
+	return rows, true, nil
+}
+
+func (tx *memTx) Members(e *model.Expr) ([]any, bool, error) {
+	t, err := tx.s.table(e.Resource)
+	if err != nil {
+		return nil, false, err
+	}
+	switch e.Op {
+	case model.ExprValues:
+		if err := tx.check(e.Where, true); err != nil {
+			return nil, false, err
+		}
+		rows, ok, err := tx.matching(t, e.Where)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		out := []any{}
+		for _, rec := range rows {
+			if v := rec[e.Field]; v != nil {
+				out = append(out, v)
+			}
+		}
+		return out, true, nil
+	case model.ExprPath:
+		return tx.path(t, e)
+	}
+	return nil, false, fmt.Errorf("memstore: %q is not a list", e.Op)
+}
+
+// path is the from of e and every ancestor of it (Path.path_stops: a cycle stops, no depth limit). A self edge walks every row,
+// deleted ones too; a join resource (e.Key) the live link rows only.
+func (tx *memTx) path(t *memTable, e *model.Expr) ([]any, bool, error) {
+	var queue []any
+	if from := e.Args[0]; from.IsList() {
+		seeds, ok, err := tx.Members(from)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		queue = seeds
+	} else {
+		v, ok, err := from.Compute(tx)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		if v != nil {
+			queue = []any{v}
+		}
+	}
+	child := "id"
+	if e.Key != "" {
+		child = e.Key
+	}
+	parents := map[any][]any{}
+	for _, id := range t.order {
+		rec := t.rows[id]
+		if e.Key != "" && !model.IsLive(rec) {
+			continue
+		}
+		if c, p := rec[child], rec[e.Field]; c != nil && p != nil {
+			parents[c] = append(parents[c], p)
+		}
+	}
+	seen, out := map[any]bool{}, []any{}
+	for ; len(queue) > 0; queue = queue[1:] {
+		if v := queue[0]; !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+			queue = append(queue, parents[v]...)
+		}
+	}
+	return out, true, nil
 }
 
 func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {

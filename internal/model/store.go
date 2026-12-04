@@ -105,6 +105,10 @@ type Tx interface {
 	// Aggregate is g of field ("" for count) over the live records of resource that satisfy every filter, as the text of an exact
 	// number; ok is false when it cannot be computed (see the function Aggregate).
 	Aggregate(resource string, g Agg, field string, filters []Where) (v string, ok bool, err error)
+	// Members is the list e, bound (no record in it): the values of an ExprValues, or the from of an ExprPath and every ancestor of
+	// it; ok is false when it cannot be computed, which is not the empty list. A where is judged as in Aggregate; no NULL is a
+	// member. The order says nothing, and a value may be there twice.
+	Members(e *Expr) (vals []any, ok bool, err error)
 	// Insert stores a new record. A Unique clash with a live record, or an id that any record has (a
 	// deleted one too), is a *ConflictError.
 	Insert(resource string, rec Record) error

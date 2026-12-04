@@ -9,6 +9,7 @@
 package postgres
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -30,6 +31,11 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 	return *out, true, nil
 }
 
+// Members is not compiled yet: story 15.4b, phase P4.
+func (t *pgTx) Members(*model.Expr) ([]any, bool, error) {
+	return nil, false, errors.New("postgres: a values or path list cannot be read yet")
+}
+
 // exprCond is the SQL of a comparison with an expression on either side; a nil Left tests the column Field of t, named by alias.
 func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg func(any) string, n *int, inTree bool) (string, error) {
 	cannot := fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
@@ -37,6 +43,9 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 	base, neg := f.Cmp.Base()
 	op, known := model.Cmps[base]
 	var vals []any
+	if e, _ := f.Value.(*model.Expr); e.IsList() { // read as no values it would be an empty list: refuse until the SQL is here
+		return "", cannot
+	}
 	if !null {
 		vals = []any{f.Value}
 		if op.List {

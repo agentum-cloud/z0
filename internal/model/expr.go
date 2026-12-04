@@ -78,6 +78,12 @@ func (e *Expr) MarshalJSON() ([]byte, error) {
 	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Key, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
 }
 
+// IsList says e is one of the two lists; nil is not.
+func (e *Expr) IsList() bool { return e != nil && (e.Op == ExprValues || e.Op == ExprPath) }
+
+// Compute is the value of e, bound (no record in it), for a Store: the from of a path. ok is false when it cannot be computed.
+func (e *Expr) Compute(tx Tx) (v any, ok bool, err error) { return e.eval(tx, nil) }
+
 // Numeric says t is a number: an Int or a Decimal, which an expression compares as one.
 func Numeric(t Type) bool { return t == Int || t == Decimal }
 
@@ -264,7 +270,24 @@ func evalExpr(tx Tx, f Where, rec Record) (Tri, error) {
 		return v, err
 	}
 	var want any
-	if list, isList := f.Value.([]any); isList {
+	if e, isExpr := f.Value.(*Expr); isExpr && e.IsList() {
+		// a list that cannot be computed is never the empty one; the members hold no NULL, and over none the left is not read
+		if tx == nil {
+			return TriFalse, errors.New("a list needs the transaction")
+		}
+		members, ok, err := tx.Members(bindRecord([]Where{{Value: e}}, rec)[0].Value.(*Expr))
+		if err != nil {
+			return TriFalse, err
+		}
+		if !ok {
+			return TriUnknown, nil
+		}
+		out := make([]any, len(members))
+		for i, x := range members {
+			out[i] = asNumberText(x)
+		}
+		want = out
+	} else if list, isList := f.Value.([]any); isList {
 		out := make([]any, len(list))
 		for i, x := range list {
 			if out[i], err = value(x); err != nil {
@@ -354,13 +377,23 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 			types = append(types, left.Type)
 		}
 	}
+	// the right of an in is a list of values, or ONE list expression
+	var list bool
+	if info.List && len(c.vals) == 1 {
+		e, _ := c.vals[0].(*Expr)
+		list = e.IsList()
+	}
 	vals := make([]any, len(c.vals))
 	for i, v := range c.vals {
 		e, ok := v.(*Expr)
 		if !ok {
 			return w, fmt.Errorf("the scope of %s mixes a constant %v with expressions", r.Name, v)
 		}
-		x, err := r.expr(e, size)
+		read := r.expr
+		if list {
+			read = size.root.list
+		}
+		x, err := read(e, size)
 		if err != nil {
 			return w, err
 		}
@@ -385,6 +418,8 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 	}
 	switch {
 	case c.op == IsNull || c.op == NotNull:
+	case list:
+		w.Value = vals[0]
 	case info.List:
 		if len(vals) > MaxIn {
 			return w, fmt.Errorf("the scope of %s has a list of %d values: at most %d", r.Name, len(vals), MaxIn)
@@ -471,13 +506,87 @@ func (r Resource) aggregate(e *Expr, size *scopeSize) (*Expr, error) {
 		}
 	}
 	t.Peers = r.Peers
-	// the where is a tree of its own: its depth starts again, its nodes and aggregates are counted with the rest
-	was := size.deny
-	size.deny = false
-	where, err := t.scope(e.Conds, 1, size)
-	size.deny = was
+	where, err := t.where(e.Conds, size)
 	if err != nil {
 		return nil, err
 	}
 	return &Expr{Op: ExprAgg, Type: Decimal, Agg: e.Agg, Field: e.Field, Resource: t.Name, Where: where}, nil
+}
+
+// where is the where of an aggregate or of values over r: a tree of its own, whose depth starts again and whose nodes and aggregates
+// are counted with the rest.
+func (r Resource) where(conds []Cond, size *scopeSize) ([]Where, error) {
+	was := size.deny
+	size.deny = false
+	defer func() { size.deny = was }()
+	return r.scope(conds, 1, size)
+}
+
+// list is expr of a list, which is read in two places only: the right of an in or not_in, and the from of a path. r is the record
+// judged. A list counts against the bound of aggregates.
+func (r Resource) list(e *Expr, size *scopeSize) (*Expr, error) {
+	if size.nodes++; size.nodes > MaxScopeNodes {
+		return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
+	}
+	t, ok := r.Peers[e.Resource]
+	if !ok {
+		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
+	}
+	if size.aggs++; size.aggs > MaxScopeAggregates {
+		return nil, fmt.Errorf("the scope of %s has more than %d aggregates", r.Name, MaxScopeAggregates)
+	}
+	t.Peers = r.Peers
+	if e.Op == ExprValues {
+		ft, _, err := t.fieldCmp(e.Field, Eq)
+		if err != nil {
+			return nil, err
+		}
+		if Numeric(ft) {
+			ft = Decimal
+		}
+		where, err := t.where(e.Conds, size)
+		if err != nil {
+			return nil, err
+		}
+		return &Expr{Op: ExprValues, Type: ft, Field: e.Field, Resource: t.Name, Where: where}, nil
+	}
+	// target is the resource the edge name of the walked resource points to
+	target := func(name string) (string, error) {
+		if _, _, err := t.fieldCmp(name, Eq); err != nil {
+			return "", err
+		}
+		f, _ := t.Field(name)
+		if f.Type != Ref || f.Target == "" {
+			return "", fmt.Errorf("the scope walks %s.%s, which is not an edge", t.Name, name)
+		}
+		return f.Target, nil
+	}
+	edge, err := target(e.Field)
+	if err != nil {
+		return nil, err
+	}
+	child := t.Name // a self edge goes from a row of the resource
+	if e.Key != "" {
+		if child, err = target(e.Key); err != nil {
+			return nil, err
+		}
+	}
+	if edge != child {
+		return nil, fmt.Errorf("the scope walks %s.%s, which does not point where the walk starts", t.Name, e.Field)
+	}
+	if len(e.Args) != 1 || e.Args[0] == nil {
+		return nil, fmt.Errorf("the scope of %s has a path with no from", r.Name)
+	}
+	read := r.expr
+	if e.Args[0].IsList() {
+		read = r.list
+	}
+	from, err := read(e.Args[0], size)
+	if err != nil {
+		return nil, err
+	}
+	if from.typed() && from.Type != Ref {
+		return nil, fmt.Errorf("the scope of %s walks from a %s, not an id", r.Name, Types[from.Type].Name)
+	}
+	return &Expr{Op: ExprPath, Type: Ref, Resource: t.Name, Key: e.Key, Field: e.Field, Args: []*Expr{from}}, nil
 }
