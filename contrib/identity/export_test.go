@@ -36,3 +36,14 @@ func (m *Module) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n
 
 // SetRevokeClients sets identity.password_change.revoke_clients before an app is built on the module.
 func (m *Module) SetRevokeClients(on bool) { m.prov.revokeClients.Default = on }
+
+// Judge runs the judge of a second factor in a transaction of its own.
+func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok bool, err error) {
+	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { ok, e = m.secondFactor(ctx, tx, userID, code, recovery); return e })
+	return ok, err
+}
+
+// TOTPCode is the code of a step, and TOTPStepSQL the step of the database's clock.
+func TOTPCode(secret []byte, step int64) string { return hotp(secret, uint64(step), totpDigits) } // #nosec G115 -- a test's step
+
+const TOTPStepSQL = totpStepSQL
