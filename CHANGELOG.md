@@ -7,8 +7,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - `contrib/policy` and the conditions (Experimental, Added): inside an `exists`, `{"ref": "$record.field"}` is the value of `gt`, `gte`, `lt` and `lte` as well as `eq` (the related field on the left; an int, a decimal, a time or a date on both sides). An approval limit is a row: `approval_limit gte $record.amount`. A bad_reference message changed with it.
-- `$actor.id` may be compared (`eq`, `in`) with a reference field, `id` included: `record.id eq $actor.id`. An actor id that is not a record id matches no record.
-- Breaking (Experimental, Changed): a decimal read from a reference (`$record`, `$actor`, a step) is no longer refused with `scale_exceeded` for more digits than the tested field's scale; only a literal is.
+- `$actor.id` may be compared (`eq`, `in`) with a reference field, `id` included: `record.id eq $actor.id`. An actor id that is a UUID is compared in lower case; one that is not a UUID matches no record.
+- Breaking (Experimental, Changed): a decimal read from any reference (`$record`, `$actor`, `$input`, `$trigger`, `$request`, a step) is no longer refused with `scale_exceeded` for more digits than the tested field's scale; only a literal is.
+- A list cursor in flight over a scope with a `$record` reference inside an `exists` is refused once after the upgrade (its filter digest changed): start the list again.
 
 ### Removed
 

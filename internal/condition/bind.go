@@ -480,10 +480,13 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		w.f.add(code, "the value of %q is not a %s", cut(v.Field, maxTokenLen), fld.Kind)
 		return nil, false, false
 	}
-	// ponytail: an actor id that is no record id (the same string, so the lower-case form) binds to the nil UUID, which no record holds (a
-	// record id is a UUID v4 and a reference has a foreign key). Not a never: a deny on a NULL reference has to stay unknown, as in SQL.
-	if actorID && model.CanonicalID(text) != text {
-		text = noRecordID
+	// An actor id that is a UUID is read as a reference is written, in lower case, so a deny row holds in any case of it.
+	// ponytail: one that is no UUID binds to the nil UUID, which no record holds (a record id is a UUID v4 and a reference has a foreign
+	// key). Not a never: a deny on a NULL reference has to stay unknown, as in SQL.
+	if actorID {
+		if text = model.CanonicalID(text); text == "" {
+			text = noRecordID
+		}
 	}
 	// read, not written by an author: the number is compared as it is, so no scale of the tested field refuses it
 	return w.parse(text, fld, t)

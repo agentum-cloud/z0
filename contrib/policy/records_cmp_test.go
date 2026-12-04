@@ -208,9 +208,12 @@ func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 			if got := list(one, "/seats"); fmt.Sprint(got) != fmt.Sprint([]string{one}) {
 				t.Fatalf("one lists %v, want %s", got, one)
 			}
+			upper := strings.ToUpper(one) // a UUID in upper case is the same actor id
 			for id, want := range map[string]int{one: 200, two: 404} {
-				if code, _ := w.call(one, "GET", "/seats/"+id, ""); code != want {
-					t.Fatalf("get %s: %d, want %d", id, code, want)
+				for _, tok := range []string{one, upper} {
+					if code, _ := w.call(tok, "GET", "/seats/"+id, ""); code != want {
+						t.Fatalf("%s gets %s: %d, want %d", tok, id, code, want)
+					}
 				}
 				if code, _ := w.call("mona", "GET", "/seats/"+id, ""); code != 404 {
 					t.Fatalf("mona gets %s: %d", id, code)
@@ -224,12 +227,12 @@ func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 			tags := map[string]string{none: w.tag("ann", "/notes/"+none), own: w.tag("ann", "/notes/"+own), other: w.tag("ann", "/notes/"+other)}
 			w.rows("note", noteCols, rowJSON("all", "allow", `"action":{"in":["get","list","patch"]}`),
 				rowJSON("mine", "deny", `"action":{"in":["get","list","patch"]},"o":{"eq":{"ref":"$actor.id"}}`))
-			for tok, want := range map[string]string{"mona": "[other own]", one: "[other]", two: "[own]"} {
+			for tok, want := range map[string]string{"mona": "[other own]", one: "[other]", upper: "[other]", two: "[own]"} {
 				if got := w.sorted(tok); got != want {
 					t.Fatalf("%s lists %s, want %s", tok, got, want)
 				}
 			}
-			for tok, codes := range map[string]map[string]bool{"mona": {none: false, own: true, other: true}, one: {none: false, own: false, other: true}} {
+			for tok, codes := range map[string]map[string]bool{"mona": {none: false, own: true, other: true}, one: {none: false, own: false, other: true}, upper: {none: false, own: false, other: true}} {
 				for id, allowed := range codes {
 					c, _ := w.call(tok, "PATCH", "/notes/"+id, `{"title":"p"}`, "If-Match", tags[id])
 					if c == 200 {

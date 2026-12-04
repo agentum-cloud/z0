@@ -203,7 +203,7 @@ func TestRecordTheActorIDNamesARecordOrNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{uid: uid, "mona": none, strings.ToUpper(uid): none} {
+	for id, want := range map[string]string{uid: uid, "mona": none, strings.ToUpper(uid): uid} {
 		e := Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{
 			Subject: {Fields: fields}, "actor": {Fields: []Field{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": id}},
 		}}
