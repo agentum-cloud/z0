@@ -305,9 +305,20 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		g.scopes = slices.DeleteFunc(g.scopes, func(s string) bool {
 			return !slices.Contains(cur.scopes, s) || !slices.Contains(m.declaredScopes(), s) || s == keysScope || !slices.Contains(strings.Fields(gs), s)
 		})
-		g.aud = slices.DeleteFunc(g.aud, func(s string) bool {
-			return !slices.Contains(strings.Fields(ga), s) || !slices.Contains(m.audiences(), s)
-		})
+		granted := g.aud
+		g.aud = nil
+		for _, a := range granted { // in the grant, and still an audience a token may have: a resource server that is gone gets none
+			if !slices.Contains(strings.Fields(ga), a) {
+				continue
+			}
+			known, e := m.issuable(ctx, tx, a)
+			if e != nil {
+				return e
+			}
+			if known {
+				g.aud = append(g.aud, a)
+			}
+		}
 		if len(g.scopes) == 0 || len(g.aud) == 0 {
 			return errRefused
 		}

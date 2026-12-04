@@ -104,6 +104,7 @@ CREATE TABLE "oauth_clients" (
   "trusted" boolean NOT NULL,
   "source" text NOT NULL,
   "secret" text NULL,
+  "resource" text NULL,
   "owner" text NULL,
   "ceiling_set_by_kind" text NULL,
   "ceiling_set_by_actor" text NULL,
@@ -115,6 +116,8 @@ CREATE TABLE "oauth_clients" (
 );
 
 CREATE UNIQUE INDEX "oauth_clients_client_id_key" ON "oauth_clients" ("client_id") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "oauth_clients_resource_key" ON "oauth_clients" ("resource") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "oauth_clients_created_at_id_idx" ON "oauth_clients" ("created_at", "id") WHERE (deleted_at IS NULL);
 

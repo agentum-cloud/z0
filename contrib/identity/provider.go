@@ -18,12 +18,13 @@ import (
 // The provider is what Config.Issuer turns on: the browser session, the login and consent pages, /authorize, /token. Its paths are at the
 // root of the host, because a client reads them from the metadata and the pages are a user's.
 const (
-	authorizePath = "/authorize"
-	loginPath     = "/login"
-	consentPath   = "/consent"
-	tokenPath     = "/token"
-	logoutPath    = "/logout"
-	revokePath    = "/revoke"
+	authorizePath  = "/authorize"
+	loginPath      = "/login"
+	consentPath    = "/consent"
+	tokenPath      = "/token"
+	logoutPath     = "/logout"
+	revokePath     = "/revoke"
+	introspectPath = "/introspect"
 )
 
 // providerSettings are the lifetimes of the provider. All are high impact: a longer one keeps a login, a code or a request alive longer.
@@ -77,6 +78,7 @@ func (m *Module) providerRoutes(mux *http.ServeMux) {
 		mux.Handle("OPTIONS "+pattern, secure(preflight("POST", "*")))
 	}
 	post("POST "+registerPath, m.register)
+	post("POST "+introspectPath, m.introspect) // server to server: never in WithCrossOrigin
 }
 
 // secure sets what a page of the provider needs: not cached, no referrer (the request id and a code are in addresses), not framed (a consent

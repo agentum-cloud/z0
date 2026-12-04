@@ -25,10 +25,8 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 	if doc["issuer"] != "https://id.example.com" || doc["jwks_uri"] != "https://id.example.com/.well-known/jwks.json" {
 		t.Errorf("%v", doc)
 	}
-	for _, f := range []string{"registration_endpoint", "introspection_endpoint"} {
-		if _, ok := doc[f]; ok {
-			t.Errorf("%s is promised and nothing serves it yet", f)
-		}
+	if _, ok := doc["registration_endpoint"]; ok {
+		t.Error("registration_endpoint is promised and registration is off")
 	}
 	want := map[string]string{
 		"authorization_endpoint": `"https://id.example.com/authorize"`, "end_session_endpoint": `"https://id.example.com/end_session"`, "token_endpoint": `"https://id.example.com/token"`,
@@ -38,6 +36,8 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 		"authorization_response_iss_parameter_supported": `true`,
 		"revocation_endpoint":                            `"https://id.example.com/revoke"`,
 		"revocation_endpoint_auth_methods_supported":     `["none","client_secret_basic","client_secret_post"]`,
+		"introspection_endpoint":                         `"https://id.example.com/introspect"`, // RFC8414-2-9
+		"introspection_endpoint_auth_methods_supported":  `["client_secret_basic","client_secret_post"]`,
 		// OpenID Connect Discovery 3 (rows OIDC-Disc-3-4, -3-9 to -3-14, -3-17, Core-8-1): every field true, the defaults that would claim too much written out
 		"userinfo_endpoint": `"https://id.example.com/userinfo"`, "subject_types_supported": `["public"]`, "id_token_signing_alg_values_supported": `["RS256"]`,
 		"response_modes_supported": `["query"]`, "claims_parameter_supported": `false`, "request_parameter_supported": `false`, "request_uri_parameter_supported": `false`,

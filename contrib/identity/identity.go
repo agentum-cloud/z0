@@ -103,6 +103,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'hint_sub')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'max_age')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'id_token_alg')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'resource')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'post_logout_redirect_uris')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'client_metadata' AND column_name = 'post_logout_redirect_uris')`).Scan(&keys, &prov); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
@@ -169,7 +170,7 @@ func (m *Module) Options() []z0.Option {
 	// the routes that authenticate a client themselves, by the Basic header too (tokenendpoint.go); no other route sees an Authorization
 	clientAuth := []string{m.cfg.Prefix + "/token", m.cfg.Prefix + "/revoke"}
 	if m.provider() {
-		clientAuth = append(clientAuth, tokenPath, revokePath)
+		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
 	}
 	return []z0.Option{z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithPublicAuthorization(clientAuth...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all(), m.reg.all())...)}
 }
@@ -179,7 +180,7 @@ func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
 	paths := append([]string{p + "/signup", p + "/login", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
 	if m.provider() {
-		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath, revokePath, registerPath, endSessionPath, accountPath, accountRevoke, accountEnd)
+		paths = append(paths, authorizePath, loginPath, consentPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
 	}
 	return paths
 }

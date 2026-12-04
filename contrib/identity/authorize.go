@@ -142,9 +142,20 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 	case chal == "" && (c.pkce || c.method == authNone), chal != "" && (q.Get("code_challenge_method") != "S256" || !validB64(chal, 43)): // plain is refused for every client
 		fail("invalid_request", "PKCE with code_challenge_method S256 is required")
 		return
-	case len(q["resource"]) > 1 || (len(q["resource"]) == 1 && !slices.Contains(m.audiences(), q.Get("resource"))):
+	case len(q["resource"]) > 1:
 		fail("invalid_target", "the resource is not one of this server")
 		return
+	}
+	if len(q["resource"]) == 1 {
+		known, err := m.issuable(r.Context(), m.pool, q.Get("resource"))
+		switch {
+		case err != nil:
+			busyPage(w, err)
+			return
+		case !known:
+			fail("invalid_target", "the resource is not one of this server")
+			return
+		}
 	}
 	aud := []string{m.cfg.Resource} // no resource: the API of this server (the account routes refuse a client's token whatever it names)
 	if res := q.Get("resource"); res != "" {

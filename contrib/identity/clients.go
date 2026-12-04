@@ -47,7 +47,8 @@ const (
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
 // as it is. The module's Hook fills client_id (random), owner (the requester) and who set the ceiling, trusted and pkce_required, and
 // refuses the three values that only the operator gives (trusted, pkce_required false, a person ceiling: z0identity client add and set).
-// The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer.
+// The secret is made by the operator (z0identity client add --confidential), kept as a sha256 digest and in no answer; the operator alone also
+// gives the resource.
 type OAuthClient struct {
 	z0.Schema
 	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
@@ -69,6 +70,7 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and only the operator sets it (z0identity client). Who set it is kept in trusted_set_by_kind and trusted_set_by_actor."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("secret").MaxLen(200).Secret().Optional().Comment("The sha256 digest of the secret of a confidential client: made by the operator (z0identity client add --confidential), never chosen through the API, never shown."),
+		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the operator (z0identity client), never through the API."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 		z0.String("ceiling_set_by_kind").MaxLen(10).Optional().Comment("The kind of the requester whose write last set the ceiling."),
 		z0.String("ceiling_set_by_actor").MaxLen(255).Optional().Comment("The actor whose write last set the ceiling."),
@@ -137,6 +139,10 @@ func (o OAuthClient) Hook() z0.Hook {
 		// secret of 256 random bits, kept as a digest, shown once) is made by the operator with z0identity client add --confidential.
 		if s, _ := rec["secret"].(string); s != "" && (create || !same(req.Old["secret"], s)) {
 			return z0.FieldError{Field: "/secret", Code: "operator_only", Detail: "a client secret is made by the operator with z0identity client add --confidential, never chosen through the API"}
+		}
+		// A resource server asks about other clients' tokens: which one it is is the operator's word alone.
+		if create && rec["resource"] != nil || !create && !same(req.Old["resource"], rec["resource"]) {
+			return z0.FieldError{Field: "/resource", Code: "operator_only", Detail: "the resource of a client is set by the operator with z0identity client, never through the API"}
 		}
 		if m := rec["token_endpoint_auth_method"]; m != authNone && (create || !same(req.Old["token_endpoint_auth_method"], m)) {
 			return z0.FieldError{Field: "/token_endpoint_auth_method", Code: "operator_only", Detail: "a client made through the API is public (none, with PKCE): a confidential client is made by the operator with z0identity client add --confidential"}
@@ -296,6 +302,7 @@ func (OAuthGrant) Hook() z0.Hook {
 type client struct {
 	id, name, ceiling, method, source string
 	secret                            string // "sha256:<hex>" or ""
+	resource                          string // the resource server it is, "" for none
 	redirects                         []string
 	postLogout                        []string // where a logout the client asked for may return to
 	scopes                            []string
@@ -303,7 +310,7 @@ type client struct {
 	idAlg                             string // the algorithm of its ID tokens; empty is RS256
 }
 
-const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, ''), coalesce(post_logout_redirect_uris, '[]'::jsonb)
+const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, ''), coalesce(post_logout_redirect_uris, '[]'::jsonb), coalesce(resource, '')
 	FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`
 
 type queryer interface {
@@ -318,7 +325,7 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	}
 	var redirects, postLogout []byte
 	var scopes string
-	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout)
+	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout, &c.resource)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, false, nil
 	}

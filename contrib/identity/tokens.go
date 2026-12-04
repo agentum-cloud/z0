@@ -65,11 +65,11 @@ func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken
 // The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
 // transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted.
 const (
-	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, '')
+	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
-	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, coalesce(d.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'
+	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, coalesce(d.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
 		FROM identity.key_digest d JOIN api_keys k ON k.id = d.key_id JOIN users u ON u.id = k.actor::uuid
 		WHERE d.digest = $1 AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`
@@ -82,7 +82,7 @@ const (
 // that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
 // (z0 answers 503): never anonymous. A token issued to an OAuth client has CheckScopes set: z0 holds it to the scopes the user consented to. The Principal has the scopes and audiences of the row as they are, and Claims "token_kind"
-// ("access" or "key"), "token_id" and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
+// ("access" or "key"), "token_id", "exp" (Unix seconds; absent for a key that does not expire) and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
 // and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
 // [z0.KindUnknown] until it is minted again.
 func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
@@ -90,8 +90,8 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 	case shaped(token, prefixAccess):
 		var id, actor, stored, via, clientID string
 		var scopes, aud, amr []string
-		var authTime time.Time
-		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via, &clientID)
+		var authTime, expires time.Time
+		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via, &clientID, &expires)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}
@@ -104,11 +104,12 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 			return z0.Principal{}, invalidToken()
 		}
 		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: clientID != "", Claims: map[string]any{
-			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID}}, nil
+			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}}, nil
 	case shaped(token, prefixKey):
 		var id, actor, scopes, aud, kind string
 		var stale bool
-		err := m.pool.QueryRow(ctx, selKey, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &kind, &stale)
+		var expires *time.Time
+		err := m.pool.QueryRow(ctx, selKey, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &kind, &stale, &expires)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}
@@ -122,6 +123,9 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 		}
 		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: keyKind(kind), Claims: map[string]any{
 			"token_kind": "key", "token_id": id}}
+		if expires != nil {
+			p.Claims["exp"] = expires.Unix()
+		}
 		if p.Kind == kindAgent { // its writes record the person as the actor and the key as the one behind
 			p.Via = id
 		}

@@ -270,7 +270,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// docs is the OpenAPI fragment of the public routes (the six of PublicPaths).
+// docs is the OpenAPI fragment of the public routes under Prefix and, for a provider, of /introspect.
 func (m *Module) docs() []byte {
 	// form routes answer errors as RFC 6749 does ({"error"}), the others as problems
 	op := func(summary string, ok int, okDesc string, okSchema string, errs ...int) map[string]any {
@@ -280,7 +280,7 @@ func (m *Module) docs() []byte {
 		return opOf(summary, "application/x-www-form-urlencoded", reqSchema, "application/json", "identity_oauth_error", ok, okDesc, okSchema, errs...)
 	}
 	str := map[string]any{"type": "string"}
-	b, _ := json.Marshal(map[string]any{
+	spec := map[string]any{
 		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
 		"paths": map[string]any{
 			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
@@ -314,7 +314,14 @@ func (m *Module) docs() []byte {
 			"identity_oauth_error":    map[string]any{"type": "object", "properties": map[string]any{"error": str}},
 			"identity_error":          map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "integer"}, "title": str, "code": str, "detail": str}},
 		}},
-	})
+	}
+	if m.provider() {
+		spec["paths"].(map[string]any)[introspectPath] = formOp("Ask whether a token is valid for this resource server (RFC 7662); a confidential client authenticates as at /token; a token that is not for its resource is inactive", 200, "The state of the token", "identity_introspection",
+			"identity_revoke_request", 400, 401, 429, 503)
+		spec["components"].(map[string]any)["schemas"].(map[string]any)["identity_introspection"] = map[string]any{"type": "object", "required": []string{"active"}, "properties": map[string]any{
+			"active": map[string]any{"type": "boolean"}, "scope": str, "client_id": str, "sub": str, "aud": str, "iss": str, "exp": map[string]any{"type": "integer"}, "token_type": str}}
+	}
+	b, _ := json.Marshal(spec)
 	return b
 }
 

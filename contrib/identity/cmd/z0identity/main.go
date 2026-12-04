@@ -6,11 +6,12 @@
 //	z0identity user add --email ADDRESS --password-stdin
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
 //	z0identity key rotate [--alg RS256|ES256]
-//	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce]
-//	z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling person|agent|service]
+//	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce] [--resource URI]
+//	z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling person|agent|service] [--resource URI]
 //
 // client add and client set give the three values the API never gives anyone (trusted, no PKCE, a person ceiling) and record operator as who
-// did. client add prints the id and, for a client that authenticates, its secret: shown this once.
+// did. --resource makes a confidential client a resource server: tokens may be issued for the https address, and the client may ask at
+// /introspect about them. client add prints the id and, for a client that authenticates, its secret: shown this once.
 //
 // user add makes the first person of a closed application: a verified address and the password read from standard input (one line), never
 // from an argument. It prints the id and the address and nothing secret.
@@ -35,7 +36,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -65,6 +66,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	trusted := fs.Bool("trusted", false, "the client skips the consent page")
 	noPKCE := fs.Bool("no-pkce", false, "the client does not send a PKCE challenge")
 	cid := fs.String("id", "", "the id of the client")
+	resource := fs.String("resource", "", "the https address of the resource server the confidential client is")
 	if err := fs.Parse(args[2:]); err != nil {
 		return 2
 	}
@@ -97,7 +99,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if *confidential && *auth == "" {
 			*auth = "client_secret_basic"
 		}
-		if err := addClient(ctx, pool, identity.ClientSpec{Name: *name, RedirectURIs: redirects, PostLogoutRedirectURIs: postLogout, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE}, stdout); err != nil {
+		if err := addClient(ctx, pool, identity.ClientSpec{Name: *name, RedirectURIs: redirects, PostLogoutRedirectURIs: postLogout, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE, Resource: *resource}, stdout); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -112,6 +114,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 				c.NoPKCE = noPKCE
 			case "ceiling":
 				c.Ceiling = ceiling
+			case "resource":
+				c.Resource = resource
 			}
 		})
 		if err := identity.SetClient(ctx, pool, *cid, c); err != nil {

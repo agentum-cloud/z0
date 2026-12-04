@@ -114,6 +114,12 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Errorf("after set: %v %v %v %v", trusted, pkce, by, err)
 	}
 	step([]string{"client", "set", "--id", "unknown", "--trusted"}, "", 1)
+	step([]string{"client", "set", "--id", f[2], "--resource", "https://rs.example.com"}, "", 0)
+	step([]string{"client", "add", "--name", "x", "--scope", "a", "--redirect", "https://app.example.com/cb", "--resource", "https://rs2.example.com"}, "", 1) // no secret
+	step([]string{"client", "add", "--name", "x", "--scope", "a", "--redirect", "https://app.example.com/cb", "--confidential", "--resource", "https://rs2.example.com"}, "", 0)
+	if err := db.QueryRow(ctx, `SELECT count(*) = 2, true, '' FROM oauth_clients WHERE resource IN ('https://rs.example.com', 'https://rs2.example.com')`).Scan(&trusted, &pkce, &by); err != nil || !trusted {
+		t.Errorf("--resource: %v %v", trusted, err)
+	}
 	step([]string{"client", "add", "--name", "x", "--scope", "a", "--redirect", "http://evil.example.com/cb"}, "", 1)
 	step([]string{"key", "add-next"}, "", 1) // the application has not started: the command makes no first key
 	var n0 int

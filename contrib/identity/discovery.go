@@ -60,9 +60,8 @@ func (m *Module) provider() bool { return m.cfg.Issuer != "" }
 // metadata is the RFC 8414 document, made for each request. It says only what a client can use now: the endpoints of the authorization
 // code grant (at the root of the host), the response, grant and PKCE methods, the client authentication methods, the keys and the scopes an
 // application declared; the registration endpoint only while dynamic registration is on, and the support of client metadata documents only
-// while those are on (both settings change at run time). It is also the OpenID Connect Discovery document (the same members, served at both
-// well-known names). Introspection comes with the release that serves it: a field here that has no endpoint behind it would
-// send a client to a failure. The scope identity:keys, which mints API keys, is not advertised to OAuth clients.
+// while those are on (both settings change at run time); introspection, for confidential clients only. It is also the OpenID Connect Discovery document (the same members, served at both
+// well-known names). The scope identity:keys, which mints API keys, is not advertised to OAuth clients.
 func (m *Module) metadata(ctx context.Context) []byte {
 	origin, _ := m.origin()
 	methods := []string{"none", "client_secret_basic", "client_secret_post"}
@@ -74,6 +73,7 @@ func (m *Module) metadata(ctx context.Context) []byte {
 		"token_endpoint_auth_methods_supported":          methods,
 		"authorization_response_iss_parameter_supported": true,
 		"revocation_endpoint":                            origin + revokePath, "revocation_endpoint_auth_methods_supported": methods,
+		"introspection_endpoint": origin + introspectPath, "introspection_endpoint_auth_methods_supported": []string{authBasic, authPost},
 		// OpenID Connect Discovery 3: the ID token is RS256 (and ES256 when the application added it), subjects are public (no pairwise), the code
 		// answer is in the query, and the claims, request and request_uri parameters are not supported. Only claims the module really emits are listed.
 		"userinfo_endpoint": origin + userinfoPath, "end_session_endpoint": origin + endSessionPath, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": m.algs(),
