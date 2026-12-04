@@ -227,7 +227,7 @@ func TestMFAMaxFailuresIsALiveSetting(t *testing.T) {
 		}
 	}
 	locked(false)
-	r.sql(t, `INSERT INTO overrides VALUES (gen_random_uuid(), 1, now(), now(), NULL, NULL, NULL, NULL, 'identity.mfa.max_failures', '2', 'active')`)
+	r.sql(t, `INSERT INTO overrides VALUES (gen_random_uuid(), 1, now(), now(), NULL, NULL, NULL, NULL, NULL, NULL, 'identity.mfa.max_failures', '2', 'active')`)
 	locked(true)
 	r.remove(t, tok, r.code(t, secret, 0), 403, "factor_locked")
 	r.sql(t, `UPDATE overrides SET value = '3'`)
