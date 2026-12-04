@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The SQL of an expression, as Z0laws.Cond3 compiles it (compileE and okS): its value, NULL when it cannot be computed, and the
-// condition that it can be. The two CASE are what keeps a list equal to the Go check: an aggregate other than count meets no NULL and
-// at least one row (skip_null_breaks), and is_null of what cannot be computed is NULL (is_null_breaks, div_zero_breaks).
+// condition that it can be. The CASE are what keeps a list equal to the Go check: an aggregate has no record whose where is NULL
+// (where_unknown_breaks), one other than count meets no NULL value and at least one row (skip_null_breaks), and is_null of what cannot
+// be computed is NULL (is_null_breaks, div_zero_breaks).
 
 package postgres
 
@@ -152,7 +153,10 @@ func both(a, b string) string {
 	return a + " AND " + b
 }
 
-// aggregate is expr of an aggregate: a subquery on the live records of its resource, correlated to root by its filters.
+// aggregate is expr of an aggregate: a subquery on the live records of its resource, correlated to root by its filters. It can be
+// computed only if the where is TRUE or FALSE on every one of them (Cond3 rowsOk).
+// ponytail: `(where) IS NULL` uses no index, so a filtered aggregate reads the whole table for each record judged, and under SERIALIZABLE
+// that read conflicts with any write of the table. An index-friendly guard (each indexed column `= x OR IS NULL`) if it is met.
 func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *int) (v, ok string, err error) {
 	t, err := s.table(e.Resource)
 	if err != nil {
@@ -164,9 +168,21 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 	if err != nil {
 		return "", "", err
 	}
-	from := " FROM " + t.name + " AS " + a + " WHERE " + strings.Join(append([]string{a + "." + model.LiveSQL}, parts...), " AND ")
+	live := " FROM " + t.name + " AS " + a + " WHERE " + a + "." + model.LiveSQL
+	from, guard := live, "TRUE"
+	if len(parts) > 0 {
+		w := strings.Join(parts, " AND ") // written twice, with the same parameters
+		from += " AND " + w
+		guard = "NOT EXISTS (SELECT 1" + live + " AND (" + w + ") IS NULL)"
+	}
+	guarded := func(v string) string {
+		if guard == "TRUE" {
+			return v
+		}
+		return "(CASE WHEN " + guard + " THEN " + v + " END)"
+	}
 	if e.Agg == model.AggCount {
-		return "(SELECT count(*)::numeric" + from + ")", "TRUE", nil
+		return guarded("(SELECT count(*)::numeric" + from + ")"), guard, nil
 	}
 	if !t.cols[e.Field] {
 		return "", "", fmt.Errorf("postgres: cannot aggregate %q of %q", e.Field, e.Resource)
@@ -185,5 +201,5 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 		return "", "", fmt.Errorf("postgres: no aggregate %q", e.Agg)
 	}
 	computes := "count(*) = count(" + col + ") AND count(*) > 0"
-	return "(SELECT CASE WHEN " + computes + " THEN " + g + " END" + from + ")", "(SELECT " + computes + from + ")", nil
+	return guarded("(SELECT CASE WHEN " + computes + " THEN " + g + " END" + from + ")"), both(guard, "(SELECT "+computes+from+")"), nil
 }

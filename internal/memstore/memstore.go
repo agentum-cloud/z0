@@ -222,9 +222,11 @@ func (tx *memTx) Aggregate(resource string, g model.Agg, field string, filters [
 		if !model.IsLive(rec) {
 			continue
 		}
-		if in, err := model.Matches(tx, filters, rec); err != nil {
+		// three values: one record neither TRUE nor FALSE and nothing can be said of the set (Cond3 where_unknown_refuses)
+		switch in, err := model.Eval(tx, model.Where{Cmp: model.All, Sub: filters}, rec); {
+		case err != nil || in == model.TriUnknown:
 			return "", false, err
-		} else if !in {
+		case in == model.TriFalse:
 			continue
 		}
 		rows++

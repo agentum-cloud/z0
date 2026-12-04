@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,11 +29,11 @@ func (r rowsTx) Aggregate(_ string, g model.Agg, field string, filters []model.W
 		if !model.IsLive(rec) {
 			continue
 		}
-		in, err := model.Matches(r, filters, rec)
-		if err != nil {
+		in, err := model.Eval(r, model.Where{Cmp: model.All, Sub: filters}, rec)
+		if err != nil || in == model.TriUnknown {
 			return "", false, err
 		}
-		if in {
+		if in == model.TriTrue {
 			n++
 			if v := rec[field]; v != nil {
 				vals = append(vals, v)
@@ -276,7 +277,8 @@ type exprCase struct {
 }
 
 // exprCases holds each case on three records, the get and the list: a case that is not TRUE is refused on get and hidden on list.
-func exprCases(t *testing.T, s model.Store, cases []exprCase) {
+// before are inputs declared ahead of x.
+func exprCases(t *testing.T, s model.Store, cases []exprCase, before ...string) {
 	for i, rec := range []model.Record{
 		{"v_string": "a", "v_int": json.Number("4")}, {"v_string": "a"}, {"v_string": "b", "v_int": json.Number("1")},
 	} {
@@ -284,7 +286,8 @@ func exprCases(t *testing.T, s model.Store, cases []exprCase) {
 	}
 	all := list(t, s, "specimen", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100})
 	for _, c := range cases {
-		f, err := bindExpr(t, `[{"name":"x","value":`+c.x+`}]`, c.doc)
+		inputs := append(slices.Clone(before), `{"name":"x","value":`+c.x+`}`)
+		f, err := bindExpr(t, "["+strings.Join(inputs, ",")+"]", c.doc)
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.x, c.doc, err)
 		}
@@ -355,6 +358,106 @@ func countEmpty(t *testing.T, s model.Store) {
 		{x, `{"field":"$input.x","eq":0}`, model.TriTrue}, {x, xIsNull, model.TriFalse}, {x, `{"field":"$input.x","gt":0}`, model.TriFalse},
 		{aggOf("count", "a"), `{"field":"$input.x","eq":2}`, model.TriTrue}, // a row with a NULL counts
 	})
+}
+
+// countAll is the input of a count of the specimens that satisfy every one of where.
+func countAll(where ...string) string {
+	return `{"count":{"resource":"specimen","where":{"all":[` + strings.Join(where, ",") + `]}}}`
+}
+
+// The wheres of the cases below, over the records of exprCases: ("a", 4), ("a", NULL) and ("b", 1).
+const (
+	isA    = `{"field":"v_string","eq":"a"}`
+	isB    = `{"field":"v_string","eq":"b"}`
+	isNone = `{"field":"v_string","eq":"none"}`
+	by0    = `{"field":"v_int","eq":{"/":[1,0]}}`
+)
+
+// unknownCount holds a count that some record leaves neither TRUE nor FALSE: it cannot be computed, so no comparison of it is TRUE
+// or FALSE, is_null and not_null included.
+func unknownCount(x string) []exprCase {
+	var cases []exprCase
+	for _, doc := range []string{`{"field":"$input.x","eq":0}`, `{"field":"$input.x","gte":1}`, xIsNull, xNotNull, `{"field":"v_int","ne":{"ref":"$input.x"}}`} {
+		cases = append(cases, exprCase{x, doc, model.TriUnknown})
+	}
+	return cases
+}
+
+// countIs holds a count that can be computed.
+func countIs(x string, n int) exprCase {
+	return exprCase{x, fmt.Sprintf(`{"field":"$input.x","eq":%d}`, n), model.TriTrue}
+}
+
+// whereUnknownBreaks is Cond3 where_unknown_breaks: a where that reads what cannot be computed does not count 0, and the other
+// aggregates of it cannot be computed either.
+func whereUnknownBreaks(t *testing.T, s model.Store) {
+	cases := unknownCount(countAll(isA, by0))
+	for _, fn := range []string{"sum", "min", "max", "mean", "median"} { // row ("a", 4) alone would be TRUE
+		x := `{"` + fn + `":{"resource":"specimen","field":"v_int","where":{"any":[{"field":"v_int","eq":4},` + by0 + `]}}}`
+		cases = append(cases, exprCase{x, `{"field":"$input.x","eq":4}`, model.TriUnknown}, exprCase{x, xIsNull, model.TriUnknown})
+	}
+	// every record is FALSE on the first condition, so what cannot be computed is never reached
+	exprCases(t, s, append(cases, countIs(countAll(isNone, by0), 0)))
+}
+
+// nestedAggBreaks is Cond3 nested_agg_breaks: the where reads an aggregate that cannot be computed.
+func nestedAggBreaks(t *testing.T, s model.Store) {
+	exprCases(t, s, unknownCount(countAll(isB, `{"field":"v_int","lte":{"ref":"$input.m"}}`)), `{"name":"m","value":`+aggOf("max", "none")+`}`)
+}
+
+// nullFieldRefuses is Cond3 null_field_refuses: an empty field compared is an unknown, unless another condition of an all is FALSE
+// or the comparison is with null, which is definite.
+func nullFieldRefuses(t *testing.T, s model.Store) {
+	var cases []exprCase
+	for _, w := range []string{`{"field":"v_int","eq":5}`, `{"field":"v_int","ne":5}`, `{"field":"v_int","gt":5}`,
+		`{"field":"v_int","eq":{"ref":"$record.v_int"}}`} {
+		cases = append(cases, unknownCount(countAll(isA, w))...)
+	}
+	exprCases(t, s, append(cases, countIs(countAll(isB, `{"field":"v_int","eq":5}`), 0),
+		countIs(countAll(isA, `{"field":"v_int","eq":null}`), 1), countIs(countAll(isA, `{"field":"v_int","ne":null}`), 1),
+		// one TRUE of an any decides it
+		countIs(countAll(`{"any":[{"field":"v_int","eq":5},`+isA+`]}`), 2)))
+}
+
+// rowDivBreaks is Cond3 row_div_breaks, on a where that reads the record judged: the count errs for the records it errs for and no
+// other (the list's SQL is correlated), and a record that is FALSE on another condition blocks nothing.
+func rowDivBreaks(t *testing.T, s model.Store) {
+	for i, rec := range []model.Record{{"v_string": "a", "v_int": json.Number("4")}, {"v_string": "b", "v_int": json.Number("1")}, {"v_string": "c"}} {
+		insert(t, s, "specimen", i+1, rec)
+	}
+	all := list(t, s, "specimen", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100})
+	div := `{"field":"v_int","gt":{"/":[1,{"-":[{"ref":"$record.v_int"},4]}]}}` // by zero on ("a", 4); on ("c") it divides by NULL
+	own := `{"field":"v_int","eq":{"ref":"$record.v_int"}}`                     // empty on ("c")
+	for _, c := range []struct {
+		x       string
+		unknown string // the v_string of the records judged for which x cannot be computed
+	}{
+		{countAll(isA, div), "ac"},
+		{countAll(isB, own), "c"},
+		{countAll(isNone, div), ""},
+		{countAll(isNone, own), ""},
+	} {
+		f, err := bindExpr(t, `[{"name":"x","value":`+c.x+`}]`, `{"field":"$input.x","gte":0}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := threeValues(t, s, all, f, c.x)
+		for _, rec := range all {
+			want := model.TriTrue
+			if strings.Contains(c.unknown, rec["v_string"].(string)) {
+				want = model.TriUnknown
+			}
+			if v := got[rec["id"].(string)]; v != want {
+				t.Errorf("%s on %v: %v, want %v", c.x, rec, v, want)
+			}
+		}
+	}
+}
+
+// notinFalseInert is Cond3 notin_false_inert: a not_in FALSE for every value of what cannot be computed makes no record err.
+func notinFalseInert(t *testing.T, s model.Store) {
+	w := `{"field":"$input.one","not_in":[1,{"ref":"$input.bad"}]}`
+	exprCases(t, s, []exprCase{countIs(countAll(isA, w), 0)}, `{"name":"one","value":1}`, `{"name":"bad","value":{"/":[1,0]}}`)
 }
 
 // peerExists is the condition that a live record of resource, whose ref field holds the id of the record judged, satisfies every c: the
