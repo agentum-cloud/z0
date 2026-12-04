@@ -735,24 +735,3 @@ func durWords(d time.Duration) string {
 	}
 	return d.String()
 }
-
-// logout is POST /logout: it ends the browser session of the cookie (ASVS V7.4.4) and clears the cookie. It needs the form token, like every
-// state change of the provider; with no session it only clears the cookie.
-func (m *Module) logout(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	if err := r.ParseForm(); err != nil || !csrfOK(r) {
-		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
-		return
-	}
-	if ck, err := r.Cookie(cookieSession); err == nil && shaped(ck.Value, prefixBrowser) {
-		if err := m.serializable(r.Context(), false, func(tx pgx.Tx) error {
-			_, e := tx.Exec(r.Context(), `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`, digestOf(ck.Value))
-			return e
-		}); err != nil {
-			busyPage(w, err)
-			return
-		}
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
-	render(w, http.StatusOK, "signedout", nil)
-}

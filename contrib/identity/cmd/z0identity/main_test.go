@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
 func runCmd(args []string, stdin string, env map[string]string) (code int, out, errs string) {
@@ -129,7 +130,11 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.Close()
+	defer app.Close()
+	signedBefore, err := app.Sign(ctx, []byte(`{}`), "at+jwt")
+	if err != nil {
+		t.Fatal(err)
+	}
 	step([]string{"key", "add-next"}, "", 0)
 	good := env["Z0_IDENTITY_KEK"]
 	env["Z0_IDENTITY_KEK"] = strings.Repeat("cd", 32) // a mistyped key encryption key: refused, and no row is written
@@ -141,5 +146,49 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	var n int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM signing_keys WHERE status IN ('active', 'next')`).Scan(&n); err != nil || n != 2 {
 		t.Errorf("%d live keys, %v", n, err)
+	}
+	// A CI conformance run rotates while the application runs (OIDC-Core-10.1.1-1): add-next takes the application's publish time; the running
+	// application then signs with the new key, and what the old one signed still verifies inside the retired window.
+	drop := func() {
+		t.Helper()
+		if _, err := db.Exec(ctx, `UPDATE signing_keys SET deleted_at = now() WHERE status = 'next'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The application stored an hour for identity.keys.jwks_max_age: without the flag the command takes it (milliseconds, as stored).
+	if _, err := db.Exec(ctx, `CREATE TABLE settings (key text, value text, status text, deleted_at timestamptz);
+		INSERT INTO settings VALUES ('identity.keys.jwks_max_age', '3600000', 'active', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	drop()
+	step([]string{"key", "add-next"}, "", 0)
+	var late bool
+	if err := db.QueryRow(ctx, `SELECT not_before > now() + interval '59 minutes' FROM signing_keys WHERE status = 'next' AND deleted_at IS NULL`).Scan(&late); err != nil || !late {
+		t.Errorf("the stored publish time is not taken: %v %v", late, err)
+	}
+	drop()
+	step([]string{"key", "add-next", "--jwks-max-age", "0s"}, "", 0) // the flag, when given, wins
+	step([]string{"key", "rotate"}, "", 0)
+	signedAfter, err := app.Sign(ctx, []byte(`{}`), "at+jwt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := app.Keys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := jose.NewSet(keys...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, _, err1 := set.Verify(signedBefore, "RS256")
+	h2, _, err2 := set.Verify(signedAfter, "RS256")
+	if err1 != nil || err2 != nil || string(h1) == string(h2) {
+		t.Errorf("after the rotation: %v %v %s %s", err1, err2, h1, h2)
+	}
+	step([]string{"client", "add", "--name", "x", "--scope", "openid", "--redirect", "https://a.example.com/cb", "--post-logout-redirect", "http://evil.example.com/out"}, "", 1)
+	step([]string{"client", "add", "--name", "x", "--scope", "openid", "--redirect", "https://a.example.com/cb", "--post-logout-redirect", "https://a.example.com/out"}, "", 0)
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM oauth_clients WHERE post_logout_redirect_uris = '["https://a.example.com/out"]'::jsonb`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d clients with the address, %v", n, err)
 	}
 }

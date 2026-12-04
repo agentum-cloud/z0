@@ -83,9 +83,9 @@ func (m *Module) client(ctx context.Context, q queryer, id string) (client, bool
 		return client{}, false, nil
 	}
 	c := client{id: id, ceiling: "agent", method: authNone, pkce: true, source: sourceCIMD}
-	var redirects []byte
+	var redirects, postLogout []byte
 	var scopes string
-	err := q.QueryRow(ctx, `SELECT name, redirect_uris, scopes FROM identity.client_metadata WHERE url = $1 AND stale_until > now()`, id).Scan(&c.name, &redirects, &scopes)
+	err := q.QueryRow(ctx, `SELECT name, redirect_uris, scopes, post_logout_redirect_uris FROM identity.client_metadata WHERE url = $1 AND stale_until > now()`, id).Scan(&c.name, &redirects, &scopes, &postLogout)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return client{}, false, nil
 	}
@@ -94,6 +94,9 @@ func (m *Module) client(ctx context.Context, q queryer, id string) (client, bool
 	}
 	if err := jsonUnmarshal(redirects, &c.redirects); err != nil {
 		return client{}, false, nil
+	}
+	if jsonUnmarshal(postLogout, &c.postLogout) != nil {
+		c.postLogout = nil
 	}
 	c.scopes = strings.Fields(scopes)
 	return c, true, nil
@@ -198,6 +201,7 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 	}
 	rj, _ := json.Marshal(rm.redirects)
 	scopes := strings.Join(rm.scopes, " ")
+	pj := jsonList(rm.postLogout) // where a logout may return is no part of what a consent was given to: a change revokes nothing
 	return m.serializable(ctx, false, func(tx pgx.Tx) error {
 		var oldRedirects []byte
 		var oldScopes string
@@ -213,11 +217,11 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 				return err
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO identity.client_metadata (url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester)
-			VALUES ($1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7)
+		_, err := tx.Exec(ctx, `INSERT INTO identity.client_metadata (url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester, post_logout_redirect_uris)
+			VALUES ($1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7, $8::jsonb)
 			ON CONFLICT (url) DO UPDATE SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes,
-			  fetched_at = EXCLUDED.fetched_at, expires_at = EXCLUDED.expires_at, stale_until = EXCLUDED.stale_until, failed_at = NULL`,
-			id, rm.name, string(rj), scopes, ttl.Seconds(), stale.Seconds(), who)
+			  fetched_at = EXCLUDED.fetched_at, expires_at = EXCLUDED.expires_at, stale_until = EXCLUDED.stale_until, failed_at = NULL, post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris`,
+			id, rm.name, string(rj), scopes, ttl.Seconds(), stale.Seconds(), who, pj)
 		return err
 	})
 }

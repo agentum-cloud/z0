@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 type regMeta struct {
 	name       string
 	redirects  []string
+	postLogout []string // post_logout_redirect_uris (RP-Initiated Logout 3.1)
 	scopes     []string // what the client may ask for: declared scopes only, offline_access only with the refresh_token grant
 	grantTypes []string
 	appType    string
@@ -145,6 +147,17 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 	if rm.appType == "web" && slices.ContainsFunc(rm.redirects, func(r string) bool { return !strings.HasPrefix(r, "https://") }) {
 		return rm, bad("invalid_redirect_uri", "a web client has https redirect addresses only")
 	}
+	if v := doc["post_logout_redirect_uris"]; v != nil {
+		if err := checkPostLogout(v, true); err != nil {
+			return rm, bad("invalid_client_metadata", "post_logout_redirect_uris: %s", err.Error())
+		}
+		for _, r := range v.([]any) {
+			rm.postLogout = append(rm.postLogout, r.(string))
+		}
+		if rm.appType == "web" && slices.ContainsFunc(rm.postLogout, func(r string) bool { return !strings.HasPrefix(r, "https://") }) {
+			return rm, bad("invalid_client_metadata", "a web client has https post_logout_redirect_uris only")
+		}
+	}
 	// the name: plain text; shown only after the host of the client
 	if n, ok := doc["client_name"]; ok {
 		s, isStr := n.(string)
@@ -184,6 +197,12 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 		rm.scopes = slices.DeleteFunc(rm.scopes, func(s string) bool { return s == "offline_access" })
 	}
 	return rm, nil
+}
+
+// jsonList is a list of strings as a JSON array, never null.
+func jsonList(l []string) string {
+	b, _ := json.Marshal(append([]string{}, l...))
+	return string(b)
 }
 
 // isHidden says r is a character a name should not carry: a control (Cc), a format character (Cf: the bidirectional controls of UAX #9 that reorder the text

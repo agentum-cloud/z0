@@ -95,6 +95,7 @@ CREATE TABLE "oauth_clients" (
   "client_id" text NULL,
   "name" text NOT NULL,
   "redirect_uris" jsonb NOT NULL,
+  "post_logout_redirect_uris" jsonb NULL,
   "allowed_scopes" text NOT NULL,
   "kind_ceiling" text NOT NULL,
   "token_endpoint_auth_method" text NOT NULL,

@@ -60,6 +60,7 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.String("client_id").MaxLen(64).Unique().Optional().Immutable().Comment("The id of the client; random, made at the create."),
 		z0.String("name").MaxLen(100).Comment("What the consent page calls the client: plain text, never HTML."),
 		z0.JSON("redirect_uris").Comment("The exact redirect addresses of the client: a list of at most 10 absolute https addresses (http only for localhost, 127.0.0.1 and [::1]), no fragment."),
+		z0.JSON("post_logout_redirect_uris").Optional().Comment("The exact addresses a logout the client asked for may return to (RP-Initiated Logout): at most 10, judged as redirect_uris are."),
 		z0.String("allowed_scopes").MaxLen(2000).Comment("The scopes a token of the client may carry, separated by spaces."),
 		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. person is set by the operator only (z0identity client)."),
 		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
@@ -126,6 +127,9 @@ func (o OAuthClient) Hook() z0.Hook {
 		if err := checkRedirects(rec["redirect_uris"]); err != nil {
 			return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: err.Error()}
 		}
+		if err := checkPostLogout(rec["post_logout_redirect_uris"], rec["token_endpoint_auth_method"] == authNone); err != nil {
+			return z0.FieldError{Field: "/post_logout_redirect_uris", Code: "invalid_redirect_uris", Detail: err.Error()}
+		}
 		if a, _ := rec["id_token_alg"].(string); a != "" && o.algs != nil && !slices.Contains(o.algs, a) {
 			return z0.FieldError{Field: "/id_token_alg", Code: "unsupported_alg", Detail: "the module signs ID tokens with " + strings.Join(o.algs, ", ") + " only (never none or an HMAC)"}
 		}
@@ -175,6 +179,25 @@ func checkRedirects(v any) error {
 		if err := checkRedirect(s); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkPostLogout judges post_logout_redirect_uris: none (nil or an empty list), or a list that redirect_uris would accept, and without http
+// for a public client (RP-Initiated Logout 2 and 3.1: http only when the client is confidential).
+func checkPostLogout(v any, public bool) error {
+	l, isList := v.([]any)
+	if v == nil || isList && len(l) == 0 {
+		return nil
+	}
+	if err := checkRedirects(v); err != nil {
+		return err
+	}
+	if public && slices.ContainsFunc(l, func(e any) bool {
+		u, err := url.Parse(e.(string))
+		return err != nil || u.Scheme == "http"
+	}) {
+		return errors.New("a public client has no http address here: https, or a private-use scheme")
 	}
 	return nil
 }
@@ -274,12 +297,13 @@ type client struct {
 	id, name, ceiling, method, source string
 	secret                            string // "sha256:<hex>" or ""
 	redirects                         []string
+	postLogout                        []string // where a logout the client asked for may return to
 	scopes                            []string
 	pkce, trusted                     bool
 	idAlg                             string // the algorithm of its ID tokens; empty is RS256
 }
 
-const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, '')
+const clientSQL = `SELECT client_id, name, kind_ceiling, token_endpoint_auth_method, coalesce(secret, ''), redirect_uris, allowed_scopes, pkce_required, trusted, source, coalesce(id_token_alg, ''), coalesce(post_logout_redirect_uris, '[]'::jsonb)
 	FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`
 
 type queryer interface {
@@ -292,9 +316,9 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	if id == "" || len(id) > 64 {
 		return c, false, nil
 	}
-	var redirects []byte
+	var redirects, postLogout []byte
 	var scopes string
-	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg)
+	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, false, nil
 	}
@@ -303,6 +327,9 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	}
 	if err := jsonUnmarshal(redirects, &c.redirects); err != nil || z0.ParseKind(c.ceiling) == z0.KindUnknown {
 		return c, false, nil
+	}
+	if jsonUnmarshal(postLogout, &c.postLogout) != nil {
+		c.postLogout = nil // an unreadable list is none: nothing is redirected to
 	}
 	c.scopes = strings.Fields(scopes)
 	return c, true, nil

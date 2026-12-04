@@ -29,11 +29,13 @@ var ErrNoClient = errors.New("identity: there is no static client with this id")
 type ClientSpec struct {
 	Name         string
 	RedirectURIs []string
-	Scopes       []string // the scopes a token of the client may carry
-	Ceiling      string   // person, agent or service; empty is agent
-	Method       string   // none, client_secret_basic or client_secret_post; empty is none
-	Trusted      bool     // skips the consent page, never the consent question
-	NoPKCE       bool     // a conformance client that does not send a challenge
+	// PostLogoutRedirectURIs are where a logout the client asked for may return to (RP-Initiated Logout): none is fine.
+	PostLogoutRedirectURIs []string
+	Scopes                 []string // the scopes a token of the client may carry
+	Ceiling                string   // person, agent or service; empty is agent
+	Method                 string   // none, client_secret_basic or client_secret_post; empty is none
+	Trusted                bool     // skips the consent page, never the consent question
+	NoPKCE                 bool     // a conformance client that does not send a challenge
 }
 
 // AddClient registers a static client and returns its id and, for a client that authenticates, its secret, which is shown this once (only a
@@ -61,6 +63,13 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	if err := checkRedirects(redirects); err != nil {
 		return "", "", err
 	}
+	postLogout := make([]any, len(s.PostLogoutRedirectURIs))
+	for i, r := range s.PostLogoutRedirectURIs {
+		postLogout[i] = r
+	}
+	if err := checkPostLogout(postLogout, s.Method == authNone); err != nil {
+		return "", "", err
+	}
 	if id, err = randomID(24); err != nil {
 		return "", "", err
 	}
@@ -75,9 +84,9 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	rj, _ := json.Marshal(s.RedirectURIs)
 	_, err = pool.Exec(ctx, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
 		kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, secret,
-		ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor)
-		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, 'static', $10, $11, $1, $11, $1, $11, $1)`,
-		operatorActor, id, s.Name, string(rj), strings.Join(s.Scopes, " "), s.Ceiling, s.Method, !s.NoPKCE, s.Trusted, digest, operatorKind)
+		ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, post_logout_redirect_uris)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, 'static', $10, $11, $1, $11, $1, $11, $1, $12::jsonb)`,
+		operatorActor, id, s.Name, string(rj), strings.Join(s.Scopes, " "), s.Ceiling, s.Method, !s.NoPKCE, s.Trusted, digest, operatorKind, jsonList(s.PostLogoutRedirectURIs))
 	if err != nil {
 		return "", "", err
 	}

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -46,6 +47,13 @@ type idToken struct {
 	Nonce    string   `json:"nonce,omitempty"`
 	AtHash   string   `json:"at_hash"`
 	AMR      []string `json:"amr,omitempty"`
+	Sid      string   `json:"sid"`
+}
+
+// sessionID is the sid of an ID token: one browser session, named by its user and the instant of its login to the microsecond (auth_time in
+// the token has whole seconds, which two logins can share). Every code of a session carries that instant, so nothing more is stored.
+func sessionID(sub string, authTime time.Time) string {
+	return atHash(fmt.Sprint(sub, " ", authTime.UnixMicro()))
 }
 
 // idInput is what the redemption of a code knows. iat is the database clock of the redemption, the same clock as auth_time.
@@ -65,7 +73,7 @@ func atHash(access string) string {
 func idClaims(issuer string, in idInput, ttl time.Duration) ([]byte, error) {
 	amr := slices.DeleteFunc(slices.Clone(in.amr), func(s string) bool { return s != "pwd" && s != "otp" }) // RFC 8176 values only
 	return json.Marshal(idToken{Iss: issuer, Sub: in.sub, Aud: in.client, Exp: in.iat.Add(ttl).Unix(), Iat: in.iat.Unix(), AuthTime: in.authTime.Unix(),
-		Nonce: in.nonce, AtHash: atHash(in.access), AMR: amr})
+		Nonce: in.nonce, AtHash: atHash(in.access), AMR: amr, Sid: sessionID(in.sub, in.authTime)})
 }
 
 // issueID signs the ID token of a code redemption with the algorithm of the client (RS256 when it registered none).
@@ -84,20 +92,26 @@ func cmpOr(s, def string) string {
 	return s
 }
 
-// readHint reads an id_token_hint (OpenID Core 3.1.2.1, RFC 8725 3.8, 3.9 and 3.12): the header typ is JWT (which Sign refuses, so no application
+// hintClaims is what an id_token_hint says once it is verified.
+type hintClaims struct {
+	sub, sid string
+	aud      []string
+}
+
+// parseHint reads an id_token_hint (OpenID Core 3.1.2.1, RFC 8725 3.8, 3.9 and 3.12): the header typ is JWT (which Sign refuses, so no application
 // token has it), the claims at_hash and auth_time are there (every ID token this module makes has both), the signature is one of this server's keys (the active, the next
-// and the retired ones whose window has not ended) with an algorithm this server signs with, the issuer is this server and the audience holds the
-// client that sends the request. The expiry is ignored: Core 3.1.2.2 lets a server accept an expired hint. It returns the subject the hint names.
-func readHint(set jose.Set, token, issuer, client string, algs []string) (sub string, ok bool) {
+// and the retired ones whose window has not ended) with an algorithm this server signs with and the issuer is this server. The expiry is
+// ignored: Core 3.1.2.2 and RP-Initiated Logout 2 let a server accept an expired hint. The caller judges the audience.
+func parseHint(set jose.Set, token, issuer string, algs []string) (h hintClaims, ok bool) {
 	header, payload, err := set.Verify(token, algs...)
 	if err != nil {
-		return "", false
+		return h, false
 	}
-	var h struct {
+	var hd struct {
 		Typ string `json:"typ"`
 	}
-	if json.Unmarshal(header, &h) != nil || h.Typ != jwtTyp {
-		return "", false
+	if json.Unmarshal(header, &hd) != nil || hd.Typ != jwtTyp {
+		return h, false
 	}
 	var c struct {
 		Iss string          `json:"iss"`
@@ -106,19 +120,26 @@ func readHint(set jose.Set, token, issuer, client string, algs []string) (sub st
 		// an ID token of the code flow always has these two: a JWT without them is not one this module issued as such
 		AtHash   string   `json:"at_hash"`
 		AuthTime *float64 `json:"auth_time"`
+		Sid      string   `json:"sid"`
 	}
 	if json.Unmarshal(payload, &c) != nil || c.Iss != issuer || c.Sub == "" || len(c.Sub) > 255 || c.AtHash == "" || c.AuthTime == nil {
-		return "", false
+		return h, false
 	}
 	var one string
-	var many []string
 	switch {
 	case json.Unmarshal(c.Aud, &one) == nil:
-		many = []string{one}
-	case json.Unmarshal(c.Aud, &many) != nil:
-		return "", false
+		h.aud = []string{one}
+	case json.Unmarshal(c.Aud, &h.aud) != nil:
+		return h, false
 	}
-	return c.Sub, slices.Contains(many, client)
+	h.sub, h.sid = c.Sub, c.Sid
+	return h, true
+}
+
+// readHint is parseHint for the request of a client: the audience holds it. It returns the subject the hint names.
+func readHint(set jose.Set, token, issuer, client string, algs []string) (sub string, ok bool) {
+	h, ok := parseHint(set, token, issuer, algs)
+	return h.sub, ok && slices.Contains(h.aud, client)
 }
 
 // openidReq is what the OpenID parameters of an authorization request ask for.

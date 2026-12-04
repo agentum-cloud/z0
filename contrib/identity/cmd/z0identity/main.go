@@ -26,13 +26,16 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -51,6 +54,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	alg := fs.String("alg", "RS256", "the signing algorithm")
 	var redirects stringList
 	fs.Var(&redirects, "redirect", "a redirect address of the client (repeat for more)")
+	var postLogout stringList
+	fs.Var(&postLogout, "post-logout-redirect", "a post logout redirect address of the client (repeat for more)")
+	jwksAge := fs.Duration("jwks-max-age", 10*time.Minute, "add-next: how long the new key is published before rotate may use it. Default: identity.keys.jwks_max_age as the table settings stores it, else 10m; give the application's own value when its code sets another. 0s is for a conformance run only")
 	name := fs.String("name", "", "the name of the client")
 	scope := fs.String("scope", "", "the scopes of the client, separated by spaces")
 	ceiling := fs.String("ceiling", "", "the kind ceiling of the client: person, agent or service")
@@ -91,13 +97,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if *confidential && *auth == "" {
 			*auth = "client_secret_basic"
 		}
-		id, secret, err := identity.AddClient(ctx, pool, identity.ClientSpec{Name: *name, RedirectURIs: redirects, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE})
-		if err != nil {
+		if err := addClient(ctx, pool, identity.ClientSpec{Name: *name, RedirectURIs: redirects, PostLogoutRedirectURIs: postLogout, Scopes: strings.Fields(*scope), Ceiling: *ceiling, Method: *auth, Trusted: *trusted, NoPKCE: *noPKCE}, stdout); err != nil {
 			return fail(err)
-		}
-		_, _ = fmt.Fprintln(stdout, "created client", id)
-		if secret != "" {
-			_, _ = fmt.Fprintln(stdout, "secret", secret, "(shown once)")
 		}
 		return 0
 	}
@@ -140,9 +141,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if !has {
 		return fail("there is no active key of", *alg, ": the application makes the first one at its start (WithSigningAlgorithms)")
 	}
-	// The module is opened as the application opens it, with its own issuer: the keys are the application's.
-	issuer := getenv("Z0_IDENTITY_ISSUER")
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithSigningAlgorithms(*alg))
+	m, err := openModule(ctx, pool, cmd, fs, getenv("Z0_IDENTITY_ISSUER"), kek, *alg, *jwksAge)
 	if err != nil {
 		return fail(err)
 	}
@@ -158,6 +157,51 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	_, _ = fmt.Fprintln(stdout, cmd, "ok", kid)
 	return 0
+}
+
+// addClient makes the client and prints its id, and its secret the one time it can be read.
+func addClient(ctx context.Context, pool *pgxpool.Pool, spec identity.ClientSpec, stdout io.Writer) error {
+	id, secret, err := identity.AddClient(ctx, pool, spec)
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(stdout, "created client", id)
+	if secret != "" {
+		_, _ = fmt.Fprintln(stdout, "secret", secret, "(shown once)")
+	}
+	return nil
+}
+
+// openModule opens the module as the application opens it, with its own issuer: the keys are the application's.
+func openModule(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.FlagSet, issuer string, kek []byte, alg string, age time.Duration) (*identity.Module, error) {
+	if cmd == "key add-next" { // rotate reads the instant the key was given at add-next
+		if err := storedJWKSAge(ctx, pool, fs, &age); err != nil {
+			return nil, err
+		}
+	}
+	return identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithSigningAlgorithms(alg), identity.WithJWKSMaxAge(age))
+}
+
+// storedJWKSAge puts into age, unless the flag was given, the application's override of identity.keys.jwks_max_age (milliseconds), when its table settings holds one: the
+// command has no settings store of its own, and a shorter time would let rotate sign while relying parties still cache the old keys.
+// ponytail: the table of contrib/settings by its usual name; under another name, give the flag.
+func storedJWKSAge(ctx context.Context, pool *pgxpool.Pool, fs *flag.FlagSet, age *time.Duration) error {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "jwks-max-age" })
+	if given {
+		return nil
+	}
+	var ms int64
+	err := pool.QueryRow(ctx, `SELECT value::bigint FROM settings WHERE key = 'identity.keys.jwks_max_age' AND status = 'active' AND deleted_at IS NULL`).Scan(&ms)
+	var pg *pgconn.PgError
+	switch {
+	case err == nil:
+		*age = time.Duration(ms) * time.Millisecond
+	case errors.Is(err, pgx.ErrNoRows), errors.As(err, &pg) && (pg.Code == "42P01" || pg.Code == "42703"): // no override, or no such table
+	default:
+		return fmt.Errorf("reading the setting identity.keys.jwks_max_age (or give --jwks-max-age): %w", err)
+	}
+	return nil
 }
 
 // stringList is a flag that may be repeated.

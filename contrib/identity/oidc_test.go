@@ -118,7 +118,7 @@ func TestTheIDTokenOfTheCodeFlow_Spec_OIDC_Core_2_3_1_3(t *testing.T) {
 			t.Errorf("the ID token holds %s", k)
 		}
 	}
-	if len(cl) != 9 {
+	if len(cl) != 10 {
 		t.Errorf("claims %v", cl)
 	}
 	// OIDC-Core-2-2, 5.7-1: the sub is the same after another login, and 255 ASCII characters at most
