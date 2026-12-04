@@ -312,3 +312,25 @@ func TestEvaluateValueTable(t *testing.T) {
 	check("an unjudged row that would rank first", `{"version_id":"`+v+`","inputs":{"amount":8,"region":"south","asked":null}}`, 422, "repeat", nil)
 	check("an unjudged row that would not", `{"version_id":"`+v+`","inputs":{"amount":8,"region":"north","asked":null}}`, 200, "north", "high")
 }
+
+// A version_id is computed only for a caller who may get that version: one hidden from them answers as one that is not there.
+func TestEvaluateAVersionTheCallerCannotGet(t *testing.T) {
+	a := newJudged(t)
+	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))+","+
+		row("hidden", "deny", `{"all":[`+actionIn(`"get"`)+`,{"field":"reason","eq":"hidden"}]}`)))
+	var d, shown, hidden string
+	a.opened(func() {
+		d = a.decision("level", "")
+		table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
+		shown = strings.TrimPrefix(a.draft(d, "shown", table), "/decision_versions/")
+		hidden = strings.TrimPrefix(a.draft(d, "hidden", table), "/decision_versions/")
+	})
+	if status, got := a.evaluated("ann", d, `{"version_id":"`+shown+`"}`); status != 200 {
+		t.Fatalf("a version the caller may get: %d %v", status, got)
+	}
+	status, got := a.evaluated("ann", d, `{"version_id":"`+hidden+`"}`)
+	none, missing := a.evaluated("ann", d, `{"version_id":"44444444-4444-4444-8444-444444444444"}`)
+	if status != 404 || none != 404 || !reflect.DeepEqual(got, missing) {
+		t.Errorf("a version the caller cannot get: %d %v, one that is not there: %d %v", status, got, none, missing)
+	}
+}

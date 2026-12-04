@@ -42,6 +42,7 @@ type evaluation struct {
 	decision map[string]any // nil: no such decision
 	resource string         // of record
 	record   map[string]any // the stored record evaluated, which the caller must be able to get
+	version  map[string]any // the version a version_id names, which the caller must be able to get
 	status   int
 	answer   map[string]any
 }
@@ -49,7 +50,7 @@ type evaluation struct {
 type evaluationKey struct{}
 
 // routes serves evaluate in front of the app. The caller is judged by core: by the table of decision (the action evaluate on the decision)
-// and, for a stored record, as a get of that record. The answer is computed first and sent only after both.
+// as a get of the version a version_id names and, for a stored record, of that record. The answer is computed first and sent only after.
 func (j *judge) routes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, found := strings.CutPrefix(r.URL.Path, "/decisions/")
@@ -102,6 +103,17 @@ func (j *judge) routes(next http.Handler) http.Handler {
 				problem(w, http.StatusForbidden, "forbidden", "not allowed", nil)
 			}
 			return
+		}
+		if ev.version != nil { // hidden from the caller, it answers as one that is not there
+			err = z0.Allowed(r.Context(), z0.Request{Resource: "decision_version", Op: z0.OpGet, Old: ev.version}, p)
+			if failed(w, err) {
+				return
+			}
+			if err != nil {
+				noVersion(ev)
+				write(w, ev.status, ev.answer)
+				return
+			}
 		}
 		if ev.record != nil {
 			err = z0.Allowed(r.Context(), z0.Request{Resource: ev.resource, Op: z0.OpGet, Old: ev.record}, p)
@@ -156,6 +168,10 @@ func (ev *evaluation) refuse(status int, code, format string, args ...any) {
 	ev.status, ev.answer = status, problemBody(status, code, fmt.Sprintf(format, args...), nil)
 }
 
+func noVersion(ev *evaluation) {
+	ev.refuse(http.StatusNotFound, "not_found", "the decision has no such version")
+}
+
 func (ev *evaluation) bad(format string, args ...any) {
 	ev.refuse(http.StatusBadRequest, "invalid_body", format, args...)
 }
@@ -202,8 +218,11 @@ func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluat
 		return err
 	}
 	if !found || v["decision_id"] != dec["id"] {
-		ev.refuse(http.StatusNotFound, "not_found", "the decision has no such version")
+		noVersion(ev)
 		return nil
+	}
+	if !inForce {
+		ev.version = v
 	}
 	raw, err := json.Marshal(v["table"])
 	if err != nil {

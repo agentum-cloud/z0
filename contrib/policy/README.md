@@ -67,13 +67,17 @@ checked needs `decisions:evaluate`). It is not on `/mcp`, `/batch` or in `/opena
 |---|---|---|
 | permission table in force | `{"record_id", "action"}`: an operation or a move of the resource; not `list`, `create`, `restore`. The caller must be able to get the record, else 404 | `{"effect", "version_id", "row"}`; a deny is a 200 |
 | value table in force | `{"inputs"}`: the inputs that have a `type`, all of them; computed inputs read data | `{"outputs", "version_id", "row"}` |
-| any `version_id` of the decision | `{"version_id", "action", "record", "old", "new", "inputs"}` (a value table: `version_id`, `inputs`): every input, the computed ones too. No data is read | as above |
+| any `version_id` of the decision | `{"version_id", "action", "record", "old", "new", "inputs"}` (a value table: `version_id`, `inputs`): every input, the computed ones too. No data is read. The caller must be able to get that decision version, else 404 | as above |
 
 `row` is the key of the row that decided, or `default`. A table that cannot be computed (an input the body lacks, a row that cannot
 be judged and could change the result, a table the app no longer reads, no version in force) is 422 `undetermined` with `decision`,
 `version_id` and `row`, and one log line. On the version in force a permission table answers what the request itself would for a write
 that changes nothing but what its move sets. Two limits: `$request.writers` is not read, so a row on it cannot be judged here; and the
 refusal of a caller who may not evaluate is a plain 403.
+
+Grant `evaluate` only to who may learn the outputs. On the version in force the computed inputs of the table read data as the real request
+does, with values the caller supplies for a value table: those reads are not filtered by what the caller may see, so an answer can tell
+something of records the caller cannot get.
 
 ## The document
 
