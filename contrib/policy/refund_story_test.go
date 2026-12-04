@@ -11,17 +11,19 @@ import (
 
 // refund_story: a row reads an input computed from the data (the draft's approvals of a refund: here, the items of the same owner), and a
 // list and a get give the same answer on the memory store (Go) and on PostgreSQL (a correlated subquery): a count of 2 or more admits the
-// owner's items, a sum is not computed over a NULL (so the records of that owner are hidden, never let in), and an owner with no value
-// matches nothing.
+// owner's items, a sum is not computed over a NULL (so the records of that owner are hidden, never let in), and one item with no owner
+// leaves every count of an owner's items unknown (Cond3 null_field_refuses) unless the where says `owner ne null`.
 func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 	sameOwner := `"where":{"field":"owner","eq":{"ref":"$record.owner"}}`
+	owned := `"where":{"all":[{"field":"owner","ne":null},{"field":"owner","eq":{"ref":"$record.owner"}}]}` // FALSE on no owner
 	doc := func(inputName, agg, op string, n int) string {
 		input := fmt.Sprintf(`"inputs":[{"name":%q,"value":{%s}}],`, inputName, agg)
 		row := rowJSON("r", "allow", anyList+fmt.Sprintf(`,{"field":"$input.%s","%s":%d}`, inputName, op, n))
 		return itemDoc(tableJSON("item", "t", input, row))
 	}
-	count := doc("n", `"count":{"resource":"item",`+sameOwner+`}`, "gte", 2)
-	sum := doc("total", `"sum":{"resource":"item","field":"amount",`+sameOwner+`}`, "gte", 9)
+	bare := doc("n", `"count":{"resource":"item",`+sameOwner+`}`, "gte", 2)
+	count := doc("n", `"count":{"resource":"item",`+owned+`}`, "gte", 2)
+	sum := doc("total", `"sum":{"resource":"item","field":"amount",`+owned+`}`, "gte", 9)
 	for _, store := range []string{"memory", "postgres"} {
 		t.Run(store, func(t *testing.T) {
 			w := newWorld(t, store)
@@ -33,6 +35,10 @@ func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 				`{"label":"f","owner":"cat"}`,
 				`{"label":"g","owner":"cat","amount":5}`,
 			})
+			if c := w.install(bare); len(c.Health) != 0 {
+				t.Fatal(c.Health)
+			}
+			same(t, "d has no owner, so no count of an owner's items is known", w.visible("ann"))
 			if c := w.install(count); len(c.Health) != 0 {
 				t.Fatal(c.Health)
 			}

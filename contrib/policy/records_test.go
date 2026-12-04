@@ -175,13 +175,27 @@ func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 			for _, s := range []string{
 				`{"team_id":"A","user":"mona","active":true}`,
 				`{"team_id":"B","user":"mona","active":false}`, // inactive
-				`{"user":"mona","active":true}`,                // NULL team: NULL = NULL matches nothing
 				`{"team_id":"C","user":"ann","active":true}`,
 				`{"team_id":"A","user":"bob"}`, // active NULL
 			} {
 				w.make("seats", s)
 			}
+			noTeam := w.make("seats", `{"user":"mona","active":true}`)
 			w.installNotes(rowJSON("members", "allow", teamRow))
+			// a seat of mona with no team is neither in the record's team nor out of it, so the count of her seats cannot be computed
+			// and the seat of team A lets nothing through (Cond3 null_field_refuses); ann's count is FALSE on it by the user
+			if got := w.titles("mona", ""); len(got) != 0 {
+				t.Fatalf("mona lists %v beside a seat with no team", got)
+			}
+			if code, _ := w.call("mona", "GET", "/notes/"+ids["n1"], ""); code != 404 {
+				t.Fatalf("get n1 beside a seat with no team: %d", code)
+			}
+			if got := fmt.Sprint(w.titles("ann", "")); got != "[n4]" {
+				t.Fatalf("ann lists %s", got)
+			}
+			if code := w.write("ann", "DELETE", "/seats/"+noTeam, ""); code != 204 {
+				t.Fatalf("delete the seat with no team: %d", code)
+			}
 			if got := fmt.Sprint(w.titles("mona", "")); got != "[n1]" {
 				t.Fatalf("mona lists %s", got)
 			}
