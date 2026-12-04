@@ -527,6 +527,8 @@ func WithPublicAuthorization(paths ...string) Option
 
 func WithRequestIDHeader() Option
 
+func WithResourceScopes(scopes ...string) Option
+
 func WithRules(rules func(resource string) Rule) Option
 
 func WithSettings(ss ...AnySetting) Option
