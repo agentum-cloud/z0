@@ -207,7 +207,8 @@ It refuses exactly like `z0.Deny()` everywhere: nothing is written and nothing c
 record the actor can get, a create, a get and a list: the code `insufficient_scope`, a `scope` member (the scopes, separated by
 spaces) and, with `WithAuth`, `WWW-Authenticate: Bearer error="insufficient_scope", scope="ledgers:write",
 resource_metadata="<the metadata document of the path>"` and `Cache-Control: no-store`, so that an MCP client can ask the
-authorization server for the scope and try again. Name every scope the operation needs: one challenge carries them all. Without
+authorization server for the scope and try again. Name every scope the operation needs: one challenge carries them all, with
+the built-in scopes the token lacks ([policy.md](policy.md) "Scopes"). Without
 `WithAuth` the body only: there is no token to step up.
 
 - A write to a record the actor cannot get answers the 404 of an absent id, whatever the rule answered: the reason is shown only
@@ -225,7 +226,7 @@ authorization server for the scope and try again. Name every scope the operation
 - The header never appears on a hook's 422, a 400, a refused reference or an expand: a target whose rule asks for scopes is left
   out of the answer.
 - `InsufficientScope()` with no scope, or with one that is empty or holds a space, a quote, a backslash, a control character or a
-  non-ASCII byte, or with more than 32 scopes (a scope named twice counts once, the first stays), is not a scope refusal: it refuses as an error of the rule does (403 `forbidden`, logged). The rule may wrap
+  non-ASCII byte, or with more than 32 scopes (as is a challenge of more than 32 once the built-in ones are added; a scope named twice counts once, the first stays), is not a scope refusal: it refuses as an error of the rule does (403 `forbidden`, logged). The rule may wrap
   the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
   which are the rule author's constants.
 

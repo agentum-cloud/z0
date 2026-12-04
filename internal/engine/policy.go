@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,13 +62,48 @@ func asked(req model.Request) model.Request {
 	return req
 }
 
-// scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes).
-func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
-	fs, err := ruleScope(ctx, rd, r, req)
-	if err != nil {
-		return nil, err
+// scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes), for one request or for the several
+// asks of one write; the filters of all of them are ANDed. Every rule is asked before any check of the token (a denial stays a
+// denial), and then one refusal names every scope: the rules' in ask order, then the built-in ones the token lacks, so that one
+// step-up is enough (Lean L116). A union that [model.ScopesOf] cannot send (more than model.MaxScopes) is a plain refusal, never cut
+// short: a cut challenge would be challenged again.
+func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.Request) ([]model.Where, error) {
+	var (
+		want  []string
+		cause error
+		fs    []model.Where
+	)
+	// lacking keeps the scopes of err and says whether it was a refusal that names some
+	lacking := func(err error) bool {
+		ref, ok := errors.AsType[*model.Refusal](err)
+		if !ok || len(ref.Scopes) == 0 {
+			return false
+		}
+		want, cause = append(want, ref.Scopes...), cmp.Or(cause, ref.Cause)
+		return true
 	}
-	return checkToken(ctx, r, req, fs)
+	ruled := make([][]model.Where, len(reqs))
+	for i, req := range reqs {
+		got, err := ruleScope(ctx, rd, r, req)
+		if err != nil && !lacking(err) {
+			return nil, err
+		}
+		ruled[i] = got
+	}
+	for i, req := range reqs {
+		got, err := checkToken(ctx, r, req, ruled[i])
+		if err != nil && !lacking(err) {
+			return nil, err
+		}
+		fs = append(fs, got...)
+	}
+	if want == nil {
+		return fs, nil
+	}
+	if want = model.ScopesOf(&model.ScopeError{Scopes: want}); want == nil {
+		cause = nil // no challenge can be sent: a denial, to the probe too
+	}
+	return nil, &model.Refusal{Cause: cause, Resource: r.Name, Scopes: want}
 }
 
 // admits is the one test of a write against the rule: the scope of req for old and rec (the record the write leaves; nil for a create,
@@ -76,16 +112,14 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 // that fails, and a rec the scope leaves out, are a *model.Refusal; an old the scope leaves out is (false, nil); old is nil for a create.
 func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request, old, rec model.Record) (bool, error) {
 	req.Old, req.New = old, rec
-	fs, err := scopeWith(ctx, rd, r, req)
-	if m, ok := r.MoveByName(req.Move); ok && err == nil && rec != nil && len(edits(r, m, old, rec)) > 0 {
+	asks := []model.Request{req}
+	if m, ok := r.MoveByName(req.Move); ok && rec != nil && len(edits(r, m, old, rec)) > 0 {
 		// the move and another edit: the rule is asked for the edits as well, and the record must be in both scopes
 		plain := req
 		plain.Move = ""
-		var more []model.Where
-		if more, err = scopeWith(ctx, rd, r, plain); err == nil {
-			fs = append(slices.Clone(fs), more...)
-		}
+		asks = append(asks, plain)
 	}
+	fs, err := scopeWith(ctx, rd, r, asks...)
 	if err != nil {
 		return false, err
 	}
@@ -103,7 +137,7 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 	return model.Matches(rd.readTx(), fs, old)
 }
 
-// checkToken is the automatic check of the scopes of the token, run AFTER the rule and only when the rule allowed (a denial stays a
+// checkToken is the automatic check of the scopes of the token, run AFTER the rules and only when none denied (a denial stays a
 // denial, so a probe never offers a control to a token whose user the rule refuses). A request with no token, or whose token is not
 // checked, is let through. A token that lacks the scope the request needs is refused with it, which answers 403 insufficient_scope
 // for a record the actor can get; a token that holds only the create of a resource reads only the records its actor created.
