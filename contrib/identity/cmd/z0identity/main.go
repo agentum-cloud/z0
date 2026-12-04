@@ -5,6 +5,7 @@
 //
 //	z0identity user add --email ADDRESS --password-stdin
 //	z0identity mfa reset --email ADDRESS (a person who lost the authenticator and the recovery codes)
+//	z0identity session end --email ADDRESS   (ends every login and browser session of a person; API keys stay)
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
 //	z0identity key rotate [--alg RS256|ES256]
 //	z0identity kek rewrap    (needs Z0_IDENTITY_KEK, the new key encryption key; Z0_IDENTITY_KEK_PREVIOUS, the old ones, comma-separated)
@@ -45,7 +46,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity kek rewrap\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity session end --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity kek rewrap\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -82,7 +83,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 	cmd := args[0] + " " + args[1]
-	if cmd != "user add" && cmd != "mfa reset" && cmd != "key add-next" && cmd != "key rotate" && cmd != "kek rewrap" && cmd != "client add" && cmd != "client set" && cmd != "client secret" {
+	if cmd != "user add" && cmd != "mfa reset" && cmd != "session end" && cmd != "key add-next" && cmd != "key rotate" && cmd != "kek rewrap" && cmd != "client add" && cmd != "client set" && cmd != "client secret" {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -124,7 +125,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
-	if cmd == "user add" || cmd == "mfa reset" {
+	if cmd == "user add" || cmd == "mfa reset" || cmd == "session end" {
 		if err := userCommand(ctx, pool, cmd, *email, password, stdout, stderr); err != nil {
 			return fail(err)
 		}
@@ -199,7 +200,7 @@ func rewrap(ctx context.Context, pool *pgxpool.Pool, kek []byte, previous [][]by
 	return 0
 }
 
-// userCommand is user add, or mfa reset: it removes the second factor of a person and logs who did it.
+// userCommand is user add, or mfa reset or session end: each removes something of a person and logs who did it.
 func userCommand(ctx context.Context, pool *pgxpool.Pool, cmd, email, password string, stdout, stderr io.Writer) error {
 	if cmd == "user add" {
 		a, err := identity.AddUser(ctx, pool, email, password)
@@ -208,7 +209,11 @@ func userCommand(ctx context.Context, pool *pgxpool.Pool, cmd, email, password s
 		}
 		return err
 	}
-	id, err := identity.ResetSecondFactor(ctx, pool, email)
+	act, done := identity.ResetSecondFactor, "identity: the second factor of a user was removed"
+	if cmd == "session end" {
+		act, done = identity.EndSessions, "identity: the sessions of a user were ended"
+	}
+	id, err := act(ctx, pool, email)
 	if err != nil {
 		return err
 	}
@@ -216,8 +221,8 @@ func userCommand(ctx context.Context, pool *pgxpool.Pool, cmd, email, password s
 	if u, err := user.Current(); err == nil {
 		operator = u.Username
 	}
-	slog.New(slog.NewTextHandler(stderr, nil)).Warn("identity: the second factor of a user was removed", "user", id, "operator", operator)
-	_, _ = fmt.Fprintln(stdout, "mfa reset ok", id)
+	slog.New(slog.NewTextHandler(stderr, nil)).Warn(done, "user", id, "operator", operator)
+	_, _ = fmt.Fprintln(stdout, cmd, "ok", id)
 	return nil
 }
 

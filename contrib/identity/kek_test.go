@@ -120,9 +120,20 @@ func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 	if !totpWorks(t, both, id, secret) {
 		t.Fatal("a code is refused under the previous key")
 	}
+	touched := func() (v string) { // everything of a signing key row but the sealed value
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT string_agg(concat_ws(' ', id, version, updated_at), ',' ORDER BY id) FROM signing_keys`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	before := touched()
 	n, unopened, err := Rewrap(ctx, pool, newer, older)
 	if err != nil || n != 5 || len(unopened) != 0 {
 		t.Fatalf("rewrap: %d %v %v", n, unopened, err)
+	}
+	if after := touched(); after != before {
+		t.Errorf("the rewrap changed more than the sealed value:\n%s\n%s", before, after)
 	}
 	everyRowOpensUnder(t, pool, newer)
 	signs(t, both)

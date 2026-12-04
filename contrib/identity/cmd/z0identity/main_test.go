@@ -114,6 +114,18 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		t.Errorf("after mfa reset: %d rows %v", left, err)
 	}
 	step([]string{"mfa", "reset"}, "", 1) // no address
+	// an operator ends a person's sessions
+	if _, err := db.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
+		SELECT decode(repeat('11', 32), 'hex'), gen_random_uuid(), 'access', gen_random_uuid(), id, '{}', '{}', now(), '{pwd}', now() + interval '1 hour' FROM users`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := runCmd([]string{"session", "end", "--email", "First@example.com"}, "", env); code != 0 || !strings.HasPrefix(out, "session end ok ") || !strings.Contains(errs, "operator=") {
+		t.Errorf("session end: %d %q %q", code, out, errs)
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE revoked_at IS NULL`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("after session end: %d live %v", left, err)
+	}
+	step([]string{"session", "end", "--email", "nobody@example.com"}, "", 1)
 	out := step([]string{"client", "add", "--name", "Console", "--redirect", "https://app.example.com/cb", "--scope", "notes:read notes:write", "--ceiling", "person", "--auth", "client_secret_basic", "--trusted", "--no-pkce"}, "", 0)
 	f := strings.Fields(out)
 	if len(f) < 5 || f[0] != "created" || f[2] == "" || f[3] != "secret" || len(f[4]) < 32 {

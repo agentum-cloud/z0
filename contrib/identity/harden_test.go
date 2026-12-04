@@ -193,3 +193,48 @@ func TestTheCommonPasswordList(t *testing.T) {
 		}
 	}
 }
+
+// An operator ends every session of one person: logins and the browser, nobody else's, and no API key.
+func TestEndSessionsEndsEverySessionOfOnePerson(t *testing.T) {
+	ctx := context.Background()
+	m, pool, a, _, _ := twoClients(t)
+	signedIn(t, m, a, "ann@example.com")
+	bob, err := AddUser(ctx, pool, "bob@example.com", "hunter2hunter2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.loginPair(ctx, bob.ID, "pwd"); err != nil {
+		t.Fatal(err)
+	}
+	var ann string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann); err != nil {
+		t.Fatal(err)
+	}
+	login, err := m.loginPair(ctx, ann, "pwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := func(who string) int {
+		return countWhere(t, pool, "identity.token", "actor = (SELECT id FROM users WHERE email = $1) AND revoked_at IS NULL", who)
+	}
+	bobs := live("bob@example.com")
+	if live("ann@example.com") < 3 || bobs == 0 {
+		t.Fatalf("no sessions to end: %d %d", live("ann@example.com"), bobs)
+	}
+	if _, err := EndSessions(ctx, pool, "nobody@example.com"); !errors.Is(err, ErrNoUser) {
+		t.Errorf("an unknown address: %v", err)
+	}
+	id, err := EndSessions(ctx, pool, "Ann@example.com")
+	if err != nil || id != ann {
+		t.Fatalf("%q %v", id, err)
+	}
+	if n := live("ann@example.com"); n != 0 || live("bob@example.com") != bobs {
+		t.Errorf("live after: ann %d, bob %d of %d", n, live("bob@example.com"), bobs)
+	}
+	if _, err := m.Verify(ctx, login.access); err == nil {
+		t.Error("an ended access token still verifies")
+	}
+	if _, err := EndSessions(ctx, pool, "ann@example.com"); err != nil {
+		t.Errorf("nothing left to end: %v", err)
+	}
+}

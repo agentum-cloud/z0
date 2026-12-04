@@ -5,12 +5,14 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -194,4 +196,30 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// ErrNoUser is what [EndSessions] returns when no live user has the address.
+var ErrNoUser = errors.New("identity: no user of this address")
+
+// EndSessions ends every session of the user of an address: each login, each browser session and each token an application holds for them,
+// with the codes and half-done logins not yet redeemed. API keys are no session and stay, and so do consents (a grant is withdrawn by its
+// own revoke). It returns the user's id. It writes through pool, as [AddUser] does: whoever holds the database credentials may call it (the
+// command z0identity session end, which logs who did). No route of the API does this.
+func EndSessions(ctx context.Context, pool *pgxpool.Pool, email string) (userID string, err error) {
+	key, err := EmailKey(email)
+	if err != nil {
+		return "", err
+	}
+	m := &Module{pool: pool}
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		userID = ""
+		e := tx.QueryRow(ctx, `WITH u AS (SELECT id FROM users WHERE email_key = $1 AND deleted_at IS NULL),
+			ended AS (UPDATE identity.token t SET revoked_at = now() FROM u WHERE t.actor = u.id AND t.revoked_at IS NULL)
+			SELECT id::text FROM u`, key).Scan(&userID)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return ErrNoUser
+		}
+		return e
+	})
+	return userID, err
 }

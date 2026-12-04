@@ -26,7 +26,7 @@ const rewrapBatch = 100
 var sealedTables = []struct{ table, name, read, write string }{
 	{"public.signing_keys", "signing key",
 		`SELECT id::text, kid, alg, private_enc FROM signing_keys WHERE id > $1::uuid ORDER BY id LIMIT $2`,
-		`UPDATE signing_keys SET private_enc = $3, version = version + 1, updated_at = now() WHERE id = $1::uuid AND private_enc = $2`},
+		`UPDATE signing_keys SET private_enc = $3 WHERE id = $1::uuid AND private_enc = $2`},
 	{"identity.mfa", "identity.mfa user",
 		`SELECT user_id::text, user_id::text, 'totp', sealed FROM identity.mfa WHERE user_id > $1::uuid ORDER BY user_id LIMIT $2`,
 		`UPDATE identity.mfa SET sealed = $3 WHERE user_id = $1::uuid AND sealed = $2`},
