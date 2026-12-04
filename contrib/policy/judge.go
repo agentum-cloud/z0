@@ -52,7 +52,7 @@ func (j *judge) rules(resource string) z0.Rule {
 type source struct{ decision, version string }
 
 func (s source) refuse(row, code string) z0.Decision {
-	return z0.Refuse(s.decision, row, code)
+	return z0.Refuse(s.decision, row, code, s.version)
 }
 
 // inForce is the decision of resource and its version in force, compiled; a nil plan: there is none.

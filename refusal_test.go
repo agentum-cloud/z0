@@ -27,15 +27,15 @@ func (Reliquary) Policy() Rule {
 		note, _ := req.New["note"].(string)
 		switch {
 		case req.IncludeDeleted:
-			return Refuse("reliquaries-access", "default", "forbidden"), nil
+			return Refuse("reliquaries-access", "default", "forbidden", "v7"), nil
 		case req.Op != OpCreate || req.New == nil:
 			return Allow(), nil
 		case strings.HasPrefix(note, "odd"):
-			return Refuse("reliquaries-access", "needs-amount", "undetermined"), nil
+			return Refuse("reliquaries-access", "needs-amount", "undetermined", "v7"), nil
 		case strings.HasPrefix(note, "other"):
-			return Refuse("reliquaries-access", "no-create", "teapot"), nil
+			return Refuse("reliquaries-access", "no-create", "teapot", "v7"), nil
 		}
-		return Refuse("reliquaries-access", "no-create", "forbidden"), nil
+		return Refuse("reliquaries-access", "no-create", "forbidden", "v7"), nil
 	}
 }
 
@@ -82,7 +82,7 @@ func TestRefusalShape(t *testing.T) {
 		refusalBody(t, post("/reliquaries", `{"note":"`+c.note+`"}`), c.code, c.row)
 		line := logged.String()
 		if strings.Count(line, `"msg":"z0: refused"`) != 1 || !strings.Contains(line, `"decision":"reliquaries-access","row":"`+c.row+`"`) ||
-			!strings.Contains(line, `"resource":"reliquary"`) || !strings.Contains(line, `"request_id":"`) || strings.Contains(line, "s3cr3t") {
+			!strings.Contains(line, `"resource":"reliquary"`) || !strings.Contains(line, `"version_id":"v7"`) || !strings.Contains(line, `"request_id":"`) || strings.Contains(line, "s3cr3t") {
 			t.Errorf("%s: the log: %s", c.note, line)
 		}
 	}
@@ -210,7 +210,7 @@ func (Hatbox) Policy() Rule {
 			if bad {
 				row = "bad-note"
 			}
-			return Refuse("reliquaries-access", row, "forbidden"), err
+			return Refuse("reliquaries-access", row, "forbidden", "v7"), err
 		}), nil
 	}
 }

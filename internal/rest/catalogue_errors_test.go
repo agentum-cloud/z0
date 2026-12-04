@@ -64,7 +64,7 @@ func newPbWorld(t *testing.T) *pbWorld {
 			return model.Deny(), nil
 		}
 		if w.table.Load() && req.Op == model.OpDelete {
-			return model.Refuse("deals-access", "default", "undetermined"), nil
+			return model.Refuse("deals-access", "default", "undetermined", ""), nil
 		}
 		if w.scope.Load() && req.Op == model.OpDelete {
 			return model.Decision{}, &model.ScopeError{Scopes: []string{"admin"}}

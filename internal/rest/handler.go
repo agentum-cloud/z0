@@ -545,7 +545,7 @@ func (h resourceHandler) logRefusal(req *http.Request, err error) {
 	ref, ok := errors.AsType[*model.Refusal](err)
 	if ok && ref.Why != nil {
 		slog.InfoContext(req.Context(), "z0: refused", "resource", ref.Resource, "method", req.Method, "path", req.URL.Path,
-			"request_id", model.RequestIDFrom(req.Context()), "decision", ref.Why.Decision, "row", ref.Why.Row, "code", ref.Why.Code)
+			"request_id", model.RequestIDFrom(req.Context()), "decision", ref.Why.Decision, "row", ref.Why.Row, "code", ref.Why.Code, "version_id", ref.Why.Version)
 	}
 	if ok && ref.Cause != nil {
 		slog.ErrorContext(req.Context(), "z0: policy error",

@@ -67,11 +67,14 @@ func Allow(filters ...Filter) Decision { return model.Allow(filters...) }
 func Deny() Decision { return model.Deny() }
 
 // Refuse is [Deny] with the reason of a decision table (Experimental): the 403, over REST, /batch and /mcp, has the members code,
-// decision (the name of the table) and row (the key of the row that refused, or "default"), and one line of the log names them.
+// decision (the name of the table) and row (the key of the row that refused, or "default"), and one line of the log names them,
+// with version_id, the version of the table that refused (empty: none), which the client never sees.
 // code is "forbidden" or "undetermined" (the table could not be computed); any other is answered as "forbidden". The client sees
 // decision and row as they are: they are names of the app, never a value of a record or of an input. A write to a record the actor
 // cannot get still answers 404, a visitor 401, and [Allowed] says only no.
-func Refuse(decision, row, code string) Decision { return model.Refuse(decision, row, code) }
+func Refuse(decision, row, code, versionID string) Decision {
+	return model.Refuse(decision, row, code, versionID)
+}
 
 // Explain is d, saying why core refuses a record the scope of d leaves out (Experimental): the record of a create, the record a write
 // leaves, and the record of a restore, none of which a rule can test itself. why is asked only then, with the rule asked again for it:

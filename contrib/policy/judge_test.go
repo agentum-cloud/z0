@@ -164,13 +164,17 @@ func TestActivateJudgedByActive(t *testing.T) {
 // A refusal of a write of a stored record names the row that refused, and one that cannot be judged says so.
 func TestRefusedRowOfAStoredRecord(t *testing.T) {
 	a := newJudged(t)
-	a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+
+	tables := a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+
 		row("frozen", "deny", `{"all":[`+actionIn(`"activate","create","patch","restore"`)+`,{"field":"reason","eq":"frozen"}]}`)))
 	d := a.decision("level", "")
 	a.open.Store(true)
 	frozen := a.draft(d, "frozen", levelTable)
 	a.open.Store(false)
+	logged := captureLog(t)
 	a.want(403, "PATCH", frozen, `{"reason":"thawed"}`, `"row":"frozen"`, `"code":"forbidden"`)
+	if v := strings.TrimPrefix(a.inForce(tables), "/decision_versions/"); !strings.Contains(logged.String(), `version_id=`+v) && !strings.Contains(logged.String(), `"version_id":"`+v+`"`) {
+		t.Errorf("the log names no version %s: %s", v, logged)
+	}
 	// refused by core against the scope, and the row is named all the same: a create, a new record, a restore
 	a.want(403, "POST", "/decision_versions", `{"decision_id":"`+d+`","reason":"frozen","table":`+levelTable+`}`, `"row":"frozen"`, `"decision":"tables-access"`)
 	a.want(403, "PATCH", a.draft(d, "warm", levelTable), `{"reason":"frozen"}`, `"row":"frozen"`)
