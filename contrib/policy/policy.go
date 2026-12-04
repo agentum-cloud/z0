@@ -249,14 +249,22 @@ func (PolicyActivation) Edges() []z0.Edge {
 // against: `schemas, err := policy.Schemas(schema.All)`, then `z0.Run(schemas)`.
 func Schemas(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, error) {
 	all := append(slicesClone(app), PolicyVersion{}, PolicyHead{}, PolicyApproval{}, PolicyActivation{})
+	if err := register(all, opts...); err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+
+// register makes the catalogue of all the one a document or a decision table is checked against.
+func register(all []z0.Interface, opts ...CatalogueOption) error {
 	cat, err := NewCatalogue(all, opts...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	runningMu.Lock()
 	defer runningMu.Unlock()
 	if running != nil && !reflect.DeepEqual(running, cat) {
-		return nil, errors.New("policy: this process already runs another catalogue: a document is checked against one, so every app of a process shares the schemas of the first")
+		return errors.New("policy: this process already runs another catalogue: a document is checked against one, so every app of a process shares the schemas of the first")
 	}
 	running = cat
 	runningSchemas = map[string]z0.Interface{}
@@ -264,7 +272,7 @@ func Schemas(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, error
 		_, name := typeAndName(sc)
 		runningSchemas[name] = sc
 	}
-	return all, nil
+	return nil
 }
 
 func slicesClone(s []z0.Interface) []z0.Interface { return append([]z0.Interface(nil), s...) }
