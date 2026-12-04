@@ -80,7 +80,7 @@ func (m *Module) providerRoutes(mux *http.ServeMux) {
 		mux.Handle("OPTIONS "+pattern, secure(preflight("POST", "*")))
 	}
 	post("POST "+registerPath, m.register)
-	post("POST "+introspectPath, m.introspect) // server to server: never in WithCrossOrigin
+	post("POST "+introspectPath, m.logged("introspect", false, m.introspect)) // server to server: never in WithCrossOrigin
 }
 
 // secure sets what a page of the provider needs: not cached, no referrer (the request id and a code are in addresses), not framed (a consent

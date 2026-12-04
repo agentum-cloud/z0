@@ -356,7 +356,8 @@ Each is one `slog` record with the attribute `event`, to the application's defau
 | `second_factor` | a second-factor code, at the second step or the remove (`ok`, `refused`, `throttled`, `locked`) | `user`, `factor` (`totp`, `recovery`) |
 | `otp` | a code of a mail was judged (`ok`, `refused`) | `user` (empty when refused), `purpose` |
 | `token` | `/token` issued (`ok`) or refused (any 4xx: client authentication, grant, PKCE, throttle) | `path`, `status`, `client_id` as sent, cut at 100 |
-| `revoke` | `/revoke` refused | the same |
+| `revoke`, `introspect` | `/revoke` or `/introspect` refused (client authentication, the request, the throttle) | the same |
+| `reauth` | the current password given for a change was judged (`ok`, `refused`) | `user`, `kind` (what was asked) |
 | `throttle` | another throttled route refused | `kind` |
 | `refresh_reuse`, `code_reuse` | a spent refresh token or code was presented again and its family ended | `family`, `client_id` |
 | `mfa_locked` | a factor reached its cap | `user` |

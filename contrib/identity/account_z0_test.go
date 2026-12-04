@@ -4,7 +4,9 @@
 package identity_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"regexp"
 	"strings"
 	"testing"
@@ -59,7 +61,7 @@ func TestPasswordChange(t *testing.T) {
 
 	body := func(cur, nw string) string { return `{"current":"` + cur + `","new":"` + nw + `"}` }
 	const newPw = "a brand new password"
-	for _, bad := range []string{`{"new":"short"}`, `{"new":"` + strings.Repeat("x", 1025) + `"}`, `{}`, `{"new":"` + newPw + `","x":1}`, `[]`} {
+	for _, bad := range []string{`{"new":"short"}`, `{"new":"password1"}`, `{"new":"ééééééé"}`, `{"new":"` + strings.Repeat("x", 1025) + `"}`, `{}`, `{"new":"` + newPw + `","x":1}`, `[]`} {
 		if c, out, _ := r.do(t, "POST", "/auth/password", access, bad); c != 400 {
 			t.Errorf("%.40s: %d %v", bad, c, out)
 		}
@@ -380,5 +382,31 @@ func TestPasswordChangeEndsOpenChallenges(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE used_at IS NULL AND user_id IS NOT NULL`); n != 0 {
 		t.Errorf("%d open challenges after a change of password", n)
+	}
+}
+
+// A wrong and a right current password of a change are each recorded (ASVS V16.3.1), never the password. Not parallel: it reads the
+// default logger.
+func TestTheCurrentPasswordOfAChangeIsLogged_Spec_ASVS_16_3_1(t *testing.T) {
+	r := newTokRig(t)
+	id, tk := r.user(t, "ann@example.com")
+	old := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	const wrong, next, oldPw = "not the password at all", "a brand new password", "correct horse battery"
+	for current, want := range map[string]int{wrong: 403, oldPw: 204} {
+		if c, out, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"current":"`+current+`","new":"`+next+`"}`); c != want {
+			t.Fatalf("%d, want %d: %v", c, want, out)
+		}
+	}
+	log := buf.String()
+	for _, outcome := range []string{"refused", "ok"} {
+		if !strings.Contains(log, "event=reauth outcome="+outcome+" address=127.0.0.1 user="+id+" kind=password") {
+			t.Errorf("no %s record in:\n%s", outcome, log)
+		}
+	}
+	if strings.Contains(log, wrong) || strings.Contains(log, oldPw) {
+		t.Errorf("a password is logged:\n%s", log)
 	}
 }

@@ -39,8 +39,8 @@ func (s *statusOf) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
-// logged runs h of /token or /revoke and records a refusal (4xx: client authentication, a grant, PKCE, the throttle) and, at /token, an
-// issue. The client is the one the request names, cut short: it is the stranger's text.
+// logged runs h of /token, /revoke or /introspect and records a refusal (4xx: client authentication, a grant, PKCE, the throttle) and, at
+// /token, an issue. The client is the one the request names, cut short: it is the stranger's text.
 func (m *Module) logged(name string, issues bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := &statusOf{ResponseWriter: w, status: http.StatusOK}

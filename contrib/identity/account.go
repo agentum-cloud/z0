@@ -113,9 +113,11 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 		return c, false
 	}
 	if !match || stored == "" {
+		m.event(r, "reauth", "refused", "user", p.Actor, "kind", kind)
 		problem(w, http.StatusForbidden, "invalid_credentials", "the current password is wrong", 0)
 		return c, false
 	}
+	m.event(r, "reauth", "ok", "user", p.Actor, "kind", kind)
 	c.viaCurrent = true
 	return c, true
 }

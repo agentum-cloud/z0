@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,67 @@ func TestSecurityEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 	for _, secret := range []string{wrong, goodPassword, p.refresh, p.access} {
 		if strings.Contains(log, secret) {
 			t.Errorf("a secret is logged: %q", secret)
+		}
+	}
+}
+
+// The other records of docs/identity.md "Security events", each from the route that writes it. Not parallel: it reads the default logger.
+func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
+	m, pool, _ := pm(t)
+	mailed, box := mailedModule(t, nil)
+	signed(t, mailed, "ann@example.com", goodPassword, true)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c, api := newClient(t, pool, nil), rs(t, pool, rsA)
+	old := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	// code_reuse
+	a := newAgent(t, m)
+	v, chal := pkce()
+	code, _ := a.code(c, "ann@example.com", chal, "scope", "notes:read")
+	a.token(exchange(code, v, c))
+	a.token(exchange(code, v, c))
+	// /auth/token, /auth/revoke and /introspect, refused
+	for _, path := range []string{"/auth/token", "/auth/revoke"} {
+		req := httptest.NewRequest("POST", path, strings.NewReader("grant_type=refresh_token&refresh_token=junk&client_id=nobody&token=junk"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		m.Public().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if st, _ := askAt(t, m, url.Values{"token": {"junk"}}, basic(api.id, "not the secret")[1]); st != 401 {
+		t.Fatal(st)
+	}
+	// mfa_locked: the failure that reaches the cap
+	factorOf(t, m, pool, uid, true)
+	exec(t, pool, `UPDATE identity.mfa SET failures = 99`)
+	b := newAgent(t, m)
+	_, chal = pkce()
+	id := reqID(b.do("GET", authz(c, chal), nil))
+	w := b.login(id, "ann@example.com", goodPassword)
+	ch := regexp.MustCompile(`name="challenge" value="(z0mf_[^"]+)"`).FindStringSubmatch(w.Body.String())
+	if ch == nil {
+		t.Fatalf("no second step: %d %s", w.Code, w.Body)
+	}
+	b.do("POST", "/mfa", url.Values{"request": {id}, "csrf": {b.cookies[cookieCSRF]}, "challenge": {ch[1]}, "code": {"000000"}})
+	// otp refused, and the throttle of the sixth guess
+	otp, sent := askOTP(t, mailed, box, "192.0.2.1:1", "ann@example.com", "reset")
+	for range 6 {
+		prove(mailed, "192.0.2.9:1", otp, "ann@example.com", "reset", wrongCode(sent), "a brand new password")
+	}
+
+	log := buf.String()
+	for _, want := range [][]string{
+		{"event=code_reuse", "family=", "client_id=" + c.id, "level=WARN"},
+		{"event=token ", "outcome=refused", "path=/auth/token"},
+		{"event=revoke ", "outcome=refused", "path=/auth/revoke"},
+		{"event=introspect ", "outcome=refused", "status=401", "client_id=" + api.id},
+		{"event=mfa_locked", "user=" + uid},
+		{"event=otp ", "outcome=refused", "purpose=reset"},
+		{"event=throttle", "outcome=refused", "kind="},
+	} {
+		if !has(log, want...) {
+			t.Errorf("no record with %v in:\n%s", want, log)
 		}
 	}
 }
