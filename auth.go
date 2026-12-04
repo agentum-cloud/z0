@@ -119,8 +119,13 @@ func (c config) scopesErr() error {
 	case len(c.resScopes) == 0:
 		return errors.New("WithResourceScopes is given no scope: name some, or drop the option")
 	}
-	for _, s := range c.resScopes {
+	if len(c.resScopes) > model.MaxScopes {
+		return fmt.Errorf("WithResourceScopes is given more than %d scopes: a challenge names no more", model.MaxScopes)
+	}
+	for i, s := range c.resScopes {
 		switch {
+		case slices.Contains(c.resScopes[:i], s):
+			return fmt.Errorf("WithResourceScopes: %q is named twice", s)
 		case s == "offline_access" || s == "openid":
 			return fmt.Errorf("WithResourceScopes: %q is not a requirement of a resource: a client asks its authorization server for it on its own", s)
 		case model.ScopesOf(&model.ScopeError{Scopes: []string{s}}) == nil:

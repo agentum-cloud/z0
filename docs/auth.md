@@ -34,7 +34,8 @@ Without `WithAuth`, `Z0_TOKEN` is not read. The actor of `mcp` is at most an age
 `z0.WithResourceScopes("orders:read", "orders:pay")` (Experimental) says which scopes a client needs for this resource: every 401
 challenge then carries `scope="orders:read orders:pay"` and both metadata documents list them in `scopes_supported`, so an MCP
 client knows what to ask for. They are the names of your authorization server, which z0 cannot know; without the option neither
-says anything about scopes. `offline_access` and `openid` are refused at start: neither is a requirement of a resource.
+says anything about scopes. `offline_access` and `openid` are refused at start (neither is a requirement of a resource), as are a
+scope named twice and more than 32 scopes.
 
 ## Three deployments
 
@@ -230,7 +231,7 @@ the built-in scopes the token lacks ([policy.md](policy.md) "Scopes"). Without
 - A `Hook` may ask for scopes too: it returns `z0.InsufficientScope` (wrapped or not) and is refused as a rule is: the 403 with the `scope` member and the challenge for a record the actor can get and on a create, the 404 of an absent id for a record the actor cannot get (the log line is the rule's). Any other error of a hook is its 422 `hook_refused`.
 - The header never appears on a hook's 422, a 400, a refused reference or an expand: a target whose rule asks for scopes is left
   out of the answer.
-- `InsufficientScope()` with no scope, or with one that is empty or holds a space, a quote, a backslash, a control character or a
+- `InsufficientScope()` with no scope, with `offline_access` or `openid` (never in a challenge), or with one that is empty or holds a space, a quote, a backslash, a control character or a
   non-ASCII byte, or with more than 32 scopes (as is a challenge of more than 32 once the built-in ones are added; a scope named twice counts once, the first stays), is not a scope refusal: it refuses as an error of the rule does (403 `forbidden`, logged). The rule may wrap
   the error with `%w`. Like every refusal that a rule's error causes it is logged at error level; the client sees only the scopes,
   which are the rule author's constants.

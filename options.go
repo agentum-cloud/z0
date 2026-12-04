@@ -344,7 +344,8 @@ func WithAnonymous() Option { return func(c *config) { c.anon = true } }
 // scope="a b", and both metadata documents (RFC 9728) list them in scopes_supported, so a client knows what to ask its
 // authorization server for. They are that server's names, which z0 cannot derive. Without the option neither says anything about
 // scopes. It needs [WithAuth]. New and Run refuse (exit 2) no scope, a value that is not a scope-token of RFC 6749 section 3.3,
-// offline_access and openid (neither is a requirement of a resource) and a second WithResourceScopes. Experimental.
+// offline_access and openid (neither is a requirement of a resource), a scope named twice, more than 32 scopes and a second
+// WithResourceScopes. Experimental.
 func WithResourceScopes(scopes ...string) Option {
 	return func(c *config) {
 		c.resScopes, c.resScopesGiven = slices.Clone(scopes), c.resScopesGiven+1

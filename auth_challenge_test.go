@@ -36,6 +36,11 @@ func (AskedTwice) Policy() Rule {
 			return lacks("x:y")
 		case note == "ask-x":
 			return lacks("x:y")
+		case note == "offline" || note == "openid": // index-34
+			if note == "offline" {
+				note = "offline_access"
+			}
+			return lacks("x:y", note)
 		case note == "many":
 			var s []string
 			for i := range 32 {
@@ -84,6 +89,10 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 		want("a read", "x:y asked_twices:read", c, h.Get("WWW-Authenticate"), b)
 		c, h, b = f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"many"}`)
 		plain("33 scopes", c, h.Get("WWW-Authenticate"), b)
+		for _, note := range []string{"offline", "openid"} { // index-34: never in a challenge, alone or beside others
+			c, h, b = f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"`+note+`"}`)
+			plain("a rule that asks for "+note, c, h.Get("WWW-Authenticate"), b)
+		}
 		c, ch, b = patch("u|asked_twices:read", `{"status":"closed","note":"deny"}`)
 		plain("one ask denies", c, ch, b)
 		if c, _, b := patch("u|asked_twices:close asked_twices:update r", `{"status":"closed","note":"ask-r"}`); c != 200 {
@@ -150,6 +159,10 @@ func TestTheResourceScopesAreInEveryChallengeAndMetadata(t *testing.T) {
 
 // TestResourceScopesAreCheckedAtStart: index-34, neither offline_access nor openid is a requirement of a resource.
 func TestResourceScopesAreCheckedAtStart(t *testing.T) {
+	many := make([]string, 33)
+	for i := range many {
+		many[i] = fmt.Sprintf("s:%d", i)
+	}
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
 	auth := WithAuth(authRes, ok, "https://idp.example.com")
 	for _, c := range []struct {
@@ -164,10 +177,15 @@ func TestResourceScopesAreCheckedAtStart(t *testing.T) {
 		{[]Option{auth, WithResourceScopes("")}, "not a scope"},
 		{[]Option{auth, WithResourceScopes("a"), WithResourceScopes("b")}, "twice"},
 		{[]Option{WithResourceScopes("a")}, "needs WithAuth"},
+		{[]Option{auth, WithResourceScopes("a", "b", "a")}, `"a" is named twice`},
+		{[]Option{auth, WithResourceScopes(many...)}, "more than 32"},
 	} {
 		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, c.opts...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) || exitCode(err) != 2 {
 			t.Errorf("%q: %v", c.want, err)
 		}
+	}
+	if _, err := New([]Interface{Order{}}, InMemory(), auth, WithResourceScopes(many[:32]...)); err != nil {
+		t.Errorf("32 scopes: %v", err)
 	}
 }

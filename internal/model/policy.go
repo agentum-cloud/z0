@@ -178,15 +178,16 @@ func (e *ScopeError) Error() string {
 
 // ScopesOf returns the scopes of the *ScopeError inside err (found through wrapping), nil when there is none or when its
 // scopes cannot be sent in a challenge: none at all, or one that is empty or holds a space, a quote, a backslash, a control
-// character or a byte outside ASCII (the scope-token of RFC 6749 section 3.3), or more than [MaxScopes] of them once repeated ones
-// are dropped (the first of each stays, in the author's order). Such a refusal is a plain denial.
+// character or a byte outside ASCII (the scope-token of RFC 6749 section 3.3), one that is offline_access or openid (never in a
+// challenge: neither is a requirement of a resource), or more than [MaxScopes] of them once repeated ones are dropped (the first of
+// each stays, in the author's order). Such a refusal is a plain denial.
 func ScopesOf(err error) []string {
 	se, ok := errors.AsType[*ScopeError](err)
 	if !ok || len(se.Scopes) == 0 {
 		return nil
 	}
 	for _, s := range se.Scopes {
-		if s == "" || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '"' || r == '\\' }) {
+		if s == "" || s == "offline_access" || s == "openid" || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '"' || r == '\\' }) {
 			return nil
 		}
 	}

@@ -173,7 +173,7 @@ var ErrNoWriter = model.ErrNoWriter
 // included. An item of a batch refused for scopes rolls the batch back, and the batch answers that item's 403 with its challenge.
 // A target of an expand whose rule asks for scopes is left out, with no header.
 //
-// A scope named twice counts once (the first stays, in your order); more than 32 scopes is not a scope refusal. With no scope, or a scope that is empty or holds a space, a quote, a backslash, a control character or a non-ASCII byte, it
+// A scope named twice counts once (the first stays, in your order); more than 32 scopes is not a scope refusal. With no scope, with offline_access or openid (neither is a requirement of a resource), or a scope that is empty or holds a space, a quote, a backslash, a control character or a non-ASCII byte, it
 // refuses as an error of the rule does (403 forbidden, logged): the challenge is never invalid. A rule must deny when there is no
 // [Principal] ([PrincipalFrom] says so; the mcp command on stdio has none): it never allows because it found no scope to check.
 func InsufficientScope(scopes ...string) error {
