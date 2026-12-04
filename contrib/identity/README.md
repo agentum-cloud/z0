@@ -35,6 +35,8 @@ identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uui
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
 identity.client_metadata (url text PRIMARY KEY, name, redirect_uris jsonb, scopes, fetched_at, expires_at, stale_until, requester)   -- the cache of the client metadata documents
 identity.registration (client_id text PRIMARY KEY, requester text)   -- the address that registered a client (the limit per address)
+identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, confirmed_at, created_at)   -- the TOTP secret, sealed
+identity.recovery   (user_id uuid, digest bytea, used_at, PRIMARY KEY (user_id, digest))   -- the recovery codes, as SHA-256
 ```
 
 The files need the table `api_keys` as well as `users`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
@@ -78,7 +80,7 @@ token a user makes for a script or an MCP client), each followed by 32 random by
 `POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
 and `Config.Resource/mcp` in its audience, and carries every scope of the module: `identity:keys` and the ones of `WithScopes(...)`. They
 become `Principal.Scopes` as they are, so a `Rule` reads them with `z0.PrincipalFrom` and z0 never checks them for you. The row also keeps
-`auth_time` (the login) and `amr` (`["pwd"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
+`auth_time` (the login) and `amr` (how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 
 The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`,
 `identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Options()` declares: with `contrib/settings` wired, a stored value
@@ -203,7 +205,7 @@ and `/email`, and the same for an address that has no user. A later send never c
 - `POST /otp/verify` `{"challenge","email","purpose","code"}` and, for a reset, `"password"` (8 to 1024 bytes): ONE statement counts and
   judges the guess (at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose). Every
   refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
-  `verify` marks the address verified and answers a login (200 with a pair of tokens, method `otp`); `reset` sets the password, verifies
+  `verify` marks the address verified and answers a login (200 with a pair of tokens, method `email`; 401 `mfa_required` for a user with a second factor); `reset` sets the password, verifies
   the address, revokes **every** token and key, ends every other open code and answers a login; `change` swaps the address of the user who
   asked for it (stored as typed, its match key in lower case; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
   the proof, and the code is spent.
@@ -221,6 +223,11 @@ it, revokes every token and key and ends the open codes. The sign-up's own chall
 password) keeps the password: that is the honest path. A reset replaces the password anyway.
 
 **Not built:** login by code, invitations, roles, just-in-time user creation, rate limiting in front of the module.
+
+## The second factor
+
+TOTP and recovery codes, asked on every path that ends in a login. The routes, the answers, `amr`, the written deviations and `z0identity mfa reset` are in
+[docs/identity.md](../../docs/identity.md#the-second-factor).
 
 ## The throttle
 

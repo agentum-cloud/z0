@@ -92,6 +92,10 @@ func TestClientCredentialsIssuesOneAccessToken_Spec_RFC6749_4_4(t *testing.T) {
 			!slices.Equal(p.Audience, []string{m.cfg.Resource}) {
 			t.Errorf("principal %+v %v", p, err)
 		}
+		// $request.amr of a machine token is the known empty set, not NULL (docs/policy.md)
+		if amr, ok := p.Claims["amr"].([]string); !ok || amr == nil || len(amr) != 0 {
+			t.Errorf("amr %#v", p.Claims["amr"])
+		}
 		// the account of the machine user is not its own to change with it (a row with a client_id is no session, and makes no key)
 		for _, route := range [][2]string{{"POST", "/keys"}, {"POST", "/password"}, {"POST", "/email"}, {"GET", "/sessions"}, {"GET", "/apps"}} {
 			req := httptest.NewRequest(route[0], m.cfg.Prefix+route[1], strings.NewReader(`{}`))
