@@ -65,7 +65,7 @@ func (r *remote) refresh(ctx context.Context) (jose.Keys, error) {
 	r.mu.Lock()
 	if r.flight == nil && (r.last.IsZero() || r.now().Sub(r.last) >= r.every) {
 		r.last, r.flight = r.now(), make(chan struct{})
-		go r.fetch(r.flight)
+		go r.fetch(context.WithoutCancel(ctx), r.flight)
 	}
 	flight := r.flight
 	r.mu.Unlock()
@@ -83,8 +83,8 @@ func (r *remote) refresh(ctx context.Context) (jose.Keys, error) {
 	return r.keys, r.err
 }
 
-func (r *remote) fetch(done chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), fetchLimit)
+func (r *remote) fetch(ctx context.Context, done chan struct{}) {
+	ctx, cancel := context.WithTimeout(ctx, fetchLimit)
 	defer cancel()
 	var keys jose.Keys
 	b, err := get(ctx, r.client, r.url)
