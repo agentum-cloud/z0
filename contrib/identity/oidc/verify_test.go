@@ -254,6 +254,31 @@ func TestAKeySetThatDoesNotAnswerInTimeOrIsTooBig(t *testing.T) {
 	}
 }
 
+// status answers with another status and the body of the 200 answer.
+type status int
+
+func (s status) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil {
+		resp.StatusCode = int(s)
+	}
+	return resp, err
+}
+
+// OpenID Connect Discovery section 4: only a 200 answer is read, however good the body of another is.
+func TestOnlyA200AnswerIsRead(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	for _, s := range []status{203, 404, 500} {
+		hc := WithHTTPClient(&http.Client{Transport: s})
+		if _, err := New(context.Background(), p.srv.URL, hc); err == nil {
+			t.Errorf("a discovery document with status %d was accepted", s)
+		}
+		v, _ := verifierOf(t, p, hc, WithJWKS(p.srv.URL+"/jwks"))
+		outage(t, v, k.sign(t, p.claims()))
+	}
+}
+
 func TestCancelledRequestsAreNotAVerdict(t *testing.T) {
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)

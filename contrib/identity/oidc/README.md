@@ -16,7 +16,8 @@ library. It replaces `contrib/oidc`; the API is the same, so only the import pat
   without one), with the algorithms `RS256`, `ES256` and `EdDSA`; `WithAlgorithms` changes the list. Only asymmetric algorithms
   exist here: `none` and `HS256` are refused, and `New` refuses a list that names them (a token signed with the public key as an HMAC secret is
   refused for the same reason). The algorithm is checked before any key is looked at. A key of the set that names an `alg` verifies that
-  algorithm only (`contrib/oidc` ignored it); a PSS signature has a salt as long as its hash (RFC 7518). A key is never taken from the token
+  algorithm only (`contrib/oidc` ignored it). An RSA key that names none verifies every `RS*` and `PS*` algorithm of the list, a written
+  deviation from RFC 8725 section 3.1 (one algorithm per key), since `alg` is optional in a JWK; the default list has one, `RS256`. A PSS signature has a salt as long as its hash (RFC 7518). A key is never taken from the token
   (`jwk`, `jku`, `x5u`, `x5c`), and a `crit` header or a nested token (`cty` `JWT`) is refused.
 - `iss` equal to `issuer` to the last character (a trailing slash too), and the discovery document must say the same `issuer`.
 - `exp` (required) and `nbf`, with a clock skew of 30 s (`WithClockSkew`, at most 5 minutes).
