@@ -76,7 +76,6 @@ type Cond struct {
 	op    Cmp
 	vals  []any
 	subs  []Cond // a node's conditions
-	res   string // Exists: the resource whose records are asked; field is its Ref to this one
 }
 
 // CondEq is the condition field = v.

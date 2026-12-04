@@ -183,9 +183,3 @@ func boundCount(t *testing.T) Filter {
 	}
 	return f
 }
-
-func asConditionError(err error, ce **ConditionError) bool {
-	e, ok := err.(*ConditionError)
-	*ce = e
-	return ok
-}

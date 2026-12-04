@@ -37,12 +37,9 @@ func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...a
 	return out, rows.Err()
 }
 
-// outerRef is what a subquery reads of the records outside it. t and q are the record an Exists is asked of, as its subquery names it:
-// its table and the name (the table's or an alias) its columns carry. root is the record judged, which an ExprOuter reads at any depth;
-// nil when there is none.
+// outerRef is what a subquery reads of the records outside it: root is the record judged, which an ExprOuter reads at any depth; nil
+// when there is none.
 type outerRef struct {
-	t    *table
-	q    string
 	root *table
 }
 
