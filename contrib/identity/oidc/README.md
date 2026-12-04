@@ -1,0 +1,93 @@
+# contrib/oidc: a z0 Verifier for the tokens of an OpenID Connect provider
+
+```go
+verify, err := oidc.New(ctx, "https://idp.example.com/realms/acme") // discovery of <issuer>/.well-known/openid-configuration
+if err != nil { log.Fatal(err) }
+z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, "https://idp.example.com/realms/acme"))
+```
+
+`New` returns a `z0.Verifier`: the JWT access token of your IdP (Keycloak, Auth0, Entra, ZITADEL, Dex, ...) becomes a `z0.Principal`.
+It is a module of its own (`github.com/agentum-cloud/z0/contrib/oidc`), so z0 itself depends on no JOSE library.
+
+## What it checks
+
+- The signature, against the key set of the provider (`jwks_uri` of the discovery document, or `WithJWKS(url)` for a provider
+  without one), with the algorithms `RS256`, `ES256` and `EdDSA`; `WithAlgorithms` changes the list. Only asymmetric algorithms
+  exist here: `none` and `HS256` are refused, and `New` refuses a list that names them (a token signed with the public key as an HMAC secret is
+  refused for the same reason). The algorithm is checked before any key is looked at.
+- `iss` equal to `issuer` to the last character (a trailing slash too), and the discovery document must say the same `issuer`.
+- `exp` (required) and `nbf`, with a clock skew of 30 s (`WithClockSkew`, at most 5 minutes).
+- `sub`: a string of at most 255 bytes, not only white space, with no control character and no U+FFFD (what the JSON decoder makes of bytes that are not
+  UTF-8); anything else (a number, an array, null) is an invalid token, not an actor.
+- The kind of token, so that a token that is not an access token is not taken for one (see the next section).
+- It does **not** check `aud`: z0 does, against the audience of the path (`resource`, or `resource/mcp`). `WithAudience(x)` asks for one more.
+- A token over 16 KiB, one that is not a compact JWT (an opaque access token, a JWE) and one with a payload that is not a JSON object are refused.
+
+## Access token or not
+
+RFC 9068 says an access token has `typ` `at+jwt` in its JWS header, and that a resource server must reject any other value. Most providers do not send it:
+Entra says its `typ` is always `JWT` ([header claims](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)); Auth0 sends
+`JWT` and `at+jwt` only with the RFC 9068 profile ([access token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles));
+Keycloak sends `JWT` unless the client has "Use at+jwt as access token header type", off by default ([release notes](https://www.keycloak.org/docs/latest/release_notes/index.html));
+authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authentik/blob/main/authentik/providers/oauth2/models.py)). The documentation of ZITADEL, Okta and Google does not say (I found nothing): check a token of yours. A default that required `at+jwt` would refuse the real tokens of most providers, so:
+
+- **By default** a `typ` that is absent, `JWT`, `at+jwt` or `application/at+jwt` (any case) passes, and a `typ` of `logout+jwt`, `secevent+jwt`, `refresh+jwt`, `dpop+jwt` or
+  `id_token+jwt` is refused, before any key is fetched. Where the header does not tell, the claims do: a token with a `nonce`, `at_hash` or `c_hash` and **no** `scope` or `scp`
+  is taken for an ID token and refused as an invalid token (an access token has a scope; some providers have put a `nonce` in access tokens, which is why the scope matters).
+  **Any other `typ` passes too** (`foo+jwt`, `JOSE`, `application/jwt`, one with a trailing space): the deny list catches only the exact forms a provider signs, and only the
+  provider signs them.
+- `WithRequireTokenType("at+jwt")` is the strict form of RFC 9068: only that `typ` passes, an absent one too is refused. Use it when your provider sends it.
+- **What it cannot catch**: an ID token that the provider issues for exactly this audience, with a `JWT` header and none of those claims, is accepted. Only `WithRequireTokenType`
+  closes that, and only where the provider issues `at+jwt`. An ID token is not an access token for your API, whatever this check says.
+- `WithIDTokens()` turns the two checks above off. **With it an ID token can authenticate a caller: use it only for a provider whose access tokens are ID tokens (Google), and set
+  the audience (`WithAudience`).** Keycloak's `Refresh` and `Logout` tokens have
+  `typ` in the payload, not the header; they are not JWTs a client sends to an API, and `WithClaims` can refuse them if you want.
+
+The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
+(`WithKeyRefresh`): a client that sends random `kid`s makes one request per interval, not one per request. The price is that a key that
+rotates in is found at the first token after the interval. The discovery document and the key set are read up to 1 MiB, never through a redirect (a redirect is an outage), with a client
+that has a timeout of 10 s (`WithHTTPClient` gives another; its `Transport` is wrapped, never changed). `issuer` and the key set are `https`,
+or `http` on `localhost`, `127.0.0.1` or `::1`.
+
+## Errors
+
+A token it refuses (bad signature, wrong algorithm or issuer, expired, not yet valid, not a JWT) is an error that wraps `z0.ErrInvalidToken`:
+z0 answers 401. A key set that cannot be had (the provider is down, a timeout, a response over 1 MiB, the request's own deadline, an answer that is not a key set, or a key set with no key for
+signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA key of fewer than 2048 bits is skipped like any key that is not usable) is an error that does not: z0 answers 503 (its text holds at most 200 bytes of the answer), never 401 and never anonymous. During an outage the keys already cached still verify. No error text holds the token or a claim.
+
+## The Principal
+
+| Field | From |
+|---|---|
+| `Actor` | `sub`, with `WithActorPrefix(p)` before it |
+| `Scopes` | `scope` (a string of words, RFC 9068; Auth0 and Keycloak), else `scp` (a string or an array; Entra) |
+| `Audience` | `aud`, a string or an array, as it is |
+| `Claims` | every claim but `token_kind` and `token_id` (z0's own facts, never taken from an issuer; `WithClaims` may set them), so a rule reads `groups`, `roles` or `org_id` through `z0.PrincipalFrom(ctx)` |
+| `Kind` | `z0.KindUnknown`, unless `WithKindClaim(name)` is given: then the string value of that claim when it is exactly `person`, `agent` or `service` |
+
+**The kind.** An access token says nothing of whether a person, an AI or a machine holds it, so by default every principal of this verifier is `z0.KindUnknown`, and a Rule that needs a person (`req.Kind != z0.KindPerson`) refuses all of them until you say which claim carries the kind. `WithKindClaim("z0_kind")` reads a claim of that name (Keycloak: a hardcoded or user-attribute mapper on the client scope; Auth0: a namespaced claim added by an Action) and takes its value only when it is the word `person`, `agent` or `service`; a missing claim, a number or any other word stays unknown, never an error. A provider that says it in other words (`"human"`, `"user"`) is mapped by `WithClaims`, which runs after and may set `p.Kind`. z0 knows only the kind the token declares: see docs/auth.md "Who is calling".
+
+What is specific to a provider is one function, `WithClaims(func(claims map[string]any, p z0.Principal) (z0.Principal, error))`: it gets the
+`Principal` made above and returns the one to use; an error refuses the token. `Example` in `example_test.go` builds the scopes from
+Keycloak's `realm_access.roles`.
+
+- Keycloak: the default client scope `roles` has mappers that add the realm roles and the client roles to the token ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)); in a default realm they are `realm_access.roles` and `resource_access.<client>.roles`, but the claim names are the mappers' own: check yours (and see the `Example`).
+- Keycloak: a realm import that lists its own `clientScopes` gets none of the built-in ones, `basic` included, so the tokens carry no `sub` and are refused (401): keep a `basic` scope with the `oidc-sub-mapper` (see `examples/oidc-keycloak/realm.json`).
+- Entra ID: `scp` is a space separated string of delegated scopes and `roles` an array of application permissions, and in a v2.0 token `aud` is always the client ID of the API, not an address ([access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)): map `Audience` as for Google. A token is v2.0 only when the app manifest sets `requestedAccessTokenVersion` to 2 (null and 1 give v1.0 tokens, whose `iss` is `https://sts.windows.net/<tenant id>/`; [access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)). The `common` discovery document says the issuer `https://login.microsoftonline.com/{tenantid}/v2.0`, a template: `New` refuses it, because its `issuer` is not the address asked for; use the tenant's own address.
+- Auth0: `scope` is a string, the `permissions` claim comes with the `access_token_authz` dialect ([token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles)), and a custom claim is added with a namespaced key in an Action ([custom claims](https://auth0.com/docs/secure/tokens/json-web-tokens/create-custom-claims)).
+- Google: only its ID tokens can be verified, their `aud` is the client ID of the app, and their `iss` is `https://accounts.google.com` **or** `accounts.google.com` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)): the exact check of `iss` refuses the second form, so use the issuer `https://accounts.google.com` and accept that. Its access tokens are not documented as JWTs: check the page before you rely on them. For the audience, `WithAudience(clientID)` and a `WithClaims` that sets `Audience` to your `resource` (tested: `TestAnIDTokenWithTheClientIDAsAudience`). An ID token is not an access token for your API; use one only when that is what your clients send, and then with `WithIDTokens()`, since a Google ID token may carry a `nonce` or `at_hash`.
+
+## Two issuers
+
+`New` is one issuer. For two, make two verifiers and give `z0.WithAuth` a function of your own that tries the first and, on an error that wraps
+`z0.ErrInvalidToken`, the second (any other error is an outage: return it). Give every issuer but the first `WithActorPrefix("google:")`, so
+that the `sub` of two providers never meets in `created_by`; the first issuer keeps the bare `sub`. Pass every issuer to `WithAuth`, which
+lists them in its metadata document.
+
+## What it does not do
+
+No login and no redirect, no session, no token issuing, no introspection: an opaque access token (RFC 7662) is refused as not a JWT, and
+checking one with the introspection endpoint of the provider is for later. It does not read `azp`, and it does not revoke.
+
+Third-party modules: `github.com/coreos/go-oidc/v3` v3.21.0 (Apache-2.0), `github.com/go-jose/go-jose/v4` v4.1.9 (Apache-2.0), and
+`golang.org/x/oauth2` (BSD-3-Clause), besides those of z0 (see `THIRD_PARTY.md` at the root).

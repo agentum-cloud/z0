@@ -14,6 +14,9 @@ import (
 // This file reads what another issuer made, for a relying party: more algorithms, keys with and without a kid, members it does not know.
 // As [Set] does, it takes a key from the key set it was given and from nowhere else.
 
+// ErrNoKeys is a key set that holds no key to verify with: it says something of its issuer and nothing of a token.
+var ErrNoKeys = errors.New("jose: the key set holds no usable key")
+
 // MaxForeignToken is the largest token [ParseHeader] and [Keys.Verify] read: an issuer that puts groups in a token makes a long one.
 const MaxForeignToken = 16 << 10
 
@@ -22,6 +25,7 @@ type Header struct {
 	Alg string
 	KID string // "" when the token names no key
 	Typ any    // the typ member as it was decoded, nil when absent: which kinds of token pass is the caller's rule
+	Cty any    // the cty member, the same way
 }
 
 // ParseHeader reads the header of a compact JWS whose alg is one of allowed: the check that comes before any key is looked at or fetched.
@@ -45,6 +49,7 @@ func foreign(token string, allowed []string) (jws, Header, bool) {
 		return jws{}, Header{}, false
 	}
 	_ = json.Unmarshal(j.members["typ"], &h.Typ) // absent: nil; present, it is JSON already and decodes into any
+	_ = json.Unmarshal(j.members["cty"], &h.Cty)
 	return j, h, true
 }
 
@@ -54,8 +59,7 @@ type Keys struct{ keys []Public }
 
 // ParseForeignJWKS reads the key set of another issuer and keeps the keys that may verify a signature of an allowed algorithm. A key it
 // cannot use (RFC 7517 section 5: another kty or curve, a use other than sig, key_ops without verify, a private member, an RSA key under
-// 2048 bits, a point off its curve) is skipped. A document with no key left is an error, one that is not [ErrInvalid]: it says nothing of
-// a token.
+// 2048 bits, a point off its curve) is skipped. A document with no key left is [ErrNoKeys]; what is not a key set is another error.
 func ParseForeignJWKS(b []byte, allowed []string) (Keys, error) {
 	var d struct {
 		Keys []json.RawMessage `json:"keys"`
@@ -72,7 +76,7 @@ func ParseForeignJWKS(b []byte, allowed []string) (Keys, error) {
 		}
 	}
 	if len(out.keys) == 0 {
-		return Keys{}, errors.New("jose: the key set holds no usable key")
+		return Keys{}, ErrNoKeys
 	}
 	return out, nil
 }
