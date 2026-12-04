@@ -131,3 +131,54 @@ func TestAHookAnswersStaleRecord(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
+
+type StaleParcel struct{ Schema }
+
+func (StaleParcel) Fields() []Field { return []Field{String("owner"), String("note").Optional()} }
+func (StaleParcel) Policy() Rule {
+	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
+		return Allow(Eq("owner", req.Actor)), nil
+	}
+}
+func (StaleParcel) Hook() Hook {
+	return func(_ context.Context, req Request, _ map[string]any) error {
+		if req.Op == OpCreate {
+			return nil
+		}
+		return fmt.Errorf("%s: %w", strings.Repeat("s", 5000), ErrStale)
+	}
+}
+
+// A stale refusal is a refusal of the hook: on a record the actor cannot get it answers 404, and its text is cut.
+func TestAStaleRecordIsHiddenAndCapped(t *testing.T) {
+	actor := "ann"
+	a, err := New([]Interface{StaleParcel{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	serve := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("If-Match", `"1"`)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), actor)))
+		return w
+	}
+	w := serve("POST", "/stale_parcels", `{"owner":"ann"}`)
+	var rec struct{ ID string }
+	if err := json.Unmarshal(w.Body.Bytes(), &rec); err != nil || w.Code != 201 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	path := "/stale_parcels/" + rec.ID
+	for _, method := range []string{"PATCH", "DELETE"} {
+		actor = "ann"
+		if w := serve(method, path, `{"note":"x"}`); w.Code != 409 || w.Body.Len() > 2000 {
+			t.Errorf("%s by the owner: %d, %d bytes", method, w.Code, w.Body.Len())
+		}
+		actor = "bob"
+		if w := serve(method, path, `{"note":"x"}`); w.Code != 404 || strings.Contains(w.Body.String(), "sss") {
+			t.Errorf("%s by another: %d %.200s", method, w.Code, w.Body)
+		}
+	}
+}
