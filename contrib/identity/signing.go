@@ -66,9 +66,19 @@ var (
 // WithKeyEncryptionKey is the 32-byte key that seals the private signing keys at rest (AES-256-GCM). It is required when Config.Issuer is
 // set: the module refuses to start without it, and has no default. Keep it out of the database and out of the backups of it (an
 // environment variable, a file, a secret manager).
-// ponytail: one key, no key id: changing it means re-sealing every row; add a key id column and a second key when an operator asks.
+// To change it, give the old one to [WithPreviousKeyEncryptionKeys] and run [Rewrap] (docs/identity.md, "Changing the key encryption key").
 func WithKeyEncryptionKey(key []byte) Option {
 	return func(o *options) { o.kek = slices.Clone(key) }
+}
+
+// WithPreviousKeyEncryptionKeys are key encryption keys of 32 bytes that only open: what one of them sealed is still read, and everything
+// new is sealed with the key of [WithKeyEncryptionKey], which they need. Drop them once [Rewrap] reports nothing left.
+func WithPreviousKeyEncryptionKeys(keys ...[]byte) Option {
+	return func(o *options) {
+		for _, k := range keys {
+			o.previousKEKs = append(o.previousKEKs, slices.Clone(k))
+		}
+	}
 }
 
 // WithSigningAlgorithms lists the algorithms the module signs with, the first one first (default RS256 alone, which every OpenID client
@@ -99,11 +109,12 @@ func WithJWKSMaxAge(d time.Duration) Option { return func(o *options) { o.jwksAg
 func WithRetiredKeyWindow(d time.Duration) Option { return func(o *options) { o.retiredWindow = d } }
 
 // seal and open: AES-256-GCM, a random nonce for each row, and the kid and the algorithm as additional data, so a sealed key moved to
-// another row (another kid or algorithm) does not open. The first byte is the version of the format.
+// another row (another kid or algorithm) does not open. The first byte is the version of the format. seal uses the current key encryption
+// key; open tries it and then the previous ones (the authentication tag tells which one sealed, so a row names no key).
 const sealV1 = 1
 
 func (m *Module) seal(kid, alg string, plain []byte) (string, error) {
-	g, err := m.gcm()
+	g, err := gcm(m.opt.kek)
 	if err != nil {
 		return "", err
 	}
@@ -117,7 +128,7 @@ func (m *Module) seal(kid, alg string, plain []byte) (string, error) {
 }
 
 func (m *Module) open(kid, alg, sealed string) ([]byte, error) {
-	g, err := m.gcm()
+	g, err := gcm(m.opt.kek)
 	if err != nil {
 		return nil, err
 	}
@@ -125,18 +136,24 @@ func (m *Module) open(kid, alg, sealed string) ([]byte, error) {
 	if err != nil || len(raw) < 1+g.NonceSize()+g.Overhead() || raw[0] != sealV1 {
 		return nil, errors.New("identity: a sealed secret is not sealed as this module seals it")
 	}
-	plain, err := g.Open(nil, raw[1:1+g.NonceSize()], raw[1+g.NonceSize():], []byte(kid+"\x00"+alg))
+	nonce, box, aad := raw[1:1+g.NonceSize()], raw[1+g.NonceSize():], []byte(kid+"\x00"+alg)
+	plain, err := g.Open(nil, nonce, box, aad)
+	for i := 0; err != nil && i < len(m.opt.previousKEKs); i++ {
+		if g, err = gcm(m.opt.previousKEKs[i]); err == nil {
+			plain, err = g.Open(nil, nonce, box, aad)
+		}
+	}
 	if err != nil {
-		return nil, errors.New("identity: a signing key does not open with this key encryption key (wrong key, or the row was moved)")
+		return nil, errors.New("identity: a sealed secret does not open with any key encryption key given (wrong key, or the row was moved)")
 	}
 	return plain, nil
 }
 
-func (m *Module) gcm() (cipher.AEAD, error) {
-	if len(m.opt.kek) != 32 {
+func gcm(key []byte) (cipher.AEAD, error) {
+	if len(key) != 32 {
 		return nil, errNoProvider
 	}
-	b, err := aes.NewCipher(m.opt.kek)
+	b, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}

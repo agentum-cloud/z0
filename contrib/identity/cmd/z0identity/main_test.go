@@ -35,6 +35,7 @@ func TestAPasswordIsNeverAnArgumentAndNothingSecretIsPrinted(t *testing.T) {
 		"unknown command":  {"user", "remove"},
 		"too few words":    {"user"},
 		"key without kek":  {"key", "rotate"},
+		"kek without kek":  {"kek", "rewrap"},
 		"key bad alg flag": {"key", "rotate", "--alg"},
 	} {
 		code, out, errs := runCmd(args, "hunter2hunter2\n", map[string]string{"DATABASE_URL": "postgres://127.0.0.1:1/none"})
@@ -223,5 +224,29 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	step([]string{"client", "add", "--name", "x", "--scope", "openid", "--redirect", "https://a.example.com/cb", "--post-logout-redirect", "https://a.example.com/out"}, "", 0)
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM oauth_clients WHERE post_logout_redirect_uris = '["https://a.example.com/out"]'::jsonb`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("%d clients with the address, %v", n, err)
+	}
+	// a change of the key encryption key: the key commands open with the previous one, rewrap seals every row with the new one
+	env["Z0_IDENTITY_KEK"] = strings.Repeat("ef", 32)
+	step([]string{"key", "add-next"}, "", 1) // the keys do not open
+	step([]string{"kek", "rewrap"}, "", 1)   // nor can they be sealed again without the previous key
+	env["Z0_IDENTITY_KEK_PREVIOUS"] = "abc"
+	step([]string{"kek", "rewrap"}, "", 1)
+	env["Z0_IDENTITY_KEK_PREVIOUS"] = strings.Repeat("cd", 32) + ", " + good
+	step([]string{"key", "add-next"}, "", 0)
+	if err := db.QueryRow(ctx, `SELECT count(*) - 1 FROM signing_keys`).Scan(&n); err != nil { // the new one is sealed with the new key already
+		t.Fatal(err)
+	}
+	if out := step([]string{"kek", "rewrap"}, "", 0); out != fmt.Sprintf("kek rewrap: %d re-sealed, 0 open with no key given\n", n) {
+		t.Errorf("rewrap printed %q, want %d rows", out, n)
+	}
+	delete(env, "Z0_IDENTITY_KEK_PREVIOUS")
+	if out := step([]string{"kek", "rewrap"}, "", 0); out != "kek rewrap: 0 re-sealed, 0 open with no key given\n" {
+		t.Errorf("the check printed %q", out)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, 'x')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if out := step([]string{"kek", "rewrap"}, "", 1); !strings.Contains(out, "identity.mfa user "+uid) || !strings.Contains(out, "1 open with no key given") {
+		t.Errorf("a row that does not open: %q", out)
 	}
 }

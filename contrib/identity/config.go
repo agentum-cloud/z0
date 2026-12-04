@@ -93,6 +93,7 @@ type options struct {
 	grace                  time.Duration
 	maxKey                 time.Duration
 	kek                    []byte
+	previousKEKs           [][]byte
 	algs                   []string
 	jwksAge, retiredWindow time.Duration
 	pages                  http.Handler

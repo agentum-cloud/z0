@@ -1,0 +1,290 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+// The change of the key encryption key: both keys open, only the current one seals, Rewrap re-seals every sealed row.
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const kekIssuer = "https://id.example.com"
+
+// factor stores a confirmed TOTP factor of a new user, sealed by m, and returns the user and the secret.
+func factor(t *testing.T, m *Module, email string) (id string, secret []byte) {
+	t.Helper()
+	a, err := AddUser(context.Background(), m.pool, email, "hunter2hunter2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret = make([]byte, 20)
+	_, _ = rand.Read(secret)
+	sealed, err := m.seal(a.ID, "totp", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, m.pool, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) VALUES ($1, $2, now())`, a.ID, sealed)
+	return a.ID, secret
+}
+
+func text(t *testing.T, pool *pgxpool.Pool, q string, args ...any) (s string) {
+	t.Helper()
+	if err := pool.QueryRow(context.Background(), q, args...).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func sealedOf(t *testing.T, pool *pgxpool.Pool, id string) string {
+	t.Helper()
+	return text(t, pool, `SELECT sealed FROM identity.mfa WHERE user_id = $1`, id)
+}
+
+// totpWorks says the module accepts the code of the secret at the database's step now (the factor's used steps forgotten first).
+func totpWorks(t *testing.T, m *Module, id string, secret []byte) bool {
+	t.Helper()
+	exec(t, m.pool, `UPDATE identity.mfa SET last_step = 0, failures = 0 WHERE user_id = $1`, id)
+	var step int64
+	if err := m.pool.QueryRow(context.Background(), `SELECT `+totpStepSQL).Scan(&step); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := m.Judge(context.Background(), id, TOTPCode(secret, step), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+func signs(t *testing.T, m *Module) {
+	t.Helper()
+	m.opened.Clear() // as a replica that has not signed yet
+	if _, err := m.Sign(context.Background(), []byte(`{}`), "at+jwt"); err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+}
+
+// everyRowOpensUnder fails unless every sealed row, of both tables, opens under k alone.
+func everyRowOpensUnder(t *testing.T, pool *pgxpool.Pool, k []byte) {
+	t.Helper()
+	m := &Module{opt: options{kek: k}}
+	rows, err := pool.Query(context.Background(), `SELECT kid, alg, private_enc FROM signing_keys
+		UNION ALL SELECT user_id::text, 'totp', sealed FROM identity.mfa`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b, sealed string
+	if _, err := pgx.ForEachRow(rows, []any{&a, &b, &sealed}, func() error {
+		if _, err := m.open(a, b, sealed); err != nil {
+			t.Errorf("%s %s does not open under the new key alone", a, b)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The switch from one key encryption key to another, on a database with a retired, a deleted, an active and a next signing key and a second
+// factor: a module with both keys signs and judges codes before the rewrap and after it, and afterwards the new key alone does.
+func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
+	ctx := context.Background()
+	pool := newDB(t, nil)
+	older, newer := kek(t), kek(t)
+	first := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
+	for range 2 { // retired, then active
+		if _, err := first.AddNextKey(ctx, "RS256"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := first.Rotate(ctx, "RS256"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := first.AddNextKey(ctx, "RS256"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE signing_keys SET deleted_at = now() WHERE kid = (SELECT kid FROM signing_keys WHERE status = 'retired' LIMIT 1)`)
+	id, secret := factor(t, first, "a@example.com")
+
+	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(kek(t), older))
+	signs(t, both)
+	if !totpWorks(t, both, id, secret) {
+		t.Fatal("a code is refused under the previous key")
+	}
+	n, unopened, err := Rewrap(ctx, pool, newer, older)
+	if err != nil || n != 5 || len(unopened) != 0 {
+		t.Fatalf("rewrap: %d %v %v", n, unopened, err)
+	}
+	everyRowOpensUnder(t, pool, newer)
+	signs(t, both)
+	if !totpWorks(t, both, id, secret) {
+		t.Error("a code is refused after the rewrap")
+	}
+	// the same plaintext: the new key alone signs and judges
+	alone := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer))
+	signs(t, alone)
+	if !totpWorks(t, alone, id, secret) {
+		t.Error("a code is refused under the new key alone")
+	}
+	if _, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: kekIssuer}, WithKeyEncryptionKey(older)); err == nil {
+		t.Error("the old key alone still starts the module")
+	}
+	// again: nothing left
+	if n, unopened, err := Rewrap(ctx, pool, newer); err != nil || n != 0 || len(unopened) != 0 {
+		t.Errorf("a second rewrap: %d %v %v", n, unopened, err)
+	}
+}
+
+// A row copied to another user does not open under any key, and a row sealed with a key that is not given is reported; neither is written.
+func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
+	ctx := context.Background()
+	pool := newDB(t, nil)
+	older, newer := kek(t), kek(t)
+	m := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older))
+	good, _ := factor(t, m, "good@example.com")
+	moved, _ := factor(t, m, "moved@example.com")
+	exec(t, pool, `UPDATE identity.mfa SET sealed = (SELECT sealed FROM identity.mfa WHERE user_id = $1) WHERE user_id = $2`, good, moved)
+	lost, _ := factor(t, &Module{pool: pool, opt: options{kek: kek(t)}}, "lost@example.com")
+	wasMoved, wasLost := sealedOf(t, pool, moved), sealedOf(t, pool, lost)
+
+	both := &Module{opt: options{kek: newer, previousKEKs: [][]byte{older}}}
+	if _, err := both.open(moved, "totp", wasMoved); err == nil {
+		t.Error("a moved row opens with two keys")
+	}
+	n, unopened, err := Rewrap(ctx, pool, newer, older)
+	want := []string{"identity.mfa user " + moved, "identity.mfa user " + lost}
+	slices.Sort(want)
+	slices.Sort(unopened)
+	if err != nil || n != 2 || !slices.Equal(unopened, want) { // the signing key and the good factor
+		t.Fatalf("rewrap: %d %v %v, want %v", n, unopened, err, want)
+	}
+	if sealedOf(t, pool, moved) != wasMoved || sealedOf(t, pool, lost) != wasLost {
+		t.Error("a row that does not open was written")
+	}
+}
+
+// More rows than a batch, in an application without the provider (no table signing_keys).
+func TestRewrapGoesThroughEveryBatch(t *testing.T) {
+	ctx := context.Background()
+	pool := newDB(t, nil)
+	older, newer := kek(t), kek(t)
+	exec(t, pool, `DROP TABLE signing_keys CASCADE`)
+	exec(t, pool, `INSERT INTO users (id, version, created_at, updated_at, email, email_key)
+		SELECT gen_random_uuid(), 1, now(), now(), 'u' || g || '@example.com', 'u' || g || '@example.com' FROM generate_series(1, $1::int) g`, 2*rewrapBatch+3)
+	m := &Module{pool: pool, opt: options{kek: older}}
+	rows, err := pool.Query(ctx, `SELECT id::text FROM users`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		sealed, err := m.seal(id, "totp", []byte(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(t, pool, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, $2)`, id, sealed) // unconfirmed ones too
+	}
+	if n, unopened, err := Rewrap(ctx, pool, newer, older); err != nil || n != len(ids) || len(unopened) != 0 {
+		t.Fatalf("rewrap: %d of %d, %v %v", n, len(ids), unopened, err)
+	}
+}
+
+func TestAKeyEncryptionKeyIsThirtyTwoBytes(t *testing.T) {
+	ctx := context.Background()
+	pool := newDB(t, nil)
+	for name, opts := range map[string][]Option{
+		"a short previous key":     {WithKeyEncryptionKey(kek(t)), WithPreviousKeyEncryptionKeys(make([]byte, 16))},
+		"previous with no current": {WithPreviousKeyEncryptionKeys(kek(t))},
+	} {
+		if _, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com"}, opts...); err == nil || !strings.Contains(err.Error(), "WithPreviousKeyEncryptionKeys") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, keys := range map[string][][]byte{"short current": {make([]byte, 16)}, "short previous": {kek(t), make([]byte, 31)}} {
+		if _, _, err := Rewrap(ctx, pool, keys[0], keys[1:]...); err == nil {
+			t.Errorf("rewrap, %s: accepted", name)
+		}
+	}
+}
+
+// before runs f once, before the first statement that holds sql is sent: between the read of a batch and its writes.
+type before struct {
+	sql  string
+	f    func()
+	once sync.Once
+	on   atomic.Bool
+}
+
+func (b *before) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if b.on.Load() && strings.HasPrefix(d.SQL, b.sql) {
+		b.on.Store(false)
+		b.once.Do(b.f)
+	}
+	return ctx
+}
+func (*before) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A factor enrolled anew between the read and the write of a rewrap keeps the new secret: the rewrap loses and reads again.
+func TestRewrapDoesNotOverwriteARowChangedUnderIt(t *testing.T) {
+	ctx := context.Background()
+	older, newer := kek(t), kek(t)
+	tr := &before{sql: "UPDATE identity.mfa SET sealed"}
+	pool := newDB(t, tr)
+	m := &Module{pool: pool, opt: options{kek: older}}
+	id, _ := factor(t, m, "a@example.com")
+	other := &Module{opt: options{kek: newer}}
+	changed, err := other.seal(id, "totp", []byte("another secret, enrolled"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.f = func() {
+		exec(t, pool, `UPDATE identity.mfa SET sealed = $2, last_step = 0 WHERE user_id = $1`, id, changed)
+	}
+	tr.on.Store(true)
+	n, unopened, err := Rewrap(ctx, pool, newer, older)
+	if err != nil || n != 0 || len(unopened) != 0 || tr.on.Load() {
+		t.Fatalf("rewrap: %d %v %v (the change ran: %v)", n, unopened, err, !tr.on.Load())
+	}
+	if sealedOf(t, pool, id) != changed {
+		t.Error("the rewrap overwrote the factor enrolled under it")
+	}
+}
+
+// A rotation between the read and the write of a rewrap: both land, the status of the rotation and the seal of the rewrap.
+func TestRewrapRacingARotationLosesNeither(t *testing.T) {
+	ctx := context.Background()
+	older, newer := kek(t), kek(t)
+	tr := &before{sql: "UPDATE signing_keys SET private_enc"}
+	pool := newDB(t, tr)
+	provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
+	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(older), WithJWKSMaxAge(0))
+	next, err := both.AddNextKey(ctx, "RS256") // sealed with the new key
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rotated error
+	tr.f = func() { _, rotated = both.Rotate(ctx, "RS256") }
+	tr.on.Store(true)
+	n, unopened, err := Rewrap(ctx, pool, newer, older)
+	if err != nil || rotated != nil || n != 1 || len(unopened) != 0 || tr.on.Load() {
+		t.Fatalf("rewrap: %d %v %v; rotate: %v (ran: %v)", n, unopened, err, rotated, !tr.on.Load())
+	}
+	got := text(t, pool, `SELECT string_agg(status || ':' || (kid = $1)::text, ' ' ORDER BY status) FROM signing_keys`, next)
+	if want := fmt.Sprintf("%s %s", "active:true", "retired:false"); got != want {
+		t.Errorf("keys %q, want %q", got, want)
+	}
+	everyRowOpensUnder(t, pool, newer)
+	signs(t, both)
+}

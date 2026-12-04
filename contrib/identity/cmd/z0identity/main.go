@@ -7,6 +7,7 @@
 //	z0identity mfa reset --email ADDRESS (a person who lost the authenticator and the recovery codes)
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
 //	z0identity key rotate [--alg RS256|ES256]
+//	z0identity kek rewrap    (needs Z0_IDENTITY_KEK, the new key encryption key; Z0_IDENTITY_KEK_PREVIOUS, the old ones, comma-separated)
 //	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce] [--resource URI]
 //	z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling person|agent|service] [--resource URI]
 //	z0identity client add --name NAME --actor USER_ID --confidential --scope "a b" [--ceiling agent|service]
@@ -15,6 +16,9 @@
 // client add and client set give the three values the API never gives anyone (trusted, no PKCE, a person ceiling) and record operator as who
 // did. --resource makes a confidential client a resource server: tokens may be issued for the https address, and the client may ask at
 // /introspect about them. client add prints the id and, for a client that authenticates, its secret: shown this once.
+//
+// kek rewrap seals every sealed row again with Z0_IDENTITY_KEK and prints how many it did and the rows that open with no key given; it
+// exits 1 when there is such a row. The two key commands read Z0_IDENTITY_KEK_PREVIOUS too.
 //
 // user add makes the first person of a closed application: a verified address and the password read from standard input (one line), never
 // from an argument. It prints the id and the address and nothing secret.
@@ -41,7 +45,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity kek rewrap\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -78,7 +82,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 2
 	}
 	cmd := args[0] + " " + args[1]
-	if cmd != "user add" && cmd != "mfa reset" && cmd != "key add-next" && cmd != "key rotate" && cmd != "client add" && cmd != "client set" && cmd != "client secret" {
+	if cmd != "user add" && cmd != "mfa reset" && cmd != "key add-next" && cmd != "key rotate" && cmd != "kek rewrap" && cmd != "client add" && cmd != "client set" && cmd != "client secret" {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -126,9 +130,15 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
-	kek, err := hex.DecodeString(getenv("Z0_IDENTITY_KEK"))
-	if err != nil || len(kek) != 32 {
-		return fail("Z0_IDENTITY_KEK must be 64 hex digits")
+	kek, previous, err := keyEncryptionKeys(getenv)
+	if err != nil {
+		return fail(err)
+	}
+	if cmd == "kek rewrap" {
+		if err := rewrap(ctx, pool, kek, previous, stdout); err != nil {
+			return fail(err)
+		}
+		return 0
 	}
 	// The module makes a first key for an algorithm that has none: a command must not make keys as a side effect, so the algorithm has to
 	// be one the application already signs with.
@@ -139,7 +149,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if !has {
 		return fail("there is no active key of", *alg, ": the application makes the first one at its start (WithSigningAlgorithms)")
 	}
-	m, err := openModule(ctx, pool, cmd, fs, getenv("Z0_IDENTITY_ISSUER"), kek, *alg, *jwksAge)
+	m, err := openModule(ctx, pool, cmd, fs, getenv("Z0_IDENTITY_ISSUER"), kek, previous, *alg, *jwksAge)
 	if err != nil {
 		return fail(err)
 	}
@@ -155,6 +165,41 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	_, _ = fmt.Fprintln(stdout, cmd, "ok", kid)
 	return 0
+}
+
+// keyEncryptionKeys reads Z0_IDENTITY_KEK and, when set, the keys of Z0_IDENTITY_KEK_PREVIOUS. No error says a value.
+func keyEncryptionKeys(getenv func(string) string) (kek []byte, previous [][]byte, err error) {
+	if kek, err = hex.DecodeString(getenv("Z0_IDENTITY_KEK")); err != nil || len(kek) != 32 {
+		return nil, nil, errors.New("Z0_IDENTITY_KEK must be 64 hex digits")
+	}
+	list := getenv("Z0_IDENTITY_KEK_PREVIOUS")
+	if list == "" {
+		return kek, nil, nil
+	}
+	for s := range strings.SplitSeq(list, ",") {
+		k, err := hex.DecodeString(strings.TrimSpace(s))
+		if err != nil || len(k) != 32 {
+			return nil, nil, errors.New("Z0_IDENTITY_KEK_PREVIOUS must be keys of 64 hex digits, separated by commas")
+		}
+		previous = append(previous, k)
+	}
+	return kek, previous, nil
+}
+
+// rewrap prints the rows that open with no key given, then the counts; such a row is an error.
+func rewrap(ctx context.Context, pool *pgxpool.Pool, kek []byte, previous [][]byte, stdout io.Writer) error {
+	n, unopened, err := identity.Rewrap(ctx, pool, kek, previous...)
+	if err != nil {
+		return err
+	}
+	for _, row := range unopened {
+		_, _ = fmt.Fprintln(stdout, "opens with no key given:", row)
+	}
+	_, _ = fmt.Fprintf(stdout, "kek rewrap: %d re-sealed, %d open with no key given\n", n, len(unopened))
+	if len(unopened) > 0 {
+		return errors.New("some rows are not sealed with a key given")
+	}
+	return nil
 }
 
 // userCommand is user add, or mfa reset: it removes the second factor of a person and logs who did it.
@@ -231,13 +276,13 @@ func rotateSecret(ctx context.Context, pool *pgxpool.Pool, id string, overlap ti
 }
 
 // openModule opens the module as the application opens it, with its own issuer: the keys are the application's.
-func openModule(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.FlagSet, issuer string, kek []byte, alg string, age time.Duration) (*identity.Module, error) {
+func openModule(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.FlagSet, issuer string, kek []byte, previous [][]byte, alg string, age time.Duration) (*identity.Module, error) {
 	if cmd == "key add-next" { // rotate reads the instant the key was given at add-next
 		if err := storedJWKSAge(ctx, pool, fs, &age); err != nil {
 			return nil, err
 		}
 	}
-	return identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithSigningAlgorithms(alg), identity.WithJWKSMaxAge(age))
+	return identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: issuer, Issuer: issuer}, identity.WithKeyEncryptionKey(kek), identity.WithPreviousKeyEncryptionKeys(previous...), identity.WithSigningAlgorithms(alg), identity.WithJWKSMaxAge(age))
 }
 
 // storedJWKSAge puts into age, unless the flag was given, the application's override of identity.keys.jwks_max_age (milliseconds), when its table settings holds one: the
