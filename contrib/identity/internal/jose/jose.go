@@ -1,31 +1,35 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package jose is the least JOSE an OpenID provider needs, on the standard library only: RS256 (mandatory for a provider) and ES256
-// compact signing, JWK and JWKS documents of public keys, RFC 7638 thumbprints, and a verifier whose algorithm is pinned by the caller and
-// by the key, never taken from the token. Whatever a token says about its own key (jwk, jku, x5u, x5c, crit) is refused: the verifier
-// holds a [Set] of keys it was given.
+// Package jose is the least JOSE an OpenID provider and a relying party need, on the standard library only. For the provider: RS256
+// (mandatory for a provider) and ES256 compact signing, JWK and JWKS documents of public keys, RFC 7638 thumbprints, and the verifier of
+// a [Set], which refuses whatever its own tokens do not say (jwk, jku, x5u, x5c, crit among them). For the relying party: [Keys], the key
+// set of another issuer, with the asymmetric algorithms of RFC 7518 and RFC 8037. In both the algorithm is pinned by the caller and by the
+// key, never taken from the token, and a key is never taken from the token.
 package jose
 
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	_ "crypto/sha512" // SHA-384 and SHA-512, taken by crypto.Hash
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"strings"
 )
 
-// The algorithms. Nothing else is signed or accepted: not "none", not an HMAC.
+// The algorithms a provider signs with and a [Set] accepts. Neither "none" nor an HMAC is accepted anywhere.
 const (
 	RS256 = "RS256"
 	ES256 = "ES256"
@@ -180,7 +184,7 @@ func ParseJWK(b []byte) (Public, error) {
 			return Public{}, errors.New("jose: a JWK member name is lower case")
 		}
 	}
-	for _, private := range []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"} {
+	for _, private := range privateMembers {
 		if _, ok := m[private]; ok {
 			return Public{}, errors.New("jose: a JWK with a private member is not a public key")
 		}
@@ -190,31 +194,46 @@ func ParseJWK(b []byte) (Public, error) {
 		return Public{}, errors.New("jose: a JWK needs a kid and use sig")
 	}
 	out := Public{KID: j.KID, Alg: j.Alg}
+	var err error
 	switch {
 	case j.Kty == "RSA" && j.Alg == RS256:
-		n, e := dec(j.N), dec(j.E)
-		if len(n) == 0 || len(e) == 0 || len(e) > 4 || new(big.Int).SetBytes(n).BitLen() < 2048 {
-			return Public{}, errors.New("jose: an RSA key under 2048 bits")
-		}
-		ev := int(new(big.Int).SetBytes(e).Int64())
-		if ev < 3 || ev%2 == 0 {
-			return Public{}, errors.New("jose: an RSA exponent that is not odd and at least 3")
-		}
-		out.key = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: ev}
+		out.key, err = rsaKey(dec(j.N), dec(j.E))
 	case j.Kty == "EC" && j.Alg == ES256 && j.Crv == "P-256":
-		x, y := dec(j.X), dec(j.Y)
-		if len(x) != 32 || len(y) != 32 {
-			return Public{}, errors.New("jose: a P-256 coordinate is 32 bytes")
-		}
-		pk, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
-		if err != nil {
-			return Public{}, errors.New("jose: the point is not on P-256")
-		}
-		out.key = pk
+		out.key, err = ecKey(elliptic.P256(), dec(j.X), dec(j.Y))
 	default:
-		return Public{}, errors.New("jose: a JWK of kty RSA with alg RS256 or EC P-256 with alg ES256")
+		err = errors.New("jose: a JWK of kty RSA with alg RS256 or EC P-256 with alg ES256")
+	}
+	if err != nil {
+		return Public{}, err
 	}
 	return out, nil
+}
+
+// privateMembers are the members of a JWK that hold a private or a secret key.
+var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
+
+// rsaKey is the RSA public key of a modulus and an exponent: at least 2048 bits, an exponent that is odd and at least 3.
+func rsaKey(n, e []byte) (*rsa.PublicKey, error) {
+	if len(n) == 0 || len(e) == 0 || len(e) > 4 || new(big.Int).SetBytes(n).BitLen() < 2048 {
+		return nil, errors.New("jose: an RSA key under 2048 bits")
+	}
+	ev := new(big.Int).SetBytes(e).Int64()
+	if ev < 3 || ev > math.MaxInt32 || ev%2 == 0 {
+		return nil, errors.New("jose: an RSA exponent that is not odd and at least 3")
+	}
+	return &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(ev)}, nil
+}
+
+// ecKey is the point x, y of curve, each coordinate at the full width of the curve (RFC 7518 section 6.2.1).
+func ecKey(curve elliptic.Curve, x, y []byte) (*ecdsa.PublicKey, error) {
+	if size := (curve.Params().BitSize + 7) / 8; len(x) != size || len(y) != size {
+		return nil, errors.New("jose: a coordinate of the wrong length")
+	}
+	pk, err := ecdsa.ParseUncompressedPublicKey(curve, slices.Concat([]byte{4}, x, y))
+	if err != nil {
+		return nil, errors.New("jose: the point is not on the curve")
+	}
+	return pk, nil
 }
 
 func dec(s string) []byte {
@@ -285,18 +304,53 @@ func rawES256(der []byte) ([]byte, error) {
 	return out, nil
 }
 
-// verifySig checks the signature of input under pub and alg (the key's own: the header decides nothing).
-func verifySig(pub crypto.PublicKey, alg string, input, sig []byte) bool {
-	d := sha256.Sum256(input)
+// curves is the curve each ECDSA algorithm signs on (RFC 7518 section 3.4).
+var curves = map[string]elliptic.Curve{ES256: elliptic.P256(), "ES384": elliptic.P384(), "ES512": elliptic.P521()}
+
+// fits says that alg is an algorithm a key of this type (for ECDSA, of this curve) signs with.
+func fits(pub crypto.PublicKey, alg string) bool {
 	switch k := pub.(type) {
 	case *rsa.PublicKey:
-		return alg == RS256 && rsa.VerifyPKCS1v15(k, crypto.SHA256, d[:], sig) == nil
+		return slices.Contains([]string{RS256, "RS384", "RS512", "PS256", "PS384", "PS512"}, alg)
 	case *ecdsa.PublicKey:
-		if alg != ES256 || len(sig) != 64 {
+		return curves[alg] != nil && k.Curve == curves[alg]
+	case ed25519.PublicKey:
+		return alg == "EdDSA" && len(k) == ed25519.PublicKeySize
+	}
+	return false
+}
+
+// verifySig checks the signature of input under pub and alg, which the caller has pinned: the header alone decides nothing.
+func verifySig(pub crypto.PublicKey, alg string, input, sig []byte) bool {
+	if !fits(pub, alg) {
+		return false
+	}
+	if k, ok := pub.(ed25519.PublicKey); ok {
+		return ed25519.Verify(k, input, sig) // it signs the input itself, not a hash of it
+	}
+	h := crypto.SHA256
+	switch alg[2:] {
+	case "384":
+		h = crypto.SHA384
+	case "512":
+		h = crypto.SHA512
+	}
+	sum := h.New()
+	sum.Write(input)
+	d := sum.Sum(nil)
+	switch k := pub.(type) {
+	case *rsa.PublicKey:
+		if alg[0] == 'P' { // the salt is as long as the hash (RFC 7518 section 3.5)
+			return rsa.VerifyPSS(k, h, d, sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) == nil
+		}
+		return rsa.VerifyPKCS1v15(k, h, d, sig) == nil
+	case *ecdsa.PublicKey:
+		size := (k.Curve.Params().BitSize + 7) / 8
+		if len(sig) != 2*size {
 			return false
 		}
-		der, err := asn1.Marshal(rs{new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])})
-		return err == nil && ecdsa.VerifyASN1(k, d[:], der)
+		der, err := asn1.Marshal(rs{new(big.Int).SetBytes(sig[:size]), new(big.Int).SetBytes(sig[size:])})
+		return err == nil && ecdsa.VerifyASN1(k, d, der)
 	}
 	return false
 }
@@ -340,40 +394,50 @@ func ParseJWKS(b []byte) (Set, error) {
 // (jwk, jku, x5u, x5c, crit, b64 ...) is refused, as is a token over [MaxToken] bytes, one with padding, a line break or any character
 // outside base64url, and one whose signature is not the key's.
 func (s Set) Verify(token string, allowed ...string) (header, payload []byte, err error) {
-	if len(token) > MaxToken || strings.ContainsAny(token, "\r\n") {
+	j, ok := compact(token, MaxToken)
+	if !ok {
 		return nil, nil, ErrInvalid
 	}
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil, nil, ErrInvalid
-	}
-	header, err = b64.DecodeString(parts[0])
-	if err != nil {
-		return nil, nil, ErrInvalid
-	}
-	var members map[string]json.RawMessage
-	if json.Unmarshal(header, &members) != nil {
-		return nil, nil, ErrInvalid
-	}
-	for m := range members {
+	for m := range j.members {
 		if m != "alg" && m != "kid" && m != "typ" {
 			return nil, nil, ErrInvalid
 		}
 	}
 	var alg, kid string
-	if json.Unmarshal(members["alg"], &alg) != nil || json.Unmarshal(members["kid"], &kid) != nil || kid == "" {
+	if json.Unmarshal(j.members["alg"], &alg) != nil || json.Unmarshal(j.members["kid"], &kid) != nil || kid == "" {
 		return nil, nil, ErrInvalid
 	}
 	key, ok := s.keys[kid]
-	if !ok || alg != key.Alg || !slices.Contains(allowed, alg) {
+	if !ok || alg != key.Alg || !slices.Contains(allowed, alg) || !verifySig(key.key, alg, j.input, j.sig) {
 		return nil, nil, ErrInvalid
 	}
-	sig, err := b64.DecodeString(parts[2])
-	if err != nil || !verifySig(key.key, alg, []byte(parts[0]+"."+parts[1]), sig) {
-		return nil, nil, ErrInvalid
+	return j.header, j.payload, nil
+}
+
+// jws is a compact JWS taken apart, nothing of it verified.
+type jws struct {
+	header, payload, sig []byte
+	input                []byte // what the signature is over
+	members              map[string]json.RawMessage
+}
+
+// compact splits a token of at most limit bytes: three parts of canonical base64url without padding or line break, the first a JSON
+// object. A member name twice in the header counts once, the last (RFC 7515 section 4 allows that).
+func compact(token string, limit int) (j jws, ok bool) {
+	if len(token) > limit || strings.ContainsAny(token, "\r\n") { // the decoder would skip a line break
+		return jws{}, false
 	}
-	if payload, err = b64.DecodeString(parts[1]); err != nil {
-		return nil, nil, ErrInvalid
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return jws{}, false
 	}
-	return header, payload, nil
+	var err [3]error
+	j.header, err[0] = b64.DecodeString(parts[0])
+	j.payload, err[1] = b64.DecodeString(parts[1])
+	j.sig, err[2] = b64.DecodeString(parts[2])
+	if err != [3]error{} || json.Unmarshal(j.header, &j.members) != nil {
+		return jws{}, false
+	}
+	j.input = []byte(token[:len(parts[0])+1+len(parts[1])])
+	return j, true
 }
