@@ -73,6 +73,8 @@ type Env struct {
 	At    time.Time
 	Mode  Mode
 	Slots map[string]Slot
+	// Inputs are the named values "$input.x" reads, in order; a declared slot "input" (a flow's) is read instead.
+	Inputs []Input
 }
 
 var typeOfKind = func() map[string]model.Type {
@@ -109,13 +111,14 @@ func find(fs []Field, name string) (Field, bool) {
 
 // Check says whether the condition can be judged against the declaration: every field and reference exists, a reference has the kind of
 // the field it is compared with, no Secret is read or tested, the comparison suits the field, and in ModeFlow there is no exists. It
-// reads no record.
-func (n Node) Check(decl map[string][]Field, mode Mode) error {
+// reads no record. inputs are the named values the condition may read, checked too.
+func (n Node) Check(decl map[string][]Field, mode Mode, inputs ...Input) error {
 	slots := make(map[string]Slot, len(decl))
 	for k, v := range decl {
 		slots[k] = Slot{Fields: v}
 	}
 	w := walker{slots: slots, mode: mode, check: true}
+	w.define(inputs)
 	w.node(n, Subject)
 	return w.f.err()
 }
@@ -129,6 +132,7 @@ func (n Node) Bind(env Env) (model.Cond, error) {
 		return model.Cond{}, errors.New("condition: the environment has no instant")
 	}
 	w := walker{slots: env.Slots, mode: env.Mode, at: env.At}
+	w.define(env.Inputs)
 	c := w.node(n, Subject)
 	if err := w.f.err(); err != nil {
 		return model.Cond{}, err
@@ -146,6 +150,11 @@ type walker struct {
 	outer string // the slot of the record an exists is asked of, "" outside an exists: the slot $record reads
 	nest  int    // the exists enclosing this node
 	anyIn int    // the any enclosing this node inside the innermost exists
+
+	declared map[string]bool    // the names of the inputs
+	bound    map[string]operand // the inputs read so far
+	inInput  bool               // the value of an input is read: $record is the record judged
+	inAgg    bool               // inside the where of an aggregate
 }
 
 // node judges one node of the condition whose atoms test the fields of slot ctx.
@@ -165,6 +174,9 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 	case model.Exists:
 		return w.exists(n, ctx)
 	}
+	if w.open(n) {
+		return w.exprAtom(n, ctx)
+	}
 	return w.atom(n, ctx)
 }
 
@@ -181,6 +193,10 @@ func (w *walker) subs(ns []Node, ctx string) []model.Cond {
 func (w *walker) exists(n Node, ctx string) model.Cond {
 	w.f.push("exists")
 	defer w.f.pop()
+	if w.inAgg {
+		w.f.add(FaultUnknownPath, "an exists is not part of the where of an aggregate")
+		return model.Cond{}
+	}
 	was, wasAny := w.outer, w.anyIn
 	if w.nest++; w.nest == 1 {
 		w.outer = ctx

@@ -72,6 +72,7 @@ type Request struct {
 // Resource.Scope turns it into a Where of the field's type.
 type Cond struct {
 	field string
+	left  *Expr // of a CondExpr that tests no field
 	op    Cmp
 	vals  []any
 	subs  []Cond // a node's conditions
@@ -261,11 +262,14 @@ const MaxScopes = 32
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
 // a Ref nor an Enum nor id, created_by or updated_by, is an error: a scope is never guessed.
-func (r Resource) Scope(conds []Cond) ([]Where, error) { return r.scope(conds, 0, &scopeSize{}) }
+func (r Resource) Scope(conds []Cond) ([]Where, error) {
+	return r.scope(conds, 0, &scopeSize{root: &r})
+}
 
 // scopeSize is what a tree has used of its bounds.
 type scopeSize struct {
 	nodes, exists int
+	root          *Resource // the record judged, which an ExprOuter reads at any depth
 	outer         *Resource // the resource an Outer reads: the one the outermost Exists is asked of
 	nest, anyIn   int       // the Exists enclosing this node, and the Any enclosing it inside the innermost Exists
 	deny          bool      // inside the deny side of an Unless, which reads no data and does not nest
@@ -279,6 +283,14 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 			if size.nodes++; size.nodes > MaxScopeNodes {
 				return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
 			}
+		}
+		if c.left != nil || slices.ContainsFunc(c.vals, HasExpr) {
+			f, err := r.exprAtom(c, size)
+			if err != nil {
+				return nil, err
+			}
+			fs = append(fs, f)
+			continue
 		}
 		if c.op == Null {
 			fs = append(fs, Where{Cmp: Null})
@@ -523,6 +535,9 @@ func triOf(b bool) Tri {
 // NotIn true, an Any of none false and an All of none true, an Exists never unknown, and an Unless its allow side when the deny side is
 // definitely false, else false.
 func Eval(tx Tx, f Where, rec Record) (Tri, error) {
+	if f.Left != nil || HasExpr(f.Value) {
+		return evalExpr(tx, f, rec)
+	}
 	switch f.Cmp {
 	case Any, All:
 		out, last := TriFalse, TriTrue // last is the value that decides the node alone
@@ -556,7 +571,7 @@ func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 	case Outer:
 		return TriFalse, errors.New("an Outer is read inside an Exists, bound to a record")
 	case Exists:
-		filters := []Where{{Cmp: All, Sub: bindOuter(f.Sub, rec)}}
+		filters := []Where{{Cmp: All, Sub: bindRecord(bindOuter(f.Sub, rec), rec)}}
 		if f.Field != "" {
 			id, _ := rec["id"].(string)
 			if id == "" { // a record with no id has nothing that points at it

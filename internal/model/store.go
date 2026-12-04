@@ -102,6 +102,9 @@ type Tx interface {
 	// List returns the page q asks for: the records that satisfy every filter,
 	// the live ones only unless q.IncludeDeleted, in the order of q, after q.After.
 	List(resource string, q Query) ([]Record, error)
+	// Aggregate is g of field ("" for count) over the live records of resource that satisfy every filter, as the text of an exact
+	// number; ok is false when it cannot be computed (see the function Aggregate).
+	Aggregate(resource string, g Agg, field string, filters []Where) (v string, ok bool, err error)
 	// Insert stores a new record. A Unique clash with a live record, or an id that any record has (a
 	// deleted one too), is a *ConflictError.
 	Insert(resource string, rec Record) error

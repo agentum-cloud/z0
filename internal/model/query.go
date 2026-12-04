@@ -28,6 +28,8 @@ type Where struct {
 	Value    any
 	Sub      []Where
 	Resource string
+	// Left is the expression a comparison tests instead of Field; nil tests the column. A Value, or an element of a list, may be an *Expr.
+	Left *Expr
 }
 
 // OuterRef is the Value of an Outer: the field of the record in hand, and the comparison, related field on the left.
@@ -168,12 +170,13 @@ type wire struct { // the keys are written here, so renaming a Go field cannot c
 	Value any    `json:"value"`
 	Sub   []wire `json:"sub,omitempty"` // a node's conditions; a comparison writes none, so its digest is what it was before nodes
 	Res   string `json:"res,omitempty"`
+	Left  *Expr  `json:"left,omitempty"`
 }
 
 func digestWire(fs []Where) []wire {
 	ws := make([]wire, len(fs))
 	for i, f := range fs {
-		ws[i] = wire{f.Field, Types[f.Type].Name, f.Cmp, f.Value, digestWire(f.Sub), f.Resource}
+		ws[i] = wire{f.Field, Types[f.Type].Name, f.Cmp, f.Value, digestWire(f.Sub), f.Resource, f.Left}
 	}
 	return ws
 }

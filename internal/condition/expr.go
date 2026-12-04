@@ -1,0 +1,435 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Expressions, named inputs and aggregates: a value that is computed, and the atoms that read one (Lean Z0laws.Cond3).
+
+package condition
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// InputSlot is the name a reference or a field gives to an input ("$input.approvals").
+const InputSlot = "input"
+
+// Input is a named value computed for the record judged. It reads the inputs before it; one declared after it cannot be computed.
+type Input struct {
+	Name  string
+	Value Value
+}
+
+// MarshalJSON writes {"name": ..., "value": ...}.
+func (in Input) MarshalJSON() ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteString(`{"name":` + quote(in.Name) + `,"value":`)
+	in.Value.appendJSON(&b)
+	b.WriteByte('}')
+	return b.Bytes(), nil
+}
+
+// ParseInputs reads the ordered list of inputs. Every fault of the document is in the error, each at its pointer.
+func ParseInputs(data []byte) ([]Input, error) {
+	var f faults
+	doc, ok := readDoc(data, &f)
+	if !ok {
+		return nil, f.err()
+	}
+	if doc.k != kArr {
+		f.add(FaultWrongType, "inputs are a list, not %s", doc.k)
+		return nil, f.err()
+	}
+	b := builder{f: &f, input: true}
+	var out []Input
+	for i, x := range doc.arr {
+		f.pushIdx(i)
+		in := b.inputOf(x)
+		if in.Name != "" && slices.ContainsFunc(out, func(o Input) bool { return o.Name == in.Name }) {
+			f.addAt("name", FaultDuplicateKey, "the input %q is declared twice", in.Name)
+		}
+		out = append(out, in)
+		f.pop()
+	}
+	return out, f.err()
+}
+
+func (b *builder) inputOf(v jv) (in Input) {
+	if v.k != kObj {
+		b.f.add(FaultWrongType, "an input is an object, not %s", v.k)
+		return in
+	}
+	named, valued := false, false
+	for _, m := range v.mem {
+		switch m.name {
+		case "name":
+			in.Name, named = b.name(m, "name"), true
+		case "value":
+			b.f.push("value")
+			in.Value, valued = b.operand(m.v), true
+			b.f.pop()
+		default:
+			b.f.addAt(m.name, FaultUnknownKey, "the member %q is not part of an input", cut(m.name, maxTokenLen))
+		}
+	}
+	if !named || !valued {
+		b.f.add(FaultMissingField, "an input has a name and a value")
+	}
+	return in
+}
+
+// operand is a value as bound: its expression and the kind of what it computes ("" for NULL and for one that cannot be computed).
+type operand struct {
+	e    *model.Expr
+	kind string
+}
+
+var (
+	decimalKind = model.Types[model.Decimal].Name
+	intKind     = model.Types[model.Int].Name
+	timeKind    = model.Types[model.Time].Name
+)
+
+func numeric(kind string) bool { return kind == intKind || kind == decimalKind }
+
+// fits says values of the two kinds compare: one kind, two numbers, or one side with no kind.
+func fits(a, b string) bool { return a == "" || b == "" || a == b || numeric(a) && numeric(b) }
+
+// numberField is what a literal is read as where a number is computed: no scale of a field bounds it.
+func numberField(name string) Field {
+	return Field{Name: name, Kind: decimalKind, Scale: model.MaxDecimalDigits}
+}
+
+// constant is the expression of a value in the Record form of kind, nil for NULL.
+func constant(kind string, v any) *model.Expr {
+	t := typeOfKind[kind]
+	if numeric(kind) {
+		t = model.Decimal
+		if n, ok := v.(json.Number); ok {
+			v = n.String()
+		}
+	}
+	return &model.Expr{Op: model.ExprLit, Type: t, Value: v}
+}
+
+var failed = model.Expr{Op: model.ExprFail}
+
+// define reads the inputs, in order.
+func (w *walker) define(inputs []Input) {
+	w.declared, w.bound = map[string]bool{}, map[string]operand{}
+	for _, in := range inputs {
+		w.declared[in.Name] = true
+	}
+	w.f.push("inputs")
+	defer w.f.pop()
+	for i, in := range inputs {
+		w.f.pushIdx(i)
+		w.f.push("value")
+		w.inInput = true
+		o, ok := w.expr(in.Value, Field{})
+		w.inInput = false
+		if !ok {
+			o = operand{e: &failed} // the fault is recorded
+		}
+		w.bound[in.Name] = o
+		w.f.pop()
+		w.f.pop()
+	}
+}
+
+func (w *walker) isInput(slot string) bool {
+	_, flow := w.slots[InputSlot]
+	return slot == InputSlot && !flow
+}
+
+// recordOuter says $record is the record judged, read when it is judged: in an input, with no record in hand.
+func (w *walker) recordOuter(slot string) bool {
+	return slot == RecordSlot && w.inInput && !w.hasRecord()
+}
+
+// open says the atom reads a computed value, so it is judged as an expression.
+func (w *walker) open(n Node) bool {
+	if rest, ok := strings.CutPrefix(n.Field, "$"); ok {
+		if slot, _, _ := strings.Cut(rest, "."); w.isInput(slot) || w.recordOuter(slot) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(n.Vals, func(v Value) bool {
+		return v.Kind == Arith || v.Kind == Aggregate || v.Kind == Ref && (w.isInput(v.Slot) || w.recordOuter(v.Slot))
+	})
+}
+
+// exprAtom is atom where a side is computed. A comparison of closed sides folds to TRUE, FALSE or NULL.
+func (w *walker) exprAtom(n Node, ctx string) model.Cond {
+	var fld Field
+	var left *model.Expr // nil tests the column n.Field
+	var members []any    // of a set on the left ($request.writers)
+	column, set := "", false
+	var ok bool
+	bound := strings.HasPrefix(n.Field, "$")
+	slot, name, _ := strings.Cut(strings.TrimPrefix(n.Field, "$"), ".")
+	switch {
+	case !bound:
+		column = n.Field
+		fld, ok = w.tested(n.Field, ctx)
+	case w.isInput(slot) || w.recordOuter(slot):
+		w.f.push("field")
+		var o operand
+		o, ok = w.expr(Value{Kind: Ref, Slot: slot, Field: name}, Field{})
+		w.f.pop()
+		fld, left = Field{Name: n.Field, Kind: o.kind, Scale: model.MaxDecimalDigits}, o.e
+	default:
+		var v any
+		fld, v, ok = w.left(n.Field)
+		if fld.Kind, set = strings.CutPrefix(fld.Kind, "[]"); set {
+			members, _ = v.([]any)
+			if members == nil {
+				left = &failed // a NULL set: unknown
+			}
+		} else if ok {
+			left = constant(fld.Kind, v)
+		}
+	}
+	isNil := len(n.Vals) == 1 && n.Vals[0].Kind == Nil
+	if ok && (fld.Kind != "" || n.Op == has || n.Op == lacks) {
+		ok = w.allows(n.Op, fld, typeOfKind[fld.Kind], set, bound, isNil)
+	}
+	if !ok {
+		fld = Field{} // the values are still checked, so one document reports every fault
+	}
+	var vals []*model.Expr
+	w.f.push(string(n.Op))
+	for i, v := range n.Vals {
+		if isList(n.Op) {
+			w.f.pushIdx(i)
+		}
+		o, read := w.expr(v, fld)
+		if read && !fits(fld.Kind, o.kind) {
+			w.f.add(FaultKindMismatch, "a %s is not compared with %q, a %s", o.kind, cut(fld.Name, maxTokenLen), fld.Kind)
+			read = false
+		}
+		if isList(n.Op) {
+			w.f.pop()
+		}
+		ok = ok && read
+		vals = append(vals, o.e)
+	}
+	w.f.pop()
+	switch {
+	case !ok || w.check:
+		return model.Cond{}
+	case isNil && n.Op == model.Eq:
+		return compare(column, left, model.IsNull, nil)
+	case isNil:
+		return compare(column, left, model.NotNull, nil)
+	case !set:
+		return compare(column, left, n.Op, vals)
+	case members == nil:
+		return model.CondTri(model.TriUnknown)
+	}
+	// has is the OR of the equalities with the members, lacks the AND of the inequalities
+	each, node := model.Eq, model.Any
+	if n.Op == lacks {
+		each, node = model.Ne, model.All
+	}
+	subs := make([]model.Cond, len(members))
+	for i, x := range members {
+		subs[i] = compare("", constant(fld.Kind, x), each, vals)
+	}
+	return model.Fold(node, subs...)
+}
+
+// compare is the condition left op vals (left nil: the column), folded when nothing of a record is needed.
+func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) model.Cond {
+	args := make([]any, len(vals))
+	closed, t := left != nil && left.Closed(), model.String
+	for _, e := range append([]*model.Expr{left}, vals...) {
+		if e != nil && e.Op == model.ExprLit && e.Value != nil {
+			t = e.Type
+		}
+	}
+	for i, v := range vals {
+		args[i], closed = v, closed && v.Closed()
+	}
+	one := !isList(op) && len(vals) == 1
+	if closed {
+		w := model.Where{Left: left, Type: t, Cmp: op}
+		if isList(op) {
+			w.Value = args
+		} else if one {
+			w.Value = args[0]
+		}
+		v, _ := model.Eval(nil, w, nil) // closed sides read no transaction and no record
+		return model.CondTri(v)
+	}
+	if one && vals[0].Closed() && (vals[0].Op == model.ExprFail || vals[0].Value == nil) {
+		return model.CondTri(model.TriUnknown) // whatever the other side holds
+	}
+	return model.CondExpr(column, left, op, args...)
+}
+
+// expr reads one value as an expression; want is the field it is compared with, a zero Field when nothing says its kind. ok is false
+// when a fault was recorded.
+func (w *walker) expr(v Value, want Field) (operand, bool) {
+	switch v.Kind {
+	case Nil:
+		return operand{e: constant("", nil)}, true
+	case Arith:
+		return w.arith(v)
+	case Aggregate:
+		return w.aggregate(v)
+	case Ref:
+		return w.exprRef(v, want)
+	case Now:
+		if want.Kind == "" {
+			want = Field{Name: want.Name, Kind: timeKind}
+		}
+		if !w.timeField(want, true) {
+			return operand{}, false
+		}
+		return operand{constant(timeKind, model.TimeText(w.at.Add(v.Dur).UTC())), timeKind}, true
+	}
+	switch {
+	case want.Kind == intKind:
+		want = numberField(want.Name)
+	case want.Kind != "":
+	case v.IsBool:
+		want.Kind = model.Types[model.Bool].Name
+	case v.Str:
+		want.Kind = model.Types[model.String].Name
+	default:
+		want = numberField(want.Name)
+	}
+	x, _, ok := w.value(v, want)
+	return operand{constant(want.Kind, x), want.Kind}, ok
+}
+
+func (w *walker) exprRef(v Value, want Field) (operand, bool) {
+	if w.isInput(v.Slot) {
+		if o, ok := w.bound[v.Field]; ok {
+			return o, true
+		}
+		if w.declared[v.Field] {
+			return operand{e: &failed}, true // declared later
+		}
+		w.f.push("ref")
+		defer w.f.pop()
+		w.f.add(FaultUnknownPath, "%q is not an input", cut(v.Field, maxTokenLen))
+		return operand{}, false
+	}
+	outer, key := w.recordOuter(v.Slot), v.Slot
+	if outer {
+		key = Subject
+	} else if v.Slot == "steps" {
+		key = "steps." + v.Step
+	}
+	// an actor id or another value compared with a field is read as that field's kind, with the checks of any reference
+	if !outer && want.Kind != "" && !numeric(want.Kind) {
+		x, _, ok := w.ref(v, want, typeOfKind[want.Kind], true)
+		return operand{constant(want.Kind, x), want.Kind}, ok
+	}
+	s := w.slots[key]
+	rf, found := find(s.Fields, v.Field)
+	if _, declared := w.slots[key]; !declared || !found {
+		if !outer {
+			w.ref(v, Field{}, 0, false) // records the fault
+			return operand{}, false
+		}
+		found = false
+	}
+	t := typeOfKind[rf.Kind]
+	if found && (!knownKind(rf.Kind) || t == model.JSON || t == model.File || outer && rf.Secret) {
+		w.f.push("ref")
+		defer w.f.pop()
+		if rf.Secret {
+			w.f.add(FaultSecretField, "%q of the record is Secret: no condition reads it", cut(v.Field, maxTokenLen))
+		} else {
+			w.f.add(FaultKindMismatch, "no expression reads %q, a %s", cut(v.Field, maxTokenLen), cut(rf.Kind, maxTokenLen))
+		}
+		return operand{}, false
+	}
+	if !outer {
+		x, _, ok := w.ref(v, rf, t, true)
+		return operand{constant(rf.Kind, x), rf.Kind}, ok
+	}
+	if !found {
+		w.f.push("ref")
+		defer w.f.pop()
+		w.f.add(FaultUnknownPath, "%q is not a field of the record judged", cut(v.Field, maxTokenLen))
+		return operand{}, false
+	}
+	return operand{&model.Expr{Op: model.ExprOuter, Type: t, Field: v.Field}, rf.Kind}, true
+}
+
+func (w *walker) arith(v Value) (operand, bool) {
+	w.f.push(v.Fn)
+	defer w.f.pop()
+	if len(v.Args) != 2 {
+		w.f.add(FaultWrongType, "%s takes two values", v.Fn)
+		return operand{}, false
+	}
+	var args []*model.Expr
+	ok := true
+	for i, a := range v.Args {
+		w.f.pushIdx(i)
+		o, read := w.expr(a, numberField(v.Fn))
+		if read && !fits(decimalKind, o.kind) {
+			w.f.add(FaultKindMismatch, "%s computes with numbers, not a %s", v.Fn, o.kind)
+			read = false
+		}
+		w.f.pop()
+		ok = ok && read
+		args = append(args, o.e)
+	}
+	if !ok {
+		return operand{}, false
+	}
+	op, a, b := model.ExprOp(v.Fn), args[0], args[1]
+	if !a.Closed() || !b.Closed() {
+		return operand{&model.Expr{Op: op, Type: model.Decimal, Args: args}, decimalKind}, true
+	}
+	if a.Op == model.ExprLit && b.Op == model.ExprLit {
+		if x, computed := model.Arith(op, a.Value, b.Value); computed {
+			return operand{constant(decimalKind, x), decimalKind}, true
+		}
+	}
+	return operand{&failed, decimalKind}, true
+}
+
+// aggregate is the expression of an aggregate: in its where a plain name is a field of the resource, and $record the record judged.
+func (w *walker) aggregate(v Value) (operand, bool) {
+	w.f.push(v.Fn)
+	defer w.f.pop()
+	slot, g := ExistsSlot(v.Resource), model.Agg(v.Fn)
+	s, declared := w.slots[slot]
+	f, found := find(s.Fields, v.Field)
+	switch {
+	case !w.inInput || w.inAgg:
+		w.f.add(FaultNotScalar, "an aggregate is a value of an input only")
+	case w.mode != ModeScope:
+		w.f.add(FaultExistsInFlow, "an aggregate reads a transaction: it is a condition of a scope, not of a flow")
+	case !declared:
+		w.f.add(FaultUnknownPath, "the resource %q is not declared", cut(v.Resource, maxTokenLen))
+	case g != model.AggCount && !found:
+		w.f.add(FaultUnknownPath, "%q is not a field of %s", cut(v.Field, maxTokenLen), cut(v.Resource, maxTokenLen))
+	case g != model.AggCount && f.Secret:
+		w.f.add(FaultSecretField, "%q is Secret: no condition reads it", cut(v.Field, maxTokenLen))
+	case g != model.AggCount && !numeric(f.Kind):
+		w.f.add(FaultKindMismatch, "the %s of %q, a %s: only numbers are aggregated", g, cut(v.Field, maxTokenLen), cut(f.Kind, maxTokenLen))
+	default:
+		where := model.CondAll()
+		if v.Where != nil {
+			w.inAgg = true
+			w.f.push("where")
+			where = w.node(*v.Where, slot)
+			w.f.pop()
+			w.inAgg = false
+		}
+		e := &model.Expr{Op: model.ExprAgg, Type: model.Decimal, Agg: g, Field: v.Field, Resource: v.Resource, Conds: []model.Cond{where}}
+		return operand{e, decimalKind}, true
+	}
+	return operand{}, false
+}

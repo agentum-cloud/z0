@@ -37,6 +37,11 @@ func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...a
 	return out, rows.Err()
 }
 
+// Aggregate is refused: the SQL of an expression is not written yet (story 15.4, phase A2).
+func (t *pgTx) Aggregate(resource string, _ model.Agg, _ string, _ []model.Where) (string, bool, error) {
+	return "", false, fmt.Errorf("postgres: cannot aggregate %q yet", resource)
+}
+
 // outerRef is the record an Exists is asked of, as its subquery names it: its table and the name (the table's or an alias) its columns carry.
 type outerRef struct {
 	t *table
@@ -51,6 +56,9 @@ type outerRef struct {
 func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg func(any) string, n *int, inTree bool) ([]string, error) {
 	var out []string
 	for _, f := range fs {
+		if f.Left != nil || model.HasExpr(f.Value) { // never dropped, never guessed
+			return nil, fmt.Errorf("postgres: cannot filter %q by an expression yet", f.Field)
+		}
 		switch f.Cmp {
 		case model.Any, model.All:
 			parts, err := s.conds(t, alias, up, f.Sub, arg, n, true)

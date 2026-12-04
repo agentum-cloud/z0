@@ -1,0 +1,477 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"slices"
+	"strconv"
+)
+
+// ExprOp is the kind of an Expr.
+type ExprOp string
+
+const (
+	ExprLit   = ExprOp("lit")   // Value, in the Record form; nil is NULL
+	ExprOuter = ExprOp("outer") // Field of the record judged, at any depth of aggregates
+	ExprAdd   = ExprOp("+")
+	ExprSub   = ExprOp("-")
+	ExprMul   = ExprOp("*")
+	ExprDiv   = ExprOp("/")    // truncated toward zero at 12 places; by zero it cannot be computed
+	ExprAgg   = ExprOp("agg")  // Agg of Field over the live records of Resource that satisfy every filter
+	ExprFail  = ExprOp("fail") // cannot be computed
+)
+
+// Agg is the function of an aggregate.
+type Agg string
+
+const (
+	AggCount  = Agg("count")
+	AggSum    = Agg("sum")
+	AggMin    = Agg("min")
+	AggMax    = Agg("max")
+	AggMean   = Agg("mean")
+	AggMedian = Agg("median")
+)
+
+// Aggs are the aggregates a condition may name.
+var Aggs = []Agg{AggCount, AggSum, AggMin, AggMax, AggMean, AggMedian}
+
+// Expr is a value computed when a record is judged. It is three-way: a value, NULL, or cannot be computed. A comparison reads "cannot
+// be computed" as NULL, but `is_null` and `not_null` of it are unknown, never TRUE. Numbers are exact: a computed one is the text of a
+// Decimal. Conds is the where of an aggregate as a rule states it; Resource.Scope turns it into Where.
+type Expr struct {
+	Op       ExprOp
+	Type     Type // of the value; a computed number is a Decimal
+	Value    any  // ExprLit
+	Field    string
+	Args     []*Expr // two, of an arithmetic
+	Agg      Agg
+	Resource string
+	Conds    []Cond
+	Where    []Where
+}
+
+// Closed says e needs no record to be known: a constant, or one that cannot be computed.
+func (e *Expr) Closed() bool { return e.Op == ExprLit || e.Op == ExprFail }
+
+// MarshalJSON writes e with keys of its own, for the digest of a cursor: a renamed Go field does not change it.
+func (e *Expr) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Op    ExprOp  `json:"expr"`
+		Type  string  `json:"type"`
+		Value any     `json:"value,omitempty"`
+		Field string  `json:"field,omitempty"`
+		Args  []*Expr `json:"args,omitempty"`
+		Agg   Agg     `json:"agg,omitempty"`
+		Res   string  `json:"res,omitempty"`
+		Where []wire  `json:"where,omitempty"`
+	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
+}
+
+// Numeric says t is a number: an Int or a Decimal, which an expression compares as one.
+func Numeric(t Type) bool { return t == Int || t == Decimal }
+
+// number is the exact value of a number in its Record form.
+func number(v any) (*big.Rat, bool) {
+	switch x := v.(type) {
+	case string:
+		return new(big.Rat).SetString(x)
+	case json.Number:
+		return new(big.Rat).SetString(x.String())
+	}
+	return nil, false
+}
+
+// numberText is the text of r, a finite decimal; one longer than a Decimal takes cannot be computed.
+// ponytail: PostgreSQL computes on past it; only absurd magnitudes (a chain of multiplications) tell the two apart.
+func numberText(r *big.Rat) (string, bool) {
+	if r.Num().BitLen() > 4*MaxDecimalText || r.Denom().BitLen() > 4*MaxDecimalText {
+		return "", false
+	}
+	n, _ := r.FloatPrec()
+	s := r.FloatString(n)
+	return s, len(s) <= MaxDecimalText
+}
+
+var divScale = new(big.Int).Exp(big.NewInt(10), big.NewInt(12), nil)
+
+// divide is x / y truncated toward zero at 12 places; y is not zero.
+func divide(x, y *big.Rat) *big.Rat {
+	q := new(big.Rat).Quo(x, y)
+	n := new(big.Int).Mul(q.Num(), divScale)
+	return new(big.Rat).SetFrac(n.Quo(n, q.Denom()), divScale)
+}
+
+// Arith is a op b of two numbers in their Record form, nil for NULL: a NULL in gives NULL; ok is false when it cannot be computed,
+// as a division by zero cannot, whatever is divided.
+func Arith(op ExprOp, a, b any) (v any, ok bool) {
+	y, yok := number(b)
+	if op == ExprDiv && yok && y.Sign() == 0 {
+		return nil, false
+	}
+	if a == nil || b == nil {
+		return nil, true
+	}
+	x, xok := number(a)
+	if !xok || !yok {
+		return nil, false
+	}
+	r := new(big.Rat)
+	switch op {
+	case ExprAdd:
+		r.Add(x, y)
+	case ExprSub:
+		r.Sub(x, y)
+	case ExprMul:
+		r.Mul(x, y)
+	case ExprDiv:
+		r = divide(x, y)
+	default:
+		return nil, false
+	}
+	s, ok := numberText(r)
+	if !ok {
+		return nil, false
+	}
+	return s, true
+}
+
+// Aggregate is the value of g over rows matched records whose field holds vals, the NULLs left out (count reads rows alone). A count of
+// none is 0; any other over no record, or over a NULL, cannot be computed (FEEL, not SQL).
+func Aggregate(g Agg, rows int, vals []any) (string, bool) {
+	if g == AggCount {
+		return strconv.Itoa(rows), true
+	}
+	if rows == 0 || len(vals) != rows {
+		return "", false
+	}
+	xs := make([]*big.Rat, len(vals))
+	sum := new(big.Rat)
+	for i, v := range vals {
+		x, ok := number(v)
+		if !ok {
+			return "", false
+		}
+		xs[i] = x
+		sum.Add(sum, x)
+	}
+	slices.SortFunc(xs, (*big.Rat).Cmp)
+	n := len(xs)
+	switch g {
+	case AggSum:
+		return numberText(sum)
+	case AggMin:
+		return numberText(xs[0])
+	case AggMax:
+		return numberText(xs[n-1])
+	case AggMean:
+		return numberText(divide(sum, big.NewRat(int64(n), 1)))
+	case AggMedian:
+		m := new(big.Rat).Add(xs[(n-1)/2], xs[n/2])
+		return numberText(m.Quo(m, big.NewRat(2, 1)))
+	}
+	return "", false
+}
+
+// eval is the value of e on rec, the record judged; ok is false when it cannot be computed. An aggregate asks tx.
+func (e *Expr) eval(tx Tx, rec Record) (v any, ok bool, err error) {
+	switch e.Op {
+	case ExprLit:
+		return e.Value, true, nil
+	case ExprFail:
+		return nil, false, nil
+	case ExprOuter:
+		return asNumberText(rec[e.Field]), true, nil
+	case ExprAgg:
+		if tx == nil {
+			return nil, false, errors.New("an aggregate needs the transaction")
+		}
+		s, ok, err := tx.Aggregate(e.Resource, e.Agg, e.Field, bindRecord(e.Where, rec))
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		return s, true, nil
+	case ExprAdd, ExprSub, ExprMul, ExprDiv:
+		if len(e.Args) != 2 {
+			return nil, false, fmt.Errorf("%q takes two values", e.Op)
+		}
+		a, aok, err := e.Args[0].eval(tx, rec)
+		if err != nil {
+			return nil, false, err
+		}
+		b, bok, err := e.Args[1].eval(tx, rec)
+		if err != nil || !aok || !bok {
+			return nil, false, err
+		}
+		v, ok = Arith(e.Op, a, b)
+		return v, ok, nil
+	}
+	return nil, false, fmt.Errorf("cannot compute %q", e.Op)
+}
+
+// asNumberText is v with a json.Number (an Int) as the text a computed number has, so both compare as Decimals.
+func asNumberText(v any) any {
+	if n, ok := v.(json.Number); ok {
+		return n.String()
+	}
+	return v
+}
+
+// HasExpr says the value of a Where or a Cond, alone or a list, holds an *Expr.
+func HasExpr(v any) bool {
+	switch x := v.(type) {
+	case *Expr:
+		return true
+	case []any:
+		return slices.ContainsFunc(x, HasExpr)
+	}
+	return false
+}
+
+// evalExpr is Eval of a comparison with an expression on either side: both sides are computed (one that cannot be is NULL, but is_null
+// and not_null of it are unknown), and the comparison of the two is the ordinary one.
+func evalExpr(tx Tx, f Where, rec Record) (Tri, error) {
+	left, ok := rec[f.Field], true
+	var err error
+	if f.Left != nil {
+		if left, ok, err = f.Left.eval(tx, rec); err != nil {
+			return TriFalse, err
+		}
+	}
+	if f.Cmp == IsNull || f.Cmp == NotNull {
+		if !ok {
+			return TriUnknown, nil
+		}
+		return triOf((left == nil) == (f.Cmp == IsNull)), nil
+	}
+	value := func(x any) (any, error) {
+		e, isExpr := x.(*Expr)
+		if !isExpr {
+			return asNumberText(x), nil
+		}
+		v, _, err := e.eval(tx, rec)
+		return v, err
+	}
+	var want any
+	if list, isList := f.Value.([]any); isList {
+		out := make([]any, len(list))
+		for i, x := range list {
+			if out[i], err = value(x); err != nil {
+				return TriFalse, err
+			}
+		}
+		want = out
+	} else if want, err = value(f.Value); err != nil {
+		return TriFalse, err
+	}
+	return Eval(nil, Where{Field: "left", Type: f.Type, Cmp: f.Cmp, Value: want}, Record{"left": asNumberText(left)})
+}
+
+// bindRecord is ws with every ExprOuter, at any depth, turned into the value rec holds: what a Store asked about other records gets.
+func bindRecord(ws []Where, rec Record) []Where {
+	var expr func(e *Expr) *Expr
+	expr = func(e *Expr) *Expr {
+		if e == nil {
+			return nil
+		}
+		if e.Op == ExprOuter {
+			return &Expr{Op: ExprLit, Type: e.Type, Value: asNumberText(rec[e.Field])}
+		}
+		out := *e
+		if e.Args != nil {
+			out.Args = make([]*Expr, len(e.Args))
+			for i, a := range e.Args {
+				out.Args[i] = expr(a)
+			}
+		}
+		out.Where = bindRecord(e.Where, rec)
+		return &out
+	}
+	var value func(v any) any
+	value = func(v any) any {
+		switch x := v.(type) {
+		case *Expr:
+			return expr(x)
+		case []any:
+			out := make([]any, len(x))
+			for i, y := range x {
+				out[i] = value(y)
+			}
+			return out
+		}
+		return v
+	}
+	if ws == nil {
+		return nil
+	}
+	out := make([]Where, len(ws))
+	for i, w := range ws {
+		w.Left, w.Value, w.Sub = expr(w.Left), value(w.Value), bindRecord(w.Sub, rec)
+		out[i] = w
+	}
+	return out
+}
+
+// CondExpr is a comparison with an expression on either side: left is the expression tested, or nil to test field; each of vals is an
+// *Expr (none for is_null and not_null).
+func CondExpr(field string, left *Expr, op Cmp, vals ...any) Cond {
+	return Cond{field: field, left: left, op: op, vals: slices.Clone(vals)}
+}
+
+// exprAtom is Scope of a CondExpr.
+func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
+	w := Where{Cmp: c.op}
+	base, _ := c.op.Base()
+	info, isRow := Cmps[base]
+	if !isRow && c.op != IsNull && c.op != NotNull {
+		return w, fmt.Errorf("the scope of %s compares an expression by %q", r.Name, c.op)
+	}
+	var types []Type // of the sides that have one
+	if c.left == nil {
+		t, _, err := r.fieldCmp(c.field, c.op)
+		if err != nil {
+			return w, err
+		}
+		w.Field, types = c.field, append(types, t)
+	} else {
+		left, err := r.expr(c.left, size)
+		if err != nil {
+			return w, err
+		}
+		w.Left = left
+		if left.typed() {
+			types = append(types, left.Type)
+		}
+	}
+	vals := make([]any, len(c.vals))
+	for i, v := range c.vals {
+		e, ok := v.(*Expr)
+		if !ok {
+			return w, fmt.Errorf("the scope of %s mixes a constant %v with expressions", r.Name, v)
+		}
+		x, err := r.expr(e, size)
+		if err != nil {
+			return w, err
+		}
+		if x.typed() {
+			types = append(types, x.Type)
+		}
+		vals[i] = x
+	}
+	w.Type = String
+	for i, t := range types {
+		if Numeric(t) {
+			t = Decimal
+		}
+		if i == 0 {
+			w.Type = t
+		} else if t != w.Type {
+			return w, fmt.Errorf("the scope of %s compares a %s with a %s", r.Name, Types[w.Type].Name, Types[t].Name)
+		}
+	}
+	if len(types) > 0 && slices.Contains(rangeOps, base) && !ordered(w.Type) {
+		return w, fmt.Errorf("the scope of %s asks a %s to be %s a value", r.Name, Types[w.Type].Name, info.Words)
+	}
+	switch {
+	case c.op == IsNull || c.op == NotNull:
+	case info.List:
+		if len(vals) > MaxIn {
+			return w, fmt.Errorf("the scope of %s has a list of %d values: at most %d", r.Name, len(vals), MaxIn)
+		}
+		w.Value = vals
+	case len(vals) != 1:
+		return w, fmt.Errorf("the scope of %s compares %q with %d values", r.Name, c.op, len(vals))
+	default:
+		w.Value = vals[0]
+	}
+	return w, nil
+}
+
+// typed says e has a type: a NULL constant and one that cannot be computed fit any.
+func (e *Expr) typed() bool { return e.Op != ExprFail && (e.Op != ExprLit || e.Value != nil) }
+
+// expr is e checked against r, the record judged, with the where of an aggregate turned into the filters of a Store. Every node counts
+// against the bound of the tree, an aggregate against that of Exists: an expression used twice is counted twice.
+func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
+	if e == nil {
+		return nil, fmt.Errorf("the scope of %s has no expression", r.Name)
+	}
+	if size.nodes++; size.nodes > MaxScopeNodes {
+		return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
+	}
+	out := *e
+	out.Conds = nil
+	switch e.Op {
+	case ExprFail:
+	case ExprLit:
+		if s, ok := e.Value.(string); e.Value != nil && (e.Type == Decimal && (!ok || !validDecimal(s)) || e.Type != Decimal && !Types[e.Type].Check(e.Value)) {
+			return nil, fmt.Errorf("the scope has the value %v, which is not %s", e.Value, Types[e.Type].Form)
+		}
+	case ExprOuter:
+		t, _, err := size.root.fieldCmp(e.Field, Eq)
+		if err != nil {
+			return nil, err
+		}
+		if out.Type = t; Numeric(t) {
+			out.Type = Decimal
+		}
+	case ExprAdd, ExprSub, ExprMul, ExprDiv:
+		if len(e.Args) != 2 {
+			return nil, fmt.Errorf("the scope of %s has a %q that does not take two values", r.Name, e.Op)
+		}
+		out.Type, out.Args = Decimal, make([]*Expr, 2)
+		for i, a := range e.Args {
+			x, err := r.expr(a, size)
+			if err != nil {
+				return nil, err
+			}
+			if x.typed() && !Numeric(x.Type) {
+				return nil, fmt.Errorf("the scope of %s computes with a %s", r.Name, Types[x.Type].Name)
+			}
+			out.Args[i] = x
+		}
+	case ExprAgg:
+		return size.root.aggregate(e, size)
+	default:
+		return nil, fmt.Errorf("the scope of %s has an expression %q", r.Name, e.Op)
+	}
+	return &out, nil
+}
+
+// aggregate is expr of an aggregate, r being the record judged.
+func (r Resource) aggregate(e *Expr, size *scopeSize) (*Expr, error) {
+	t, ok := r.Peers[e.Resource]
+	if !ok {
+		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
+	}
+	if size.exists++; size.exists > MaxScopeExists {
+		return nil, fmt.Errorf("the scope of %s has more than %d aggregates", r.Name, MaxScopeExists)
+	}
+	switch {
+	case !slices.Contains(Aggs, e.Agg) || (e.Agg == AggCount) != (e.Field == ""):
+		return nil, fmt.Errorf("the scope of %s has no aggregate %q of %q", r.Name, e.Agg, e.Field)
+	case e.Agg != AggCount:
+		ft, _, err := t.fieldCmp(e.Field, Eq)
+		if err != nil {
+			return nil, err
+		}
+		if !Numeric(ft) {
+			return nil, fmt.Errorf("the scope asks the %s of %s.%s, which is not a number", e.Agg, t.Name, e.Field)
+		}
+	}
+	t.Peers = r.Peers
+	// the where is a tree of its own, with no Exists: its depth starts again, its nodes and aggregates are counted with the rest
+	was := *size
+	size.outer, size.nest, size.anyIn, size.deny = nil, 0, 0, false
+	where, err := t.scope(e.Conds, 1, size)
+	size.outer, size.nest, size.anyIn, size.deny = was.outer, was.nest, was.anyIn, was.deny
+	if err != nil {
+		return nil, err
+	}
+	return &Expr{Op: ExprAgg, Type: Decimal, Agg: e.Agg, Field: e.Field, Resource: t.Name, Where: where}, nil
+}

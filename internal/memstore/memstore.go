@@ -213,6 +213,34 @@ func (tx *memTx) check(fs []model.Where, inTree bool) error {
 	return nil
 }
 
+func (tx *memTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return "", false, err
+	}
+	if err := tx.check(filters, true); err != nil {
+		return "", false, err
+	}
+	rows, vals := 0, []any{}
+	for _, id := range t.order {
+		rec := t.rows[id]
+		if !model.IsLive(rec) {
+			continue
+		}
+		if in, err := model.Matches(tx, filters, rec); err != nil {
+			return "", false, err
+		} else if !in {
+			continue
+		}
+		rows++
+		if v := rec[field]; v != nil {
+			vals = append(vals, v)
+		}
+	}
+	v, ok := model.Aggregate(g, rows, vals)
+	return v, ok, nil
+}
+
 func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 	t, err := tx.s.table(resource)
 	if err != nil {

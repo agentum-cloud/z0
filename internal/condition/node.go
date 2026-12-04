@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,10 +18,12 @@ import (
 type ValueKind uint8
 
 const (
-	Literal ValueKind = iota // a JSON string, number or boolean
-	Ref                      // {"ref": "$trigger.amount"}
-	Now                      // {"now": "-72h"}
-	Nil                      // null, of an eq or a ne: the field is empty, or holds a value
+	Literal   ValueKind = iota // a JSON string, number or boolean
+	Ref                        // {"ref": "$trigger.amount"}
+	Now                        // {"now": "-72h"}
+	Nil                        // null, of an eq or a ne: the field is empty, or holds a value; in an arithmetic or an input, NULL
+	Arith                      // {"+": [a, b]}, and -, * and /
+	Aggregate                  // {"count": {"resource": "r", "where": {...}}}, and sum, min, max, mean, median of a field: an input's only
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -33,8 +36,13 @@ type Value struct {
 	Str    bool // a Literal that is a JSON string (else a number or a boolean)
 	Slot   string
 	Step   string // Slot "steps": the name of the step
-	Field  string
+	Field  string // of a Ref; of an Aggregate other than count
 	Dur    time.Duration
+
+	Fn       string  // the operator of an Arith, the function of an Aggregate
+	Args     []Value // the two of an Arith
+	Resource string  // of an Aggregate
+	Where    *Node   // of an Aggregate, nil for none
 }
 
 // Atom is an operator and its value or values: the cell of a table and the part of a node that follows its field.
@@ -105,6 +113,7 @@ type builder struct {
 	nodes  int
 	exists int
 	capped bool // a size cap was passed and reported: no more nodes are read
+	input  bool // the value of an input is read: an aggregate is a value there only
 }
 
 // node builds a condition from a value; depth is the groups above it.
@@ -113,11 +122,7 @@ func (b *builder) node(v jv, depth int) Node {
 		b.f.add(FaultWrongType, "a condition is an object, not %s", v.k)
 		return Node{}
 	}
-	if b.nodes++; b.nodes > model.MaxScopeNodes {
-		if !b.capped {
-			b.capped = true
-			b.f.add(FaultTooManyNodes, "a condition has more than %d nodes", model.MaxScopeNodes)
-		}
+	if !b.count() {
 		return Node{}
 	}
 	var field *member
@@ -162,6 +167,18 @@ func (b *builder) node(v jv, depth int) Node {
 	return n
 }
 
+// count adds one node, of a condition or an expression; false when there are too many.
+func (b *builder) count() bool {
+	if b.nodes++; b.nodes <= model.MaxScopeNodes {
+		return true
+	}
+	if !b.capped {
+		b.capped = true
+		b.f.add(FaultTooManyNodes, "a condition has more than %d nodes", model.MaxScopeNodes)
+	}
+	return false
+}
+
 func isOpName(s string) bool { _, ok := isOp(s); return ok }
 
 func isNot(s string) bool {
@@ -184,14 +201,14 @@ func (b *builder) name(m member, at string) string {
 	return m.v.s
 }
 
-// tested reads the field of an atom: a name of the record's field, or $request.f, $actor.f or $record.f (of a record in hand).
+// tested reads the field of an atom: a name of the record's field, or $request.f, $actor.f, $record.f (of a record in hand) or $input.x.
 func (b *builder) tested(m member) string {
 	if m.v.k == kStr && strings.HasPrefix(m.v.s, "$") {
 		slot, f, _ := strings.Cut(m.v.s[1:], ".")
-		if (slot == "request" || slot == actorSlot || slot == RecordSlot) && ident(f) {
+		if (slot == "request" || slot == actorSlot || slot == RecordSlot || slot == InputSlot) && ident(f) {
 			return m.v.s
 		}
-		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f or $record.f")
+		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f or $input.x")
 		return ""
 	}
 	return b.name(m, "field")
@@ -351,11 +368,87 @@ func (b *builder) value(v jv) Value {
 		if len(v.mem) == 1 && v.mem[0].name == "now" {
 			return b.now(v.mem[0].v)
 		}
-		b.f.add(FaultNotScalar, `an object is a value only as {"ref": "$slot.field"} or {"now": "-72h"}`)
+		if len(v.mem) == 1 {
+			switch name := model.ExprOp(v.mem[0].name); {
+			case name == model.ExprAdd || name == model.ExprSub || name == model.ExprMul || name == model.ExprDiv:
+				return b.arith(v.mem[0])
+			case slices.Contains(model.Aggs, model.Agg(name)):
+				return b.aggregate(v.mem[0])
+			}
+		}
+		b.f.add(FaultNotScalar, `an object is a value only as {"ref": "$slot.field"}, {"now": "-72h"} or {"+": [a, b]} (-, *, /)`)
 	default:
 		b.f.add(FaultNotScalar, "a value is a string, a number, a boolean, a ref or a now, not %s", v.k)
 	}
 	return Value{}
+}
+
+// operand is a value where null stands for itself: of an arithmetic, and of an input.
+func (b *builder) operand(v jv) Value {
+	if v.k == kNull {
+		return Value{Kind: Nil}
+	}
+	return b.value(v)
+}
+
+// arith reads {"+": [a, b]} and its like.
+func (b *builder) arith(m member) Value {
+	b.f.push(m.name)
+	defer b.f.pop()
+	if !b.count() {
+		return Value{}
+	}
+	if m.v.k != kArr || len(m.v.arr) != 2 {
+		b.f.add(FaultWrongType, "%s takes a list of two values", m.name)
+		return Value{}
+	}
+	out := Value{Kind: Arith, Fn: m.name}
+	for i, a := range m.v.arr {
+		b.f.pushIdx(i)
+		out.Args = append(out.Args, b.operand(a))
+		b.f.pop()
+	}
+	return out
+}
+
+// aggregate reads {"count": {"resource": r, "where": cond}} and, with a field, the other aggregates.
+func (b *builder) aggregate(m member) Value {
+	b.f.push(m.name)
+	defer b.f.pop()
+	if !b.input {
+		b.f.add(FaultNotScalar, "an aggregate is a value of an input only")
+		return Value{}
+	}
+	if !b.count() {
+		return Value{}
+	}
+	if m.v.k != kObj {
+		b.f.add(FaultWrongType, "%s is an object, not %s", m.name, m.v.k)
+		return Value{}
+	}
+	out := Value{Kind: Aggregate, Fn: m.name}
+	count := model.Agg(m.name) == model.AggCount
+	for i, x := range m.v.mem {
+		switch {
+		case x.name == "resource":
+			out.Resource = b.name(x, "resource")
+		case x.name == "field" && !count:
+			out.Field = b.name(x, "field")
+		case x.name == "where":
+			b.f.push("where")
+			b.input = false // a where is a condition: no aggregate in it
+			w := b.node(m.v.mem[i].v, 0)
+			b.input = true
+			b.f.pop()
+			out.Where = &w
+		default:
+			b.f.addAt(x.name, FaultUnknownKey, "the member %q is not part of a %s", cut(x.name, maxTokenLen), m.name)
+		}
+	}
+	if out.Resource == "" || !count && out.Field == "" {
+		b.f.add(FaultMissingField, "an aggregate has a resource, and a field unless it is a count")
+	}
+	return out
 }
 
 // ref reads the string of a {"ref": ...}: $slot.field, or $steps.name.field: a whole value, no deeper path.
@@ -501,6 +594,25 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 	switch v.Kind {
 	case Nil:
 		b.WriteString("null")
+	case Arith:
+		b.WriteString(`{` + quote(v.Fn) + `:[`)
+		for i, a := range v.Args {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			a.appendJSON(b)
+		}
+		b.WriteString(`]}`)
+	case Aggregate:
+		b.WriteString(`{` + quote(v.Fn) + `:{"resource":` + quote(v.Resource))
+		if v.Field != "" {
+			b.WriteString(`,"field":` + quote(v.Field))
+		}
+		if v.Where != nil {
+			b.WriteString(`,"where":`)
+			v.Where.appendJSON(b)
+		}
+		b.WriteString(`}}`)
 	case Ref:
 		b.WriteString(`{"ref":` + quote(v.RefText()) + `}`)
 	case Now:
