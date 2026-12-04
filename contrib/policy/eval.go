@@ -121,7 +121,7 @@ func (f *facts) addChanged(res Resource, name string, req z0.Request) {
 func (f facts) env(res Resource) z0.Env {
 	actor := map[string]any{"present": f.present}
 	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
-	if f.handler != "" { // the reference is NULL for none
+	if f.handler != "" {                                                                                                                  // the reference is NULL for none
 		request[handlerRef] = f.handler
 	}
 	set := func(m map[string]any, name, v string) {
