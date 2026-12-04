@@ -139,6 +139,37 @@ func TestSessionsEnd(t *testing.T) {
 	}
 }
 
+// Ending another session needs a login of the last 10 minutes (ASVS V7.5.2), the answer being the same for any id; ending the caller's own
+// session (a logout) does not.
+func TestEndingAnotherSessionNeedsAFreshLogin_Spec_ASVS_7_5_2(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, first := r.user(t, "ann@example.com")
+	_, second := r.do2(t, "ann@example.com")
+	a1 := s(first, "access_token")
+	var cur, other string
+	for _, x := range r.sessions(t, a1) {
+		if x["current"] == true {
+			cur, _ = x["id"].(string)
+		} else {
+			other, _ = x["id"].(string)
+		}
+	}
+	r.stale(t, id)
+	for _, fam := range []string{other, "00000000-0000-4000-8000-000000000000"} {
+		c, out, h := r.do(t, "DELETE", "/auth/sessions/"+fam, a1, "")
+		if c != 403 || s(out, "code") != "login_required" || !strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+			t.Errorf("a stale login ends %s: %d %v", fam, c, out)
+		}
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 200 {
+		t.Errorf("the other session after the refusal: %d", c)
+	}
+	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+cur, a1, ""); c != 204 {
+		t.Errorf("a stale logout: %d %v", c, out)
+	}
+}
+
 // The refresh token of an ended session fails at /token.
 func TestSessionsEndKillsRefresh(t *testing.T) {
 	t.Parallel()

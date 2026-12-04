@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	_ "embed" // passwords.txt
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -37,12 +39,29 @@ const (
 	minKey     = 16
 	maxKey     = 64
 
-	minPassword = 8
+	minPassword = 8    // characters of a new password (ASVS V6.2.1)
 	maxPassword = 1024 // bytes (Django CVE-2013-1443: an unbounded password is a CPU lever)
 
 	hashSlots = 8
 	hashWait  = time.Second
 )
+
+// commonPasswords is one password a line, in lower case (passwords.NOTICE.txt says where they are from).
+//
+//go:embed passwords.txt
+var commonPasswords string
+
+const passwordRule = "the password must be at least 8 characters, at most 1024 bytes and not a common one"
+
+// passwordSized bounds a password that is presented: nothing outside it matches a stored one. A stored password is not judged by the rules
+// of a new one, or a rule added later would lock its owner out.
+func passwordSized(p string) bool { return len(p) >= minPassword && len(p) <= maxPassword }
+
+// passwordOK says p may become a password: at signup, change, reset and user add (ASVS V6.2.1, V6.2.4).
+// ponytail: one linear scan of 30 KB, far under the argon2 hash that follows it.
+func passwordOK(p string) bool {
+	return utf8.RuneCountInString(p) >= minPassword && len(p) <= maxPassword && !strings.Contains("\n"+commonPasswords, "\n"+strings.ToLower(p)+"\n")
+}
 
 var errBadHash = errors.New("identity: the stored hash is not an argon2id PHC string within the limits")
 

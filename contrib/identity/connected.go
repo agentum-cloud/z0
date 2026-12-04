@@ -24,7 +24,8 @@ const (
 	accountPath    = "/account"
 	accountRevoke  = "/account/revoke"
 	accountEnd     = "/account/end"
-	maxApps        = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
+	freshBrowser   = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second')` // #nosec G101 -- a SQL query
+	maxApps        = 100                                                                                                                                                                   // ponytail: no paging; a person with 100 connected applications is the case to page
 	withdrawGrant  = `UPDATE oauth_grants SET revoked_at = now(), version = version + 1, updated_at = now(), updated_by = $1 WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = COALESCE(NULLIF($2::text, ''), client_id) AND id = COALESCE(NULLIF($3::text, '')::uuid, id) RETURNING id::text, client_id`
 	endGrantTokens = `UPDATE identity.token SET revoked_at = now() WHERE revoked_at IS NULL AND (grant_id = $1::uuid OR (actor = $2 AND client_id = $3))`
 )
@@ -371,7 +372,8 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// accountEndSession is POST /account/end: end the session `id` of the person. The session of this browser ends the cookie too: it is a sign-out.
+// accountEndSession is POST /account/end: end the session `id` of the person. The session of this browser ends the cookie too: it is a
+// sign-out. Ending another one needs a sign-in of this browser within keyLogin (ASVS V7.5.2), asked before the id is looked up.
 func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	bs, family, id, ok := m.accountPost(w, r)
 	if !ok {
@@ -379,7 +381,7 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	idle := m.prov.browserIdle.Get(ctx)
-	owned := false
+	owned, stale := false, false
 	if !uuidShape.MatchString(id) {
 		errorPage(w, http.StatusNotFound, "no such session")
 		return
@@ -389,7 +391,16 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		owned = false
+		owned, stale = false, false
+		if id != family {
+			var fresh bool
+			if e := tx.QueryRow(ctx, freshBrowser, bs.digest, keyLogin.Seconds()).Scan(&fresh); e != nil {
+				return e
+			}
+			if stale = !fresh; stale {
+				return nil
+			}
+		}
 		if e := tx.QueryRow(ctx, ownsLiveSession, id, bs.actor, idle.Seconds()).Scan(&owned); e != nil || !owned {
 			return e
 		}
@@ -400,6 +411,8 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case stale:
+		errorPage(w, http.StatusForbidden, "ending another session needs a sign-in of the last 10 minutes: sign out here, sign in again through an application, then end it")
 	case !owned:
 		errorPage(w, http.StatusNotFound, "no such session")
 	case id == family:

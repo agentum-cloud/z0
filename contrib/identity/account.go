@@ -137,8 +137,8 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b, "current and new") {
 		return
 	}
-	if len(b.New) < minPassword || len(b.New) > maxPassword {
-		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
+	if !passwordOK(b.New) {
+		problem(w, http.StatusBadRequest, "invalid_record", passwordRule, 0)
 		return
 	}
 	c, ok := m.reauth(w, r, "password", p, tokenID, b.Current)

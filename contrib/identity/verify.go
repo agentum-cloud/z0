@@ -71,9 +71,11 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case b.Purpose != PurposeVerify && !reset && b.Purpose != purposeChange,
 		len(b.Challenge) != 43, len(b.Code) != 8 || strings.Trim(b.Code, "0123456789") != "",
-		reset != (b.Password != nil),
-		reset && (len(*b.Password) < minPassword || len(*b.Password) > maxPassword):
+		reset != (b.Password != nil):
 		problem(w, http.StatusBadRequest, "invalid_record", "the body is not what this route takes: a 43 character challenge, an 8 digit code, one of three purposes, a password for a reset only", 0)
+		return
+	case reset && !passwordOK(*b.Password): // before the code is judged: it stays good for a better password
+		problem(w, http.StatusBadRequest, "invalid_record", passwordRule, 0)
 		return
 	}
 	key, err := EmailKey(b.Email)

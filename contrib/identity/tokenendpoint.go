@@ -195,6 +195,9 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 		return
 	}
 	if !shaped(rt, prefixRefresh) { // an access token or a key here is not a refresh token
+		if c == nil && !m.countNothing(w, r, "") {
+			return
+		}
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
@@ -202,10 +205,11 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 	if c != nil {
 		clientID = c.id
 	}
-	p, refused, err := m.rotate(r.Context(), rt, f.Get("resource"), clientID, strings.Fields(f.Get("scope")))
+	p, refused, err := m.rotate(r.Context(), rt, normalResource(f.Get("resource")), clientID, strings.Fields(f.Get("scope")))
 	switch {
 	case err != nil:
 		unavailable(w, err)
+	case refused != "" && c == nil && !m.countNothing(w, r, ""): // answered
 	case refused != "":
 		oauthError(w, http.StatusBadRequest, refused)
 	default:

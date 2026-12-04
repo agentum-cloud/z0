@@ -188,7 +188,8 @@ func TestPasswordBounds(t *testing.T) {
 		password string
 		want     int
 	}{
-		{"", 400}, {"1234567", 400}, {"12345678", 202}, {"aaaaaaaa", 202}, {strings.Repeat("é", 4), 202}, // 8 bytes in 4 runes
+		{"", 400}, {"qz7#kp1", 400}, {"qz7#kp1w", 202}, {"12345678", 400}, // the last one is common
+		{strings.Repeat("é", 4), 400}, {strings.Repeat("é", 8), 202}, // characters, not bytes
 		{strings.Repeat("x", 1024), 202}, {strings.Repeat("x", 1025), 400}, {strings.Repeat("é", 512), 202}, {strings.Repeat("é", 513), 400},
 	} {
 		c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(fmt.Sprintf("u%d@example.com", i), tc.password))

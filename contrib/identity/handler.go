@@ -34,7 +34,7 @@ func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
 	if !decode(w, r, &c, "email and password") {
 		return c, false
 	}
-	if len(c.Password) < minPassword || len(c.Password) > maxPassword {
+	if !passwordSized(c.Password) {
 		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
 		return c, false
 	}
@@ -119,6 +119,10 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	}
 	c, ok := read(w, r)
 	if !ok {
+		return
+	}
+	if !passwordOK(c.Password) { // before the address is looked at: the answer says nothing about it
+		problem(w, http.StatusBadRequest, "invalid_record", passwordRule, 0)
 		return
 	}
 	key, err := EmailKey(c.Email)

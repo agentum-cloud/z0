@@ -147,6 +147,7 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(q["resource"]) == 1 {
+		q.Set("resource", normalResource(q.Get("resource")))
 		known, err := m.issuable(r.Context(), m.pool, q.Get("resource"))
 		switch {
 		case err != nil:
@@ -550,7 +551,7 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email, password := r.PostFormValue("username"), r.PostFormValue("password")
-	if len(password) < minPassword || len(password) > maxPassword || len(email) > 254 {
+	if !passwordSized(password) || len(email) > 254 {
 		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
 		return
 	}

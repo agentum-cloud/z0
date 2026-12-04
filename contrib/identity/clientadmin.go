@@ -66,6 +66,7 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	if s.Method != authNone && s.Method != authBasic && s.Method != authPost {
 		return "", "", errors.New("identity: the auth method is none, client_secret_basic or client_secret_post")
 	}
+	s.Resource = normalResource(s.Resource)
 	if s.Resource != "" && (s.Method == authNone || !resourceURI(s.Resource)) {
 		return "", "", errors.New("identity: " + resourceRule)
 	}
@@ -181,8 +182,12 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 			return errors.New("identity: the ceiling is person, agent or service")
 		}
 	}
-	if c.Resource != nil && !resourceURI(*c.Resource) {
-		return errors.New("identity: " + resourceRule)
+	if c.Resource != nil {
+		res := normalResource(*c.Resource)
+		if !resourceURI(res) {
+			return errors.New("identity: " + resourceRule)
+		}
+		c.Resource = &res // c is a copy: the caller's string stays
 	}
 	if c.Ceiling != nil && z0.ParseKind(*c.Ceiling) == z0.KindPerson { // actor never changes, so this read cannot be stale
 		var machine bool

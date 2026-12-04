@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ErrInvalidPassword is what [AddUser] returns for a password under 8 or over 1,024 bytes.
-var ErrInvalidPassword = errors.New("identity: the password must be 8 to 1,024 bytes")
+// ErrInvalidPassword is what [AddUser] returns for a password under 8 characters, over 1,024 bytes or among the most common ones.
+var ErrInvalidPassword = errors.New("identity: " + passwordRule)
 
 // AddUser makes a user with a verified address and a password, with no sign-up and no mail: the first person of a closed application (the
 // command z0identity user add calls it). The user and the password are written in one statement, like a sign-up's. It writes through pool,
@@ -22,7 +22,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	if err != nil {
 		return Account{}, err
 	}
-	if len(password) < minPassword || len(password) > maxPassword {
+	if !passwordOK(password) {
 		return Account{}, ErrInvalidPassword
 	}
 	m := &Module{pool: pool, hash: newHasher()} // the two parts a user write uses

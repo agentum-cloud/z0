@@ -24,6 +24,27 @@ func resourceURI(s string) bool {
 		!strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' || r == '#' })
 }
 
+// normalResource is s with its scheme and authority in lower case: they compare without case (RFC 3986 6.2.2.1), and the rest of s is
+// kept. Every resource this server reads (a request's, the operator's, Config.Resource) passes here, so what follows compares bytes. Only
+// ASCII letters change: no other byte may come to match one.
+func normalResource(s string) string {
+	i := strings.Index(s, "://")
+	if i < 0 {
+		return s
+	}
+	end := len(s)
+	if j := strings.IndexAny(s[i+3:], "/?#"); j >= 0 {
+		end = i + 3 + j
+	}
+	head := []byte(s[:end])
+	for k, b := range head {
+		if 'A' <= b && b <= 'Z' {
+			head[k] = b + 'a' - 'A'
+		}
+	}
+	return string(head) + s[end:]
+}
+
 // issuable says a token may be issued for aud: an audience of this server, or the resource of a live confidential client (a resource server).
 func (m *Module) issuable(ctx context.Context, q queryer, aud string) (ok bool, err error) {
 	if slices.Contains(m.audiences(), aud) {

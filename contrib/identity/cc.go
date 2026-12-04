@@ -58,7 +58,7 @@ func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f
 			return nil
 		}
 		aud := m.cfg.Resource
-		if res := f.Get("resource"); res != "" {
+		if res := normalResource(f.Get("resource")); res != "" {
 			known, e := m.issuable(ctx, tx, res)
 			if e != nil {
 				return e

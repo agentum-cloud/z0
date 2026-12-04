@@ -72,6 +72,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if err := cfg.check(); err != nil {
 		return nil, err
 	}
+	cfg.Resource = normalResource(cfg.Resource)
 	opt, err := newOptions(opts)
 	if err != nil {
 		return nil, err

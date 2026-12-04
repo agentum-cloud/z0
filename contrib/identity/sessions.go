@@ -141,7 +141,8 @@ func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 // endSession is DELETE {Prefix}/sessions/{id}: it revokes the caller's own live family (live as the list says) with the statement /revoke uses. Another user's id,
-// an unknown one, one already ended or expired and one that is no uuid are the same 404.
+// an unknown one, one already ended or expired and one that is no uuid are the same 404. Ending any session but the caller's own current
+// one (a logout) needs a login within keyLogin (ASVS V7.5.2), asked before the id is looked up.
 func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 	p, tokenID, ok := sessionCaller(w, r)
 	if !ok {
@@ -152,7 +153,7 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	ctx := r.Context()
-	owned, found := false, false
+	owned, found, stale := false, false, false
 	idle := m.prov.browserIdle.Get(ctx)
 	if m.provider() { // the cookie of the pages is the provider's: ending one is asked of the rows, as ending a grant is
 		var browser bool
@@ -166,10 +167,13 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	}
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		owned, found = false, false
-		var e error
-		if _, _, found, e = callerToken(ctx, tx, tokenID, p.Actor); e != nil || !found {
+		owned, found, stale = false, false, false
+		current, fresh, ok, e := callerToken(ctx, tx, tokenID, p.Actor)
+		if found = ok; e != nil || !found {
 			return e
+		}
+		if stale = !fresh && id != current; stale {
+			return nil
 		}
 		if e = tx.QueryRow(ctx, ownsLiveSession, id, p.Actor, idle.Seconds()).Scan(&owned); e != nil || !owned {
 			return e
@@ -182,6 +186,8 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 		busy(w, "the session could not be ended", err)
 	case !found:
 		tokenGone(w)
+	case stale:
+		staleLogin(w)
 	case !owned:
 		problem(w, http.StatusNotFound, "not_found", "no such session", 0)
 	default:
