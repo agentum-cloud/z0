@@ -135,10 +135,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return fail(err)
 	}
 	if cmd == "kek rewrap" {
-		if err := rewrap(ctx, pool, kek, previous, stdout); err != nil {
-			return fail(err)
-		}
-		return 0
+		return rewrap(ctx, pool, kek, previous, stdout, fail)
 	}
 	// The module makes a first key for an algorithm that has none: a command must not make keys as a side effect, so the algorithm has to
 	// be one the application already signs with.
@@ -186,20 +183,20 @@ func keyEncryptionKeys(getenv func(string) string) (kek []byte, previous [][]byt
 	return kek, previous, nil
 }
 
-// rewrap prints the rows that open with no key given, then the counts; such a row is an error.
-func rewrap(ctx context.Context, pool *pgxpool.Pool, kek []byte, previous [][]byte, stdout io.Writer) error {
+// rewrap prints the rows that open with no key given, then the counts, and returns the exit status: such a row is a failure.
+func rewrap(ctx context.Context, pool *pgxpool.Pool, kek []byte, previous [][]byte, stdout io.Writer, fail func(...any) int) int {
 	n, unopened, err := identity.Rewrap(ctx, pool, kek, previous...)
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	for _, row := range unopened {
 		_, _ = fmt.Fprintln(stdout, "opens with no key given:", row)
 	}
 	_, _ = fmt.Fprintf(stdout, "kek rewrap: %d re-sealed, %d open with no key given\n", n, len(unopened))
 	if len(unopened) > 0 {
-		return errors.New("some rows are not sealed with a key given")
+		return fail("some rows are not sealed with a key given")
 	}
-	return nil
+	return 0
 }
 
 // userCommand is user add, or mfa reset: it removes the second factor of a person and logs who did it.
