@@ -289,7 +289,9 @@ func (m *Module) accountUser(w http.ResponseWriter, r *http.Request) (bs bsessio
 	return bs, family, true
 }
 
-func (m *Module) who(bs bsession) z0.Principal { return z0.Principal{Actor: bs.actor, Kind: bs.kind} }
+func (m *Module) who(bs bsession) z0.Principal {
+	return z0.Principal{Actor: bs.actor, Kind: bs.kind, Claims: bs.claims()}
+}
 
 // accountGet is GET /account: the connected applications and the sessions of the person of the browser session, with a button for each.
 func (m *Module) accountGet(w http.ResponseWriter, r *http.Request) {

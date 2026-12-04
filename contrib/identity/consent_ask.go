@@ -12,6 +12,12 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// claims are what a rule may read of how and when the person of the browser session signed in, named and typed as [Module.Verify] sets them
+// on an access token.
+func (bs bsession) claims() map[string]any {
+	return map[string]any{"amr": bs.amr, "auth_time": bs.authTime.Unix()}
+}
+
 // consentAsker is the ONE question the provider puts to the policy engine about a consent: may the user of this browser session, with the
 // kind of that session, give this client these scopes and this audience? Who may is a row of the policy, never Go. The module has no
 // answer of its own: [allowedConsent] asks the engine, which is closed when no rule names the grants.
@@ -30,7 +36,7 @@ type consentAsker interface {
 type allowedConsent struct{}
 
 func (allowedConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error) {
-	who := z0.Principal{Actor: bs.actor, Kind: meet(bs.kind, z0.ParseKind(c.ceiling))}
+	who := z0.Principal{Actor: bs.actor, Kind: meet(bs.kind, z0.ParseKind(c.ceiling)), Claims: bs.claims()}
 	rec := map[string]any{"actor": bs.actor, "client_id": c.id, "scopes": strings.Join(scopes, " "), "audience": strings.Join(audience, " ")}
 	switch err := z0.Allowed(ctx, z0.Request{Resource: "oauth_grant", Op: z0.OpCreate, New: rec}, who); {
 	case err == nil:

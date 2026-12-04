@@ -8,6 +8,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -15,9 +17,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // factorOf writes a factor of the user, confirmed or not, with the recovery codes given.
@@ -85,7 +90,7 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 			t.Fatalf("the session's amr: %v %v", amr, err)
 		}
 		if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
-			w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+			w = consentSees(t, m, a, url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
 		}
 		u, _ := url.Parse(w.Header().Get("Location"))
 		st, out, _ := a.token(exchange(u.Query().Get("code"), v, c))
@@ -97,6 +102,52 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 			t.Errorf("the ID token's amr: %v", cl["amr"])
 		}
 	}
+}
+
+// consentSees posts the consent through an assembled app. T17's last part: the question it puts to the rules meets the amr and the instant of
+// the browser session, with the types [Module.Verify] gives them (contrib/policy reads no other).
+func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	var seen map[string]any
+	rules := func(res string) z0.Rule {
+		if res != "oauth_grant" {
+			return nil
+		}
+		return func(ctx context.Context, _ z0.Reader, _ z0.Request) (z0.Decision, error) {
+			p, _ := z0.PrincipalFrom(ctx)
+			seen = p.Claims
+			return z0.Allow(), nil
+		}
+	}
+	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithRules(rules), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	double := m.consent
+	m.consent = allowedConsent{}
+	defer func() { m.consent = double }()
+	asked := func(method, path, body string) *httptest.ResponseRecorder {
+		seen = nil
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for k, v := range a.cookies {
+			req.AddCookie(&http.Cookie{Name: k, Value: v})
+		}
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, req)
+		amr, _ := seen["amr"].([]string)
+		at, ok := seen["auth_time"].(int64)
+		if !slices.Equal(amr, []string{"pwd", "otp", "mfa"}) || !ok || time.Since(time.Unix(at, 0)).Abs() > time.Minute {
+			t.Fatalf("the question of %s %s saw %#v (%d %s)", method, path, seen, w.Code, w.Body.String())
+		}
+		return w
+	}
+	w := asked("POST", "/consent", form.Encode())
+	asked("GET", accountPath, "") // the person's own grants are asked with the same claims
+	return w
 }
 
 // pendingFor makes n pending rows of the user, as n right passwords would.
