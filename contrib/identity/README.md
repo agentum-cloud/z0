@@ -92,7 +92,7 @@ is not revoked or expired and its user is not disabled or deleted (one statement
 (and an agent key sets `Principal.Via` to the key's id), and `z0.KindUnknown` for a key made before the kind existed (a NULL `kind`): it must be made again, see "Upgrading from v0.3.0" in docs/identity.md. A key's `last_used_at` is written at most once a
 minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
 serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.
-Next to an identity provider (`contrib/oidc`), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other:
+Next to an identity provider (the package [`oidc`](oidc/README.md)), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other:
 
 ```go
 verify := func(ctx context.Context, t string) (z0.Principal, error) {

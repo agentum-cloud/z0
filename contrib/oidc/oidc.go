@@ -5,6 +5,8 @@
 // the signature is checked against the key set of the provider, then the issuer, the expiry and the subject. It lives in a module of
 // its own so that z0 does not depend on a JOSE library. The audience is not its business: z0 compares the Principal.Audience it
 // returns with the audience of the path (see [z0.WithAuth]); [WithAudience] asks for one more.
+//
+// Deprecated: use github.com/agentum-cloud/z0/contrib/identity/oidc.
 package oidc
 
 import (

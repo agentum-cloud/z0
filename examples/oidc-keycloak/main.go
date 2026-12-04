@@ -9,7 +9,7 @@ import (
 	"slices"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/oidc"
+	"github.com/agentum-cloud/z0/contrib/identity/oidc"
 )
 
 // Order is an order of one organisation. The token says which (the claim org_id) and what its holder may do (the scopes).

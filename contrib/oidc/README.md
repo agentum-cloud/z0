@@ -1,5 +1,7 @@
 # contrib/oidc: a z0 Verifier for the tokens of an OpenID Connect provider
 
+> **Deprecated.** Use `github.com/agentum-cloud/z0/contrib/identity/oidc`: the same API on the standard library; only the import path changes.
+
 ```go
 verify, err := oidc.New(ctx, "https://idp.example.com/realms/acme") // discovery of <issuer>/.well-known/openid-configuration
 if err != nil { log.Fatal(err) }

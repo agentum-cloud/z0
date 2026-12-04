@@ -6,12 +6,17 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- `contrib/identity/oidc` (Experimental): the verifier of `contrib/oidc` written on the standard library, with the same API; only the import path changes. Differences: a key of a key set that names an `alg` verifies that algorithm only, a PSS salt is as long as its hash, and a nested token (`cty: JWT`) is refused.
 - `contrib/identity` `client_credentials` (Experimental, RFC 6749 4.4): a confidential client the operator gives an actor (`z0identity client add --actor USER_ID --confidential`) gets access tokens of its own, agent or service, never a person, with no refresh token. `z0identity client secret --id ID [--overlap 24h]` rotates the secret of a confidential static client. `oauth_clients` gains `actor`, `secret_previous` and `secret_previous_until`: generate the migration before the new version runs.
 - `contrib/identity` token introspection (Experimental): `POST /introspect` (RFC 7662) for resource servers, in discovery. A resource server is a confidential client with a `resource` that the operator gives (`z0identity client add --confidential --resource URI`, `client set --resource URI`); `/authorize` issues tokens for it. `Module.Verify` puts `exp` in `Claims`. Upgrading with a provider: run `migrate diff` for the new member `resource` of `identity.OAuthClient`; `New` refuses to start without the column.
 - `contrib/policy` and the conditions (Experimental, Added): inside the `where` of an aggregate, `{"ref": "$record.field"}` is the value of `gt`, `gte`, `lt` and `lte` as well as `eq` (the related field on the left; an int, a decimal, a time or a date on both sides). An approval limit is a row: `approval_limit gte $record.amount`. A bad_reference message changed with it.
 - `$actor.id` may be compared (`eq`, `in`) with a reference field, `id` included: `record.id eq $actor.id`. An actor id that is a UUID is compared in lower case; one that is not a UUID matches no record.
 - Breaking (Experimental, Changed): a decimal read from any reference (`$record`, `$actor`, `$input`, `$trigger`, `$request`, a step) is no longer refused with `scale_exceeded` for more digits than the tested field's scale; only a literal is.
 - A list cursor in flight over a scope with a `$record` reference inside an aggregate is refused once after the upgrade (its filter digest changed): start the list again.
+
+### Deprecated
+
+- `contrib/oidc`: use `contrib/identity/oidc`. Its code is unchanged.
 
 ### Removed
 

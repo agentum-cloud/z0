@@ -1,3 +1,4 @@
+// Deprecated: use github.com/agentum-cloud/z0/contrib/identity/oidc.
 module github.com/agentum-cloud/z0/contrib/oidc
 
 go 1.27.4

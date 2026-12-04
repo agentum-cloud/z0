@@ -1,6 +1,6 @@
 # oidc-keycloak: a z0 app whose tokens come from Keycloak
 
-A z0 app with one resource, `Order`, behind a real Keycloak (26.8.2, pinned in `compose.yaml`) through `contrib/oidc`. It shows:
+A z0 app with one resource, `Order`, behind a real Keycloak (26.8.2, pinned in `compose.yaml`) through `contrib/identity/oidc`. It shows:
 
 - `oidc.New(ctx, issuer)` as the `Verifier` of `z0.WithAuth`: the app trusts the signature, the issuer and the expiry of Keycloak's tokens, and z0 checks the audience.
 - A rule that reads the token: no principal, no `org_id` claim: deny. `orders:read` for a get and a list, `orders:write` for the rest, else

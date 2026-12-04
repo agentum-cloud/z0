@@ -1,4 +1,4 @@
-# contrib/oidc: a z0 Verifier for the tokens of an OpenID Connect provider
+# contrib/identity/oidc: a z0 Verifier for the tokens of an OpenID Connect provider
 
 ```go
 verify, err := oidc.New(ctx, "https://idp.example.com/realms/acme") // discovery of <issuer>/.well-known/openid-configuration
@@ -7,14 +7,17 @@ z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, "https://idp.e
 ```
 
 `New` returns a `z0.Verifier`: the JWT access token of your IdP (Keycloak, Auth0, Entra, ZITADEL, Dex, ...) becomes a `z0.Principal`.
-It is a module of its own (`github.com/agentum-cloud/z0/contrib/oidc`), so z0 itself depends on no JOSE library.
+It is the package `github.com/agentum-cloud/z0/contrib/identity/oidc`, written on the standard library: no third-party JOSE or OpenID
+library. It replaces `contrib/oidc`; the API is the same, so only the import path changes.
 
 ## What it checks
 
 - The signature, against the key set of the provider (`jwks_uri` of the discovery document, or `WithJWKS(url)` for a provider
   without one), with the algorithms `RS256`, `ES256` and `EdDSA`; `WithAlgorithms` changes the list. Only asymmetric algorithms
   exist here: `none` and `HS256` are refused, and `New` refuses a list that names them (a token signed with the public key as an HMAC secret is
-  refused for the same reason). The algorithm is checked before any key is looked at.
+  refused for the same reason). The algorithm is checked before any key is looked at. A key of the set that names an `alg` verifies that
+  algorithm only (`contrib/oidc` ignored it); a PSS signature has a salt as long as its hash (RFC 7518). A key is never taken from the token
+  (`jwk`, `jku`, `x5u`, `x5c`), and a `crit` header or a nested token (`cty` `JWT`) is refused.
 - `iss` equal to `issuer` to the last character (a trailing slash too), and the discovery document must say the same `issuer`.
 - `exp` (required) and `nbf`, with a clock skew of 30 s (`WithClockSkew`, at most 5 minutes).
 - `sub`: a string of at most 255 bytes, not only white space, with no control character and no U+FFFD (what the JSON decoder makes of bytes that are not
@@ -46,7 +49,7 @@ authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authenti
 The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
 (`WithKeyRefresh`): a client that sends random `kid`s makes one request per interval, not one per request. The price is that a key that
 rotates in is found at the first token after the interval. The discovery document and the key set are read up to 1 MiB, never through a redirect (a redirect is an outage), with a client
-that has a timeout of 10 s (`WithHTTPClient` gives another; its `Transport` is wrapped, never changed). `issuer` and the key set are `https`,
+that has a timeout of 10 s (`WithHTTPClient` gives another; it is copied, never changed). `issuer` and the key set are `https`,
 or `http` on `localhost`, `127.0.0.1` or `::1`.
 
 ## Errors
@@ -86,8 +89,12 @@ lists them in its metadata document.
 
 ## What it does not do
 
-No login and no redirect, no session, no token issuing, no introspection: an opaque access token (RFC 7662) is refused as not a JWT, and
-checking one with the introspection endpoint of the provider is for later. It does not read `azp`, and it does not revoke.
+No token issuing, no session, no revocation, and none of these:
 
-Third-party modules: `github.com/coreos/go-oidc/v3` v3.21.0 (Apache-2.0), `github.com/go-jose/go-jose/v4` v4.1.9 (Apache-2.0), and
-`golang.org/x/oauth2` (BSD-3-Clause), besides those of z0 (see `THIRD_PARTY.md` at the root).
+- A login client (code flow, `nonce`, `at_hash`, `azp`): the OAuth client of your app does that.
+- Introspection (RFC 7662): an opaque access token is refused as not a JWT.
+- JWE (encrypted tokens), the JSON serialization of a JWS and nested JWTs (`cty: JWT`).
+- RFC 8414 discovery when there is no OpenID Connect discovery document: give the key set with `WithJWKS`.
+- Validation of an `x5c` certificate chain: only the key members of a JWK are read.
+- The RFC 9864 algorithm name `Ed25519`: only `EdDSA`.
+- The Google issuer without a scheme (`accounts.google.com`): `iss` is exact.
