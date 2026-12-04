@@ -127,16 +127,16 @@ func TestMatchJudgesARecordOfASchema(t *testing.T) {
 	if ok, err := Match(GrantOrder{}, Eq("amount", "1"), map[string]any{"region": "x"}); err != nil || ok {
 		t.Errorf("a NULL amount: %v %v", ok, err)
 	}
-	if _, err := Match(GrantOrder{}, Exists("grant_order", "region", Eq("region", "x")), rec); err == nil {
-		t.Error("Match accepts an Exists")
+	if _, err := Match(GrantOrder{}, boundCount(t), rec); err == nil {
+		t.Error("Match accepts an aggregate")
 	}
 	if _, err := Match(GrantOrder{}, Eq("nope", "x"), rec); err == nil {
 		t.Error("Match accepts a field the schema does not have")
 	}
 }
 
-// A $request reference binds like any other slot, and a flow-mode Bind of an exists is refused with the code of the table.
-func TestRequestSlotBindsAndFlowRefusesExists(t *testing.T) {
+// A $request reference binds like any other slot.
+func TestRequestSlotBinds(t *testing.T) {
 	c, err := ParseCondition([]byte(`{"all": [{"field": "region", "eq": {"ref": "$request.action"}}, {"field": "amount", "gt": {"ref": "$input.floor"}}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -156,39 +156,32 @@ func TestRequestSlotBindsAndFlowRefusesExists(t *testing.T) {
 	if err := c.Check(Decl{SubjectSlot: grantInfos(), "request": env.Slots["request"].Fields, "input": env.Slots["input"].Fields}, ModeFlow); err != nil {
 		t.Errorf("Check: %v", err)
 	}
-	e, _ := ParseCondition([]byte(`{"exists": {"resource": "grant_order", "field": "id"}}`))
-	var ce *ConditionError
-	if err := e.Check(Decl{}, ModeFlow); !asConditionError(err, &ce) || ce.Faults[0].Code != "exists_in_flow" {
-		t.Errorf("Check of an exists in a flow: %v", err)
-	}
-	if _, err := e.Bind(env); !asConditionError(err, &ce) || ce.Faults[0].Code != "exists_in_flow" {
-		t.Errorf("Bind of an exists in a flow: %v", err)
-	}
 	if err := (Condition{}).Check(Decl{}, ModeFlow); err == nil {
 		t.Error("the zero Condition checks")
 	}
 }
 
-// In ModeScope an exists is allowed: it checks against the fields of the resource it asks (ExistsSlot) and binds to a filter with an
-// Exists, which Match, having no transaction, refuses.
-func TestExistsIsAllowedInScopeMode(t *testing.T) {
-	c, err := ParseCondition([]byte(`{"exists": {"resource": "line", "field": "order", "where": [{"field": "qty", "gt": 0}]}}`))
+// boundCount is "the count of the grant_orders is at least 1", read from an input, bound in ModeScope: an aggregate, which Match, having no
+// transaction, refuses.
+func boundCount(t *testing.T) Filter {
+	t.Helper()
+	c, err := ParseCondition([]byte(`{"field": "$input.n", "gte": 1}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := []FieldInfo{{Name: "order", Kind: "ref"}, {Name: "qty", Kind: "int"}}
-	d := Decl{SubjectSlot: grantInfos(), ExistsSlot("line"): line}
-	if err := c.Check(d, ModeScope); err != nil {
+	in, err := ParseInputs([]byte(`[{"name": "n", "value": {"count": {"resource": "grant_order", "where": {"field": "region", "eq": "x"}}}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := grantInfos()
+	if err := c.Check(Decl{SubjectSlot: g, ExistsSlot("grant_order"): g}, ModeScope, in...); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	env := Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{SubjectSlot: {Fields: grantInfos()}, ExistsSlot("line"): {Fields: line}}}
-	f, err := c.Bind(env)
+	f, err := c.Bind(Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{SubjectSlot: {Fields: g}, ExistsSlot("grant_order"): {Fields: g}}, Inputs: in})
 	if err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
-	if _, err := Match(GrantOrder{}, f, map[string]any{"region": "x"}); err == nil {
-		t.Error("Match judges an Exists with no transaction")
-	}
+	return f
 }
 
 func asConditionError(err error, ce **ConditionError) bool {

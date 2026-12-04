@@ -11,7 +11,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
+
+// existsOf is the filter that a live record of resource, whose ref field holds the id of the record judged, satisfies every fs: the
+// count of them is at least 1.
+func existsOf(resource, ref string, fs ...Filter) Filter {
+	where := append([]model.Cond{model.CondExpr(ref, nil, model.Eq, &model.Expr{Op: model.ExprOuter, Field: "id"})}, fs...)
+	n := &model.Expr{Op: model.ExprAgg, Agg: model.AggCount, Resource: resource, Conds: where}
+	return model.CondExpr("", n, model.Gte, &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "1"})
+}
 
 // A Folder is read by its owner, by anyone when it is public, and by whoever holds a Share of it; a Share with write also changes it.
 type Folder struct{ Schema }
@@ -29,9 +39,9 @@ func (Folder) Policy() Rule {
 		case req.Op == OpCreate:
 			return Allow(Eq("owner", me)), nil
 		case req.Op == OpUpdate || req.Op == OpPatch || req.Op == OpDelete:
-			return Allow(Any(Eq("owner", me), Exists("share", "folder_id", Eq("user", me), Eq("write", true)))), nil
+			return Allow(Any(Eq("owner", me), existsOf("share", "folder_id", Eq("user", me), Eq("write", true)))), nil
 		}
-		return Allow(Any(Eq("owner", me), Eq("public", true), Exists("share", "folder_id", Eq("user", me)))), nil
+		return Allow(Any(Eq("owner", me), Eq("public", true), existsOf("share", "folder_id", Eq("user", me)))), nil
 	}
 }
 
@@ -139,9 +149,9 @@ func (Bad) Policy() Rule {
 		case "deep":
 			return Allow(deep), nil
 		case "nowhere":
-			return Allow(Exists("nope", "bad_id")), nil
+			return Allow(existsOf("nope", "bad_id")), nil
 		case "notaref":
-			return Allow(Exists("bad", "name")), nil
+			return Allow(existsOf("bad", "name")), nil
 		}
 		return Allow(Any(Eq("name", "x"), All())), nil
 	}
@@ -188,7 +198,7 @@ type Lister struct{ Schema }
 func (Lister) Fields() []Field { return []Field{String("name").MaxLen(30)} }
 func (Lister) Policy() Rule {
 	return func(_ context.Context, rd Reader, req Request) (Decision, error) {
-		fs, err := rd.List("folder", 5, Any(Eq("owner", "bob"), Exists("share", "folder_id", Eq("user", req.Actor)), In("id")))
+		fs, err := rd.List("folder", 5, Any(Eq("owner", "bob"), existsOf("share", "folder_id", Eq("user", req.Actor)), In("id")))
 		if err != nil {
 			return Deny(), err
 		}
