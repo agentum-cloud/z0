@@ -66,8 +66,8 @@ func idemKey(w http.ResponseWriter, req *http.Request, takes bool) (string, bool
 	return k, true
 }
 
-// fingerprint says what request a key was used with: the method, the path and
-// the body as the handler understood it (so the same data in another key order or
+// fingerprint says what request a key was used with: the method, the path, the
+// version of If-Match on a row that takes it, and the body as the handler understood it (so the same data in another key order or
 // spacing is the same request).
 func fingerprint(req *http.Request, payload any) []byte {
 	body, _ := json.Marshal(payload) // maps marshal with sorted keys
@@ -131,7 +131,7 @@ func decodeKept(value []byte) (response, error) {
 	return response{code: k.Status, location: k.Location, rec: rec, requestID: k.RequestID}, nil
 }
 
-// replayable says whether the record of the kept answer res may be shown again (a plain-JSON delete shows none, so it is not asked): only when a GET of the kept record by the actor would be
+// replayable says whether the record of the kept answer res may be shown again (a plain-JSON delete shows none, so engine.ReplayDelete is asked instead): only when a GET of the kept record by the actor would be
 // answered now. The rule of the record's resource is asked once with the op get (once for each resource of a batch) and the
 // snapshot in res, not the record as it is now, is tested against the scope it gives; no row of the record is read (an Exists of
 // the scope asks for the rows that point at it), so a record that was deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while

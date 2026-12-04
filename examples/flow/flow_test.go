@@ -473,7 +473,7 @@ func TestAConflictOnTheReceiptIsARetry(t *testing.T) {
 	})
 }
 
-// (h) The handler is given an event again after it wrote the receipt: the key of the write-back makes it a replay, so the order is not
+// (h) The handler is given an event again after it wrote the receipt: it reads the receipt and sends nothing, so the order is not
 // written a second time, and the provider is not asked again.
 func TestAnEventDeliveredAgainWritesBackOnce(t *testing.T) {
 	eachStore(t, nil, func(t *testing.T, e *env) {

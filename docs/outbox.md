@@ -84,7 +84,9 @@ A handler that wants to be called again at a time (the provider says "pending, a
 A handler that sends mail, calls a provider or keeps a record of its own often answers with a write to z0: it patches the
 record it was told about, or creates another. Do it through `api`, as an actor of your choosing, with the key of the step as the
 `Idempotency-Key` (next section): the example below patches the task with `If-Match` the version of the event, key and all. The write is then
-made **exactly once into z0** however often the event is delivered: a repeat with the same key replays the first answer. The
+made **exactly once into z0** however often the event is delivered: a repeat of the same request, `If-Match` included, with the same key replays the first answer. A handler that reads the
+version fresh before each send checks first that its write is not there already: another version under the key is 422
+`key_reused`. The
 retries span about 4.3 hours (the delays 1, 16, 81 ... seconds up to the ninth sum to that), and the keys are kept 24 hours, so
 every redelivery of the retries is covered. A message run again by hand after 24 hours has lost its key: the write is made as
 a new request, and when the record has moved on it answers 412 (the version of the event is stale), which `h` treats as done. A

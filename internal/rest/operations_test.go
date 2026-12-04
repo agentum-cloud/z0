@@ -174,3 +174,17 @@ func TestTheSpecIsTheTable(t *testing.T) {
 		}
 	}
 }
+
+// TestARowRunsByItsOpNotItsName: attach reads the row's Op, so what a row is called does not say what runs it.
+func TestARowRunsByItsOpNotItsName(t *testing.T) {
+	for _, op := range []model.Op{model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {
+		if attach(model.Operation{Name: "other", Op: op}).run == nil {
+			t.Errorf("a row of op %s has no run", op)
+		}
+	}
+	for _, op := range []model.Op{model.OpList, model.OpGet} {
+		if attach(model.Operation{Name: "other", Op: op}).serve == nil {
+			t.Errorf("a row of op %s has no serve", op)
+		}
+	}
+}

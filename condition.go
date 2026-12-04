@@ -82,7 +82,8 @@ type Env struct {
 }
 
 // ConditionFields lists the fields of s as a condition reads them: the system columns, then the declared fields and the edges
-// (customer_id), never a Secret. A JSON field is listed with its kind, and no comparison reads it. It is what a [Decl] holds for s. The
+// (customer_id), and last the Secrets, each marked Secret, so a condition that names one is refused as secret_field and not as an
+// unknown field. A JSON field is listed with its kind, and no comparison reads it. It is what a [Decl] holds for s. The
 // error is that of a schema [New] would refuse by its type or a builder.
 //
 // Experimental: see docs/stability.md.
@@ -95,6 +96,11 @@ func ConditionFields(s Interface) ([]FieldInfo, error) {
 	for _, v := range r.Vocabulary() {
 		f, _ := r.Field(v.Name) // the zero Field for a system column, which has no scale
 		out = append(out, FieldInfo{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale})
+	}
+	for _, f := range r.Fields {
+		if f.Secret {
+			out = append(out, FieldInfo{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: true})
+		}
 	}
 	return out, nil
 }

@@ -75,25 +75,25 @@ func attach(o model.Operation) operation {
 		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.serveFile(w, req, field, inline) }
 		return op
 	}
-	switch o.Name {
-	case "list":
+	switch o.Op {
+	case model.OpList:
 		op.serve = resourceHandler.list
-	case "get":
+	case model.OpGet:
 		op.serve = resourceHandler.get
-	case "create":
+	case model.OpCreate:
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, _ string, body model.Record, by model.Stamp, _ int64) (model.Record, bool, error) {
 			rec, err := engine.OpCreate(ctx, tx, r, body, by)
 			return rec, true, err
 		}
-	case "update":
+	case model.OpUpdate:
 		op.run = engine.OpUpdate
-	case "patch":
+	case model.OpPatch:
 		op.run = engine.OpPatch
-	case "delete":
+	case model.OpDelete:
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpDelete(ctx, tx, r, id, by, ifMatch)
 		}
-	case "restore":
+	case model.OpRestore:
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpRestore(ctx, tx, r, id, by, ifMatch)
 		}

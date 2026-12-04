@@ -56,7 +56,8 @@ It opens `href` again, finds the control, and sends it as hypermedia.md §2 says
 5. It follows no redirect: a 3xx answer is an error and nothing is sent to its `Location`.
 6. A string of `input` that is a cut copy of the field just read (that is longer than 2,000 characters, begins with its first 2,000 and is not the whole field followed by more) is refused, with the advice to leave the field out of a patch, or send its whole new text: the field was cut in what the agent read. An edit inside those first 2,000 characters is not caught.
 
-A `run` sent again with the same `key`, `input` and `version` gets the first answer and writes nothing. Rule 1 comes first:
+A `run` sent again with the same `key`, `input` and `version` gets the first answer and writes nothing; with another `version` it is another request,
+`key_reused`. Rule 1 comes first:
 the retry is sent only while the document still shows the control, so a delete cannot be retried (the deleted record
 offers no delete control), nor can a change after which its control is no longer offered; open the record to learn what
 happened.

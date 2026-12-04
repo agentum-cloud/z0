@@ -5,6 +5,7 @@ package z0
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -223,8 +224,8 @@ func (Shelf) Fields() []Field {
 }
 func (Shelf) Edges() []Edge { return []Edge{To("owner", Customer{})} }
 
-// TestConditionFieldsAreWhatAConditionReads: the system columns, the declared fields and the edges, never a Secret; a Check against
-// them takes an edge and refuses the Secret.
+// TestConditionFieldsAreWhatAConditionReads: the system columns, the declared fields and the edges, and a Secret marked as one; a
+// Check against them takes an edge and refuses the Secret as a Secret, not as an unknown field.
 func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
 	got, err := ConditionFields(Shelf{})
 	if err != nil {
@@ -234,7 +235,7 @@ func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
 		{Name: "id", Kind: "ref"}, {Name: "created_at", Kind: "time"}, {Name: "updated_at", Kind: "time"},
 		{Name: "created_by", Kind: "string"}, {Name: "updated_by", Kind: "string"},
 		{Name: "state", Kind: "string", Enum: true}, {Name: "price", Kind: "decimal", Scale: 2}, {Name: "extra", Kind: "json"},
-		{Name: "owner_id", Kind: "ref"},
+		{Name: "owner_id", Kind: "ref"}, {Name: "pin", Kind: "string", Secret: true},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
@@ -249,8 +250,9 @@ func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
 	if err := check(`{"field":"owner_id","eq":"0b7b2c3a-0000-4000-8000-000000000001"}`); err != nil {
 		t.Errorf("an edge: %v", err)
 	}
-	if err := check(`{"field":"pin","eq":"1"}`); err == nil {
-		t.Error("a Secret was accepted")
+	var ce *ConditionError
+	if err := check(`{"field":"pin","eq":"1"}`); !errors.As(err, &ce) || ce.Faults[0].Code != "secret_field" {
+		t.Errorf("a Secret: %v, want secret_field", err)
 	}
 	if _, err := ConditionFields(nil); err == nil {
 		t.Error("no schema was accepted")

@@ -110,8 +110,8 @@ func TestIdempotentPatchAndRestore(t *testing.T) {
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	path := "/orders/" + id
-	p1 := keyed(h, "PATCH", path, `{"total":5}`, "p")
-	p2 := keyed(h, "PATCH", path, `{"total":5}`, "p")
+	p1 := keyedAt(h, "PATCH", path, `{"total":5}`, "p", `"1"`)
+	p2 := keyedAt(h, "PATCH", path, `{"total":5}`, "p", `"1"`)
 	if p1.Code != 200 || p2.Body.String() != p1.Body.String() || p2.Header().Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("patch replay: %d %d %q", p1.Code, p2.Code, p2.Header().Get("Idempotent-Replayed"))
 	}
@@ -124,9 +124,10 @@ func TestIdempotentPatchAndRestore(t *testing.T) {
 
 	// a replay is the answer that was, not the state now
 	do(h, "DELETE", path, "")
-	r1 := keyed(h, "POST", path+"/restore", "", "r")
+	deleted := currentETag(h, path)
+	r1 := keyedAt(h, "POST", path+"/restore", "", "r", deleted)
 	do(h, "DELETE", path, "")
-	r2 := keyed(h, "POST", path+"/restore", "", "r")
+	r2 := keyedAt(h, "POST", path+"/restore", "", "r", deleted)
 	if r1.Code != 200 || r2.Body.String() != r1.Body.String() || r2.Header().Get("Idempotent-Replayed") != "true" {
 		t.Errorf("restore replay: %d %d", r1.Code, r2.Code)
 	}
@@ -301,9 +302,10 @@ func TestEveryWriteOfARecordTakesTheKey(t *testing.T) {
 	path := "/orders/" + id
 	twice := func(method, path, body, key string) {
 		t.Helper()
-		first := keyed(h, method, path, body, key)
+		etag := currentETag(h, path)
+		first := keyedAt(h, method, path, body, key, etag)
 		version := currentVersion(h, path)
-		again := keyed(h, method, path, body, key)
+		again := keyedAt(h, method, path, body, key, etag)
 		if first.Code >= 300 || again.Code != first.Code || again.Body.String() != first.Body.String() || again.Header().Get("Idempotent-Replayed") != "true" {
 			t.Errorf("%s with a key sent twice: %d then %d %s, replayed %q", method, first.Code, again.Code, again.Body, again.Header().Get("Idempotent-Replayed"))
 		}
@@ -316,8 +318,9 @@ func TestEveryWriteOfARecordTakesTheKey(t *testing.T) {
 	twice("DELETE", path, "", "delete-1")
 	do(h, "POST", path+"/restore", "")
 	do(h, "DELETE", path, "")
-	restored := keyed(h, "POST", path+"/restore", "", "restore-1")
-	if again := keyed(h, "POST", path+"/restore", "", "restore-1"); restored.Code != 200 || again.Code != 200 || again.Header().Get("Idempotent-Replayed") != "true" {
+	deleted := currentETag(h, path)
+	restored := keyedAt(h, "POST", path+"/restore", "", "restore-1", deleted)
+	if again := keyedAt(h, "POST", path+"/restore", "", "restore-1", deleted); restored.Code != 200 || again.Code != 200 || again.Header().Get("Idempotent-Replayed") != "true" {
 		t.Errorf("restore with a key sent twice: %d then %d, replayed %q", restored.Code, again.Code, again.Header().Get("Idempotent-Replayed"))
 	}
 }
@@ -335,6 +338,66 @@ func TestADeleteUnderAKeyThatPatchedIsKeyReused(t *testing.T) {
 	}
 	if w := do(h, "GET", "/orders/"+id, ""); w.Code != 200 {
 		t.Errorf("the record after the refused delete: %d, want it live", w.Code)
+	}
+}
+
+// keyedAt is keyed with the If-Match of the client: an honest retry sends the one it sent first.
+func keyedAt(h http.Handler, method, path, body, key, version string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Idempotency-Key", key)
+	req.Header.Set("If-Match", version)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+// TestAKeyUsedForAnotherVersionIsKeyReused: the If-Match is part of the request a key was used with, so a DELETE sent again under
+// its key for a later version is refused, never answered with the 204 of the first one while the record is live.
+func TestAKeyUsedForAnotherVersionIsKeyReused(t *testing.T) {
+	h := newServer(t)
+	id := create(t, h, `{"number":"V1"}`)
+	path := "/orders/" + id
+	if w := keyedAt(h, "DELETE", path, "", "k", `"1"`); w.Code != 204 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", path+"/restore", ""); w.Code != 200 {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if w := keyedAt(h, "DELETE", path, "", "k", `"3"`); w.Code != 422 || !strings.Contains(w.Body.String(), `"key_reused"`) {
+		t.Errorf("a delete of another version under the key: %d %s, want 422 key_reused", w.Code, w.Body)
+	}
+	if w := keyedAt(h, "DELETE", path, "", "k", `"1"`); w.Code != 204 || w.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("the same request again: %d %s, want the replayed 204", w.Code, w.Body)
+	}
+	if w := keyedAt(h, "PATCH", path, `{"total":5}`, "p", `"3"`); w.Code != 200 {
+		t.Fatalf("patch: %d %s", w.Code, w.Body)
+	}
+	if w := keyedAt(h, "PATCH", path, `{"total":5}`, "p", `"4"`); w.Code != 422 || !strings.Contains(w.Body.String(), `"key_reused"`) {
+		t.Errorf("a patch of another version under the key: %d %s, want 422 key_reused", w.Code, w.Body)
+	}
+}
+
+// TestAReplayedDeleteAsksTheScopeOfTheToken: a plain-JSON delete replay shows no record and asks no rule, and a token that lacks the
+// delete scope is still refused.
+func TestAReplayedDeleteAsksTheScopeOfTheToken(t *testing.T) {
+	h := newServer(t)
+	path := "/orders/" + create(t, h, `{"number":"S1"}`)
+	holding := func(scope string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			h.ServeHTTP(w, req.WithContext(model.WithScopeCheck(req.Context(), []string{scope})))
+		})
+	}
+	if w := keyedAt(holding("orders:delete"), "DELETE", path, "", "k", `"1"`); w.Code != 204 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if w := keyedAt(holding("orders:update"), "DELETE", path, "", "k", `"1"`); w.Code != 403 || !strings.Contains(w.Body.String(), `"insufficient_scope"`) || !strings.Contains(w.Body.String(), `"orders:delete"`) {
+		t.Errorf("a replay by a token without the delete scope: %d %s, want 403 insufficient_scope", w.Code, w.Body)
+	}
+	if w := keyedAt(holding("orders:delete"), "DELETE", path, "", "k", `"1"`); w.Code != 204 || w.Header().Get("Idempotent-Replayed") != "true" {
+		t.Errorf("a replay by a token with it: %d %s", w.Code, w.Body)
 	}
 }
 

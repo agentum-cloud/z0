@@ -180,6 +180,9 @@ func (f *Effects) Charge(ctx context.Context, api http.Handler, e z0.Event) erro
 	if err != nil {
 		return err
 	}
+	if o.Receipt == receipt { // an earlier delivery wrote it: the version has moved, and another If-Match under the key is 422 key_reused
+		return nil
+	}
 	code, body := call(ctx, api, "PATCH", "/orders/"+e.RecordID, `{"receipt":"`+receipt+`"}`, map[string]string{
 		"If-Match":        fmt.Sprintf(`"%d"`, o.Version),
 		"Idempotency-Key": e.ID + ":charge:2",
@@ -190,7 +193,10 @@ func (f *Effects) Charge(ctx context.Context, api http.Handler, e z0.Event) erro
 	return nil
 }
 
-type orderNow struct{ Total, Version int64 }
+type orderNow struct {
+	Total, Version int64
+	Receipt        string
+}
 
 func readOrder(ctx context.Context, api http.Handler, id string) (o orderNow, err error) {
 	code, body := call(ctx, api, "GET", "/orders/"+id, "", nil)

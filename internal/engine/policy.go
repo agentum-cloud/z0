@@ -351,6 +351,13 @@ func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Wh
 	return scope(ctx, tx, r, request(ctx, r, model.OpGet))
 }
 
+// ReplayDelete is what a kept answer of a delete that shows no record is tested with: the scope of the token for the delete, as
+// [checkToken] asks it, with no rule asked and nothing read. A token that lacks it is a *model.Refusal.
+func ReplayDelete(ctx context.Context, r model.Resource) error {
+	_, err := checkToken(ctx, r, request(ctx, r, model.OpDelete), nil)
+	return err
+}
+
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
 // A refusal means the actor can get none of its records.
 func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Where, bool, error) {

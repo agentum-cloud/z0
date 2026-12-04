@@ -297,6 +297,9 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			}
 			payload = body
 		}
+		if op.Version { // another version under a used key is another request
+			payload = []any{cond, payload}
+		}
 		by := stampOf(req)
 		h.write(w, req, op, payload, func(tx model.Tx) (model.Record, bool, error) {
 			return op.run(req.Context(), tx, h.r, h.id(req), body, by, cond)
@@ -353,7 +356,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				}
 				found, replayed = true, true
 				if res.code == http.StatusNoContent && !wantsHyper(req) {
-					return nil // the answer shows no record: the rule is not asked (see send)
+					return engine.ReplayDelete(req.Context(), h.r) // the answer shows no record: the rule is not asked (see send), the token's scope is
 				}
 				if visible, err := h.replayable(req.Context(), tx, res); err != nil || !visible {
 					found = false // not found, as a GET of an absent id; a refusal is err; the key stays either way

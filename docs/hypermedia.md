@@ -199,7 +199,7 @@ A write control is left out when the rule would deny it now; a rule that fails o
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads the record again, from its `self`, and runs the control of what it reads. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
 (`precondition_required`) and writes nothing (`*` is refused on purpose, narrower than RFC 9110 13.1.1); a client sends every header it was given (§2.3). A batch operation
-that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers` (the client chooses it) and is for a write (`POST`, `PUT`, `PATCH` or `DELETE`): a request sent again with the same key within a day gets the first answer and writes nothing twice.
+that changes a record names its version in `if_match` the same way. `Idempotency-Key` is not in `headers` (the client chooses it) and is for a write (`POST`, `PUT`, `PATCH` or `DELETE`): a request sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
 
 ### 6.1 Search
 

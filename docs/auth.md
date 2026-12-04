@@ -216,8 +216,9 @@ authorization server for the scope and try again. Name every scope the operation
 - A get and a list ask the rule before any row is read: a get rule that asks for scopes answers the 403 for every id, absent
   ones included, never a 404.
 - `/batch`: an item refused for scopes rolls everything back, and the answer is that item's 403 with its problem and its header.
-  An idempotent replay asks the get rule: a replay refused for scopes is the same 403. An answer that shows no record (the
-  plain-JSON 204 of a delete, a delete inside a batch) is replayed without asking ([policy.md](policy.md)).
+  An idempotent replay asks the get rule: a replay refused for scopes is the same 403. An answer that shows no record is
+  replayed without asking the rule ([policy.md](policy.md)): the plain-JSON 204 of a delete still asks the token's scope for
+  the delete (403 `insufficient_scope`), a delete inside a batch asks nothing.
 - `/mcp`: the hop to the API returns the 403 to the tool, so the agent reads the step-up in the problem document of the tool
   result (`code`, `scope`). The challenge on the HTTP response of `/mcp` itself is later (see [mcp.md](mcp.md)).
 - A `Hook` may ask for scopes too: it returns `z0.InsufficientScope` (wrapped or not) and is refused as a rule is: the 403 with the `scope` member and the challenge for a record the actor can get and on a create, the 404 of an absent id for a record the actor cannot get (the log line is the rule's). Any other error of a hook is its 422 `hook_refused`.
