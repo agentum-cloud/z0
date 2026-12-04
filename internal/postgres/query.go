@@ -118,57 +118,65 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 			out = append(out, "NULL")
 			continue
 		}
-		col := `"` + f.Field + `"`
-		if alias != "" {
-			col = alias + "." + col
+		c, err := leaf(t, alias, f, arg, inTree)
+		if err != nil {
+			return nil, err
 		}
-		if f.Cmp == model.IsNull || f.Cmp == model.NotNull {
-			if !t.cols[f.Field] {
-				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
-			}
-			sql := " IS NULL"
-			if f.Cmp == model.NotNull {
-				sql = " IS NOT NULL"
-			}
-			out = append(out, col+sql)
-			continue
-		}
-		base, neg := f.Cmp.Base()
-		op, ok := model.Cmps[base]
-		vals := []any{f.Value}
-		if op.List {
-			vals, _ = f.Value.([]any)
-		}
-		if ok && op.List && len(vals) == 0 && inTree && t.cols[f.Field] { // an empty In is FALSE inside a tree (at the top it is a mistake of the caller), an empty NotIn TRUE
-			out = append(out, map[bool]string{false: "FALSE", true: "TRUE"}[neg])
-			continue
-		}
-		if !ok || len(vals) == 0 || len(vals) > model.MaxIn || !t.cols[f.Field] {
-			return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
-		}
-		marks := make([]string, len(vals)) // one parameter for each value, not = ANY($1): a generic plan for an array is far slower
-		for i, x := range vals {
-			if x == nil && op.List { // SQL's NULL in a list
-				marks[i] = "NULL"
-				continue
-			}
-			v, vok := t.r.ColumnValue(f.Field, x)
-			if !vok {
-				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
-			}
-			marks[i] = arg(v)
-		}
-		rhs := marks[0]
-		if op.List {
-			rhs = "(" + strings.Join(marks, ", ") + ")"
-		}
-		sql := op.SQL
-		if neg {
-			sql = map[string]string{"=": "<>", "IN": "NOT IN"}[sql]
-		}
-		out = append(out, col+" "+sql+" "+rhs)
+		out = append(out, c)
 	}
 	return out, nil
+}
+
+// leaf is the SQL of a comparison of one column of t.
+func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bool) (string, error) {
+	col := `"` + f.Field + `"`
+	if alias != "" {
+		col = alias + "." + col
+	}
+	cannot := fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
+	if f.Cmp == model.IsNull || f.Cmp == model.NotNull {
+		if !t.cols[f.Field] {
+			return "", cannot
+		}
+		sql := " IS NULL"
+		if f.Cmp == model.NotNull {
+			sql = " IS NOT NULL"
+		}
+		return col + sql, nil
+	}
+	base, neg := f.Cmp.Base()
+	op, ok := model.Cmps[base]
+	vals := []any{f.Value}
+	if op.List {
+		vals, _ = f.Value.([]any)
+	}
+	if ok && op.List && len(vals) == 0 && inTree && t.cols[f.Field] { // an empty In is FALSE inside a tree (at the top it is a mistake of the caller), an empty NotIn TRUE
+		return map[bool]string{false: "FALSE", true: "TRUE"}[neg], nil
+	}
+	if !ok || len(vals) == 0 || len(vals) > model.MaxIn || !t.cols[f.Field] {
+		return "", cannot
+	}
+	marks := make([]string, len(vals)) // one parameter for each value, not = ANY($1): a generic plan for an array is far slower
+	for i, x := range vals {
+		if x == nil && op.List { // SQL's NULL in a list
+			marks[i] = "NULL"
+			continue
+		}
+		v, vok := t.r.ColumnValue(f.Field, x)
+		if !vok {
+			return "", cannot
+		}
+		marks[i] = arg(v)
+	}
+	rhs := marks[0]
+	if op.List {
+		rhs = "(" + strings.Join(marks, ", ") + ")"
+	}
+	sql := op.SQL
+	if neg {
+		sql = map[string]string{"=": "<>", "IN": "NOT IN"}[sql]
+	}
+	return col + " " + sql + " " + rhs, nil
 }
 
 func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
