@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -104,4 +105,29 @@ func TestRefusalShape(t *testing.T) {
 	href := hrefOf(t, cs, "/reliquaries")
 	refusalBody(t, document("run", map[string]any{"href": href, "control": "create", "input": map[string]any{"note": "s3cr3t"}}), "forbidden", "no-create")
 	refusalBody(t, document("open", map[string]any{"href": href + "?include_deleted=true"}), "forbidden", "default")
+}
+
+type StaleSeal struct{ Schema }
+
+func (StaleSeal) Fields() []Field { return []Field{Int("record_version")} }
+func (StaleSeal) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+func (StaleSeal) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return fmt.Errorf("read it again: %w", ErrStale) }
+}
+
+func TestAHookAnswersStaleRecord(t *testing.T) {
+	a, err := New([]Interface{StaleSeal{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	r := httptest.NewRequest("POST", "http://localhost/stale_seals", strings.NewReader(`{"record_version":1}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, r)
+	if w.Code != 409 || !strings.Contains(w.Body.String(), `"code":"stale_record"`) || !strings.Contains(w.Body.String(), "read it again") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
 }

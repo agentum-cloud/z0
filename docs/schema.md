@@ -358,7 +358,7 @@ The same hook is in `examples/policy`, and runs there. The contract:
 - `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
   it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
   for a create). The hook changes nothing else but through the `Writer` below.
-- An error it returns is the 422 `hook_refused` with its text. `z0.InsufficientScope(scopes...)` (wrapped or not) is the exception: it refuses as a rule that asks for scopes does (403 `insufficient_scope`, the `scope` member and the step-up challenge, [policy.md](policy.md#what-a-rule-sees-of-a-write)), and a record the actor cannot get answers the 404 of any refusal.
+- An error it returns is the 422 `hook_refused` with its text. `z0.ErrStale` (wrapped or not; Experimental) is the 409 `stale_record` with the text, for a request that names a version another record is no longer at. `z0.InsufficientScope(scopes...)` (wrapped or not) is another exception: it refuses as a rule that asks for scopes does (403 `insufficient_scope`, the `scope` member and the step-up challenge, [policy.md](policy.md#what-a-rule-sees-of-a-write)), and a record the actor cannot get answers the 404 of any refusal.
 - It can read: `z0.ReaderFrom(ctx)` is the `Reader` a rule gets (`Get`, `List`; raw, no policy applies), in the transaction of the write,
   so a record the write or the item before it in a `/batch` changed is read as changed (there is no memo). It is valid only inside
   the hook call: a `Reader` the hook keeps answers an error afterwards. Return an error of the `Reader` as it is, so that a

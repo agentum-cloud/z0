@@ -165,6 +165,9 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		if _, ok := errors.AsType[*model.ScopeError](err); ok { // z0.InsufficientScope: refused as the rule's scope refusal is
 			return &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
 		}
+		if errors.Is(err, model.ErrStale) { // z0.ErrStale: a 409 with the text of the hook
+			return err
+		}
 		if fes := model.FieldErrors(err); len(fes) > 0 {
 			return fieldRefusal(ctx, r, req, rec, err, fes)
 		}

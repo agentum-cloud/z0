@@ -116,6 +116,8 @@ var ErrInvalidToken = errors.New("invalid token")
 
 var ErrNoWriter = model.ErrNoWriter
 
+var ErrStale = model.ErrStale
+
 var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
 
 type Event = model.Event

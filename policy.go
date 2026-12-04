@@ -157,6 +157,10 @@ func WriterFrom(ctx context.Context) Writer { return model.WriterFrom(ctx) }
 // ErrNoWriter is what a [Writer] answers outside the hook call it is valid in.
 var ErrNoWriter = model.ErrNoWriter
 
+// ErrStale is what a Hook returns, wrapped with its own text or not, when a request names the version of another record (an approval of
+// a record_version) and that record is at another: the answer is 409 stale_record with the text of the error. Experimental.
+var ErrStale = model.ErrStale
+
 // InsufficientScope is the error a [Rule] or a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask
 // the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is
 // written and nothing changes. Only the answer differs, and only for a record the actor can get, for a create, a get and a list:
