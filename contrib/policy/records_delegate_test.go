@@ -10,11 +10,6 @@ import (
 
 // Delegation is data on the manager's own seat, delegate and delegate_ends, and rows that read it: no engine of its own.
 func TestRecordsADelegationOnTheMembershipRow(t *testing.T) {
-	const noteCols = `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"member","title":"M","source":"exists","field":"seat"},
-{"key":"delegate","title":"D","source":"exists","field":"seat"},{"key":"direct","title":"D","source":"$actor","field":"direct"}]`
-	const seatCols = `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"who","title":"W","source":"$actor","field":"id"},
-{"key":"direct","title":"D","source":"$actor","field":"direct"},{"key":"me","title":"U","source":"record","field":"user"},
-{"key":"role","title":"R","source":"record","field":"role"},{"key":"active","title":"A","source":"record","field":"active"}]`
 	team := `{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"role","eq":"manager"},{"field":"active","eq":true}`
 	const later, past = "2099-01-01T00:00:00Z", "2000-01-01T00:00:00Z"
 	for _, store := range stores() {

@@ -49,7 +49,7 @@ func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 				if strings.Contains("a b c", label) {
 					want = 200
 				}
-				if code != want && !(want == 404 && code == 403) {
+				if code != want && (want != 404 || code != 403) {
 					t.Errorf("get %s: %d %s, want %d", label, code, out, want)
 				}
 			}

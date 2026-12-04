@@ -45,20 +45,6 @@ var lField = map[string]string{"status": "status", "amount": "amount", "flag": "
 // the running catalogue's closed domains (cat.dom); actions are concrete: "read" is not an action of a request
 var lActs = []any{"create", "delete", "get", "list", "patch", "restore", "submit", "update"}
 
-func lDom(col string) []any {
-	switch col {
-	case "action":
-		return lActs
-	case "kind":
-		return []any{"person", "agent", "service", "unknown", "system"}
-	case "anon", "flag":
-		return []any{true, false}
-	case "status":
-		return []any{"new", "open", "closed"}
-	}
-	return nil
-}
-
 type lReq struct {
 	action, kind, actor string
 	anon                bool

@@ -170,8 +170,6 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 
 // record.id eq $actor.id: the record the actor is. An actor id that is no UUID names none: it lists nothing, and does not open a deny.
 func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
-	const seatCols = `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"id","title":"I","source":"record","field":"id"}]`
-	const noteCols = `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"o","title":"O","source":"record","field":"owner_id"}]`
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
 			w := newRecWorld(t, store)
