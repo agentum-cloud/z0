@@ -135,6 +135,10 @@ type Event struct {
 	// contains filtered or unexported fields
 }
 
+func (e Event) MarshalJSON() ([]byte, error)
+
+func (e Event) Type() string
+
 func Exists(resource, refField string, fs ...Filter) Filter
 
 func ExistsSlot(resource string) string

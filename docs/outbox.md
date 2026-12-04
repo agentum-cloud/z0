@@ -67,6 +67,21 @@ resource that is not named leaves no row in it. A restore of a record that is no
   (they are what you look at and run again), so a handler that fails for good makes the table grow; delete them yourself when
   you have read them. The Idempotency-Keys are purged by the app as before.
 
+## CloudEvents
+
+To pass an event on (a queue, a webhook), marshal it: `json.Marshal(e)` is the JSON format of [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/formats/json-format.md) (Experimental).
+
+```json
+{"specversion":"1.0","id":"0b0f...","source":"/refund_request","type":"refund_request.approve","subject":"7c2a...",
+ "time":"2026-12-04T09:30:00.000005Z","data":{"version":2,"actor":"ann","move":"approve","request_id":"5d1e..."}}
+```
+
+- `id` is `Event.ID`, the same on every delivery, so `source` with `id` is one event. Two handlers of one write get the same `id`; their `tags` may differ.
+- `source` is `/<resource>`, the resource name: a relative reference, not the path of the API. `subject` is the record id; `time` is `At` in UTC.
+- `type`, also `Event.Type()`, is `<resource>.<move>` for a declared move and `<resource>.<op>` for every other write (`refund_request.create`). A move may not be named like an op, so the two never meet. It has no reverse-DNS prefix.
+- `data` holds `version`, `actor`, `move`, `request_id`, `internal_by` and `tags`, each left out when empty; never the record's data. The op of a move write is not in it. `Attempt` is the state of a delivery and is not in the JSON.
+- There is no `datacontenttype` (JSON is implied). z0 writes the format and does not read it back: unmarshalling it into a `z0.Event` does not give the event.
+
 ## Several handlers
 
 `WithHandler` may be given more than once, so that two modules each react to a write: `z0.Run(schema.All, z0.WithHandler(z0.Handler{Name: "billing", Func: billing}), z0.WithHandler(z0.Handler{Name: "search", Func: search, Resources: []string{"order"}}))`. A write leaves **one row for each handler** whose resources include its own (all when it named none), all of the same `Event`, in the transaction of the write. Each handler has its own runners and its own back-off, lease and attempts (ten unless `Handler.Attempts` says otherwise): one that fails (error or panic) is called again alone, later (the back-off above), and no other handler of that event is called again. A slow handler does not delay another; a handler that keeps failing buries only its own row. Each handler still does each step once per event, since its own delivery may be repeated.

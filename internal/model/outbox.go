@@ -4,6 +4,8 @@
 package model
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -52,6 +54,35 @@ type Event struct {
 	InternalBy string    // the Name of the handler whose api made the write (Request.Handler), "" for any other write; stored in the column internal_by
 	Tags       []string  // what the handler's Match said of the write when it was made, in order, duplicates kept; nil when none or no Match
 	Attempt    int       // which delivery of this row this is, 1 for the first; a wait does not count; set by the runner, not stored
+}
+
+// Type is the CloudEvents type: the resource and the move the write was, else its operation. It names one pair: a resource
+// name has no ".", and no move may take the name of an Op (ReservedMoves).
+func (e Event) Type() string { return e.Resource + "." + cmp.Or(e.Move, string(e.Op)) }
+
+// MarshalJSON writes the event in the JSON format of CloudEvents 1.0. What is z0's own goes in data, not in extension
+// attributes (their names allow no "_"); Attempt is the state of a delivery and is left out.
+//
+// Message gets this method too, by its embedded Event, and would lose its delivery state: do not marshal a Message.
+func (e Event) MarshalJSON() ([]byte, error) {
+	type data struct {
+		Version    int64    `json:"version"`
+		Actor      string   `json:"actor,omitempty"`
+		Move       string   `json:"move,omitempty"`
+		RequestID  string   `json:"request_id,omitempty"`
+		InternalBy string   `json:"internal_by,omitempty"`
+		Tags       []string `json:"tags,omitempty"`
+	}
+	return json.Marshal(struct {
+		SpecVersion string    `json:"specversion"`
+		ID          string    `json:"id"`
+		Source      string    `json:"source"`
+		Type        string    `json:"type"`
+		Subject     string    `json:"subject,omitempty"`
+		Time        time.Time `json:"time,omitzero"`
+		Data        data      `json:"data"`
+	}{"1.0", e.ID, "/" + e.Resource, e.Type(), e.RecordID, e.At.UTC(),
+		data{e.Version, e.Actor, e.Move, e.RequestID, e.InternalBy, e.Tags}})
 }
 
 // Message is one row of the outbox: what a write did (the Event, written by the engine), never the record's data, and the

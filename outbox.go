@@ -25,6 +25,9 @@ import (
 // none (Experimental); RequestID the id of the request that made the write, the one the answer carried in X-Request-Id, "" for a
 // write that came from no request (Experimental); Attempt which delivery of this event to this handler it is, 1 for the first: a
 // failure counts, a [RetryAt] does not (Experimental).
+//
+// json.Marshal writes an Event in the JSON format of CloudEvents 1.0, and its method Type is the type attribute,
+// <Resource>.<Move, else Op> (both Experimental; docs/outbox.md). z0 does not read that format back into an Event.
 type Event = model.Event
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.
