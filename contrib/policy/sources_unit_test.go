@@ -234,7 +234,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		}
 		req.At = time.Now() // the handler sets it on every request
 		f := factsOf(req, p.res, cr)
-		at, ok, err := p.row(p.env(f), f, p.cols[0], p.tables[0].Rows[0], isDeny)
+		at, ok, err := p.row(p.env(f), p.cols[0], p.tables[0].Rows[0], isDeny)
 		if err != nil {
 			t.Fatal(err)
 		}

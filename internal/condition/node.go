@@ -184,14 +184,14 @@ func (b *builder) name(m member, at string) string {
 	return m.v.s
 }
 
-// tested reads the field of an atom: a name of the record's field, or $request.f or $actor.f.
+// tested reads the field of an atom: a name of the record's field, or $request.f, $actor.f or $record.f (of a record in hand).
 func (b *builder) tested(m member) string {
 	if m.v.k == kStr && strings.HasPrefix(m.v.s, "$") {
 		slot, f, _ := strings.Cut(m.v.s[1:], ".")
-		if (slot == "request" || slot == actorSlot) && ident(f) {
+		if (slot == "request" || slot == actorSlot || slot == RecordSlot) && ident(f) {
 			return m.v.s
 		}
-		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f or $actor.f")
+		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f or $record.f")
 		return ""
 	}
 	return b.name(m, "field")

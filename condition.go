@@ -13,7 +13,7 @@ import (
 )
 
 // A Condition is a [Filter] written as data: a JSON tree of the nodes of a scope, {"field": "amount", "gt": 500} for an atom (one
-// of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks; the field is the record's, or "$request.f" or "$actor.f"), {"all": [...]} and {"any": [...]} for a group, {"exists": {"resource": ..., "field": ..., "where":
+// of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks; the field is the record's, or "$request.f", "$actor.f" or the "$record.f" of a record in hand), {"all": [...]} and {"any": [...]} for a group, {"exists": {"resource": ..., "field": ..., "where":
 // [...]}} for an [Exists], whose values are JSON literals, references to the values of a run ({"ref": "$trigger.amount"}) or an
 // offset of the instant of the request ({"now": "-72h"}). It is read by [ParseCondition], which reports every fault of the document
 // at its JSON pointer; it holds no [Filter] until it is bound. It is Experimental.

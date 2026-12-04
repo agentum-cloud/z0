@@ -8,7 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,7 +18,8 @@ import (
 )
 
 // tri is a three-valued answer, as SQL's: a cell on a NULL is unknown. An allow row matches when every cell is true; a deny row fires
-// when no cell is false, so a deny row whose cell cannot be judged denies (closed by default).
+// when no cell is false, so a deny row whose cell cannot be judged denies (closed by default). The one judge is the binder and the
+// evaluator of core: a cell is the conditions of [desugar].
 type tri int8
 
 const (
@@ -126,309 +127,140 @@ func (f facts) fieldsOK(r Row) bool {
 	return true
 }
 
-// ref reads a reference: the actor id or a field of the request. ok is false for a NULL (no actor, no kind).
-func (f facts) ref(name string) (any, bool) {
-	switch name {
-	case "$actor.id":
-		return f.actor, f.actor != ""
-	case "$request.action":
-		return f.action, f.action != ""
-	case "$request.kind":
-		return f.kind, true
-	case "$request.anonymous":
-		return f.anonymous, true
-	case "$request.internal":
-		return f.internal, true
-	case "$request.handler":
-		return f.handler, f.handler != ""
-	case "$request.at":
-		return f.at, !f.at.IsZero()
+// env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
+// NULL. The columns of a row read the slots, and so do the references of its values; the names no reference of a document may say
+// (actor.writer, request.handler_value, request.token, the sets) are read by [desugar] alone.
+func (f facts) env(res Resource) z0.Env {
+	actor := map[string]any{"present": f.present}
+	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler_value": f.handler}
+	set := func(m map[string]any, name, v string) {
+		if v != "" {
+			m[name] = v
+		}
 	}
-	return nil, false
+	set(actor, "id", f.actor)
+	if f.present { // the chain of a present actor is known, empty when direct
+		actor["direct"], actor["via"] = len(f.via) == 0, f.via
+	}
+	if len(f.ids) > 0 { // the requester and the agent behind them, as the writers cell asks each
+		actor["writer"], actor["writer_via"] = f.ids[0], f.ids[len(f.ids)-1]
+	}
+	set(request, "handler", f.handler)
+	set(request, "token", f.token)
+	if f.held {
+		request["scopes"] = f.scopes
+	}
+	if len(f.writers) > 0 { // no recorded writer is NULL, not the empty set
+		request["writers"] = f.writers
+	}
+	at := f.at
+	if at.IsZero() { // the binder needs an instant; request.at stays NULL, and so does a now for resolved
+		at = time.Unix(0, 0)
+	} else {
+		request["at"] = at.UTC().Format(time.RFC3339Nano)
+	}
+	field := func(name, kind string) z0.FieldInfo { return z0.FieldInfo{Name: name, Kind: kind} }
+	return z0.Env{At: at, Mode: z0.ModeScope, Slots: map[string]z0.Slot{
+		z0.SubjectSlot: {Fields: fieldInfos(res)},
+		"actor": {Rec: actor, Fields: []z0.FieldInfo{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
+			field("writer", "string"), field("writer_via", "string")}},
+		"request": {Rec: request, Fields: []z0.FieldInfo{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
+			field("handler", "string"), field("handler_value", "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
+			field("writers", "[]string")}},
+	}}
 }
 
-// val resolves a value of a cell: a literal, a reference or an offset of the instant of the request; ok is false when it is NULL.
-func (f facts) val(v Value) (any, bool) {
-	switch {
-	case v.Ref != "":
-		return f.ref(v.Ref)
-	case v.Now != "":
-		d, err := time.ParseDuration(v.Now)
-		return f.at.Add(d), err == nil && !f.at.IsZero()
-	}
-	return v.Lit, v.Lit != nil
+// resolved says whether every value of the cell is not NULL for the request of env.
+func (f facts) resolved(env z0.Env, c Cell) bool {
+	return !slices.ContainsFunc(c.Vals, func(v Value) bool {
+		slot, field, _ := strings.Cut(strings.TrimPrefix(v.Ref, "$"), ".")
+		return v.Ref != "" && env.Slots[slot].Rec[field] == nil || v.Now != "" && f.at.IsZero()
+	})
 }
 
-// rcell is a cell with its values resolved against a request and its sugar expanded: ne and not_in are an in over the closed domain of the
-// RUNNING catalogue (never a list kept at save), the action "read" is get and list, and unknown says a value was NULL (no actor).
-type rcell struct {
-	col     col
-	op      string
-	vals    []any
-	unknown bool
-}
-
-func (f facts) resolve(cc col, c Cell) rcell {
-	rc := rcell{col: cc, op: c.Op}
-	for _, v := range c.Vals {
-		x, ok := f.val(v)
-		if !ok {
-			rc.unknown = true
-			return rc
-		}
-		rc.vals = append(rc.vals, x)
-	}
-	domain := cc.domain
-	if cc.Source == srcRequest && cc.Field == "action" { // "read" is the name of a get and a list together
-		var vals []any
-		for _, x := range rc.vals {
-			if x == "read" {
-				vals = append(vals, "get", "list")
-			} else {
-				vals = append(vals, x)
-			}
-		}
-		if rc.op == OpEq && len(vals) != 1 {
-			rc.op = OpIn
-		}
-		rc.vals = vals
-		domain = slices.DeleteFunc(slices.Clone(domain), func(s string) bool { return s == "read" })
-	}
-	if c.Op == OpNe || c.Op == OpNotIn {
-		out := map[string]bool{}
-		for _, x := range rc.vals {
-			out[fmt.Sprint(x)] = true
-		}
-		rc.op, rc.vals = OpIn, nil
-		for _, dv := range domain {
-			if !out[dv] {
-				rc.vals = append(rc.vals, typed(cc.kind, dv))
-			}
-		}
-	}
-	return rc
-}
-
-// typed is a value of a closed domain as the column's kind writes it: a boolean column's domain is "true" and "false".
-func typed(kind, s string) any {
-	if kind == "bool" {
-		return s == "true"
-	}
-	return s
-}
-
-// h3 is the value of the cell on x, a NULL being nil: an in of no value is false whatever x is, a NULL x or a NULL reference is unknown.
-func (rc rcell) h3(x any) tri {
-	switch {
-	case rc.unknown:
-		return triUnknown
-	case rc.op == OpIn && len(rc.vals) == 0:
-		return triFalse
-	case x == nil:
-		return triUnknown
-	}
-	k := rc.col.kind
-	has := func(f func(int) bool) tri { // a pair that cannot be compared is unknown: it fires a deny row, and fails an allow row
-		out := triFalse
-		for _, v := range rc.vals {
-			c, ok := order(k, x, v)
-			switch {
-			case !ok:
-				out = max(out, triUnknown)
-			case f(c):
-				return triTrue
-			}
-		}
-		return out
-	}
-	switch rc.op {
-	case OpEq, OpIn:
-		return has(func(c int) bool { return c == 0 })
-	case OpLt:
-		return has(func(c int) bool { return c < 0 })
-	case OpLte:
-		return has(func(c int) bool { return c <= 0 })
-	case OpGt:
-		return has(func(c int) bool { return c > 0 })
-	case OpGte:
-		return has(func(c int) bool { return c >= 0 })
+// desugar is the cell of the table format as the nodes of a [z0.Condition] on field, all of which it asks: between is a gte and a lte, the
+// action "read" is get and list, includes_actor is that the writers have either id of the requester.
+func desugar(cc col, c Cell, field string) []any {
+	one := func(op string, v any) any { return map[string]any{"field": field, op: v} }
+	val := func(v Value) json.RawMessage { return v.json() }
+	switch c.Op {
+	case OpExists:
+		rel, ref, _ := strings.Cut(cc.Field, ".")
+		return []any{existsNode(rel, ref, c.Where)}
+	case OpIncludesActor:
+		writers := func(ref string) any { return one(OpHas, map[string]string{"ref": ref}) }
+		return []any{map[string]any{"any": []any{writers("$actor.writer"), writers("$actor.writer_via")}}}
 	case OpBetween:
-		lo, ok1 := order(k, x, rc.vals[0])
-		hi, ok2 := order(k, x, rc.vals[1])
-		switch {
-		case ok1 && ok2 && lo >= 0 && hi <= 0:
-			return triTrue
-		case ok1 && lo < 0, ok2 && hi > 0:
-			return triFalse
-		case !ok1 || !ok2:
-			return triUnknown
-		}
-		return triFalse
+		return []any{one(OpGte, val(c.Vals[0])), one(OpLte, val(c.Vals[1]))}
 	}
-	return triFalse
-}
-
-// order compares a value of a record or a request with a value of a cell as the column's kind orders them; ok is false when they are not
-// comparable (the cell is then false). Numbers and decimals compare as exact fractions, instants as instants, the rest as the text.
-func order(kind string, x, v any) (int, bool) {
-	switch kind {
-	case "int", "decimal":
-		a, b := rat(x), rat(v)
-		if a == nil || b == nil {
-			return 0, false
-		}
-		return a.Cmp(b), true
-	case "time":
-		a, b := instant(x), instant(v)
-		if a.IsZero() || b.IsZero() {
-			return 0, false
-		}
-		return a.Compare(b), true
-	case "bool":
-		a, ok1 := x.(bool)
-		b, ok2 := v.(bool)
-		if !ok1 || !ok2 {
-			return 0, false
-		}
-		if a == b {
-			return 0, true
-		}
-		return 1, true
-	}
-	a, ok1 := x.(string)
-	b, ok2 := v.(string)
-	if !ok1 || !ok2 {
-		return 0, false
-	}
-	return cmp.Compare(a, b), true
-}
-
-// rat reads a number as an exact fraction: a json.Number or a decimal string as the stores give them, and every Go integer and float a
-// hand-built record may hold. Anything else (a NaN, a list, a struct) is not a number: nil.
-func rat(x any) *big.Rat {
-	r := new(big.Rat)
-	switch n := x.(type) {
-	case json.Number:
-		return ratOf(r, n.String())
-	case string:
-		return ratOf(r, n)
-	case int:
-		return r.SetInt64(int64(n))
-	case int8:
-		return r.SetInt64(int64(n))
-	case int16:
-		return r.SetInt64(int64(n))
-	case int32:
-		return r.SetInt64(int64(n))
-	case int64:
-		return r.SetInt64(n)
-	case uint:
-		return r.SetUint64(uint64(n))
-	case uint8:
-		return r.SetUint64(uint64(n))
-	case uint16:
-		return r.SetUint64(uint64(n))
-	case uint32:
-		return r.SetUint64(uint64(n))
-	case uint64:
-		return r.SetUint64(n)
-	case float32:
-		return r.SetFloat64(float64(n)) // nil for a NaN or an infinity
-	case float64:
-		return r.SetFloat64(n)
-	}
-	return nil
-}
-
-func ratOf(r *big.Rat, s string) *big.Rat {
-	if _, ok := r.SetString(s); !ok {
-		return nil
-	}
-	return r
-}
-
-func instant(x any) time.Time {
-	switch t := x.(type) {
-	case time.Time:
-		return t
-	case string:
-		if v, err := time.Parse(time.RFC3339Nano, t); err == nil {
-			return v
+	vals, read := []json.RawMessage{}, false
+	for _, v := range c.Vals {
+		if isAction(cc) && v.Lit == "read" {
+			vals, read = append(vals, val(Value{Lit: "get"}), val(Value{Lit: "list"})), true
+		} else {
+			vals = append(vals, val(v))
 		}
 	}
-	return time.Time{}
-}
-
-// meets is true when the two lists of ids have one in common.
-func meets(a, b []string) bool {
-	return slices.ContainsFunc(a, func(x string) bool { return slices.Contains(b, x) })
-}
-
-// requestTri judges a cell of a $request or $actor column, once, in Go. The writers cell cannot be judged (it is unknown) with no
-// requester ids or no recorded writers: a deny row then fires, and an allow row does not match.
-func (f facts) requestTri(cc col, c Cell) tri {
-	if cc.kind == "writers" {
-		switch {
-		case len(f.ids) == 0 || len(f.writers) == 0:
-			return triUnknown
-		case meets(f.ids, f.writers):
-			return triTrue
-		}
-		return triFalse
-	}
-	if cc.kind == kindSet {
-		return f.setTri(cc, c)
-	}
-	var x any
 	switch {
-	case cc.Source == srcActor && cc.Field == "present":
-		x = f.present
-	case cc.Source == srcActor && cc.Field == "direct": // known for a present actor (the empty chain is direct), NULL with no actor
-		if f.present {
-			x = len(f.via) == 0
-		}
-	case cc.Source == srcActor:
-		if f.actor != "" {
-			x = f.actor
-		}
-	case cc.Field == "action":
-		x = f.action
-	case cc.Field == "kind":
-		x = f.kind
-	case cc.Field == "token":
-		if f.token != "" {
-			x = f.token
-		}
-	case cc.Field == "anonymous":
-		x = f.anonymous
-	case cc.Field == "internal":
-		x = f.internal
-	case cc.Field == "handler":
-		x = f.handler // "" for a request through no handler: a value, as internal is, never NULL
-	case cc.Field == "at":
-		if !f.at.IsZero() {
-			x = f.at
-		}
+	case c.Op == OpIn || c.Op == OpNotIn:
+		return []any{one(c.Op, vals)}
+	case read && c.Op == OpEq:
+		return []any{one(OpIn, vals)}
+	case read && c.Op == OpNe:
+		return []any{one(OpNotIn, vals)}
 	}
-	return f.resolve(cc, c).h3(x)
+	return []any{one(c.Op, vals[0])}
 }
 
-// setTri judges has and lacks of a constant on a set source. The set is NULL (unknown) when it is absent: the scopes of a request with no token,
-// the chain of a request with no actor; a known set answers, the empty one included (has is false, lacks is true).
-func (f facts) setTri(cc col, c Cell) tri {
-	known, set := f.held, f.scopes
-	if cc.Source == srcActor {
-		known, set = f.present, f.via
+// parseCell is the cell as the shared conditions it stands for, all of which must hold. A column of the request or the actor is the left
+// side $request.f or $actor.f, a record column is the field named by prefix and its name.
+func parseCell(cc col, c Cell, prefix string) ([]z0.Condition, error) {
+	field := prefix + cc.Field
+	switch {
+	case cc.Source == srcRequest && cc.Field == "handler": // the column reads "" for a request through no handler, a value; the reference is NULL
+		field = "$request.handler_value"
+	case cc.Source == srcRequest || cc.Source == srcActor:
+		field = cc.Source + "." + cc.Field
 	}
-	x, _ := f.val(c.Vals[0])
-	if s, _ := x.(string); !known || s == "" {
-		return triUnknown
+	var out []z0.Condition
+	for _, n := range desugar(cc, c, field) {
+		b, err := json.Marshal(n)
+		if err != nil {
+			return nil, err
+		}
+		cond, err := z0.ParseCondition(b)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, cond)
 	}
-	in := slices.Contains(set, x.(string))
-	if in == (c.Op == OpHas) {
-		return triTrue
+	return out, nil
+}
+
+// null is the constant NULL of a bound condition, which no constructor of a [z0.Filter] writes: it is asked of the binder.
+var null = func() z0.Filter {
+	c, err := z0.ParseCondition([]byte(`{"field":"$actor.id","eq":""}`))
+	if err != nil {
+		panic(err)
 	}
-	return triFalse
+	f, err := c.Bind(facts{}.env(Resource{}))
+	if err != nil {
+		panic(err)
+	}
+	return f
+}()
+
+// constant reads a bound condition that is TRUE, FALSE or NULL; ok is false for one a record decides.
+func constant(f z0.Filter) (v tri, ok bool) {
+	switch {
+	case reflect.DeepEqual(f, z0.All()):
+		return triTrue, true
+	case reflect.DeepEqual(f, z0.Any()):
+		return triFalse, true
+	case reflect.DeepEqual(f, null):
+		return triUnknown, true
+	}
+	return triUnknown, false
 }
 
 // An Answer is the verdict of [Document.Eval]: Allow, the keys of the rows that decided (the allow rows that matched, or the deny rows that
@@ -442,6 +274,7 @@ type Answer struct {
 // Eval is the reference of the engine, the meaning the compiled [z0.Rule] must have: some enabled allow row of an enabled table of the
 // resource matches the request and the record, and no enforced deny row fires. A cell on NULL is unknown: it fails an allow row and fires a
 // deny row. rd answers the exists cells (nil when there are none). Rows and tables are sets: the order changes nothing.
+// rec is in the Record form, as a store gives it: a value of another shape under a record cell is an error.
 func (d Document) Eval(cat Catalogue, rd z0.Reader, req z0.Request, rec map[string]any) (Answer, error) {
 	return d.EvalWith(cat, rd, req, Credential{}, rec)
 }
@@ -460,7 +293,12 @@ func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Crede
 		a.Closed = closedReason(err, req.Resource)
 		return a, nil
 	}
+	if req.At.IsZero() { // as the compiled rule does
+		req.At = time.Now()
+	}
 	f := factsOf(req, res, cr)
+	env := f.env(res)
+	env.Slots["record"] = z0.Slot{Fields: fieldInfos(res), Rec: rec} // the record in hand: its columns and $record.f are constants
 	var allows, denies []string
 	for _, t := range tables {
 		if t.Disabled {
@@ -477,7 +315,7 @@ func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Crede
 				if !fires {
 					break
 				}
-				v, err := cellTri(f, cols[c.Column], c, rec, rd, cat, res)
+				v, err := cellTri(env, cols[c.Column], c, rec, rd, cat)
 				if err != nil {
 					return Answer{}, err
 				}
@@ -524,32 +362,39 @@ func columns(res Resource, t Table) map[string]col {
 	return cols
 }
 
-// cell judges one cell of a row on the record: the request cells from the request's facts, a record cell on the record's value, an exists
-// cell through the reader.
-func cellTri(f facts, cc col, c Cell, rec map[string]any, rd z0.Reader, cat Catalogue, res Resource) (tri, error) {
-	switch cc.Source {
-	case srcRequest, srcActor:
-		return f.requestTri(cc, c), nil
-	case srcRecord:
-		return f.resolve(cc, c).h3(rec[cc.Field]), nil
+// cellTri judges one cell of a row on the record in hand: the bind of its conditions folds to a constant, but for an exists, which asks the
+// reader.
+func cellTri(env z0.Env, cc col, c Cell, rec map[string]any, rd z0.Reader, cat Catalogue) (tri, error) {
+	if cc.Source != srcExists {
+		conds, err := parseCell(cc, c, "$record.")
+		if err != nil {
+			return triUnknown, err
+		}
+		out := triTrue
+		for _, cond := range conds {
+			filter, err := cond.Bind(env)
+			if err != nil {
+				return triUnknown, err
+			}
+			v, _ := constant(filter)
+			out = min(out, v)
+		}
+		return out, nil
 	}
 	if rd == nil {
 		return triUnknown, fmt.Errorf("policy: an exists cell needs a reader")
 	}
 	rel, ref, _ := strings.Cut(cc.Field, ".")
-	where := make([]json.RawMessage, len(c.Where))
-	copy(where, c.Where)
-	node, _ := json.Marshal(map[string]any{"all": where})
+	node, _ := json.Marshal(map[string]any{"all": c.Where})
 	cond, err := z0.ParseCondition(node)
 	if err != nil {
 		return triUnknown, err
 	}
 	id, _ := rec["id"].(string)
 	// the record in hand is a slot of the bind: {"ref": "$record.f"} is its value, a NULL one a condition no record meets
-	filter, err := cond.Bind(z0.Env{At: f.at, Mode: z0.ModeScope, Slots: map[string]z0.Slot{
-		z0.SubjectSlot: {Fields: fieldInfos(cat[rel])}, "actor": {Fields: []z0.FieldInfo{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": nilIfEmpty(f.actor)}},
-		"record": {Fields: fieldInfos(res), Rec: rec},
-	}})
+	env.Slots = maps.Clone(env.Slots)
+	env.Slots[z0.SubjectSlot] = z0.Slot{Fields: fieldInfos(cat[rel])}
+	filter, err := cond.Bind(env)
 	if err != nil {
 		return triUnknown, err
 	}
@@ -565,11 +410,4 @@ func cellTri(f facts, cc col, c Cell, rec map[string]any, rd z0.Reader, cat Cata
 		return triTrue, nil
 	}
 	return triFalse, nil
-}
-
-func nilIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }

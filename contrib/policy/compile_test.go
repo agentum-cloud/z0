@@ -130,9 +130,9 @@ func catalogueWith(w *world, edit func(*Resource)) Catalogue {
 	return cat
 }
 
-// ne is expanded over the domain of the RUNNING catalogue: the same document compiled against a catalogue that lists another domain
-// denies another set.
-func TestCompileNeIsExpandedOverTheRunningCatalogue(t *testing.T) {
+// ne is the <> of the store, never an in over the domain of a catalogue: a record whose value the running catalogue no longer lists is
+// still not "open", so the deny row holds on it.
+func TestCompileNeIsNotExpandedOverACatalogue(t *testing.T) {
 	w := seeded(t)
 	doc := itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("not-open", "deny", listAll+`,"status":{"ne":"open"}`)))
 	w.install(doc)
@@ -143,7 +143,7 @@ func TestCompileNeIsExpandedOverTheRunningCatalogue(t *testing.T) {
 		r.Fields["status"] = f
 	})
 	w.installIn(old, doc)
-	same(t, "a domain without closed", w.visible("ann"), "b", "c")
+	same(t, "a domain without closed", w.visible("ann"), "b")
 }
 
 // disabled and mode: audit change no decision; an audit row is named in the trace.
@@ -525,9 +525,8 @@ func TestCompileTheWritersCellAcceptsAnyActionCellThatExcludesTheReads(t *testin
 	}
 }
 
-// Eval reads every number a Go program holds and fails closed on what it cannot read: a value of a type it does not know is UNKNOWN, so a
-// deny row fires on it and an allow row does not match.
-func TestCompileEvalReadsGoNumbersAndFailsClosedOnTheRest(t *testing.T) {
+// Eval reads a record in the Record form, as the store gives it.
+func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 	cat := itemCatalogue(t)
 	deny, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("big", "deny", listAll+`,"amount":{"gt":5}`)))))
 	allow, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("big", "allow", listAll+`,"amount":{"between":[5,10]}`)))))
@@ -536,26 +535,26 @@ func TestCompileEvalReadsGoNumbersAndFailsClosedOnTheRest(t *testing.T) {
 		amount     any
 		denied, ok bool // the deny row fires; the allow row matches
 	}{
-		"int":              {9, true, true},
-		"int64":            {int64(9), true, true},
-		"uint16":           {uint16(9), true, true},
-		"float64":          {float64(9), true, true},
-		"float32":          {float32(9), true, true},
-		"json.Number":      {json.Number("9"), true, true},
-		"a decimal string": {"9.0", true, true},
-		"a small int":      {3, false, false},
-		"a small float":    {2.5, false, false},
-		"a NaN":            {math.NaN(), true, false},
-		"a list":           {[]any{}, true, false},
-		"a struct":         {struct{}{}, true, false},
-		"a word":           {"nine", true, false},
-		"a bool":           {true, true, false},
+		"int":         {9, true, true},
+		"int64":       {int64(9), true, true},
+		"json.Number": {json.Number("9"), true, true},
+		"a small int": {3, false, false},
+		"NULL":        {nil, true, false},
 	} {
 		rec := map[string]any{"amount": c.amount}
 		a, err := deny.Eval(cat, nil, req, rec)
 		b, err2 := allow.Eval(cat, nil, req, rec)
 		if err != nil || err2 != nil || a.Allow == c.denied || b.Allow != c.ok {
 			t.Fatalf("%s: deny doc %+v, allow doc %+v %v %v", name, a, b, err, err2)
+		}
+	}
+	// a value of another shape is no record of the store: an error and no answer, as z0.Match gives
+	for _, v := range []any{uint16(9), float64(9), math.NaN(), "nine", true, []any{}, struct{}{}} {
+		rec := map[string]any{"amount": v}
+		a, err := deny.Eval(cat, nil, req, rec)
+		b, err2 := allow.Eval(cat, nil, req, rec)
+		if err == nil || err2 == nil || a.Allow || b.Allow {
+			t.Fatalf("%T %v: deny doc %+v, allow doc %+v %v %v", v, v, a, b, err, err2)
 		}
 	}
 }

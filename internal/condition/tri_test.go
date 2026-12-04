@@ -24,6 +24,7 @@ func TestFoldSoundAndClosed(t *testing.T) {
 		Subject:   {Fields: []Field{{Name: "amount", Kind: "int"}}},
 		"request": {Fields: decl, Rec: map[string]any{"kind": "agent", "n": json.Number("5"), "writers": []string{"a", "b"}, "empty": []any{}}},
 		"actor":   {Fields: decl, Rec: map[string]any{"id": "a"}},
+		"record":  {Fields: decl, Rec: map[string]any{"id": "a"}}, // a record in hand: $record.f folds as $actor.f does
 	}}
 	yes, no, null := model.CondAll(), model.CondAny(), model.CondTri(model.TriUnknown)
 	amount := model.CondCmp("amount", model.Gt, json.Number("1"))
@@ -32,6 +33,8 @@ func TestFoldSoundAndClosed(t *testing.T) {
 	T, F, N := atom("$request.kind", "eq", `"agent"`), atom("$request.kind", "ne", `"agent"`), atom("$request.none", "eq", `"x"`)
 	for doc, want := range map[string]model.Cond{
 		T: yes, F: no, N: null,
+		atom("$record.id", "eq", `{"ref":"$actor.id"}`):          yes,
+		atom("$record.none", "eq", `"x"`):                        null,
 		atom("$request.none", "eq", "null"):                      yes,
 		atom("$request.none", "ne", "null"):                      no,
 		atom("$request.kind", "ne", "null"):                      yes,
@@ -67,7 +70,7 @@ func TestFoldSoundAndClosed(t *testing.T) {
 		if again, err := ParseNode(canon); err != nil || !reflect.DeepEqual(again, n) {
 			t.Errorf("%s: the canonical form %s does not parse back (%v)", doc, canon, err)
 		}
-		if err := n.Check(map[string][]Field{Subject: env.Slots[Subject].Fields, "request": decl, "actor": decl}, ModeFlow); err != nil {
+		if err := n.Check(map[string][]Field{Subject: env.Slots[Subject].Fields, "request": decl, "actor": decl, "record": decl}, ModeFlow); err != nil {
 			t.Fatalf("%s: Check: %v", doc, err)
 		}
 		if got, err := n.Bind(env); err != nil || !reflect.DeepEqual(got, want) {

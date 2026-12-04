@@ -290,7 +290,7 @@ func literalSet(cc col, vals []Value) []string {
 	return out
 }
 
-// complement is what ne and not_in leave of the closed domain of the column, the same set the compile expands them to.
+// complement is what ne and not_in leave of the closed domain of the column.
 func complement(cc col, vals []Value) []string {
 	in := literalSet(cc, vals)
 	var out []string
@@ -387,7 +387,12 @@ func checkCell(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col, na
 		}
 	}
 	// the shared parser and check: the cell as a condition of the record's field
-	node, err := condition(c, cc.Field)
+	nodes := desugar(cc, c, cc.Field)
+	var n any = map[string]any{"all": nodes}
+	if len(nodes) == 1 {
+		n = nodes[0]
+	}
+	node, err := json.Marshal(n)
 	if err != nil {
 		bad(FaultBadValue, "%v", err)
 		return
@@ -441,34 +446,6 @@ func numbers(vs []Value) (lo, hi float64, ok bool) {
 	x, e1 := a.Float64()
 	y, e2 := b.Float64()
 	return x, y, e1 == nil && e2 == nil
-}
-
-// condition is the JSON of a cell as the condition of a field: ne and not_in are eq and in (their column is closed, so the parser
-// types the values the same), between is a gte and an lte.
-func condition(c Cell, field string) ([]byte, error) {
-	val := func(v Value) json.RawMessage { return v.json() }
-	one := func(op string, v Value) map[string]any { return map[string]any{"field": field, op: val(v)} }
-	list := func() []json.RawMessage {
-		out := make([]json.RawMessage, len(c.Vals))
-		for i, v := range c.Vals {
-			out[i] = val(v)
-		}
-		return out
-	}
-	var n any
-	switch c.Op {
-	case OpEq, OpNe:
-		n = one(OpEq, c.Vals[0])
-	case OpLt, OpLte, OpGt, OpGte:
-		n = one(c.Op, c.Vals[0])
-	case OpIn, OpNotIn:
-		n = map[string]any{"field": field, "in": list()}
-	case OpBetween:
-		n = map[string]any{"all": []any{one(OpGte, c.Vals[0]), one(OpLte, c.Vals[1])}}
-	default:
-		return nil, fmt.Errorf("no operator %q", c.Op)
-	}
-	return json.Marshal(n)
 }
 
 // checkExists: an exists cell is on an allow row only (a deny row reads no data), and its column names resource.ref of a resource of the

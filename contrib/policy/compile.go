@@ -20,8 +20,8 @@ import (
 	"github.com/agentum-cloud/z0/lifecycle"
 )
 
-// Hash is the digest of the catalogue: the version of a check keeps it, and a version checked against another one still compiles (a ne is
-// expanded over the running domain) with the health line [StaleCatalogue].
+// Hash is the digest of the catalogue: the version of a check keeps it, and a version checked against another one still compiles with the
+// health line [StaleCatalogue].
 func (c Catalogue) Hash() string {
 	b, _ := json.Marshal(c) // maps are written in key order: the same catalogue, the same bytes
 	sum := sha256.Sum256(b)
@@ -50,7 +50,8 @@ type plan struct {
 	cat    Catalogue
 	tables []Table
 	cols   []map[string]col
-	closed string // why the resource answers Deny to every request
+	conds  map[*Cell][]z0.Condition // of the cells of tables
+	closed string                   // why the resource answers Deny to every request
 }
 
 // Compile turns the tables of doc into the Rule of each resource they name. A resource a row of which names what the running catalogue
@@ -70,6 +71,8 @@ func Compile(doc Document, cat Catalogue, checked string) *Compiled {
 		}
 		if err := (Document{Schema: 1, Tables: p.tables}).Validate(cat); err != nil || p.res.Name == "" { // the bounds of a scope are in it
 			p.closed = closedReason(err, name)
+		} else if err := p.parse(); err != nil {
+			p.closed = name + ": " + err.Error()
 		}
 		if p.closed != "" {
 			c.Health = append(c.Health, "closed: "+p.closed)
@@ -222,15 +225,22 @@ func (c *Compiled) everyToken(resource string, req z0.Request, ok func(*plan, fa
 
 // denyFires is whether an enforced deny row holds for f: none of its cells is unknown-sourced, unresolved or false.
 func (p *plan) denyFires(f facts) bool {
+	env := p.env(f)
 	for i, t := range p.tables {
 		if t.Disabled || t.Mode == audit {
 			continue
 		}
 		for _, r := range t.Rows {
-			if !r.Disabled && r.Effect == deny && r.Mode != audit && !slices.ContainsFunc(r.When, func(cell Cell) bool {
-				cc := p.cols[i][cell.Column]
-				return !knownCell(cc) || f.resolve(cc, cell).unknown || f.requestTri(cc, cell) == triFalse
-			}) {
+			if r.Disabled || r.Effect != deny || r.Mode == audit {
+				continue
+			}
+			j := 0
+			for ; j < len(r.When); j++ {
+				if v, ok := p.known(env, f, p.cols[i][r.When[j].Column], &r.When[j]); !ok || v == triFalse {
+					break
+				}
+			}
+			if j == len(r.When) {
 				return true
 			}
 		}
@@ -240,15 +250,22 @@ func (p *plan) denyFires(f facts) bool {
 
 // allowMayMatch is whether an allow row of an enabled table may match f: none of its cells is one the request alone makes false.
 func (p *plan) allowMayMatch(f facts) bool {
+	env := p.env(f)
 	for i, t := range p.tables {
 		if t.Disabled {
 			continue
 		}
 		for _, r := range t.Rows {
-			if !r.Disabled && r.Effect != deny && !slices.ContainsFunc(r.When, func(cell Cell) bool {
-				cc := p.cols[i][cell.Column]
-				return knownCell(cc) && !f.resolve(cc, cell).unknown && f.requestTri(cc, cell) == triFalse
-			}) {
+			if r.Disabled || r.Effect == deny {
+				continue
+			}
+			j := 0
+			for ; j < len(r.When); j++ {
+				if v, ok := p.known(env, f, p.cols[i][r.When[j].Column], &r.When[j]); ok && v == triFalse {
+					break
+				}
+			}
+			if j == len(r.When) {
 				return true
 			}
 		}
@@ -275,7 +292,7 @@ func (p *plan) gather(req z0.Request, cr Credential) (as, ds [][]z0.Filter, tr T
 			if !isDeny && !fa.fieldsOK(r) {
 				continue
 			}
-			atoms, held, err := p.row(env, fa, p.cols[i], r, isDeny)
+			atoms, held, err := p.row(env, p.cols[i], r, isDeny)
 			if err != nil {
 				return nil, nil, tr, err
 			}
@@ -329,70 +346,36 @@ func union(rows [][]z0.Filter) (z0.Filter, bool) {
 	return z0.Any(fs...), false
 }
 
-// row judges the request cells of a row and gives the filters of its record cells. For an allow row ok means every request cell holds and
-// every cell can be judged; for a deny row, that no cell is false: a record cell that cannot be judged (a reference with no actor) is
-// UNKNOWN, FOLDED here: an allow row with it is dropped, a deny row fires on it, and it is never bound to an empty In.
-func (p *plan) row(env z0.Env, f facts, cols map[string]col, r Row, isDeny bool) (atoms []z0.Filter, ok bool, err error) {
-	for _, c := range r.When {
-		cc := cols[c.Column]
-		switch cc.Source {
-		case srcRequest, srcActor:
-			if v := f.requestTri(cc, c); v == triFalse || v == triUnknown && !isDeny {
+// row binds the cells of a row and gives the filters its record cells leave: a cell the request alone decides folds to TRUE, FALSE or NULL
+// here. For an allow row ok means every constant is TRUE; for a deny row, that none is FALSE: a NULL is dropped from a deny row, which
+// Kleene's logic reads the same under z0.Unless, and a row of constants only then fires on every record.
+func (p *plan) row(env z0.Env, cols map[string]col, r Row, isDeny bool) (atoms []z0.Filter, ok bool, err error) {
+	for i := range r.When {
+		fs, err := p.cell(env, cols[r.When[i].Column], &r.When[i])
+		if err != nil {
+			return nil, false, err
+		}
+		for _, fl := range fs {
+			switch v, known := constant(fl); {
+			case !known:
+				atoms = append(atoms, fl)
+			case v == triFalse || v == triUnknown && !isDeny:
 				return nil, false, nil
 			}
-		case srcExists:
-			fl, err := p.existsFilter(env, c, cc)
-			if err != nil {
-				return nil, false, err
-			}
-			atoms = append(atoms, fl)
-		default:
-			rc := f.resolve(cc, c)
-			if rc.unknown { // folded
-				if !isDeny {
-					return nil, false, nil
-				}
-				continue
-			}
-			if rc.op == OpIn && len(rc.vals) == 0 { // an in of no value holds for no record, even a NULL one
-				return nil, false, nil
-			}
-			fs, err := p.recordFilters(env, cc, c, rc)
-			if err != nil {
-				return nil, false, err
-			}
-			atoms = append(atoms, fs...)
 		}
 	}
 	return atoms, true, nil
 }
 
-// recordFilters is a record cell as the conditions of the shared binder: ne and not_in as the in of the expansion, between as a gte and a lte.
-func (p *plan) recordFilters(env z0.Env, cc col, c Cell, rc rcell) ([]z0.Filter, error) {
-	cells := []Cell{c}
-	switch c.Op {
-	case OpNe, OpNotIn:
-		vals := make([]Value, len(rc.vals))
-		for i, x := range rc.vals {
-			vals[i] = Value{Lit: x}
-		}
-		cells = []Cell{{Column: c.Column, Op: OpIn, Vals: vals}}
-		if len(vals) == 1 { // a boolean's complement is one value, and a bool takes no in
-			cells[0].Op = OpEq
-		}
-	case OpBetween:
-		cells = []Cell{{Column: c.Column, Op: OpGte, Vals: c.Vals[:1]}, {Column: c.Column, Op: OpLte, Vals: c.Vals[1:]}}
+// cell binds the conditions of a cell, which Compile parsed: all of them must hold.
+func (p *plan) cell(env z0.Env, cc col, c *Cell) ([]z0.Filter, error) {
+	if cc.Source == srcExists {
+		rel, _, _ := strings.Cut(cc.Field, ".")
+		env.Slots = maps.Clone(env.Slots)
+		env.Slots[z0.ExistsSlot(rel)] = z0.Slot{Fields: fieldInfos(p.cat[rel])}
 	}
 	var out []z0.Filter
-	for _, x := range cells {
-		node, err := condition(x, cc.Field)
-		if err != nil {
-			return nil, err
-		}
-		cond, err := z0.ParseCondition(node)
-		if err != nil {
-			return nil, err
-		}
+	for _, cond := range p.conds[c] {
 		fl, err := cond.Bind(env)
 		if err != nil {
 			return nil, err
@@ -402,37 +385,43 @@ func (p *plan) recordFilters(env z0.Env, cc col, c Cell, rc rcell) ([]z0.Filter,
 	return out, nil
 }
 
-func (p *plan) existsFilter(env z0.Env, c Cell, cc col) (z0.Filter, error) {
-	rel, ref, _ := strings.Cut(cc.Field, ".")
-	node, _ := json.Marshal(existsNode(rel, ref, c.Where))
-	cond, err := z0.ParseCondition(node)
+// parse reads every cell of the tables into the conditions it stands for, once.
+func (p *plan) parse() error {
+	p.conds = map[*Cell][]z0.Condition{}
+	for i, t := range p.tables {
+		for _, r := range t.Rows {
+			for j := range r.When {
+				conds, err := parseCell(p.cols[i][r.When[j].Column], r.When[j], "")
+				if err != nil {
+					return err
+				}
+				p.conds[&r.When[j]] = conds // the rows of a plan share their cells: the address is the cell's
+			}
+		}
+	}
+	return nil
+}
+
+// known is a cell the request alone decides, judged; ok is false for another cell, or one with a value that is NULL for this request.
+func (p *plan) known(env z0.Env, f facts, cc col, c *Cell) (v tri, ok bool) {
+	if !knownCell(cc) {
+		return triUnknown, false
+	}
+	fs, err := p.cell(env, cc, c)
 	if err != nil {
-		return z0.Filter{}, err
+		return triUnknown, false
 	}
-	slots := maps.Clone(env.Slots)
-	slots[z0.ExistsSlot(rel)] = z0.Slot{Fields: fieldInfos(p.cat[rel])}
-	return cond.Bind(z0.Env{At: env.At, Mode: env.Mode, Slots: slots})
+	v = triTrue
+	for _, fl := range fs {
+		x, _ := constant(fl)
+		v = min(v, x)
+	}
+	return v, f.resolved(env, *c)
 }
 
-// env is what the binder reads of the request: $actor.id, $request.* and the fields of the record and of the resources an exists asks.
-func (p *plan) env(f facts) z0.Env {
-	rec := map[string]any{"action": f.action, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler}
-	if f.kind != "" {
-		rec["kind"] = f.kind
-	}
-	if !f.at.IsZero() {
-		rec["at"] = f.at.UTC().Format(time.RFC3339Nano)
-	}
-	slots := map[string]z0.Slot{
-		z0.SubjectSlot: {Fields: fieldInfos(p.res)},
-		"actor":        {Fields: []z0.FieldInfo{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": nilIfEmpty(f.actor)}},
-		"request": {Fields: []z0.FieldInfo{{Name: "action", Kind: "string"}, {Name: "kind", Kind: "string"}, {Name: "anonymous", Kind: "bool"},
-			{Name: "internal", Kind: "bool"}, {Name: "handler", Kind: "string"}, {Name: "at", Kind: "time"}}, Rec: rec},
-	}
-	return z0.Env{At: f.at, Mode: z0.ModeScope, Slots: slots}
-}
+// env is what the binder reads of the request: see facts.env.
+func (p *plan) env(f facts) z0.Env { return f.env(p.res) }
 
-// Cache keeps the Compiled of each version by its id: a version is immutable, so a hit is always right, and a retry of a transaction that
 // re-reads the head finds the version it names already compiled.
 type Cache struct {
 	mu sync.Mutex

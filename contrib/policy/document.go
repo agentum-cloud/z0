@@ -63,8 +63,8 @@ type Row struct {
 	Mode                    string
 }
 
-// Cell ops. Between is stored as written and compiled to gte and lte; Ne and NotIn are expanded at compile time over the closed
-// domain of the column in the running catalogue; IncludesActor is the cell of the writers column; Has and Lacks are the cells of a set
+// Cell ops. A cell is stored as written and compiled to the shared conditions of core (between is a gte and a lte, the action "read" is
+// get and list); Ne and NotIn are for a column with a closed domain; IncludesActor is the cell of the writers column; Has and Lacks are the cells of a set
 // column ($request.scopes, $actor.via) and take one value.
 const (
 	OpEq, OpNe, OpIn, OpNotIn            = "eq", "ne", "in", "not_in"
