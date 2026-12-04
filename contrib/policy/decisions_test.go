@@ -20,7 +20,9 @@ type Refund struct{ z0.Schema }
 func (Refund) Fields() []z0.Field {
 	return []z0.Field{z0.Int("amount"), z0.Enum("status").Values("pending", "approved").Default("pending").Filter()}
 }
-func (Refund) Moves() []z0.Move { return []z0.Move{z0.MoveTo("approve", "status", "approved").From("pending")} }
+func (Refund) Moves() []z0.Move {
+	return []z0.Move{z0.MoveTo("approve", "status", "approved").From("pending")}
+}
 
 type RefundApproval struct{ z0.Schema }
 
@@ -56,15 +58,21 @@ func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 // want sends the request, with the ETag of the record for a path to one, and demands the status and each text in the answer.
 func (a decisionsAPI) want(status int, method, path, body string, texts ...string) map[string]any {
 	a.t.Helper()
+	return a.by("ann", status, method, path, body, texts...)
+}
+
+// by is want for the holder of the token tok.
+func (a decisionsAPI) by(tok string, status int, method, path, body string, texts ...string) map[string]any {
+	a.t.Helper()
 	var hdr []string
 	if method == "PATCH" || method == "DELETE" || strings.Count(path, "/") == 3 {
 		record := strings.Join(strings.Split(path, "/")[:3], "/")
-		_, _, h := send(a.t, "ann", "GET", a.url+record, "")
+		_, _, h := send(a.t, tok, "GET", a.url+record, "")
 		hdr = []string{"If-Match", h.Get("ETag")}
 	}
-	code, got, _ := send(a.t, "ann", method, a.url+path, body, hdr...)
+	code, got, _ := send(a.t, tok, method, a.url+path, body, hdr...)
 	if code != status {
-		a.t.Fatalf("%s %s %s: %d, want %d: %s", method, path, body, code, status, got)
+		a.t.Fatalf("%s: %s %s %s: %d, want %d: %s", tok, method, path, body, code, status, got)
 	}
 	for _, s := range texts {
 		if !strings.Contains(got, s) {

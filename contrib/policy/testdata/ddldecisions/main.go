@@ -15,7 +15,9 @@ func (Refund) Fields() []z0.Field {
 }
 
 // Moves is approve.
-func (Refund) Moves() []z0.Move { return []z0.Move{z0.MoveTo("approve", "status", "approved").From("pending")} }
+func (Refund) Moves() []z0.Move {
+	return []z0.Move{z0.MoveTo("approve", "status", "approved").From("pending")}
+}
 
 // RefundApproval is one approval of a refund.
 type RefundApproval struct{ z0.Schema }

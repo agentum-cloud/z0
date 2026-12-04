@@ -27,7 +27,7 @@ var allScopes = []string{
 func verify(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: allScopes, Audience: []string{aud, aud + "/mcp"}}
 	switch tok {
-	case "ann":
+	case "ann", "bob", "cal": // three persons
 	case "viaann":
 		p.Actor, p.Via = "ann", "bot"
 	case "bot":

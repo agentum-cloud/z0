@@ -1,0 +1,8 @@
+{
+ "inputs": [{"name": "approvals", "value": {"count": {"resource": "decision_approval", "where": {"all": [
+   {"field": "decision_version_id", "eq": {"ref": "$record.id"}},
+   {"field": "record_version", "eq": {"ref": "$old.version"}},
+   {"field": "created_by", "ne": {"ref": "$record.created_by"}}]}}}}],
+ "rows": [{"key": "another-must-approve", "when": {"all": [
+   {"field": "$request.action", "in": ["activate"]}, {"field": "$input.approvals", "lt": 1}]}, "then": {"effect": "deny"}}]
+}
