@@ -90,21 +90,14 @@ func denyLockOut(cat Catalogue, d Document, people []lifecycle.Present) []findin
 	return out
 }
 
-// checkRun is what a check adds to the lint: the lock-out of the document's meta rows, its cases and the grid. It reads nothing but its
+// checkRun is what a check adds to the faults: the lock-out of the document's meta rows and its cases. It reads nothing but its
 // arguments. people nil says no population was given: the lock-out is then not tested (the report says so), and an activation still needs one.
-func checkRun(cat Catalogue, schemas map[string]z0.Interface, draft, active []byte, people []lifecycle.Present, tested bool) (fs []finding, r runReport) {
+func checkRun(cat Catalogue, schemas map[string]z0.Interface, draft []byte, people []lifecycle.Present, tested bool) (fs []finding, r runReport) {
 	d, err := ParseDocument(draft)
 	if err != nil {
 		return nil, r
 	}
-	var old *Document
-	if len(active) > 0 {
-		if o, err := ParseDocument(active); err == nil && o.Validate(cat) == nil {
-			old = &o
-		}
-	}
 	fs, r.Cases = caseFindings(cat, d, schemas)
-	r.Grid = gridOf(cat, d, old)
 	r.LockOut = map[string]any{"tested": tested}
 	if tested {
 		r.LockOut["present"] = strconv.Itoa(len(people)) // a report holds no number: a JSON value of strings, lists and maps
@@ -117,6 +110,5 @@ func checkRun(cat Catalogue, schemas map[string]z0.Interface, draft, active []by
 // runReport is the members of the report that checkRun fills.
 type runReport struct {
 	Cases   []any
-	Grid    []any
 	LockOut map[string]any
 }

@@ -20,7 +20,7 @@ func TestTheLockOutReadsInternalAndHandlerAsAPersonSendsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, b := expandDoc(t, prov("settings-approval", map[string]any{"resource": "setting"}), prov("person-only", nil))
+	_, b := exampleDoc(t, "settings-approval", "person-only")
 	with := func(row map[string]any) Document {
 		return edit(t, b, func(m map[string]any) {
 			var rows any
@@ -28,7 +28,6 @@ func TestTheLockOutReadsInternalAndHandlerAsAPersonSendsThem(t *testing.T) {
 				t.Fatal(err)
 			}
 			m["meta"] = rows
-			delete(m, "templates")
 			for _, tb := range m["tables"].([]any) {
 				tb := tb.(map[string]any)
 				tb["columns"] = append(tb["columns"].([]any),

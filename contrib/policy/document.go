@@ -33,8 +33,6 @@ type Document struct {
 	// applying it): data of the version, a set of keys without qualifier. Absent or empty: no key is high impact under this version.
 	HighImpact []string
 	Cases      []Case
-	// Templates is where the tables came from, when a template made them: the tables stay the truth and this only informs (see [TemplateDrift]).
-	Templates []Provenance
 }
 
 // A Table decides one resource: its columns and its rows. A deny row wins over an allow row across every table of the resource; a
@@ -189,9 +187,6 @@ func ParseDocument(data []byte) (Document, error) {
 	d.HighImpact, _ = o.strs("high_impact", false, 200, 165)
 	if v, p, ok := o.get("cases"); ok {
 		d.Cases = readCases(&f, v, p)
-	}
-	if v, p, ok := o.get("templates"); ok {
-		d.Templates = readTemplates(&f, v, p)
 	}
 	o.done()
 	return d, f.err()

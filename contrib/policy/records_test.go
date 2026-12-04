@@ -434,14 +434,6 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 	}
 }
 
-func TestRecordsTheCheckReachesAnActorWhoActsThroughAnAgent(t *testing.T) {
-	colsD := strings.Replace(colsL, `{"key":"writers"`, `{"key":"direct","title":"D","source":"$actor","field":"direct"},{"key":"writers"`, 1)
-	doc := lintDoc(tbl("orders", "order", colsD, "["+rowL("a", `{"action":{"eq":"get"}}`, "allow")+","+rowL("d", `{"action":{"eq":"get"},"direct":{"eq":false}}`, "deny")+"]"))
-	fs := runLint(t, doc, "")
-	noFinding(t, fs, "deny_unused") // the deny row fires on a witness whose actor acts through an agent
-	oneFinding(t, fs, "cut")
-}
-
 // the relations instance: the related record is the one the record names (id = $record.<ref>), and a second condition holds the same value on both
 func TestRecordsAnExistsMayNameTheRelatedRecordByTheReferenceOfTheRecord(t *testing.T) {
 	cols := `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"o","title":"O","source":"exists","field":"order"}]`

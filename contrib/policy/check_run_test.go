@@ -99,7 +99,7 @@ func TestCheckRunMayLockOutBlocksUntilAcknowledged(t *testing.T) {
 func TestCheckRunAcknowledgeIsOnlyForAcknowledgeableCodesAndOnlyAtActivation(t *testing.T) {
 	act := z0.Request{Move: "activate"}
 	got, err := ackGuard(act, map[string]any{"acknowledge": []any{"widens", "may_lock_out", "may_lock_out", "case_failed", "lock_out", "null_denies"}})
-	if err != nil || !reflect.DeepEqual(got, []string{"may_lock_out", "widens"}) {
+	if err != nil || !reflect.DeepEqual(got, []string{"may_lock_out"}) {
 		t.Fatalf("only the acknowledgeable codes are kept: %v %v", got, err)
 	}
 	if got, _ := ackGuard(act, map[string]any{"acknowledge": []any{"case_failed", "lock_out"}}); len(got) != 0 {
@@ -122,24 +122,6 @@ func TestCheckRunAcknowledgeIsOnlyForAcknowledgeableCodesAndOnlyAtActivation(t *
 	rec := map[string]any{"acknowledge": []any{"may_lock_out"}}
 	if _, err := ackGuard(z0.Request{Move: "check", Old: map[string]any{}}, rec); err != nil || rec["acknowledge"] != nil {
 		t.Fatalf("a check keeps the old acknowledgement: %v %v", rec, err)
-	}
-}
-
-func TestCheckRunTheGateNamesEveryBlockingFindingItDoesNotAcknowledge(t *testing.T) {
-	st := &state{meta: toMeta(Meta{})}
-	f := func(code, sev string) any { return map[string]any{"code": code, "severity": sev, "pointer": "/x"} }
-	rep := map[string]any{"widening": "widens", "findings": []any{f("widens", sevBlocks), f("may_lock_out", sevBlocks), f("narrows", sevInforms)}}
-	err := gate(st, z0.Request{}, nil, rep, []string{"may_lock_out"})
-	if err == nil || !strings.Contains(err.Error(), "widens") || strings.Contains(err.Error(), "may_lock_out at") {
-		t.Fatalf("only the unacknowledged one is named: %v", err)
-	}
-	only := map[string]any{"widening": "pass", "findings": []any{f("may_lock_out", sevBlocks)}}
-	if err := gate(st, z0.Request{}, nil, only, nil); err == nil {
-		t.Fatal("a may_lock_out passed with no acknowledgement")
-	}
-	err = gate(st, z0.Request{}, nil, only, []string{"may_lock_out"})
-	if err == nil || !strings.Contains(err.Error(), "lists policy.acknowledge") {
-		t.Fatalf("acknowledged, with no class listing the move: the acknowledgement is refused: %v", err)
 	}
 }
 
@@ -173,46 +155,19 @@ func TestCheckRunACaseThatDisagreesWithTheCompiledRuleFails(t *testing.T) {
 	}
 }
 
-func TestCheckRunTheGridIsCutAtItsBoundAndEmptyWhenThereIsNothing(t *testing.T) {
-	cat := Catalogue{}
-	var tables []string
-	for i := 0; i < 80; i++ {
-		r := catalogue(t)["order"]
-		r.Name = fmt.Sprintf("r%d", i)
-		cat[r.Name] = r
-		tables = append(tables, tbl(fmt.Sprintf("t%d", i), r.Name, colsL, "[]"))
-	}
-	d, err := ParseDocument([]byte(lintDoc(tables...)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	g := gridOf(cat, d, nil)
-	last, _ := g[len(g)-1].(map[string]any)
-	if len(g) != maxGrid+1 || last["truncated"] != "true" {
-		t.Fatalf("a grid of %d cells is cut at %d and says so: %d, %v", 80*len(cat["r0"].Actions)*(len(Kinds)+1), maxGrid, len(g), last)
-	}
-	if g2 := gridOf(cat, d, nil); !reflect.DeepEqual(g, g2) {
-		t.Fatal("the grid is not the same twice")
-	}
-	empty, _ := ParseDocument([]byte(lintDoc()))
-	if g := gridOf(cat, empty, nil); len(g) != 0 {
-		t.Fatalf("a document with no table has an empty grid: %v", g)
-	}
-}
-
 func TestCheckRunWithNoPopulationTheLockOutIsNotTestedAndSaysSo(t *testing.T) {
 	cat := catalogue(t)
 	doc := []byte(orderDoc(rowL("r", `{"action":{"eq":"read"}}`, "allow")))
-	fs, r := checkRun(cat, nil, doc, nil, nil, false)
+	fs, r := checkRun(cat, nil, doc, nil, false)
 	if len(fs) != 0 || r.LockOut["tested"] != false {
 		t.Fatalf("%v %v", fs, r.LockOut)
 	}
 	// an empty population that was given is a lock-out: nobody is present to change anything
-	fs, r = checkRun(cat, nil, doc, nil, nil, true)
+	fs, r = checkRun(cat, nil, doc, nil, true)
 	if got := codesOf(fs); !reflect.DeepEqual(got, []string{"lock_out"}) || r.LockOut["tested"] != true {
 		t.Fatalf("%v %v", fs, r.LockOut)
 	}
-	again, r2 := checkRun(cat, nil, doc, nil, nil, true)
+	again, r2 := checkRun(cat, nil, doc, nil, true)
 	if !reflect.DeepEqual(fs, again) || !reflect.DeepEqual(r, r2) {
 		t.Fatal("the run is not deterministic")
 	}
@@ -358,5 +313,23 @@ func TestCheckRunTheSeedRefusesADocumentAWriterOfItsNextChangeWouldLockOut(t *te
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	if err := Seed(seedCtx(context.Background()), tx, []byte(docOf(`{"classes":{"ordinary":{"need":1,"moves":["policy.approve","policy.activate"]},"narrows":{"need":1,"moves":["policy.approve","policy.activate"]},"widens":{"need":2,"apart":true,"moves":["policy.approve","policy.activate"]},"meta":{"need":1,"moves":["policy.approve","policy.activate"]}}}`, `[`+rowA+`]`)), "first"); err == nil {
 		t.Fatal("seeded a document a writer of its next change would lock out")
+	}
+}
+
+func TestCheckRunTheGateNamesEveryBlockingFindingItDoesNotAcknowledge(t *testing.T) {
+	st := &state{meta: toMeta(Meta{})}
+	f := func(code, sev string) any { return map[string]any{"code": code, "severity": sev, "pointer": "/x"} }
+	rep := map[string]any{"findings": []any{f("other", sevBlocks), f("may_lock_out", sevBlocks)}}
+	err := gate(st, z0.Request{}, nil, rep, []string{"may_lock_out"})
+	if err == nil || !strings.Contains(err.Error(), "other") || strings.Contains(err.Error(), "may_lock_out at") {
+		t.Fatalf("only the unacknowledged one is named: %v", err)
+	}
+	only := map[string]any{"findings": []any{f("may_lock_out", sevBlocks)}}
+	if err := gate(st, z0.Request{}, nil, only, nil); err == nil {
+		t.Fatal("a may_lock_out passed with no acknowledgement")
+	}
+	err = gate(st, z0.Request{}, nil, only, []string{"may_lock_out"})
+	if err == nil || !strings.Contains(err.Error(), "lists policy.acknowledge") {
+		t.Fatalf("acknowledged, with no class listing the move: the acknowledgement is refused: %v", err)
 	}
 }

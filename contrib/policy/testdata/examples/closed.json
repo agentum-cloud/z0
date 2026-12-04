@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "tables": [
+    {
+      "columns": [],
+      "key": "closed-order",
+      "resource": "order",
+      "rows": [],
+      "title": "Closed: no request is allowed"
+    }
+  ]
+}

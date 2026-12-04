@@ -47,10 +47,7 @@ func TestSeedWarningNamesTheAbsolutePathAndNotForceActivate(t *testing.T) {
 // A request with no user that the rows let in is logged with the keys of the rows, never a value: what an app with no sign-in is told at
 // its start.
 func TestSeedALetInNoUserNamesTheRows(t *testing.T) {
-	doc, err := Expand([]Provenance{prov("public-read", map[string]any{"resources": names("order")}), prov("person-only", nil)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, doc := exampleDoc(t, "public-read", "person-only")
 	newLC(t, string(doc))
 	schemas, err := Schemas([]z0.Interface{Order{}, Tag{}, Membership{}})
 	if err != nil {
@@ -72,17 +69,14 @@ func TestSeedALetInNoUserNamesTheRows(t *testing.T) {
 	}
 }
 
-// An import is an ordinary draft: each shipped template, expanded with each meta template, is created as a draft and checked, and the
+// An import is an ordinary draft: each example of tables with each of meta rows is created as a draft and checked, and the
 // version in force does not change.
 func TestImportEachExpansionIsADraftAndNeverActive(t *testing.T) {
 	l := newLC(t, docOf(metaOne, `[`+rowA+`]`))
 	headBefore := l.head()
 	for _, table := range []string{"closed", "owner-only", "public-read"} {
 		for _, meta := range []string{"person-only", "four-eyes", "policy-admin"} {
-			doc, err := Expand([]Provenance{prov(table, map[string]any{"resources": names("order")}), prov(meta, nil)})
-			if err != nil {
-				t.Fatalf("%s+%s: %v", table, meta, err)
-			}
+			_, doc := exampleDoc(t, table, meta)
 			body, _ := json.Marshal(map[string]any{"title": table + "+" + meta, "reason": "an import", "document": json.RawMessage(doc)})
 			code, out := l.do("ann", "POST", "/policy_versions", string(body))
 			var v struct{ ID, Status string }

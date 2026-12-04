@@ -157,14 +157,3 @@ func TestCheckFixTheCheckAndTheActivationAgreeOnTheLockOut(t *testing.T) {
 		}
 	}
 }
-
-func TestCheckFixBlockedByKeepsOnlyTheBlockingCodesTheReportHas(t *testing.T) {
-	f := func(code, sev string) any { return map[string]any{"code": code, "severity": sev} }
-	rep := map[string]any{"findings": []any{f("widens", sevBlocks), f("narrows", sevInforms), f("lock_out", sevRefuses)}}
-	if got := blockedBy(rep, []string{"may_lock_out", "widens", "narrows", "lock_out"}); !reflect.DeepEqual(got, []string{"widens"}) {
-		t.Fatalf("%v", got)
-	}
-	if got := blockedBy(map[string]any{"findings": []any{}}, []string{"may_lock_out"}); len(got) != 0 {
-		t.Fatalf("%v", got)
-	}
-}

@@ -4,13 +4,12 @@
 package main
 
 import (
-	"bytes"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -123,25 +122,16 @@ func quoteList(ids []string) string {
 	return strings.Join(q, ", ")
 }
 
-// metaTemplates are the shipped templates of meta rows a new app may start with.
+// seeds holds the first policy of a new app, one plain example per choice of meta rows: the owner-only rows for the generated resource
+// (invoice) and the meta rows, which name nobody until init writes the admins.
+//
+//go:embed seeds/*.json
+var seeds embed.FS
+
+// metaTemplates are the choices of -meta: one file of seeds each.
 var metaTemplates = []string{"person-only", "four-eyes", "policy-admin"}
 
-// expand runs the offline command of the policy module on the template spec and returns the document it prints: the z0 tool links no
-// module of contrib/, so it asks the module the app already requires. A test replaces it.
-var expand = func(dir string, spec []byte) ([]byte, error) {
-	c := exec.Command("go", "run", policyModule+"/cmd/z0policy", "expand", "-")
-	// The policy module as the go.mod of the app resolves it (a replace included): no workspace file (a parent go.work could swap the code
-	// that writes the first policy), no flag from the environment (-modfile, -overlay, -toolexec), never a download, never a change of go.mod.
-	c.Dir, c.Stdin, c.Env = dir, bytes.NewReader(spec), append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off", "GOWORK=off")
-	var out, errs bytes.Buffer
-	c.Stdout, c.Stderr = &out, &errs
-	if err := c.Run(); err != nil {
-		return nil, fmt.Errorf("%w: %s(the version of go.mod must be in the module cache and have cmd/z0policy)", err, errs.String())
-	}
-	return out.Bytes(), nil
-}
-
-// policyModule is the module that holds the policy engine, its templates and the offline command.
+// policyModule is the module that holds the policy engine and the offline command that prints its SQL.
 const policyModule = "github.com/agentum-cloud/z0/contrib/policy"
 
 // requiresPolicy says whether the go.mod file has a require of the policy module, in a require line or a require block (an exclude, a
@@ -187,18 +177,25 @@ func noPolicyModule() refusal {
 	return refusal("go.mod does not require " + policyModule + ": run `go get " + policyModule + "` first (nothing is downloaded by z0): nothing written")
 }
 
-// seedSpec is the template spec of a new app: the owner-only rows for the generated resource and one template of meta rows.
-// The meta template names who may change the policy: the owner alone, or every person (anyone) when the author asked for it.
-func seedSpec(meta string, owners []string, anyone bool) []byte {
-	who := map[string]any{"admins": owners}
-	if anyone {
-		who = map[string]any{"anyone": true}
+// seedDocument is the seed of a new app: the example of seeds/ for meta, with "who" naming who may change the policy: the admins, or nobody
+// by name (every person who signs in) when the author asked for it.
+func seedDocument(meta string, owners []string, anyone bool) ([]byte, error) {
+	b, err := seeds.ReadFile("seeds/" + meta + ".json")
+	if err != nil {
+		return nil, err
 	}
-	spec, _ := json.Marshal(map[string]any{"templates": []any{
-		map[string]any{"name": "z0/owner-only", "version": 1, "parameters": map[string]any{"resources": []string{"invoice"}}},
-		map[string]any{"name": "z0/" + meta, "version": 2, "parameters": who},
-	}})
-	return spec
+	var d struct {
+		Meta   map[string]any `json:"meta"`
+		Schema int            `json:"schema"`
+		Tables []any          `json:"tables"`
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, err
+	}
+	if !anyone {
+		d.Meta["who"] = owners
+	}
+	return json.MarshalIndent(d, "", "  ")
 }
 
 // plainID says whether s is an actor id the seed and the first start accept: 1 to 128 characters, letters, digits and . _ : @ | + - only.
@@ -213,8 +210,7 @@ type refusal string
 
 func (r refusal) Error() string { return string(r) }
 
-// initApp writes main.go, z0/schema/invoice.go, z0/migrations/ and policy/seed.json (the expansion of the shipped templates, meta being the
-// one of meta rows) into dir, then the list of the schema types. It writes nothing when dir has no go.mod, already holds main.go, z0 or
+// initApp writes main.go, z0/schema/invoice.go, z0/migrations/ and policy/seed.json (the example of seeds/ for meta) into dir, then the list of the schema types. It writes nothing when dir has no go.mod, already holds main.go, z0 or
 // policy, or the seed cannot be made.
 func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) error {
 	if !slices.Contains(metaTemplates, meta) {
@@ -244,7 +240,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 	if !requiresPolicy(filepath.Join(dir, "go.mod")) {
 		return noPolicyModule()
 	}
-	seed, err := expand(dir, seedSpec(meta, owners, anyone))
+	seed, err := seedDocument(meta, owners, anyone)
 	if err != nil {
 		return fmt.Errorf("policy/seed.json: %w", err)
 	}
@@ -271,7 +267,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 		return err
 	}
 	say(stdout, "z0 init: wrote main.go, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/, policy/seed.json")
-	say(stdout, "z0 init: the first start puts policy/seed.json in force (z0/owner-only, z0/"+meta+"); run it with Z0_OWNER="+owner+" (the first start counts "+strconv.Itoa(len(owners))+" in all: the owner and every other admin named with -owner), and add a sign-in (docs/auth.md)")
+	say(stdout, "z0 init: the first start puts policy/seed.json in force (owner-only rows, "+meta+" meta rows); run it with Z0_OWNER="+owner+" (the first start counts "+strconv.Itoa(len(owners))+" in all: the owner and every other admin named with -owner), and add a sign-in (docs/auth.md)")
 	if anyone {
 		say(stdout, "z0 init: -anyone: EVERY person who signs in may draft, approve and activate a change of the policy; the start line names it")
 	} else {
@@ -279,7 +275,7 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 	}
 	say(stdout, "z0 init: a trial with no sign-in is not available until a later release")
 	if meta == "four-eyes" {
-		say(stdout, "z0 init: z0/four-eyes: the admins are present at the first start through people() in main.go; keep at least three of them")
+		say(stdout, "z0 init: four-eyes: the admins are present at the first start through people() in main.go; keep at least three of them")
 	}
 	return nil
 }

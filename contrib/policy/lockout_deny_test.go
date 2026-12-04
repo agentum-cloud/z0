@@ -19,7 +19,7 @@ func TestCheckRunDenyRowsThatRefuseEveryCandidateConfirmerAreALockOut(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, b := expandDoc(t, prov("settings-approval", map[string]any{"resource": "setting"}), prov("person-only", nil))
+	_, b := exampleDoc(t, "settings-approval", "person-only")
 	withMeta := func(drop bool) Document {
 		return edit(t, b, func(m map[string]any) {
 			var rows any
@@ -27,7 +27,6 @@ func TestCheckRunDenyRowsThatRefuseEveryCandidateConfirmerAreALockOut(t *testing
 				t.Fatal(err)
 			}
 			m["meta"] = rows
-			delete(m, "templates")
 			if drop {
 				for _, tb := range m["tables"].([]any) {
 					tb := tb.(map[string]any)
@@ -69,7 +68,7 @@ func TestCheckRunTheShippedSettingsTemplatesAreNoLockOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, meta := range []string{"person-only", "four-eyes", "policy-admin"} {
-		d, _ := expandDoc(t, prov("settings-approval", map[string]any{"resource": "setting"}), prov(meta, map[string]any{"admins": []any{"ann", "bob"}}))
+		d, _ := exampleDoc(t, "settings-approval", meta, "ann", "bob")
 		people := []lifecycle.Present{person("ann"), person("bob"), {Actor: "bot", Kind: z0.KindAgent}, {Actor: "ann", Via: "bot", Kind: z0.KindPerson}}
 		if fs := denyLockOut(cat, d, people); fs != nil {
 			t.Errorf("%s: %v", meta, fs)

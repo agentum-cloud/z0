@@ -18,8 +18,8 @@ func TestSayWhoNamesTheAdminsOfTheDocument(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
 
-	_, withWho := expandDoc(t, prov("person-only", map[string]any{"admins": names("bob", "ann")}))
-	_, anyone := expandDoc(t, prov("person-only", map[string]any{"anyone": true}))
+	_, withWho := exampleDoc(t, "closed", "person-only", "ann", "bob")
+	_, anyone := exampleDoc(t, "closed", "person-only")
 	sayWho(withWho, "the policy in force")
 	if got := buf.String(); !strings.Contains(got, "the policy in force; the policy can be changed by: ann, bob") || !strings.Contains(got, "level=INFO") {
 		t.Errorf("admins: %q", got)

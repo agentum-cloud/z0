@@ -1,47 +1,35 @@
 {
   "schema": 1,
-  "template": "z0/settings-approval",
-  "version": 2,
-  "title": "Settings approval",
-  "parameters": {
-    "resource": {
-      "type": "resource",
-      "default": "setting"
-    }
-  },
   "tables": [
     {
-      "key": "settings-approval",
-      "title": "Settings approval: confirm and reject want a person who acts for themselves",
-      "description": "Confirm and reject want a token of kind person with an empty chain: a person through an agent, an agent, a service and a request with no actor are refused, by two deny rows that beat an allow row of another table. The settings resource of contrib/settings, a resource of your own with moves named confirm and reject, Eval and a flow step are all judged by them, besides the meta rows (person_only); the proposer may always withdraw.",
-      "resource": {
-        "param": "resource"
-      },
       "columns": [
         {
+          "field": "action",
           "key": "action",
-          "title": "Action",
           "source": "$request",
-          "field": "action"
+          "title": "Action"
         },
         {
+          "field": "kind",
           "key": "kind",
-          "title": "Kind of caller",
           "source": "$request",
-          "field": "kind"
+          "title": "Kind of caller"
         },
         {
+          "field": "direct",
           "key": "direct",
-          "title": "Acts for themselves",
           "source": "$actor",
-          "field": "direct"
+          "title": "Acts for themselves"
         }
       ],
+      "description": "Confirm and reject want a token of kind person with an empty chain: a person through an agent, an agent, a service and a request with no actor are refused, by two deny rows that beat an allow row of another table. The settings resource of contrib/settings, a resource of your own with moves named confirm and reject, Eval and a flow step are all judged by them, besides the meta rows (person_only); the proposer may always withdraw.",
+      "key": "settings-approval-setting",
+      "resource": "setting",
       "rows": [
         {
+          "effect": "allow",
           "key": "person-decides",
           "title": "A person who acts for themselves confirms or rejects",
-          "effect": "allow",
           "when": {
             "action": {
               "in": [
@@ -49,18 +37,18 @@
                 "reject"
               ]
             },
-            "kind": {
-              "eq": "person"
-            },
             "direct": {
               "eq": true
+            },
+            "kind": {
+              "eq": "person"
             }
           }
         },
         {
+          "effect": "deny",
           "key": "not-a-person-decides",
           "title": "No caller of another kind confirms or rejects, whatever another row allows",
-          "effect": "deny",
           "when": {
             "action": {
               "in": [
@@ -74,9 +62,9 @@
           }
         },
         {
+          "effect": "deny",
           "key": "not-direct-decides",
           "title": "No person who acts through an agent, or with no actor, confirms or rejects, whatever another row allows",
-          "effect": "deny",
           "when": {
             "action": {
               "in": [
@@ -89,40 +77,38 @@
             }
           }
         }
-      ]
+      ],
+      "title": "Settings approval: confirm and reject want a person who acts for themselves"
     },
     {
-      "key": "settings-reveal",
-      "title": "Settings reveal: the value of a redacted setting needs the reveal scope",
-      "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal, and from one with no token, for every action (the catalogue must declare the scope: policy.WithScopes). Reads need settings:read and writes settings:update; the Hook asks the scope a key declares itself, so a key with another write scope needs a row of its own. Dropping this row widens the policy, unless the same version also changes the meta rows: it is then judged as a meta change.",
-      "resource": {
-        "param": "resource"
-      },
       "columns": [
         {
+          "field": "action",
           "key": "action",
-          "title": "Action",
           "source": "$request",
-          "field": "action"
+          "title": "Action"
         },
         {
+          "field": "redacted",
           "key": "redacted",
-          "title": "Redacted",
           "source": "record",
-          "field": "redacted"
+          "title": "Redacted"
         },
         {
+          "field": "scopes",
           "key": "scopes",
-          "title": "Scopes of the token",
           "source": "$request",
-          "field": "scopes"
+          "title": "Scopes of the token"
         }
       ],
+      "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal, and from one with no token, for every action (the catalogue must declare the scope: policy.WithScopes). Reads need settings:read and writes settings:update; the Hook asks the scope a key declares itself, so a key with another write scope needs a row of its own. Dropping this row widens the policy, unless the same version also changes the meta rows: it is then judged as a meta change.",
+      "key": "settings-reveal-setting",
+      "resource": "setting",
       "rows": [
         {
+          "effect": "deny",
           "key": "hide",
           "title": "A token without the reveal scope never sees a redacted setting",
-          "effect": "deny",
           "when": {
             "redacted": {
               "eq": true
@@ -133,9 +119,9 @@
           }
         },
         {
+          "effect": "allow",
           "key": "read",
           "title": "A token with settings:read reads",
-          "effect": "allow",
           "when": {
             "action": {
               "in": [
@@ -148,9 +134,9 @@
           }
         },
         {
+          "effect": "allow",
           "key": "write",
           "title": "A token with settings:update writes",
-          "effect": "allow",
           "when": {
             "action": {
               "in": [
@@ -166,7 +152,8 @@
             }
           }
         }
-      ]
+      ],
+      "title": "Settings reveal: the value of a redacted setting needs the reveal scope"
     }
   ]
 }

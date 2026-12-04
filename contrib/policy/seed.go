@@ -26,9 +26,6 @@ func Seed(ctx context.Context, tx pgx.Tx, document []byte, reason string) error 
 	if err != nil {
 		return err
 	}
-	if err := staleTemplates(doc.Templates); err != nil {
-		return err
-	}
 	runningMu.Lock()
 	cat := running
 	runningMu.Unlock()

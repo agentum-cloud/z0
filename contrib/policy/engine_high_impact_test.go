@@ -84,35 +84,6 @@ func TestEngineSettingsValidateChecksTheKeysTheAppDeclares(t *testing.T) {
 	refused(t, strings.Replace(goldenDoc, `"meta":`, `"high_impact":["a.b.c"],"meta":`, 1), catalogue(t), FaultUnknownName, "/high_impact/0")
 }
 
-// A removed key widens (one person would apply what two applied): not provable, so the server classes it widens. A key added asks more:
-// narrows. The reveal row dropped is a deny row gone: the check's own report of that change says widens, and the class reads it.
-func TestEngineSettingsTheClassOfAChangeOfHighImpactAndOfTheRevealRow(t *testing.T) {
-	two := revealDoc(`["a.b.c","d.e.f"]`, rwRow, hideRow)
-	cat := settingsCatalogue(t)
-	for name, c := range map[string]struct {
-		next string
-		want string // "" = not provable
-	}{
-		"nothing changed":         {two, string(lifecycle.ClassOrdinary)},
-		"a key removed":           {revealDoc(`["a.b.c"]`, rwRow, hideRow), ""},
-		"all removed":             {revealDoc("", rwRow, hideRow), ""},
-		"a key added":             {revealDoc(`["a.b.c","d.e.f","g.h.i"]`, rwRow, hideRow), string(lifecycle.ClassNarrows)},
-		"a key swapped":           {revealDoc(`["a.b.c","g.h.i"]`, rwRow, hideRow), ""},
-		"the reveal row dropped":  {revealDoc(`["a.b.c","d.e.f"]`, rwRow), ""},
-		"the reveal row disabled": {revealDoc(`["a.b.c","d.e.f"]`, rwRow, strings.Replace(hideRow, `"effect":"deny"`, `"effect":"deny","disabled":true`, 1)), ""},
-	} {
-		fs, _ := check(cat, []byte(c.next), []byte(two))
-		rep, err := reportMap(report{Findings: fs, Widening: wideningOf(fs, true)}) // the report the check makes of this very change
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, ok := classifier([]byte(two), []byte(c.next), rep)
-		if (c.want == "") == ok || ok && string(got) != c.want {
-			t.Errorf("%s: class %q provable %v, want %q", name, got, ok, c.want)
-		}
-	}
-}
-
 func TestEngineSettingsCompileClosesTheSettingsWithoutTheRevealRow(t *testing.T) {
 	cat := settingsCatalogue(t)
 	for name, c := range map[string]struct {
@@ -309,5 +280,28 @@ func TestEngineSettingsNothingInForceIsHighImpact(t *testing.T) {
 	a := newSettingsAppWith(t, "", false, WithScopes("settings:reveal"))
 	if code, _ := a.call("ann", "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`); code != 403 {
 		t.Fatalf("nothing in force: %d", code)
+	}
+}
+
+// A removed key widens (one person would apply what two applied): not provable, so the server classes it widens. A key added asks more:
+// narrows. The reveal row dropped is a deny row gone: the check's own report of that change says widens, and the class reads it.
+func TestEngineSettingsTheClassOfAChangeOfHighImpactAndOfTheRevealRow(t *testing.T) {
+	two := revealDoc(`["a.b.c","d.e.f"]`, rwRow, hideRow)
+	for name, c := range map[string]struct {
+		next string
+		want string // "" = not provable
+	}{
+		"nothing changed":         {two, string(lifecycle.ClassOrdinary)},
+		"a key removed":           {revealDoc(`["a.b.c"]`, rwRow, hideRow), ""},
+		"all removed":             {revealDoc("", rwRow, hideRow), ""},
+		"a key added":             {revealDoc(`["a.b.c","d.e.f","g.h.i"]`, rwRow, hideRow), string(lifecycle.ClassNarrows)},
+		"a key swapped":           {revealDoc(`["a.b.c","g.h.i"]`, rwRow, hideRow), ""},
+		"the reveal row dropped":  {revealDoc(`["a.b.c","d.e.f"]`, rwRow), ""},
+		"the reveal row disabled": {revealDoc(`["a.b.c","d.e.f"]`, rwRow, strings.Replace(hideRow, `"effect":"deny"`, `"effect":"deny","disabled":true`, 1)), ""},
+	} {
+		got, ok := classifier([]byte(two), []byte(c.next))
+		if (c.want == "") == ok || ok && string(got) != c.want {
+			t.Errorf("%s: class %q provable %v, want %q", name, got, ok, c.want)
+		}
 	}
 }

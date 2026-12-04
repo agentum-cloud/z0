@@ -42,48 +42,11 @@ func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
 	}
 }
 
-// The search never tries an Internal request that z0 cannot send: a visitor, a person and an agent never come through a handler's api, nor
-// does a request with no sign-in.
-func TestAnInternalCandidateIsOnlyWhatAHandlerAPISends(t *testing.T) {
-	for name, w := range map[string]wit{
-		"a visitor":          {action: "get", internal: true, anonymous: true, writers: 1},
-		"a person":           {action: "get", internal: true, kind: "person", actor: "u1", writers: 1},
-		"an agent":           {action: "get", internal: true, kind: "agent", actor: "u1", writers: 1},
-		"no sign-in":         {action: "get", internal: true, writers: 1},
-		"a person, no actor": {action: "get", internal: true, kind: "person", writers: 1},
-	} {
-		if w.possible() {
-			t.Errorf("%s through a handler's api is a request z0 never sends, and the search tries it", name)
-		}
-	}
-	for name, w := range map[string]wit{
-		"the system":       {action: "create", internal: true, kind: "system", writers: 1},
-		"a service actor":  {action: "create", internal: true, kind: "service", actor: "u1", writers: 1},
-		"an unknown actor": {action: "create", internal: true, kind: "unknown", actor: "u1", writers: 1},
-	} {
-		if !w.possible() {
-			t.Errorf("%s through a handler's api is a request z0 sends, and the search refuses it", name)
-		}
-	}
-}
-
 // colsI is the columns of the widening tests with one on $request.internal in place of the second amount.
 var colsI = strings.Replace(colsW, `{"key":"amount2","title":"A2","source":"record","field":"amount"}`, `{"key":"internal","title":"Internal","source":"$request","field":"internal"}`, 1)
 
 func docI(rows ...string) string {
 	return lintDoc(tbl("orders", "order", colsI, "["+strings.Join(rows, ",")+"]"))
-}
-
-// A change that adds a row for the engine's own requests widens, and its witness is an Internal request that z0 can send.
-func TestCheckWidenARowForTheEnginesOwnRequestsIsAWidening(t *testing.T) {
-	person := rowL("a", `{"action":{"eq":"get"},"kind":{"eq":"person"}}`, "allow")
-	engine := rowL("e", `{"action":{"eq":"get"},"internal":{"eq":true}}`, "allow")
-	fs := checkW(t, docI(person, engine), docI(person))
-	f := oneFinding(t, fs, "widens")
-	if f.Witness["internal"] != true || f.Witness["anonymous"] == true || f.Witness["kind"] == "person" {
-		t.Errorf("the witness is not a request through a handler's api: %v", f.Witness)
-	}
-	bearsOut(t, f, docI(person, engine), docI(person))
 }
 
 // A deny row on $request.internal is one the request alone decides: it refuses the engine's own request whatever its token, and no other.
@@ -206,31 +169,6 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.handler: %v %v", err1, err2)
 	}
-}
-
-// A candidate that names a handler is an internal request, and one that does not is never refused for naming none.
-func TestAHandlerCandidateIsAnInternalOne(t *testing.T) {
-	if (&wit{action: "create", handler: "flow", kind: "system", writers: 1}).possible() {
-		t.Error("a handler named by a request that is not internal is a request z0 never sends")
-	}
-	if !(&wit{action: "create", handler: "flow", internal: true, kind: "system", writers: 1}).possible() {
-		t.Error("an internal request through the handler flow is one z0 sends")
-	}
-}
-
-// A row for the handler flow widens a version that has none, and the witness names it and is internal.
-func TestCheckWidenARowForOneHandlerIsAWidening(t *testing.T) {
-	cols := strings.Replace(colsW, `{"key":"amount2","title":"A2","source":"record","field":"amount"}`, `{"key":"handler","title":"Handler","source":"$request","field":"handler"}`, 1)
-	doc := func(rows ...string) string {
-		return lintDoc(tbl("orders", "order", cols, "["+strings.Join(rows, ",")+"]"))
-	}
-	person := rowL("a", `{"action":{"eq":"get"},"kind":{"eq":"person"}}`, "allow")
-	flow := rowL("e", `{"action":{"eq":"get"},"handler":{"eq":"flow"}}`, "allow")
-	f := oneFinding(t, checkW(t, doc(person, flow), doc(person)), "widens")
-	if f.Witness["handler"] != "flow" || f.Witness["internal"] != true {
-		t.Errorf("the witness is not a request through the handler flow: %v", f.Witness)
-	}
-	bearsOut(t, f, doc(person, flow), doc(person))
 }
 
 // $request.handler is an open string: ne and not_in on it would say "every handler but this", which the check cannot list, so they are refused.

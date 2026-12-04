@@ -1,27 +1,8 @@
 {
-  "schema": 1,
-  "template": "z0/person-only",
-  "version": 2,
-  "title": "Person only: a person decides every change",
-  "parameters": {
-    "admins": {
-      "type": "actors",
-      "default": []
-    },
-    "anyone": {
-      "type": "bool",
-      "default": false
-    }
-  },
-  "tables": [],
   "meta": {
-    "who": {
-      "param": "admins"
-    },
     "classes": {
-      "ordinary": {
-        "need": 1,
-        "apart": false,
+      "meta": {
+        "apart": true,
         "moves": [
           "policy.approve",
           "policy.activate",
@@ -35,10 +16,10 @@
           "flow.adopt",
           "flow.renew",
           "flow.resolve"
-        ]
+        ],
+        "need": 2
       },
       "narrows": {
-        "need": 1,
         "apart": false,
         "moves": [
           "policy.approve",
@@ -53,11 +34,29 @@
           "flow.adopt",
           "flow.renew",
           "flow.resolve"
-        ]
+        ],
+        "need": 1
+      },
+      "ordinary": {
+        "apart": false,
+        "moves": [
+          "policy.approve",
+          "policy.activate",
+          "policy.acknowledge",
+          "settings.confirm",
+          "settings.reject",
+          "flow.publish",
+          "flow.activate",
+          "flow.retire",
+          "flow.discard",
+          "flow.adopt",
+          "flow.renew",
+          "flow.resolve"
+        ],
+        "need": 1
       },
       "widens": {
-        "need": 1,
-        "apart": false,
+        "apart": true,
         "moves": [
           "policy.approve",
           "policy.activate",
@@ -71,25 +70,8 @@
           "flow.adopt",
           "flow.renew",
           "flow.resolve"
-        ]
-      },
-      "meta": {
-        "need": 1,
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ]
+        ],
+        "need": 2
       }
     },
     "person_only": [
@@ -101,5 +83,5 @@
       "flow.resolve"
     ]
   },
-  "description": "The people named in the parameter admins, and no one else, draft, check, approve and activate a change of the policy, and the lock-out check counts them: adding an admin is a change judged by these rows. With anyone true and no admins every person who signs in may rewrite the policy (an explicit widening that the start line names, for a trial). A document without admins and without anyone is refused."
+  "schema": 1
 }

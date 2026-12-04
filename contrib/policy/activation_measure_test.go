@@ -34,8 +34,8 @@ func TestActivationCostOfTheWholeCheckAgainstTheDigests(t *testing.T) {
 	draft := []byte(strings.Replace(string(active), rowB, rowB+","+rowD, 1))
 	people, _ := people()
 	start := time.Now()
-	fs, _ := check(cat, draft, active)
-	extra, _ := checkRun(cat, map[string]z0.Interface{}, draft, active, people, true)
+	fs := check(cat, draft)
+	extra, _ := checkRun(cat, map[string]z0.Interface{}, draft, people, true)
 	whole := time.Since(start)
 	for _, f := range append(fs, extra...) {
 		if f.Severity == sevRefuses {

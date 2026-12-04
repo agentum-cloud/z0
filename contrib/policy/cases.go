@@ -12,10 +12,13 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// standardOps are the operations; any other action is a move.
+var standardOps = []string{"get", "list", "create", "update", "patch", "delete"}
+
 // caseActor is who a case that names no actor acts as.
 const caseActor = "case-actor"
 
-// requestOf is the request a document's case or a grid cell stands for: the action "read" is a get, the other standard operations
+// requestOf is the request a document's case stands for: the action "read" is a get, the other standard operations
 // themselves, any other action a move. A request that is not anonymous has an actor. It holds no token and no record.
 func requestOf(resource, action, kind, actor string, anonymous bool) z0.Request {
 	req := z0.Request{Resource: resource, At: fixedAt, Anonymous: anonymous}

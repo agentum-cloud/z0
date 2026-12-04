@@ -572,7 +572,7 @@ func allowSettings(t *testing.T) {
 // than the proposer confirms under four eyes, and an agent (or an agent's person) never does where the move is kept to a person.
 func TestEngineSettingsTheShippedMetaTemplatesJudgeASettingsConfirm(t *testing.T) {
 	for _, name := range []string{"person-only", "four-eyes", "policy-admin"} {
-		raw, err := templateFS.ReadFile("templates/" + name + ".json")
+		raw, err := os.ReadFile("testdata/examples/" + name + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -736,7 +736,7 @@ func TestEngineSettingsAConfirmWhereNoTableNamesTheResourceIsClosed(t *testing.T
 // and an agent still proposes and withdraws.
 func TestEngineSettingsNoShippedMetaTemplateLetsAnAgentConfirm(t *testing.T) {
 	for _, name := range []string{"person-only", "four-eyes", "policy-admin"} {
-		raw, err := templateFS.ReadFile("templates/" + name + ".json")
+		raw, err := os.ReadFile("testdata/examples/" + name + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}

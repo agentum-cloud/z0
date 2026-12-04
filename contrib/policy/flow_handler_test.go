@@ -25,7 +25,7 @@ func (FlowStep) Fields() []z0.Field { return []z0.Field{z0.String("node").MaxLen
 // $request.internal and $request.handler, for the actions of reading, creating and updating: no delete and no restore), so closed by default
 // does not bury its bookkeeping, and lets nobody else write them: not another handler, not the engine's request of no handler, not a client of any kind. The evaluator and the compiled decision say the same.
 func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T) {
-	_, b := expandDoc(t, prov("flow-approval", nil), prov("person-only", nil))
+	_, b := exampleDoc(t, "flow-approval", "person-only")
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
@@ -37,7 +37,6 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 		}
 	}
 	m["tables"] = tables
-	delete(m, "templates")
 	doc, _ := json.Marshal(m)
 	d, err := ParseDocument(doc)
 	if err != nil {

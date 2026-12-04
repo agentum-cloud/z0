@@ -122,7 +122,7 @@ func fwWithout(move string) []string {
 // not in the fixture's catalogue), and whose meta rows are meta.
 func fwSeed(t *testing.T, meta string) string {
 	t.Helper()
-	_, b := expandDoc(t, prov("flow-approval", nil), prov("person-only", nil))
+	_, b := exampleDoc(t, "flow-approval", "person-only")
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
@@ -134,7 +134,6 @@ func fwSeed(t *testing.T, meta string) string {
 		}
 	}
 	m["tables"], m["meta"] = tables, json.RawMessage(meta)
-	delete(m, "templates")
 	out, _ := json.Marshal(m)
 	return string(out)
 }

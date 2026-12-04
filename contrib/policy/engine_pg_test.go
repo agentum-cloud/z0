@@ -235,45 +235,6 @@ func (l *lc) tags(tok string) int {
 	return code
 }
 
-// Once a version is in force every resource is the engine's: one no table names is closed, though its Go Policy allows everything, and
-// removing a table (a narrowing) can only take authority away.
-func TestEngineAResourceNoTableNamesIsClosedOnceAVersionIsInForce(t *testing.T) {
-	l := newLC(t, docOf(metaOne, `[`+rowA+`]`))
-	if c := l.orders("ann", "GET"); c != 200 {
-		t.Fatalf("a table of orders: %d", c)
-	}
-	if c := l.tags("ann"); c != 403 {
-		t.Fatalf("tags has no table, its Go Policy allows all, and it answered %d", c)
-	}
-	none := `{"schema":1,"tables":[],"meta":` + metaOne + `}` // removes the table of orders: a narrowing
-	v2 := l.propose("ann", none)
-	if c, out := l.move("ann", v2, "check"); c != 200 {
-		t.Fatalf("check: %d %s", c, out)
-	}
-	active := []byte(docOf(metaOne, `[`+rowA+`]`))
-	fs, _ := check(catalogue(t), []byte(none), active)
-	if fs == nil { // a stored report always carries a findings list, as the check endpoint writes it
-		fs = []finding{}
-	}
-	rep, err := reportMap(report{Findings: fs, Widening: wideningOf(fs, true)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := classify(active, mustJSON(t, none), rep); got != lifecycle.ClassNarrows {
-		t.Fatalf("removing a table is %s, not a narrowing", got)
-	}
-	if got := classify(active, mustJSON(t, none), nil); got != lifecycle.ClassWidens {
-		t.Fatalf("a change with no report proves nothing: %s", got)
-	}
-	l.approve("ann", v2)
-	if c, out := l.move("ann", v2, "activate"); c != 200 {
-		t.Fatalf("activate: %d %s", c, out)
-	}
-	if o, g := l.orders("ann", "GET"), l.tags("ann"); o != 403 || g != 403 {
-		t.Fatalf("after the table was removed: orders %d, tags %d, both must be closed", o, g)
-	}
-}
-
 func mustJSON(t *testing.T, s string) any {
 	t.Helper()
 	var v any
@@ -294,5 +255,32 @@ func TestEngineAnAppWithNoEngineKeepsItsGoPolicy(t *testing.T) {
 	a.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/tags", nil))
 	if w.Code != 200 {
 		t.Fatalf("an app with no engine: %d", w.Code)
+	}
+}
+
+// Once a version is in force every resource is the engine's: one no table names is closed, though its Go Policy allows everything, and
+// removing a table (a narrowing) can only take authority away.
+func TestEngineAResourceNoTableNamesIsClosedOnceAVersionIsInForce(t *testing.T) {
+	l := newLC(t, docOf(metaOne, `[`+rowA+`]`))
+	if c := l.orders("ann", "GET"); c != 200 {
+		t.Fatalf("a table of orders: %d", c)
+	}
+	if c := l.tags("ann"); c != 403 {
+		t.Fatalf("tags has no table, its Go Policy allows all, and it answered %d", c)
+	}
+	none := `{"schema":1,"tables":[],"meta":` + metaOne + `}` // removes the table of orders
+	v2 := l.propose("ann", none)
+	if c, out := l.move("ann", v2, "check"); c != 200 {
+		t.Fatalf("check: %d %s", c, out)
+	}
+	if got := classify([]byte(docOf(metaOne, `[`+rowA+`]`)), mustJSON(t, none)); got != lifecycle.ClassWidens {
+		t.Fatalf("a change of the tables is judged as widening, even one that only removes: %s", got)
+	}
+	l.approve("ann", v2)
+	if c, out := l.move("ann", v2, "activate"); c != 200 {
+		t.Fatalf("activate: %d %s", c, out)
+	}
+	if o, g := l.orders("ann", "GET"), l.tags("ann"); o != 403 || g != 403 {
+		t.Fatalf("after the table was removed: orders %d, tags %d, both must be closed", o, g)
 	}
 }

@@ -301,9 +301,9 @@ func TestLifecycleTheMetaRowsEvaluateEveryDecision(t *testing.T) {
 func TestLifecycleTheClassIsComputedByTheServer(t *testing.T) {
 	l := newLC(t, docOf(metaFour, `[`+rowA+`]`))
 	l.want(400, "ann", "POST", "/policy_versions", `{"title":"v","reason":"why","class":"narrows","document":`+docOf(metaFour, `[`+rowA+`,`+rowB+`]`)+`}`)
-	// a narrowing (a deny row more) needs one approval; a widening (an allow row more) needs two
-	if _, code := l.ship("ann", docOf(metaFour, `[`+rowA+`,`+rowD+`]`), "bob"); code != 200 {
-		t.Fatalf("a narrowing with one approval: %d", code)
+	// no analyzer reads a change of the tables: a deny row more is judged as widening, like an allow row more, and needs two
+	if _, code := l.ship("ann", docOf(metaFour, `[`+rowA+`,`+rowD+`]`), "bob"); code == 200 {
+		t.Fatal("a deny row more activated with one approval")
 	}
 	if _, code := l.ship("ann", docOf(metaFour, `[`+rowA+`,`+rowD+`,`+rowB+`]`), "bob"); code == 200 {
 		t.Fatal("a widening activated with one approval")
