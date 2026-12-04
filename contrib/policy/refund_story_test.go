@@ -1,0 +1,113 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package policy
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// refund_story: a row reads an input computed from the data (the draft's approvals of a refund: here, the items of the same owner), and a
+// list and a get give the same answer on the memory store (Go) and on PostgreSQL (a correlated subquery): a count of 2 or more admits the
+// owner's items, a sum is not computed over a NULL (so the records of that owner are hidden, never let in), and an owner with no value
+// matches nothing.
+func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
+	sameOwner := `"where":{"field":"owner","eq":{"ref":"$record.owner"}}`
+	doc := func(inputName, agg, op string, n int) string {
+		input := fmt.Sprintf(`"inputs":[{"name":%q,"value":{%s}}],`, inputName, agg)
+		row := rowJSON("r", "allow", anyList+fmt.Sprintf(`,{"field":"$input.%s","%s":%d}`, inputName, op, n))
+		return itemDoc(tableJSON("item", "t", input, row))
+	}
+	count := doc("n", `"count":{"resource":"item",`+sameOwner+`}`, "gte", 2)
+	sum := doc("total", `"sum":{"resource":"item","field":"amount",`+sameOwner+`}`, "gte", 9)
+	for _, store := range []string{"memory", "postgres"} {
+		t.Run(store, func(t *testing.T) {
+			w := newWorld(t, store)
+			w.seed([]string{"ann", "ann", "bob", "cat", "ann", "ann"}, []string{
+				`{"label":"a","owner":"ann","amount":4}`,
+				`{"label":"b","owner":"ann","amount":7}`,
+				`{"label":"c","owner":"bob","amount":9}`,
+				`{"label":"d"}`,
+				`{"label":"f","owner":"cat"}`,
+				`{"label":"g","owner":"cat","amount":5}`,
+			})
+			if c := w.install(count); len(c.Health) != 0 {
+				t.Fatal(c.Health)
+			}
+			same(t, "count of the owner's items is at least 2", w.visible("ann"), "a", "b", "f", "g")
+			if c := w.install(sum); len(c.Health) != 0 {
+				t.Fatal(c.Health)
+			}
+			// ann 4+7=11 and bob 9 reach 9; cat's sum meets a NULL amount and is not computed; d has no owner
+			same(t, "sum of the owner's amounts is at least 9", w.visible("ann"), "a", "b", "c")
+			for _, rec := range w.recs { // a get agrees with the list on every record
+				label, id := fmt.Sprint(rec["label"]), fmt.Sprint(rec["id"])
+				code, out := w.call("ann", "GET", "/items/"+id, "")
+				want := 404
+				if strings.Contains("a b c", label) {
+					want = 200
+				}
+				if code != want && !(want == 404 && code == 403) {
+					t.Errorf("get %s: %d %s, want %d", label, code, out, want)
+				}
+			}
+		})
+	}
+}
+
+// The bounds of a table: the conditions (nodes), the aggregates and the nesting are counted once by Check and by compile.
+func TestBoundsFaultCountsNodesAggregatesAndDepth(t *testing.T) {
+	cat := itemCatalogue(t)
+	count := func(i int) string {
+		return fmt.Sprintf(`{"name":"e%d","value":{"count":{"resource":"item","where":{"field":"owner","eq":{"ref":"$record.owner"}}}}}`, i)
+	}
+	var inputs []string
+	for i := range 9 {
+		inputs = append(inputs, count(i))
+	}
+	readAll := func(n int) string { // a row that reads the first n inputs
+		var as []string
+		for i := range n {
+			as = append(as, fmt.Sprintf(`{"field":"$input.e%d","gte":1}`, i))
+		}
+		return strings.Join(as, ",")
+	}
+	nest := func(d int) string { // an all of d levels around one atom
+		w := `{"field":"amount","gte":1}`
+		for range d {
+			w = `{"all":[` + w + `]}`
+		}
+		return w
+	}
+	for name, c := range map[string]struct {
+		doc  string
+		want string // "" for a table within the bounds
+	}{
+		"8 aggregates": {itemDoc(tableJSON("item", "t", `"inputs":[`+strings.Join(inputs[:8], ",")+`],`, rowJSON("r", "allow", readAll(8)))), ""},
+		"9 aggregates": {itemDoc(tableJSON("item", "t", `"inputs":[`+strings.Join(inputs, ",")+`],`, rowJSON("r", "allow", readAll(9)))), "9 aggregates"},
+		// a deny row is judged by Unless, which is one level more than the groups of its row
+		"depth 4": {itemDoc(tableJSON("item", "t", "", `{"key":"r","when":`+nest(3)+`,"then":{"effect":"deny"}}`)), ""},
+		"depth 5": {itemDoc(tableJSON("item", "t", "", `{"key":"r","when":`+nest(4)+`,"then":{"effect":"deny"}}`)), "nest"},
+		"a group over the depth of a scope is refused by the parser": {itemDoc(tableJSON("item", "t", "", `{"key":"r","when":`+nest(5)+`,"then":{"effect":"allow"}}`)), "deeper"},
+	} {
+		d, err := ParseDocument([]byte(c.doc))
+		parsed := err == nil
+		if parsed {
+			err = d.Validate(cat)
+		}
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: refused: %v", name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: %v, want a fault with %q", name, err, c.want)
+		}
+		if !parsed {
+			continue
+		}
+		if h := Compile(d, cat, "").Health; (len(h) == 0) != (c.want == "") {
+			t.Errorf("%s: compile health %v disagrees with the check", name, h)
+		}
+	}
+}
