@@ -37,27 +37,30 @@ func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...a
 	return out, rows.Err()
 }
 
-// Aggregate is refused: the SQL of an expression is not written yet (story 15.4, phase A2).
-func (t *pgTx) Aggregate(resource string, _ model.Agg, _ string, _ []model.Where) (string, bool, error) {
-	return "", false, fmt.Errorf("postgres: cannot aggregate %q yet", resource)
-}
-
-// outerRef is the record an Exists is asked of, as its subquery names it: its table and the name (the table's or an alias) its columns carry.
+// outerRef is what a subquery reads of the records outside it. t and q are the record an Exists is asked of, as its subquery names it:
+// its table and the name (the table's or an alias) its columns carry. root is the record judged, which an ExprOuter reads at any depth;
+// nil when there is none.
 type outerRef struct {
-	t *table
-	q string
+	t    *table
+	q    string
+	root *table
 }
 
 // conds is the SQL of the filters fs of the table t, one condition for each, to be ANDed. alias names t in the subquery of an
 // Exists ("" for the table of the list itself, whose columns are unqualified); n numbers the aliases of the query. A leaf names
 // a column of t; an Any is (a OR b) and FALSE for none, an All is (a AND b) and TRUE for none; an Exists is
 // EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters; an Exists with no
-// ref has no join, and an Outer in it is e.<field> <op> <outer>.<name>.
+// ref has no join, and an Outer in it is e.<field> <op> <outer>.<name>. A comparison with an expression is exprCond.
 func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg func(any) string, n *int, inTree bool) ([]string, error) {
 	var out []string
 	for _, f := range fs {
-		if f.Left != nil || model.HasExpr(f.Value) { // never dropped, never guessed
-			return nil, fmt.Errorf("postgres: cannot filter %q by an expression yet", f.Field)
+		if f.Left != nil || model.HasExpr(f.Value) {
+			c, err := s.exprCond(t, alias, up.root, f, arg, n, inTree)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, c)
+			continue
 		}
 		switch f.Cmp {
 		case model.Any, model.All:
@@ -111,7 +114,7 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 			}
 			*n++
 			ea := fmt.Sprintf("e%d", *n)
-			parts, err := s.conds(e, ea, outerRef{t, here}, f.Sub, arg, n, true)
+			parts, err := s.conds(e, ea, outerRef{t, here, up.root}, f.Sub, arg, n, true)
 			if err != nil {
 				return nil, err
 			}
@@ -133,6 +136,14 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// params makes the placeholder of a value and keeps the value in args: a value is always a parameter, never part of the SQL text.
+func params(args *[]any) func(any) string {
+	return func(v any) string {
+		*args = append(*args, v)
+		return fmt.Sprintf("$%d", len(*args))
+	}
 }
 
 // leaf is the SQL of a comparison of one column of t.
@@ -194,15 +205,12 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	var where []string
 	var args []any
-	arg := func(v any) string { // a value is always a parameter, never part of the SQL text
-		args = append(args, v)
-		return fmt.Sprintf("$%d", len(args))
-	}
+	arg := params(&args)
 	if !q.IncludeDeleted {
 		where = append(where, model.LiveSQL)
 	}
 	n := 0
-	parts, err := tx.s.conds(t, "", outerRef{}, q.Filters, arg, &n, false)
+	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, &n, false)
 	if err != nil {
 		return nil, err
 	}

@@ -207,6 +207,14 @@ func (r Resource) ColumnValue(field string, v any) (col any, ok bool) {
 	return t.codec.enc(v), true
 }
 
+// ColumnLiteral is ColumnValue of a value of type t that no field names, as an expression holds one.
+func ColumnLiteral(t Type, v any) (col any, ok bool) {
+	if !Types[t].Check(v) {
+		return nil, false
+	}
+	return Types[t].codec.enc(v), true
+}
+
 // UniqueIndex is the partial unique index of a field with Unique, or of a tuple of Uniques. The name is the plural and the
 // columns, cut and hashed to fit PostgreSQL's 63 bytes, so it does not change when fields are added or moved, and a Store finds the
 // columns of a violated index by it.

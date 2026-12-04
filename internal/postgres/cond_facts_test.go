@@ -22,6 +22,16 @@ func TestCond3AssumedPostgresFacts(t *testing.T) {
 		`1 IN (2, NULL)`:                "null",
 		`1 NOT IN (2, NULL)`:            "null",
 		`1 NOT IN (1, NULL)`:            "false",
+		// the SQL of an expression: count(f) counts the values, an aggregate of nothing is NULL, a CASE not TRUE is NULL, div
+		// truncates toward zero, the two percentile_disc are the two middles
+		`(SELECT count(x) FROM (VALUES (1), (NULL::int)) v(x))`:                                              "1",
+		`(SELECT sum(x) FROM (VALUES (1)) v(x) WHERE false)`:                                                 "null",
+		`(SELECT count(*) FROM (VALUES (1)) v(x) WHERE false)`:                                               "0",
+		`CASE WHEN NULL::boolean THEN 1 END`:                                                                 "null",
+		`trim_scale(div(-1::numeric * 1e12, 3) * 1e-12)`:                                                     "-0.333333333333",
+		`div(NULL::numeric * 1e12, NULLIF(0::numeric, 0))`:                                                   "null",
+		`(SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (4), (1), (3), (2)) v(x))`:      "2",
+		`(SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x DESC) FROM (VALUES (4), (1), (3), (2)) v(x))`: "3",
 	} {
 		var got string
 		if err := pool.QueryRow(context.Background(), "SELECT coalesce(("+expr+")::text, 'null')").Scan(&got); err != nil || got != want {

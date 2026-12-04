@@ -1,0 +1,358 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package storetest
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// rowsTx is the third judge: it computes an aggregate in Go over the rows it holds and asks no Store, so the get and the list of a
+// Store are both held to it.
+type rowsTx struct {
+	model.Tx
+	rows []model.Record
+}
+
+func (r rowsTx) Aggregate(_ string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
+	n, vals := 0, []any{}
+	for _, rec := range r.rows {
+		if !model.IsLive(rec) {
+			continue
+		}
+		in, err := model.Matches(r, filters, rec)
+		if err != nil {
+			return "", false, err
+		}
+		if in {
+			n++
+			if v := rec[field]; v != nil {
+				vals = append(vals, v)
+			}
+		}
+	}
+	v, ok := model.Aggregate(g, n, vals)
+	return v, ok, nil
+}
+
+// bindExpr is the filter of doc under inputs, an aggregate over the specimen; only the bounds of a tree may make Scope refuse it.
+func bindExpr(t *testing.T, inputs, doc string) (model.Where, error) {
+	t.Helper()
+	var decl []condition.Field
+	for _, f := range specimen.Fields {
+		decl = append(decl, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Scale: f.Scale})
+	}
+	in, err := condition.ParseInputs([]byte(inputs))
+	if err != nil {
+		t.Fatalf("%s: %v", inputs, err)
+	}
+	n, err := condition.ParseNode([]byte(doc))
+	if err != nil {
+		t.Fatalf("%s: %v", doc, err)
+	}
+	slots := map[string]condition.Slot{condition.Subject: {Fields: decl}, condition.ExistsSlot("specimen"): {Fields: decl}}
+	if err := n.Check(map[string][]condition.Field{condition.Subject: decl, condition.ExistsSlot("specimen"): decl}, condition.ModeScope, in...); err != nil {
+		t.Fatalf("%s %s: check: %v", inputs, doc, err)
+	}
+	c, err := n.Bind(condition.Env{At: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC), Mode: condition.ModeScope, Slots: slots, Inputs: in})
+	if err != nil {
+		t.Fatalf("%s %s: bind: %v", inputs, doc, err)
+	}
+	r := specimen
+	r.Peers = map[string]model.Resource{"specimen": specimen}
+	ws, err := r.Scope([]model.Cond{c})
+	if err != nil {
+		return model.Where{}, err
+	}
+	return ws[0], nil
+}
+
+// threeValues is f on every live record of all, which the Store must say the same of in three places: the get (the Go check with the
+// Store's own Aggregate), the list (TRUE) and the list of the deny side of an Unless (FALSE); a record in neither list is NULL.
+func threeValues(t *testing.T, s model.Store, all []model.Record, f model.Where, what string) map[string]model.Tri {
+	t.Helper()
+	pure := rowsTx{rows: all}
+	want := map[string]model.Tri{}
+	err := s.View(ctx, func(tx model.Tx) error {
+		listed := func(f model.Where) (map[string]bool, error) {
+			recs, err := tx.List("specimen", model.Query{Filters: []model.Where{f}, SortField: "created_at", SortType: model.Time, Limit: 100})
+			ids := map[string]bool{}
+			for _, rec := range recs {
+				ids[rec["id"].(string)] = true
+			}
+			return ids, err
+		}
+		yes, err := listed(f)
+		if err != nil {
+			return err
+		}
+		no, err := listed(model.Where{Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All}, f}})
+		if err != nil {
+			return err
+		}
+		for _, rec := range all {
+			if !model.IsLive(rec) {
+				continue
+			}
+			id := rec["id"].(string)
+			v, err := model.Eval(pure, f, rec)
+			if err != nil {
+				return err
+			}
+			get, err := model.Eval(tx, f, rec)
+			if err != nil {
+				return err
+			}
+			list := model.TriUnknown
+			if yes[id] {
+				list = model.TriTrue
+			}
+			if no[id] {
+				list -= model.TriUnknown // FALSE; a record in both lists falls to FALSE or below and differs
+			}
+			if get != v || list != v || yes[id] && no[id] {
+				t.Errorf("%s on %v:\nthe get says %v, the list %v, the Go check %v", what, rec, get, list, v)
+			}
+			want[id] = v
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+	return want
+}
+
+// exprSeed writes 24 specimens: small numbers and NULLs, refs to the first four rows, two soft deletes.
+func exprSeed(t *testing.T, s model.Store, rng *rand.Rand) []model.Record {
+	pick := func(rec model.Record, field string, vals ...any) {
+		if v := vals[rng.IntN(len(vals))]; v != nil {
+			rec[field] = v
+		}
+	}
+	var ids []any
+	for i := range 24 {
+		rec := model.Record{}
+		pick(rec, "v_int", nil, json.Number("-3"), json.Number("0"), json.Number("1"), json.Number("2"), json.Number("7"), json.Number("9007199254740991"))
+		pick(rec, "v_decimal", nil, "0.00", "0.50", "-1.25", "2.00", "3.33")
+		pick(rec, "v_bool", nil, true, false)
+		pick(rec, "v_string", nil, "a", "b")
+		if len(ids) > 0 {
+			pick(rec, "v_ref", append([]any{nil}, ids[:min(4, len(ids))]...)...)
+		}
+		rec = insert(t, s, "specimen", i+1, rec)
+		ids = append(ids, rec["id"])
+		if i%11 == 5 {
+			if err := update(s, "specimen", deleted(rec)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return list(t, s, "specimen", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100, IncludeDeleted: true})
+}
+
+// exprMatchesStore is Cond3 compile_faithful on a Store: random inputs of arithmetic and aggregates, a random condition over them, and
+// the same three values from the get, the list and the plain Go check.
+func exprMatchesStore(t *testing.T, s model.Store) {
+	rng := rand.New(rand.NewPCG(41, 43)) // #nosec G404 -- a fixed seed: the documents must repeat
+	all := exprSeed(t, s, rng)
+	one := func(xs ...string) string { return xs[rng.IntN(len(xs))] }
+	input := func(k int) string { return fmt.Sprintf(`{"ref":"$input.i%d"}`, rng.IntN(k)) }
+	var number func(k, depth int) string
+	var where func(k, depth int) string
+	number = func(k, depth int) string {
+		switch n := rng.IntN(10); {
+		case n == 0 && k > 0 || n == 1 && k > 0:
+			return input(k)
+		case n < 3:
+			return one("0", "1", "3", "-1.5", "0.25", "null")
+		case n < 5 || depth >= 2:
+			return one(`{"ref":"$record.v_int"}`, `{"ref":"$record.v_decimal"}`)
+		case n < 7:
+			return fmt.Sprintf(`{%q:[%s,%s]}`, one("+", "-", "*", "/"), number(k, depth+1), number(k, depth+1))
+		}
+		fn := string(model.Aggs[rng.IntN(len(model.Aggs))])
+		field := ""
+		if fn != "count" {
+			field = fmt.Sprintf(`"field":%q,`, one("v_int", "v_decimal"))
+		}
+		return fmt.Sprintf(`{%q:{"resource":"specimen",%s"where":%s}}`, fn, field, where(k, depth+1))
+	}
+	where = func(k, depth int) string {
+		ws := []string{
+			`{"any":[{"field":"v_bool","eq":true},{"field":"v_bool","eq":false}]}`,
+			`{"field":"v_ref","eq":{"ref":"$record.id"}}`,
+			`{"field":"v_ref","eq":{"ref":"$record.v_ref"}}`,
+			`{"field":"v_int","lte":{"ref":"$record.v_int"}}`,
+			`{"field":"v_bool","eq":true}`,
+			`{"field":"v_int","eq":null}`,
+			`{"field":"v_int","gt":{"/":[{"ref":"$record.v_int"},2]}}`,
+		}
+		if k > 0 {
+			ws = append(ws, `{"field":"v_decimal","gt":`+input(k)+`}`, fmt.Sprintf(`{"field":"$input.i%d","eq":null}`, rng.IntN(k)),
+				`{"field":"$input.i0","not_in":[1,`+input(k)+`]}`)
+		}
+		return one(ws...)
+	}
+	var cond func(k, depth int) string
+	cond = func(k, depth int) string {
+		if depth < 2 && rng.IntN(4) == 0 {
+			return fmt.Sprintf(`{%q:[%s,%s]}`, one("any", "all"), cond(k, depth+1), cond(k, depth+1))
+		}
+		switch rng.IntN(8) {
+		case 0:
+			return one(`{"field":"v_string","eq":{"ref":"$input.s"}}`, `{"field":"$input.s","eq":"a"}`, `{"field":"$input.s","ne":null}`,
+				`{"field":"v_ref","eq":{"ref":"$input.r"}}`, `{"field":"v_ref","not_in":[{"ref":"$input.r"},{"ref":"$input.me"}]}`, `{"field":"$input.r","in":[{"ref":"$input.me"},{"ref":"$input.r"}]}`)
+		case 1:
+			return fmt.Sprintf(`{"field":"$input.i%d",%q:null}`, rng.IntN(k), one("eq", "ne"))
+		}
+		left := one(fmt.Sprintf("$input.i%d", rng.IntN(k)), fmt.Sprintf("$input.i%d", rng.IntN(k)), "v_int", "v_decimal")
+		leaf := func() string { // a row reads no $record and aggregates nothing: what it computes with, an input holds
+			if strings.HasPrefix(left, "$") && rng.IntN(2) == 0 {
+				return one("0", "1", "3", "-1.5", "0.25")
+			}
+			return input(k)
+		}
+		value := func() string {
+			if rng.IntN(3) == 0 {
+				return fmt.Sprintf(`{%q:[%s,%s]}`, one("+", "-", "*", "/"), leaf(), leaf())
+			}
+			return leaf()
+		}
+		if strings.HasPrefix(left, "$") && rng.IntN(4) == 0 { // a column takes in only when it is an id or an enum
+			return fmt.Sprintf(`{"field":%q,%q:[%s,%s]}`, left, one("in", "not_in"), value(), value())
+		}
+		return fmt.Sprintf(`{"field":%q,%q:%s}`, left, one("eq", "ne", "gt", "gte", "lt", "lte"), value())
+	}
+	seen, tris, judged := map[string]int{}, map[model.Tri]int{}, 0
+	for range 500 {
+		k := 1 + rng.IntN(3)
+		inputs := []string{`{"name":"s","value":{"ref":"$record.v_string"}}`, `{"name":"r","value":{"ref":"$record.v_ref"}}`, `{"name":"me","value":{"ref":"$record.id"}}`}
+		for i := range k {
+			v := number(i, 0)
+			if v == "null" {
+				v = `{"+":[null,1]}`
+			}
+			inputs = append(inputs, fmt.Sprintf(`{"name":"i%d","value":%s}`, i, v))
+		}
+		in, doc := "["+strings.Join(inputs, ",")+"]", cond(k, 0)
+		f, err := bindExpr(t, in, doc)
+		if err != nil {
+			if !strings.Contains(err.Error(), "more than") {
+				t.Fatalf("%s %s: %v", in, doc, err)
+			}
+			continue
+		}
+		judged++
+		for _, word := range []string{`"count"`, `"sum"`, `"min"`, `"max"`, `"mean"`, `"median"`, `"+"`, `"-"`, `"*"`, `"/"`} {
+			if strings.Contains(in, word) {
+				seen[word]++
+			}
+		}
+		for _, v := range threeValues(t, s, all, f, in+" "+doc) {
+			tris[v]++
+		}
+	}
+	if judged < 400 || len(seen) != 10 || len(tris) != 3 {
+		t.Errorf("the generator judged %d documents, reached %v and the values %v", judged, seen, tris)
+	}
+}
+
+// exprCase is a condition over the input x and the one value it must have on every record.
+type exprCase struct {
+	x, doc string
+	want   model.Tri
+}
+
+// exprCases holds each case on three records, the get and the list: a case that is not TRUE is refused on get and hidden on list.
+func exprCases(t *testing.T, s model.Store, cases []exprCase) {
+	for i, rec := range []model.Record{
+		{"v_string": "a", "v_int": json.Number("4")}, {"v_string": "a"}, {"v_string": "b", "v_int": json.Number("1")},
+	} {
+		insert(t, s, "specimen", i+1, rec)
+	}
+	all := list(t, s, "specimen", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100})
+	for _, c := range cases {
+		f, err := bindExpr(t, `[{"name":"x","value":`+c.x+`}]`, c.doc)
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.x, c.doc, err)
+		}
+		for id, v := range threeValues(t, s, all, f, c.x+" "+c.doc) {
+			if v != c.want {
+				t.Errorf("%s %s on %s: %v, want %v", c.x, c.doc, id, v, c.want)
+			}
+		}
+	}
+}
+
+// aggOf is the aggregate fn of v_int (of nothing, for count) over the rows whose v_string is s.
+func aggOf(fn, s string) string {
+	field := `"field":"v_int",`
+	if fn == "count" {
+		field = ""
+	}
+	return `{"` + fn + `":{"resource":"specimen",` + field + `"where":{"field":"v_string","eq":"` + s + `"}}}`
+}
+
+const (
+	xIsNull  = `{"field":"$input.x","eq":null}`
+	xNotNull = `{"field":"$input.x","ne":null}`
+)
+
+// skipNullBreaks is Cond3 skip_null_breaks: SQL's sum over a NULL is the sum of the rest, and the compile must not take it.
+func skipNullBreaks(t *testing.T, s model.Store) {
+	var cases []exprCase
+	for _, fn := range []string{"sum", "min", "max", "mean", "median"} {
+		x := aggOf(fn, "a") // over 4 and NULL
+		cases = append(cases, exprCase{x, xIsNull, model.TriUnknown}, exprCase{x, `{"field":"$input.x","eq":4}`, model.TriUnknown},
+			exprCase{x, `{"field":"$input.x","ne":4}`, model.TriUnknown}, exprCase{x, `{"field":"v_int","ne":{"ref":"$input.x"}}`, model.TriUnknown},
+			exprCase{aggOf(fn, "b"), `{"field":"$input.x","eq":1}`, model.TriTrue})
+	}
+	exprCases(t, s, cases)
+}
+
+// isNullBreaks is Cond3 is_null_breaks: SQL's IS NULL of a sum that cannot be computed is TRUE, and the compile must say NULL.
+func isNullBreaks(t *testing.T, s model.Store) {
+	var cases []exprCase
+	for _, x := range []string{aggOf("sum", "a"), aggOf("sum", "none"), `{"+":[` + aggOf("max", "none") + `,1]}`} {
+		cases = append(cases, exprCase{x, xIsNull, model.TriUnknown}, exprCase{x, xNotNull, model.TriUnknown})
+	}
+	exprCases(t, s, cases)
+}
+
+// divZeroBreaks is Cond3 div_zero_breaks: a division by zero cannot be computed, whether the zero is written or counted.
+func divZeroBreaks(t *testing.T, s model.Store) {
+	var cases []exprCase
+	for _, x := range []string{
+		`{"/":[1,0]}`, `{"/":[{"ref":"$record.v_int"},0]}`, `{"/":[null,` + aggOf("count", "none") + `]}`,
+		`{"/":[1,{"-":[` + aggOf("count", "a") + `,2]}]}`, `{"/":[{"/":[1,` + aggOf("count", "none") + `]},1]}`,
+	} {
+		cases = append(cases, exprCase{x, xIsNull, model.TriUnknown}, exprCase{x, xNotNull, model.TriUnknown},
+			exprCase{x, `{"field":"$input.x","eq":1}`, model.TriUnknown})
+	}
+	// by NULL it is NULL, and a third is truncated at 12 places
+	cases = append(cases, exprCase{`{"/":[` + aggOf("count", "a") + `,null]}`, xIsNull, model.TriTrue},
+		exprCase{`{"/":[` + aggOf("count", "none") + `,3]}`, `{"field":"$input.x","eq":0}`, model.TriTrue},
+		exprCase{`{"/":[{"-":[` + aggOf("count", "none") + `,` + aggOf("count", "a") + `]},3]}`, `{"field":"$input.x","eq":-0.666666666666}`, model.TriTrue})
+	exprCases(t, s, cases)
+}
+
+// countEmpty is Cond3 count_empty: a count of no record is 0, not NULL.
+func countEmpty(t *testing.T, s model.Store) {
+	x := aggOf("count", "none")
+	exprCases(t, s, []exprCase{
+		{x, `{"field":"$input.x","eq":0}`, model.TriTrue}, {x, xIsNull, model.TriFalse}, {x, `{"field":"$input.x","gt":0}`, model.TriFalse},
+		{aggOf("count", "a"), `{"field":"$input.x","eq":2}`, model.TriTrue}, // a row with a NULL counts
+	})
+}
