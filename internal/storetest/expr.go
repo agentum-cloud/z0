@@ -4,6 +4,7 @@
 package storetest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -16,32 +17,86 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// rowsTx is the third judge: it computes an aggregate in Go over the rows it holds and asks no Store, so the get and the list of a
-// Store are both held to it.
+// rowsTx is the third judge: it computes an aggregate and a list in Go over the rows it holds, by resource, and asks no Store, so the
+// get and the list of a Store are both held to it.
 type rowsTx struct {
 	model.Tx
-	rows []model.Record
+	rows map[string][]model.Record
 }
 
-func (r rowsTx) Aggregate(_ string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
-	n, vals := 0, []any{}
-	for _, rec := range r.rows {
+// matching is the live records of resource that satisfy every filter; ok is false when one record is neither TRUE nor FALSE.
+func (r rowsTx) matching(resource string, filters []model.Where) (out []model.Record, ok bool, err error) {
+	for _, rec := range r.rows[resource] {
 		if !model.IsLive(rec) {
 			continue
 		}
 		in, err := model.Eval(r, model.Where{Cmp: model.All, Sub: filters}, rec)
 		if err != nil || in == model.TriUnknown {
-			return "", false, err
+			return nil, false, err
 		}
 		if in == model.TriTrue {
-			n++
-			if v := rec[field]; v != nil {
-				vals = append(vals, v)
+			out = append(out, rec)
+		}
+	}
+	return out, true, nil
+}
+
+func (r rowsTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
+	recs, ok, err := r.matching(resource, filters)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	vals := []any{}
+	for _, rec := range recs {
+		if v := rec[field]; v != nil {
+			vals = append(vals, v)
+		}
+	}
+	v, ok := model.Aggregate(g, len(recs), vals)
+	return v, ok, nil
+}
+
+// Members is the two lists in plain Go, a path as a fixed point over all the rows: no queue, unlike the walk of the memory store.
+func (r rowsTx) Members(e *model.Expr) ([]any, bool, error) {
+	out := []any{}
+	add := func(v any) bool {
+		if v == nil || slices.Contains(out, v) {
+			return false
+		}
+		out = append(out, v)
+		return true
+	}
+	if e.Op == model.ExprValues {
+		recs, ok, err := r.matching(e.Resource, e.Where)
+		for _, rec := range recs {
+			add(rec[e.Field])
+		}
+		return out, ok, err
+	}
+	if from := e.Args[0]; from.IsList() {
+		seeds, ok, err := r.Members(from)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		out = seeds
+	} else {
+		v, ok, err := from.Compute(r)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		add(v)
+	}
+	child := cmp.Or(e.Key, "id")
+	for grew := true; grew; {
+		grew = false
+		for _, rec := range r.rows[e.Resource] {
+			// a join walks its live rows only; a self edge walks deleted rows too
+			if (e.Key == "" || model.IsLive(rec)) && slices.Contains(out, rec[child]) && add(rec[e.Field]) {
+				grew = true
 			}
 		}
 	}
-	v, ok := model.Aggregate(g, n, vals)
-	return v, ok, nil
+	return out, true, nil
 }
 
 // bindExpr is the filter of doc under inputs, an aggregate over the specimen; only the bounds of a tree may make Scope refuse it.
@@ -49,7 +104,7 @@ func bindExpr(t *testing.T, inputs, doc string) (model.Where, error) {
 	t.Helper()
 	var decl []condition.Field
 	for _, f := range specimen.Fields {
-		decl = append(decl, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Scale: f.Scale})
+		decl = append(decl, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Scale: f.Scale, Target: f.Target})
 	}
 	in, err := condition.ParseInputs([]byte(inputs))
 	if err != nil {
@@ -76,15 +131,22 @@ func bindExpr(t *testing.T, inputs, doc string) (model.Where, error) {
 	return ws[0], nil
 }
 
-// threeValues is f on every live record of all, which the Store must say the same of in three places: the get (the Go check with the
-// Store's own Aggregate), the list (TRUE) and the list of the deny side of an Unless (FALSE); a record in neither list is NULL.
+// threeValues is threeValuesOf on the specimens.
 func threeValues(t *testing.T, s model.Store, all []model.Record, f model.Where, what string) map[string]model.Tri {
 	t.Helper()
-	pure := rowsTx{rows: all}
+	return threeValuesOf(t, s, map[string][]model.Record{"specimen": all}, "specimen", f, what)
+}
+
+// threeValuesOf is f on every live record of resource, which the Store must say the same of in three places: the get (the Go check
+// with the Store's own Aggregate and Members), the list (TRUE) and the list of the deny side of an Unless (FALSE); a record in
+// neither list is NULL.
+func threeValuesOf(t *testing.T, s model.Store, rows map[string][]model.Record, resource string, f model.Where, what string) map[string]model.Tri {
+	t.Helper()
+	pure := rowsTx{rows: rows}
 	want := map[string]model.Tri{}
 	err := s.View(ctx, func(tx model.Tx) error {
 		listed := func(f model.Where) (map[string]bool, error) {
-			recs, err := tx.List("specimen", model.Query{Filters: []model.Where{f}, SortField: "created_at", SortType: model.Time, Limit: 100})
+			recs, err := tx.List(resource, model.Query{Filters: []model.Where{f}, SortField: "created_at", SortType: model.Time, Limit: 100})
 			ids := map[string]bool{}
 			for _, rec := range recs {
 				ids[rec["id"].(string)] = true
@@ -99,7 +161,7 @@ func threeValues(t *testing.T, s model.Store, all []model.Record, f model.Where,
 		if err != nil {
 			return err
 		}
-		for _, rec := range all {
+		for _, rec := range rows[resource] {
 			if !model.IsLive(rec) {
 				continue
 			}
@@ -163,8 +225,8 @@ func exprSeed(t *testing.T, s model.Store, rng *rand.Rand) []model.Record {
 	return list(t, s, "specimen", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100, IncludeDeleted: true})
 }
 
-// exprMatchesStore is Cond3 compile_faithful on a Store: random inputs of arithmetic and aggregates, a random condition over them, and
-// the same three values from the get, the list and the plain Go check.
+// exprMatchesStore is Cond3 compile_faithful on a Store: random inputs of arithmetic, aggregates and lists, a random condition over
+// them, and the same three values from the get, the list and the plain Go check. The join of a path is listsMatchStore.
 func exprMatchesStore(t *testing.T, s model.Store) {
 	rng := rand.New(rand.NewPCG(41, 43)) // #nosec G404 -- a fixed seed: the documents must repeat
 	all := exprSeed(t, s, rng)
@@ -199,6 +261,9 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 			`{"field":"v_bool","eq":true}`,
 			`{"field":"v_int","eq":null}`,
 			`{"field":"v_int","gt":{"/":[{"ref":"$record.v_int"},2]}}`,
+			`{"field":"v_int","lt":{"ref":"$input.bad"}}`,
+			`{"field":"v_ref","in":{"ref":"$input.up"}}`,
+			`{"field":"v_ref","not_in":{"ref":"$input.vals"}}`,
 		}
 		if k > 0 {
 			ws = append(ws, `{"field":"v_decimal","gt":`+input(k)+`}`, fmt.Sprintf(`{"field":"$input.i%d","eq":null}`, rng.IntN(k)),
@@ -211,7 +276,12 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 		if depth < 2 && rng.IntN(4) == 0 {
 			return fmt.Sprintf(`{%q:[%s,%s]}`, one("any", "all"), cond(k, depth+1), cond(k, depth+1))
 		}
-		switch rng.IntN(8) {
+		switch rng.IntN(11) {
+		case 8, 9:
+			return one(`{"field":"v_ref","in":{"ref":"$input.vals"}}`, `{"field":"v_ref","not_in":{"ref":"$input.up"}}`,
+				`{"field":"$input.me","in":{"ref":"$input.up"}}`, `{"field":"$input.r","not_in":{"ref":"$input.vals"}}`)
+		case 10:
+			return fmt.Sprintf(`{"field":"$input.i%d",%q:{"ref":"$input.nums"}}`, rng.IntN(k), one("in", "not_in"))
 		case 0:
 			return one(`{"field":"v_string","eq":{"ref":"$input.s"}}`, `{"field":"$input.s","eq":"a"}`, `{"field":"$input.s","ne":null}`,
 				`{"field":"v_ref","eq":{"ref":"$input.r"}}`, `{"field":"v_ref","not_in":[{"ref":"$input.r"},{"ref":"$input.me"}]}`, `{"field":"$input.r","in":[{"ref":"$input.me"},{"ref":"$input.r"}]}`)
@@ -236,10 +306,24 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 		}
 		return fmt.Sprintf(`{"field":%q,%q:%s}`, left, one("eq", "ne", "gt", "gte", "lt", "lte"), value())
 	}
+	words := []string{`"count"`, `"sum"`, `"min"`, `"max"`, `"mean"`, `"median"`, `"+"`, `"-"`, `"*"`, `"/"`,
+		`in":{"ref":"$input.vals"}`, `in":{"ref":"$input.up"}`, `in":{"ref":"$input.nums"}`}
 	seen, tris, judged := map[string]int{}, map[model.Tri]int{}, 0
 	for range 500 {
 		k := 1 + rng.IntN(3)
-		inputs := []string{`{"name":"s","value":{"ref":"$record.v_string"}}`, `{"name":"r","value":{"ref":"$record.v_ref"}}`, `{"name":"me","value":{"ref":"$record.id"}}`}
+		inputs := []string{`{"name":"s","value":{"ref":"$record.v_string"}}`, `{"name":"r","value":{"ref":"$record.v_ref"}}`, `{"name":"me","value":{"ref":"$record.id"}}`,
+			`{"name":"bad","value":{"/":[1,{"ref":"$record.v_int"}]}}`}
+		// the lists come before the numbers, whose wheres read them; the where of a list reads only bad
+		list := func(name, value string) {
+			inputs = append(inputs, fmt.Sprintf(`{"name":%q,"value":%s}`, name, value))
+		}
+		plain := func() string {
+			return one(`{"field":"v_bool","eq":true}`, `{"field":"v_int","eq":null}`, `{"field":"v_ref","eq":{"ref":"$record.v_ref"}}`,
+				`{"field":"v_int","lte":{"ref":"$record.v_int"}}`, `{"field":"v_int","lt":{"ref":"$input.bad"}}`, `{"field":"v_string","ne":null}`)
+		}
+		list("vals", fmt.Sprintf(`{"values":{"resource":"specimen","field":"v_ref","where":%s}}`, plain()))
+		list("up", fmt.Sprintf(`{"path":{"resource":"specimen","edge":"v_ref","from":{"ref":%q}}}`, one("$record.v_ref", "$record.id", "$input.vals")))
+		list("nums", fmt.Sprintf(`{"values":{"resource":"specimen","field":%q,"where":%s}}`, one("v_int", "v_decimal"), plain()))
 		for i := range k {
 			v := number(i, 0)
 			if v == "null" {
@@ -256,8 +340,8 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 			continue
 		}
 		judged++
-		for _, word := range []string{`"count"`, `"sum"`, `"min"`, `"max"`, `"mean"`, `"median"`, `"+"`, `"-"`, `"*"`, `"/"`} {
-			if strings.Contains(in, word) {
+		for _, word := range words {
+			if strings.Contains(in+doc, word) && (word != `"/"` || strings.Contains(strings.Join(inputs[4:], ""), word)) {
 				seen[word]++
 			}
 		}
@@ -265,7 +349,7 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 			tris[v]++
 		}
 	}
-	if judged < 400 || len(seen) != 10 || len(tris) != 3 {
+	if judged < 400 || len(seen) != len(words) || len(tris) != 3 {
 		t.Errorf("the generator judged %d documents, reached %v and the values %v", judged, seen, tris)
 	}
 }

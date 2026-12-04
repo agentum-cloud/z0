@@ -5,8 +5,11 @@ package storetest
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,6 +170,7 @@ func runValuesPath(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 		"PathFromFails": pathFromFails,
 		"WhereReadsUp":  whereReadsUp,
 		"ValuesKinds":   valuesKinds,
+		"MatchStore":    listsMatchStore,
 	} {
 		t.Run(name, func(t *testing.T) { fn(&listWorld{t: t, s: mk(t, listResources)}) })
 	}
@@ -320,5 +324,114 @@ func valuesKinds(w *listWorld) {
 		if err != nil {
 			w.t.Fatalf("%s: %v", field, err)
 		}
+	}
+}
+
+// listsMatchStore is the property of the lists over a join resource and more than one resource: random rows with empty fields, cycles
+// and deletes, random lists and a condition over them, and the same three values from the get, the list and the plain Go judge.
+func listsMatchStore(w *listWorld) {
+	rng := rand.New(rand.NewPCG(7, 11)) // #nosec G404 -- a fixed seed: the documents must repeat
+	one := func(xs ...string) string { return xs[rng.IntN(len(xs))] }
+	pick := func(vals []any) any { return vals[rng.IntN(len(vals))] }
+	fill := func(rec model.Record, field string, vals []any) {
+		if v := pick(vals); v != nil {
+			rec[field] = v
+		}
+	}
+	nums := []any{nil, json.Number("1"), json.Number("2"), json.Number("3")}
+	prices := []any{nil, "1.00", "2.00"}
+	folders, groups := []any{nil}, []any{nil}
+	var fs []model.Record
+	for range 5 {
+		f := w.add("folder", model.Record{})
+		fs, folders, groups = append(fs, f), append(folders, f["id"]), append(groups, w.id("group", model.Record{}))
+	}
+	for i, f := range fs { // parents set afterwards, so a cycle may close
+		fill(f, "parent", folders)
+		if i%2 == 1 {
+			f = deleted(f)
+		}
+		w.set("folder", f)
+	}
+	many := func(resource string, n int, row func(model.Record)) {
+		for i := range n {
+			rec := model.Record{}
+			row(rec)
+			rec = w.add(resource, rec)
+			if i%4 == 3 {
+				w.set(resource, deleted(rec))
+			}
+		}
+	}
+	many("link", 12, func(r model.Record) { fill(r, "child", groups); fill(r, "parent", groups) })
+	many("grant", 10, func(r model.Record) {
+		fill(r, "folder", folders)
+		fill(r, "who", []any{nil, "u", "v"})
+		fill(r, "n", nums)
+		fill(r, "price", prices)
+	})
+	many("item", 20, func(r model.Record) {
+		fill(r, "folder", folders)
+		fill(r, "other", folders)
+		fill(r, "team", groups)
+		fill(r, "banned", groups)
+		fill(r, "n", nums)
+		fill(r, "price", prices)
+	})
+	rows := map[string][]model.Record{}
+	for _, r := range listResources {
+		rows[r.Name] = list(w.t, w.s, r.Name, model.Query{SortField: "created_at", SortType: model.Time, Limit: 100, IncludeDeleted: true})
+	}
+	tris := map[string]map[model.Tri]int{}
+	for range 200 {
+		where := func() string {
+			return one(`{"field":"who","eq":"u"}`, `{"field":"who","ne":null}`, `{"field":"folder","eq":null}`, `{"field":"n","gt":{"ref":"$record.n"}}`)
+		}
+		key, edge := "child", "parent"
+		if rng.IntN(3) == 0 {
+			key, edge = edge, key
+		}
+		inputs := []string{
+			`{"name":"n","value":{"ref":"$record.n"}}`,
+			`{"name":"price","value":{"ref":"$record.price"}}`,
+			fmt.Sprintf(`{"name":"mine","value":{"values":{"resource":"grant","field":"folder","where":%s}}}`, where()),
+			fmt.Sprintf(`{"name":"up","value":{"path":{"resource":"folder","edge":"parent","from":{"ref":%q}}}}`, one("$record.folder", "$input.mine")),
+			fmt.Sprintf(`{"name":"teams","value":{"path":{"resource":"link","key":%q,"edge":%q,"from":{"ref":%q}}}}`, key, edge, one("$record.team", "$record.banned")),
+			fmt.Sprintf(`{"name":"nums","value":{"values":{"resource":"grant","field":%q,"where":%s}}}`, one("n", "price"),
+				one(where(), `{"field":"folder","in":{"ref":"$input.up"}}`)),
+			`{"name":"c","value":{"count":{"resource":"grant","where":{"field":"folder","not_in":{"ref":"$input.up"}}}}}`,
+		}
+		kind := one("mine", "up", "teams", "nums", "c")
+		op := one("in", "not_in")
+		var atom string
+		switch kind {
+		case "mine", "up":
+			atom = fmt.Sprintf(`{"field":%q,%q:{"ref":"$input.%s"}}`, one("folder", "other"), op, kind)
+		case "teams":
+			atom = fmt.Sprintf(`{"field":%q,%q:{"ref":"$input.teams"}}`, one("team", "banned"), op)
+		case "nums":
+			atom = fmt.Sprintf(`{"field":"$input.%s",%q:{"ref":"$input.nums"}}`, one("n", "price"), op)
+		case "c":
+			atom = fmt.Sprintf(`{"field":"$input.c",%q:%d}`, one("eq", "gte"), rng.IntN(5))
+		}
+		doc := atom
+		if rng.IntN(3) == 0 {
+			doc = fmt.Sprintf(`{%q:[%s,{"field":"other","in":{"ref":"$input.up"}}]}`, one("any", "all"), atom)
+		}
+		in := "[" + strings.Join(inputs, ",") + "]"
+		if tris[kind] == nil {
+			tris[kind] = map[model.Tri]int{}
+		}
+		for _, v := range threeValuesOf(w.t, w.s, rows, "item", listFilter(w.t, in, doc), in+" "+doc) {
+			tris[kind][v]++
+		}
+	}
+	for kind, seen := range tris {
+		if len(seen) != 3 {
+			w.t.Errorf("the generator reached %v only with %s", seen, kind)
+		}
+	}
+	if len(tris) != 5 {
+		w.t.Errorf("the generator reached %v", tris)
 	}
 }
