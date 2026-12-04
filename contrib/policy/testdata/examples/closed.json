@@ -2,11 +2,22 @@
   "schema": 1,
   "tables": [
     {
-      "columns": [],
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
       "key": "closed-order",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
       "resource": "order",
-      "rows": [],
-      "title": "Closed: no request is allowed"
+      "rows": []
     }
   ]
 }

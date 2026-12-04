@@ -82,14 +82,8 @@ func exampleCatalogue(extra ...string) Catalogue {
 	return cat
 }
 
-// exampleCols is the columns of the tests: the golden ones, and a second column on the amount (two cells of one row on one field).
-var exampleCols = strings.Replace(cols, `{"key":"writers"`, `{"key":"amount2","title":"A2","source":"record","field":"amount"},
- {"key":"actor","title":"Actor","source":"$actor","field":"id"},
- {"key":"anonymous2","title":"Anonymous","source":"$request","field":"anonymous"},
- {"key":"writers"`, 1)
-
-func tbl(key, resource, columns, rows string) string {
-	return fmt.Sprintf(`{"key":%q,"title":"T","resource":%q,"columns":%s,"rows":%s}`, key, resource, columns, rows)
+func tbl(key, resource, rows string) string {
+	return fmt.Sprintf(`{"key":%q,"resource":%q,"hit":"PRIORITY","outputs":%s,"rows":%s}`, key, resource, outputsJSON, rows)
 }
 
 func rowsDoc(tables ...string) string {
@@ -97,11 +91,11 @@ func rowsDoc(tables ...string) string {
 }
 
 func orderDoc(rows ...string) string {
-	return rowsDoc(tbl("orders", "order", exampleCols, "["+strings.Join(rows, ",")+"]"))
+	return rowsDoc(tbl("orders", "order", "["+strings.Join(rows, ",")+"]"))
 }
 
 func exampleRow(key, when, effect string) string {
-	return fmt.Sprintf(`{"key":%q,"title":"R","when":%s,"effect":%q}`, key, when, effect)
+	return fmt.Sprintf(`{"key":%q,"when":{"all":[%s]},"then":{"effect":%q}}`, key, when, effect)
 }
 
 func (l *lc) reportOf(id string) string {

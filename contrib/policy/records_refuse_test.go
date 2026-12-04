@@ -24,13 +24,13 @@ func (Locker) Policy() z0.Rule { return recAllow }
 
 // nestedMember is the world of a nested exists: an active seat of the actor, and inside it a second exists whose reference names a team.
 func nestedMember(inner string) string {
-	return `"action":{"in":["get","list"]},"member":{"exists":[{"field":"user","eq":{"ref":"$actor.id"}},{"field":"active","eq":true},
+	return `{"field":"$request.action","in":["get","list"]},"member":{"exists":[{"field":"user","eq":{"ref":"$actor.id"}},{"field":"active","eq":true},
 {"exists":{"resource":"seat","where":[` + inner + `]}}]}`
 }
 
 func validateNote(t *testing.T, cat Catalogue, resource, when string) error {
 	t.Helper()
-	d, err := ParseDocument([]byte(itemDoc(tableJSON(resource, "t", "", recCols, rowJSON("r", "allow", when)))))
+	d, err := ParseDocument([]byte(itemDoc(tableJSON(resource, "t", "", rowJSON("r", "allow", when)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,10 +45,10 @@ func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *te
 	for name, tc := range map[string]struct{ when, want string }{
 		"a nested exists names a team":         {nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`), "outermost exists"},
 		"a nested exists names a user":         {nestedMember(`{"field":"user","eq":{"ref":"$record.user"}}`), "outermost exists"},
-		"an any in the exists names a team":    {`"action":{"eq":"get"},"member":{"exists":[{"any":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}]}]}`, "under an any"},
-		"an all in an any names a team":        {`"action":{"eq":"get"},"member":{"exists":[{"any":[{"all":[{"field":"team_id","eq":{"ref":"$record.team_id"}}]}]}]}`, "under an any"},
-		"the record has no field user":         {`"action":{"eq":"get"},"member":{"exists":[{"field":"user","eq":{"ref":"$record.user"}}]}`, "user"},
-		"the record has no field of that name": {`"action":{"eq":"get"},"member":{"exists":[{"field":"team_id","eq":{"ref":"$record.active"}}]}`, "active"},
+		"an any in the exists names a team":    {`{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"any":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}]}]}`, "under an any"},
+		"an all in an any names a team":        {`{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"any":[{"all":[{"field":"team_id","eq":{"ref":"$record.team_id"}}]}]}]}`, "under an any"},
+		"the record has no field user":         {`{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"field":"user","eq":{"ref":"$record.user"}}]}`, "user"},
+		"the record has no field of that name": {`{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"field":"team_id","eq":{"ref":"$record.active"}}]}`, "active"},
 	} {
 		if err := validateNote(t, cat, "note", tc.when); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
@@ -56,8 +56,8 @@ func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *te
 	}
 	// the reference of the outermost exists, and an any that holds none, still stand
 	for name, when := range map[string]string{
-		"the outermost reference": `"action":{"eq":"get"},"member":{"exists":[{"field":"team_id","eq":{"ref":"$record.team_id"}}]}`,
-		"an any beside it":        `"action":{"eq":"get"},"member":{"exists":[{"any":[{"field":"user","eq":"a"},{"field":"user","eq":"b"}]},{"field":"team_id","eq":{"ref":"$record.team_id"}}]}`,
+		"the outermost reference": `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"field":"team_id","eq":{"ref":"$record.team_id"}}]}`,
+		"an any beside it":        `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[{"any":[{"field":"user","eq":"a"},{"field":"user","eq":"b"}]},{"field":"team_id","eq":{"ref":"$record.team_id"}}]}`,
 	} {
 		if err := validateNote(t, cat, "note", when); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -73,7 +73,7 @@ func TestRecordsANestedReferenceCannotGrantAccessToARecordOfAnotherTeam(t *testi
 			n1 := w.make("notes", `{"title":"n1","team_id":"Z"}`)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true}`)
 			w.make("seats", `{"team_id":"A","user":"boss","active":true}`)
-			d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", recCols,
+			d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "",
 				rowJSON("members", "allow", nestedMember(`{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":"boss"}`))))))
 			if err != nil {
 				t.Fatal(err)
@@ -103,10 +103,9 @@ func TestRecordsAReferenceToASecretFieldIsToldItIsSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cols := `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"member","title":"M","source":"exists","field":"seat"}]`
 	check := func(cond string) error {
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("locker", "t", "", cols,
-			rowJSON("r", "allow", `"action":{"eq":"get"},"member":{"exists":[`+cond+`]}`)))))
+		d, err := ParseDocument([]byte(itemDoc(tableJSON("locker", "t", "",
+			rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},"member":{"exists":[`+cond+`]}`)))))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,9 +124,8 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cols := `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"who","title":"W","source":"$actor","field":"id"}]`
 	doc := func(effect, who string) (Document, error) {
-		return ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", cols, rowJSON("r", effect, `"action":{"eq":"get"},"who":`+who)))))
+		return ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},"who":`+who)))))
 	}
 	build := func(effect, who string) *Compiled {
 		t.Helper()
@@ -155,8 +153,8 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		}
 	}
 	// a deny row on the list fires on its members, and on no actor (NULL fires a deny row), beside an allow row that admits every get
-	dd, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", cols,
-		rowJSON("open", "allow", `"action":{"eq":"get"}`), rowJSON("closed", "deny", `"who":{"in":["mona"]}`)))))
+	dd, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "",
+		rowJSON("open", "allow", `{"field":"$request.action","eq":"get"}`), rowJSON("closed", "deny", `{"field":"$actor.id","in":["mona"]}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +200,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, eq := range []string{"true", "false"} {
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", recCols, rowJSON("r", "allow", `"direct":{"eq":`+eq+`}`)))))
+		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", "allow", `"direct":{"eq":`+eq+`}`)))))
 		if err != nil {
 			t.Fatal(err)
 		}

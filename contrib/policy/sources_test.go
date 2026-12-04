@@ -157,14 +157,6 @@ func sPasses(rows []sRow, p sPrin, action string) bool {
 	return allowed
 }
 
-const sCols = `[{"key":"action","title":"Action","source":"$request","field":"action"},
- {"key":"kind","title":"Kind","source":"$request","field":"kind"},
- {"key":"anon","title":"Anonymous","source":"$request","field":"anonymous"},
- {"key":"token","title":"Token","source":"$request","field":"token"},
- {"key":"scopes","title":"Scopes","source":"$request","field":"scopes"},
- {"key":"via","title":"Via","source":"$actor","field":"via"},
- {"key":"present","title":"Present","source":"$actor","field":"present"}]`
-
 func sDrawDoc(rng *rand.Rand, scopes []string) (string, []sRow) {
 	var rows []sRow
 	var js []string
@@ -186,7 +178,7 @@ func sDrawDoc(rng *rand.Rand, scopes []string) (string, []sRow) {
 		rows = append(rows, r)
 		js = append(js, rowJSON("r"+strconv.Itoa(i), eff, strings.Join(when, ",")))
 	}
-	return itemDoc(tableJSON("item", "t0", "", sCols, js...)), rows
+	return itemDoc(tableJSON("item", "t0", "", js...)), rows
 }
 
 // sPool draws the principals the HTTP verifier knows: every kind (the empty one too), a direct actor and one through an agent, every

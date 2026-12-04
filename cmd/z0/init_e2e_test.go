@@ -73,7 +73,7 @@ func authOption() z0.Option {
 `
 
 // publicReadTable is the table of a switch on top of the first policy: anyone gets and lists invoices.
-const publicReadTable = `{"key":"public-read-invoice","title":"Public read","resource":"invoice","columns":[{"key":"action","title":"Action","source":"$request","field":"action"}],"rows":[{"key":"anyone-reads","title":"Anyone gets and lists","effect":"allow","when":{"action":{"in":["get","list"]}}}]}`
+const publicReadTable = `{"key":"public-read-invoice","resource":"invoice","hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[{"key":"anyone-reads","when":{{"field":"$request.action","in":["get","list"]}},"then":{"effect":"allow"}}]}`
 
 // withTable is the document doc with one more table.
 func withTable(t *testing.T, doc []byte, table string) []byte {

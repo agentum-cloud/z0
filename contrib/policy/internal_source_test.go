@@ -10,15 +10,10 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-const internalCols = `[
- {"key":"action","title":"Action","source":"$request","field":"action"},
- {"key":"internal","title":"Internal","source":"$request","field":"internal"},
- {"key":"handler","title":"Handler","source":"$request","field":"handler"}]`
-
 // A row on $request.internal admits the engine's own request and nothing else; the evaluator and the compiled decision agree (srcAllow).
 func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
-	doc := itemDoc(tableJSON("item", "t0", "", internalCols, rowJSON("engine", "allow", `"internal":{"eq":true}`)))
-	deny := itemDoc(tableJSON("item", "t0", "", internalCols, rowJSON("any", "allow", `"action":{"in":["get","create"]}`), rowJSON("not_engine", "deny", `"internal":{"eq":true}`)))
+	doc := itemDoc(tableJSON("item", "t0", "", rowJSON("engine", "allow", `{"field":"$request.internal","eq":true}`)))
+	deny := itemDoc(tableJSON("item", "t0", "", rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`)))
 	system := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem}
 	internal := system
 	internal.Internal = true
@@ -43,8 +38,8 @@ func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
 
 // A deny row on $request.internal is one the request alone decides: it refuses the engine's own request whatever its token, and no other.
 func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("item", "t0", "", internalCols,
-		rowJSON("any", "allow", `"action":{"in":["get","create"]}`), rowJSON("not_engine", "deny", `"internal":{"eq":true}`)))))
+	d, err := ParseDocument([]byte(itemDoc(tableJSON("item", "t0", "",
+		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +56,7 @@ func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T)
 
 // A cell may compare a record's field with $request.internal, in the evaluator and in the compiled decision.
 func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("r", "allow", `"action":{"eq":"get"},"flag":{"eq":{"ref":"$request.internal"}}`)))))
+	d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"flag","eq":{"ref":"$request.internal"}}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +86,8 @@ func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
 // A row on $request.handler names the handler whose api made the request: the evaluator and the compiled decision agree, a request through
 // another handler, an internal one that names none (never sent) and any other request are refused.
 func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
-	doc := itemDoc(tableJSON("item", "t0", "", internalCols, rowJSON("flow", "allow", `"internal":{"eq":true},"handler":{"eq":"flow"}`)))
-	list := itemDoc(tableJSON("item", "t0", "", internalCols, rowJSON("some", "allow", `"handler":{"in":["flow","audit"]}`)))
+	doc := itemDoc(tableJSON("item", "t0", "", rowJSON("flow", "allow", `{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"flow"}`)))
+	list := itemDoc(tableJSON("item", "t0", "", rowJSON("some", "allow", `{"field":"$request.handler","in":["flow","audit"]}`)))
 	via := func(h string) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: h != "", Handler: h}
 	}
@@ -120,8 +115,8 @@ func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
 
 // A deny row on the handler is known to the request alone, as the internal one is: it refuses that handler's request outright.
 func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("item", "t0", "", internalCols,
-		rowJSON("any", "allow", `"action":{"in":["get","create"]}`), rowJSON("not_flow", "deny", `"handler":{"eq":"flow"}`)))))
+	d, err := ParseDocument([]byte(itemDoc(tableJSON("item", "t0", "",
+		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +133,7 @@ func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T
 
 // A cell may compare a record's field with $request.handler.
 func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("r", "allow", `"action":{"eq":"get"},"owner":{"eq":{"ref":"$request.handler"}}`)))))
+	d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$request.handler"}}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +160,8 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 
 // $request.handler is an open string: ne and not_in on it would say "every handler but this", which the check cannot list, so they are refused.
 func TestARowOnRequestHandlerTakesNoNeOrNotIn(t *testing.T) {
-	for _, cond := range []string{`"handler":{"ne":"flow"}`, `"handler":{"not_in":["flow"]}`} {
-		doc := itemDoc(tableJSON("item", "t0", "", internalCols, rowJSON("r", "allow", cond)))
+	for _, cond := range []string{`{"field":"$request.handler","ne":"flow"}`, `{"field":"$request.handler","not_in":["flow"]}`} {
+		doc := itemDoc(tableJSON("item", "t0", "", rowJSON("r", "allow", cond)))
 		d, err := ParseDocument([]byte(doc))
 		if err == nil {
 			err = d.Validate(itemCatalogue(t))

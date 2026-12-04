@@ -5,7 +5,6 @@ package policy
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -16,28 +15,57 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-const itemCols = `[
- {"key":"action","title":"Action","source":"$request","field":"action"},
- {"key":"kind","title":"Kind","source":"$request","field":"kind"},
- {"key":"anon","title":"Anonymous","source":"$request","field":"anonymous"},
- {"key":"actor","title":"Actor","source":"$actor","field":"id"},
- {"key":"status","title":"Status","source":"record","field":"status"},
- {"key":"amount","title":"Amount","source":"record","field":"amount"},
- {"key":"flag","title":"Flag","source":"record","field":"flag"},
- {"key":"owner","title":"Owner","source":"record","field":"owner"},
- {"key":"by","title":"Created by","source":"record","field":"created_by"},
- {"key":"writers","title":"Writers","source":"$request","field":"writers"}]`
-
-func tableJSON(resource, key, extra, columns string, rows ...string) string {
-	return fmt.Sprintf(`{"key":%q,"title":"T","resource":%q,%s"columns":%s,"rows":[%s]}`, key, resource, extra, columns, strings.Join(rows, ","))
+// tableJSON is one table of the format; extra is the members it adds before the rows. A pseudo atom {"exists": "resource.ref", "where": [...]}
+// in a row stands for the count of the related records, an input of the table, read with gte 1.
+func tableJSON(resource, key, extra string, rows ...string) string {
+	var inputs []string
+	lifted := liftExists(strings.Join(rows, ","), &inputs)
+	if len(inputs) > 0 {
+		extra += `"inputs":[` + strings.Join(inputs, ",") + `],`
+	}
+	return fmt.Sprintf(`{"key":%q,"resource":%q,"hit":"PRIORITY",%s"outputs":%s,"rows":[%s]}`, key, resource, extra, outputsJSON, lifted)
 }
 
+const outputsJSON = `[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}]`
+
+func liftExists(rows string, inputs *[]string) string {
+	for {
+		at := strings.Index(rows, `{"exists":"`)
+		if at < 0 {
+			return rows
+		}
+		d := json.NewDecoder(strings.NewReader(rows[at:]))
+		var x struct {
+			Exists string
+			Where  []json.RawMessage
+		}
+		if err := d.Decode(&x); err != nil {
+			panic(err)
+		}
+		rel, ref, joined := strings.Cut(x.Exists, ".")
+		if joined {
+			x.Where = append([]json.RawMessage{json.RawMessage(`{"field":"` + ref + `","eq":{"ref":"$record.id"}}`)}, x.Where...)
+		}
+		where := x.Where[0]
+		if len(x.Where) > 1 {
+			where, _ = json.Marshal(map[string]any{"all": x.Where})
+		}
+		name := fmt.Sprintf("e%d", len(*inputs))
+		*inputs = append(*inputs, fmt.Sprintf(`{"name":%q,"value":{"count":{"resource":%q,"where":%s}}}`, name, rel, where))
+		rows = rows[:at] + fmt.Sprintf(`{"field":"$input.%s","gte":1}`, name) + rows[at+int(d.InputOffset()):]
+	}
+}
+
+// rowJSON is a row: when is the atoms it asks all of (none: every request), extra the members of then beside the effect.
 func rowJSON(key, effect, when string, extra ...string) string {
+	if when != "" {
+		when = `"when":{"all":[` + when + `]},`
+	}
 	e := ""
 	for _, x := range extra {
 		e += "," + x
 	}
-	return fmt.Sprintf(`{"key":%q,"title":"R","when":{%s},"effect":%q%s}`, key, when, effect, e)
+	return fmt.Sprintf(`{"key":%q,%s"then":{"effect":%q%s}}`, key, when, effect, e)
 }
 
 func itemDoc(tables ...string) string {
@@ -45,7 +73,7 @@ func itemDoc(tables ...string) string {
 }
 
 func itemTable(key string, rows ...string) string {
-	return tableJSON("item", key, "", itemCols, rows...)
+	return tableJSON("item", key, "", rows...)
 }
 
 // seeded: a, b and c have a value in every field the rows test; d has none (every field NULL).
@@ -71,15 +99,15 @@ func same(t *testing.T, what string, got []string, want ...string) {
 }
 
 const (
-	listAll = `"action":{"eq":"list"}`
-	anyList = `"action":{"in":["list","get"]}`
+	listAll = `{"field":"$request.action","eq":"list"}`
+	anyList = `{"field":"$request.action","in":["list","get"]}`
 )
 
 // One Rule per resource, asked by request and list alike; no row that matches denies; a deny above an allow across every table; the
 // order of tables and of rows changes nothing.
 func TestCompileNoMatchDeniesAndADenyBeatsAnAllowInAnyOrder(t *testing.T) {
 	w := seeded(t)
-	c := w.install(itemDoc(itemTable("t", rowJSON("get", "allow", `"action":{"eq":"get"}`))))
+	c := w.install(itemDoc(itemTable("t", rowJSON("get", "allow", `{"field":"$request.action","eq":"get"}`))))
 	if len(c.Rules) != 1 || c.Rules["item"] == nil || len(c.Health) != 0 {
 		t.Fatalf("one rule for the one resource the tables name: %v %v", c.Rules, c.Health)
 	}
@@ -87,7 +115,7 @@ func TestCompileNoMatchDeniesAndADenyBeatsAnAllowInAnyOrder(t *testing.T) {
 	w.install(itemDoc())
 	same(t, "no table", w.visible("bob"), "403")
 	allow := itemTable("allow", rowJSON("all", "allow", anyList))
-	deny := itemTable("deny", rowJSON("closed", "deny", listAll+`,"status":{"eq":"closed"}`), rowJSON("amount", "deny", listAll+`,"amount":{"lt":2}`))
+	deny := itemTable("deny", rowJSON("closed", "deny", listAll+`,{"field":"status","eq":"closed"}`), rowJSON("amount", "deny", listAll+`,{"field":"amount","lt":2}`))
 	for _, doc := range []string{itemDoc(allow, deny), itemDoc(deny, allow)} {
 		w.install(doc)
 		same(t, "deny above allow, NULL fires", w.visible("ann"), "b")
@@ -97,11 +125,11 @@ func TestCompileNoMatchDeniesAndADenyBeatsAnAllowInAnyOrder(t *testing.T) {
 // A NULL field fires every deny row that tests it and matches no allow row.
 func TestCompileANullFieldFiresADenyRowAndFailsAnAllowRow(t *testing.T) {
 	w := seeded(t)
-	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("open", "deny", listAll+`,"status":{"in":["open"]}`))))
+	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("open", "deny", listAll+`,{"field":"status","in":["open"]}`))))
 	same(t, "deny on status", w.visible("ann"), "a", "c")
-	w.install(itemDoc(itemTable("t", rowJSON("new", "allow", listAll+`,"status":{"eq":"new"}`))))
+	w.install(itemDoc(itemTable("t", rowJSON("new", "allow", listAll+`,{"field":"status","eq":"new"}`))))
 	same(t, "allow on status", w.visible("ann"), "a")
-	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("flag", "deny", listAll+`,"flag":{"ne":true}`))))
+	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("flag", "deny", listAll+`,{"field":"flag","ne":true}`))))
 	same(t, "ne on a NULL boolean fires", w.visible("ann"), "a", "b")
 }
 
@@ -109,14 +137,14 @@ func TestCompileANullFieldFiresADenyRowAndFailsAnAllowRow(t *testing.T) {
 // shared compiler never sees an empty In.
 func TestCompileTheActorIdWithNoActorIsFolded(t *testing.T) {
 	w := seeded(t)
-	w.install(itemDoc(itemTable("t", rowJSON("mine", "allow", listAll+`,"by":{"eq":{"ref":"$actor.id"}}`))))
+	w.install(itemDoc(itemTable("t", rowJSON("mine", "allow", listAll+`,{"field":"created_by","eq":{"ref":"$actor.id"}}`))))
 	same(t, "ann", w.visible("ann"), "a", "d")
 	same(t, "bob", w.visible("bob"), "b")
 	same(t, "anonymous: the allow row needing the actor is dropped", w.visible(""), "403")
-	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("not-mine", "deny", listAll+`,"by":{"eq":{"ref":"$actor.id"}}`))))
+	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("not-mine", "deny", listAll+`,{"field":"created_by","eq":{"ref":"$actor.id"}}`))))
 	same(t, "ann sees what she did not create", w.visible("ann"), "b", "c")
 	same(t, "anonymous: the deny row fires on the missing actor", w.visible(""), "403")
-	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("visitor", "deny", listAll+`,"anon":{"eq":true}`))))
+	w.install(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("visitor", "deny", listAll+`,{"field":"$request.anonymous","eq":true}`))))
 	same(t, "a request cell, judged once", w.visible("ann"), "a", "b", "c", "d")
 	same(t, "a visitor", w.visible(""), "403")
 }
@@ -134,7 +162,7 @@ func catalogueWith(w *world, edit func(*Resource)) Catalogue {
 // still not "open", so the deny row holds on it.
 func TestCompileNeIsNotExpandedOverACatalogue(t *testing.T) {
 	w := seeded(t)
-	doc := itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("not-open", "deny", listAll+`,"status":{"ne":"open"}`)))
+	doc := itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("not-open", "deny", listAll+`,{"field":"status","ne":"open"}`)))
 	w.install(doc)
 	same(t, "running domain new, open, closed", w.visible("ann"), "b")
 	old := catalogueWith(w, func(r *Resource) {
@@ -146,33 +174,13 @@ func TestCompileNeIsNotExpandedOverACatalogue(t *testing.T) {
 	same(t, "a domain without closed", w.visible("ann"), "b")
 }
 
-// disabled and mode: audit change no decision; an audit row is named in the trace.
-func TestCompileAuditAndDisabledDecideNothing(t *testing.T) {
-	w := seeded(t)
-	base := itemTable("t", rowJSON("all", "allow", listAll), rowJSON("closed", "deny", listAll+`,"status":{"eq":"closed"}`))
-	w.install(itemDoc(base))
-	want := w.visible("ann")
-	extra := itemDoc(base,
-		itemTable("audit", rowJSON("would", "deny", listAll)),
-		itemTable("off", rowJSON("never", "deny", listAll)),
-		itemTable("rows", rowJSON("quiet", "deny", listAll+`,"status":{"eq":"new"}`, `"mode":"audit"`), rowJSON("dead", "deny", listAll, `"disabled":true`)))
-	extra = strings.Replace(extra, `"key":"audit","title":"T",`, `"key":"audit","title":"T","mode":"audit",`, 1)
-	extra = strings.Replace(extra, `"key":"off","title":"T",`, `"key":"off","title":"T","disabled":true,`, 1)
-	c := w.install(extra)
-	same(t, "the same answer", w.visible("ann"), want...)
-	_, tr, err := c.Decide(z0.Request{Resource: "item", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson})
-	if err != nil || !slices.Equal(tr.Audit, []string{"quiet", "would"}) || !slices.Equal(tr.Deny, []string{"closed"}) || !slices.Equal(tr.Allow, []string{"all"}) {
-		t.Fatalf("the audit rows are logged, never decide: %+v %v", tr, err)
-	}
-}
-
 // A name the running catalogue lacks closes the resource with a health line. A deny row on a field the catalogue lost still DENIES, an
 // allow row on it matches nothing: nothing is let through for want of the field.
 func TestCompileAFieldTheCatalogueLostClosesTheResource(t *testing.T) {
 	w := seeded(t)
 	lost := catalogueWith(w, func(r *Resource) { delete(r.Fields, "status") })
-	denyRow := rowJSON("closed", "deny", listAll+`,"status":{"eq":"closed"}`)
-	allowRow := rowJSON("new", "allow", listAll+`,"status":{"eq":"new"}`)
+	denyRow := rowJSON("closed", "deny", listAll+`,{"field":"status","eq":"closed"}`)
+	allowRow := rowJSON("new", "allow", listAll+`,{"field":"status","eq":"new"}`)
 	for name, doc := range map[string]string{
 		"a deny row on the lost field":          itemDoc(itemTable("t", rowJSON("all", "allow", listAll), denyRow)),
 		"an allow row on it beside an open one": itemDoc(itemTable("t", rowJSON("all", "allow", listAll), allowRow)),
@@ -192,7 +200,7 @@ func TestCompileAFieldTheCatalogueLostClosesTheResource(t *testing.T) {
 	}
 	for name, doc := range map[string]string{
 		"an unknown resource": strings.Replace(itemDoc(itemTable("t", rowJSON("all", "allow", listAll))), `"resource":"item"`, `"resource":"nothing"`, 1),
-		"an unknown action":   itemDoc(itemTable("t", rowJSON("all", "allow", `"action":{"eq":"explode"}`))),
+		"an unknown action":   itemDoc(itemTable("t", rowJSON("all", "allow", `{"field":"$request.action","eq":"explode"}`))),
 	} {
 		d, err := ParseDocument([]byte(doc))
 		if err != nil {
@@ -238,7 +246,7 @@ func TestCompileAStaleCatalogueAndTheCacheByVersion(t *testing.T) {
 func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 	w := seeded(t)
 	doc, err := ParseDocument([]byte(itemDoc(itemTable("t",
-		rowJSON("k2", "allow", anyList), rowJSON("k1", "allow", listAll), rowJSON("agent", "deny", `"kind":{"eq":"agent"}`)))))
+		rowJSON("k2", "allow", anyList), rowJSON("k1", "allow", listAll), rowJSON("agent", "deny", `{"field":"$request.kind","eq":"agent"}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,20 +267,18 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 	}
 }
 
-// The writers cell is judged in Go, on a write of a resource that keeps writers: an empty writers set fires the deny row, a row that tests it
-// on a read closes the resource.
+// The writers are judged in Go, on a write of a resource that keeps writers: an empty writers set fires the deny row.
 func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 	cat := catalogue(t)
-	wcols := `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"writers","title":"W","source":"$request","field":"writers"}]`
 	doc := func(denyWhen string) Document {
-		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", wcols,
-			rowJSON("ok", "allow", `"action":{"in":["pay","get"]}`), rowJSON("self", "deny", denyWhen)), metaJSON)))
+		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "",
+			rowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`), rowJSON("self", "deny", denyWhen)), metaJSON)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
-	d := doc(`"action":{"eq":"pay"},"writers":{"includes_actor":true}`)
+	d := doc(`{"field":"$request.action","eq":"pay"},{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`)
 	c := Compile(d, cat, "")
 	if len(c.Health) != 0 {
 		t.Fatal(c.Health)
@@ -303,18 +309,14 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 	if a, _ := d.Eval(cat, nil, z0.Request{Resource: "order", Op: z0.OpGet, Actor: "mona"}, map[string]any{}); !a.Allow {
 		t.Fatalf("a read carries no writers and the row does not fire: %+v", a)
 	}
-	if c := Compile(doc(`"action":{"in":["get","list"]},"writers":{"includes_actor":true}`), cat, ""); len(c.Health) == 0 {
-		t.Fatal("a writers cell on a read has no writers to read: the resource is closed")
-	}
 }
 
-// exists is for allow rows; a deny row that reads data closes the resource; a table that compiles past the bounds closes it.
-func TestCompileExistsOnAllowRowsOnlyAndTheBoundsClose(t *testing.T) {
+// a count of related records in an allow row; a table that compiles past the bounds closes the resource.
+func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
 	cat := catalogue(t)
-	ecols := `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"m","title":"M","source":"exists","field":"membership.order_id"}]`
 	build := func(effect string) *Compiled {
-		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", ecols,
-			rowJSON("r", effect, `"action":{"eq":"list"},"m":{"exists":[{"field":"role","eq":"admin"}]}`)), metaJSON)))
+		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "",
+			rowJSON("r", effect, `{"field":"$request.action","eq":"list"},{"exists":"membership.order_id","where":[{"field":"role","eq":"admin"}]}`)), metaJSON)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,9 +326,6 @@ func TestCompileExistsOnAllowRowsOnlyAndTheBoundsClose(t *testing.T) {
 	_, tr, err := c.Decide(z0.Request{Resource: "order", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson})
 	if len(c.Health) != 0 || err != nil || !slices.Equal(tr.Allow, []string{"r"}) {
 		t.Fatalf("exists on an allow row: %v %+v %v", c.Health, tr, err)
-	}
-	if c := build("deny"); len(c.Health) == 0 || !strings.Contains(c.Health[0], "closed") {
-		t.Fatalf("exists on a deny row: %v", c.Health)
 	}
 	var rows []string
 	for i := range 40 {
@@ -348,8 +347,8 @@ func w0(t *testing.T) *world { return &world{t: t, cat: itemCatalogue(t)} }
 func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 	w := seeded(t)
 	doc, err := ParseDocument([]byte(itemDoc(itemTable("t",
-		rowJSON("label-only", "allow", `"action":{"eq":"patch"}`, `"fields":["label"]`),
-		rowJSON("z", "deny", `"action":{"eq":"delete"}`), rowJSON("a", "deny", `"action":{"eq":"delete"}`)))))
+		rowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`),
+		rowJSON("z", "deny", `{"field":"$request.action","eq":"delete"}`), rowJSON("a", "deny", `{"field":"$request.action","eq":"delete"}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +380,7 @@ func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 // A reference to a field of the request is read as the actor id is: the record's flag is compared with whether the caller is a visitor.
 func TestCompileAReferenceToTheRequestIsBound(t *testing.T) {
 	w := seeded(t)
-	w.install(itemDoc(itemTable("t", rowJSON("r", "allow", anyList+`,"flag":{"eq":{"ref":"$request.anonymous"}}`))))
+	w.install(itemDoc(itemTable("t", rowJSON("r", "allow", anyList+`,{"field":"flag","eq":{"ref":"$request.anonymous"}}`))))
 	same(t, "a person: flag false", w.visible("ann"), "c")
 	same(t, "a visitor: flag true", w.visible(""), "a", "b")
 }
@@ -390,7 +389,7 @@ func TestCompileAReferenceToTheRequestIsBound(t *testing.T) {
 // row has no fields to list (the decoder refuses them), so it never reads the change. A field the catalogue lost is such a key.
 func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 	w := seeded(t)
-	doc, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("label-only", "allow", `"action":{"eq":"patch"}`, `"fields":["label"]`)))))
+	doc, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +436,7 @@ func TestCompileTheBoundsAreCountedOnceByCheckAndCompile(t *testing.T) {
 		return Compile(d, cat, "").Health, d.Validate(cat)
 	}
 	item := itemCatalogue(t)
-	between := rowJSON("b", "allow", `"amount":{"between":[1,2]}`)
+	between := rowJSON("b", "allow", `{"field":"amount","gte":1},{"field":"amount","lte":2}`)
 	var rows []string
 	for i := range 20 {
 		rows = append(rows, strings.Replace(between, `"key":"b"`, fmt.Sprintf(`"key":"b%d"`, i), 1))
@@ -453,83 +452,26 @@ func TestCompileTheBoundsAreCountedOnceByCheckAndCompile(t *testing.T) {
 	}
 	// a document of 4 rows of 11 between cells is 4*(1+22)+2 = 94 whichever way it is counted
 	cat := catalogue(t)
-	ecols := `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"m","title":"M","source":"exists","field":"membership.order_id"}]`
 	exists := func(n int) string {
 		var rs []string
 		for i := range n {
-			rs = append(rs, rowJSON(fmt.Sprintf("e%d", i), "allow", `"action":{"eq":"list"},"m":{"exists":[{"field":"role","eq":"admin"}]}`))
+			rs = append(rs, rowJSON(fmt.Sprintf("e%d", i), "allow", `{"field":"$request.action","eq":"list"},{"exists":"membership","where":[{"field":"role","eq":"admin"}]}`))
 		}
-		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", ecols, rs...), metaJSON)
+		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", rs...), metaJSON)
 	}
 	if health, err := both(cat, exists(8)); err != nil || len(health) != 0 { // 8 exists, 2 + 8*(1+1+2)
 		t.Fatalf("8 exists are within the bound: %v %v", err, health)
 	}
-	if health, err := both(cat, exists(9)); err == nil || !strings.Contains(err.Error(), "9 exists") || len(health) != 1 {
+	if health, err := both(cat, exists(9)); err == nil || !strings.Contains(err.Error(), "9 aggregates") || len(health) != 1 {
 		t.Fatalf("9 exists are over: %v %v", err, health)
-	}
-}
-
-// not_in and ne are judged on the set the compile expands them to: the alias read is get and list, so a list that names every other action
-// leaves nothing. The check refuses it at the cell, and a compile of it closes the resource.
-func TestCompileAnEmptyComplementThroughTheReadAliasIsRefused(t *testing.T) {
-	item := itemCatalogue(t)
-	acts := slices.DeleteFunc(slices.Clone(item["item"].Actions), func(a string) bool { return a == "read" })
-	list := func(except ...string) string {
-		var q []string
-		for _, a := range slices.DeleteFunc(slices.Clone(acts), func(a string) bool { return slices.Contains(except, a) }) {
-			q = append(q, fmt.Sprintf("%q", a))
-		}
-		return "[" + strings.Join(q, ",") + "]"
-	}
-	for name, vals := range map[string]string{"every action but read": list(), "every action and read": strings.Replace(list(), "[", `["read",`, 1)} {
-		d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("d", "deny", `"action":{"not_in":`+vals+`}`)))))
-		if err != nil {
-			t.Fatal(err)
-		}
-		verr := d.Validate(item)
-		var e *Error
-		if !errors.As(verr, &e) || e.Faults[0].Pointer != "/tables/0/rows/0/when/action" || !strings.Contains(e.Faults[0].Detail, "complement is empty") {
-			t.Fatalf("%s: %v", name, verr)
-		}
-		if h := Compile(d, item, "").Health; len(h) != 1 || !strings.Contains(h[0], "complement is empty") {
-			t.Fatalf("%s: the compile of it is closed: %v", name, h)
-		}
-	}
-	d, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("d", "deny", `"action":{"not_in":`+list("update")+`}`)))))
-	if err := d.Validate(item); err != nil { // update is left: the cell holds it
-		t.Fatalf("%v", err)
-	}
-}
-
-// The writers cell needs the actions of the row to be writes as the compile expands them, not only an eq or an in.
-func TestCompileTheWritersCellAcceptsAnyActionCellThatExcludesTheReads(t *testing.T) {
-	item := itemCatalogue(t)
-	row := func(action string) string {
-		return itemDoc(itemTable("t", rowJSON("w", "deny", action+`,"writers":{"includes_actor":true}`)))
-	}
-	for name, action := range map[string]string{
-		"eq":                      `"action":{"eq":"update"}`,
-		"in":                      `"action":{"in":["delete","submit"]}`,
-		"not_in":                  `"action":{"not_in":["create","get","list","patch","read","update"]}`, // delete, restore, submit
-		"ne":                      `"action":{"ne":"read"}`,                                              // includes create: refused
-		"not_in with a read left": `"action":{"not_in":["update"]}`,
-	} {
-		d, err := ParseDocument([]byte(row(action)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		verr, closed := d.Validate(item), len(Compile(d, item, "").Health) != 0
-		if want := name == "ne" || name == "not_in with a read left"; (verr != nil) != want || closed != want {
-			t.Fatalf("%s: %v %v", name, verr, closed)
-		}
 	}
 }
 
 // Eval reads a record in the Record form, as the store gives it.
 func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 	cat := itemCatalogue(t)
-	deny, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("big", "deny", listAll+`,"amount":{"gt":5}`)))))
-	allow, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("big", "allow", listAll+`,"amount":{"between":[5,10]}`)))))
+	deny, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("all", "allow", listAll), rowJSON("big", "deny", listAll+`,{"field":"amount","gt":5}`)))))
+	allow, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("big", "allow", listAll+`,{"field":"amount","gte":5},{"field":"amount","lte":10}`)))))
 	req := z0.Request{Resource: "item", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson}
 	for name, c := range map[string]struct {
 		amount     any
@@ -563,12 +505,10 @@ func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 // check accepts at the limit is accepted by both, one over is refused by both, and a nesting deeper than a scope tree takes is refused too.
 func TestCompileTheWhereOfAnExistsIsCountedAllTheWayDown(t *testing.T) {
 	cat := catalogue(t)
-	cols := `[{"key":"action","title":"A","source":"$request","field":"action"},
-	 {"key":"m1","title":"M","source":"exists","field":"membership.order_id"},{"key":"m2","title":"M","source":"exists","field":"membership.order_id"}]`
 	atom := `{"field":"role","eq":"admin"}`
 	anyOf := func(n int) string { return `{"any":[` + strings.Repeat(atom+",", n-1) + atom + `]}` }
 	doc := func(rows ...string) string {
-		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", cols, rows...), metaJSON)
+		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", rows...), metaJSON)
 	}
 	both := func(text string) ([]string, error) {
 		d, err := ParseDocument([]byte(text))
@@ -577,7 +517,7 @@ func TestCompileTheWhereOfAnExistsIsCountedAllTheWayDown(t *testing.T) {
 		}
 		return Compile(d, cat, "").Health, d.Validate(cat)
 	}
-	list := `"action":{"eq":"list"}`
+	list := `{"field":"$request.action","eq":"list"}`
 	one := func(n int) string { return doc(rowJSON("r", "allow", list+`,"m1":{"exists":[`+anyOf(n)+`]}`)) }
 	// 2 + the row 1 + its action cell 1 + the exists 1 + the any 1 + n atoms = n + 6
 	if health, err := both(one(58)); err != nil || len(health) != 0 {
@@ -595,7 +535,7 @@ func TestCompileTheWhereOfAnExistsIsCountedAllTheWayDown(t *testing.T) {
 		w := func(k string) string {
 			return rowJSON(k, "allow", list+`,"m1":{"exists":[`+inner+`]}`)
 		}
-		return doc(w("r1"), w("r2"), rowJSON("d", "deny", `"action":{"eq":"delete"}`))
+		return doc(w("r1"), w("r2"), rowJSON("d", "deny", `{"field":"$request.action","eq":"delete"}`))
 	}
 	if health, err := both(deep(`{"any":[` + atom + `]}`)); err != nil || len(health) != 0 {
 		t.Fatalf("four levels: %v %v", err, health)

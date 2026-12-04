@@ -2,33 +2,36 @@
   "schema": 1,
   "tables": [
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "public-read-order",
+      "outputs": [
         {
-          "field": "action",
-          "key": "action",
-          "source": "$request",
-          "title": "Action"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "description": "Every caller, a visitor or a signed-in one of any kind, may get and list every record; no write. The resource must also let a visitor read (Public). It combines with owner-only rows by adding to it: the allows of a resource are added, so a signed-in caller reads every record and changes only their own; a deny row of any table still wins.",
-      "key": "public-read-order",
       "resource": "order",
       "rows": [
         {
-          "effect": "allow",
           "key": "anyone-reads",
-          "title": "Anyone, signed in or not, gets and lists",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "action": {
-              "in": [
-                "get",
-                "list"
-              ]
-            }
+            "field": "$request.action",
+            "in": [
+              "get",
+              "list"
+            ]
           }
         }
-      ],
-      "title": "Public read: anyone gets and lists"
+      ]
     }
   ]
 }

@@ -358,6 +358,14 @@ func lSub(rng *rand.Rand, xs []any, most int) []any {
 	return out
 }
 
+// lAtomField is the field of a condition atom that the column of the oracle reads.
+func lAtomField(col string) string {
+	if f, ok := map[string]string{"action": "$request.action", "kind": "$request.kind", "anon": "$request.anonymous", "actor": "$actor.id", "by": "created_by"}[col]; ok {
+		return f
+	}
+	return col
+}
+
 func lDraw(rng *rand.Rand, col string) lCell {
 	c := lCell{col: col}
 	set := func(op string, vs []any) {
@@ -370,21 +378,25 @@ func lDraw(rng *rand.Rand, col string) lCell {
 		if op == "ne" || op == "lt" || op == "lte" || op == "gt" || op == "gte" {
 			arg = vs[0]
 		}
-		c.json = fmt.Sprintf(`%q:{%q:%s}`, col, jop, jl(arg))
+		if op == "btw" {
+			c.json = fmt.Sprintf(`{"field":%q,"gte":%s},{"field":%q,"lte":%s}`, lAtomField(col), jl(vs[0]), lAtomField(col), jl(vs[1]))
+			return
+		}
+		c.json = fmt.Sprintf(`{"field":%q,%q:%s}`, lAtomField(col), jop, jl(arg))
 	}
 	eq := func(v any) {
 		c.op, c.t = "eq", lTm{lit: v}
-		c.json = fmt.Sprintf(`%q:{"eq":%s}`, col, jl(v))
+		c.json = fmt.Sprintf(`{"field":%q,"eq":%s}`, lAtomField(col), jl(v))
 	}
 	me := func() {
 		c.op, c.t = "eq", lTm{me: true}
-		c.json = fmt.Sprintf(`%q:{"eq":{"ref":"$actor.id"}}`, col)
+		c.json = fmt.Sprintf(`{"field":%q,"eq":{"ref":"$actor.id"}}`, lAtomField(col))
 	}
 	switch col {
 	case "writers":
-		c.op, c.json = "incl", `"writers":{"includes_actor":true}`
+		c.op, c.json = "incl", `{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`
 	case "action":
-		acts := append([]any{"read"}, lActs...)
+		acts := slices.Clone(lActs)
 		switch rng.IntN(5) {
 		case 0:
 			eq(lPick(rng, acts...))
@@ -469,12 +481,6 @@ func lDrawTables(rng *rand.Rand) []lTable {
 	var ts []lTable
 	for range 1 + rng.IntN(3) {
 		t := lTable{}
-		switch n := rng.IntN(100); {
-		case n < 8:
-			t.audit = true
-		case n < 14:
-			t.disabled = true
-		}
 		for range 1 + rng.IntN(4) {
 			r := lRow{allow: rng.IntN(100) < 55}
 			seen := map[string]bool{}
@@ -499,17 +505,11 @@ func lDrawTables(rng *rand.Rand) []lTable {
 					if rng.IntN(6) == 0 {
 						vs = append(vs, "get")
 					}
-					a.op, a.vs, a.json = "in", vs, fmt.Sprintf(`"action":{"in":%s}`, jl(vs))
+					a.op, a.vs, a.json = "in", vs, fmt.Sprintf(`{"field":"$request.action","in":%s}`, jl(vs))
 					r.cells = append(r.cells, a, lDraw(rng, "writers"))
 					continue
 				}
 				r.cells = append(r.cells, lDraw(rng, c))
-			}
-			switch n := rng.IntN(100); {
-			case n < 12 && !r.allow:
-				r.audit = true
-			case n < 20:
-				r.disabled = true
 			}
 			t.rows = append(t.rows, r)
 		}
@@ -517,18 +517,6 @@ func lDrawTables(rng *rand.Rand) []lTable {
 	}
 	return ts
 }
-
-const lCols = `[
- {"key":"action","title":"Action","source":"$request","field":"action"},
- {"key":"kind","title":"Kind","source":"$request","field":"kind"},
- {"key":"anon","title":"Anonymous","source":"$request","field":"anonymous"},
- {"key":"actor","title":"Actor","source":"$actor","field":"id"},
- {"key":"writers","title":"Writers","source":"$request","field":"writers"},
- {"key":"status","title":"Status","source":"record","field":"status"},
- {"key":"amount","title":"Amount","source":"record","field":"amount"},
- {"key":"flag","title":"Flag","source":"record","field":"flag"},
- {"key":"owner","title":"Owner","source":"record","field":"owner"},
- {"key":"by","title":"Created by","source":"record","field":"created_by"}]`
 
 func lRender(ts []lTable, rowOrder func(n int) []int) string {
 	var tables []string
@@ -541,12 +529,6 @@ func lRender(ts []lTable, rowOrder func(n int) []int) string {
 				when = append(when, c.json)
 			}
 			var extra []string
-			if r.audit {
-				extra = append(extra, `"mode":"audit"`)
-			}
-			if r.disabled {
-				extra = append(extra, `"disabled":true`)
-			}
 			if r.fields != nil {
 				extra = append(extra, `"fields":`+jl(r.fields))
 			}
@@ -556,14 +538,7 @@ func lRender(ts []lTable, rowOrder func(n int) []int) string {
 			}
 			rows = append(rows, rowJSON(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ","), extra...))
 		}
-		te := ""
-		if t.audit {
-			te = `"mode":"audit",`
-		}
-		if t.disabled {
-			te += `"disabled":true,`
-		}
-		tables = append(tables, tableJSON("item", fmt.Sprintf("t%d", i), te, lCols, rows...))
+		tables = append(tables, tableJSON("item", fmt.Sprintf("t%d", i), "", rows...))
 	}
 	return itemDoc(tables...)
 }

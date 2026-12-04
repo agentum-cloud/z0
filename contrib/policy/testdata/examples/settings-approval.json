@@ -2,158 +2,172 @@
   "schema": 1,
   "tables": [
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "settings-approval-setting",
+      "outputs": [
         {
-          "field": "action",
-          "key": "action",
-          "source": "$request",
-          "title": "Action"
-        },
-        {
-          "field": "kind",
-          "key": "kind",
-          "source": "$request",
-          "title": "Kind of caller"
-        },
-        {
-          "field": "direct",
-          "key": "direct",
-          "source": "$actor",
-          "title": "Acts for themselves"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "description": "Confirm and reject want a token of kind person with an empty chain: a person through an agent, an agent, a service and a request with no actor are refused, by two deny rows that beat an allow row of another table. The settings resource of contrib/settings, a resource of your own with moves named confirm and reject, Eval and a flow step are all judged by them, besides the meta rows (person_only); the proposer may always withdraw.",
-      "key": "settings-approval-setting",
       "resource": "setting",
       "rows": [
         {
-          "effect": "allow",
           "key": "person-decides",
-          "title": "A person who acts for themselves confirms or rejects",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "action": {
-              "in": [
-                "confirm",
-                "reject"
-              ]
-            },
-            "direct": {
-              "eq": true
-            },
-            "kind": {
-              "eq": "person"
-            }
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "confirm",
+                  "reject"
+                ]
+              },
+              {
+                "field": "$actor.direct",
+                "eq": true
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
           }
         },
         {
-          "effect": "deny",
           "key": "not-a-person-decides",
-          "title": "No caller of another kind confirms or rejects, whatever another row allows",
+          "then": {
+            "effect": "deny"
+          },
           "when": {
-            "action": {
-              "in": [
-                "confirm",
-                "reject"
-              ]
-            },
-            "kind": {
-              "ne": "person"
-            }
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "confirm",
+                  "reject"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "ne": "person"
+              }
+            ]
           }
         },
         {
-          "effect": "deny",
           "key": "not-direct-decides",
-          "title": "No person who acts through an agent, or with no actor, confirms or rejects, whatever another row allows",
+          "then": {
+            "effect": "deny"
+          },
           "when": {
-            "action": {
-              "in": [
-                "confirm",
-                "reject"
-              ]
-            },
-            "direct": {
-              "ne": true
-            }
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "confirm",
+                  "reject"
+                ]
+              },
+              {
+                "field": "$actor.direct",
+                "ne": true
+              }
+            ]
           }
         }
-      ],
-      "title": "Settings approval: confirm and reject want a person who acts for themselves"
+      ]
     },
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "settings-reveal-setting",
+      "outputs": [
         {
-          "field": "action",
-          "key": "action",
-          "source": "$request",
-          "title": "Action"
-        },
-        {
-          "field": "redacted",
-          "key": "redacted",
-          "source": "record",
-          "title": "Redacted"
-        },
-        {
-          "field": "scopes",
-          "key": "scopes",
-          "source": "$request",
-          "title": "Scopes of the token"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "description": "A redacted setting is hidden from every request whose token lacks the scope settings:reveal, and from one with no token, for every action (the catalogue must declare the scope: policy.WithScopes). Reads need settings:read and writes settings:update; the Hook asks the scope a key declares itself, so a key with another write scope needs a row of its own. Dropping this row widens the policy, unless the same version also changes the meta rows: it is then judged as a meta change.",
-      "key": "settings-reveal-setting",
       "resource": "setting",
       "rows": [
         {
-          "effect": "deny",
           "key": "hide",
-          "title": "A token without the reveal scope never sees a redacted setting",
+          "then": {
+            "effect": "deny"
+          },
           "when": {
-            "redacted": {
-              "eq": true
-            },
-            "scopes": {
-              "lacks": "settings:reveal"
-            }
+            "all": [
+              {
+                "field": "redacted",
+                "eq": true
+              },
+              {
+                "field": "$request.scopes",
+                "lacks": "settings:reveal"
+              }
+            ]
           }
         },
         {
-          "effect": "allow",
           "key": "read",
-          "title": "A token with settings:read reads",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "action": {
-              "in": [
-                "read"
-              ]
-            },
-            "scopes": {
-              "has": "settings:read"
-            }
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$request.scopes",
+                "has": "settings:read"
+              }
+            ]
           }
         },
         {
-          "effect": "allow",
           "key": "write",
-          "title": "A token with settings:update writes",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "action": {
-              "in": [
-                "create",
-                "update",
-                "patch",
-                "delete",
-                "restore"
-              ]
-            },
-            "scopes": {
-              "has": "settings:update"
-            }
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "create",
+                  "update",
+                  "patch",
+                  "delete",
+                  "restore"
+                ]
+              },
+              {
+                "field": "$request.scopes",
+                "has": "settings:update"
+              }
+            ]
           }
         }
-      ],
-      "title": "Settings reveal: the value of a redacted setting needs the reveal scope"
+      ]
     }
   ]
 }

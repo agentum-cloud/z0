@@ -95,16 +95,13 @@ func newRecWorld(t *testing.T, store string) *world {
 	return &world{t: t, url: ts.URL, cat: cat}
 }
 
-const recCols = `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"member","title":"M","source":"exists","field":"seat"},
-{"key":"direct","title":"D","source":"$actor","field":"direct"}]`
-
 // teamRow lets an active seat of the record's own team do the actions.
-const teamRow = `"action":{"in":["get","list","create","update","patch","delete","restore","publish"]},"member":{"exists":[
+const teamRow = `{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","publish"]},{"exists":"seat","where":[
 {"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}},{"field":"active","eq":true}]}`
 
 func (w *world) installNotes(rows ...string) *Compiled {
 	w.t.Helper()
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", recCols, rows...))))
+	d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rows...))))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -316,7 +313,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	build := func(effect, when string) *Compiled {
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", recCols, rowJSON("r", effect, when)))))
+		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, when)))))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,8 +330,8 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		}
 		return reflect.DeepEqual(d, z0.Allow()) // no record cell: the answer is all or nothing
 	}
-	direct := build("allow", `"direct":{"eq":true}`)
-	indirect := build("allow", `"direct":{"eq":false}`)
+	direct := build("allow", `{"field":"$actor.direct","eq":true}`)
+	indirect := build("allow", `{"field":"$actor.direct","eq":false}`)
 	for _, tc := range []struct {
 		name         string
 		req          z0.Request
@@ -352,7 +349,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		}
 	}
 	// a deny row on "not direct" fires on no actor too (NULL fires a deny)
-	deny := build("deny", `"direct":{"eq":false}`)
+	deny := build("deny", `{"field":"$actor.direct","eq":false}`)
 	d, _, _ := deny.Decide(z0.Request{Resource: "note", Op: z0.OpGet})
 	if reflect.DeepEqual(d, z0.Allow()) {
 		t.Error("a deny row on direct eq false lets the request with no actor through")
@@ -364,10 +361,9 @@ func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cols := recCols[:len(recCols)-1] + `,{"key":"title","title":"T","source":"record","field":"title"}]`
 	refuse := func(name, effect, when, want string) {
 		t.Helper()
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", cols, rowJSON("r", effect, when)))))
+		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, when)))))
 		if err == nil {
 			err = d.Validate(cat)
 		}
@@ -375,15 +371,15 @@ func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T)
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	ex := func(cond string) string { return `"action":{"eq":"get"},"member":{"exists":[` + cond + `]}` }
-	refuse("an exists on a deny row", "deny", ex(`{"field":"user","eq":"ann"}`), "deny row")
-	refuse("$record outside an exists", "allow", `"title":{"eq":{"ref":"$record.title"}}`, "record")
+	ex := func(cond string) string {
+		return `{"field":"$request.action","eq":"get"},"member":{"exists":[` + cond + `]}`
+	}
+	refuse("$record outside an exists", "allow", `{"field":"title","eq":{"ref":"$record.title"}}`, "record")
 	refuse("a missing field", "allow", ex(`{"field":"team_id","eq":{"ref":"$record.nothing"}}`), "nothing")
 	refuse("a field of another kind", "allow", ex(`{"field":"active","eq":{"ref":"$record.title"}}`), "kind")
 	refuse("a missing related field", "allow", ex(`{"field":"nothing","eq":{"ref":"$record.title"}}`), "nothing")
 	refuse("in with a reference", "allow", ex(`{"field":"team_id","in":[{"ref":"$record.team_id"}]}`), "/exists/where/0/in")
 	refuse("a range with a reference", "allow", ex(`{"field":"team_id","gt":{"ref":"$record.team_id"}}`), "/exists/where/0/gt")
-	refuse("ne on an open column", "allow", `"title":{"ne":"x"}`, "closed domain")
 }
 
 func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
@@ -393,14 +389,12 @@ func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
 	}
 	ref := `{"field":"team_id","eq":{"ref":"$record.team_id"}}`
 	table := func(i int, exists int) string {
-		var cols, when []string
-		cols = append(cols, `{"key":"action","title":"A","source":"$request","field":"action"}`)
-		when = append(when, `"action":{"eq":"get"}`)
+		var when []string
+		when = append(when, `{"field":"$request.action","eq":"get"}`)
 		for j := range exists {
-			cols = append(cols, fmt.Sprintf(`{"key":"m%d","title":"M","source":"exists","field":"seat"}`, j))
 			when = append(when, fmt.Sprintf(`"m%d":{"exists":[%s]}`, j, ref))
 		}
-		return tableJSON("note", fmt.Sprintf("t%d", i), "", "["+strings.Join(cols, ",")+"]", rowJSON("r", "allow", strings.Join(when, ",")))
+		return tableJSON("note", fmt.Sprintf("t%d", i), "", rowJSON("r", "allow", strings.Join(when, ",")))
 	}
 	doc := func(tables ...string) error {
 		d, err := ParseDocument([]byte(itemDoc(tables...)))
@@ -422,7 +416,7 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", recCols, rowJSON("members", "allow", teamRow)))))
+	d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("members", "allow", teamRow)))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,9 +430,8 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 
 // the relations instance: the related record is the one the record names (id = $record.<ref>), and a second condition holds the same value on both
 func TestRecordsAnExistsMayNameTheRelatedRecordByTheReferenceOfTheRecord(t *testing.T) {
-	cols := `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"o","title":"O","source":"exists","field":"order"}]`
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("membership", "t", "", cols,
-		rowJSON("r", "allow", `"action":{"eq":"get"},"o":{"exists":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))))
+	d, err := ParseDocument([]byte(itemDoc(tableJSON("membership", "t", "",
+		rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"order","where":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -171,7 +171,7 @@ func boundsFault(name string, tables []Table) string {
 		for _, r := range t.Rows {
 			when := decoded(r.When)
 			s := measure(when, inputs)
-			nodes, aggs = min(nodes+1+s.nodes, 1000), min(aggs+s.aggs, 1000)
+			nodes, aggs = min(nodes+max(1, s.nodes), 1000), min(aggs+s.aggs, 1000) // the root of when is the row
 			d, _ := depthOf(when)
 			depth = max(depth, d)
 			if r.Then.Effect == deny {

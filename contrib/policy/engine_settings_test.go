@@ -128,8 +128,7 @@ const (
  "widens":{"need":2,"apart":true,"moves":[` + allMoves + `]},
  "meta":{"need":2,"apart":true,"moves":[` + allMoves + `]}},"person_only":[` + allMoves + `]}`
 	metaNoSettings = metaOne
-	setCols        = `[{"key":"action","title":"Action","source":"$request","field":"action"},{"key":"kind","title":"Kind","source":"$request","field":"kind"}]`
-	rwRow          = `{"key":"rw","title":"Read, propose and write","when":{"action":{"in":["read","create","update","patch"]}},"effect":"allow"}`
+	rwRow          = `{"key":"rw","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]}]},"then":{"effect":"allow"}}`
 )
 
 // settingsDoc is a document whose one table names the settings resource: every caller reads, proposes and writes (a decision move is the
@@ -141,7 +140,7 @@ func settingsDoc(meta string, extra ...string) string {
 // settingsRows is a document whose one table names the settings resource with exactly these rows.
 func settingsRows(meta string, rows ...string) string {
 	r := strings.Join(rows, ",")
-	return `{"schema":1,"tables":[{"key":"settings","title":"Settings","resource":"setting","columns":` + setCols + `,"rows":[` + r + `]}],"meta":` + meta + `}`
+	return `{"schema":1,"tables":[{"key":"settings","resource":"setting","hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[` + r + `]}],"meta":` + meta + `}`
 }
 
 // verifySettings: ann, bob and cat are persons, bot an agent, viaann and viabob are ann and bob acting through the same bot, unk has no kind and sys is the system.
@@ -483,7 +482,7 @@ func TestEngineSettingsWhoOfTheMetaRowsBoundsTheDecision(t *testing.T) {
 // do not): one on the move's action for agents refuses the confirm and the reject of an agent the meta rows let decide, a person still decides,
 // and the proposer still withdraws. (A deny row that refused every person present would be a lock-out, which the seed refuses.)
 func TestEngineSettingsADenyRowOnAListedMoveRefusesIt(t *testing.T) {
-	deny := `{"key":"no-agent-confirm","title":"No agent confirms","when":{"action":{"in":["confirm","reject"]},"kind":{"eq":"agent"}},"effect":"deny"}`
+	deny := `{"key":"no-agent-confirm","when":{"all":[{"field":"$request.action","in":["confirm","reject"]},{"field":"$request.kind","eq":"agent"}]},"then":{"effect":"deny"}}`
 	a := newSettingsApp(t, settingsDoc(metaSettingsOne, deny))
 	p := a.propose("ann")
 	if c := a.confirm("bot", p); c != 403 {
@@ -510,8 +509,7 @@ func TestEngineSettingsADenyRowOnAListedMoveRefusesIt(t *testing.T) {
 // A deny row on another action, and an audit row on the move, leave the confirm to the meta rows.
 func TestEngineSettingsADenyRowOnAnotherActionOrInAuditLeavesAListedMove(t *testing.T) {
 	for name, deny := range map[string]string{
-		"another action": `{"key":"no-delete","title":"No delete","when":{"action":{"eq":"delete"}},"effect":"deny"}`,
-		"audit":          `{"key":"watch","title":"Watch","when":{"action":{"in":["confirm","reject"]}},"effect":"deny","mode":"audit"}`,
+		"another action": `{"key":"no-delete","when":{"all":[{"field":"$request.action","eq":"delete"}]},"then":{"effect":"deny"}}`,
 	} {
 		a := newSettingsApp(t, settingsDoc(metaSettingsOne, deny))
 		if c := a.confirm("bob", a.propose("ann")); c != 200 {
@@ -661,8 +659,8 @@ func (a *setApp) row() (id, proposal string, value *string) {
 // A table gates neither the move nor the edits the hook makes with it (the value, the status, who proposed) by what it says of other actions: a
 // deny row on patch and update, and a table with no patch row, leave a confirm and a reject the caller may read and the meta rows allow.
 func TestEngineSettingsATableNeverGatesAMoveItsOwnEditsOrItsName(t *testing.T) {
-	denyPatch := `{"key":"no-patch","title":"No patch","when":{"action":{"in":["update","patch"]}},"effect":"deny"}`
-	readCreate := `{"key":"rc","title":"Read and propose","when":{"action":{"in":["read","create"]}},"effect":"allow"}`
+	denyPatch := `{"key":"no-patch","when":{"all":[{"field":"$request.action","in":["update","patch"]}]},"then":{"effect":"deny"}}`
+	readCreate := `{"key":"rc","when":{"all":[{"field":"$request.action","in":["get","list","create"]}]},"then":{"effect":"allow"}}`
 	for name, doc := range map[string]string{
 		"a deny row on patch": settingsDoc(metaSettingsOne, denyPatch),
 		"no patch row":        settingsRows(metaSettingsOne, readCreate),
@@ -687,7 +685,7 @@ func TestEngineSettingsATableNeverGatesAMoveItsOwnEditsOrItsName(t *testing.T) {
 
 // ...but a plain edit that makes no move is the table's: a deny row on patch refuses it.
 func TestEngineSettingsAPlainPatchIsStillTheTables(t *testing.T) {
-	a := newSettingsApp(t, settingsDoc(metaSettingsOne, `{"key":"no-patch","title":"No patch","when":{"action":{"in":["update","patch"]}},"effect":"deny"}`))
+	a := newSettingsApp(t, settingsDoc(metaSettingsOne, `{"key":"no-patch","when":{"all":[{"field":"$request.action","in":["update","patch"]}]},"then":{"effect":"deny"}}`))
 	p := a.propose("ann")
 	if c, _ := a.call("bob", "PATCH", p, `{"value":"6"}`); c == 200 {
 		t.Fatalf("a deny row on patch let a plain edit through: %d", c)
@@ -697,7 +695,7 @@ func TestEngineSettingsAPlainPatchIsStillTheTables(t *testing.T) {
 // The meta rows' verdict is intersected with what the table lets the caller READ: a record it does not show is the 404 of an absent id, and
 // nothing changes, however the meta rows judge.
 func TestEngineSettingsAConfirmOfARecordTheCallerCannotReadIsNotFound(t *testing.T) {
-	agents := `{"key":"agents","title":"Agents only","when":{"kind":{"eq":"agent"},"action":{"in":["read","create","update","patch"]}},"effect":"allow"}`
+	agents := `{"key":"agents","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$request.action","in":["get","list","create","update","patch"]}]},"then":{"effect":"allow"}}`
 	a := newSettingsApp(t, settingsRows(metaSettingsOne, agents))
 	if code, m := a.call("bot", "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`); code != 201 {
 		t.Fatalf("the agent proposes: %d %v", code, m)
@@ -802,7 +800,7 @@ func TestEngineSettingsAnAppsOwnSettingResourceIsNotTheModules(t *testing.T) {
 // A DELETE of a pending proposal ends it, so it is the reject it is: judged by the meta rows (person_only, apart), never by the tables alone,
 // even where a table lets everyone delete. The proposer withdraws their own proposal by it; a delete of a row with nothing pending is the tables'.
 func TestEngineSettingsADeleteOfAPendingProposalIsARejectJudgedByTheMetaRows(t *testing.T) {
-	del := `{"key":"del","title":"Delete","when":{"action":{"eq":"delete"}},"effect":"allow"}`
+	del := `{"key":"del","when":{"all":[{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 	a := newSettingsApp(t, settingsDoc(metaSettingsFour, del))
 	remove := func(tok, path string) int {
 		t.Helper()

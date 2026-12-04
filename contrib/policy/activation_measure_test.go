@@ -25,7 +25,7 @@ func TestActivationCostOfTheWholeCheckAgainstTheDigests(t *testing.T) {
 		r := base["order"]
 		r.Name = fmt.Sprintf("order%d", i)
 		cat[r.Name] = r
-		tables = append(tables, fmt.Sprintf(`{"key":"t%d","title":"T","resource":%q,"columns":%s,"rows":[%s,%s]}`, i, r.Name, cols, rowA, rowB))
+		tables = append(tables, fmt.Sprintf(`{"key":"t%d","resource":%q,"hit":"PRIORITY","outputs":%s,"rows":[%s,%s]}`, i, r.Name, outputsJSON, rowA, rowB))
 	}
 	docWith := func(rows string) []byte {
 		return []byte(`{"schema":1,"tables":[` + strings.Join(tables, ",") + `],"meta":` + metaOne + `}` + rows)

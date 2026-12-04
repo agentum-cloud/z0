@@ -90,53 +90,61 @@
   "schema": 1,
   "tables": [
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "owner-only-task",
+      "outputs": [
         {
-          "field": "created_by",
-          "key": "creator",
-          "source": "record",
-          "title": "Creator"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "key": "owner-only-task",
       "resource": "task",
       "rows": [
         {
-          "effect": "allow",
           "key": "own",
-          "title": "The creator reads and changes the record",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "creator": {
-              "eq": {
-                "ref": "$actor.id"
-              }
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
             }
           }
         }
-      ],
-      "title": "Owner only: a signed-in caller reaches the records they created"
+      ]
     },
     {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
       "key": "handler",
-      "title": "The handler's write-back acts as the actor tasks-bot, which has no tasks of its own",
-      "resource": "task",
-      "columns": [
+      "outputs": [
         {
-          "key": "actor",
-          "title": "Actor",
-          "source": "$actor",
-          "field": "id"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
+      "resource": "task",
       "rows": [
         {
           "key": "bot",
-          "title": "The handler's actor acts on every task",
-          "effect": "allow",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "actor": {
-              "eq": "tasks-bot"
-            }
+            "field": "$actor.id",
+            "eq": "tasks-bot"
           }
         }
       ]

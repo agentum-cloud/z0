@@ -14,17 +14,14 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-const cmpCols = `[{"key":"action","title":"A","source":"$request","field":"action"},{"key":"member","title":"M","source":"exists","field":"seat"},
-{"key":"direct","title":"D","source":"$actor","field":"direct"}]`
-
 // mine is the exists of the actor's own seat in the record's team that satisfies more.
 func mine(more string) string {
 	return `"member":{"exists":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}},` + more + `]}`
 }
 
-func (w *world) rows(res, cols string, rows ...string) {
+func (w *world) rows(res string, rows ...string) {
 	w.t.Helper()
-	d, err := ParseDocument([]byte(itemDoc(tableJSON(res, "t", "", cols, rows...))))
+	d, err := ParseDocument([]byte(itemDoc(tableJSON(res, "t", "", rows...))))
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -60,7 +57,7 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 			}
 			limit := mine(`{"field":"active","eq":true},{"field":"role","eq":"manager"},{"field":"approval_limit","gte":{"ref":"$record.amount"}}`)
 			// the list and the get answer as the write does
-			w.rows("note", cmpCols, rowJSON("see", "allow", `"action":{"in":["get","list","publish"]},"direct":{"eq":true},`+limit))
+			w.rows("note", rowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"field":"$actor.direct","eq":true},`+limit))
 			if got := w.sorted("mona"); got != "[a500 a500c a750]" {
 				t.Fatalf("mona lists %s", got)
 			}
@@ -70,8 +67,8 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 				}
 			}
 			// the reference evaluator, with the record in hand, answers the same: a value read from a record is not refused for its scale
-			see := rowJSON("see", "allow", `"action":{"in":["get","list","publish"]},"direct":{"eq":true},`+limit)
-			d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", cmpCols, see))))
+			see := rowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"field":"$actor.direct","eq":true},`+limit)
+			d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", see))))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,8 +93,8 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 					t.Fatalf("Eval of %s: %v, want %v", title, evals[title], want)
 				}
 			}
-			w.rows("note", cmpCols, rowJSON("read", "allow", `"action":{"in":["get","list"]}`),
-				rowJSON("approve", "allow", `"action":{"eq":"publish"},"direct":{"eq":true},`+limit))
+			w.rows("note", rowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
+				rowJSON("approve", "allow", `{"field":"$request.action","eq":"publish"},{"field":"$actor.direct","eq":true},`+limit))
 			for title, want := range map[string]int{"a500": 200, "a500c": 200, "a750": 200, "a750c": 403, "a1000": 403, "anull": 403, "b1": 403} {
 				if code := w.write("mona", "POST", "/notes/"+ids[title]+"/publish", ""); code != want {
 					t.Fatalf("publish %s: %d, want %d", title, code, want)
@@ -117,7 +114,7 @@ func TestRecordsAnOrderedReferenceAgreesAtTheBoundary(t *testing.T) {
 				w := newRecWorld(t, store)
 				w.make("seats", `{"team_id":"A","user":"mona","active":true,"valid_until":"`+edge+`"}`)
 				cell := mine(`{"field":"valid_until","` + op + `":{"ref":"$record.due"}}`)
-				w.rows("note", cmpCols, rowJSON("r", "allow", `"action":{"in":["create","get","list"]},`+cell))
+				w.rows("note", rowJSON("r", "allow", `{"field":"$request.action","in":["create","get","list"]},`+cell))
 				var want []string
 				for title, due := range map[string]string{
 					"before": "2029-12-31T23:59:59.999999Z", "under": "2029-12-31T23:59:59.9999995Z", "equal": edge,
@@ -143,7 +140,7 @@ func TestRecordsAnOrderedReferenceAgreesAtTheBoundary(t *testing.T) {
 		t.Run(store+"/digits", func(t *testing.T) {
 			w := newRecWorld(t, store)
 			w.make("seats", `{"team_id":"A","user":"mona","active":true,"approval_limit":"750"}`)
-			w.rows("note", cmpCols, rowJSON("r", "allow", `"action":{"in":["create","get","list"]},`+mine(`{"field":"approval_limit","gte":{"ref":"$record.amount"}}`)))
+			w.rows("note", rowJSON("r", "allow", `{"field":"$request.action","in":["create","get","list"]},`+mine(`{"field":"approval_limit","gte":{"ref":"$record.amount"}}`)))
 			if code, body := w.call("mona", "POST", "/notes", `{"title":"x","team_id":"A","amount":"750.001"}`); code == 201 || code >= 500 {
 				t.Fatalf("an amount of three digits: %d %s", code, body)
 			}
@@ -158,7 +155,7 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 	w := newRecWorld(t, "memory")
 	refuse := func(name, effect, cond, want string) {
 		t.Helper()
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", cmpCols, rowJSON("r", effect, `"action":{"eq":"get"},"member":{"exists":[`+cond+`]}`)))))
+		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},"member":{"exists":[`+cond+`]}`)))))
 		if err == nil {
 			err = d.Validate(w.cat)
 		}
@@ -190,7 +187,7 @@ func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 			if code, body := w.call("ann", "POST", "/notes", `{"title":"nil","owner_id":"00000000-0000-0000-0000-000000000000"}`); code == 201 || code >= 500 {
 				t.Fatalf("a record holds the nil UUID: %d %s", code, body)
 			}
-			w.rows("seat", seatCols, rowJSON("own", "allow", `"action":{"in":["get","list"]},"id":{"eq":{"ref":"$actor.id"}}`))
+			w.rows("seat", rowJSON("own", "allow", `{"field":"$request.action","in":["get","list"]},{"field":"id","eq":{"ref":"$actor.id"}}`))
 			list := func(tok, path string) []string {
 				t.Helper()
 				code, out := w.call(tok, "GET", path, "")
@@ -225,8 +222,8 @@ func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 			// a deny row on an optional reference: a NULL one is denied, whoever the actor is
 			recRules.Store("seat", z0.Rule(recAllow)) // a patch checks the owner it keeps as the actor sees it
 			tags := map[string]string{none: w.tag("ann", "/notes/"+none), own: w.tag("ann", "/notes/"+own), other: w.tag("ann", "/notes/"+other)}
-			w.rows("note", noteCols, rowJSON("all", "allow", `"action":{"in":["get","list","patch"]}`),
-				rowJSON("mine", "deny", `"action":{"in":["get","list","patch"]},"o":{"eq":{"ref":"$actor.id"}}`))
+			w.rows("note", rowJSON("all", "allow", `{"field":"$request.action","in":["get","list","patch"]}`),
+				rowJSON("mine", "deny", `{"field":"$request.action","in":["get","list","patch"]},{"field":"owner_id","eq":{"ref":"$actor.id"}}`))
 			for tok, want := range map[string]string{"mona": "[other own]", one: "[other]", upper: "[other]", two: "[own]"} {
 				if got := w.sorted(tok); got != want {
 					t.Fatalf("%s lists %s, want %s", tok, got, want)

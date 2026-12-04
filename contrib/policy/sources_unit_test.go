@@ -4,9 +4,9 @@
 package policy
 
 import (
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy/internal/fixture"
@@ -14,7 +14,7 @@ import (
 
 // srcDoc is a document of one table over the fixture with the request columns and the rows given.
 func srcDoc(rows ...string) string {
-	return itemDoc(tableJSON("item", "t0", "", sCols, rows...))
+	return itemDoc(tableJSON("item", "t0", "", rows...))
 }
 
 func srcAllow(t *testing.T, doc string, req z0.Request, cr Credential) bool {
@@ -50,7 +50,7 @@ var (
 // ex_trial: the trial row is the one door for a request with no sign-in. The empty kind is unknown, so `ne system` holds for it; a present
 // actor never reaches the row, and neither does the visitor.
 func TestSourcesTheTrialRowAdmitsOnlyNoSignIn(t *testing.T) {
-	doc := srcDoc(rowJSON("trial", "allow", `"present":{"eq":false},"anon":{"eq":false},"kind":{"ne":"system"}`))
+	doc := srcDoc(rowJSON("trial", "allow", `{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false},{"field":"$request.kind","ne":"system"}`))
 	for name, c := range map[string]struct {
 		req  z0.Request
 		cr   Credential
@@ -74,11 +74,11 @@ func TestSourcesAnUnknownKindRowAdmitsTheVisitor(t *testing.T) {
 		doc  string
 		want [3]bool // visitor, no sign-in, a person
 	}{
-		"kind eq unknown":         {srcDoc(rowJSON("a", "allow", `"kind":{"eq":"unknown"}`)), [3]bool{true, true, false}},
-		"kind ne system":          {srcDoc(rowJSON("a", "allow", `"kind":{"ne":"system"}`)), [3]bool{true, true, true}},
-		"kind not person, signed": {srcDoc(rowJSON("a", "allow", `"kind":{"ne":"person"},"present":{"eq":true}`)), [3]bool{false, false, false}},
-		"unknown but not a guest": {srcDoc(rowJSON("a", "allow", `"kind":{"eq":"unknown"},"anon":{"eq":false}`)), [3]bool{false, true, false}},
-		"a deny on unknown":       {srcDoc(rowJSON("a", "allow", `"kind":{"ne":"system"}`), rowJSON("d", "deny", `"kind":{"eq":"unknown"}`)), [3]bool{false, false, true}},
+		"kind eq unknown":         {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{true, true, false}},
+		"kind ne system":          {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","ne":"system"}`)), [3]bool{true, true, true}},
+		"kind not person, signed": {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","ne":"person"},{"field":"$actor.present","eq":true}`)), [3]bool{false, false, false}},
+		"unknown but not a guest": {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"},{"field":"$request.anonymous","eq":false}`)), [3]bool{false, true, false}},
+		"a deny on unknown":       {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", "deny", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{false, false, true}},
 	} {
 		for i, r := range []struct {
 			req z0.Request
@@ -94,10 +94,10 @@ func TestSourcesAnUnknownKindRowAdmitsTheVisitor(t *testing.T) {
 // sources_exact: a known empty scope set is empty (has false, lacks true); with no token it is NULL (both unknown, so an allow row on it
 // never matches and a deny row on it fires). nil Scopes with a token is the empty set, not a missing one.
 func TestSourcesAKnownEmptyScopeSetIsNotNull(t *testing.T) {
-	has := srcDoc(rowJSON("a", "allow", `"scopes":{"has":"items:read"}`))
-	lacks := srcDoc(rowJSON("a", "allow", `"scopes":{"lacks":"items:read"}`))
-	denyHas := srcDoc(rowJSON("ok", "allow", `"present":{"eq":true}`), rowJSON("d", "deny", `"scopes":{"has":"items:read"}`))
-	denyLacks := srcDoc(rowJSON("ok", "allow", `"present":{"eq":true}`), rowJSON("d", "deny", `"scopes":{"lacks":"items:read"}`))
+	has := srcDoc(rowJSON("a", "allow", `{"field":"$request.scopes","has":"items:read"}`))
+	lacks := srcDoc(rowJSON("a", "allow", `{"field":"$request.scopes","lacks":"items:read"}`))
+	denyHas := srcDoc(rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), rowJSON("d", "deny", `{"field":"$request.scopes","has":"items:read"}`))
+	denyLacks := srcDoc(rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), rowJSON("d", "deny", `{"field":"$request.scopes","lacks":"items:read"}`))
 	nilScopes, empty, none := Credential{Held: true, Kind: "access"}, Credential{Held: true, Kind: "access", Scopes: []string{}}, Credential{}
 	for name, c := range map[string]struct {
 		doc  string
@@ -128,9 +128,9 @@ func TestSourcesAKnownEmptyScopeSetIsNotNull(t *testing.T) {
 // An absent token is NULL, never because a verifier named no kind: a token whose kind is outside the domain, or unclaimed, also reads NULL
 // (closed), and a token of the domain answers.
 func TestSourcesTheTokenKindIsNullOnlyWithoutOne(t *testing.T) {
-	eq := srcDoc(rowJSON("a", "allow", `"token":{"eq":"access"}`))
-	ne := srcDoc(rowJSON("a", "allow", `"token":{"ne":"key"}`))
-	deny := srcDoc(rowJSON("ok", "allow", `"present":{"eq":true}`), rowJSON("d", "deny", `"token":{"eq":"key"}`))
+	eq := srcDoc(rowJSON("a", "allow", `{"field":"$request.token","eq":"access"}`))
+	ne := srcDoc(rowJSON("a", "allow", `{"field":"$request.token","ne":"key"}`))
+	deny := srcDoc(rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), rowJSON("d", "deny", `{"field":"$request.token","eq":"key"}`))
 	for name, c := range map[string]struct {
 		doc  string
 		cr   Credential
@@ -158,9 +158,9 @@ func TestSourcesTheTokenKindIsNullOnlyWithoutOne(t *testing.T) {
 // direct_via_empty: a direct actor's chain is KNOWN and empty (lacks holds, has does not); with no actor it is NULL; through an agent it
 // holds that agent.
 func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
-	lacks := srcDoc(rowJSON("a", "allow", `"via":{"lacks":"bot"}`))
-	has := srcDoc(rowJSON("a", "allow", `"via":{"has":"bot"}`))
-	denyLacks := srcDoc(rowJSON("ok", "allow", `"kind":{"ne":"system"}`), rowJSON("d", "deny", `"via":{"lacks":"bot"}`))
+	lacks := srcDoc(rowJSON("a", "allow", `{"field":"$actor.via","lacks":"bot"}`))
+	has := srcDoc(rowJSON("a", "allow", `{"field":"$actor.via","has":"bot"}`))
+	denyLacks := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", "deny", `{"field":"$actor.via","lacks":"bot"}`))
 	for name, c := range map[string]struct {
 		doc  string
 		req  z0.Request
@@ -185,9 +185,9 @@ func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
 
 // actor_present_exact: $actor.present is never NULL, so a row can say "only when there is no actor", which `$actor.id` cannot say.
 func TestSourcesPresentIsNeverNull(t *testing.T) {
-	absent := srcDoc(rowJSON("a", "allow", `"present":{"eq":false}`))
-	present := srcDoc(rowJSON("a", "allow", `"present":{"eq":true}`))
-	notPresent := srcDoc(rowJSON("ok", "allow", `"kind":{"ne":"system"}`), rowJSON("d", "deny", `"present":{"eq":false}`))
+	absent := srcDoc(rowJSON("a", "allow", `{"field":"$actor.present","eq":false}`))
+	present := srcDoc(rowJSON("a", "allow", `{"field":"$actor.present","eq":true}`))
+	notPresent := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", "deny", `{"field":"$actor.present","eq":false}`))
 	for name, c := range map[string]struct {
 		doc  string
 		req  z0.Request
@@ -211,18 +211,18 @@ func TestSourcesPresentIsNeverNull(t *testing.T) {
 // cell keeps exactly the record cell's filter; with the source absent an allow row is not kept and a deny row fires.
 func TestSourcesNeverReachTheStore(t *testing.T) {
 	cells := []string{
-		`"token":{"eq":"access"}`, `"token":{"ne":"key"}`, `"scopes":{"has":"items:read"}`, `"scopes":{"lacks":"items:read"}`,
-		`"via":{"lacks":"bot"}`, `"via":{"has":"bot"}`, `"present":{"eq":true}`, `"kind":{"ne":"system"}`, `"anon":{"eq":false}`,
+		`{"field":"$request.token","eq":"access"}`, `{"field":"$request.token","ne":"key"}`, `{"field":"$request.scopes","has":"items:read"}`, `{"field":"$request.scopes","lacks":"items:read"}`,
+		`{"field":"$actor.via","lacks":"bot"}`, `{"field":"$actor.via","has":"bot"}`, `{"field":"$actor.present","eq":true}`, `{"field":"$request.kind","ne":"system"}`, `{"field":"$request.anonymous","eq":false}`,
 	}
-	const status = `"status":{"eq":"open"}`
-	cols := sCols[:len(sCols)-1] + `,{"key":"status","title":"S","source":"record","field":"status"}]`
-	atoms := func(when string, isDeny bool, req z0.Request, cr Credential) (int, bool) {
+	const status = `{"field":"status","eq":"open"}`
+	// atoms is the filter the row leaves for the store and whether the row is kept (it may match); a constant filter reaches no store.
+	atoms := func(when string, isDeny bool, req z0.Request, cr Credential) (z0.Filter, bool) {
 		t.Helper()
 		eff := "allow"
 		if isDeny {
 			eff = "deny"
 		}
-		doc := itemDoc(tableJSON("item", "t0", "", cols, rowJSON("r", eff, when)))
+		doc := itemDoc(tableJSON("item", "t0", "", rowJSON("r", eff, when)))
 		d, err := ParseDocument([]byte(doc))
 		if err != nil {
 			t.Fatal(err)
@@ -232,28 +232,32 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		if p == nil || p.closed != "" {
 			t.Fatalf("closed: %v\n%s", p, doc)
 		}
-		req.At = time.Now() // the handler sets it on every request
-		f := factsOf(req, p.res, cr)
-		at, ok, err := p.row(p.env(f), p.cols[0], p.tables[0].Rows[0], isDeny)
+		as, ds, _, _, err := p.gather(req, cr)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(at), ok
+		if len(as)+len(ds) == 0 {
+			return z0.Filter{}, false
+		}
+		if m := append(as, ds...)[0]; !m.always {
+			return m.f, true
+		}
+		return z0.Filter{}, true
 	}
 	base, _ := atoms(status, false, mona, access)
-	if base == 0 {
+	if reflect.DeepEqual(base, z0.Filter{}) {
 		t.Fatal("the record cell gives no filter: the test sees nothing")
 	}
 	kept := 0
 	for _, cell := range cells {
 		for _, deny := range []bool{false, true} {
-			if n, _ := atoms(cell, deny, mona, access); n != 0 {
-				t.Errorf("%s (deny %v): %d filters: a source reaches the store", cell, deny, n)
+			if f, _ := atoms(cell, deny, mona, access); !reflect.DeepEqual(f, z0.Filter{}) {
+				t.Errorf("%s (deny %v): a filter: a source reaches the store", cell, deny)
 			}
-			if n, ok := atoms(cell+","+status, deny, mona, access); ok {
+			if f, ok := atoms(cell+","+status, deny, mona, access); ok {
 				kept++
-				if n != base {
-					t.Errorf("%s with a record cell (deny %v): %d filters, want %d", cell, deny, n, base)
+				if !reflect.DeepEqual(f, base) {
+					t.Errorf("%s with a record cell (deny %v): another filter than the record cell's", cell, deny)
 				}
 			}
 		}
@@ -262,19 +266,19 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		t.Errorf("only %d rows with a source and a record cell were kept: the test sees too little", kept)
 	}
 	// an absent source: the visitor has no token, no scopes, no chain
-	for _, cell := range []string{`"token":{"eq":"access"}`, `"token":{"ne":"key"}`, `"scopes":{"has":"items:read"}`, `"scopes":{"lacks":"items:read"}`, `"via":{"lacks":"bot"}`, `"via":{"has":"bot"}`} {
+	for _, cell := range []string{`{"field":"$request.token","eq":"access"}`, `{"field":"$request.token","ne":"key"}`, `{"field":"$request.scopes","has":"items:read"}`, `{"field":"$request.scopes","lacks":"items:read"}`, `{"field":"$actor.via","lacks":"bot"}`, `{"field":"$actor.via","has":"bot"}`} {
 		if _, ok := atoms(cell+","+status, false, guest, Credential{}); ok {
 			t.Errorf("%s: an allow row on an absent source is kept", cell)
 		}
-		if n, ok := atoms(cell+","+status, true, guest, Credential{}); !ok || n != base {
-			t.Errorf("%s: a deny row on an absent source must fire (%d filters, kept %v)", cell, n, ok)
+		if f, ok := atoms(cell+","+status, true, guest, Credential{}); !ok || !reflect.DeepEqual(f, base) {
+			t.Errorf("%s: a deny row on an absent source must fire (kept %v)", cell, ok)
 		}
 	}
 }
 
 // A row naming a scope no operation and no module declares is refused at save; a module's scope declared to the catalogue is accepted.
 func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
-	doc := srcDoc(rowJSON("hide", "deny", `"scopes":{"lacks":"settings:reveal"}`))
+	doc := srcDoc(rowJSON("hide", "deny", `{"field":"$request.scopes","lacks":"settings:reveal"}`))
 	d, err := ParseDocument([]byte(doc))
 	if err != nil {
 		t.Fatal(err)
@@ -310,12 +314,12 @@ func TestWithScopesRefusesABadName(t *testing.T) {
 // Every other cell on a set source, and a has on a plain column, is refused at save.
 func TestSourcesRefuseWhatASetCannotSay(t *testing.T) {
 	for name, when := range map[string]string{
-		"an order on the scopes":  `"scopes":{"gt":"a"}`,
-		"in over the scopes":      `"scopes":{"in":["items:read"]}`,
-		"eq on the chain":         `"via":{"eq":"bot"}`,
-		"has on the kind":         `"kind":{"has":"person"}`,
-		"has, a list":             `"scopes":{"has":["items:read"]}`,
-		"has, the empty constant": `"scopes":{"has":""}`,
+		"an order on the scopes":  `{"field":"$request.scopes","gt":"a"}`,
+		"in over the scopes":      `{"field":"$request.scopes","in":["items:read"]}`,
+		"eq on the chain":         `{"field":"$actor.via","eq":"bot"}`,
+		"has on the kind":         `{"field":"$request.kind","has":"person"}`,
+		"has, a list":             `{"field":"$request.scopes","has":["items:read"]}`,
+		"has, the empty constant": `{"field":"$request.scopes","has":""}`,
 	} {
 		d, err := ParseDocument([]byte(srcDoc(rowJSON("r", "allow", when))))
 		if err == nil {

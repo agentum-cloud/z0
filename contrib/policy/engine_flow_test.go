@@ -141,9 +141,8 @@ func fwSeed(t *testing.T, meta string) string {
 // fwCreateOnly is a document whose table for the version lets a person create and an agent read, nothing else (no person reads, no move): the
 // agent keeps the seed from being the lock-out the check finds when no one present can see a version.
 func fwCreateOnly(meta string) string {
-	return `{"schema":1,"tables":[{"key":"v","title":"v","resource":"flow_version","columns":` + setCols +
-		`,"rows":[{"key":"c","title":"create","when":{"action":{"in":["create"]},"kind":{"eq":"person"}},"effect":"allow"},` +
-		`{"key":"r","title":"read","when":{"action":{"in":["read"]},"kind":{"eq":"agent"}},"effect":"allow"}]}],"meta":` + meta + `}`
+	return `{"schema":1,"tables":[{"key":"v","resource":"flow_version","hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[{"key":"c","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
+		`{"key":"r","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"agent"}]},"then":{"effect":"allow"}}]}],"meta":` + meta + `}`
 }
 
 func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {
@@ -480,8 +479,8 @@ func TestEngineFlowATaskIsResolvedByAPersonWhoActsForThemselves(t *testing.T) {
 
 // The token kind run is a kind of $request.token: a row that tests it validates, and a token of that kind is not NULL.
 func TestTokenKindRunIsATokenKind(t *testing.T) {
-	doc := `{"schema":1,"tables":[{"key":"t","title":"t","resource":"item","columns":[{"key":"token","title":"token","source":"$request","field":"token"}],` +
-		`"rows":[{"key":"r","title":"r","when":{"token":{"eq":"run"}},"effect":"allow"}]}],"meta":` + metaOne + `}`
+	doc := `{"schema":1,"tables":[{"key":"t","resource":"item","hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],` +
+		`"rows":[{"key":"r","when":{"all":[{"field":"$request.token","eq":"run"}]},"then":{"effect":"allow"}}]}],"meta":` + metaOne + `}`
 	d, err := ParseDocument([]byte(doc))
 	if err != nil {
 		t.Fatal(err)

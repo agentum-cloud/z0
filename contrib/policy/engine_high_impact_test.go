@@ -18,9 +18,7 @@ import (
 // the seam of the Hook). The real module is exercised by examples/settings-approval, since no module of contrib/ may import another.
 
 const (
-	revealCols = `[{"key":"action","title":"Action","source":"$request","field":"action"},{"key":"kind","title":"Kind","source":"$request","field":"kind"},
- {"key":"redacted","title":"Redacted","source":"record","field":"redacted"},{"key":"scopes","title":"Scopes","source":"$request","field":"scopes"}]`
-	hideRow = `{"key":"hide","title":"Hide a redacted setting","effect":"deny","when":{"redacted":{"eq":true},"scopes":{"lacks":"settings:reveal"}}}`
+	hideRow = `{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}}`
 )
 
 // revealDoc is a document with the one table of the settings resource: rows, then high_impact (a JSON list, "" for no member).
@@ -29,7 +27,7 @@ func revealDoc(high string, rows ...string) string {
 	if high != "" {
 		h = `"high_impact":` + high + `,`
 	}
-	return `{"schema":1,"tables":[{"key":"settings","title":"Settings","resource":"setting","columns":` + revealCols + `,"rows":[` + strings.Join(rows, ",") + `]}],` + h + `"meta":` + metaSettingsOne + `}`
+	return `{"schema":1,"tables":[{"key":"settings","resource":"setting","hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[` + strings.Join(rows, ",") + `]}],` + h + `"meta":` + metaSettingsOne + `}`
 }
 
 func settingsCatalogue(t *testing.T, opts ...CatalogueOption) Catalogue {

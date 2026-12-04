@@ -19,7 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/lifecycle"
 )
 
-const rowC = `{"key":"c","title":"C","when":{"action":{"eq":"create"}},"effect":"allow"}`
+const rowC = `{"key":"c","when":{"all":[{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
 func (l *lc) orders(tok, method string) int {
 	l.t.Helper()
@@ -147,7 +147,7 @@ func TestEngineForceActivate(t *testing.T) {
 func TestEngineForceActivateRefusesADocumentTheCatalogueRejects(t *testing.T) {
 	l := newLC(t, docOf(metaOne, `[`+rowA+`]`))
 	ctx := context.Background()
-	bad := `{"schema":1,"tables":[{"key":"g","title":"G","resource":"ghost","columns":[],"rows":[]}],"meta":` + metaOne + `}`
+	bad := `{"schema":1,"tables":[{"key":"g","resource":"ghost","hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[]}],"meta":` + metaOne + `}`
 	var id string
 	if err := l.db.QueryRow(ctx, `INSERT INTO policy_versions (id, version, created_at, updated_at, title, reason, document, status)
 		VALUES (gen_random_uuid(), 1, now(), now(), 'bad', 'r', $1::jsonb, 'draft') RETURNING id::text`, bad).Scan(&id); err != nil {

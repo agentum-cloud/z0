@@ -90,85 +90,97 @@
   "schema": 1,
   "tables": [
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "owner-only-customer",
+      "outputs": [
         {
-          "field": "created_by",
-          "key": "creator",
-          "source": "record",
-          "title": "Creator"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "key": "owner-only-customer",
       "resource": "customer",
       "rows": [
         {
-          "effect": "allow",
           "key": "own",
-          "title": "The creator reads and changes the record",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "creator": {
-              "eq": {
-                "ref": "$actor.id"
-              }
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
             }
           }
         }
-      ],
-      "title": "Owner only: a signed-in caller reaches the records they created"
+      ]
     },
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "owner-only-order",
+      "outputs": [
         {
-          "field": "created_by",
-          "key": "creator",
-          "source": "record",
-          "title": "Creator"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "key": "owner-only-order",
       "resource": "order",
       "rows": [
         {
-          "effect": "allow",
           "key": "own",
-          "title": "The creator reads and changes the record",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "creator": {
-              "eq": {
-                "ref": "$actor.id"
-              }
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
             }
           }
         }
-      ],
-      "title": "Owner only: a signed-in caller reaches the records they created"
+      ]
     },
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "owner-only-product",
+      "outputs": [
         {
-          "field": "created_by",
-          "key": "creator",
-          "source": "record",
-          "title": "Creator"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "key": "owner-only-product",
       "resource": "product",
       "rows": [
         {
-          "effect": "allow",
           "key": "own",
-          "title": "The creator reads and changes the record",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "creator": {
-              "eq": {
-                "ref": "$actor.id"
-              }
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
             }
           }
         }
-      ],
-      "title": "Owner only: a signed-in caller reaches the records they created"
+      ]
     }
   ]
 }

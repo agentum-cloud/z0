@@ -94,7 +94,7 @@ func TestDocumentTheHookRefusesABadDocumentWithItsPointers(t *testing.T) {
 	for name, doc := range map[string]string{
 		"an unknown member":   replace(`"schema":1`, `"schema":1,"x":1`),
 		"an unknown resource": replace(`"resource":"order"`, `"resource":"nothing"`),
-		"a bad enum value":    replace(`"kind":{"ne":"person"}`, `"kind":{"ne":"person"},"status":{"eq":"shipped"}`),
+		"a bad enum value":    replace(`{"field":"$request.kind","ne":"person"}`, `{"field":"$request.kind","ne":"person"},{"field":"status","eq":"shipped"}`),
 	} {
 		code, body, _ := send(t, "ann", "POST", url+"/policy_versions", version(doc))
 		if code != 422 || !strings.Contains(body, "/") {

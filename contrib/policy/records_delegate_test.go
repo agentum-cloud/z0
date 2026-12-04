@@ -26,15 +26,15 @@ func TestRecordsADelegationOnTheMembershipRow(t *testing.T) {
 			for _, title := range strings.Fields("n1 n2 n3 n4 n5 n6 n7") {
 				notes = append(notes, "/notes/"+w.make("notes", `{"title":"`+title+`","team_id":"A"}`))
 			}
-			w.rows("note", noteCols,
-				rowJSON("publish", "allow", `"action":{"eq":"publish"},"direct":{"eq":true},"member":{"exists":[`+team+`,{"field":"user","eq":{"ref":"$actor.id"}}]}`),
-				rowJSON("delegate", "allow", `"action":{"in":["publish","get","list"]},"direct":{"eq":true},"delegate":{"exists":[`+team+
+			w.rows("note",
+				rowJSON("publish", "allow", `{"field":"$request.action","eq":"publish"},{"field":"$actor.direct","eq":true},"member":{"exists":[`+team+`,{"field":"user","eq":{"ref":"$actor.id"}}]}`),
+				rowJSON("delegate", "allow", `{"field":"$request.action","in":["publish","get","list"]},{"field":"$actor.direct","eq":true},"delegate":{"exists":[`+team+
 					`,{"field":"delegate","eq":{"ref":"$actor.id"}},{"field":"delegate_ends","gt":{"now":"0s"}}]}`),
-				rowJSON("staff", "allow", `"action":{"in":["get","list"]},"member":{"exists":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}}]}`))
-			w.rows("seat", seatCols,
-				rowJSON("read", "allow", `"action":{"in":["get","list"]}`),
-				rowJSON("admin", "allow", `"action":{"in":["create","patch"]},"who":{"eq":"ann"}`),
-				rowJSON("self", "allow", `"action":{"eq":"patch"},"direct":{"eq":true},"me":{"eq":{"ref":"$actor.id"}},"role":{"eq":"manager"},"active":{"eq":true}`,
+				rowJSON("staff", "allow", `{"field":"$request.action","in":["get","list"]},{"exists":"seat","where":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}}]}`))
+			w.rows("seat",
+				rowJSON("read", "allow", `{"field":"$request.action","in":["get","list"]}`),
+				rowJSON("admin", "allow", `{"field":"$request.action","in":["create","patch"]},{"field":"$actor.id","eq":"ann"}`),
+				rowJSON("self", "allow", `{"field":"$request.action","eq":"patch"},{"field":"$actor.direct","eq":true},{"field":"user","eq":{"ref":"$actor.id"}},{"field":"role","eq":"manager"},{"field":"active","eq":true}`,
 					`"fields":["delegate","delegate_ends"]`))
 			n := 0
 			publish := func(tok string, want ...int) {

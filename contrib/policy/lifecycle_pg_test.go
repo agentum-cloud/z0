@@ -61,13 +61,13 @@ const (
 )
 
 func docOf(meta, rows string) string {
-	return fmt.Sprintf(`{"schema":1,"tables":[{"key":"orders","title":"Orders","resource":"order","columns":%s,"rows":%s}],"meta":%s}`, cols, rows, meta)
+	return fmt.Sprintf(`{"schema":1,"tables":[{"key":"orders","resource":"order","hit":"PRIORITY","outputs":%s,"rows":%s}],"meta":%s}`, outputsJSON, rows, meta)
 }
 
 const (
-	rowA = `{"key":"a","title":"A","when":{"action":{"eq":"read"}},"effect":"allow"}`
-	rowB = `{"key":"b","title":"B","when":{"action":{"eq":"update"}},"effect":"allow"}`
-	rowD = `{"key":"d","title":"D","when":{"kind":{"eq":"service"}},"effect":"deny"}`
+	rowA = `{"key":"a","when":{"all":[{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`
+	rowB = `{"key":"b","when":{"all":[{"field":"$request.action","eq":"update"}]},"then":{"effect":"allow"}}`
+	rowD = `{"key":"d","when":{"all":[{"field":"$request.kind","eq":"service"}]},"then":{"effect":"deny"}}`
 )
 
 type lc struct {

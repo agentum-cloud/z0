@@ -38,7 +38,7 @@ func render(ts []rtable) string {
 		for j, r := range t.rows {
 			rows = append(rows, rowJSON(fmt.Sprintf("r%d_%d", i, j), r.effect, r.when, r.extra...))
 		}
-		tables = append(tables, tableJSON("item", fmt.Sprintf("t%d", i), t.extra, itemCols, rows...))
+		tables = append(tables, tableJSON("item", fmt.Sprintf("t%d", i), t.extra, rows...))
 	}
 	return itemDoc(tables...)
 }
@@ -71,72 +71,72 @@ func cell(rng *rand.Rand, col string) string {
 	switch col {
 	case "action":
 		if rng.IntN(10) < 7 {
-			return fmt.Sprintf(`"action":{"in":%s}`, subset(rng, 2, "list", "get", "read"))
+			return fmt.Sprintf(`{"field":"$request.action","in":%s}`, subset(rng, 2, "list", "get"))
 		}
-		acts := []string{"list", "get", "read", "create", "update", "patch", "delete"}
+		acts := []string{"list", "get", "create", "update", "patch", "delete"}
 		switch rng.IntN(3) {
 		case 0:
-			return fmt.Sprintf(`"action":{"eq":%s}`, quote(rng, acts...))
+			return fmt.Sprintf(`{"field":"$request.action","eq":%s}`, quote(rng, acts...))
 		case 1:
-			return fmt.Sprintf(`"action":{"ne":%s}`, quote(rng, acts...))
+			return fmt.Sprintf(`{"field":"$request.action","ne":%s}`, quote(rng, acts...))
 		}
-		return fmt.Sprintf(`"action":{"not_in":%s}`, subset(rng, 3, acts...))
+		return fmt.Sprintf(`{"field":"$request.action","not_in":%s}`, subset(rng, 3, acts...))
 	case "kind":
 		kinds := []string{"person", "agent", "service", "unknown"}
 		switch rng.IntN(3) {
 		case 0:
-			return fmt.Sprintf(`"kind":{"eq":%s}`, quote(rng, kinds...))
+			return fmt.Sprintf(`{"field":"$request.kind","eq":%s}`, quote(rng, kinds...))
 		case 1:
-			return fmt.Sprintf(`"kind":{"ne":%s}`, quote(rng, kinds...))
+			return fmt.Sprintf(`{"field":"$request.kind","ne":%s}`, quote(rng, kinds...))
 		}
-		return fmt.Sprintf(`"kind":{"in":%s}`, subset(rng, 3, kinds...))
+		return fmt.Sprintf(`{"field":"$request.kind","in":%s}`, subset(rng, 3, kinds...))
 	case "anon":
-		return fmt.Sprintf(`"anon":{"eq":%v}`, rng.IntN(2) == 0)
+		return fmt.Sprintf(`{"field":"$request.anonymous","eq":%v}`, rng.IntN(2) == 0)
 	case "actor":
-		return fmt.Sprintf(`"actor":{"eq":%s}`, quote(rng, "ann", "bob", "cat", "bot"))
+		return fmt.Sprintf(`{"field":"$actor.id","eq":%s}`, quote(rng, "ann", "bob", "cat", "bot"))
 	case "writers":
-		return `"writers":{"includes_actor":true}`
+		return `{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`
 	case "status":
 		vals := []string{"new", "open", "closed"}
 		switch rng.IntN(4) {
 		case 0:
-			return fmt.Sprintf(`"status":{"eq":%s}`, quote(rng, vals...))
+			return fmt.Sprintf(`{"field":"status","eq":%s}`, quote(rng, vals...))
 		case 1:
-			return fmt.Sprintf(`"status":{"ne":%s}`, quote(rng, vals...))
+			return fmt.Sprintf(`{"field":"status","ne":%s}`, quote(rng, vals...))
 		case 2:
-			return fmt.Sprintf(`"status":{"in":%s}`, subset(rng, 3, vals...))
+			return fmt.Sprintf(`{"field":"status","in":%s}`, subset(rng, 3, vals...))
 		}
-		return fmt.Sprintf(`"status":{"not_in":%s}`, subset(rng, 2, vals...))
+		return fmt.Sprintf(`{"field":"status","not_in":%s}`, subset(rng, 2, vals...))
 	case "amount":
 		n := rng.IntN(9) + 1
 		switch rng.IntN(6) {
 		case 0:
-			return fmt.Sprintf(`"amount":{"eq":%d}`, n)
+			return fmt.Sprintf(`{"field":"amount","eq":%d}`, n)
 		case 1:
-			return fmt.Sprintf(`"amount":{"lt":%d}`, n)
+			return fmt.Sprintf(`{"field":"amount","lt":%d}`, n)
 		case 2:
-			return fmt.Sprintf(`"amount":{"lte":%d}`, n)
+			return fmt.Sprintf(`{"field":"amount","lte":%d}`, n)
 		case 3:
-			return fmt.Sprintf(`"amount":{"gt":%d}`, n)
+			return fmt.Sprintf(`{"field":"amount","gt":%d}`, n)
 		case 4:
-			return fmt.Sprintf(`"amount":{"gte":%d}`, n)
+			return fmt.Sprintf(`{"field":"amount","gte":%d}`, n)
 		}
-		return fmt.Sprintf(`"amount":{"between":[%d,%d]}`, n, n+rng.IntN(5))
+		return fmt.Sprintf(`{"field":"amount","gte":%d},{"field":"amount","lte":%d}`, n, n+rng.IntN(5))
 	case "flag":
-		return fmt.Sprintf(`"flag":{%q:%v}`, []string{"eq", "ne"}[rng.IntN(2)], rng.IntN(2) == 0)
+		return fmt.Sprintf(`{"field":"flag",%q:%v}`, []string{"eq", "ne"}[rng.IntN(2)], rng.IntN(2) == 0)
 	case "owner":
 		if rng.IntN(2) == 0 {
-			return `"owner":{"eq":{"ref":"$actor.id"}}`
+			return `{"field":"owner","eq":{"ref":"$actor.id"}}`
 		}
-		return fmt.Sprintf(`"owner":{"eq":%s}`, quote(rng, drawnPeople...))
+		return fmt.Sprintf(`{"field":"owner","eq":%s}`, quote(rng, drawnPeople...))
 	}
 	switch rng.IntN(3) { // by: created_by
 	case 0:
-		return `"by":{"eq":{"ref":"$actor.id"}}`
+		return `{"field":"created_by","eq":{"ref":"$actor.id"}}`
 	case 1:
-		return fmt.Sprintf(`"by":{"eq":%s}`, quote(rng, drawnPeople...))
+		return fmt.Sprintf(`{"field":"created_by","eq":%s}`, quote(rng, drawnPeople...))
 	}
-	return fmt.Sprintf(`"by":{"in":%s}`, subset(rng, 3, "ann", "bob", "cat", "bot"))
+	return fmt.Sprintf(`{"field":"created_by","in":%s}`, subset(rng, 3, "ann", "bob", "cat", "bot"))
 }
 
 func randomTables(rng *rand.Rand) []rtable {
@@ -144,37 +144,28 @@ func randomTables(rng *rand.Rand) []rtable {
 	var ts []rtable
 	for range 1 + rng.IntN(3) {
 		t := rtable{}
-		switch n := rng.IntN(100); {
-		case n < 8:
-			t.extra = `"mode":"audit",`
-		case n < 14:
-			t.extra = `"disabled":true,`
-		}
 		for range 1 + rng.IntN(4) {
 			r := rrow{effect: "deny"}
 			if rng.IntN(100) < 55 {
 				r.effect = "allow"
 			}
-			var when []string
+			var when, drawn []string
 			want := rng.IntN(4)
 			for _, i := range rng.Perm(len(cols)) { // a column once
 				if len(when) == want {
 					break
 				}
-				if c := cols[i]; !slices.ContainsFunc(when, func(w string) bool { return strings.HasPrefix(w, `"`+c+`"`) }) {
+				if c := cols[i]; !slices.Contains(drawn, c) {
+					drawn = append(drawn, c)
 					when = append(when, cell(rng, c))
 				}
 			}
-			if slices.ContainsFunc(when, func(w string) bool { return strings.HasPrefix(w, `"writers"`) }) { // the writers cell is for writes
-				when = slices.DeleteFunc(when, func(w string) bool { return strings.HasPrefix(w, `"action"`) })
-				when = append(when, fmt.Sprintf(`"action":{"in":%s}`, subset(rng, 3, "patch", "delete", "submit", "update")))
+			if slices.Contains(drawn, "writers") { // the writers cell is for writes
+				when = slices.DeleteFunc(when, func(w string) bool { return strings.HasPrefix(w, `{"field":"$request.action"`) })
+				when = append(when, fmt.Sprintf(`{"field":"$request.action","in":%s}`, subset(rng, 3, "patch", "delete", "submit", "update")))
 			}
 			r.when = strings.Join(when, ",")
 			switch n := rng.IntN(100); {
-			case n < 12 && r.effect == "deny":
-				r.extra = []string{`"mode":"audit"`}
-			case n < 20:
-				r.extra = []string{`"disabled":true`}
 			case n < 32 && r.effect == "allow":
 				r.extra = []string{fmt.Sprintf(`"fields":[%q]`, []string{"label", "stage", "amount"}[rng.IntN(3)])}
 			}

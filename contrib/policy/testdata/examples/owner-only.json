@@ -2,50 +2,35 @@
   "schema": 1,
   "tables": [
     {
-      "columns": [
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "owner-only-order",
+      "outputs": [
         {
-          "field": "created_by",
-          "key": "creator",
-          "source": "record",
-          "title": "Creator"
-        },
-        {
-          "field": "present",
-          "key": "present",
-          "source": "$actor",
-          "title": "Has an actor"
-        },
-        {
-          "field": "anonymous",
-          "key": "anonymous",
-          "source": "$request",
-          "title": "Anonymous visitor"
-        },
-        {
-          "field": "kind",
-          "key": "kind",
-          "source": "$request",
-          "title": "Kind of caller"
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
         }
       ],
-      "description": "A request with no sign-in has the kind unknown: a row meaning signed in or not tests $actor.present or $request.anonymous, not the kind.",
-      "key": "owner-only-order",
       "resource": "order",
       "rows": [
         {
-          "effect": "allow",
           "key": "own",
-          "title": "The creator reads and changes the record",
+          "then": {
+            "effect": "allow"
+          },
           "when": {
-            "creator": {
-              "eq": {
-                "ref": "$actor.id"
-              }
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
             }
           }
         }
-      ],
-      "title": "Owner only: a signed-in caller reaches the records they created"
+      ]
     }
   ]
 }
