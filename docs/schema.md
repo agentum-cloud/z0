@@ -414,7 +414,7 @@ The same hook is in `examples/policy`, and runs there. The contract:
 - Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
   other system fields are put back as the engine had them), the rule is asked once with `Old` and the record the hook left, and
   that record must be in the scope of the rule.
-- An error of the hook is a 422 with code `hook_refused` and the text of the error, which is sent to the client: keep data out of it (`z0.InsufficientScope` is the exception above: a 403 with its challenge). Where the
+- An error of the hook is a 422 with code `hook_refused` and the text of the error, cut to 512 bytes and ended by `…` when longer, which is sent to the client: keep data out of it (`z0.InsufficientScope` is the exception above: a 403 with its challenge). Where the
   actor cannot get the record (a write to an id) it is the 404 of any refusal, and the text is not sent. A hook that panics
   refuses with the text "the hook failed" and the panic is logged at error level, never a 500. A record that fails its fields after the hook is
   the usual 400 `invalid_record`.

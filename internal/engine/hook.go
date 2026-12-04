@@ -176,7 +176,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		if fes := model.FieldErrors(err); len(fes) > 0 {
 			return fieldRefusal(ctx, r, req, rec, err, fes)
 		}
-		return &HookRefusal{Msg: err.Error()}
+		return &HookRefusal{Msg: model.CapText(err.Error(), model.MaxFieldDetail)}
 	}
 	return nil
 }

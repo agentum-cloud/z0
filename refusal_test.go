@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -141,9 +142,12 @@ func (StaleParcel) Policy() Rule {
 	}
 }
 func (StaleParcel) Hook() Hook {
-	return func(_ context.Context, req Request, _ map[string]any) error {
+	return func(_ context.Context, req Request, rec map[string]any) error {
 		if req.Op == OpCreate {
 			return nil
+		}
+		if rec["note"] == "plain" {
+			return errors.New(strings.Repeat("s", 5000))
 		}
 		return fmt.Errorf("%s: %w", strings.Repeat("s", 5000), ErrStale)
 	}
@@ -171,6 +175,9 @@ func TestAStaleRecordIsHiddenAndCapped(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	path := "/stale_parcels/" + rec.ID
+	if w := serve("PATCH", path, `{"note":"plain"}`); w.Code != 422 || w.Body.Len() > 2000 {
+		t.Errorf("a plain refusal: %d, %d bytes", w.Code, w.Body.Len())
+	}
 	for _, method := range []string{"PATCH", "DELETE"} {
 		actor = "ann"
 		if w := serve(method, path, `{"note":"x"}`); w.Code != 409 || w.Body.Len() > 2000 {
