@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -96,7 +98,7 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 		d := secretDigestP + hex.EncodeToString(digestOf(secret))
 		digest = &d
 	}
-	_, err = pool.Exec(ctx, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
+	_, err = operatorWrite(ctx, pool, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
 		kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, secret,
 		ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, post_logout_redirect_uris, resource, actor)
 		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, 'static', $10, $11, $1, $11, $1, $11, $1, $12::jsonb, NULLIF($13, ''), NULLIF($14, ''))`,
@@ -105,6 +107,15 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 		return "", "", err
 	}
 	return id, secret, nil
+}
+
+// operatorWrite runs one write of the operator at SERIALIZABLE, as every write of the module runs.
+func operatorWrite(ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) (tag pgconn.CommandTag, err error) {
+	err = (&Module{pool: pool}).serializable(ctx, false, func(tx pgx.Tx) (e error) {
+		tag, e = tx.Exec(ctx, sql, args...)
+		return e
+	})
+	return tag, err
 }
 
 // checkMachine judges a client with an actor.
@@ -139,7 +150,7 @@ func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, over
 		return "", err
 	}
 	// the right sides read the row as it was: secret_previous takes the secret this statement replaces
-	tag, err := pool.Exec(ctx, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1, secret = $3,
+	tag, err := operatorWrite(ctx, pool, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1, secret = $3,
 		secret_previous = CASE WHEN $4::float8 > 0 THEN secret END,
 		secret_previous_until = CASE WHEN $4::float8 > 0 THEN now() + $4::float8 * interval '1 second' END
 		WHERE client_id = $2 AND source = 'static' AND token_endpoint_auth_method <> 'none' AND deleted_at IS NULL`,
@@ -188,7 +199,7 @@ func SetClient(ctx context.Context, pool *pgxpool.Pool, id string, c ClientChang
 		pkce = &v
 	}
 	// a field that is nil keeps its column and its ghosts (CASE on the parameter), the others take the operator
-	tag, err := pool.Exec(ctx, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1,
+	tag, err := operatorWrite(ctx, pool, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1,
 		trusted = coalesce($3, trusted), pkce_required = coalesce($4, pkce_required), kind_ceiling = coalesce($5, kind_ceiling),
 		trusted_set_by_kind = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_kind ELSE $6 END, trusted_set_by_actor = CASE WHEN $3::boolean IS NULL THEN trusted_set_by_actor ELSE $1 END,
 		pkce_set_by_kind = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_kind ELSE $6 END, pkce_set_by_actor = CASE WHEN $4::boolean IS NULL THEN pkce_set_by_actor ELSE $1 END,
