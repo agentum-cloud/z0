@@ -734,7 +734,7 @@ A policy kept as data (contrib/policy) leaves no rule of who may do what in Go. 
   that reads nothing adds 0.14 ms (about 7% of the hypermedia list). Read what the rule needs about the actor once: one
   `Reader.List` of the actor's grants is shared by every ask of the call, and the rule then decides in memory for each record.
   A plain JSON read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
-- **An idempotent replay answers only what a GET would.** A POST or PATCH repeated with the same `Idempotency-Key` of the
+- **An idempotent replay shows only what a GET would.** A write repeated with the same `Idempotency-Key` of the
   same actor and the same request (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
   GET of that record by the actor would be answered now: the rule is asked once as a get (once for each resource of a
   `/batch`), a denial, an error, a panic, or no rule on the resource while another has one is `403 forbidden`, and a stored
@@ -743,7 +743,11 @@ A policy kept as data (contrib/policy) leaves no rule of who may do what in Go. 
   so the replay answers again once the actor may get the record. The stored snapshot is tested, no row is read: a record that
   was deleted or moved since still replays its first answer, so that a client that lost the answer to a create does not create
   twice. The rule asked is the get rule, so under a rule that allows the write and denies the get (a write-only resource)
-  the replay is `403` at once.
+  the replay of an answer that shows a record is `403` at once.
+  An answer that shows no record is sent as it was kept: for the `204` of a delete asked in plain JSON neither the rule nor
+  the token's scopes are asked, so an actor who may no longer get or delete the record still learns that their own delete
+  was done. The same delete asked in hypermedia shows the record and is tested as above. A delete inside a `/batch` keeps no
+  record, and nothing is asked for it.
   No hook, field check or write rule runs on a replay. With no policy in the app nothing is asked and the replay is
   unchanged.
 - **The anonymous actor has one key space.** Every unauthenticated client is the actor `""`, so two of them that send the

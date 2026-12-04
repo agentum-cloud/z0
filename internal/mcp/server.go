@@ -102,7 +102,7 @@ func New(zurl string, opts ...Option) (*mcp.Server, error) {
 		InputSchema: runSchema,
 		Description: "Performs a control of a document. href: the document that shows the control (for an item of a list, the item's own href). " +
 			"control: its name. input: the body; build it from the _fields of the document. version: the etag you last saw of the record, " +
-			"required for update, patch, delete and restore. Returns the same as open, or a problem with its code and errors[].field. Changes data.",
+			"required by a control that carries If-Match. key: optional, your own Idempotency-Key for a write, one for each change. Returns the same as open, or a problem with its code and errors[].field. Changes data.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &yes, IdempotentHint: false, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var in RunIn

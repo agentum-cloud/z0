@@ -43,6 +43,7 @@ session, so a GET of it answers 405.
 | `control` | its name: `create`, `update`, `patch`, `delete`, `restore`, `search`, or a name a later version adds |
 | `input` | the fields of the control's body, taken from the `_fields` of the document just read; for `search`, the values of its fields, `limit` among them; none for `delete` and `restore`. For a `patch`, only the fields to change, and `null` clears one (RFC 7396); for an `update`, every field kept. Never `id` (except in a create, which MAY carry one, a UUID v4, so a batch can name a record before using it), `version` or `*_at` |
 | `version` | the `etag` of the last `open` or `run` of the record, with or without its quotes (`3.z0`, `"3.z0"`), or its `version` number; required by a control that has `If-Match` |
+| `key` | optional: the agent's own `Idempotency-Key` for a write, one for each change; not sent with a `GET` control, and a request that takes none ignores it |
 
 It opens `href` again, finds the control, and sends it as hypermedia.md §2 says, with these rules:
 1. The control must be in the document now; if not, nothing is sent: "not offered now".
@@ -50,10 +51,15 @@ It opens `href` again, finds the control, and sends it as hypermedia.md §2 says
    which would defeat the check; if the document has no `If-Match` and the agent gave a `version`, it is refused too.
 3. It sends the method to the `href`, `type` as `Content-Type`, and the headers the control gives, except `Host`,
    `Authorization`, `Cookie`, `Proxy-*`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Content-Type` and
-   `Idempotency-Key`. The control's `href` passes §3, and its method is GET, POST, PUT, PATCH or DELETE.
+   `Idempotency-Key` (it is only ever the agent's `key`). The control's `href` passes §3, and its method is GET, POST, PUT, PATCH or DELETE.
 4. A GET control sends a query string made from the values with `url.Values`; a field the document does not list is refused. A `list` field takes its values as one string, `"a,b,c"`.
 5. It follows no redirect: a 3xx answer is an error and nothing is sent to its `Location`.
 6. A string of `input` that is a cut copy of the field just read (that is longer than 2,000 characters, begins with its first 2,000 and is not the whole field followed by more) is refused, with the advice to leave the field out of a patch, or send its whole new text: the field was cut in what the agent read. An edit inside those first 2,000 characters is not caught.
+
+A `run` sent again with the same `key`, `input` and `version` gets the first answer and writes nothing. Rule 1 comes first:
+the retry is sent only while the document still shows the control, so a delete cannot be retried (the deleted record
+offers no delete control), nor can a change after which its control is no longer offered; open the record to learn what
+happened.
 
 The answer is the same envelope as `open`, or a problem with its `code`; a problem is an error result. One sentence
 tells what to do for a 412: open the record again and retry with the new `etag`; the `detail` says the rest.
@@ -80,8 +86,7 @@ result, never in the program's own words. The tools send no `Authorization` head
 
 `describe` and `explain`; a tool of its own for the batch (`run` with the entry's `batch` control does it); a tool for each resource or operation; the `query` of `open` (a `search` does it);
 the cut of a page; the compact form of items (about 60% fewer tokens, to be done only if a real session shows the size
-to matter); the host's confirmation by elicitation; `idempotency_key` and `Z0_TIMEOUT` (with a test that replays a
-request, and when someone asks); MCP resources and prompts; the `WWW-Authenticate` challenge of `insufficient_scope` on the HTTP response
+to matter); the host's confirmation by elicitation; `Z0_TIMEOUT` (when someone asks); MCP resources and prompts; the `WWW-Authenticate` challenge of `insufficient_scope` on the HTTP response
 of `/mcp` itself (the hop returns the 403 to the tool, so the agent reads `code` and `scope` in the problem document of the tool
 result; lifting the challenge onto `/mcp` needs support of the SDK).
 
