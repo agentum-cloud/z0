@@ -38,7 +38,7 @@ func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
 type pbWorld struct {
 	t                   *testing.T
 	fail                error
-	refuse, deny, scope atomic.Bool
+	refuse, deny, scope, table atomic.Bool
 	ids                 map[string][]string
 	rs                  []model.Resource
 	serve               func(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder
@@ -62,6 +62,9 @@ func newPbWorld(t *testing.T) *pbWorld {
 	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 		if w.deny.Load() && req.Op == model.OpDelete {
 			return model.Deny(), nil
+		}
+		if w.table.Load() && req.Op == model.OpDelete {
+			return model.Refuse("deals-access", "default", "undetermined"), nil
 		}
 		if w.scope.Load() && req.Op == model.OpDelete {
 			return model.Decision{}, &model.ScopeError{Scopes: []string{"admin"}}
@@ -353,6 +356,10 @@ func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
 		},
 		"forbidden": func(w *pbWorld) (string, map[string]string) {
 			w.deny.Store(true)
+			return del(w, "deals", w.ids["deal"][0], `,"if_match":1`), nil
+		},
+		"undetermined": func(w *pbWorld) (string, map[string]string) {
+			w.table.Store(true)
 			return del(w, "deals", w.ids["deal"][0], `,"if_match":1`), nil
 		},
 		"contention": func(w *pbWorld) (string, map[string]string) {

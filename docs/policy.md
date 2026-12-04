@@ -32,6 +32,11 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
   may then be refused by the write (a grant that ends in between). Everything bound to the request reads it (the stamp of a write, the window of an Idempotency-Key), and a `/batch` item i is
   stamped `At` plus i microseconds (item 0 is `At`), so the stamps order the items inside one batch.
 - `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
+- `z0.Refuse(decision, row, code)` (Experimental) refuses and says why, for a rule that reads a decision table. The 403, over REST,
+  `/batch` and `/mcp`, is the problem with `code` (`forbidden`, or `undetermined` when the table could not be computed; any other
+  is answered as `forbidden`), `decision` and `row`, and one line of the log (`z0: refused`) names the resource, the request id,
+  the table and the row. The client sees `decision` and `row` as they are: they are public text, never a value of a record or of
+  an input. A write to a record the actor cannot get is still 404, a visitor still 401, and `z0.Allowed` says only no.
   The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
 - A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref`, an `Enum`, `created_by`, `updated_by`, `created_kind` and `created_via` can be
   in a list) or a range, `z0.Lt`, `z0.Lte`, `z0.Gt` and `z0.Gte(field, v)` (only an `Int`, a `Time`, a `Date` and a `Decimal` have an

@@ -393,6 +393,8 @@ type Reader interface {
 
 func ReaderFrom(ctx context.Context) Reader
 
+func Refuse(decision, row, code string) Decision
+
 type Request = model.Request
 
 type Request struct {

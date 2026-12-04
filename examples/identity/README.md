@@ -79,7 +79,7 @@ Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init` (the tab
 `oauth_grants`, which z0 makes from the declarations; the later ones are the same tables as new files), then the files of `identity.Migrations()` copied in under
 names that sort after the table they need (`20261130100000_identity.sql` and the files after it: the module's own are dated earlier and must come after the
 migration that creates `users` and `api_keys`), then `go run . migrate hash`. `migrate check` and `migrate lint`
-exit 0. `go run . migrate ...` and `ddl` read the declarations only: `main` calls `z0.Run` for them before `identity.New`, which needs the tables.
+exit 1, for the module's two hand-written partial unique indexes and for no other reason ([docs/identity.md](../../docs/identity.md)). `go run . migrate ...` and `ddl` read the declarations only: `main` calls `z0.Run` for them before `identity.New`, which needs the tables.
 
 ## Production
 

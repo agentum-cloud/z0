@@ -147,6 +147,7 @@
               "invalid_operation",
               "not_found",
               "forbidden",
+              "undetermined",
               "insufficient_scope",
               "precondition_failed",
               "precondition_required",
@@ -159,6 +160,10 @@
               "database_refused",
               "internal_error"
             ],
+            "type": "string"
+          },
+          "decision": {
+            "description": "with the code forbidden or undetermined, when a decision table refused: the name of the decision table that refused",
             "type": "string"
           },
           "detail": {
@@ -194,6 +199,7 @@
                     "invalid_operation",
                     "not_found",
                     "forbidden",
+                    "undetermined",
                     "insufficient_scope",
                     "precondition_failed",
                     "precondition_required",
@@ -231,6 +237,10 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "row": {
+            "description": "with the code forbidden or undetermined, when a decision table refused: the key of its row that refused, or default",
+            "type": "string"
           },
           "scope": {
             "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header",
