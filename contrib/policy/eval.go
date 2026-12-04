@@ -330,6 +330,11 @@ func rowTri(env z0.Env, when json.RawMessage, resource string, rec map[string]an
 	if rd == nil || id == "" {
 		return triUnknown, errors.New("policy: an aggregate is judged on a stored record, with a reader")
 	}
+	return storedTri(rd, resource, id, filter)
+}
+
+// storedTri judges a bound condition on the stored record id: true when it meets it, false when it meets its negation, else unknown.
+func storedTri(rd z0.Reader, resource, id string, filter z0.Filter) (tri, error) {
 	for v, f := range map[tri]z0.Filter{triTrue: filter, triFalse: z0.Unless(z0.All(), filter)} {
 		rows, err := rd.List(resource, 1, f, z0.Eq("id", id))
 		if err != nil {

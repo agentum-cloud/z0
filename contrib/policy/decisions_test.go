@@ -32,14 +32,13 @@ type decisionsAPI struct {
 func newDecisions(t *testing.T) decisionsAPI {
 	t.Helper()
 	resetCatalogue()
-	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}})
+	schemas, _, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	all := func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-	opts = append(opts, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"),
+	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"),
 		z0.WithRules(func(string) z0.Rule { return all }))
-	app, err := z0.New(schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

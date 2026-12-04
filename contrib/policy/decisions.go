@@ -33,7 +33,7 @@ func (Decision) Hook() z0.Hook {
 		if req.Op == z0.OpDelete || req.Op == z0.OpRestore {
 			return nil
 		}
-		if rec["active_version_id"] != req.Old["active_version_id"] {
+		if rec["active_version_id"] != req.Old["active_version_id"] && !activationStep(req, rec) {
 			return errors.New("active_version_id is written only by the activation of a version")
 		}
 		if r, ok := rec["resource"].(string); ok && req.Old == nil {
@@ -85,7 +85,7 @@ func (DecisionVersion) Hook() z0.Hook {
 		}
 		if req.Old != nil {
 			moved := rec["status"] != req.Old["status"]
-			if moved && rec["status"] == StatusRetired {
+			if moved && rec["status"] == StatusRetired && !activationStep(req, rec) {
 				return errors.New("a version is retired by the activation of another, never by itself")
 			}
 			if moved || req.Old["status"] != StatusDraft { // what is judged for a move is what was stored: no move carries content
@@ -94,25 +94,67 @@ func (DecisionVersion) Hook() z0.Hook {
 						return fmt.Errorf("%s: only a draft is edited, and never by the request that moves it", k)
 					}
 				}
+				if moved && rec["status"] == StatusActive {
+					return activateSteps(ctx, req, rec)
+				}
 				return nil
 			}
 		}
-		id, _ := rec["decision_id"].(string)
-		dec, found, err := z0.ReaderFrom(ctx).Get("decision", id)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return errors.New("decision_id: no such decision")
-		}
-		raw, err := json.Marshal(rec["table"])
-		if err != nil {
-			return err
-		}
-		resource, _ := dec["resource"].(string)
-		_, err = checkDecisionTable(runningCatalogue(), resource, raw)
+		_, err := checkVersion(ctx, rec)
 		return err
 	}
+}
+
+// checkVersion checks the table of the version rec against the catalogue of now, as the table of its decision, which it returns.
+func checkVersion(ctx context.Context, rec map[string]any) (map[string]any, error) {
+	id, _ := rec["decision_id"].(string)
+	dec, found, err := z0.ReaderFrom(ctx).Get("decision", id)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errors.New("decision_id: no such decision")
+	}
+	raw, err := json.Marshal(rec["table"])
+	if err != nil {
+		return nil, err
+	}
+	resource, _ := dec["resource"].(string)
+	_, err = checkDecisionTable(runningCatalogue(), resource, raw)
+	return dec, err
+}
+
+// activateSteps is the activation: a table the catalogue no longer reads is refused; else the version in force is retired and the
+// decision names this one. The two writes are queued: they run after the move is judged (by the table in force before it) and stored.
+func activateSteps(ctx context.Context, req z0.Request, rec map[string]any) error {
+	dec, err := checkVersion(ctx, rec)
+	if err != nil {
+		return err
+	}
+	w := z0.WriterFrom(ctx)
+	id := str(req.Old, "id")
+	if old := str(dec, "active_version_id"); old != "" && old != id {
+		if err := w.Patch("decision_version", old, map[string]any{"status": StatusRetired}); err != nil {
+			return err
+		}
+	}
+	return w.Patch("decision", str(dec, "id"), map[string]any{"active_version_id": id})
+}
+
+// activationStep says whether req, which leaves rec, is a write an activation makes of itself: the pointer of its decision, or the
+// retirement of the version it replaces. Only the Hook of an activate asked by a client sets such an Outer.
+func activationStep(req z0.Request, rec map[string]any) bool {
+	o := req.Outer
+	if o == nil || o.Outer != nil || o.Resource != "decision_version" || o.Move != "activate" || req.Old == nil {
+		return false
+	}
+	switch req.Resource {
+	case "decision":
+		return req.Op == z0.OpPatch && req.Old["id"] == o.Old["decision_id"] && rec["active_version_id"] == o.Old["id"]
+	case "decision_version":
+		return req.Move == "retire" && req.Old["id"] != o.Old["id"] && req.Old["decision_id"] == o.Old["decision_id"]
+	}
+	return false
 }
 
 func sameJSON(a, b any) bool {
@@ -175,12 +217,14 @@ func (DecisionApproval) Hook() z0.Hook {
 }
 
 // Decisions is the second engine, the decision tables as records: the list of the app with Decision, DecisionVersion and
-// DecisionApproval added, and the options that wire it. An app takes this or [Schemas] and [Options], never both. The judge of the
-// requests is not here yet: without a source of rules the three resources are closed. Experimental.
+// DecisionApproval added, and the options that wire it. An app takes this or [Schemas] and [Options], never both. Every request is judged
+// by the version in force of the permission table of its resource; a resource with none is closed, whatever its Go Policy says.
+// Experimental.
 func Decisions(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, []z0.Option, error) {
 	all := append(slicesClone(app), Decision{}, DecisionVersion{}, DecisionApproval{})
 	if err := register(all, opts...); err != nil {
 		return nil, nil, err
 	}
-	return all, nil, nil
+	j := &judge{}
+	return all, []z0.Option{z0.WithRules(j.rules), z0.WithStartup(j.start)}, nil
 }
