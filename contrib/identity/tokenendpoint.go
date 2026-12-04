@@ -219,7 +219,7 @@ const redeemSQL = `UPDATE identity.token t SET used_at = now()
 	WHERE t.digest = $1 AND t.kind = 'code' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
 	  AND t.client_id = $2 AND t.redirect_uri = $3 AND t.code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')
 	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
-	RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, '')`
+	RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, ''), coalesce(t.nonce, ''), now()`
 
 // usedCodeSQL finds the family of a code that was used and is presented again with a valid binding.
 const usedCodeSQL = `SELECT family::text FROM identity.token
@@ -250,12 +250,14 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 	d := digestOf(code)
 	var p pair
 	won := false
+	var in idInput // what the ID token is made of, kept from the transaction that redeemed the code (signing waits for its commit)
+	var family string
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		p, won = pair{}, false
+		p, won, in = pair{}, false, idInput{}
 		var g grant
 		var at time.Time
 		var kind string
-		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &kind, &g.grantID)
+		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &kind, &g.grantID, &in.nonce, &in.iat)
 		if errors.Is(e, pgx.ErrNoRows) {
 			var fam string // a used code presented again with a valid binding: its family was stolen or raced; the revoke commits although the answer is a refusal
 			switch e = tx.QueryRow(ctx, usedCodeSQL, d, c.id, ru, chal).Scan(&fam); {
@@ -301,6 +303,11 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		g.authTime, g.via, g.client, g.public = &at, c.id, c.id, cur.method == authNone
 		p, e = m.insertPair(ctx, tx, g, g.aud)
 		won = e == nil
+		if won && slices.Contains(g.scopes, "openid") { // OpenID Core 3.1.3.3: an ID token answers a request that held openid
+			in.sub, in.client, in.alg, in.authTime, in.amr, family = g.actor, c.id, cur.idAlg, at, g.amr, g.family
+		} else {
+			in = idInput{}
+		}
 		return e
 	})
 	switch {
@@ -309,8 +316,19 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 	case err != nil:
 		unavailable(w, err)
 	default:
+		out := p.json()
+		if in.sub != "" {
+			in.access = p.access
+			idt, err := m.issueID(ctx, in)
+			if err != nil { // the code is spent and nothing was delivered: end the family, the client starts again
+				_ = m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := tx.Exec(ctx, revokeFamily, family); return e })
+				unavailable(w, err)
+				return
+			}
+			out["id_token"] = idt
+		}
 		w.Header().Set("Pragma", "no-cache")
-		writeJSON(w, http.StatusOK, p.json())
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 

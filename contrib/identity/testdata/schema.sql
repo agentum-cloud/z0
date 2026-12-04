@@ -98,6 +98,7 @@ CREATE TABLE "oauth_clients" (
   "allowed_scopes" text NOT NULL,
   "kind_ceiling" text NOT NULL,
   "token_endpoint_auth_method" text NOT NULL,
+  "id_token_alg" text NULL,
   "pkce_required" boolean NOT NULL,
   "trusted" boolean NOT NULL,
   "source" text NOT NULL,

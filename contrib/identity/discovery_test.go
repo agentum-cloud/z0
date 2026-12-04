@@ -25,7 +25,7 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 	if doc["issuer"] != "https://id.example.com" || doc["jwks_uri"] != "https://id.example.com/.well-known/jwks.json" {
 		t.Errorf("%v", doc)
 	}
-	for _, f := range []string{"registration_endpoint", "userinfo_endpoint", "introspection_endpoint", "end_session_endpoint"} {
+	for _, f := range []string{"registration_endpoint", "introspection_endpoint", "end_session_endpoint"} {
 		if _, ok := doc[f]; ok {
 			t.Errorf("%s is promised and nothing serves it yet", f)
 		}
@@ -38,13 +38,17 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 		"authorization_response_iss_parameter_supported": `true`,
 		"revocation_endpoint":                            `"https://id.example.com/revoke"`,
 		"revocation_endpoint_auth_methods_supported":     `["none","client_secret_basic","client_secret_post"]`,
+		// OpenID Connect Discovery 3 (rows OIDC-Disc-3-4, -3-9 to -3-14, -3-17, Core-8-1): every field true, the defaults that would claim too much written out
+		"userinfo_endpoint": `"https://id.example.com/userinfo"`, "subject_types_supported": `["public"]`, "id_token_signing_alg_values_supported": `["RS256"]`,
+		"response_modes_supported": `["query"]`, "claims_parameter_supported": `false`, "request_parameter_supported": `false`, "request_uri_parameter_supported": `false`,
+		"claims_supported": `["sub","iss","aud","exp","iat","auth_time","nonce","at_hash","amr","email","email_verified"]`,
 	}
 	for k, v := range want {
 		if b, _ := json.Marshal(doc[k]); string(b) != v {
 			t.Errorf("%s = %s, want %s", k, b, v)
 		}
 	}
-	if s, _ := json.Marshal(doc["scopes_supported"]); string(s) != `["notes:read"]` {
+	if s, _ := json.Marshal(doc["scopes_supported"]); string(s) != `["email","notes:read","offline_access","openid","profile"]` { // openid is supported (OIDC-Disc-3-7); identity:keys never
 		t.Errorf("scopes %s", s)
 	}
 	// every URL the document names answers, not 404
@@ -54,12 +58,12 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 			continue
 		}
 		u, _ := url.Parse(s)
-		if c := get(m, u.Path).Code; c == 404 {
+		if c := get(m, u.Path).Code; c == 404 && k != "userinfo_endpoint" { // /userinfo is a route behind WithAuth, not of this handler: the OIDC tests reach it
 			t.Errorf("%s: %s answers 404", k, s)
 		}
 	}
 	// both documents are public paths of the module
-	for _, p := range []string{"/.well-known/jwks.json", "/.well-known/oauth-authorization-server"} {
+	for _, p := range []string{"/.well-known/jwks.json", "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"} {
 		if !slices.Contains(m.PublicPaths(), p) {
 			t.Errorf("%s is not a public path", p)
 		}
@@ -67,12 +71,17 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 	if m.Issuer() != "https://id.example.com" {
 		t.Errorf("Issuer %s", m.Issuer())
 	}
+	// OIDC-Disc-4-1, OIDC-Core-16.15-1: the OpenID document is the same document, and its issuer is the iss of the ID tokens
+	if a, b := get(m, "/.well-known/openid-configuration").Body.String(), w.Body.String(); a != b {
+		t.Errorf("the two well-known names differ:\n%s\n%s", a, b)
+	}
 }
 
 func TestAnIssuerWithAPathServesItsPlacements(t *testing.T) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://example.com/tenant/a")
-	want := []string{"/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant/a", "/tenant/a/.well-known/oauth-authorization-server"}
+	want := []string{"/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant/a", "/tenant/a/.well-known/oauth-authorization-server",
+		"/.well-known/openid-configuration/tenant/a", "/tenant/a/.well-known/openid-configuration"} // OIDC-Disc-4-1: appended; the inserted one is what an MCP client also tries
 	for _, p := range want {
 		if !slices.Contains(m.PublicPaths(), p) {
 			t.Errorf("%s is not a public path", p)

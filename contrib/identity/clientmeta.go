@@ -23,6 +23,7 @@ type regMeta struct {
 	scopes     []string // what the client may ask for: declared scopes only, offline_access only with the refresh_token grant
 	grantTypes []string
 	appType    string
+	idAlg      string // id_token_signed_response_alg: empty is RS256
 }
 
 // metaError is a refusal with its RFC 7591 3.2.2 code: invalid_redirect_uri or invalid_client_metadata.
@@ -169,6 +170,15 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 		if len(rm.scopes) == 0 && len(strings.Fields(s)) > 0 {
 			return rm, bad("invalid_client_metadata", "none of the scopes asked for is one this server has")
 		}
+	}
+	// the algorithm of the ID tokens (OpenID Registration 2): one this server signs with; none and the HMAC ones are never signed or accepted (RFC 8725 3.1,
+	// 3.2). A document (cimd) may name RS256 only: its client is not kept in a table that has the column.
+	if v, ok := doc["id_token_signed_response_alg"]; ok && v != nil {
+		s, isStr := v.(string)
+		if !isStr || !slices.Contains(m.algs(), s) || (cimd && s != rs256) {
+			return rm, bad("invalid_client_metadata", "id_token_signed_response_alg is an algorithm this server signs ID tokens with (RS256 for a client metadata document)")
+		}
+		rm.idAlg = s
 	}
 	if !slices.Contains(grants, "refresh_token") { // no refresh grant: a refresh token is issued only with offline_access (S1b), which the client does not get
 		rm.scopes = slices.DeleteFunc(rm.scopes, func(s string) bool { return s == "offline_access" })

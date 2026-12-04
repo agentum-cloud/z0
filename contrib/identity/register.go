@@ -78,7 +78,7 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 		redirects[i] = u
 	}
 	rec := map[string]any{"client_id": id, "name": rm.name, "redirect_uris": redirects, "allowed_scopes": strings.Join(rm.scopes, " "), "kind_ceiling": "agent",
-		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "owner": ""}
+		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "owner": "", "id_token_alg": rm.idAlg}
 	switch err := z0.Allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpCreate, New: rec}, who); {
 	case err == nil:
 	case errors.Is(err, z0.ErrForbidden):
@@ -100,7 +100,7 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"client_id": id, "client_id_issued_at": issued, "redirect_uris": rm.redirects, "client_name": rm.name, "grant_types": rm.grantTypes,
-		"response_types": []string{"code"}, "token_endpoint_auth_method": authNone, "scope": strings.Join(rm.scopes, " ")}
+		"response_types": []string{"code"}, "token_endpoint_auth_method": authNone, "scope": strings.Join(rm.scopes, " "), "id_token_signed_response_alg": cmpOr(rm.idAlg, rs256)}
 	if rm.appType != "" {
 		out["application_type"] = rm.appType
 	}
@@ -164,9 +164,9 @@ func (m *Module) insertDynamic(ctx context.Context, who z0.Principal, requester 
 		}
 		return tx.QueryRow(ctx, `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, updated_by, client_id, name, redirect_uris, allowed_scopes,
 			kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, owner,
-			ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, 'agent', 'none', true, false, 'dynamic', $6, $7, $1, $7, $1, $7, $1) RETURNING extract(epoch FROM created_at)::bigint`,
-			by, rec["client_id"], rm.name, string(rj), strings.Join(rm.scopes, " "), owner, string(who.Kind)).Scan(&issued)
+			ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, id_token_alg)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, 'agent', 'none', true, false, 'dynamic', $6, $7, $1, $7, $1, $7, $1, NULLIF($8, '')) RETURNING extract(epoch FROM created_at)::bigint`,
+			by, rec["client_id"], rm.name, string(rj), strings.Join(rm.scopes, " "), owner, string(who.Kind), rm.idAlg).Scan(&issued)
 	})
 	return issued, err
 }

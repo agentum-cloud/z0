@@ -245,7 +245,7 @@ func TestANextKeyIsPublishedBeforeItSignsAndOnlyOneAtATime(t *testing.T) {
 	if _, err := m.Rotate(ctx, "RS256"); !errors.Is(err, ErrKeyNotPublished) {
 		t.Errorf("rotating before the key was published long enough: %v", err)
 	}
-	tok, err := m.Sign(ctx, []byte(`{"sub":"u"}`), "")
+	tok, err := m.Sign(ctx, []byte(`{"sub":"u"}`), "at+jwt")
 	if err != nil || strings.Contains(tok, next) {
 		t.Fatal("a next key signed", err)
 	}
@@ -287,7 +287,7 @@ func TestARotationUnderASigningLoopNeverSignsWithAKeyThatWasNotPublished(t *test
 					published[k.KID] = true
 				}
 				mu.Unlock()
-				tok, err := m.Sign(ctx, []byte(`{"sub":"u"}`), "")
+				tok, err := m.Sign(ctx, []byte(`{"sub":"u"}`), "at+jwt")
 				mu.Lock()
 				if err != nil {
 					failure = err
@@ -343,7 +343,7 @@ func TestARetiredKeyLeavesTheJWKSOnlyAfterItsWindow(t *testing.T) {
 	ctx := context.Background()
 	var old string
 	_ = pool.QueryRow(ctx, `SELECT kid FROM signing_keys WHERE status = 'active'`).Scan(&old)
-	tok, _ := m.Sign(ctx, []byte(`{}`), "")
+	tok, _ := m.Sign(ctx, []byte(`{}`), "at+jwt")
 	if _, err := m.AddNextKey(ctx, "RS256"); err != nil {
 		t.Fatal(err)
 	}
@@ -372,11 +372,11 @@ func TestSignWithoutAnActiveKeyRefuses(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `UPDATE signing_keys SET status = 'retired', retire_at = now()`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Sign(context.Background(), []byte(`{}`), ""); !errors.Is(err, ErrNoSigningKey) {
+	if _, err := m.Sign(context.Background(), []byte(`{}`), "at+jwt"); !errors.Is(err, ErrNoSigningKey) {
 		t.Errorf("%v", err)
 	}
 	off := newModule(t, pool, nil)
-	if _, err := off.Sign(context.Background(), []byte(`{}`), ""); err == nil {
+	if _, err := off.Sign(context.Background(), []byte(`{}`), "at+jwt"); err == nil {
 		t.Error("a module without the provider signed")
 	}
 }
@@ -457,7 +457,7 @@ func TestAWrongKeyEncryptionKeyRefusesTheStartAndWritesNoKey(t *testing.T) {
 	}
 	again.Close()
 	// the module that holds the right key still signs
-	if _, err := first.Sign(context.Background(), []byte(`{}`), ""); err != nil {
+	if _, err := first.Sign(context.Background(), []byte(`{}`), "at+jwt"); err != nil {
 		t.Error(err)
 	}
 }

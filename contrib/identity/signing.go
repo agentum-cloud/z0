@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -317,34 +318,17 @@ func (m *Module) Keys(ctx context.Context) ([]jose.Public, error) {
 	return out, err
 }
 
-// Sign makes the compact JWS of claims (JSON) with the active key of the first signing algorithm, typ "JWT" when empty. The key is read
-// from its row at each call (no write), opened with the key encryption key, and kept in memory by kid.
+// Sign makes the compact JWS of claims (JSON) with the active key of the first signing algorithm. typ is required and is the application's own
+// (at+jwt, for example): JWT, and no typ, are refused, because JWT is the typ of the module's ID tokens and no application token may pass for one
+// (RFC 8725 3.12). The key is read from its row at each call (no write), opened with the key encryption key, and kept in memory by kid.
 func (m *Module) Sign(ctx context.Context, claims []byte, typ string) (string, error) {
 	if !m.provider() {
 		return "", errNoProvider
 	}
-	var kid, alg, sealed string
-	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT kid, alg, private_enc FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL`, m.algs()[0]).Scan(&kid, &alg, &sealed)
-	})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return "", ErrNoSigningKey
-	case err != nil:
-		return "", err
+	if t := strings.TrimPrefix(strings.ToLower(typ), "application/"); t == "" || t == "jwt" {
+		return "", errors.New("identity: an application token needs a typ of its own (at+jwt, for example): JWT is the ID token's")
 	}
-	p, ok := m.opened.Load(kid)
-	if !ok {
-		der, err := m.open(kid, alg, sealed)
-		if err != nil {
-			return "", err
-		}
-		if p, err = jose.ParsePrivate(der, alg, kid); err != nil {
-			return "", err
-		}
-		m.opened.Store(kid, p)
-	}
-	return p.(*jose.Private).Sign(claims, typ)
+	return m.signWith(ctx, m.algs()[0], claims, typ)
 }
 
 // jwks serves the public keys. A client may cache it for the setting identity.keys.jwks_max_age; the ETag is the digest of the body.

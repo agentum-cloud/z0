@@ -179,7 +179,7 @@ func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.
 	}
 	for k := range out {
 		switch k {
-		case "client_id", "client_id_issued_at", "redirect_uris", "client_name", "grant_types", "response_types", "token_endpoint_auth_method", "scope", "application_type":
+		case "client_id", "client_id_issued_at", "redirect_uris", "client_name", "grant_types", "response_types", "token_endpoint_auth_method", "scope", "application_type", "id_token_signed_response_alg":
 		default:
 			t.Errorf("the answer echoes or invents %q", k)
 		}

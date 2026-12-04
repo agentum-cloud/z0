@@ -28,9 +28,9 @@ const (
 
 // providerSettings are the lifetimes of the provider. All are high impact: a longer one keeps a login, a code or a request alive longer.
 type providerSettings struct {
-	code, request, browserIdle, browserAbsolute *z0.Setting[time.Duration]
-	rate                                        *z0.Setting[int]
-	revokeClients                               *z0.Setting[bool]
+	code, request, browserIdle, browserAbsolute, idToken *z0.Setting[time.Duration]
+	rate                                                 *z0.Setting[int]
+	revokeClients                                        *z0.Setting[bool]
 }
 
 func newProviderSettings() providerSettings {
@@ -45,13 +45,14 @@ func newProviderSettings() providerSettings {
 		request:         set("identity.provider.request_ttl", "How long the login and the consent of one authorization request may take.", 10*time.Minute, time.Minute, time.Hour),
 		browserIdle:     set("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
 		browserAbsolute: set("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),
+		idToken:         set("identity.provider.id_token_ttl", "How long an ID token is valid (its exp is its iat plus this).", 10*time.Minute, time.Minute, time.Hour),
 		rate: &z0.Setting[int]{Key: "identity.provider.authorize_rate", Default: 120, Min: 1, Max: 100000, Live: true, HighImpact: true,
 			Doc: "How many authorization requests (each stores a row of at most 4 KiB until it expires) one address may start within identity.throttle.window."},
 	}
 }
 
 func (p providerSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.rate, p.revokeClients}
+	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.idToken, p.rate, p.revokeClients}
 }
 
 // providerRoutes mounts the provider on mux. The state-changing routes sit behind net/http's CrossOriginProtection; every answer carries the

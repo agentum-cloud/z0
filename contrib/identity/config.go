@@ -159,6 +159,9 @@ func newOptions(opts []Option) (options, error) {
 			return o, errUnsupportedAlgSet
 		}
 	}
+	if !slices.Contains(o.algs, "RS256") { // OpenID Core 15.1 and Discovery 3: every OP signs ID tokens with RS256 and lists it
+		return o, errors.New("identity: WithSigningAlgorithms must include RS256 (OpenID Connect requires it)")
+	}
 	return o, nil
 }
 

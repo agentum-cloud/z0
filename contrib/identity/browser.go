@@ -101,10 +101,16 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 	return d, nil
 }
 
-// browserLive says the session is still live, inside tx: a logout or a reset that committed before is seen.
-func browserLive(ctx context.Context, tx pgx.Tx, digest []byte) (bool, error) {
-	var live bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, digest).Scan(&live)
-	return live, err
+// browserLive reads the session again inside tx and says whether it is still live (a logout or a reset that committed before is seen). The
+// user, the login time, the methods and the kind it returns are the row's of this transaction, never what the request read before it.
+func browserLive(ctx context.Context, tx pgx.Tx, digest []byte) (bs bsession, live bool, err error) {
+	var kind string
+	err = tx.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind FROM identity.token t JOIN users u ON u.id = t.actor
+		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+		digest).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bs, false, nil
+	}
+	bs.digest, bs.kind = digest, z0.ParseKind(kind)
+	return bs, err == nil && bs.kind != z0.KindUnknown, err
 }

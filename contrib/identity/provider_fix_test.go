@@ -390,7 +390,7 @@ func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t 
 	ctx := context.Background()
 	_, chal := pkce()
 	fresh := func() string {
-		id, err := m.storeRequest(ctx, areq{c.id, cb, []string{"notes:read"}, []string{apiRes}, chal, "", ""})
+		id, err := m.storeRequest(ctx, areq{client: c.id, redirect: cb, scopes: []string{"notes:read"}, audience: []string{apiRes}, challenge: chal}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -675,7 +675,7 @@ func TestAGrantRemembersItsKindAndARaisedCeilingAsksAgain(t *testing.T) {
 	if err := m.writeGrant(ctx, a.bs(), client{id: c.id, ceiling: "service"}, []string{"notes:read"}, []string{apiRes}); err != nil {
 		t.Fatal(err)
 	}
-	id, _ := m.storeRequest(ctx, areq{c.id, cb, []string{"notes:read"}, []string{apiRes}, chal, "", ""})
+	id, _ := m.storeRequest(ctx, areq{client: c.id, redirect: cb, scopes: []string{"notes:read"}, audience: []string{apiRes}, challenge: chal}, nil)
 	exec(t, pool, `UPDATE oauth_clients SET kind_ceiling = 'agent' WHERE client_id = $1`, c.id)
 	if _, err := m.issueCode(ctx, id, a.bs()); !errors.Is(err, errNoGrant) {
 		t.Errorf("a code after the ceiling rose: %v", err)
