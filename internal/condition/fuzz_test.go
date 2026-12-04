@@ -28,6 +28,7 @@ func checkFaults(t *testing.T, data []byte, err error) {
 // FuzzParseNode: a document that parses writes JSON that parses again to the same condition and the same JSON (the writer keeps the meaning); one
 // that does not gives a well-formed fault list; the answer is the same twice.
 func FuzzParseNode(f *testing.F) {
+	f.Add([]byte(`{"field":"a","in":{"ref":"$input.x"}}`)) // the right side is a list input
 	f.Fuzz(func(t *testing.T, data []byte) {
 		n, err := ParseNode(data)
 		if _, err2 := ParseNode(data); (err == nil) != (err2 == nil) || (err != nil && err.Error() != err2.Error()) {

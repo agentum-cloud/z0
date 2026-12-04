@@ -31,14 +31,15 @@ type Field interface {
 //
 // A set of a slot of a condition ($request.writers) has the kind "[]" and the kind of its members.
 //
-// Enum says the field has a list of values, and Scale is the digits after the point of a "decimal" (0 for another kind); the check of a
-// condition reads them.
+// Enum says the field has a list of values, Scale is the digits after the point of a "decimal" (0 for another kind), and Target is
+// the resource an edge points to ("" for a field that is not an edge); the check of a condition reads them.
 type FieldInfo struct {
 	Name   string
 	Kind   string
 	Secret bool
 	Enum   bool
 	Scale  int
+	Target string
 }
 
 // Info is the [FieldInfo] of the field; a nil builder has the zero one.
@@ -46,7 +47,7 @@ func (b *FieldBuilder) Info() FieldInfo {
 	if b == nil {
 		return FieldInfo{}
 	}
-	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret, Enum: b.f.Enum != nil, Scale: b.f.Scale}
+	return FieldInfo{Name: b.f.Name, Kind: b.f.Type.String(), Secret: b.f.Secret, Enum: b.f.Enum != nil, Scale: b.f.Scale, Target: b.f.Target}
 }
 
 // pos is a place in the user's source: where a builder was called, or where a Fields method begins.

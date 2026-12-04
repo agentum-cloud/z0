@@ -41,13 +41,14 @@ const RecordSlot = "record"
 // ExistsSlot is the slot that declares the fields of the resource an aggregate asks.
 func ExistsSlot(resource string) string { return "resource." + resource }
 
-// Field is what the checks need of a field: its name, the name of its kind as the API gives it, whether it is Secret or an Enum, and
-// the digits after the point of a Decimal.
+// Field is what the checks need of a field: its name, the name of its kind as the API gives it, whether it is Secret or an Enum,
+// the digits after the point of a Decimal, and the resource an edge names (which a path walks).
 type Field struct {
 	Name, Kind string
 	Secret     bool
 	Enum       bool
 	Scale      int
+	Target     string
 }
 
 // Slot is one slot given to Bind: the fields declared now, and the record of the run (nil when only declared), unless the step did not

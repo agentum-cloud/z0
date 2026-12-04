@@ -86,7 +86,7 @@ func ConditionFields(s Interface) ([]FieldInfo, error) {
 	var out []FieldInfo
 	for _, v := range r.Vocabulary() {
 		f, _ := r.Field(v.Name) // the zero Field for a system column, which has no scale
-		out = append(out, FieldInfo{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale})
+		out = append(out, FieldInfo{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale, Target: f.Target})
 	}
 	for _, f := range r.Fields {
 		if f.Secret {
@@ -99,7 +99,7 @@ func ConditionFields(s Interface) ([]FieldInfo, error) {
 func fields(fs []FieldInfo) []condition.Field {
 	out := make([]condition.Field, len(fs))
 	for i, f := range fs {
-		out[i] = condition.Field{Name: f.Name, Kind: f.Kind, Secret: f.Secret, Enum: f.Enum, Scale: f.Scale}
+		out[i] = condition.Field{Name: f.Name, Kind: f.Kind, Secret: f.Secret, Enum: f.Enum, Scale: f.Scale, Target: f.Target}
 	}
 	return out
 }

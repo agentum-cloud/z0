@@ -24,6 +24,8 @@ const (
 	Nil                        // null, of an eq or a ne: the field is empty, or holds a value; in an arithmetic or an input, NULL
 	Arith                      // {"+": [a, b]}, and -, * and /
 	Aggregate                  // {"count": {"resource": "r", "where": {...}}}, and sum, min, max, mean, median of a field: an input's only
+	Values                     // {"values": {"resource": "r", "field": "f", "where": {...}}}: a list, the value of an input only
+	Path                       // {"path": {"resource": "r", "key": "k", "edge": "e", "from": v}}: a list, the value of an input only
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -36,19 +38,21 @@ type Value struct {
 	Str    bool // a Literal that is a JSON string (else a number or a boolean)
 	Slot   string
 	Step   string // Slot "steps": the name of the step
-	Field  string // of a Ref; of an Aggregate other than count
+	Field  string // of a Ref; of an Aggregate other than count; of Values; the edge of a Path
 	Dur    time.Duration
+	List   bool // a Ref to a list input that is the whole right side of an in or a not_in, written with no brackets
 
-	Fn       string  // the operator of an Arith, the function of an Aggregate
-	Args     []Value // the two of an Arith
-	Resource string  // of an Aggregate
-	Where    *Node   // of an Aggregate, nil for none
+	Fn       string  // the operator of an Arith, the function of an Aggregate, "values" or "path"
+	Args     []Value // the two of an Arith; the from of a Path
+	Resource string  // of an Aggregate, Values and a Path
+	Key      string  // of a Path: the child edge of a join resource, "" for a self edge
+	Where    *Node   // of an Aggregate and Values, nil for none
 }
 
 // Atom is an operator and its value or values: the cell of a table and the part of a node that follows its field.
 type Atom struct {
 	Op   model.Cmp
-	Vals []Value // one value, or the list of an In
+	Vals []Value // one value, the list of an In, or the one Ref with List set
 }
 
 // Node is one condition: an atom with its Field, or an Any or an All of Subs.
@@ -287,6 +291,17 @@ func (b *builder) atom(mem []member) (a Atom, ok bool) {
 		}
 		return a, true
 	}
+	if op.v.k == kObj && len(op.v.mem) == 1 && op.v.mem[0].name == "ref" {
+		switch v := b.ref(op.v.mem[0].v); {
+		case v.Kind != Ref: // the fault is recorded
+		case v.Slot != InputSlot:
+			b.f.add(FaultWrongType, "%s takes a list, or a ref to a list input", a.Op)
+		default:
+			v.List = true
+			a.Vals = []Value{v}
+		}
+		return a, true
+	}
 	if op.v.k != kArr {
 		b.f.add(FaultWrongType, "%s takes a list, not %s", a.Op, op.v.k)
 		return a, true
@@ -340,6 +355,8 @@ func (b *builder) value(v jv) Value {
 				return b.arith(v.mem[0])
 			case slices.Contains(model.Aggs, model.Agg(name)):
 				return b.aggregate(v.mem[0])
+			case name == model.ExprValues || name == model.ExprPath:
+				return b.list(v.mem[0])
 			}
 		}
 		b.f.add(FaultNotScalar, `an object is a value only as {"ref": "$slot.field"}, {"now": "-72h"} or {"+": [a, b]} (-, *, /)`)
@@ -394,25 +411,75 @@ func (b *builder) aggregate(m member) Value {
 	}
 	out := Value{Kind: Aggregate, Fn: m.name}
 	count := model.Agg(m.name) == model.AggCount
-	for i, x := range m.v.mem {
+	for _, x := range m.v.mem {
 		switch {
 		case x.name == "resource":
 			out.Resource = b.name(x, "resource")
 		case x.name == "field" && !count:
 			out.Field = b.name(x, "field")
 		case x.name == "where":
-			b.f.push("where")
-			b.input = false // a where is a condition: no aggregate in it
-			w := b.node(m.v.mem[i].v, 0)
-			b.input = true
-			b.f.pop()
-			out.Where = &w
+			out.Where = b.where(x.v)
 		default:
 			b.f.addAt(x.name, FaultUnknownKey, "the member %q is not part of a %s", cut(x.name, maxTokenLen), m.name)
 		}
 	}
 	if out.Resource == "" || !count && out.Field == "" {
 		b.f.add(FaultMissingField, "an aggregate has a resource, and a field unless it is a count")
+	}
+	return out
+}
+
+// where reads the where of an aggregate or of values: a condition, with no aggregate or list in it.
+func (b *builder) where(v jv) *Node {
+	b.f.push("where")
+	defer b.f.pop()
+	b.input = false
+	defer func() { b.input = true }()
+	n := b.node(v, 0)
+	return &n
+}
+
+// list reads {"values": {"resource": r, "field": f, "where": cond}} or {"path": {"resource": r, "key": k, "edge": e, "from": v}}.
+func (b *builder) list(m member) Value {
+	b.f.push(m.name)
+	defer b.f.pop()
+	if !b.input {
+		b.f.add(FaultNotScalar, "%s is a value of an input only", m.name)
+		return Value{}
+	}
+	if !b.count() {
+		return Value{}
+	}
+	if m.v.k != kObj {
+		b.f.add(FaultWrongType, "%s is an object, not %s", m.name, m.v.k)
+		return Value{}
+	}
+	out, path := Value{Kind: Values, Fn: m.name}, m.name == string(model.ExprPath)
+	if path {
+		out.Kind = Path
+	}
+	for _, x := range m.v.mem {
+		switch {
+		case x.name == "resource":
+			out.Resource = b.name(x, "resource")
+		case x.name == "field" && !path:
+			out.Field = b.name(x, "field")
+		case x.name == "where" && !path:
+			out.Where = b.where(x.v)
+		case x.name == "key" && path:
+			out.Key = b.name(x, "key")
+		case x.name == "edge" && path:
+			out.Field = b.name(x, "edge")
+		case x.name == "from" && path:
+			b.f.push("from")
+			out.Args = []Value{b.operand(x.v)}
+			b.f.pop()
+		default:
+			b.f.addAt(x.name, FaultUnknownKey, "the member %q is not part of a %s", cut(x.name, maxTokenLen), m.name)
+		}
+	}
+	if out.Resource == "" || out.Field == "" || path && out.Args == nil {
+		b.f.add(FaultMissingField, "values has a resource and a field; a path has a resource, an edge and a from")
 	}
 	return out
 }
@@ -579,6 +646,21 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 			v.Where.appendJSON(b)
 		}
 		b.WriteString(`}}`)
+	case Values:
+		b.WriteString(`{"values":{"resource":` + quote(v.Resource) + `,"field":` + quote(v.Field))
+		if v.Where != nil {
+			b.WriteString(`,"where":`)
+			v.Where.appendJSON(b)
+		}
+		b.WriteString(`}}`)
+	case Path:
+		b.WriteString(`{"path":{"resource":` + quote(v.Resource))
+		if v.Key != "" {
+			b.WriteString(`,"key":` + quote(v.Key))
+		}
+		b.WriteString(`,"edge":` + quote(v.Field) + `,"from":`)
+		v.Args[0].appendJSON(b)
+		b.WriteString(`}}`)
 	case Ref:
 		b.WriteString(`{"ref":` + quote(v.RefText()) + `}`)
 	case Now:
@@ -598,7 +680,7 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 // appendMembers writes the operator and its value or values, as `"eq":3`, with no braces: the part a node and a table cell share.
 func (a Atom) appendMembers(b *bytes.Buffer) {
 	b.WriteString(quote(string(a.Op)) + `:`)
-	if !isList(a.Op) {
+	if !isList(a.Op) || len(a.Vals) == 1 && a.Vals[0].List {
 		a.Vals[0].appendJSON(b)
 		return
 	}

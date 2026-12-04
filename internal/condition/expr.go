@@ -81,10 +81,12 @@ func (b *builder) inputOf(v jv) (in Input) {
 	return in
 }
 
-// operand is a value as bound: its expression and the kind of what it computes ("" for NULL and for one that cannot be computed).
+// operand is a value as bound: its expression and the kind of what it computes ("" for NULL and for one that cannot be computed);
+// of a list, the kind of its members.
 type operand struct {
 	e    *model.Expr
 	kind string
+	list bool
 }
 
 var (
@@ -129,7 +131,16 @@ func (w *walker) define(inputs []Input) {
 		w.f.pushIdx(i)
 		w.f.push("value")
 		w.inInput = true
-		o, ok := w.expr(in.Value, Field{})
+		var o operand
+		var ok bool
+		switch in.Value.Kind { // a list is the value of an input itself, never a part of another value
+		case Values:
+			o, ok = w.valuesList(in.Value)
+		case Path:
+			o, ok = w.path(in.Value)
+		default:
+			o, ok = w.expr(in.Value, Field{})
+		}
 		w.inInput = false
 		if !ok {
 			o = operand{e: &failed} // the fault is recorded
@@ -158,7 +169,7 @@ func (w *walker) open(n Node) bool {
 		}
 	}
 	return slices.ContainsFunc(n.Vals, func(v Value) bool {
-		return v.Kind == Arith || v.Kind == Aggregate || v.Kind == Ref && (w.isInput(v.Slot) || w.recordOuter(v.Slot))
+		return v.List || v.Kind == Arith || v.Kind == Aggregate || v.Kind == Values || v.Kind == Path || v.Kind == Ref && (w.isInput(v.Slot) || w.recordOuter(v.Slot))
 	})
 }
 
@@ -201,17 +212,24 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		fld = Field{} // the values are still checked, so one document reports every fault
 	}
 	var vals []*model.Expr
+	listed := isList(n.Op) && len(n.Vals) == 1 && n.Vals[0].List // the right side is a list input, not a list of values
 	w.f.push(string(n.Op))
 	for i, v := range n.Vals {
-		if isList(n.Op) {
+		if isList(n.Op) && !listed {
 			w.f.pushIdx(i)
 		}
-		o, read := w.expr(v, fld)
+		var o operand
+		var read bool
+		if listed {
+			o, read = w.listRef(v)
+		} else {
+			o, read = w.expr(v, fld)
+		}
 		if read && !fits(fld.Kind, o.kind) {
 			w.f.add(FaultKindMismatch, "a %s is not compared with %q, a %s", o.kind, cut(fld.Name, maxTokenLen), fld.Kind)
 			read = false
 		}
-		if isList(n.Op) {
+		if isList(n.Op) && !listed {
 			w.f.pop()
 		}
 		ok = ok && read
@@ -221,6 +239,10 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	switch {
 	case !ok || w.check:
 		return model.Cond{}
+	case listed && vals[0] == &failed:
+		return model.CondTri(model.TriUnknown)
+	case listed:
+		return model.CondExpr(column, left, n.Op, vals[0])
 	case isNil && n.Op == model.Eq:
 		return compare(column, left, model.IsNull, nil)
 	case isNil:
@@ -271,10 +293,44 @@ func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) 
 	return model.CondExpr(column, left, op, args...)
 }
 
-// expr reads one value as an expression; want is the field it is compared with, a zero Field when nothing says its kind. ok is false
-// when a fault was recorded.
+// listRef reads the right side of an in that is {"ref": "$input.x"}: a list input, or one that cannot be computed (declared later,
+// or refused).
+func (w *walker) listRef(v Value) (operand, bool) {
+	var o operand
+	if w.isInput(v.Slot) {
+		var ok bool
+		if o, ok = w.exprRef(v, Field{}); !ok {
+			return o, false
+		}
+		if o.list || o.e == &failed && o.kind == "" {
+			return o, true
+		}
+	}
+	w.f.push("ref")
+	defer w.f.pop()
+	w.f.add(FaultNotScalar, "%q is not a list input", cut(v.RefText(), maxTokenLen))
+	return o, false
+}
+
+// expr reads one value that is not a list; want is the field it is compared with, a zero Field when nothing says its kind. ok is
+// false when a fault was recorded.
 func (w *walker) expr(v Value, want Field) (operand, bool) {
+	o, ok := w.computed(v, want)
+	if ok && o.list {
+		w.f.push("ref")
+		defer w.f.pop()
+		w.f.add(FaultNotScalar, "a list is read by in, not_in and the from of a path only")
+		return operand{}, false
+	}
+	return o, ok
+}
+
+// computed is expr where a ref to a list input is read too: the from of a path.
+func (w *walker) computed(v Value, want Field) (operand, bool) {
 	switch v.Kind {
+	case Values, Path:
+		w.f.add(FaultNotScalar, "a list is the value of an input, never a part of another value")
+		return operand{}, false
 	case Nil:
 		return operand{e: constant("", nil)}, true
 	case Arith:
@@ -290,7 +346,7 @@ func (w *walker) expr(v Value, want Field) (operand, bool) {
 		if !w.timeField(want, true) {
 			return operand{}, false
 		}
-		return operand{constant(timeKind, model.TimeText(w.at.Add(v.Dur).UTC())), timeKind}, true
+		return operand{e: constant(timeKind, model.TimeText(w.at.Add(v.Dur).UTC())), kind: timeKind}, true
 	}
 	switch {
 	case want.Kind == intKind:
@@ -304,7 +360,7 @@ func (w *walker) expr(v Value, want Field) (operand, bool) {
 		want = numberField(want.Name)
 	}
 	x, _, ok := w.value(v, want)
-	return operand{constant(want.Kind, x), want.Kind}, ok
+	return operand{e: constant(want.Kind, x), kind: want.Kind}, ok
 }
 
 func (w *walker) exprRef(v Value, want Field) (operand, bool) {
@@ -329,7 +385,7 @@ func (w *walker) exprRef(v Value, want Field) (operand, bool) {
 	// an actor id or another value compared with a field is read as that field's kind, with the checks of any reference
 	if !outer && want.Kind != "" && !numeric(want.Kind) {
 		x, _, ok := w.ref(v, want, typeOfKind[want.Kind], true)
-		return operand{constant(want.Kind, x), want.Kind}, ok
+		return operand{e: constant(want.Kind, x), kind: want.Kind}, ok
 	}
 	s := w.slots[key]
 	rf, found := find(s.Fields, v.Field)
@@ -353,7 +409,7 @@ func (w *walker) exprRef(v Value, want Field) (operand, bool) {
 	}
 	if !outer {
 		x, _, ok := w.ref(v, rf, t, true)
-		return operand{constant(rf.Kind, x), rf.Kind}, ok
+		return operand{e: constant(rf.Kind, x), kind: rf.Kind}, ok
 	}
 	if !found {
 		w.f.push("ref")
@@ -361,7 +417,7 @@ func (w *walker) exprRef(v Value, want Field) (operand, bool) {
 		w.f.add(FaultUnknownPath, "%q is not a field of the record judged", cut(v.Field, maxTokenLen))
 		return operand{}, false
 	}
-	return operand{&model.Expr{Op: model.ExprOuter, Type: t, Field: v.Field}, rf.Kind}, true
+	return operand{e: &model.Expr{Op: model.ExprOuter, Type: t, Field: v.Field}, kind: rf.Kind}, true
 }
 
 func (w *walker) arith(v Value) (operand, bool) {
@@ -389,14 +445,14 @@ func (w *walker) arith(v Value) (operand, bool) {
 	}
 	op, a, b := model.ExprOp(v.Fn), args[0], args[1]
 	if !a.Closed() || !b.Closed() {
-		return operand{&model.Expr{Op: op, Type: model.Decimal, Args: args}, decimalKind}, true
+		return operand{e: &model.Expr{Op: op, Type: model.Decimal, Args: args}, kind: decimalKind}, true
 	}
 	if a.Op == model.ExprLit && b.Op == model.ExprLit {
 		if x, computed := model.Arith(op, a.Value, b.Value); computed {
-			return operand{constant(decimalKind, x), decimalKind}, true
+			return operand{e: constant(decimalKind, x), kind: decimalKind}, true
 		}
 	}
-	return operand{&failed, decimalKind}, true
+	return operand{e: &failed, kind: decimalKind}, true
 }
 
 // aggregate is the expression of an aggregate: in its where a plain name is a field of the resource, and $record the record judged.
@@ -418,16 +474,101 @@ func (w *walker) aggregate(v Value) (operand, bool) {
 	case g != model.AggCount && !numeric(f.Kind):
 		w.f.add(FaultKindMismatch, "the %s of %q, a %s: only numbers are aggregated", g, cut(v.Field, maxTokenLen), cut(f.Kind, maxTokenLen))
 	default:
-		where := model.CondAll()
-		if v.Where != nil {
-			w.inAgg = true
-			w.f.push("where")
-			where = w.node(*v.Where, slot)
-			w.f.pop()
-			w.inAgg = false
-		}
-		e := &model.Expr{Op: model.ExprAgg, Type: model.Decimal, Agg: g, Field: v.Field, Resource: v.Resource, Conds: []model.Cond{where}}
-		return operand{e, decimalKind}, true
+		e := &model.Expr{Op: model.ExprAgg, Type: model.Decimal, Agg: g, Field: v.Field, Resource: v.Resource, Conds: []model.Cond{w.where(v.Where, slot)}}
+		return operand{e: e, kind: decimalKind}, true
 	}
 	return operand{}, false
+}
+
+// where judges the where of an aggregate or of values, whose plain names are the fields of slot; nil is every record.
+func (w *walker) where(n *Node, slot string) model.Cond {
+	if n == nil {
+		return model.CondAll()
+	}
+	w.inAgg = true
+	w.f.push("where")
+	c := w.node(*n, slot)
+	w.f.pop()
+	w.inAgg = false
+	return c
+}
+
+// valuesList is the list of {"values": ...}: the field of the records of the resource the where keeps.
+func (w *walker) valuesList(v Value) (operand, bool) {
+	w.f.push(v.Fn)
+	defer w.f.pop()
+	slot := ExistsSlot(v.Resource)
+	s, declared := w.slots[slot]
+	f, found := find(s.Fields, v.Field)
+	t := typeOfKind[f.Kind]
+	switch {
+	case !declared:
+		w.f.add(FaultUnknownPath, "the resource %q is not declared", cut(v.Resource, maxTokenLen))
+	case !found:
+		w.f.add(FaultUnknownPath, "%q is not a field of %s", cut(v.Field, maxTokenLen), cut(v.Resource, maxTokenLen))
+	case f.Secret:
+		w.f.add(FaultSecretField, "%q is Secret: no condition reads it", cut(v.Field, maxTokenLen))
+	case !knownKind(f.Kind) || t == model.JSON || t == model.File:
+		w.f.add(FaultKindMismatch, "no list holds %q, a %s", cut(v.Field, maxTokenLen), cut(f.Kind, maxTokenLen))
+	default:
+		e := &model.Expr{Op: model.ExprValues, Type: t, Field: v.Field, Resource: v.Resource, Conds: []model.Cond{w.where(v.Where, slot)}}
+		return operand{e: e, kind: f.Kind, list: true}, true
+	}
+	return operand{}, false
+}
+
+// path is the list of {"path": ...}: from and its ancestors along a self edge of the resource, or through the rows of a join resource.
+func (w *walker) path(v Value) (operand, bool) {
+	w.f.push(v.Fn)
+	defer w.f.pop()
+	s, declared := w.slots[ExistsSlot(v.Resource)]
+	if !declared {
+		w.f.add(FaultUnknownPath, "the resource %q is not declared", cut(v.Resource, maxTokenLen))
+		return operand{}, false
+	}
+	// target is the resource the edge of the resource, named by the member at, points to; "" for a fault
+	target := func(at, name string) string {
+		w.f.push(at)
+		defer w.f.pop()
+		switch f, found := find(s.Fields, name); {
+		case !found:
+			w.f.add(FaultUnknownPath, "%q is not a field of %s", cut(name, maxTokenLen), cut(v.Resource, maxTokenLen))
+		case f.Secret:
+			w.f.add(FaultSecretField, "%q is Secret: no condition reads it", cut(name, maxTokenLen))
+		case f.Target == "":
+			w.f.add(FaultKindMismatch, "%q is not an edge", cut(name, maxTokenLen))
+		default:
+			return f.Target
+		}
+		return ""
+	}
+	edge := target("edge", v.Field)
+	ok := edge != ""
+	if v.Key != "" {
+		key := target("key", v.Key)
+		if ok = ok && key != ""; ok && key != edge {
+			w.f.addAt("key", FaultKindMismatch, "the key and the edge of a path point to one resource, not %s and %s", key, edge)
+			ok = false
+		}
+	} else if ok && edge != v.Resource {
+		w.f.addAt("edge", FaultKindMismatch, "with no key the edge points to its own resource, not %s", edge)
+		ok = false
+	}
+	if len(v.Args) != 1 {
+		w.f.add(FaultMissingField, "a path has a from")
+		return operand{}, false
+	}
+	w.f.push("from")
+	defer w.f.pop()
+	id := Field{Name: "from", Kind: model.Types[model.Ref].Name} // every id has this kind
+	from, read := w.computed(v.Args[0], id)
+	if read && !fits(id.Kind, from.kind) {
+		w.f.add(FaultKindMismatch, "a path starts from ids, not a %s", from.kind)
+		read = false
+	}
+	if !ok || !read {
+		return operand{}, false
+	}
+	e := &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: v.Resource, Key: v.Key, Field: v.Field, Args: []*model.Expr{from.e}}
+	return operand{e: e, kind: id.Kind, list: true}, true
 }

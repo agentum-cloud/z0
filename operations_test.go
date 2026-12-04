@@ -198,7 +198,7 @@ func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
 		{Name: "id", Kind: "ref"}, {Name: "created_at", Kind: "time"}, {Name: "updated_at", Kind: "time"},
 		{Name: "created_by", Kind: "string"}, {Name: "updated_by", Kind: "string"},
 		{Name: "state", Kind: "string", Enum: true}, {Name: "price", Kind: "decimal", Scale: 2}, {Name: "extra", Kind: "json"},
-		{Name: "owner_id", Kind: "ref"}, {Name: "pin", Kind: "string", Secret: true},
+		{Name: "owner_id", Kind: "ref", Target: "customer"}, {Name: "pin", Kind: "string", Secret: true},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)

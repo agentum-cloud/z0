@@ -30,7 +30,7 @@ var orders = model.Resource{Name: "order", Fields: []model.Field{
 func fieldsOf(r model.Resource) []Field {
 	var out []Field
 	for _, f := range r.Fields {
-		out = append(out, Field{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: f.Secret, Enum: f.Enum != nil, Scale: f.Scale})
+		out = append(out, Field{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: f.Secret, Enum: f.Enum != nil, Scale: f.Scale, Target: f.Target})
 	}
 	return out
 }

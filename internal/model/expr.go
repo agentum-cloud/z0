@@ -24,6 +24,9 @@ const (
 	ExprDiv   = ExprOp("/")    // truncated toward zero at 12 places; by zero it cannot be computed
 	ExprAgg   = ExprOp("agg")  // Agg of Field over the live records of Resource that satisfy every filter
 	ExprFail  = ExprOp("fail") // cannot be computed
+	// The two lists, read only on the right of in and not_in and as the Args[0] of a path.
+	ExprValues = ExprOp("values") // the non-empty Field of the live records of Resource that satisfy every filter
+	ExprPath   = ExprOp("path")   // Args[0] and every ancestor along the edge Field of Resource; Key is a join resource's child edge, "" a self edge
 )
 
 // Agg is the function of an aggregate.
@@ -49,7 +52,8 @@ type Expr struct {
 	Type     Type // of the value; a computed number is a Decimal
 	Value    any  // ExprLit
 	Field    string
-	Args     []*Expr // two, of an arithmetic
+	Key      string  // ExprPath
+	Args     []*Expr // two, of an arithmetic; the from of a path
 	Agg      Agg
 	Resource string
 	Conds    []Cond
@@ -66,11 +70,12 @@ func (e *Expr) MarshalJSON() ([]byte, error) {
 		Type  string  `json:"type"`
 		Value any     `json:"value,omitempty"`
 		Field string  `json:"field,omitempty"`
+		Key   string  `json:"key,omitempty"`
 		Args  []*Expr `json:"args,omitempty"`
 		Agg   Agg     `json:"agg,omitempty"`
 		Res   string  `json:"res,omitempty"`
 		Where []wire  `json:"where,omitempty"`
-	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
+	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Key, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
 }
 
 // Numeric says t is a number: an Int or a Decimal, which an expression compares as one.
