@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package condition is a condition written as data: a tree of z0's own filter nodes (Eq, In, Gt, Gte, Lt, Lte, Any, All, Exists) in
-// JSON, whose values may be references to a run and offsets of an instant. It parses and writes that JSON; a later step turns a
+// Package condition is a condition written as data: a tree of z0's own filter nodes (Eq, In, Gt, Gte, Lt, Lte, Any, All) in
+// JSON, whose values may be references to a run, offsets of an instant, arithmetic, and named inputs that read an aggregate of another resource. It parses and writes that JSON; a later step turns a
 // condition into an ordinary filter, which the engine's one evaluator judges.
 //
 // A document is read in bounded steps: its size is checked before any decoding, its raw nesting and the members of an object are
@@ -20,8 +20,8 @@ import (
 	"unicode/utf8"
 )
 
-// The bounds of a document. A condition's tree is cut off at the depth, node and Exists counts of a scope (model.MaxScopeDepth,
-// MaxScopeNodes, MaxScopeExists: a condition that passes them is one Resource.Scope accepts); a list holds at most MaxIn values, so a
+// The bounds of a document. A condition's tree is cut off at the depth and node counts of a scope (model.MaxScopeDepth,
+// MaxScopeNodes; the aggregates are bounded when the scope is built, model.MaxScopeAggregates: a condition that passes them is one Resource.Scope accepts); a list holds at most MaxIn values, so a
 // tree binds at most 64 x 200 = 12,800 parameters, under the 65,535 of one PostgreSQL statement.
 const (
 	MaxBytes      = 256 << 10 // the most bytes of a document, checked before any decoding
@@ -82,15 +82,14 @@ const (
 	FaultTooLarge       = "too_large"           // more bytes than MaxBytes, a longer string or number than allowed
 	FaultTooDeep        = "too_deep"            // nested deeper than a scope (groups) or than MaxRawDepth (raw JSON)
 	FaultTooManyNodes   = "too_many_nodes"      // more conditions than a scope holds
-	FaultTooManyExists  = "too_many_exists"     // more exists nodes than a scope holds
 	FaultTooManyMembers = "too_many_members"    // an object of more than MaxMembers members
 	FaultDuplicateKey   = "duplicate_key"       // one member name twice in one object
 	FaultUnknownKey     = "unknown_key"         // a member the grammar does not have
-	FaultTwoOperators   = "two_operators"       // a node with more than one operator, group or exists
+	FaultTwoOperators   = "two_operators"       // a node with more than one operator or group
 	FaultMissingOp      = "missing_operator"    // a node with none
-	FaultMissingField   = "missing_field"       // an atom without its field, or an exists without its resource or field
+	FaultMissingField   = "missing_field"       // an atom without its field, or an aggregate without its resource or field
 	FaultNotRefused     = "not_refused"         // `not` in any spelling: a condition says what is allowed, never what is not
-	FaultEmptyGroup     = "empty_group"         // an all, an any or an exists where with no member
+	FaultEmptyGroup     = "empty_group"         // an all or an any with no member
 	FaultEmptyList      = "empty_list"          // an in with no value
 	FaultListTooLong    = "list_too_long"       // an in of more than MaxIn values
 	FaultWrongType      = "wrong_type"          // a member of the wrong JSON type

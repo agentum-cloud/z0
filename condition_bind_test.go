@@ -103,7 +103,7 @@ func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
 }
 
 // Match is the engine's own check of one record of a schema: a bound filter, an Any and an All judge it, a NULL field satisfies nothing,
-// and a filter holding Exists, which needs a transaction, is refused.
+// and a filter that reads an aggregate, which needs a transaction, is refused.
 func TestMatchJudgesARecordOfASchema(t *testing.T) {
 	rec := map[string]any{"region": "x", "amount": "12.50"}
 	for _, c := range []struct {

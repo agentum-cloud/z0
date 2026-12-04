@@ -13,9 +13,9 @@ import (
 )
 
 // A Condition is a [Filter] written as data: a JSON tree of the nodes of a scope, {"field": "amount", "gt": 500} for an atom (one
-// of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks; the field is the record's, or "$request.f", "$actor.f" or the "$record.f" of a record in hand), {"all": [...]} and {"any": [...]} for a group, {"exists": {"resource": ..., "field": ..., "where":
-// [...]}} for an [Exists], whose values are JSON literals, references to the values of a run ({"ref": "$trigger.amount"}) or an
-// offset of the instant of the request ({"now": "-72h"}). It is read by [ParseCondition], which reports every fault of the document
+// of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks; the field is the record's, or "$request.f", "$actor.f" or the "$record.f" of a record in hand), {"all": [...]} and {"any": [...]} for a group, whose values are JSON literals, references to
+// the values of a run ({"ref": "$trigger.amount"}), an offset of the instant of the request ({"now": "-72h"}) or arithmetic
+// ({"+": [a, b]}), and whose named inputs ("$input.x") may read an aggregate of another resource. It is read by [ParseCondition], which reports every fault of the document
 // at its JSON pointer; it holds no [Filter] until it is bound. It is Experimental.
 type Condition struct{ n *condition.Node }
 
@@ -24,7 +24,7 @@ type Condition struct{ n *condition.Node }
 type ConditionError = condition.Error
 
 // ParseCondition reads a condition. A document that is not JSON, has a repeated member name, has two operators in one node, says
-// not, has an empty group, nests deeper than a scope does (4), holds more than 64 nodes or 8 exists, has an in list of more than 200
+// not, has an empty group, nests deeper than a scope does (4), holds more than 64 nodes, has an in list of more than 200
 // values, or has a value that is a list, an object or null (but of an eq or a ne), is refused with a *[ConditionError] listing every fault, and no more
 // than 256 KiB of it is read.
 func ParseCondition(data []byte) (Condition, error) {
@@ -147,7 +147,7 @@ func (c Condition) Bind(env Env) (Filter, error) {
 // Match says whether rec, a record of the schema s in the Record form, satisfies f: the engine's own check, the one the memory store
 // lists with. The Record form is what a stored record holds: a string for text, a decimal, an instant, a date, an id and an enum, a
 // json.Number for an Int, a bool; a value of any other shape (a float64, an int, a time.Time, a list) is an error that names the field,
-// never a panic. A [Filter] with an [Exists] needs a transaction and is refused.
+// never a panic. A [Filter] that reads an aggregate needs a transaction and is refused.
 func Match(s Interface, f Filter, rec map[string]any) (bool, error) {
 	r, _, err := resourceOf(s)
 	if err != nil {

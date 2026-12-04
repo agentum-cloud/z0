@@ -66,7 +66,7 @@ func Allow(filters ...Filter) Decision { return model.Allow(filters...) }
 // Deny refuses the request.
 func Deny() Decision { return model.Deny() }
 
-// Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt], [Gte], [Any], [All] or [Exists].
+// Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt], [Gte], [Any] or [All].
 type Filter = model.Cond
 
 // Eq is the filter field = v.
