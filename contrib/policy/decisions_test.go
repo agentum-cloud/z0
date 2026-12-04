@@ -186,7 +186,9 @@ func TestApprovalFutureVersion409(t *testing.T) {
 	a := newDecisions(t)
 	rec := a.want(201, "POST", "/decision_versions", versionOf(a.decision("level", ""), levelTable))
 	id := rec["id"].(string)
-	approval := func(version string) string { return `{"decision_version_id":"` + id + `","record_version":` + version + `}` }
+	approval := func(version string) string {
+		return `{"decision_version_id":"` + id + `","record_version":` + version + `}`
+	}
 	a.want(409, "POST", "/decision_approvals", approval("2"), "stale_record", "read it again")
 	first := "/decision_approvals/" + a.want(201, "POST", "/decision_approvals", approval("1"))["id"].(string)
 	a.want(422, "POST", "/decision_approvals", approval("1"), "already approved")
