@@ -162,7 +162,11 @@ func (m *Module) Resources() []z0.Interface {
 // no token, and z0.WithMiddleware for POST {Prefix}/keys, /password and /email, and GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}, which need one (so they are not in the OpenAPI document, which
 // describes public routes only).
 func (m *Module) Options() []z0.Option {
-	return []z0.Option{z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all(), m.reg.all())...)}
+	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
+	if m.provider() {
+		cross = []string{tokenPath, revokePath, userinfoPath}
+	}
+	return []z0.Option{z0.WithCrossOrigin(cross...), z0.WithPublic(m.Public(), m.PublicPaths()...), z0.WithDocs(m.docs()), z0.WithMiddleware(m.bearerRoutes), z0.WithSettings(slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired}, m.thrSet.all(), m.prov.all(), m.reg.all())...)}
 }
 
 // PublicPaths are the exact paths of the routes of the module that need no token.
@@ -185,10 +189,14 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
 	if m.provider() {
-		mux.HandleFunc("GET "+jwksPath, m.jwks)
 		m.providerRoutes(mux)
-		for _, p := range m.providerPaths()[1:] {
-			mux.HandleFunc("GET "+p, m.serveMetadata)
+		for _, p := range m.providerPaths() { // public documents: a script of any origin reads them
+			h := m.serveMetadata
+			if p == jwksPath {
+				h = m.jwks
+			}
+			mux.HandleFunc("GET "+p, publicDocument(h))
+			mux.HandleFunc("OPTIONS "+p, preflight("GET", "*"))
 		}
 	}
 	return mux

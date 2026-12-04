@@ -35,6 +35,7 @@ type config struct {
 	auth        *authConfig                                                                                 // WithAuth; checked by openStore
 	auths       int                                                                                         // how many WithAuth options were given: more than one is refused
 	public      map[string]http.Handler                                                                     // WithPublic: exact path to handler
+	cross       map[string]bool                                                                             // WithCrossOrigin: exact paths
 	publicErr   error                                                                                       // a WithPublic handler or path that is refused, reported by newApp
 	docs        []rest.Docs                                                                                 // WithDocs: fragments of the OpenAPI document
 	docsErrs    []error                                                                                     // a WithDocs fragment that is refused
@@ -159,6 +160,23 @@ func WithPublic(h http.Handler, paths ...string) Option {
 	}
 }
 
+// WithCrossOrigin leaves the requests that a browser sends from another origin to these exact paths to what serves them: such a write is
+// not refused with 403 invalid_origin, and with [WithAuth] a preflight (OPTIONS with Access-Control-Request-Method) reaches the
+// [WithMiddleware] chain with no token and no principal (a [WithPublic] path gets it anyway). z0 adds no CORS header: the handler or
+// the middleware of the path sends them and decides what it takes from another origin. NEVER list a path whose handler takes a cookie,
+// or anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays.
+// A path follows the rules of WithPublic; it needs not be one of its paths.
+func WithCrossOrigin(paths ...string) Option {
+	return func(c *config) {
+		if c.cross == nil {
+			c.cross = map[string]bool{}
+		}
+		for _, p := range paths {
+			c.cross[p] = true
+		}
+	}
+}
+
 // WithDocs describes in /openapi.json the routes a module serves with [WithPublic], so a client generated from the document and an AI
 // agent see them. fragment is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member
 // optional and no other allowed; z0 merges it into the document it makes, and the document without any fragment does not change. Only
@@ -228,15 +246,21 @@ func (c config) publicFault(rs []model.Resource) error {
 		taken[r.Plural] = true
 	}
 	err := c.publicErr
-	for _, p := range slices.Sorted(maps.Keys(c.public)) {
+	check := func(option, p string) {
 		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 		// Under /.well-known z0 serves the RFC 9728 documents (wellKnown and what follows it: the path of the resource, /mcp): those are
 		// refused, and so is the directory itself; any other exact path there (an authorization server's jwks.json, its RFC 8414 document)
 		// is a module's to take.
 		core := p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
 		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || core || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
-			err = errors.Join(err, fmt.Errorf("WithPublic: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", p))
+			err = errors.Join(err, fmt.Errorf("%s: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", option, p))
 		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(c.public)) {
+		check("WithPublic", p)
+	}
+	for _, p := range slices.Sorted(maps.Keys(c.cross)) {
+		check("WithCrossOrigin", p)
 	}
 	return err
 }

@@ -16,8 +16,9 @@ import (
 // port; no wildcard): a page of another site that makes the browser resolve its own name to the address of this service (DNS
 // rebinding) is then read as same-origin, and would read and delete every record. A deploy behind a proxy that forwards the Host
 // of its public name lists that name. Every connection also has the cross-origin protection of net/http: a write that a browser
-// sends from another origin is refused (but for the exact origins of origins, from Z0_TRUSTED_ORIGINS), a request without Origin or Sec-Fetch-Site (curl, a program, an MCP client) is not.
-func Guard(h http.Handler, hosts []string, origins ...string) http.Handler {
+// sends from another origin is refused (but for the exact origins of origins, from Z0_TRUSTED_ORIGINS), a request without Origin or Sec-Fetch-Site (curl, a program, an MCP client) is not. The exact paths of cross
+// have the Host check only: their handler judges another origin itself.
+func Guard(h http.Handler, hosts []string, cross map[string]bool, origins ...string) http.Handler {
 	cop := http.NewCrossOriginProtection()
 	for _, o := range origins { // validated by the caller: a bad one is a start error, never a silent drop
 		_ = cop.AddTrustedOrigin(o)
@@ -25,13 +26,21 @@ func Guard(h http.Handler, hosts []string, origins ...string) http.Handler {
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		problem(w, http.StatusForbidden, codeInvalidOrigin, "a browser request from another origin cannot write here")
 	}))
-	return cop.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hosted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !knownHost(r.Host, hosts) {
 			problem(w, http.StatusForbidden, codeInvalidHost, "the Host of a request must be an IP address, localhost or a name of Z0_ALLOWED_HOSTS; to accept this name, add it there")
 			return
 		}
 		h.ServeHTTP(w, r)
-	}))
+	})
+	guarded := cop.Handler(hosted)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cross[r.URL.Path] {
+			hosted.ServeHTTP(w, r)
+			return
+		}
+		guarded.ServeHTTP(w, r)
+	})
 }
 
 // knownHost says host (with or without a port) is empty (HTTP/1.0 sends none, a browser never does), an IP address, localhost, or one of extra.

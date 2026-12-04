@@ -302,6 +302,10 @@ func (m *Module) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := z0.PrincipalFrom(r.Context())
+	if ok && fromClient(p) {
+		id, _ := p.Claims["client_id"].(string)
+		_, _ = m.readable(w, r, id) // on a database error the answer goes out and no script of another origin reads it
+	}
 	switch {
 	case !ok:
 		w.Header().Set("WWW-Authenticate", "Bearer") // RFC 6750 3.1: no token, no error code

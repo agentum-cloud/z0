@@ -175,7 +175,7 @@ func TestTheBrowserRoutesSendNoCORSHeaderAnd303AfterAPost(t *testing.T) {
 	w := a.do("GET", authz(c, chal), nil, "Origin", evil)
 	noCORS("authorize", w)
 	id := reqID(w)
-	for _, p := range []string{"/authorize", "/login", "/consent", "/token"} {
+	for _, p := range []string{"/authorize", "/login", "/consent"} {
 		req := httptest.NewRequest("OPTIONS", p, nil)
 		req.Header.Set("Origin", evil)
 		req.Header.Set("Access-Control-Request-Method", "POST")

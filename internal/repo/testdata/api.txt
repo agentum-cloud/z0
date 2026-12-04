@@ -483,6 +483,8 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
 func WithBasePath(path string) Option
 
+func WithCrossOrigin(paths ...string) Option
+
 func WithDocs(fragment []byte) Option
 
 func WithForceActivate(f func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error)) Option

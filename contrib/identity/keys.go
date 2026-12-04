@@ -91,6 +91,10 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": func(w http.ResponseWriter, r *http.Request) { m.mint(w, r, next) }, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if m.provider() && r.URL.Path == userinfoPath { // GET and POST, behind WithAuth: z0 reads the Authorization header on this route only
+			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+				preflight("GET, POST", "Authorization, *")(w, r)
+				return
+			}
 			m.userinfo(w, r)
 			return
 		}

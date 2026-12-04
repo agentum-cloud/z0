@@ -99,6 +99,16 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		a.anon = c.anon
 		h = authenticate(h, a, !c.noMCP)
 	}
+	if c.auth != nil && len(c.cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
+		inner := h
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c.cross[r.URL.Path] && r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+				mw.ServeHTTP(w, stripped(r, noPrincipal(r.Context())))
+				return
+			}
+			inner.ServeHTTP(w, r)
+		})
+	}
 	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +119,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 			inner.ServeHTTP(w, r)
 		})
 	}
-	a.h = rest.RequestID(rest.Guard(h, hosts, origins...), c.requestID)
+	a.h = rest.RequestID(rest.Guard(h, hosts, c.cross, origins...), c.requestID)
 	return a, nil
 }
 

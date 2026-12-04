@@ -95,6 +95,10 @@ func (Verdict) Policy() z0.Rule {
 
 `req.Kind != z0.KindPerson` is the form to write: it refuses unknown too, as `== KindAgent || == KindService` would not.
 
+## Routes a script of another origin may call
+
+`z0.WithCrossOrigin("/token")` takes exact paths, by the rules of `WithPublic`, and leaves a browser request of another origin to what serves them: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and with `WithAuth` a preflight (`OPTIONS` with `Access-Control-Request-Method`) reaches the `WithMiddleware` functions with no token. z0 sends no CORS header itself. A path listed here must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
+
 ## Public routes of a module
 
 `z0.WithPublic(h, "/auth/login", "/auth/token")` serves `h` at those exact paths with no token: a module's login and token endpoints are
