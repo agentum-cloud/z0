@@ -316,6 +316,8 @@ func (m Move) HighImpact() Move
 
 func (m Move) Input(fields ...string) Move
 
+func (m Move) Target() (name, field, to string)
+
 func MoveAny(name, field string) Move
 
 func MoveTo(name, field, to string) Move

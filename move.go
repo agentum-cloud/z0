@@ -29,6 +29,9 @@ type Move struct {
 	bad string // what is wrong with the Comment, "" for nothing: reported when the schema is read
 }
 
+// Target is the name of the move, its Enum field and the value it leaves there, "" for a [MoveAny], whose body gives it (Experimental).
+func (m Move) Target() (name, field, to string) { return m.m.Name, m.m.Field, m.m.To }
+
 // MoveTo is the move name of the Enum field to the value to, from the values [Move.From] names.
 func MoveTo(name, field, to string) Move {
 	return Move{m: model.Move{Name: name, Field: field, To: to}}
