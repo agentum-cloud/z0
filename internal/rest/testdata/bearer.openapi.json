@@ -12,7 +12,7 @@
         "description": "no token, or a token that is refused: the WWW-Authenticate challenge names where to learn which authorization server to ask",
         "headers": {
           "WWW-Authenticate": {
-            "description": "Bearer resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+            "description": "Bearer resource_metadata=\"\u003cthe address of the metadata document\u003e\", with scope=\"\u003cscopes\u003e\" where the service declares the scopes of its resource",
             "schema": {
               "type": "string"
             }
