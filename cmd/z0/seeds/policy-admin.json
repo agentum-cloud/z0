@@ -111,7 +111,7 @@
           "title": "Kind of caller"
         }
       ],
-      "description": "With dev_no_login true a second row lets in a request with no sign-in (no actor, not the anonymous visitor, not the system) to every record: an OPEN door for a trial on one machine; an app with it on refuses to listen on a public address, and the start line names it. A request with no sign-in has the kind unknown: a row meaning signed in or not tests $actor.present or $request.anonymous, not the kind.",
+      "description": "A request with no sign-in has the kind unknown: a row meaning signed in or not tests $actor.present or $request.anonymous, not the kind.",
       "key": "owner-only-invoice",
       "resource": "invoice",
       "rows": [

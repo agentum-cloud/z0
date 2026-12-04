@@ -44,8 +44,8 @@ func exampleDoc(t *testing.T, tables, meta string, admins ...string) (Document, 
 	return d, b
 }
 
-// tplCatalogue is a catalogue the examples are checked against: hand built, with the resources of each example's own words.
-func tplCatalogue(extra ...string) Catalogue {
+// exampleCatalogue is a catalogue the examples are checked against: hand built, with the resources of each example's own words.
+func exampleCatalogue(extra ...string) Catalogue {
 	std := []string{"read", "get", "list", "create", "update", "patch", "delete", "restore"}
 	f := func(name, kind string, sys bool) Field { return Field{Name: name, Kind: kind, System: sys} }
 	res := func(name string, actions []string, fields ...Field) Resource {
@@ -82,8 +82,8 @@ func tplCatalogue(extra ...string) Catalogue {
 	return cat
 }
 
-// colsL is the columns of the tests: the golden ones, and a second column on the amount (two cells of one row on one field).
-var colsL = strings.Replace(cols, `{"key":"writers"`, `{"key":"amount2","title":"A2","source":"record","field":"amount"},
+// exampleCols is the columns of the tests: the golden ones, and a second column on the amount (two cells of one row on one field).
+var exampleCols = strings.Replace(cols, `{"key":"writers"`, `{"key":"amount2","title":"A2","source":"record","field":"amount"},
  {"key":"actor","title":"Actor","source":"$actor","field":"id"},
  {"key":"anonymous2","title":"Anonymous","source":"$request","field":"anonymous"},
  {"key":"writers"`, 1)
@@ -92,15 +92,15 @@ func tbl(key, resource, columns, rows string) string {
 	return fmt.Sprintf(`{"key":%q,"title":"T","resource":%q,"columns":%s,"rows":%s}`, key, resource, columns, rows)
 }
 
-func lintDoc(tables ...string) string {
+func rowsDoc(tables ...string) string {
 	return `{"schema":1,"tables":[` + strings.Join(tables, ",") + `],"meta":` + metaOne + `}`
 }
 
 func orderDoc(rows ...string) string {
-	return lintDoc(tbl("orders", "order", colsL, "["+strings.Join(rows, ",")+"]"))
+	return rowsDoc(tbl("orders", "order", exampleCols, "["+strings.Join(rows, ",")+"]"))
 }
 
-func rowL(key, when, effect string) string {
+func exampleRow(key, when, effect string) string {
 	return fmt.Sprintf(`{"key":%q,"title":"R","when":%s,"effect":%q}`, key, when, effect)
 }
 

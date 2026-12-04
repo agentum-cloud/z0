@@ -568,7 +568,7 @@ func allowSettings(t *testing.T) {
 	t.Cleanup(func() { testAllowFirstParty = nil })
 }
 
-// The shipped meta templates let a settings change be decided: their meta rows list settings.confirm and settings.reject, so a person other
+// The example meta rows let a settings change be decided: their meta rows list settings.confirm and settings.reject, so a person other
 // than the proposer confirms under four eyes, and an agent (or an agent's person) never does where the move is kept to a person.
 func TestEngineSettingsTheShippedMetaTemplatesJudgeASettingsConfirm(t *testing.T) {
 	for _, name := range []string{"person-only", "four-eyes", "policy-admin"} {
@@ -732,7 +732,7 @@ func TestEngineSettingsAConfirmWhereNoTableNamesTheResourceIsClosed(t *testing.T
 	}
 }
 
-// Every shipped meta template keeps the confirm of a setting from an agent, its own proposal's included: a high-impact change needs a person,
+// Every example of meta rows keeps the confirm of a setting from an agent, its own proposal's included: a high-impact change needs a person,
 // and an agent still proposes and withdraws.
 func TestEngineSettingsNoShippedMetaTemplateLetsAnAgentConfirm(t *testing.T) {
 	for _, name := range []string{"person-only", "four-eyes", "policy-admin"} {

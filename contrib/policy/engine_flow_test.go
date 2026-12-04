@@ -486,7 +486,7 @@ func TestTokenKindRunIsATokenKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat := tplCatalogue()
+	cat := exampleCatalogue()
 	if err := d.Validate(cat); err != nil {
 		t.Fatal(err)
 	}

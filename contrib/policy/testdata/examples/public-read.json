@@ -10,7 +10,7 @@
           "title": "Action"
         }
       ],
-      "description": "Every caller, a visitor or a signed-in one of any kind, may get and list every record; no write. The resource must also let a visitor read (Public). It combines with z0/owner-only by adding to it: the allows of a resource are added, so a signed-in caller reads every record and changes only their own; a deny row of any table still wins.",
+      "description": "Every caller, a visitor or a signed-in one of any kind, may get and list every record; no write. The resource must also let a visitor read (Public). It combines with owner-only rows by adding to it: the allows of a resource are added, so a signed-in caller reads every record and changes only their own; a deny row of any table still wins.",
       "key": "public-read-order",
       "resource": "order",
       "rows": [

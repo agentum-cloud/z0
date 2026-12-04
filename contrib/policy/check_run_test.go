@@ -131,7 +131,7 @@ func withCases(doc, cases string) string {
 
 func TestCheckRunACaseThatDisagreesWithTheCompiledRuleFails(t *testing.T) {
 	cat := catalogue(t)
-	doc := withCases(orderDoc(rowL("r", `{"action":{"eq":"read"}}`, "allow")),
+	doc := withCases(orderDoc(exampleRow("r", `{"action":{"eq":"read"}}`, "allow")),
 		`{"key":"ok","title":"t","resource":"order","action":"read","kind":"person","expect":"allow"},
 		 {"key":"wrong","title":"t","resource":"order","action":"read","kind":"person","expect":"deny"},
 		 {"key":"closed","title":"t","resource":"order","action":"delete","kind":"person","expect":"deny"}`)
@@ -148,7 +148,7 @@ func TestCheckRunACaseThatDisagreesWithTheCompiledRuleFails(t *testing.T) {
 	}
 	// a case whose answer rests on a record, with no record to judge it on, cannot be judged: it fails and says why
 	d.Cases = d.Cases[:0]
-	rec := orderDoc(rowL("r", `{"amount":{"between":[0,500]}}`, "allow"))
+	rec := orderDoc(exampleRow("r", `{"amount":{"between":[0,500]}}`, "allow"))
 	d, _ = ParseDocument([]byte(withCases(rec, `{"key":"rc","title":"t","resource":"order","action":"read","kind":"person","expect":"allow"}`)))
 	if fs, _ := caseFindings(cat, d, nil); len(fs) != 1 || !strings.Contains(fs[0].Detail, "cannot be judged") {
 		t.Fatalf("a record case with no record: %+v", fs)
@@ -157,7 +157,7 @@ func TestCheckRunACaseThatDisagreesWithTheCompiledRuleFails(t *testing.T) {
 
 func TestCheckRunWithNoPopulationTheLockOutIsNotTestedAndSaysSo(t *testing.T) {
 	cat := catalogue(t)
-	doc := []byte(orderDoc(rowL("r", `{"action":{"eq":"read"}}`, "allow")))
+	doc := []byte(orderDoc(exampleRow("r", `{"action":{"eq":"read"}}`, "allow")))
 	fs, r := checkRun(cat, nil, doc, nil, false)
 	if len(fs) != 0 || r.LockOut["tested"] != false {
 		t.Fatalf("%v %v", fs, r.LockOut)
