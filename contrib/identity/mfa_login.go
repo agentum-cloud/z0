@@ -120,7 +120,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		return issue(tx, userID, joinedAMR(amr))
 	})
 	if err == nil {
-		m.tellLocked(r, userID, j)
+		m.tellLocked(r, userID, j.tell)
 	}
 	switch {
 	case err == nil && j.locked:

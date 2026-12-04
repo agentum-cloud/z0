@@ -78,17 +78,19 @@ func (m *Module) mfaRoute(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// factorNo is an answer a transaction of the second factor decided on; it wrote nothing.
+// factorNo is a refusal a transaction of the second factor decided on; it wrote nothing but the count of a wrong code. tell is the address
+// to tell, after the commit, that this code reached the cap.
 type factorNo struct {
 	status       int
 	code, detail string
+	tell         string
 }
 
 var (
-	factorBadCode    = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired"}
-	factorEnabled    = &factorNo{http.StatusConflict, "mfa_enabled", "a second factor is on: remove it first"}
-	factorNotEnabled = &factorNo{http.StatusConflict, "mfa_not_enabled", "no second factor is on"}
-	factorLocked     = &factorNo{http.StatusForbidden, "factor_locked", factorLockedDetail}
+	factorBadCode    = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired", ""}
+	factorEnabled    = &factorNo{http.StatusConflict, "mfa_enabled", "a second factor is on: remove it first", ""}
+	factorNotEnabled = &factorNo{http.StatusConflict, "mfa_not_enabled", "no second factor is on", ""}
+	factorLocked     = &factorNo{http.StatusForbidden, "factor_locked", factorLockedDetail, ""}
 )
 
 const factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
@@ -121,6 +123,7 @@ func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, need
 	case stale:
 		staleLogin(w)
 	case no != nil:
+		m.tellLocked(r, c.id, no.tell)
 		problem(w, no.status, no.code, no.detail, 0)
 	default:
 		return true
@@ -313,12 +316,12 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 }
 
 // tellLocked tells the person and the log that their factor reached its cap, after the commit that made it so.
-func (m *Module) tellLocked(r *http.Request, userID string, j judged) {
-	if j.tell == "" {
+func (m *Module) tellLocked(r *http.Request, userID, email string) {
+	if email == "" {
 		return
 	}
 	slog.Warn("identity: a second factor is locked: too many wrong codes", "event", "mfa_locked", "user", userID)
-	m.mail(Message{To: j.tell, Purpose: PurposeFactorLocked, Locale: locale(r)})
+	m.mail(Message{To: email, Purpose: PurposeFactorLocked, Locale: locale(r)})
 }
 
 // matchFactor reads the factor of the user that satisfies where (a constant) and compares code with the codes of its OWN secret at the
@@ -450,25 +453,24 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var j judged
-	done := m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
-		var err error
-		j, err = m.secondFactor(ctx, tx, c.id, b.Code, b.Recovery)
+	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
+		j, err := m.secondFactor(ctx, tx, c.id, b.Code, b.Recovery)
 		switch {
-		case err != nil || !j.ok && !j.locked:
-			return factorBadCode, err
+		case err != nil:
+			return nil, err
 		case j.locked:
 			return factorLocked, nil
+		case !j.ok:
+			no := *factorBadCode
+			no.tell = j.tell
+			return &no, nil
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1`, c.id); err != nil {
 			return nil, err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id)
 		return nil, err
-	})
-	// a refusal committed too; factorTx answered a failed commit with 503 and then nothing was counted
-	if !done {
-		m.tellLocked(r, c.id, j)
+	}) {
 		return
 	}
 	m.thr.forgive(ctx, ids)
