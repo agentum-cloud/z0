@@ -51,12 +51,11 @@ type Atom struct {
 	Vals []Value // one value, or the list of an In
 }
 
-// Node is one condition: an atom with its Field, an Any or an All of Subs, or an Exists of the records of Resource that hold a Ref
-// Field to the record asked and satisfy every one of Subs.
+// Node is one condition: an atom with its Field, or an Any or an All of Subs.
 type Node struct {
-	Atom            // for an atom node only
-	Field, Resource string
-	Subs            []Node
+	Atom  // for an atom node only
+	Field string
+	Subs  []Node
 }
 
 // The operators of a set, which only a slot holds ($request.writers): no filter of a Store has them.
@@ -111,7 +110,6 @@ func ParseAtom(data []byte) (Atom, error) {
 type builder struct {
 	f      *faults
 	nodes  int
-	exists int
 	capped bool // a size cap was passed and reported: no more nodes are read
 	input  bool // the value of an input is read: an aggregate is a value there only
 }
@@ -126,12 +124,12 @@ func (b *builder) node(v jv, depth int) Node {
 		return Node{}
 	}
 	var field *member
-	var heads, rest []member // operators, groups and exists; and the atom's members
+	var heads, rest []member // operators and groups; and the atom's members
 	for i, m := range v.mem {
 		switch {
 		case m.name == "field":
 			field = &v.mem[i]
-		case m.name == "all" || m.name == "any" || m.name == "exists":
+		case m.name == "all" || m.name == "any":
 			heads = append(heads, m)
 		case isOpName(m.name):
 			heads = append(heads, m)
@@ -144,14 +142,14 @@ func (b *builder) node(v jv, depth int) Node {
 	}
 	switch {
 	case len(heads) == 0:
-		b.f.add(FaultMissingOp, "a condition has one of %s, all, any or exists", opNames)
+		b.f.add(FaultMissingOp, "a condition has one of %s, all or any", opNames)
 		return Node{}
 	case len(heads) > 1:
 		b.f.add(FaultTwoOperators, "a condition has one operator, not %d", len(heads))
 		return Node{}
 	}
 	h := heads[0]
-	if h.name == "all" || h.name == "any" || h.name == "exists" {
+	if h.name == "all" || h.name == "any" {
 		if field != nil {
 			b.f.addAt("field", FaultUnknownKey, "a %s has no field", h.name)
 		}
@@ -229,7 +227,7 @@ func ident(s string) bool {
 	return true
 }
 
-// group builds an all, an any or an exists; h is its member and depth the groups above it.
+// group builds an all or an any; h is its member and depth the groups above it.
 func (b *builder) group(h member, depth int) Node {
 	b.f.push(h.name)
 	defer b.f.pop()
@@ -240,38 +238,6 @@ func (b *builder) group(h member, depth int) Node {
 	}
 	n := Node{Atom: Atom{Op: model.Cmp(h.name)}}
 	list := h.v
-	if h.name == "exists" {
-		if b.exists++; b.exists > model.MaxScopeExists {
-			b.f.add(FaultTooManyExists, "a condition has more than %d exists", model.MaxScopeExists)
-			return Node{}
-		}
-		if h.v.k != kObj {
-			b.f.add(FaultWrongType, "exists is an object, not %s", h.v.k)
-			return n
-		}
-		var where *member
-		for i, m := range h.v.mem {
-			switch m.name {
-			case "resource":
-				n.Resource = b.name(m, "resource")
-			case "field":
-				n.Field = b.name(m, "field")
-			case "where":
-				where = &h.v.mem[i]
-			default:
-				b.f.addAt(m.name, FaultUnknownKey, "the member %q is not part of an exists", cut(m.name, maxTokenLen))
-			}
-		}
-		if n.Resource == "" {
-			b.f.add(FaultMissingField, "an exists has a resource, and a field when it joins on the record's id")
-		}
-		if where == nil {
-			return n
-		}
-		b.f.push("where")
-		defer b.f.pop()
-		list = where.v
-	}
 	if list.k != kArr {
 		b.f.add(FaultWrongType, "%s is a list, not %s", h.name, list.k)
 		return n
@@ -661,16 +627,6 @@ func (n Node) appendJSON(b *bytes.Buffer) {
 		b.WriteString(`{` + quote(string(n.Op)) + `:`)
 		n.appendList(b)
 		b.WriteByte('}')
-	case model.Exists:
-		b.WriteString(`{"exists":{"resource":` + quote(n.Resource))
-		if n.Field != "" { // no field: the exists joins on nothing
-			b.WriteString(`,"field":` + quote(n.Field))
-		}
-		if len(n.Subs) > 0 {
-			b.WriteString(`,"where":`)
-			n.appendList(b)
-		}
-		b.WriteString(`}}`)
 	default:
 		b.WriteString(`{"field":` + quote(n.Field) + `,`)
 		n.appendMembers(b)

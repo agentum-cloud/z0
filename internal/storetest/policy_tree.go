@@ -15,7 +15,7 @@ import (
 )
 
 // treeHandler is the API of docs that an actor reads when it owns them, when they are public, or when a grant row of their own names
-// it: with Exists when exists, else with the ids of its grants read through the Reader (the workaround Exists replaces). The one who
+// it: with Exists when exists, else with the ids of its grants read through the Reader (the workaround an aggregate replaces). The one who
 // holds a grant with write set may also change the doc.
 func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store, exists bool) func(actor string) http.Handler {
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{
@@ -32,11 +32,11 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 			return model.Allow(model.CondEq("owner", me)), nil
 		case model.OpUpdate, model.OpPatch, model.OpDelete:
 			return model.Allow(model.CondAny(model.CondEq("owner", me),
-				model.CondExists("share", "doc_id", model.CondEq("grantee", me), model.CondEq("write", true)))), nil
+				peerExists("share", "doc_id", model.CondEq("grantee", me), model.CondEq("write", true)))), nil
 		}
 		if exists {
 			return model.Allow(model.CondAny(model.CondEq("owner", me), model.CondEq("public", true),
-				model.CondExists("share", "doc_id", model.CondEq("grantee", me)))), nil
+				peerExists("share", "doc_id", model.CondEq("grantee", me)))), nil
 		}
 		gs, err := rd.List("share", min(model.MaxLimit, model.MaxIn), model.CondEq("grantee", me)) // the id list: it stops at 200 and it is in the cursor
 		if err != nil {
@@ -64,7 +64,7 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 	return func(actor string) http.Handler { return versioned(as(h, actor)) }
 }
 
-// the grants are written but never read: their rule denies a get and a list, and an Exists reads them raw all the same
+// the grants are written but never read: their rule denies a get and a list, and an aggregate reads them raw all the same
 func treeGrantRule(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 	if req.Actor == "" || req.Op == model.OpGet || req.Op == model.OpList {
 		return model.Deny(), nil
@@ -154,7 +154,7 @@ func runPolicyTreeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) m
 			t.Errorf("alice sees %d docs, want 11 with the new one once: %v", len(seen), seen)
 		}
 	})
-	t.Run("IdListBreaksTheCursor", func(t *testing.T) { // the failure Exists replaces: the ids are in the digest of the cursor
+	t.Run("IdListBreaksTheCursor", func(t *testing.T) { // the failure an aggregate replaces: the ids are in the digest of the cursor
 		if held, _, _ := treePages(t, mk, false); held {
 			t.Error("the id list kept the cursor across a new grant: the test no longer shows what Exists is for")
 		}

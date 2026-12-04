@@ -356,3 +356,11 @@ func countEmpty(t *testing.T, s model.Store) {
 		{aggOf("count", "a"), `{"field":"$input.x","eq":2}`, model.TriTrue}, // a row with a NULL counts
 	})
 }
+
+// peerExists is the condition that a live record of resource, whose ref field holds the id of the record judged, satisfies every c: the
+// count of them is at least 1.
+func peerExists(resource, ref string, cs ...model.Cond) model.Cond {
+	where := append([]model.Cond{model.CondExpr(ref, nil, model.Eq, &model.Expr{Op: model.ExprOuter, Field: "id"})}, cs...)
+	n := &model.Expr{Op: model.ExprAgg, Agg: model.AggCount, Resource: resource, Conds: where}
+	return model.CondExpr("", n, model.Gte, &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "1"})
+}

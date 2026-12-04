@@ -448,7 +448,7 @@ func runProbeExists(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 		if req.Op == model.OpGet || req.Op == model.OpList || req.Actor == "admin" {
 			return model.Allow(), nil
 		}
-		return model.Allow(model.CondExists("peer", "item_id", model.CondEq("label", "t1"))), nil
+		return model.Allow(peerExists("peer", "item_id", model.CondEq("label", "t1"))), nil
 	}}
 	peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{
 		{Name: "item_id", Type: model.Ref, Target: "item", Filter: true},

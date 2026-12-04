@@ -409,8 +409,6 @@ func (w *walker) aggregate(v Value) (operand, bool) {
 	switch {
 	case !w.inInput || w.inAgg:
 		w.f.add(FaultNotScalar, "an aggregate is a value of an input only")
-	case w.mode != ModeScope:
-		w.f.add(FaultExistsInFlow, "an aggregate reads a transaction: it is a condition of a scope, not of a flow")
 	case !declared:
 		w.f.add(FaultUnknownPath, "the resource %q is not declared", cut(v.Resource, maxTokenLen))
 	case g != model.AggCount && !found:

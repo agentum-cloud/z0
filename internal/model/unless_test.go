@@ -45,7 +45,7 @@ func TestUnlessKeepsARecordOnlyWhenTheDenyIsDefinitelyFalse(t *testing.T) {
 	}
 }
 
-func TestUnlessRefusesAnExistsOrAnUnlessOnTheDenySideAndCountsBothSides(t *testing.T) {
+func TestUnlessRefusesAnUnlessOnTheDenySideAndCountsBothSides(t *testing.T) {
 	d := treeApp()
 	a, b := CondEq("team", "a"), CondEq("team", "b")
 	many := func(n int) []Cond { return slicesOf(n, a) }
@@ -53,13 +53,11 @@ func TestUnlessRefusesAnExistsOrAnUnlessOnTheDenySideAndCountsBothSides(t *testi
 		cond  Cond
 		fails string
 	}{
-		"an Exists in the allow side":        {CondUnless(CondExists("share", "doc_id"), a), ""},
-		"an Exists in a deny":                {CondUnless(a, CondExists("share", "doc_id")), "deny side"},
-		"an Exists deep in a deny":           {CondUnless(a, CondAny(b, CondAll(CondExists("share", "doc_id")))), "deny side"},
+		"an Exists in the allow side":        {CondUnless(condExists("share", "doc_id"), a), ""},
 		"an Unless in a deny":                {CondUnless(a, CondUnless(a, b)), "deny side"},
 		"an Unless deep in a deny":           {CondUnless(a, CondAny(CondUnless(a, b))), "deny side"},
 		"an Unless in the allow of a deny":   {CondUnless(a, CondAll(a, CondUnless(a, b))), "deny side"},
-		"the side is left after the deny":    {CondAll(CondUnless(a, b), CondExists("share", "doc_id")), ""},
+		"the side is left after the deny":    {CondAll(CondUnless(a, b), condExists("share", "doc_id")), ""},
 		"nodes at the bound, in the deny":    {CondUnless(a, CondAny(many(MaxScopeNodes-3)...)), ""},
 		"nodes over the bound, in the deny":  {CondUnless(a, CondAny(many(MaxScopeNodes-2)...)), "more than"},
 		"nodes over the bound, in the allow": {CondUnless(CondAny(many(MaxScopeNodes-2)...), a), "more than"},
@@ -67,7 +65,7 @@ func TestUnlessRefusesAnExistsOrAnUnlessOnTheDenySideAndCountsBothSides(t *testi
 		"depth in a deny":                    {CondUnless(a, nest(MaxScopeDepth)), "deeper"},
 		"depth at the bound":                 {CondUnless(nest(MaxScopeDepth-1), nest(MaxScopeDepth-1)), ""},
 		"a name that is no field, in a deny": {CondUnless(a, CondEq("nope", 1)), "not a field"},
-		"exists over the bound counts allow": {CondUnless(CondAny(slicesOf(MaxScopeExists+1, CondExists("share", "doc_id"))...), a), "Exists"},
+		"exists over the bound counts allow": {CondUnless(CondAny(slicesOf(MaxScopeAggregates+1, condExists("share", "doc_id"))...), a), "aggregates"},
 	} {
 		_, err := d.Scope([]Cond{c.cond})
 		switch {

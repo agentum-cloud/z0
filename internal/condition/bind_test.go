@@ -119,8 +119,6 @@ func TestFaultsPointAtTheMember(t *testing.T) {
 		{"an in on an amount", `{"field": "amount", "in": ["1.00"]}`, ModeFlow, true, []string{"/in kind_mismatch"}},
 		{"a decimal over the scale", `{"field": "amount", "eq": 500.001}`, ModeFlow, true, []string{"/eq scale_exceeded"}},
 		{"a JSON field", `{"field": "data", "eq": "x"}`, ModeFlow, true, []string{"/field kind_mismatch"}},
-		{"an exists in a flow", `{"all": [{"exists": {"resource": "order", "field": "owner"}}]}`, ModeFlow, true, []string{"/all/0/exists exists_in_flow"}},
-		{"an exists of an unknown resource", `{"exists": {"resource": "ghost", "field": "owner"}}`, ModeScope, true, []string{"/exists/resource unknown_path"}},
 		{"every fault, not the first", `{"any": [{"field": "nope", "eq": 1}, {"field": "pin", "eq": 1}]}`, ModeFlow, true, []string{"/any/0/field unknown_path", "/any/1/field secret_field"}},
 		{"an object value", `{"field": "amount", "eq": {"ref": "$trigger.data"}}`, ModeFlow, true, []string{"/eq/ref kind_mismatch"}},
 		{"a decimal ref over the scale", `{"field": "amount", "eq": {"ref": "$trigger.amount"}}`, ModeFlow, false, nil}, // 12.50 fits: the control of the next row
@@ -144,7 +142,7 @@ func TestFaultsPointAtTheMember(t *testing.T) {
 
 // A Bind refuses on the values it finds, as an error of the run and never as a false: a step that did not run, a value of another
 // kind than the declaration says (a release may have changed a type), an object or a list, a Secret declared now, a decimal over
-// the scale, an exists in a flow.
+// the scale.
 func TestBindRefuses(t *testing.T) {
 	base := func() Env {
 		return env(map[string]any{"region": "eu", "amount": "1.00"}, map[string]any{}, map[string]any{"amount": "2.00"})
@@ -203,14 +201,7 @@ func TestBindRefuses(t *testing.T) {
 			wantFault(t, err, c.want...)
 		})
 	}
-	n, _ := ParseNode([]byte(`{"exists": {"resource": "order", "field": "owner", "where": [{"field": "flag", "eq": true}]}}`))
-	if _, err := n.Bind(flow); len(codes(err)) != 1 || !strings.HasSuffix(codes(err)[0], "exists_in_flow") {
-		t.Errorf("an exists bound in a flow: %v", err)
-	}
-	flow.Mode = ModeScope
-	if _, err := n.Bind(flow); err != nil {
-		t.Errorf("an exists bound in a scope: %v", err)
-	}
+	n, _ := ParseNode([]byte(`{"field":"flag","eq":true}`))
 	if _, err := n.Bind(Env{}); err == nil {
 		t.Error("an environment with no instant binds")
 	}
@@ -321,33 +312,6 @@ func TestStringsCompareAsBytes(t *testing.T) {
 	} {
 		if ok, err := judge(t, c.doc, e, map[string]any{"region": composed}); err != nil || ok != c.want {
 			t.Errorf("%s: %v (%v), want %v", c.doc, ok, err, c.want)
-		}
-	}
-}
-
-// The world of a scope: an exists is accepted in a scope and its where is checked against the resource it asks.
-func TestExistsInAScopeIsCheckedAgainstItsResource(t *testing.T) {
-	d := map[string][]Field{Subject: fieldsOf(orders), ExistsSlot("share"): {{Name: "order_id", Kind: "ref"}, {Name: "user", Kind: "string"}, {Name: "secret", Kind: "string", Secret: true}}, "actor": {{Name: "id", Kind: "string"}}}
-	for _, c := range []struct {
-		doc  string
-		mode Mode
-		want []string
-	}{
-		{`{"exists": {"resource": "share", "field": "order_id", "where": [{"field": "user", "eq": {"ref": "$actor.id"}}]}}`, ModeScope, nil},
-		{`{"exists": {"resource": "share", "field": "order_id", "where": [{"field": "user", "eq": {"ref": "$actor.id"}}]}}`, ModeFlow, []string{"/exists exists_in_flow"}},
-		{`{"exists": {"resource": "share", "field": "order_id", "where": [{"field": "region", "eq": "x"}]}}`, ModeScope, []string{"/exists/where/0/field unknown_path"}},
-		{`{"exists": {"resource": "share", "field": "order_id", "where": [{"field": "secret", "eq": "x"}]}}`, ModeScope, []string{"/exists/where/0/field secret_field"}},
-		{`{"exists": {"resource": "share", "field": "user"}}`, ModeScope, []string{"/exists/field kind_mismatch"}},
-	} {
-		n, err := ParseNode([]byte(c.doc))
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = n.Check(d, c.mode)
-		if len(c.want) == 0 && err != nil {
-			t.Errorf("%s: %v", c.doc, err)
-		} else if len(c.want) > 0 {
-			wantFault(t, err, c.want...)
 		}
 	}
 }

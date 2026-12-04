@@ -54,8 +54,6 @@ func TestParseTable(t *testing.T) {
 		{"now", `{"field":"t","gt":{"now":"-72h"}}`, nil},
 		{"now compound", `{"field":"t","lte":{"now":"1h30m"}}`, nil},
 		{"all any", `{"all":[{"any":[{"field":"a","eq":1},{"field":"b","eq":2}]},{"field":"c","gte":3}]}`, nil},
-		{"exists", `{"exists":{"resource":"grants","field":"order","where":[{"field":"role","eq":"x"}]}}`, nil},
-		{"exists no where", `{"exists":{"resource":"grants","field":"order"}}`, nil},
 		{"depth 4 ok", deep(4), nil},
 		{"in 200 ok", list(200), nil},
 
@@ -104,9 +102,6 @@ func TestParseTable(t *testing.T) {
 		{"field not a string", `{"field":1,"eq":1}`, []pc{{"/field", FaultWrongType}}},
 		{"NUL in string", `{"field":"a","eq":"x\u0000y"}`, []pc{{"/eq", FaultForbidden}}},
 		{"depth 5", deep(5), []pc{{"/all/0/all/0/all/0/all/0/all", FaultTooDeep}}},
-		{"exists missing", `{"exists":{"where":[{"field":"a","eq":1}]}}`, []pc{{"/exists", FaultMissingField}}},
-		{"exists unknown member", `{"exists":{"resource":"r","field":"f","x":1}}`, []pc{{"/exists/x", FaultUnknownKey}}},
-		{"exists empty where", `{"exists":{"resource":"r","field":"f","where":[]}}`, []pc{{"/exists/where", FaultEmptyGroup}}},
 		{"all faults, not the first", `{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"},{"not":1},{"field":"c","eq":{"ref":"$x"}}]}`, []pc{
 			{"/all/0/eq", FaultDuplicateKey}, {"/all/1", FaultMissingOp}, {"/all/2/not", FaultNotRefused}, {"/all/2", FaultMissingOp}, {"/all/3/eq/ref", FaultBadReference}}},
 	}
@@ -127,17 +122,15 @@ func TestParseTable(t *testing.T) {
 // Marshal writes the canonical form, and parsing it again and writing it gives the same bytes.
 func TestRoundTripCanonical(t *testing.T) {
 	cases := map[string]string{
-		`{ "eq" : 5 , "field" : "a" }`:                                           `{"field":"a","eq":5}`,
-		`{"field":"a","gt":500.00}`:                                              `{"field":"a","gt":500.00}`,
-		`{"field":"a","gt":1E2}`:                                                 `{"field":"a","gt":1E2}`,
-		`{"field":"a","in":["é","<&>",true,{"ref":"$steps.s.v"}]}`:               `{"field":"a","in":["é","\u003c\u0026\u003e",true,{"ref":"$steps.s.v"}]}`,
-		`{"field":"t","gt":{"now":"+90m"}}`:                                      `{"field":"t","gt":{"now":"1h30m"}}`,
-		`{"field":"t","gt":{"now":"-0s"}}`:                                       `{"field":"t","gt":{"now":"0s"}}`,
-		`{"field":"t","gt":{"now":"-3600s"}}`:                                    `{"field":"t","gt":{"now":"-1h"}}`,
-		`{"any":[{"all":[{"field":"a","eq":1}]},{"field":"b","lt":"x"}]}`:        `{"any":[{"all":[{"field":"a","eq":1}]},{"field":"b","lt":"x"}]}`,
-		`{"exists":{"where":[{"field":"a","eq":1}],"field":"o","resource":"r"}}`: `{"exists":{"resource":"r","field":"o","where":[{"field":"a","eq":1}]}}`,
-		`{"exists":{"resource":"r","field":"o"}}`:                                `{"exists":{"resource":"r","field":"o"}}`,
-		`{"field":"a","eq":"line\nbreak \"q\" é"}`:                               `{"field":"a","eq":"line\nbreak \"q\" é"}`,
+		`{ "eq" : 5 , "field" : "a" }`:                                    `{"field":"a","eq":5}`,
+		`{"field":"a","gt":500.00}`:                                       `{"field":"a","gt":500.00}`,
+		`{"field":"a","gt":1E2}`:                                          `{"field":"a","gt":1E2}`,
+		`{"field":"a","in":["é","<&>",true,{"ref":"$steps.s.v"}]}`:        `{"field":"a","in":["é","\u003c\u0026\u003e",true,{"ref":"$steps.s.v"}]}`,
+		`{"field":"t","gt":{"now":"+90m"}}`:                               `{"field":"t","gt":{"now":"1h30m"}}`,
+		`{"field":"t","gt":{"now":"-0s"}}`:                                `{"field":"t","gt":{"now":"0s"}}`,
+		`{"field":"t","gt":{"now":"-3600s"}}`:                             `{"field":"t","gt":{"now":"-1h"}}`,
+		`{"any":[{"all":[{"field":"a","eq":1}]},{"field":"b","lt":"x"}]}`: `{"any":[{"all":[{"field":"a","eq":1}]},{"field":"b","lt":"x"}]}`,
+		`{"field":"a","eq":"line\nbreak \"q\" é"}`:                        `{"field":"a","eq":"line\nbreak \"q\" é"}`,
 	}
 	for in, want := range cases {
 		n, err := ParseNode([]byte(in))
@@ -225,7 +218,7 @@ func TestErrorJSON(t *testing.T) {
 	_, err := ParseNode([]byte(`{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"}]}`))
 	b, _ := json.Marshal(err)
 	want := `{"errors":[{"field":"/all/0/eq","code":"duplicate_key","detail":"the member \"eq\" is given twice"},` +
-		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, all, any or exists"}]}`
+		`{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, all or any"}]}`
 	if string(b) != want {
 		t.Errorf("\n got %s\nwant %s", b, want)
 	}
@@ -284,10 +277,6 @@ func TestHostileDocuments(t *testing.T) {
 	many2 := `{"all":[` + strings.Repeat(`{"x":1},`, 60) + `{"x":1}]}`
 	if got := faultsOf(parseErr(many2)); len(got) > maxFaults {
 		t.Errorf("faults not capped: %d", len(got))
-	}
-	exists := `{"all":[` + strings.Repeat(`{"exists":{"resource":"r","field":"f"}},`, 9) + `{"exists":{"resource":"r","field":"f"}}]}`
-	if got := faultsOf(parseErr(exists)); !hasCode(got, FaultTooManyExists) {
-		t.Errorf("more than 8 exists: %v", got)
 	}
 }
 

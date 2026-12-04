@@ -396,7 +396,7 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 func (e *Expr) typed() bool { return e.Op != ExprFail && (e.Op != ExprLit || e.Value != nil) }
 
 // expr is e checked against r, the record judged, with the where of an aggregate turned into the filters of a Store. Every node counts
-// against the bound of the tree, an aggregate against that of Exists: an expression used twice is counted twice.
+// against the bound of the tree, an aggregate against that of aggregates: an expression used twice is counted twice.
 func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 	if e == nil {
 		return nil, fmt.Errorf("the scope of %s has no expression", r.Name)
@@ -449,8 +449,8 @@ func (r Resource) aggregate(e *Expr, size *scopeSize) (*Expr, error) {
 	if !ok {
 		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
 	}
-	if size.exists++; size.exists > MaxScopeExists {
-		return nil, fmt.Errorf("the scope of %s has more than %d aggregates", r.Name, MaxScopeExists)
+	if size.aggs++; size.aggs > MaxScopeAggregates {
+		return nil, fmt.Errorf("the scope of %s has more than %d aggregates", r.Name, MaxScopeAggregates)
 	}
 	switch {
 	case !slices.Contains(Aggs, e.Agg) || (e.Agg == AggCount) != (e.Field == ""):
@@ -465,11 +465,11 @@ func (r Resource) aggregate(e *Expr, size *scopeSize) (*Expr, error) {
 		}
 	}
 	t.Peers = r.Peers
-	// the where is a tree of its own, with no Exists: its depth starts again, its nodes and aggregates are counted with the rest
-	was := *size
-	size.outer, size.nest, size.anyIn, size.deny = nil, 0, 0, false
+	// the where is a tree of its own: its depth starts again, its nodes and aggregates are counted with the rest
+	was := size.deny
+	size.deny = false
 	where, err := t.scope(e.Conds, 1, size)
-	size.outer, size.nest, size.anyIn, size.deny = was.outer, was.nest, was.anyIn, was.deny
+	size.deny = was
 	if err != nil {
 		return nil, err
 	}

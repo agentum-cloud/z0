@@ -92,39 +92,6 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 			}
 			out = append(out, "(("+a[0]+") AND (("+d[0]+") IS FALSE))")
 			continue
-		case model.Outer:
-			ref, _ := f.Value.(model.OuterRef)
-			op, ok := model.Cmps[ref.Cmp]
-			if !ok || op.List || up.t == nil || alias == "" || !t.cols[f.Field] || !up.t.cols[ref.Field] {
-				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
-			}
-			out = append(out, fmt.Sprintf(`%s."%s" %s %s."%s"`, alias, f.Field, op.SQL, up.q, ref.Field))
-			continue
-		case model.Exists:
-			e, err := s.table(f.Resource)
-			if err != nil {
-				return nil, err
-			}
-			if f.Field != "" && !e.cols[f.Field] {
-				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
-			}
-			here := t.name // how the record asked is named in the subquery
-			if alias != "" {
-				here = alias
-			}
-			*n++
-			ea := fmt.Sprintf("e%d", *n)
-			parts, err := s.conds(e, ea, outerRef{t, here, up.root}, f.Sub, arg, n, true)
-			if err != nil {
-				return nil, err
-			}
-			head := []string{ea + "." + model.LiveSQL}
-			if f.Field != "" { // no field: the exists joins on nothing, its Outer atoms correlate it
-				head = append([]string{fmt.Sprintf(`%s."%s" = %s."id"`, ea, f.Field, here)}, head...)
-			}
-			parts = append(head, parts...)
-			out = append(out, "EXISTS (SELECT 1 FROM "+e.name+" AS "+ea+" WHERE "+strings.Join(parts, " AND ")+")")
-			continue
 		case model.Null:
 			out = append(out, "NULL")
 			continue

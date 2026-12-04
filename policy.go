@@ -89,8 +89,8 @@ func Gt(field string, v any) Filter { return model.CondCmp(field, model.Gt, v) }
 // Gte is the filter field >= v; see [Lt].
 func Gte(field string, v any) Filter { return model.CondCmp(field, model.Gte, v) }
 
-// Any is the filter that at least one of fs holds (an OR); with none it holds for no record. It nests with [All] and [Exists]:
-// the tree of a scope has at most 4 levels, 64 conditions and 8 [Exists], and a rule that returns a larger one is refused (403,
+// Any is the filter that at least one of fs holds (an OR); with none it holds for no record. It nests with [All]:
+// the tree of a scope has at most 4 levels, 64 conditions and 8 aggregates, and a rule that returns a larger one is refused (403,
 // logged once). There is no Not: a scope says what is allowed, never what is not.
 func Any(fs ...Filter) Filter { return model.CondAny(fs...) }
 
@@ -98,19 +98,9 @@ func Any(fs ...Filter) Filter { return model.CondAny(fs...) }
 // scope's own filters are already ANDed.
 func All(fs ...Filter) Filter { return model.CondAll(fs...) }
 
-// Exists is the filter that a live record of the resource has refField, a Ref field of it to this resource, holding the id of
-// the record and satisfies every one of fs (which are filters of that resource): "an order that has a grant". It is a
-// subquery in a list and a get, and a read of the transaction for a write. The resource is read as the [Reader] reads it, raw:
-// its own Rule does not apply. A resource or a field the app does not have, or a field that is not a Ref to this resource, refuses
-// the request like any scope that does not fit. A list indexes refField to be fast.
-func Exists(resource, refField string, fs ...Filter) Filter {
-	return model.CondExists(resource, refField, fs...)
-}
-
 // Unless is the filter of the records that satisfy allow and are definitely not denied by deny: "the orders I may see, unless I
 // created them" is Unless(allow, Eq("created_by", me)). A record whose deny field is empty (NULL) is denied, so a deny can never
-// let a record through for want of a value. The deny side may hold [Any], [All] and conditions on the fields, never an [Exists] or
-// another Unless; the allow side is any filter. Both sides count in the bounds of the tree. It may stand wherever a filter may.
+// let a record through for want of a value. The deny side may hold [Any], [All] and conditions on the fields, never another Unless; the allow side is any filter. Both sides count in the bounds of the tree. It may stand wherever a filter may.
 func Unless(allow, deny Filter) Filter { return model.CondUnless(allow, deny) }
 
 // Reader reads, in the transaction of the request, the live records of any resource as they are: no policy applies to it, so a

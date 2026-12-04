@@ -32,12 +32,6 @@ type Where struct {
 	Left *Expr
 }
 
-// OuterRef is the Value of an Outer: the field of the record in hand, and the comparison, related field on the left.
-type OuterRef struct {
-	Field string `json:"field"`
-	Cmp   Cmp    `json:"cmp"`
-}
-
 // Cmp is the comparison of a Where. Cmps is its one table: a Store, the filter parameters and OpenAPI all read it, so a
 // new Cmp is a row there and a constant here. A Store given a Cmp that is not a row fails; it never guesses.
 type Cmp string
@@ -56,8 +50,6 @@ const (
 const (
 	Any    = Cmp("any")
 	All    = Cmp("all")
-	Exists = Cmp("exists")
-	Outer  = Cmp("outer")  // inside an Exists: Field of the related record compared with a field of the record in hand (Value is an OuterRef)
 	Unless = Cmp("unless") // its two Sub are the allow side and the deny side: a record is kept when the first holds and the second is definitely false
 )
 
@@ -87,12 +79,12 @@ func (c Cmp) Base() (row Cmp, neg bool) {
 }
 
 // The bounds of a scope's tree (tuning, not promised): a flat OR of ANDs of the same rule grows past 65,000 terms against 52 nodes of
-// a tree, so a rule's tree is cut off at a depth and a size, and an Exists is a read of the transaction (a write asks it of the record
+// a tree, so a rule's tree is cut off at a depth and a size, and an aggregate is a read of the transaction (a write asks it of the record
 // in hand), so it is counted on its own.
 const (
-	MaxScopeDepth  = 4  // nested Any, All, Unless and Exists
-	MaxScopeNodes  = 64 // every condition of the tree, leaves and nodes
-	MaxScopeExists = 8  // Exists nodes of the tree
+	MaxScopeDepth      = 4  // nested Any, All and Unless
+	MaxScopeNodes      = 64 // every condition of the tree, leaves and nodes
+	MaxScopeAggregates = 8  // aggregates of the tree
 )
 
 // CmpInfo says what a Cmp means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of

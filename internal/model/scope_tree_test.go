@@ -15,6 +15,16 @@ var treeShare = Resource{Name: "share", Plural: "shares", Fields: []Field{
 	{Name: "doc_id", Type: Ref, Target: "doc"}, {Name: "user_id", Type: Ref, Target: "user"}, {Name: "level", Type: Int},
 }}
 
+// condExists is the condition that a live record of resource, whose ref field holds the id of the record judged, satisfies every c: the count
+// of them is at least 1.
+func condExists(resource, ref string, cs ...Cond) Cond {
+	where := cs
+	if ref != "" {
+		where = append([]Cond{CondExpr(ref, nil, Eq, &Expr{Op: ExprOuter, Field: "id"})}, cs...)
+	}
+	return CondExpr("", &Expr{Op: ExprAgg, Agg: AggCount, Resource: resource, Conds: where}, Gte, &Expr{Op: ExprLit, Type: Decimal, Value: "1"})
+}
+
 func treeApp() Resource {
 	d := treeDoc
 	d.Peers = map[string]Resource{"doc": treeDoc, "share": treeShare}
@@ -34,7 +44,7 @@ func nest(n int) Cond {
 	return c
 }
 
-func TestScopeOfATreeIsBoundedInDepthSizeAndExists(t *testing.T) {
+func TestScopeOfATreeIsBoundedInDepthSizeAndAggregates(t *testing.T) {
 	d := treeApp()
 	many := func(n int) []Cond {
 		cs := make([]Cond, n)
@@ -47,24 +57,23 @@ func TestScopeOfATreeIsBoundedInDepthSizeAndExists(t *testing.T) {
 		conds []Cond
 		fails string // a word of the error; "" for none
 	}{
-		"depth at the bound":        {[]Cond{nest(MaxScopeDepth)}, ""},
-		"depth over the bound":      {[]Cond{nest(MaxScopeDepth + 1)}, "deeper"},
-		"a flat AND is not counted": {many(100), ""}, // as before nodes existed (a Promised behaviour)
-		"nodes at the bound":        {[]Cond{CondAny(many(MaxScopeNodes - 1)...)}, ""},
-		"nodes over the bound":      {[]Cond{CondAny(many(MaxScopeNodes)...)}, "more than"}, // the Any is one more
-		"a flat AND beside a tree":  {append(many(100), CondAny(many(MaxScopeNodes-1)...)), ""},
-		"exists at the bound":       {[]Cond{CondAny(slicesOf(MaxScopeExists, CondExists("share", "doc_id"))...)}, ""},
-		"exists over the bound":     {[]Cond{CondAny(slicesOf(MaxScopeExists+1, CondExists("share", "doc_id"))...)}, "Exists"},
-		"exists in an exists":       {[]Cond{CondExists("share", "doc_id", CondEq("level", 1))}, ""},
-		"unknown resource":          {[]Cond{CondExists("nope", "doc_id")}, "not a resource"},
-		"unknown field":             {[]Cond{CondExists("share", "nope")}, "not a Ref"},
-		"not a ref":                 {[]Cond{CondExists("share", "level")}, "not a Ref"},
-		"ref to another":            {[]Cond{CondExists("share", "user_id")}, "not a Ref to doc"},
-		"sub names a wrong field":   {[]Cond{CondExists("share", "doc_id", CondEq("team", "a"))}, "not a field of share"},
-		"leaf in a tree is checked": {[]Cond{CondAny(CondEq("nope", 1))}, "not a field"},
-		"an empty In at the top":    {[]Cond{CondIn("team")}, "list of 0"},
-		"an empty In in a tree":     {[]Cond{CondAny(CondIn("team"), CondEq("team", "a"))}, ""}, // false there
-		"an empty In in an exists":  {[]Cond{CondExists("share", "doc_id", CondIn("user_id"))}, ""},
+		"depth at the bound":          {[]Cond{nest(MaxScopeDepth)}, ""},
+		"depth over the bound":        {[]Cond{nest(MaxScopeDepth + 1)}, "deeper"},
+		"a flat AND is not counted":   {many(100), ""}, // as before nodes existed (a Promised behaviour)
+		"nodes at the bound":          {[]Cond{CondAny(many(MaxScopeNodes - 1)...)}, ""},
+		"nodes over the bound":        {[]Cond{CondAny(many(MaxScopeNodes)...)}, "more than"}, // the Any is one more
+		"a flat AND beside a tree":    {append(many(100), CondAny(many(MaxScopeNodes-1)...)), ""},
+		"aggregates at the bound":     {[]Cond{CondAny(slicesOf(MaxScopeAggregates, condExists("share", "doc_id"))...)}, ""},
+		"aggregates over the bound":   {[]Cond{CondAny(slicesOf(MaxScopeAggregates+1, condExists("share", "doc_id"))...)}, "aggregates"},
+		"an aggregate with a where":   {[]Cond{condExists("share", "doc_id", CondEq("level", 1))}, ""},
+		"unknown resource":            {[]Cond{condExists("nope", "doc_id")}, "not a resource"},
+		"unknown field":               {[]Cond{condExists("share", "nope")}, "not a field of share"},
+		"a field of another type":     {[]Cond{condExists("share", "level")}, "compares a"},
+		"sub names a wrong field":     {[]Cond{condExists("share", "doc_id", CondEq("team", "a"))}, "not a field of share"},
+		"leaf in a tree is checked":   {[]Cond{CondAny(CondEq("nope", 1))}, "not a field"},
+		"an empty In at the top":      {[]Cond{CondIn("team")}, "list of 0"},
+		"an empty In in a tree":       {[]Cond{CondAny(CondIn("team"), CondEq("team", "a"))}, ""}, // false there
+		"an empty In in an aggregate": {[]Cond{condExists("share", "doc_id", CondIn("user_id"))}, ""},
 	} {
 		_, err := d.Scope(c.conds)
 		if c.fails == "" && err != nil || c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)) {
@@ -82,17 +91,24 @@ func slicesOf(n int, c Cond) []Cond {
 }
 
 func TestScopeOfATreeKeepsItsShape(t *testing.T) {
-	fs, err := treeApp().Scope([]Cond{CondAny(CondEq("team", "a"), CondAll(), CondExists("share", "doc_id", CondAny()))})
+	fs, err := treeApp().Scope([]Cond{CondAny(CondEq("team", "a"), CondAll(), condExists("share", "doc_id", CondAny()))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(fs) != 1 || fs[0].Cmp != Any || len(fs[0].Sub) != 3 || fs[0].Sub[1].Cmp != All || len(fs[0].Sub[1].Sub) != 0 {
 		t.Fatalf("%+v", fs)
 	}
-	if e := fs[0].Sub[2]; e.Cmp != Exists || e.Resource != "share" || e.Field != "doc_id" || e.Type != Ref || len(e.Sub) != 1 || e.Sub[0].Cmp != Any {
+	if e := fs[0].Sub[2]; e.Cmp != Gte || e.Left == nil || e.Left.Op != ExprAgg || e.Left.Resource != "share" || len(e.Left.Where) != 2 || e.Left.Where[1].Cmp != Any {
 		t.Fatalf("%+v", e)
 	}
 }
+
+// aggWhere is the filter that the count of the live records of resource that hold every one of ws is at least 1.
+func aggWhere(resource string, ws ...Where) Where {
+	return Where{Cmp: Gte, Left: &Expr{Op: ExprAgg, Agg: AggCount, Type: Decimal, Resource: resource, Where: ws}, Value: &Expr{Op: ExprLit, Type: Decimal, Value: "1"}}
+}
+
+func leafOf(field string) Where { return Where{Field: field, Type: String, Cmp: Eq, Value: "a"} }
 
 func TestATreeIsEvaluatedInGo(t *testing.T) {
 	yes, no := Where{Field: "team", Type: String, Cmp: Eq, Value: "a"}, Where{Field: "team", Type: String, Cmp: Eq, Value: "b"}
@@ -123,9 +139,9 @@ func TestATreeIsEvaluatedInGo(t *testing.T) {
 	if got, _ := Matches(nil, []Where{{Cmp: Any, Sub: []Where{yes, {Cmp: All}}}}, Record{}); !got {
 		t.Error("a NULL satisfied the empty All of an Any: want yes")
 	}
-	// an Exists with no transaction is an error, never an answer
-	if _, err := Matches(nil, []Where{{Cmp: Exists, Resource: "share", Field: "doc_id"}}, Record{"id": someID}); err == nil {
-		t.Error("an Exists without a transaction answered")
+	// an aggregate with no transaction is an error, never an answer
+	if _, err := Matches(nil, []Where{aggWhere("share", leafOf("team"))}, Record{"id": someID}); err == nil {
+		t.Error("an aggregate without a transaction answered")
 	}
 }
 
@@ -142,9 +158,9 @@ func TestADigestSeesTheTree(t *testing.T) {
 		"all":         {{Cmp: All, Sub: []Where{leaf}}},
 		"any of none": {{Cmp: Any}},
 		"all of none": {{Cmp: All}},
-		"exists":      {{Cmp: Exists, Resource: "share", Field: "doc_id", Type: Ref, Sub: []Where{leaf}}},
-		"exists of x": {{Cmp: Exists, Resource: "other", Field: "doc_id", Type: Ref, Sub: []Where{leaf}}},
-		"exists none": {{Cmp: Exists, Resource: "share", Field: "doc_id", Type: Ref}},
+		"count":       {aggWhere("share", leaf)},
+		"count of x":  {aggWhere("other", leaf)},
+		"count none":  {aggWhere("share")},
 	} {
 		d := FilterDigest(fs)
 		if other, dup := seen[d]; dup {

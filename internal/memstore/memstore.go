@@ -184,18 +184,13 @@ func (tx *memTx) Update(resource string, rec model.Record) error {
 }
 
 // check refuses a filter the Store cannot answer: a Cmp that is not a row of the table or a node, an empty or long list (a mistake of
-// the caller, as in every Store), a node of the tree with a resource that is not here.
+// the caller, as in every Store), a node of the tree that is not well formed.
 func (tx *memTx) check(fs []model.Where, inTree bool) error {
 	for _, f := range fs {
 		switch f.Cmp {
-		case model.Any, model.All, model.Exists, model.Unless, model.Outer:
+		case model.Any, model.All, model.Unless:
 			if f.Cmp == model.Unless && len(f.Sub) != 2 {
 				return fmt.Errorf("memstore: an Unless has %d sides, want 2", len(f.Sub))
-			}
-			if f.Cmp == model.Exists {
-				if _, err := tx.s.table(f.Resource); err != nil {
-					return err
-				}
 			}
 			if err := tx.check(f.Sub, true); err != nil {
 				return err

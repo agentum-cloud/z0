@@ -94,19 +94,6 @@ func CondAny(cs ...Cond) Cond { return Cond{op: Any, subs: slices.Clone(cs)} }
 // CondAll is the condition that every one of cs holds: true for none.
 func CondAll(cs ...Cond) Cond { return Cond{op: All, subs: slices.Clone(cs)} }
 
-// CondExists is the condition that a live record of resource, whose field (a Ref to the record asked) holds its id, satisfies every c. An
-// empty field joins on nothing: the records of resource that satisfy every c, which name the record asked by [CondOuter].
-func CondExists(resource, field string, cs ...Cond) Cond {
-	return Cond{field: field, op: Exists, res: resource, subs: slices.Clone(cs)}
-}
-
-// CondOuter is a condition of an Exists: the field of the related record, on the left, compared by op (a Cmp of one value) with the field named
-// outer of the record the Exists is asked of. A NULL on either side does not match. Scope refuses it outside an Exists and on the deny side of
-// an Unless, and refuses an order on a type that has none.
-func CondOuter(field, outer string, op Cmp) Cond {
-	return Cond{field: field, op: Outer, vals: []any{OuterRef{Field: outer, Cmp: op}}}
-}
-
 // CondNotIn is the condition that field is none of vs; with a NULL among them it is never TRUE.
 func CondNotIn(field string, vs ...any) Cond {
 	return Cond{field: field, op: NotIn, vals: slices.Clone(vs)}
@@ -268,18 +255,16 @@ func (r Resource) Scope(conds []Cond) ([]Where, error) {
 
 // scopeSize is what a tree has used of its bounds.
 type scopeSize struct {
-	nodes, exists int
-	root          *Resource // the record judged, which an ExprOuter reads at any depth
-	outer         *Resource // the resource an Outer reads: the one the outermost Exists is asked of
-	nest, anyIn   int       // the Exists enclosing this node, and the Any enclosing it inside the innermost Exists
-	deny          bool      // inside the deny side of an Unless, which reads no data and does not nest
+	nodes, aggs int
+	root        *Resource // the record judged, which an ExprOuter reads at any depth
+	deny        bool      // inside the deny side of an Unless, which reads no data and does not nest
 }
 
 func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
 	var fs []Where
 	for _, c := range conds {
-		node := c.op == Any || c.op == All || c.op == Exists || c.op == Unless
-		if node || depth > 0 || c.op == Outer { // the conditions of a tree are counted; the filters of a flat AND, as before, are not
+		node := c.op == Any || c.op == All || c.op == Unless
+		if node || depth > 0 { // the conditions of a tree are counted; the filters of a flat AND, as before, are not
 			if size.nodes++; size.nodes > MaxScopeNodes {
 				return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
 			}
@@ -296,17 +281,9 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 			fs = append(fs, Where{Cmp: Null})
 			continue
 		}
-		if c.op == Outer {
-			w, err := r.outerAtom(c, size)
-			if err != nil {
-				return nil, err
-			}
-			fs = append(fs, w)
-			continue
-		}
 		if node {
-			if size.deny && (c.op == Exists || c.op == Unless) {
-				return nil, fmt.Errorf("the scope of %s has an %s on the deny side of an Unless: a deny reads no other record and does not nest", r.Name, c.op)
+			if size.deny && c.op == Unless {
+				return nil, fmt.Errorf("the scope of %s has an Unless on the deny side of an Unless: a deny reads no other record and does not nest", r.Name)
 			}
 			f, err := r.node(c, depth, size)
 			if err != nil {
@@ -347,69 +324,18 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 	return fs, nil
 }
 
-// node is Scope of an Any, an All or an Exists: its conditions are those of r, or of the resource an Exists asks.
+// node is Scope of an Any, an All or an Unless.
 func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	if depth++; depth > MaxScopeDepth {
-		return Where{}, fmt.Errorf("the scope of %s nests Any, All, Unless and Exists deeper than %d", r.Name, MaxScopeDepth)
+		return Where{}, fmt.Errorf("the scope of %s nests Any, All and Unless deeper than %d", r.Name, MaxScopeDepth)
 	}
-	w, in := Where{Cmp: c.op}, r
-	if c.op == Exists {
-		t, ok := r.Peers[c.res]
-		if !ok {
-			return Where{}, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", c.res)
-		}
-		if f, ok := t.Field(c.field); c.field != "" && (!ok || f.Type != Ref || f.Target != r.Name) {
-			return Where{}, fmt.Errorf("the scope asks for %s records by %q, which is not a Ref to %s", t.Name, c.field, r.Name)
-		}
-		if size.exists++; size.exists > MaxScopeExists {
-			return Where{}, fmt.Errorf("the scope of %s has more than %d Exists", r.Name, MaxScopeExists)
-		}
-		t.Peers = r.Peers // a peer has none of its own
-		w.Field, w.Type, w.Resource, in = c.field, Ref, t.Name, t
-		was, wasAny := size.outer, size.anyIn
-		if size.nest++; size.nest == 1 {
-			size.outer = &r
-		}
-		size.anyIn = 0
-		defer func() { size.outer, size.anyIn = was, wasAny; size.nest-- }()
-	}
-	if c.op == Any {
-		size.anyIn++
-		defer func() { size.anyIn-- }()
-	}
+	w := Where{Cmp: c.op}
 	if c.op == Unless {
 		return r.unless(c, w, depth, size)
 	}
-	sub, err := in.scope(c.subs, depth, size)
+	sub, err := r.scope(c.subs, depth, size)
 	w.Sub = sub
 	return w, err
-}
-
-// outerAtom is the Where of a CondOuter: the field of r and the field of the resource the enclosing Exists is asked of must be of one type,
-// and the comparison one that the field of r takes.
-func (r Resource) outerAtom(c Cond, size *scopeSize) (Where, error) {
-	if size.outer == nil || size.deny {
-		return Where{}, fmt.Errorf("the scope of %s names a field of the record in hand outside an Exists, or on the deny side of an Unless", r.Name)
-	}
-	if size.nest != 1 || size.anyIn > 0 {
-		return Where{}, fmt.Errorf("the scope of %s names a field of the record in hand inside an Exists within an Exists, or under an Any: only the where of the outermost Exists may", r.Name)
-	}
-	ref, _ := c.vals[0].(OuterRef)
-	if info, ok := Cmps[ref.Cmp]; !ok || info.List {
-		return Where{}, fmt.Errorf("the scope of %s compares a field of the record in hand by %q, not a comparison of one value", r.Name, ref.Cmp)
-	}
-	t, _, err := r.fieldCmp(c.field, ref.Cmp)
-	if err != nil {
-		return Where{}, err
-	}
-	to, _, err := size.outer.fieldCmp(ref.Field, Eq)
-	if err != nil {
-		return Where{}, err
-	}
-	if t != to {
-		return Where{}, fmt.Errorf("the scope compares %s.%s (%s) with %s.%s (%s)", r.Name, c.field, Types[t].Name, size.outer.Name, ref.Field, Types[to].Name)
-	}
-	return Where{Field: c.field, Type: t, Cmp: Outer, Value: ref}, nil
 }
 
 // unless is node for an Unless: Sub holds the allow side, then the deny side, whose tree may not hold an Exists or an Unless.
@@ -568,25 +494,6 @@ func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 			return TriFalse, err
 		}
 		return a, nil
-	case Outer:
-		return TriFalse, errors.New("an Outer is read inside an Exists, bound to a record")
-	case Exists:
-		filters := []Where{{Cmp: All, Sub: bindRecord(bindOuter(f.Sub, rec), rec)}}
-		if f.Field != "" {
-			id, _ := rec["id"].(string)
-			if id == "" { // a record with no id has nothing that points at it
-				return TriFalse, nil
-			}
-			filters = slices.Insert(filters, 0, Where{Field: f.Field, Type: Ref, Cmp: Eq, Value: id})
-		}
-		if tx == nil {
-			return TriFalse, errors.New("an Exists needs the transaction")
-		}
-		recs, err := tx.List(f.Resource, Query{
-			Filters:   filters,
-			SortField: "created_at", SortType: Time, Limit: 1,
-		})
-		return triOf(len(recs) > 0), err
 	case Null:
 		return TriUnknown, nil
 	case IsNull:
@@ -616,28 +523,6 @@ func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 		out = TriTrue - out
 	}
 	return out, nil
-}
-
-// bindOuter is ws with each Outer atom turned into a comparison with the value rec holds, as a constant: the write of a record reads
-// the related records with what that record holds, and a NULL matches nothing (an Any of none). It stops at an Exists, whose Outer atoms
-// are of its own records.
-func bindOuter(ws []Where, rec Record) []Where {
-	out := make([]Where, len(ws))
-	for i, w := range ws {
-		switch w.Cmp {
-		case Outer:
-			ref, _ := w.Value.(OuterRef)
-			if v := rec[ref.Field]; v != nil {
-				w = Where{Field: w.Field, Type: w.Type, Cmp: ref.Cmp, Value: v}
-			} else {
-				w = Where{Cmp: Any}
-			}
-		case Any, All, Unless:
-			w.Sub = bindOuter(w.Sub, rec)
-		}
-		out[i] = w
-	}
-	return out
 }
 
 type readerKey struct{}
