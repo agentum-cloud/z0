@@ -56,7 +56,7 @@ and `compensate` (at most one, on a `call` only).
 | `fn` | `func`, a registered function; none is registered in this release, so every `fn` is refused. |
 
 Durations are hours, minutes and seconds (`1h30m`, `45s`), more than zero and at most 90 days. A condition is the condition grammar of
-[docs/policy.md](policy.md), judged in flow mode: no `exists`, no Secret field, every reference declared (`$trigger`, `$input`, `$actor`,
+[docs/policy.md](policy.md), with no inputs (so no aggregate): no Secret field, every reference declared (`$trigger`, `$input`, `$actor`,
 `$steps.<earlier call node>`). In a `switch` the atoms test the trigger's record; in `retry.until` the record the call answers; in `wait.for.where` the waited resource's.
 
 Not in this release: `each`, sub-flows, parallel branches, AI steps, `decide`, expressions. A node of one of those kinds is `not_supported`.

@@ -154,9 +154,18 @@ the scope, or write as an actor who has it.
 
 A scope cannot cross an edge yet, so the tenant is a field copied onto every record, and the
 table of the child compares it with the record its edge names. The scope alone is not enough for an actor of several companies:
-both records are theirs, but a job of one company could name a client of the other. The `job-company` table of `policy/seed.json` has, for ann, the row
-`{"action": {"in": ["create", "update", "patch"]}, "actor": {"eq": "ann"}, "company": {"in": ["acme", "beta"]}, "client": {"exists": [{"field": "id", "eq": {"ref": "$record.client_id"}}, {"field": "company", "eq": {"ref": "$record.company"}}]}}`:
-the client the job names must be of the job's own company ([policy.md](policy.md), "The record in an exists"). The table checks
+both records are theirs, but a job of one company could name a client of the other. The `job-company` table of `policy/seed.json` counts the
+client the job names if it is of the job's own company, and ann's row asks for one:
+
+```json
+"inputs": [{"name": "client", "value": {"count": {"resource": "client", "where": {"all": [
+  {"field": "id", "eq": {"ref": "$record.client_id"}}, {"field": "company", "eq": {"ref": "$record.company"}}]}}}}],
+"rows": [{"key": "ann-write", "then": {"effect": "allow"}, "when": {"all": [
+  {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$actor.id", "eq": "ann"},
+  {"field": "$input.client", "gte": 1}, {"field": "company", "in": ["acme", "beta"]}]}}]
+```
+
+([policy.md](policy.md#the-record-in-an-aggregate), "The record in an aggregate"). The table checks
 only the write of the child, so the tenant of the parent must be `Immutable()`: else a client moved to another company freezes the jobs that name it.
 
 ```text

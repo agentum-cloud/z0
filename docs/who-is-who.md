@@ -20,10 +20,18 @@ application, and your rule reads it. The code below is `examples/memberships`, a
 
 A membership is a resource of your app: a user, a team and a role. The policy is data (`policy/seed.json`): the table of `Doc`
 (`team-doc`, rows `members` and `managers`) says "an active member of the team this doc names
-reads and writes it, an active manager of that team deletes and restores it" as one row each:
-`member: {"exists": [{"field": "team_id", "eq": {"ref": "$record.team_id"}}, {"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "active", "eq": true}]}`.
-A list and a get run it as one correlated `EXISTS`, so a doc the actor may not see is neither counted, filtered nor ordered ([policy.md](policy.md), "The record
-in an exists"). Admin is the literal actor `admin`, a shortcut of this demo: a hand table of the seed.
+reads and writes it, an active manager of that team deletes and restores it". It counts the memberships in an input and its row asks for one:
+
+```json
+"inputs": [{"name": "member", "value": {"count": {"resource": "membership", "where": {"all": [
+  {"field": "team_id", "eq": {"ref": "$record.team_id"}}, {"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "active", "eq": true}]}}}}],
+"rows": [{"key": "members", "then": {"effect": "allow"}, "when": {"all": [
+  {"field": "$request.action", "in": ["create", "get", "list", "patch", "update"]},
+  {"field": "$input.member", "gte": 1}, {"field": "$actor.present", "eq": true}]}}]
+```
+
+A list and a get run the count as one correlated subquery, so a doc the actor may not see is neither counted, filtered nor ordered
+([policy.md](policy.md#the-record-in-an-aggregate), "The record in an aggregate"). Admin is the literal actor `admin`, a shortcut of this demo: a hand table of the seed.
 
 ```go
 // Package schema declares the resources of the memberships application.
