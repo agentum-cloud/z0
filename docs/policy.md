@@ -314,12 +314,14 @@ An empty `from` is the empty list. A `from` or a `values` that cannot be compute
 
 ```json
 [
-  {"name": "mine", "value": {"values": {"resource": "grant", "field": "folder_id", "where": {"field": "user", "eq": {"ref": "$actor.id"}}}}},
+  {"name": "mine", "value": {"values": {"resource": "grant", "field": "folder_id", "where": {"all": [{"field": "user", "ne": null}, {"field": "user", "eq": {"ref": "$actor.id"}}]}}}},
   {"name": "up", "value": {"path": {"resource": "folder", "edge": "parent_id", "from": {"ref": "$record.folder_id"}}}}
 ]
 ```
 
-**A path over a join resource needs an index on its key edge.** z0 declares one for every edge (`z0.To`), so a database that matches `migrate diff` has it, and the start only warns when it is missing. Without it every step of the walk scans the whole join table (measured on 10,000 links, a list of 1,000 records: 3.8 s against 31 ms). A self edge walks by the primary key.
+The `ne null` matters: without it one live grant with no `user` leaves `mine` not computable for every request ("What makes a `where` uncomputable", below). A field declared required needs none.
+
+**A path over a join resource needs an index on its key edge.** z0 declares one for every edge (`z0.To`), so a database that matches `migrate diff` has it, and the start only warns when it is missing. Without it every step of the walk scans the whole join table (measured on 10,000 links, a list of 1,000 records: 3.8 s against 31 ms). A self edge walks by the primary key. After a bulk load, run `ANALYZE` on the walked table: with statistics from before the load PostgreSQL may scan the whole table at every step (a chain of 4,000: 910 ms against 3 ms), and under SERIALIZABLE such a scan conflicts with every write of the table.
 
 **What makes a `where` uncomputable.** The `where` of an aggregate or of `values` is judged for every live record, in three values (below). One record for which it is neither TRUE nor FALSE makes the whole input not computable, a `count` and a list included; it is never "no match". A rule that reads it then refuses (an allow does not match, a deny fires). The usual causes:
 

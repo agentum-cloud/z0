@@ -192,9 +192,11 @@ func both(a, b string) string {
 
 // records is the FROM and WHERE of the live records of t that satisfy ws, each named a and correlated to root, and the guard: ws is
 // TRUE or FALSE on every live record (Cond3 rowsOk).
-// The guard that looks for such a record is narrowed by each conjunct `column = v` of the where, v never NULL: a record neither TRUE nor
-// FALSE has no FALSE conjunct (Cond3 allK_false_iff), so its column is v or NULL, which an index of the column finds.
-// ponytail: a where with no such conjunct (a range, `in`, an `any`, a v that may be NULL) is still read whole for each record judged, and
+// The guard that looks for such a record is narrowed by each conjunct `column = v` of the where, v a constant or a column of the record
+// judged: with v not NULL, a record neither TRUE nor FALSE has no FALSE conjunct (Cond3 allK_false_iff), so its column is v or NULL, which
+// an index of the column finds. A declared NOT NULL is not trusted (the database may hold a NULL all the same): the column is always asked
+// IS NULL too, and under an empty column of the record judged every record is read.
+// ponytail: a where with no such conjunct (a range, `in`, an `any`) is still read whole for each record judged, and
 // under SERIALIZABLE that read conflicts with any write of the table. Narrow by `in` too if it is met.
 func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) string, n *int) (a, from, guard string, err error) {
 	*n++
@@ -210,17 +212,23 @@ func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) s
 		w := strings.Join(parts, " AND ") // written twice, with the same parameters
 		from += " AND " + w
 		near := live
+		var empty []string // the columns of the record judged that narrow: v is NULL where one is
 		for i, f := range where {
-			if f.Cmp != model.Eq || f.Left != nil || !neverNull(f.Value, root) {
+			if f.Cmp != model.Eq || f.Left != nil {
 				continue
 			}
-			if c := parts[i]; t.notNull[f.Field] {
-				near += " AND " + c
-			} else {
-				near += " AND (" + c + " OR " + a + `."` + f.Field + `" IS NULL)`
+			if e, isExpr := f.Value.(*model.Expr); isExpr && e.Op == model.ExprOuter && root != nil {
+				empty = append(empty, root.name+`."`+e.Field+`" IS NULL`)
+			} else if !constant(f.Value) {
+				continue
 			}
+			near += " AND (" + parts[i] + " OR " + a + `."` + f.Field + `" IS NULL)`
 		}
-		guard = "NOT EXISTS (SELECT 1" + near + " AND (" + w + ") IS NULL)"
+		none := func(rows string) string { return "NOT EXISTS (SELECT 1" + rows + " AND (" + w + ") IS NULL)" }
+		guard = none(near)
+		if len(empty) > 0 { // CASE: the whole read is not made, nor locked, unless it is needed
+			guard = "CASE WHEN " + strings.Join(empty, " OR ") + " THEN " + none(live) + " ELSE " + guard + " END"
+		}
 	}
 	return a, from, guard, nil
 }
@@ -331,16 +339,10 @@ func conjuncts(ws []model.Where) []model.Where {
 	return out
 }
 
-// neverNull says the value v of a filter is not NULL for any record judged of the table root: a constant, or a column that holds no NULL.
-func neverNull(v any, root *table) bool {
-	e, ok := v.(*model.Expr)
-	switch {
-	case !ok:
-		return v != nil
-	case e.Op == model.ExprLit:
-		return e.Value != nil
-	case e.Op == model.ExprOuter:
-		return root != nil && root.notNull[e.Field]
+// constant says the value v of a filter is a constant, not NULL.
+func constant(v any) bool {
+	if e, ok := v.(*model.Expr); ok {
+		return e.Op == model.ExprLit && e.Value != nil
 	}
-	return false
+	return v != nil
 }

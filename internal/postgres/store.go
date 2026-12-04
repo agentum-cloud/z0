@@ -68,7 +68,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		if err := s.needTable(ctx, r.Plural, fmt.Sprintf("resource %q", r.Name)); err != nil {
 			return nil, err
 		}
-		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, notNull: map[string]bool{}, unique: map[string][]string{}}
+		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string][]string{}}
 		for _, u := range r.UniqueIndexes() {
 			t.unique[u.Name] = u.Columns
 		}
@@ -80,7 +80,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 			asText[f.Name] = f.Type == model.JSON // read as text: pgx would decode a jsonb into float64s and lose digits
 		}
 		for i, c := range r.Columns() {
-			t.cols[c.Name], t.notNull[c.Name] = true, !c.Null
+			t.cols[c.Name] = true
 			q := `"` + c.Name + `"`
 			if asText[c.Name] {
 				all = append(all, q+"::text")
