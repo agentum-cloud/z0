@@ -23,14 +23,6 @@ const (
 	FaultScaleExceeded = "scale_exceeded" // a decimal with more fraction digits than the field's scale
 )
 
-// Mode is where a condition is judged: in a flow, which has the record and its environment, or in a scope.
-type Mode uint8
-
-const (
-	ModeFlow  Mode = iota // the zero Mode
-	ModeScope             // a scope of a rule or a grant
-)
-
 // The slots a condition's references and tested fields are read from. A slot is a name: "trigger", "actor", "input", "request", and
 // "steps.<name>" for a step. Subject is the slot of the record the atoms test (a flow's trigger, the resource of a scope); no reference
 // reads it. The fields of the resource of an aggregate are the slot ExistsSlot(resource).
@@ -69,7 +61,6 @@ type Slot struct {
 // Env is the environment of one judgement: At is its one instant.
 type Env struct {
 	At    time.Time
-	Mode  Mode
 	Slots map[string]Slot
 	// Inputs are the named values "$input.x" reads, in order; a declared slot "input" (a flow's) is read instead.
 	Inputs []Input
@@ -110,12 +101,12 @@ func find(fs []Field, name string) (Field, bool) {
 // Check says whether the condition can be judged against the declaration: every field and reference exists, a reference has the kind of
 // the field it is compared with, no Secret is read or tested, and the comparison suits the field. It
 // reads no record. inputs are the named values the condition may read, checked too.
-func (n Node) Check(decl map[string][]Field, mode Mode, inputs ...Input) error {
+func (n Node) Check(decl map[string][]Field, inputs ...Input) error {
 	slots := make(map[string]Slot, len(decl))
 	for k, v := range decl {
 		slots[k] = Slot{Fields: v}
 	}
-	w := walker{slots: slots, mode: mode, check: true}
+	w := walker{slots: slots, check: true}
 	w.define(inputs)
 	w.node(n, Subject)
 	return w.f.err()
@@ -129,7 +120,7 @@ func (n Node) Bind(env Env) (model.Cond, error) {
 	if env.At.IsZero() {
 		return model.Cond{}, errors.New("condition: the environment has no instant")
 	}
-	w := walker{slots: env.Slots, mode: env.Mode, at: env.At}
+	w := walker{slots: env.Slots, at: env.At}
 	w.define(env.Inputs)
 	c := w.node(n, Subject)
 	if err := w.f.err(); err != nil {
@@ -142,7 +133,6 @@ func (n Node) Bind(env Env) (model.Cond, error) {
 type walker struct {
 	f     faults
 	slots map[string]Slot
-	mode  Mode
 	check bool
 	at    time.Time
 

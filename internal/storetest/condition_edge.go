@@ -184,14 +184,14 @@ func boundConditionEdges(t *testing.T, s model.Store) {
 			t.Fatalf("document %d %s: %v", n, doc, err)
 		}
 		d := map[string][]condition.Field{condition.Subject: decl, "actor": decl, condition.ExistsSlot("cond_edge"): decl}
-		if err := c.Check(d, condition.ModeScope); err != nil {
+		if err := c.Check(d); err != nil {
 			t.Fatalf("document %d %s: Check: %v", n, doc, err)
 		}
 		actor := all[rng.IntN(len(all))]
 		slots := map[string]condition.Slot{
 			condition.Subject: {Fields: decl}, "actor": {Fields: decl, Rec: actor}, condition.ExistsSlot("cond_edge"): {Fields: decl},
 		}
-		bound, err := c.Bind(condition.Env{At: at, Mode: condition.ModeScope, Slots: slots})
+		bound, err := c.Bind(condition.Env{At: at, Slots: slots})
 		if err != nil {
 			t.Fatalf("document %d %s: Bind: %v", n, doc, err)
 		}

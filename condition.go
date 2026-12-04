@@ -44,16 +44,6 @@ func (c Condition) MarshalJSON() ([]byte, error) {
 	return c.n.MarshalJSON()
 }
 
-// Mode is where a condition is judged: [ModeFlow] (the zero Mode) for a flow, which judges the record in hand and refuses an exists,
-// [ModeScope] for the scope of a rule or a grant, where an exists is a read of the transaction.
-type Mode = condition.Mode
-
-// The modes of a condition.
-const (
-	ModeFlow  = condition.ModeFlow
-	ModeScope = condition.ModeScope
-)
-
 // The slot names of a [Decl] and an [Env]: "trigger", "actor", "input" and "request", "steps.<name>" for a step, and SubjectSlot for
 // the record the atoms test (a flow's trigger, the resource of a scope). A reference reads any slot but SubjectSlot; the fields of the
 // resource an exists asks are the slot [ExistsSlot] gives.
@@ -74,10 +64,9 @@ type Slot struct {
 }
 
 // An Env is what a condition is bound against: At is the one instant of the request or the transaction (a rerun of a transaction
-// keeps it), Mode where it is judged and Slots the slots, a step under "steps.<name>"; a step that is absent did not run.
+// keeps it) and Slots the slots, a step under "steps.<name>"; a step that is absent did not run.
 type Env struct {
 	At    time.Time
-	Mode  Mode
 	Slots map[string]Slot
 	// Inputs are the named values "$input.x" reads, in order.
 	Inputs []Input
@@ -126,8 +115,8 @@ var errZeroCondition = errors.New("z0: the zero Condition holds nothing to judge
 
 // Check says, at publish, whether the condition can ever be judged against d: every field and reference exists, a reference has the kind
 // of the field it is compared with, a Secret is neither referenced nor tested, the comparison suits the field's kind, a literal fits it
-// (a decimal within its scale) and, in [ModeFlow], there is no exists. The error is a *[ConditionError] of every fault at its pointer.
-func (c Condition) Check(d Decl, mode Mode, inputs ...Input) error {
+// (a decimal within its scale). The error is a *[ConditionError] of every fault at its pointer.
+func (c Condition) Check(d Decl, inputs ...Input) error {
 	if c.n == nil {
 		return errZeroCondition
 	}
@@ -135,12 +124,12 @@ func (c Condition) Check(d Decl, mode Mode, inputs ...Input) error {
 	for k, v := range d {
 		decl[k] = fields(v)
 	}
-	return c.n.Check(decl, mode, inputs...)
+	return c.n.Check(decl, inputs...)
 }
 
 // Bind turns the condition into a [Filter]: every reference is read from env and every now is env.At plus its offset, so the filter
 // holds constants only, judged by the same evaluator as any other. A fault is an error of the run (a *[ConditionError] with the codes
-// unknown_path, step_not_run, kind_mismatch, secret_field, exists_in_flow, value_not_scalar, scale_exceeded), never a filter that is
+// unknown_path, step_not_run, kind_mismatch, secret_field, value_not_scalar, scale_exceeded), never a filter that is
 // false. A NULL stays NULL, as in SQL: a comparison with it is neither TRUE nor FALSE, so it matches no record and denies on the deny side
 // of an Unless. Bind again for every
 // judgement: a bound filter belongs to one At and one run.
@@ -148,7 +137,7 @@ func (c Condition) Bind(env Env) (Filter, error) {
 	if c.n == nil {
 		return Filter{}, errZeroCondition
 	}
-	e := condition.Env{At: env.At, Mode: env.Mode, Slots: make(map[string]condition.Slot, len(env.Slots)), Inputs: env.Inputs}
+	e := condition.Env{At: env.At, Slots: make(map[string]condition.Slot, len(env.Slots)), Inputs: env.Inputs}
 	for k, s := range env.Slots {
 		e.Slots[k] = condition.Slot{Fields: fields(s.Fields), Rec: s.Rec, Skipped: s.Skipped}
 	}

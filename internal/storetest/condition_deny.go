@@ -29,7 +29,7 @@ func twoValuedDenyBreaks(t *testing.T, s model.Store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		deny, err := n.Bind(condition.Env{At: time.Unix(0, 0), Mode: condition.ModeScope, Slots: map[string]condition.Slot{
+		deny, err := n.Bind(condition.Env{At: time.Unix(0, 0), Slots: map[string]condition.Slot{
 			condition.Subject: {Fields: decl}, "actor": {Fields: decl, Rec: map[string]any{}},
 		}})
 		if err != nil {

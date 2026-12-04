@@ -39,7 +39,7 @@ func fieldsOf(r model.Resource) []condition.Field {
 }
 
 func exprEnv(inputs []condition.Input) condition.Env {
-	return condition.Env{At: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC), Mode: condition.ModeScope, Inputs: inputs, Slots: map[string]condition.Slot{
+	return condition.Env{At: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC), Inputs: inputs, Slots: map[string]condition.Slot{
 		condition.Subject:                {Fields: fieldsOf(refunds)},
 		condition.ExistsSlot("approval"): {Fields: fieldsOf(approvals)},
 		"request":                        {Fields: []condition.Field{{Name: "writers", Kind: "[]string"}}, Rec: map[string]any{"writers": []any{"a", "b"}}},
@@ -69,7 +69,7 @@ func judgeExpr(t *testing.T, inputs, doc string, rec model.Record, ns ...any) mo
 		t.Fatalf("%s: %v", doc, err)
 	}
 	e := exprEnv(in)
-	if err := n.Check(declOf(e), e.Mode, in...); err != nil {
+	if err := n.Check(declOf(e), in...); err != nil {
 		t.Fatalf("%s: check: %v", doc, err)
 	}
 	c, err := n.Bind(e)

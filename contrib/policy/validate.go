@@ -89,7 +89,7 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 		if inputs, err = z0.ParseInputs(t.Inputs); err == nil {
 			var probe z0.Condition // the inputs are checked once, with a condition that reads none of them
 			if probe, err = z0.ParseCondition([]byte(`{"field":"$request.action","eq":"get"}`)); err == nil {
-				err = probe.Check(decl, z0.ModeScope, inputs...)
+				err = probe.Check(decl, inputs...)
 			}
 		}
 		if err != nil {
@@ -109,7 +109,7 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 		}
 		c, err := z0.ParseCondition(r.When)
 		if err == nil {
-			err = c.Check(decl, z0.ModeScope, inputs...)
+			err = c.Check(decl, inputs...)
 		}
 		if err != nil {
 			conditionFaults(f, rp+"/when", err)

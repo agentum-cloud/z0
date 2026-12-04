@@ -208,7 +208,7 @@ func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return c.Check(Decl{SubjectSlot: got}, ModeScope)
+		return c.Check(Decl{SubjectSlot: got})
 	}
 	if err := check(`{"field":"owner_id","eq":"0b7b2c3a-0000-4000-8000-000000000001"}`); err != nil {
 		t.Errorf("an edge: %v", err)

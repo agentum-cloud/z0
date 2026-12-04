@@ -32,7 +32,7 @@ func TestRecordTheReferenceInAnAggregateIsRefusedWhereItCannotBeJudged(t *testin
 			n, err = ParseNode([]byte(isNull))
 		}
 		if err == nil {
-			err = n.Check(decl(exprEnv(nil)), ModeScope, in...)
+			err = n.Check(decl(exprEnv(nil)), in...)
 		}
 		if err == nil || !strings.Contains(strings.Join(codes(err), " "), tc.code) {
 			t.Errorf("%s: %v (want %s)", name, codes(err), tc.code)
@@ -50,7 +50,7 @@ func TestRecordAnOrderedReferenceInAnAggregateCarriesItsComparison(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := n.Check(decl(exprEnv(nil)), ModeScope, in...); err != nil {
+		if err := n.Check(decl(exprEnv(nil)), in...); err != nil {
 			t.Fatalf("%s: %v", op, err)
 		}
 		c, err := n.Bind(exprEnv(in))
@@ -81,10 +81,10 @@ func TestRecordTheActorIDNamesARecordOrNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]string{uid: uid, "mona": none, strings.ToUpper(uid): uid} {
-		e := Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{
+		e := Env{At: time.Now(), Slots: map[string]Slot{
 			Subject: {Fields: fields}, "actor": {Fields: []Field{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": id}},
 		}}
-		if err := n.Check(decl(e), ModeScope); err != nil {
+		if err := n.Check(decl(e)); err != nil {
 			t.Fatal(err)
 		}
 		c, err := n.Bind(e)

@@ -35,7 +35,7 @@ func runGrantConditionAPI(t *testing.T, mk func(t *testing.T, rs []model.Resourc
 		case !ok || req.Op != model.OpGet && req.Op != model.OpList:
 			return model.Deny(), nil
 		}
-		c, err := node.Bind(condition.Env{At: time.Now(), Mode: condition.ModeScope, Slots: map[string]condition.Slot{
+		c, err := node.Bind(condition.Env{At: time.Now(), Slots: map[string]condition.Slot{
 			condition.Subject: {Fields: decl}, "actor": {Fields: decl, Rec: map[string]any{"region": region}},
 		}})
 		if err != nil {

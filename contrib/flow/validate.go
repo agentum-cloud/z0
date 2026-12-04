@@ -334,7 +334,7 @@ func (v *checker) cond(at string, x any, decl z0.Decl) {
 	if err == nil {
 		var c z0.Condition
 		if c, err = z0.ParseCondition(b); err == nil {
-			err = c.Check(decl, z0.ModeFlow)
+			err = c.Check(decl)
 		}
 	}
 	v.condFaults(at, err, false)
@@ -572,7 +572,7 @@ func (v *checker) callField(at, field string, val any, resource string) {
 	if err == nil {
 		var c z0.Condition
 		if c, err = z0.ParseCondition(b); err == nil {
-			err = c.Check(v.subject(v.c.fields[resource]), z0.ModeFlow)
+			err = c.Check(v.subject(v.c.fields[resource]))
 		}
 	}
 	v.condFaults(at, err, true)

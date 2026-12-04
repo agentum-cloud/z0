@@ -26,7 +26,7 @@ var (
 )
 
 func exprEnv(inputs []Input) Env {
-	return Env{At: at, Mode: ModeScope, Inputs: inputs, Slots: map[string]Slot{
+	return Env{At: at, Inputs: inputs, Slots: map[string]Slot{
 		Subject:                {Fields: fieldsOf(refunds)},
 		ExistsSlot("approval"): {Fields: fieldsOf(approvals)},
 		"request":              {Fields: []Field{{Name: "writers", Kind: "[]string"}}, Rec: map[string]any{"writers": []any{"a", "b"}}},
@@ -55,7 +55,7 @@ func TestExprRefused(t *testing.T) {
 			n, err = ParseNode([]byte(tc.doc))
 		}
 		if err == nil {
-			err = n.Check(decl(exprEnv(nil)), ModeScope, in...)
+			err = n.Check(decl(exprEnv(nil)), in...)
 		}
 		if err == nil || !strings.Contains(strings.Join(codes(err), " "), tc.code) {
 			t.Errorf("%s: %v (want %s)", name, err, tc.code)

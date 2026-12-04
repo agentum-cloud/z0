@@ -47,7 +47,7 @@ func (GrantOrder) Policy() Rule {
 		case !ok || req.Op == OpCreate:
 			return Deny(), nil
 		}
-		f, err := grantCondition.Bind(Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{
+		f, err := grantCondition.Bind(Env{At: time.Now(), Slots: map[string]Slot{
 			SubjectSlot: {Fields: grantInfos()},
 			"actor":     {Fields: []FieldInfo{{Name: "region", Kind: "string"}}, Rec: map[string]any{"region": region}},
 		}})
@@ -153,10 +153,10 @@ func TestRequestSlotBinds(t *testing.T) {
 	if ok, err := Match(GrantOrder{}, f, map[string]any{"region": "x", "amount": "10.01"}); err != nil || !ok {
 		t.Errorf("%v %v", ok, err)
 	}
-	if err := c.Check(Decl{SubjectSlot: grantInfos(), "request": env.Slots["request"].Fields, "input": env.Slots["input"].Fields}, ModeFlow); err != nil {
+	if err := c.Check(Decl{SubjectSlot: grantInfos(), "request": env.Slots["request"].Fields, "input": env.Slots["input"].Fields}); err != nil {
 		t.Errorf("Check: %v", err)
 	}
-	if err := (Condition{}).Check(Decl{}, ModeFlow); err == nil {
+	if err := (Condition{}).Check(Decl{}); err == nil {
 		t.Error("the zero Condition checks")
 	}
 }
@@ -174,10 +174,10 @@ func boundCount(t *testing.T) Filter {
 		t.Fatal(err)
 	}
 	g := grantInfos()
-	if err := c.Check(Decl{SubjectSlot: g, ExistsSlot("grant_order"): g}, ModeScope, in...); err != nil {
+	if err := c.Check(Decl{SubjectSlot: g, ExistsSlot("grant_order"): g}, in...); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	f, err := c.Bind(Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{SubjectSlot: {Fields: g}, ExistsSlot("grant_order"): {Fields: g}}, Inputs: in})
+	f, err := c.Bind(Env{At: time.Now(), Slots: map[string]Slot{SubjectSlot: {Fields: g}, ExistsSlot("grant_order"): {Fields: g}}, Inputs: in})
 	if err != nil {
 		t.Fatalf("Bind: %v", err)
 	}

@@ -70,7 +70,7 @@ func TestFoldSoundAndClosed(t *testing.T) {
 		if again, err := ParseNode(canon); err != nil || !reflect.DeepEqual(again, n) {
 			t.Errorf("%s: the canonical form %s does not parse back (%v)", doc, canon, err)
 		}
-		if err := n.Check(map[string][]Field{Subject: env.Slots[Subject].Fields, "request": decl, "actor": decl, "record": decl}, ModeFlow); err != nil {
+		if err := n.Check(map[string][]Field{Subject: env.Slots[Subject].Fields, "request": decl, "actor": decl, "record": decl}); err != nil {
 			t.Fatalf("%s: Check: %v", doc, err)
 		}
 		if got, err := n.Bind(env); err != nil || !reflect.DeepEqual(got, want) {
@@ -89,7 +89,7 @@ func TestFoldSoundAndClosed(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", doc, err)
 		}
-		err = n.Check(map[string][]Field{Subject: env.Slots[Subject].Fields, "request": decl, "actor": decl}, ModeFlow)
+		err = n.Check(map[string][]Field{Subject: env.Slots[Subject].Fields, "request": decl, "actor": decl})
 		if e, ok := err.(*Error); !ok || e.Faults[0].Code != code {
 			t.Errorf("%s: %v, want %s", doc, err, code)
 		}

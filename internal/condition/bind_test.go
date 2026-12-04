@@ -62,7 +62,7 @@ func judge(t *testing.T, doc string, e Env, rec map[string]any) (bool, error) {
 	if err != nil {
 		t.Fatalf("%s: %v", doc, err)
 	}
-	if err := n.Check(decl(e), e.Mode); err != nil {
+	if err := n.Check(decl(e)); err != nil {
 		return false, err
 	}
 	c, err := n.Bind(e)
@@ -100,35 +100,34 @@ func TestFaultsPointAtTheMember(t *testing.T) {
 	e := env(map[string]any{"region": "eu", "pin": "1234"}, map[string]any{"amount": "12.50", "data": map[string]any{"a": 1}}, nil)
 	for _, c := range []struct {
 		name, doc string
-		mode      Mode
 		check     bool // the fault is found by Check, else by Bind
 		want      []string
 	}{
-		{"an undeclared field", `{"field": "nope", "eq": 1}`, ModeFlow, true, []string{"/field unknown_path"}},
-		{"an undeclared slot", `{"field": "region", "eq": {"ref": "$ghost.region"}}`, ModeFlow, true, []string{"/eq/ref unknown_path"}},
-		{"an undeclared referenced field", `{"field": "region", "eq": {"ref": "$actor.ghost"}}`, ModeFlow, true, []string{"/eq/ref unknown_path"}},
-		{"an undeclared step", `{"field": "region", "eq": {"ref": "$steps.calc.region"}}`, ModeFlow, true, []string{"/eq/ref unknown_path"}},
-		{"a Secret field tested", `{"field": "pin", "eq": "1"}`, ModeFlow, true, []string{"/field secret_field"}},
-		{"a Secret reference", `{"field": "region", "eq": {"ref": "$actor.pin"}}`, ModeFlow, true, []string{"/eq/ref secret_field"}},
-		{"a Secret in a list", `{"field": "owner", "in": ["11111111-1111-4111-8111-111111111111", {"ref": "$actor.pin"}]}`, ModeFlow, true, []string{"/in/1/ref secret_field"}},
-		{"a kind that differs", `{"field": "count", "eq": {"ref": "$actor.region"}}`, ModeFlow, true, []string{"/eq/ref kind_mismatch"}},
-		{"now on a string", `{"field": "region", "eq": {"now": "1h"}}`, ModeFlow, true, []string{"/eq kind_mismatch"}},
-		{"a string literal for an int", `{"field": "count", "eq": "5"}`, ModeFlow, true, []string{"/eq kind_mismatch"}},
-		{"a number literal for a string", `{"field": "region", "eq": 5}`, ModeFlow, true, []string{"/eq kind_mismatch"}},
-		{"a range on a string", `{"field": "region", "gt": "a"}`, ModeFlow, true, []string{"/gt kind_mismatch"}},
-		{"an in on an amount", `{"field": "amount", "in": ["1.00"]}`, ModeFlow, true, []string{"/in kind_mismatch"}},
-		{"a decimal over the scale", `{"field": "amount", "eq": 500.001}`, ModeFlow, true, []string{"/eq scale_exceeded"}},
-		{"a JSON field", `{"field": "data", "eq": "x"}`, ModeFlow, true, []string{"/field kind_mismatch"}},
-		{"every fault, not the first", `{"any": [{"field": "nope", "eq": 1}, {"field": "pin", "eq": 1}]}`, ModeFlow, true, []string{"/any/0/field unknown_path", "/any/1/field secret_field"}},
-		{"an object value", `{"field": "amount", "eq": {"ref": "$trigger.data"}}`, ModeFlow, true, []string{"/eq/ref kind_mismatch"}},
-		{"a decimal ref over the scale", `{"field": "amount", "eq": {"ref": "$trigger.amount"}}`, ModeFlow, false, nil}, // 12.50 fits: the control of the next row
+		{"an undeclared field", `{"field": "nope", "eq": 1}`, true, []string{"/field unknown_path"}},
+		{"an undeclared slot", `{"field": "region", "eq": {"ref": "$ghost.region"}}`, true, []string{"/eq/ref unknown_path"}},
+		{"an undeclared referenced field", `{"field": "region", "eq": {"ref": "$actor.ghost"}}`, true, []string{"/eq/ref unknown_path"}},
+		{"an undeclared step", `{"field": "region", "eq": {"ref": "$steps.calc.region"}}`, true, []string{"/eq/ref unknown_path"}},
+		{"a Secret field tested", `{"field": "pin", "eq": "1"}`, true, []string{"/field secret_field"}},
+		{"a Secret reference", `{"field": "region", "eq": {"ref": "$actor.pin"}}`, true, []string{"/eq/ref secret_field"}},
+		{"a Secret in a list", `{"field": "owner", "in": ["11111111-1111-4111-8111-111111111111", {"ref": "$actor.pin"}]}`, true, []string{"/in/1/ref secret_field"}},
+		{"a kind that differs", `{"field": "count", "eq": {"ref": "$actor.region"}}`, true, []string{"/eq/ref kind_mismatch"}},
+		{"now on a string", `{"field": "region", "eq": {"now": "1h"}}`, true, []string{"/eq kind_mismatch"}},
+		{"a string literal for an int", `{"field": "count", "eq": "5"}`, true, []string{"/eq kind_mismatch"}},
+		{"a number literal for a string", `{"field": "region", "eq": 5}`, true, []string{"/eq kind_mismatch"}},
+		{"a range on a string", `{"field": "region", "gt": "a"}`, true, []string{"/gt kind_mismatch"}},
+		{"an in on an amount", `{"field": "amount", "in": ["1.00"]}`, true, []string{"/in kind_mismatch"}},
+		{"a decimal over the scale", `{"field": "amount", "eq": 500.001}`, true, []string{"/eq scale_exceeded"}},
+		{"a JSON field", `{"field": "data", "eq": "x"}`, true, []string{"/field kind_mismatch"}},
+		{"every fault, not the first", `{"any": [{"field": "nope", "eq": 1}, {"field": "pin", "eq": 1}]}`, true, []string{"/any/0/field unknown_path", "/any/1/field secret_field"}},
+		{"an object value", `{"field": "amount", "eq": {"ref": "$trigger.data"}}`, true, []string{"/eq/ref kind_mismatch"}},
+		{"a decimal ref over the scale", `{"field": "amount", "eq": {"ref": "$trigger.amount"}}`, false, nil}, // 12.50 fits: the control of the next row
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			n, err := ParseNode([]byte(c.doc))
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = n.Check(decl(e), c.mode)
+			err = n.Check(decl(e))
 			if len(c.want) == 0 {
 				if err != nil {
 					t.Fatalf("control refused: %v", err)
@@ -328,7 +327,7 @@ func TestCheckAndBindOfTheLargestCondition(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := env(map[string]any{"owner": "11111111-1111-4111-8111-111111111111"}, nil, nil)
-	if err := n.Check(decl(e), ModeFlow); err != nil {
+	if err := n.Check(decl(e)); err != nil {
 		t.Fatal(err)
 	}
 	c, err := n.Bind(e)
@@ -343,7 +342,7 @@ func TestCheckAndBindOfTheLargestCondition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = n.Check(decl(e), ModeFlow)
+	err = n.Check(decl(e))
 	var ce *Error
 	if !errors.As(err, &ce) || len(ce.Faults) != 60 {
 		t.Errorf("60 faults of 60 atoms, got %v", err)
@@ -359,7 +358,7 @@ func TestAStepThatRanIsReadAndOneThatDidNotIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := n.Check(decl(e), ModeFlow); err != nil {
+	if err := n.Check(decl(e)); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
 	if got, err := judge(t, doc, e, map[string]any{"amount": "100.01"}); err != nil || !got {

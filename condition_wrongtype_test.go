@@ -91,7 +91,7 @@ func TestWrongTypedValuesAreErrorsAndNeverPanics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", doc, err)
 		}
-		if err := c.Check(z0.Decl{z0.SubjectSlot: typedInfos()}, z0.ModeFlow); err == nil {
+		if err := c.Check(z0.Decl{z0.SubjectSlot: typedInfos()}); err == nil {
 			t.Errorf("Check accepts %s", doc)
 		}
 	}

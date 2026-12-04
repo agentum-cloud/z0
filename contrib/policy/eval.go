@@ -147,7 +147,7 @@ func (f facts) env(res Resource) z0.Env {
 		request["at"] = at.UTC().Format(time.RFC3339Nano)
 	}
 	field := func(name, kind string) z0.FieldInfo { return z0.FieldInfo{Name: name, Kind: kind} }
-	return z0.Env{At: at, Mode: z0.ModeScope, Slots: map[string]z0.Slot{
+	return z0.Env{At: at, Slots: map[string]z0.Slot{
 		z0.SubjectSlot: {Fields: fieldInfos(res)},
 		"old":          {Fields: fieldInfos(res), Rec: f.old},
 		"new":          {Fields: fieldInfos(res), Rec: f.new},

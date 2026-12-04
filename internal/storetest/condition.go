@@ -92,11 +92,11 @@ func boundConditionMatchesStore(t *testing.T, s model.Store) {
 		if err != nil {
 			t.Fatalf("document %d %s: %v", n, doc, err)
 		}
-		if err := c.Check(map[string][]condition.Field{condition.Subject: decl, "actor": decl}, condition.ModeScope); err != nil {
+		if err := c.Check(map[string][]condition.Field{condition.Subject: decl, "actor": decl}); err != nil {
 			t.Fatalf("document %d %s: Check: %v", n, doc, err)
 		}
 		actor := all[rng.IntN(len(all))]
-		bound, err := c.Bind(condition.Env{At: at, Mode: condition.ModeScope, Slots: slots(actor)})
+		bound, err := c.Bind(condition.Env{At: at, Slots: slots(actor)})
 		if err != nil {
 			t.Fatalf("document %d %s: Bind: %v", n, doc, err)
 		}
