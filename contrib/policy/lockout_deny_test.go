@@ -32,7 +32,7 @@ func TestCheckRunDenyRowsThatRefuseEveryCandidateConfirmerAreALockOut(t *testing
 					tb := tb.(map[string]any)
 					var keep []any
 					for _, r := range tb["rows"].([]any) {
-						if r := r.(map[string]any); r["effect"] != "deny" || r["key"] == "hide" {
+						if r := r.(map[string]any); r["then"].(map[string]any)["effect"] != "deny" || r["key"] == "hide" {
 							keep = append(keep, r)
 						}
 					}

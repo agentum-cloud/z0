@@ -163,7 +163,6 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	ordered := `{"field":"approval_limit","gte":{"ref":"$record.amount"}}`
 	refuse("an order on a string", "allow", `{"field":"team_id","gte":{"ref":"$record.team_id"}}`, "kind_mismatch")
 	refuse("a decimal against a time", "allow", `{"field":"approval_limit","gte":{"ref":"$record.due"}}`, "kind_mismatch")
 	refuse("in with a reference", "allow", `{"field":"approval_limit","in":[{"ref":"$record.amount"}]}`, "/where/in")

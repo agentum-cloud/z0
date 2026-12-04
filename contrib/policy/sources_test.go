@@ -75,7 +75,7 @@ func sDrawCell(rng *rand.Rand, scopes []string) sCell {
 	case 6:
 		x := lPick(rng, scopes...)
 		op := lPick(rng, "has", "lacks")
-		return sCell{"scopes", fmt.Sprintf(`"scopes":{%q:%q}`, op, x), func(p sPrin, _ string) *bool {
+		return sCell{"scopes", fmt.Sprintf(`{"field":"$request.scopes",%q:%q}`, op, x), func(p sPrin, _ string) *bool {
 			in, known := sMem(p.scopes, x)
 			if !known {
 				return nil
@@ -85,7 +85,7 @@ func sDrawCell(rng *rand.Rand, scopes []string) sCell {
 	}
 	x := lPick(rng, "bot", "other")
 	op := lPick(rng, "has", "lacks")
-	return sCell{"via", fmt.Sprintf(`"via":{%q:%q}`, op, x), func(p sPrin, _ string) *bool {
+	return sCell{"via", fmt.Sprintf(`{"field":"$actor.via",%q:%q}`, op, x), func(p sPrin, _ string) *bool {
 		in, known := sMem(p.via, x)
 		if !known {
 			return nil
@@ -110,10 +110,10 @@ func sDrawDom(rng *rand.Rand, col string, dom []string) sCell {
 	switch op := lPick(rng, "eq", "in", "ne"); op {
 	case "eq":
 		x := lPick(rng, dom...)
-		members, when = []string{x}, fmt.Sprintf(`%q:{"eq":%q}`, col, x)
+		members, when = []string{x}, fmt.Sprintf(`{"field":"$request.%s","eq":%q}`, col, x)
 	case "in":
 		members = []string{dom[rng.IntN(len(dom))], dom[rng.IntN(len(dom))]}
-		when = fmt.Sprintf(`%q:{"in":%s}`, col, jl(slices.Compact(slices.Sorted(slices.Values(members)))))
+		when = fmt.Sprintf(`{"field":"$request.%s","in":%s}`, col, jl(slices.Compact(slices.Sorted(slices.Values(members)))))
 	default:
 		x := lPick(rng, dom...)
 		for _, d := range dom {
@@ -121,7 +121,7 @@ func sDrawDom(rng *rand.Rand, col string, dom []string) sCell {
 				members = append(members, d)
 			}
 		}
-		when = fmt.Sprintf(`%q:{"ne":%q}`, col, x)
+		when = fmt.Sprintf(`{"field":"$request.%s","ne":%q}`, col, x)
 	}
 	return sCell{col, when, func(p sPrin, _ string) *bool {
 		v, ok := read(p)

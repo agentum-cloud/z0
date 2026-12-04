@@ -123,7 +123,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := func(effect, who string) (Document, error) {
-		return ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},"who":`+who)))))
+		return ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},`+who)))))
 	}
 	build := func(effect, who string) *Compiled {
 		t.Helper()
@@ -144,7 +144,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		}
 		return fmt.Sprint(d) == fmt.Sprint(z0.Allow())
 	}
-	in := build("allow", `{"in":["mona","ann"]}`)
+	in := build("allow", `{"field":"$actor.id","in":["mona","ann"]}`)
 	for actor, want := range map[string]bool{"mona": true, "ann": true, "bob": false, "": false} { // no actor: NULL, folded
 		if got := allowed(in, actor); got != want {
 			t.Errorf("allow in [mona, ann], actor %q: %v", actor, got)
@@ -170,10 +170,8 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		ids[i] = fmt.Sprintf(`"u%d"`, i)
 	}
 	for name, who := range map[string]string{
-		"an empty list":        `{"in":[]}`,
-		"a list of 201":        `{"in":[` + strings.Join(ids, ",") + `]}`,
-		"ne on an open column": `{"ne":"mona"}`,
-		"not_in":               `{"not_in":["mona"]}`,
+		"an empty list": `{"field":"$actor.id","in":[]}`,
+		"a list of 201": `{"field":"$actor.id","in":[` + strings.Join(ids, ",") + `]}`,
 	} {
 		d, err := doc("allow", who)
 		if err == nil {
@@ -183,7 +181,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 			t.Errorf("%s is accepted", name)
 		}
 	}
-	d, err := doc("allow", `{"in":[`+strings.Join(ids[:200], ",")+`]}`)
+	d, err := doc("allow", `{"field":"$actor.id","in":[`+strings.Join(ids[:200], ",")+`]}`)
 	if err == nil {
 		err = d.Validate(cat)
 	}

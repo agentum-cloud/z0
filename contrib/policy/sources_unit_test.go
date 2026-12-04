@@ -267,11 +267,27 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 	}
 	// an absent source: the visitor has no token, no scopes, no chain
 	for _, cell := range []string{`{"field":"$request.token","eq":"access"}`, `{"field":"$request.token","ne":"key"}`, `{"field":"$request.scopes","has":"items:read"}`, `{"field":"$request.scopes","lacks":"items:read"}`, `{"field":"$actor.via","lacks":"bot"}`, `{"field":"$actor.via","has":"bot"}`} {
-		if _, ok := atoms(cell+","+status, false, guest, Credential{}); ok {
-			t.Errorf("%s: an allow row on an absent source is kept", cell)
-		}
-		if f, ok := atoms(cell+","+status, true, guest, Credential{}); !ok || !reflect.DeepEqual(f, base) {
-			t.Errorf("%s: a deny row on an absent source must fire (kept %v)", cell, ok)
+		// judged on records, with the source NULL: an allow row is never true (NULL AND x is never true); a deny row fires where its record cell
+		// is not false (NULL AND true is NULL, NULL AND false is false)
+		for rec, fires := range map[string]bool{"open": true, "closed": false} {
+			for _, deny := range []bool{false, true} {
+				eff, rows := "allow", []string{rowJSON("a", "allow", cell+","+status)}
+				if deny {
+					eff = "deny"
+					rows = []string{rowJSON("ok", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", eff, cell+","+status)}
+				}
+				d, err := ParseDocument([]byte(srcDoc(rows...)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				a, err := d.EvalWith(itemCatalogue(t), nil, guest, Credential{}, map[string]any{"status": rec})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := deny && !fires; a.Allow != want {
+					t.Errorf("%s on an absent source, record %s, %s row: allowed %v, want %v", cell, rec, eff, a.Allow, want)
+				}
+			}
 		}
 	}
 }
