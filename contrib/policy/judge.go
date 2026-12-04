@@ -37,7 +37,6 @@ type compiledTable struct {
 
 func (j *judge) rules(resource string) z0.Rule {
 	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-		req.Resource = resource
 		if activationStep(req, req.New) { // judged as the move it is a step of, which the table in force before it allowed
 			return z0.Allow(), nil
 		}
