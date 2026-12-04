@@ -36,12 +36,12 @@ func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
 }
 
 type pbWorld struct {
-	t                   *testing.T
-	fail                error
+	t                          *testing.T
+	fail                       error
 	refuse, deny, scope, table atomic.Bool
-	ids                 map[string][]string
-	rs                  []model.Resource
-	serve               func(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder
+	ids                        map[string][]string
+	rs                         []model.Resource
+	serve                      func(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder
 }
 
 type pbStore struct {
