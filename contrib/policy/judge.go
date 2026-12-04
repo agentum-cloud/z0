@@ -50,14 +50,26 @@ func (j *judge) rules(resource string) z0.Rule {
 		if err != nil || p == nil || p.closed != "" {
 			return z0.Deny(), err
 		}
+		in.told, _ = ctx.Value(refusalKey{}).(*refusal)
 		return p.answer(rd, in, req, CredentialFrom(ctx))
 	}
 }
 
 // source is the decision table that judges a resource: its name and the id of its version in force.
-type source struct{ decision, version string }
+type source struct {
+	decision, version string
+	told              *refusal // nil but in a question of [judge.routes]: z0.Allowed says no row, so the table tells it here
+}
+
+// refusal is what the table said of the request it refused.
+type refusal struct{ decision, row, code, version string }
+
+type refusalKey struct{}
 
 func (s source) refuse(row, code string) z0.Decision {
+	if s.told != nil {
+		*s.told = refusal{s.decision, row, code, s.version}
+	}
 	return z0.Refuse(s.decision, row, code, s.version)
 }
 
@@ -75,7 +87,7 @@ func (j *judge) inForce(rd z0.Reader, resource string) (source, *plan, error) {
 	if err != nil || !found || v["status"] != StatusActive || v["decision_id"] != ds[0]["id"] {
 		return source{}, nil, err
 	}
-	return source{str(ds[0], "name"), id}, j.compiled(resource, v["table"]), nil
+	return source{decision: str(ds[0], "name"), version: id}, j.compiled(resource, v["table"]), nil
 }
 
 // compiled is the plan of the table of resource against the running catalogue. A table that names what the catalogue lacks gives a closed

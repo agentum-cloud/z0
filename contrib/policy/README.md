@@ -103,8 +103,9 @@ checked needs `decisions:evaluate`). It is not on `/mcp`, `/batch` or in `/opena
 `row` is the key of the row that decided, or `default`. A table that cannot be computed (an input the body lacks, a row that cannot
 be judged and could change the result, a table the app no longer reads, no version in force) is 422 `undetermined` with `decision`,
 `version_id` and `row`, and one log line. On the version in force a permission table answers what the request itself would for a write
-that changes nothing but what its move sets. Two limits: `$request.writers` is not read, so a row on it cannot be judged here; and the
-refusal of a caller who may not evaluate is a plain 403.
+that changes nothing but what its move sets. One limit: `$request.writers` is not read, so a row on it cannot be judged here. A caller
+who may not evaluate gets the 403 of any refusal of a table, with `decision` and `row` of the table of `decision` (404 when the decision
+is not theirs to get).
 
 Grant `evaluate` only to who may learn the outputs. On the version in force the computed inputs of the table read data as the real request
 does, with values the caller supplies for a value table: those reads are not filtered by what the caller may see, so an answer can tell

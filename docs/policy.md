@@ -34,7 +34,7 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
 - `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
 - `z0.Refuse(decision, row, code, versionID)` (Experimental) refuses and says why, for a rule that reads a decision table. The 403, over REST,
   `/batch` and `/mcp`, is the problem with `code` (`forbidden`, or `undetermined` when the table could not be computed; any other
-  is answered as `forbidden`), `decision` and `row`, and one line of the log (`z0: refused`) names the resource, the request id,
+  is answered as `forbidden`; `evaluate` of contrib/policy answers `undetermined` with 422), `decision` and `row`, and one line of the log (`z0: refused`) names the resource, the request id,
   the table, the row and `version_id` (`versionID`, the version of the table; the client never sees it). The client sees `decision`
   and `row` as they are: they are public text, never a value of a record or of an input. A write to a record the actor cannot get is still 404, a visitor still 401, and `z0.Allowed` says only no.
   Row keys and table names are therefore text for the caller to read: name a deny row for what the caller must do

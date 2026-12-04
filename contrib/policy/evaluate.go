@@ -89,7 +89,8 @@ func (j *judge) routes(next http.Handler) http.Handler {
 			notFound(w)
 			return
 		}
-		err = z0.Allowed(r.Context(), z0.Request{Resource: "decision", Op: z0.OpPatch, Move: "evaluate", Old: ev.decision, New: ev.decision}, p)
+		why := &refusal{}
+		err = z0.Allowed(context.WithValue(r.Context(), refusalKey{}, why), z0.Request{Resource: "decision", Op: z0.OpPatch, Move: "evaluate", Old: ev.decision, New: ev.decision}, p)
 		if failed(w, err) {
 			return
 		}
@@ -99,6 +100,9 @@ func (j *judge) routes(next http.Handler) http.Handler {
 			case failed(w, seen):
 			case seen != nil:
 				notFound(w)
+			case why.decision != "": // a closed resource has no table to name
+				slog.WarnContext(r.Context(), "evaluate: refused", "decision", why.decision, "row", why.row, "version_id", why.version)
+				problem(w, http.StatusForbidden, why.code, "not allowed", map[string]any{"decision": why.decision, "row": why.row})
 			default:
 				problem(w, http.StatusForbidden, "forbidden", "not allowed", nil)
 			}

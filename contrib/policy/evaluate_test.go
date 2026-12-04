@@ -314,6 +314,7 @@ func TestEvaluateValueTable(t *testing.T) {
 }
 
 // A version_id is computed only for a caller who may get that version: one hidden from them answers as one that is not there.
+
 func TestEvaluateAVersionTheCallerCannotGet(t *testing.T) {
 	a := newJudged(t)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))+","+
@@ -333,4 +334,21 @@ func TestEvaluateAVersionTheCallerCannotGet(t *testing.T) {
 	if status != 404 || none != 404 || !reflect.DeepEqual(got, missing) {
 		t.Errorf("a version the caller cannot get: %d %v, one that is not there: %d %v", status, got, none, missing)
 	}
+}
+
+// The 403 of who may not evaluate says what every refusal of a table says: the table of decision and its row.
+func TestEvaluateRefusalNamesTheRow(t *testing.T) {
+	a := newJudged(t)
+	access, _ := a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
+	refused := func(row string) {
+		t.Helper()
+		status, got := a.evaluated("bot", access, `{}`)
+		if status != 403 || got["code"] != "forbidden" || got["decision"] != "decision-access" || got["row"] != row || got["version_id"] != nil {
+			t.Errorf("%d %v, want a 403 of decision-access, row %s", status, got, row)
+		}
+	}
+	refused("default")
+	a.put(access, "no bots", permTable("", row("all", "allow", actionIn(crud+`,"evaluate"`))+","+
+		row("no-bots", "deny", `{"all":[`+actionIn(`"evaluate"`)+`,{"field":"$request.kind","eq":"agent"}]}`)))
+	refused("no-bots")
 }
