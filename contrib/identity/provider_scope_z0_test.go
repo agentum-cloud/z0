@@ -5,10 +5,12 @@ package identity_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -47,6 +49,9 @@ func TestAClientTokenIsHeldToItsScopesByZ0_RESTAndMCP(t *testing.T) {
 		}
 		defer func() { _ = cs.Close() }()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "run", Arguments: map[string]any{"href": "/notes", "control": "create", "input": map[string]any{"name": name}}})
+		if e, ok := errors.AsType[*jsonrpc.Error](err); ok { // the 403 of /mcp: the problem is the data of the error
+			return e.Message + " " + string(e.Data)
+		}
 		if err != nil || len(res.Content) == 0 {
 			t.Fatalf("run over MCP: %v %v", res, err)
 		}
