@@ -20,7 +20,7 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Options(),
 ## Install the tables
 
 The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (fifteen, from 20261129 to 20261207000000). Copy them into your migration directory under names that sort **after** the
+`fs.FS` with the SQL files (eighteen, from 20261129000000 to 20261210000000). Copy them into your migration directory under names that sort **after** the
 migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
 `examples/identity/z0/migrations` is a directory made that way. The tables:
 
@@ -35,7 +35,7 @@ identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uui
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
 identity.client_metadata (url text PRIMARY KEY, name, redirect_uris jsonb, scopes, fetched_at, expires_at, stale_until, requester)   -- the cache of the client metadata documents
 identity.registration (client_id text PRIMARY KEY, requester text)   -- the address that registered a client (the limit per address)
-identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, confirmed_at, created_at)   -- the TOTP secret, sealed
+identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, confirmed_at, created_at, failures)   -- the TOTP secret, sealed
 identity.recovery   (user_id uuid, digest bytea, used_at, PRIMARY KEY (user_id, digest))   -- the recovery codes, as SHA-256
 ```
 
@@ -69,7 +69,7 @@ refused.** Accepting them needs NFC and a decision on punycode; it is left until
 argon2id, the OWASP floor `m=19456 t=2 p=1`, 16 bytes of salt, 32 of key, as a PHC string in `identity.password.hash`. The parameters are
 constants, not options. A stored hash is read with the parameters it carries, but only inside ceilings (memory 1 GiB, time 10,
 threads 16, salt and key sizes bounded): a hostile string is refused without being computed. A good login with a hash made with other
-parameters writes a new one (compare-and-swap, in a transaction of its own). A password is 8 to 1024 **bytes**, with no composition rule.
+parameters writes a new one (compare-and-swap, in a transaction of its own). A new password has at least 8 **characters**, at most 1024 bytes, no composition rule, and is not one of the 3000 most common ones.
 The hash is made before any transaction (a retried transaction would repeat it), at most 8 at a time; a request that finds no free slot in a
 second answers 503. An unknown email, a user with no password and a disabled user verify a dummy hash: same answer, same time class.
 
@@ -202,7 +202,7 @@ and `/email`, and the same for an address that has no user. A later send never c
 - `POST /otp` `{"email","purpose":"verify"|"reset"}`: 202 `{"challenge","expires_in"}` for **every** address. Only a user who can use
   the code gets the mail (`verify`: an unverified user; `reset`: any live user); for any other address the same row is made with no
   user, so no code can complete it. A verify code can never log in a user who is verified.
-- `POST /otp/verify` `{"challenge","email","purpose","code"}` and, for a reset, `"password"` (8 to 1024 bytes): ONE statement counts and
+- `POST /otp/verify` `{"challenge","email","purpose","code"}` and, for a reset, `"password"` (a new one: see Passwords): ONE statement counts and
   judges the guess (at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose). Every
   refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
   `verify` marks the address verified and answers a login (200 with a pair of tokens, method `email`; 401 `mfa_required` for a user with a second factor); `reset` sets the password, verifies
@@ -228,6 +228,9 @@ password) keeps the password: that is the honest path. A reset replaces the pass
 
 TOTP and recovery codes, asked on every path that ends in a login. The routes, the answers, `amr`, the written deviations and `z0identity mfa reset` are in
 [docs/identity.md](../../docs/identity.md#the-second-factor).
+
+The operator's commands beside it are `z0identity session end --email ADDRESS` (ends every session of a person) and `z0identity kek rewrap` (after a change
+of the key encryption key); both, the lockout, the security events and the cryptographic inventory are in [docs/identity.md](../../docs/identity.md).
 
 ## The throttle
 

@@ -135,12 +135,16 @@ func sender(_ context.Context, m identity.Message) error {
 		subject, what = "Verify your email address", "Your code to verify your email address"
 	case "reset":
 		subject, what = "Reset your password", "Your code to reset your password"
+	case "factor_locked":
+		subject, what = "Your authenticator is locked", "Too many wrong codes: sign in with a recovery code. If it was not you, change your password"
 	}
 	body := what + "\r\n"
 	if m.Code != "" {
 		body = fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n", what, m.Code, int(m.ExpiresIn.Minutes()))
 	}
-	body += "If you did not ask for this, ignore this message.\r\n"
+	if m.Purpose != "factor_locked" { // that one is a warning, not something to ignore
+		body += "If you did not ask for this, ignore this message.\r\n"
+	}
 	msg := "From: noreply@example.test\r\nTo: " + m.To + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
 	return smtp.SendMail(addr, nil, "noreply@example.test", []string{m.To}, []byte(msg))
 }

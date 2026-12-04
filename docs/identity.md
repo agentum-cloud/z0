@@ -45,7 +45,7 @@ over 16 KiB), 400 `invalid_body` (not one JSON object, or data after it), 400 `i
 
 | Route | Takes | Answers |
 |---|---|---|
-| `POST /signup` | `{email, password}` (8 to 1024 bytes) | 202 `{challenge, expires_in}`, the same for a new address and a taken one; 404 when `SignupOpen` is off. A new user is unverified and gets a verify code; the owner of a taken address gets a mail with no code |
+| `POST /signup` | `{email, password}` (a new password: see "Passwords") | 202 `{challenge, expires_in}`, the same for a new address and a taken one; 404 when `SignupOpen` is off. A new user is unverified and gets a verify code; the owner of a taken address gets a mail with no code |
 | `POST /otp` | `{email, purpose: verify or reset}` | 202 `{challenge, expires_in}` for every address; only a user who can use the code gets the mail |
 | `POST /otp/verify` | `{challenge, email, purpose, code}`, and `password` for a reset | `verify` and `reset` answer 200 with a login, or 401 `mfa_required` for a user with a second factor (see "The second factor"); `change` answers 204. 401 `invalid_code` for every refusal (wrong, used, expired, other address or purpose); 409 `email_taken` for a change |
 | `POST /login` | `{email, password}` | 200 `{access_token, token_type, expires_in, refresh_token, scope}`; 401 `mfa_required` for a user with a second factor, only after a right password; 401 `invalid_credentials`, the same for a wrong password, an unknown email, a disabled user and an unverified one |
@@ -55,12 +55,12 @@ over 16 KiB), 400 `invalid_body` (not one JSON object, or data after it), 400 `i
 | `POST /password` | Bearer access token; `{current?, new}` | 204, and the user's other sessions end. 403 `login_required` (with a `WWW-Authenticate` step-up challenge) when there is no `current` and the login is older than 10 minutes; 403 `invalid_credentials` for a wrong `current`, even with a fresh login; 403 for a key; 401 `unauthorized` for a dead token |
 | `POST /email` | Bearer access token; `{email, current?}` | 202 `{challenge, expires_in}`, the same for a free and a taken address; the code goes to the new address and `POST /otp/verify` with purpose `change` finishes it (204). Refused as `/password` is: `login_required`, `invalid_credentials`, 401 |
 | `GET /sessions` | Bearer access token of a login | 200 `{sessions: [{id, created_at, last_used_at, auth_time, amr, expires_at, type, current}]}`: the caller's own live sessions, the logins of the API (`type` `login`) and the browser sessions of the pages (`type` `browser`), newest first, at most 100 (no paging); `current` is true for the session of the token that asks (a browser session is never the current one of a bearer). 403 for a key; 401 for a dead token |
-| `DELETE /sessions/{id}` | Bearer access token of a login | 204: the session (its refresh token and its access tokens, or its cookie) ends, the current one included (a logout of this device). 404 `not_found` for another user's id, an unknown one, an ended one and a malformed one, all the same answer; 403 for a key; 401 for a dead token |
+| `DELETE /sessions/{id}` | Bearer access token of a login | 204: the session (its refresh token and its access tokens, or its cookie) ends, the current one included (a logout of this device). Ending any session but the caller's own current one needs a login of the last 10 minutes: else 403 `login_required` (ASVS V7.5.2), on the account page's sign-out of a session too. 404 `not_found` for another user's id, an unknown one, an ended one and a malformed one, all the same answer; 403 for a key; 401 for a dead token |
 | `GET /apps` | Bearer access token of a login (with `Config.Issuer`) | 200 `{apps: [{id, client_id, name, host, source, scopes, consent_kind, granted_at, first_used_at, last_used_at}]}`: the applications the caller consented to, one row for each client, newest first, at most 100. `id` is the id of the grant; `name` is what the client calls itself; `host` is where it is (the host of its identifier when that is an address, else of its first redirect address); `first_used_at` and `last_used_at` come from the tokens still kept. 403 for a key, a token issued to a client or a caller the rows of `oauth_grant` do not let list; 401 for a dead token |
 | `DELETE /apps/{id}` | Bearer access token of a login | 204: the grant ends and every token of it, the codes included, in one transaction. 404 `not_found` for another person's grant, an unknown one, an ended one and a malformed id, all the same answer; 403 as `GET /apps` |
 
 A **session** is the family of tokens one login made; a refresh stays in it. It is live while any of its tokens, access or refresh, is neither revoked nor expired; the list and `DELETE` use that one rule. It is read from the token table, and nothing about the client is kept: no address and no user agent, so there is no personal data to list, and a label for a device (what the person would
-recognise a lost laptop by) is a later addition. `DELETE /sessions/{id}` is `POST /revoke` on that family, for the caller's own only. Keys are not sessions and `DELETE` does not touch them.
+recognise a lost laptop by) is a later addition. `DELETE /sessions/{id}` is `POST /revoke` on that family, for the caller's own only. Keys are not sessions and `DELETE` does not touch them. The operator ends every session of a person (each login, each browser session and the tokens applications hold for them; keys and consents stay) with `DATABASE_URL=... z0identity session end --email ADDRESS` or `identity.EndSessions`; it logs the operating-system user. No route ends another user's sessions.
 
 With rows of `api_key` in force that give a person their own keys (docs/policy.md, "The first policy"), `GET /api_keys`, `GET /api_keys/{id}`,
 and `PATCH` of `name` and `DELETE` with the scope `identity:keys`, are your own keys; the API makes no key. The user's own record is closed under the policy engine: a row would have to compare the record's `id` with the actor, which a row cannot do yet (an owner-only row matches `created_by`, and the module writes `users` with its own SQL and no `created_by`), so an app that needs `GET /users/{me}` says it with its own `WithRules`, as `examples/identity` does, and `users` cannot be listed, created, changed or deleted through the API. With no policy these resources are closed: the module has no rule of its own. The public routes are described in `/openapi.json` (with a token, like every path under `WithAuth`); `/keys`,
@@ -74,17 +74,18 @@ no browser session until the second step. Only a person's own login manages a fa
 
 | Route | Takes | Answers |
 |---|---|---|
-| `GET /mfa` | Bearer access token of a login | 200 `{totp: "none", "pending" or "on", recovery_left}` |
+| `GET /mfa` | Bearer access token of a login | 200 `{totp: "none", "pending" or "on", recovery_left, locked}` |
 | `POST /mfa/totp` | the same, a login of the last 10 minutes or `{current}` (the password) | 201 `{secret, uri}` (base32 and `otpauth://`), shown once; the factor is **unconfirmed** and stops nothing; a new call replaces it. 409 `mfa_enabled` when one is on; 404 `no_such_path` without `WithKeyEncryptionKey` |
 | `POST /mfa/totp/confirm` | the same token, `{code}` | 200 `{recovery_codes}`, shown once: the factor is on. The factor must be less than 10 minutes old. 403 `invalid_code` for a wrong code |
 | `POST /mfa/recovery` | a login of the last 10 minutes or `{current}`, made **with** the second factor (`amr` has `mfa`) | 200 `{recovery_codes}`: a new set, the old one is gone; 403 `mfa_login_required`; 409 `mfa_not_enabled` |
-| `DELETE /mfa` | a login of the last 10 minutes or `{current}`, and `{code}` or `{recovery_code}` | 204: the factor and its codes are gone |
-| `POST /login/mfa` | no token; `{challenge, code}` or `{challenge, recovery_code}` | 200 the login (as `/login`); 401 `invalid_code` for every refusal (wrong, used, expired or unknown challenge or code); 429 |
+| `DELETE /mfa` | a login of the last 10 minutes or `{current}`, and `{code}` or `{recovery_code}` | 204: the factor and its codes are gone; 403 `invalid_code`, or `factor_locked` while locked |
+| `POST /login/mfa` | no token; `{challenge, code}` or `{challenge, recovery_code}` | 200 the login (as `/login`); 401 `invalid_code` for every refusal (wrong, used, expired or unknown challenge or code), `factor_locked` for a TOTP code of a locked factor; 429 |
 
 - **The challenge.** `401` `mfa_required` is a problem with `challenge` and `expires_in` (300). It gives one login, dies after 5 wrong codes, 5 minutes, a reset of the
   password or a disabled user. A new password login makes a new challenge but does not reset the throttle: attempts are counted by the account, before the code is judged.
 - **A code works once**: a time step is accepted once and never one before it, and a recovery code (128 bits, stored as its SHA-256) once. The step is taken from
   the clock of the database.
+- **The lockout** (RFC 4226 7.2). Every TOTP code that was compared and refused (a right code of a spent step too) counts, at the second step and at the remove; a success by a TOTP or a recovery code starts the count again; a wrong recovery code and a sealed secret that does not open count nothing. At `identity.mfa.max_failures` (setting: 100 by default, 1 to 100, live, high impact) no TOTP code is judged: `factor_locked` ("use a recovery code"), and `locked` in `GET /mfa`. The refusal that reaches the cap still answers `invalid_code`; it sends the `Sender` a `factor_locked` message, once, and logs `mfa_locked`. The way back is a recovery code or `z0identity mfa reset`; a password reset does not unlock. A lowered cap locks with no notice.
 - **The pages.** An enrolled user who gives a right password at `/login` gets the page `mfa` (ids `code`, `submit_button`; one field for a code of 6 digits or a recovery code), which posts
   `request`, `csrf`, `challenge` and `code` to `POST /mfa` at the host root. A `WithPageHandler` renders it too: `Page.Name` is `mfa` and `Page.Challenge` is posted back.
 - **What the login says** (`amr`, RFC 8176): a password `["pwd"]`, a code of a mail `["email"]`, with the second factor `["pwd","otp","mfa"]` or `["email","otp"]`. A recovery
@@ -95,7 +96,7 @@ no browser session until the second step. Only a person's own login manages a fa
   and its recovery codes; a reset still revokes every token and then answers `mfa_required`.
 - **A lost authenticator**: a recovery code. Both lost: `z0identity mfa reset --email ADDRESS` (the database credentials, as `user add`; it logs the operating-system user). There is no HTTP route for it.
   It ends no session and no key, and a lost authenticator is often a lost device: the person then resets the password (`/otp/request` with purpose `reset`: every token,
-  browser session and key of the user is revoked), or ends sessions one by one with `DELETE /sessions/{id}` (keys stay). No command of the operator ends them.
+  browser session and key of the user is revoked), or the operator runs `z0identity session end --email ADDRESS` (keys stay).
 - **Without `WithKeyEncryptionKey`** nobody can enrol; an enrolled user is still asked, and a recovery code works.
 
 Written deviations:
@@ -112,14 +113,14 @@ A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnver
 The module renders and sends no mail. It calls `Config.Sender`, `func(ctx, identity.Message) error`, with `To`, `Purpose`, `Code`, `ExpiresIn` and `Locale` (the `Accept-Language` of the request).
 
 - `verify` and `reset` carry an 8-digit `Code`, valid 10 minutes. The text **must say what the code is for and end with "if you did not ask for this, ignore this message"**: anyone can make the module send a code to any address, and that line is what stops the owner from reading it out to a stranger.
-- `account_exists` (someone signed up with your address), `password_changed` and `email_changed` (sent to the old address) carry no code.
+- `account_exists` (someone signed up with your address), `password_changed`, `email_changed` (sent to the old address) and `factor_locked` (too many wrong second-factor codes: use a recovery code, and change the password if it was not you) carry no code.
 - It runs in a goroutine after the commit that made the code, with a one-minute limit, at most 64 at once (a message past that is dropped and logged). The answer to the client never waits for it. An error or a panic is logged without the code or the address. A crash loses one mail and the user asks again; queue inside your `Sender` if you need more. Never log or store `Code`.
 - With no `Sender`, no code is sent and no one can verify.
 - A `Sender` over `net/smtp` that sends to a local Mailpit (a web inbox, no account anywhere) is in `examples/identity`.
 
 ## Throttle
 
-Every attempt of a password route is counted before the password is checked, a good one too: a pair (email, address) 5 per 15 minutes, an address 50 per 15 minutes, an
+A request of `/token` (a refused refresh) or `/revoke` (one that ends nothing) that names no client is counted by the address, in one bucket the two share: `identity.token.address_rate` (setting: 1000 per `identity.throttle.window` by default, 10 to 100000, live, high impact); past it the refusal is 429, and a request that refreshes or revokes is never refused. Every attempt of a password route is counted before the password is checked, a good one too: a pair (email, address) 5 per 15 minutes, an address 50 per 15 minutes, an
 account 100 per hour (charged only for an attempt that passed the first two). Sends of a code are limited per pair (5 per hour), per email (20 per hour) and per address (50
 per 15 minutes), and a guess at a code per pair (5). The address is `RemoteAddr`; behind a proxy set `Config.TrustedProxies`, or every client shares one. A refused attempt costs no
 hash, but still writes rows, so put an ordinary rate limiter in front of the routes.
@@ -148,19 +149,19 @@ path of an agent: a user logs in, `POST /keys` with the scopes the agent needs, 
 
 Set `Config.Issuer` (an https address, a path allowed, no query, fragment or trailing slash; http only for localhost) and give `WithKeyEncryptionKey` 32 random bytes kept outside the database (an environment variable, a file, a secret manager): the module refuses to start with an Issuer and no key, and has no default. The module's `Resources()` then includes `SigningKey{}` (a schema list that names the resources by hand adds `identity.SigningKey{}`): run `migrate diff`, then copy `20261203000003_identity_signing_keys.sql` and `20261203000004_identity_signing_keys_index.sql` in after it (the second is `atlas:txmode none`: it creates its index CONCURRENTLY) and run `migrate hash`. Give `id.Issuer()` to `z0.WithAuth`: the RFC 9728 document then names it, and a client reads its RFC 8414 document at `/.well-known/oauth-authorization-server` (for an issuer with a path, at that name inserted between the host and the path, and at the issuer followed by the name).
 
-- **Keys.** The first start makes one RS256 key (2048 bits; `WithSigningAlgorithms("RS256", "ES256")` adds an ES256 one). Replicas that start together make one: a unique index allows one active and one next key for each algorithm. The private key is sealed with AES-256-GCM, a fresh nonce for each row, the kid and algorithm as additional data (a row moved to another kid does not open); only `public_jwk` is readable through the API, the rows of the policy decide who may read it, and no write comes through the API. The kid is the RFC 7638 thumbprint of the public key. A signature is `Module.Sign(ctx, claimsJSON, typ)`.
+- **Keys.** The first start makes one RS256 key (3072 bits, ASVS V11.2.3; a 2048 bit key made before stays good and leaves by the normal rotation; `WithSigningAlgorithms("RS256", "ES256")` adds an ES256 one). Replicas that start together make one: a unique index allows one active and one next key for each algorithm. The private key is sealed with AES-256-GCM, a fresh nonce for each row, the kid and algorithm as additional data (a row moved to another kid does not open); only `public_jwk` is readable through the API, the rows of the policy decide who may read it, and no write comes through the API. The kid is the RFC 7638 thumbprint of the public key. A signature is `Module.Sign(ctx, claimsJSON, typ)`.
 - **Rotation.** `AddNextKey(ctx, alg)` makes a key and lists it in the JWKS as next; `Rotate(ctx, alg)` makes it active and the old active key retired in one transaction, and refuses (`ErrKeyNotPublished`) until the next key has been published for the setting `identity.keys.jwks_max_age` (default 10 minutes), the time clients and resource servers had to fetch it. A retired key stays in the JWKS for `identity.keys.retired_window` (default 24 hours: at least the life of the longest token it signed) and then leaves it; its row stays. Both settings are high impact. The key encryption key is changed as written under "Changing the key encryption key".
 - **The JWKS** is `GET {origin}/.well-known/jwks.json`: the active, next and retired-in-window keys as public JWKs, never a private member.
 - **The RFC 8414 document** names only what a client can use now: the issuer, `jwks_uri` and the scopes the application declared (not `identity:keys`, which mints API keys). It lists `authorization_endpoint` and `token_endpoint` with the response type `code`, the grant types `authorization_code` and `refresh_token`, `S256` as the only challenge method, the three authentication methods of a client and `authorization_response_iss_parameter_supported`: what the provider serves, and no more: `registration_endpoint` only while `identity.registration.enabled` is on and `client_id_metadata_document_supported: true` only while `identity.client_metadata.enabled` is on (the document is made for each request, so both follow the settings; a cache may keep a copy for five minutes).
-- **The first user.** A closed application has nobody who may sign up: `echo "$PASSWORD" | DATABASE_URL=... go run github.com/agentum-cloud/z0/contrib/identity/cmd/z0identity user add --email you@example.com --password-stdin` makes a user with a verified address and that password (8 to 1,024 bytes; read from standard input, never an argument), refuses an address that is taken, and prints the id and the address. It writes through the database like `policy force-activate`: whoever holds the credentials may run it. `key add-next` and `key rotate` (also `--alg ES256`) need `Z0_IDENTITY_KEK` (64 hex digits) and `Z0_IDENTITY_ISSUER`.
+- **The first user.** A closed application has nobody who may sign up: `echo "$PASSWORD" | DATABASE_URL=... go run github.com/agentum-cloud/z0/contrib/identity/cmd/z0identity user add --email you@example.com --password-stdin` makes a user with a verified address and that password (a new password as under "Security notes"; read from standard input, never an argument), refuses an address that is taken, and prints the id and the address. It writes through the database like `policy force-activate`: whoever holds the credentials may run it. `key add-next` and `key rotate` (also `--alg ES256`) need `Z0_IDENTITY_KEK` (64 hex digits) and `Z0_IDENTITY_ISSUER`.
 
 ### Changing the key encryption key
 
 The key seals two things: the private signing keys and the TOTP secrets (also without an Issuer). A module seals with the key of `WithKeyEncryptionKey` and opens with it and with those of `WithPreviousKeyEncryptionKeys`; a row does not say which sealed it.
 
 1. Copy `20261210000000_identity_kek_rewrap.sql` of `identity.Migrations()` in, run `migrate hash` and apply it: it lets a sealed private key be written again.
-2. With more than one replica, first deploy all of them with the old key as the key and the new one as previous, so that each can open what any other seals during the next step.
-3. Deploy with the new key as the key and the old one as previous. A module reads both variables itself: the options take bytes.
+2. With more than one replica, first deploy all of them (every instance that reads the database, readers included: one that only signs or only verifies too) with the old key as the key and the new one as previous, so that each can open what any other seals during the next step.
+3. Deploy every instance, readers included, with the new key as the key and the old one as previous. A module reads both variables itself: the options take bytes.
 4. When no running module seals with the old key any more, run `z0identity kek rewrap` with `DATABASE_URL`, `Z0_IDENTITY_KEK` (the new key) and `Z0_IDENTITY_KEK_PREVIOUS` (the old ones, comma-separated), or call `identity.Rewrap`. It seals again every row that an old key sealed, retired and deleted signing keys and unconfirmed factors included, 100 rows to a SERIALIZABLE transaction, and may run again after an interruption.
 5. Check: run it once more without `Z0_IDENTITY_KEK_PREVIOUS`. `kek rewrap: 0 re-sealed, 0 open with no key given` and exit status 0 say every row opens with the new key alone.
 6. Deploy without the previous key. Keep the old key for as long as a backup sealed with it may be restored.
@@ -169,7 +170,7 @@ A row that opens with no key given (another key, a row copied from another place
 
 ## The authorization server
 
-With `Config.Issuer` set the module is an OAuth 2.1 authorization server for the clients an operator registered: the authorization code grant with PKCE (S256 only; `plain` is refused for every client), the refresh grant, and resource indicators (RFC 8707: the audience of a token is the one resource the request named: one of this server's two, the API and `/mcp`, or the resource of a resource server, see "Introspection"). It serves, at the host root, `GET /authorize`, `GET` and `POST /login`, `GET` and `POST /consent`, `POST /logout`, and `POST /token`, which is the one token endpoint (the same as `{Prefix}/token`, with one form reader and one error writer: RFC 6749 5.2).
+With `Config.Issuer` set the module is an OAuth 2.1 authorization server for the clients an operator registered: the authorization code grant with PKCE (S256 only; `plain` is refused for every client), the refresh grant, and resource indicators (RFC 8707; the scheme and the host of a `resource` compare without case, RFC 3986 6.2.2.1: the audience of a token is the one resource the request named: one of this server's two, the API and `/mcp`, or the resource of a resource server, see "Introspection"). It serves, at the host root, `GET /authorize`, `GET` and `POST /login`, `GET` and `POST /consent`, `POST /logout`, and `POST /token`, which is the one token endpoint (the same as `{Prefix}/token`, with one form reader and one error writer: RFC 6749 5.2).
 
 - **The pages.** The login and the consent page are plain HTML with no script and no external asset; every value is escaped, and the consent page shows the client's host first (and the host of the redirect address), then its name, the scopes in words, the resource, and what the token will be (an assistant acting for the user, when the client's ceiling is `agent`). `WithPageHandler(h)` replaces both with the application's own handler, which finds the values with `PageFrom(r)` and posts to `/login` and `/consent` with the same field names (`request`, `csrf`, `username`, `password`, `decision`); the security headers are set before it runs and the error page stays the module's. The pages are never framed, never cached, send no referrer, and answer no `Access-Control-*` header: they are for a browser, not for another origin's script. After a POST the answer is `303`, never `307`.
 - **The browser session.** A cookie `__Host-z0_session` (Secure, HttpOnly, SameSite=Lax, no Domain) holds an id whose digest is a row of kind `browser`; it is made at the login (a new one every time: fixation), ends at the idle and absolute limits below, and is read by the provider's pages only: an API call that carries it is anonymous. A form carries a CSRF token and a cross-origin POST is refused (`net/http`'s CrossOriginProtection answers 403 `text/plain`: a browser-based client that calls `/token` or posts a form from another origin is not supported; a client is a native app or a server). `POST /logout` (the consent page offers a Sign out button) revokes the session of the cookie and clears it (ASVS V7.4.4). A person lists and ends their browser sessions (and their logins) at `GET /sessions`, `DELETE /sessions/{id}` and on the account page (below).
@@ -343,7 +344,39 @@ The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["
 - **Codes** are 8 digits, 3 judged guesses per challenge, bound to the challenge, the address and the purpose; the table keeps digests only.
 - **Behind a proxy.** TLS ends before z0 and the issuer is an `https` address (it is checked at start). The proxy must replace, not pass on, the headers it adds (`X-Forwarded-For` and the like): set `Config.TrustedProxies` for the address of the throttle; no other header is read, and no address in an answer of the provider is built from the `Host` or a forwarded header.
 - **A client's secret** is 256 random bits the operator's tool makes and no registrant chooses, kept as a sha256 digest and compared in constant time (an unknown client costs the same comparison). The secret is verified FIRST and a correct one is always accepted; only a FAILURE is counted, by the address and by the pair (client, address) with the limits of the login (`identity.throttle.*`), and never by the client alone, so a stranger cannot lock a client out. A failed attempt writes only its two throttle rows, and a counted-out address gets 429 with `Retry-After` instead of 401 (a correct secret from it still passes: the throttle bounds the noise of failures, the 256 bits bound a guess).
-- Passwords are argon2id at the OWASP floor, 8 to 1024 bytes, no composition rule. Internationalized addresses are refused.
+- Passwords are argon2id at the OWASP floor, no composition rule. A new one (sign-up, change, reset, `user add`) has at least 8 characters (not bytes, ASVS V6.2.1), at most 1024 bytes, and is none of the 3000 most common ones, compared without case (V6.2.4; the list is `passwords.txt`, from SecLists, MIT). A stored password is not judged again at login. A breached-password set is not checked. Internationalized addresses are refused.
+
+## Security events
+
+Each is one `slog` record with the attribute `event`, to the application's default logger; none holds a password, a code or a token. The request records have `outcome` (`ok` at level INFO, any other at WARN) and `address`.
+
+| `event` | When | Also |
+|---|---|---|
+| `login` | a password login was judged or throttled (`ok`, `refused`, `throttled`) | `user` (empty when the address has none), `amr` |
+| `second_factor` | a second-factor code, at the second step or the remove (`ok`, `refused`, `throttled`, `locked`) | `user`, `factor` (`totp`, `recovery`) |
+| `otp` | a code of a mail was judged (`ok`, `refused`) | `user` (empty when refused), `purpose` |
+| `token` | `/token` issued (`ok`) or refused (any 4xx: client authentication, grant, PKCE, throttle) | `path`, `status`, `client_id` as sent, cut at 100 |
+| `revoke` | `/revoke` refused | the same |
+| `throttle` | another throttled route refused | `kind` |
+| `refresh_reuse`, `code_reuse` | a spent refresh token or code was presented again and its family ended | `family`, `client_id` |
+| `mfa_locked` | a factor reached its cap | `user` |
+
+The operator's `mfa reset` and `session end` log the user and the operating-system user. Refused authorization of a record (a 403 of core) is not logged by the module.
+
+## Cryptographic inventory
+
+| Use | Algorithm | Key, where | Rotation |
+|---|---|---|---|
+| Passwords | argon2id (`m=19456 t=2 p=1`), 16 byte salt | none | the hash is rewritten at a login after the parameters change |
+| Tokens, client secrets | 256 random bits (`crypto/rand`), SHA-256 digest stored | none | per token life; `client secret` |
+| Codes of a mail, recovery codes | random, SHA-256 digest stored | none | single use |
+| TOTP | HMAC-SHA-1 (RFC 6238), 160 bit secret | the secret, sealed in `identity.mfa` | enrol again |
+| Token and ID token signatures | RS256 (RSA 3072) and, if listed, ES256 (P-256) | private key sealed in `signing_keys`; public in the JWKS | `AddNextKey`, `Rotate` |
+| Sealing of the two secrets above | AES-256-GCM, random nonce per row, row identity as additional data | the key encryption key: 32 bytes outside the database, in the module's process and the operator's tool only | "Changing the key encryption key" |
+| PKCE | SHA-256 | none | per request |
+| Verification of other issuers' tokens (`contrib/identity/oidc`) | the algorithms its [README](../contrib/identity/oidc/README.md) lists; RSA of 2048 bits or more | their JWKS | theirs |
+
+The key encryption key must not be shared with another application; a private signing key leaves no process of the module.
 
 ## What the module does not do
 
