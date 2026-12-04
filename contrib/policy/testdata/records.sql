@@ -12,6 +12,9 @@ CREATE TABLE "notes" (
   "title" text NULL,
   "team_id" text NULL,
   "stage" text NOT NULL,
+  "amount" numeric(10,2) NULL,
+  "due" timestamptz NULL,
+  "owner_id" uuid NULL,
   PRIMARY KEY ("id")
 );
 
@@ -31,8 +34,15 @@ CREATE TABLE "seats" (
   "team_id" text NULL,
   "user" text NULL,
   "active" boolean NULL,
+  "role" text NULL,
+  "approval_limit" numeric(10,0) NULL,
+  "valid_until" timestamptz NULL,
+  "delegate" text NULL,
+  "delegate_ends" timestamptz NULL,
   PRIMARY KEY ("id")
 );
+
+ALTER TABLE "notes" ADD CONSTRAINT "notes_owner_id_fkey" FOREIGN KEY ("owner_id") REFERENCES "seats" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
 CREATE INDEX "seats_created_at_id_idx" ON "seats" ("created_at", "id") WHERE (deleted_at IS NULL);
 

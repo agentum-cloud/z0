@@ -37,7 +37,13 @@ const (
 // reads it. The fields of the resource of an exists are the slot ExistsSlot(resource).
 const Subject = "subject"
 
-// RecordSlot is the name a reference gives to the record an exists is asked of ("$record.team_id"): the value of an eq inside an exists. A bind
+// actorSlot is the slot of the principal ("$actor.id"), and noRecordID the nil UUID, the id of no record.
+const (
+	actorSlot  = "actor"
+	noRecordID = "00000000-0000-0000-0000-000000000000"
+)
+
+// RecordSlot is the name a reference gives to the record an exists is asked of ("$record.team_id"): the value of a comparison inside an exists. A bind
 // that declares the slot reads the value from it; one that does not gets the correlated condition.
 const RecordSlot = "record"
 
@@ -210,7 +216,7 @@ func (w *walker) exists(n Node, ctx string) model.Cond {
 
 // atom judges the field of an atom and its values.
 func (w *walker) atom(n Node, ctx string) model.Cond {
-	if len(n.Vals) == 1 && n.Vals[0].Kind == Ref && n.Vals[0].Slot == RecordSlot && n.Op == model.Eq && !w.hasRecord() {
+	if len(n.Vals) == 1 && n.Vals[0].Kind == Ref && n.Vals[0].Slot == RecordSlot && n.Op != model.In && !w.hasRecord() {
 		return w.outerAtom(n, ctx)
 	}
 	fld, ok := w.tested(n.Field, ctx)
@@ -241,11 +247,15 @@ func (w *walker) atom(n Node, ctx string) model.Cond {
 // an ordinary reference, a constant of the bind. Otherwise it is the correlated atom a store reads.
 func (w *walker) hasRecord() bool { _, ok := w.slots[RecordSlot]; return ok }
 
-// outerAtom is {"field": f, "eq": {"ref": "$record.g"}} in an exists: the field f of the related record equals the field g of the record the
-// exists is asked of. Both are declared, not Secret, and of one kind; in a bind it is the correlated atom the store reads, never a value.
+// outerAtom is {"field": f, "<eq|gt|gte|lt|lte>": {"ref": "$record.g"}} in an exists: the field f of the related record, on the left, compared
+// with the field g of the record the exists is asked of. Both are declared, not Secret, and of one kind, and an order needs a kind that has one;
+// in a bind it is the correlated atom the store reads, never a value.
 func (w *walker) outerAtom(n Node, ctx string) model.Cond {
 	fld, ok := w.tested(n.Field, ctx)
-	w.f.push("eq")
+	if ok && !w.allows(n.Op, fld, typeOfKind[fld.Kind]) {
+		return never
+	}
+	w.f.push(string(n.Op))
 	w.f.push("ref")
 	defer w.f.pop()
 	defer w.f.pop()
@@ -272,7 +282,7 @@ func (w *walker) outerAtom(n Node, ctx string) model.Cond {
 	case rf.Kind != fld.Kind:
 		w.f.add(FaultKindMismatch, "%q is a %s and %q a %s: a reference has the kind of the field it is compared with", cut(v.Field, maxTokenLen), rf.Kind, cut(n.Field, maxTokenLen), fld.Kind)
 	default:
-		return model.CondOuter(n.Field, v.Field)
+		return model.CondOuter(n.Field, v.Field, n.Op)
 	}
 	return never
 }
@@ -392,18 +402,24 @@ func (w *walker) literal(v Value, fld Field, t model.Type) (any, bool, bool) {
 	return w.record(v.Text, fld, t)
 }
 
-// record turns text into the Record form of t, refusing what is not a value of it and a decimal over the scale.
-func (w *walker) record(text string, fld Field, t model.Type) (any, bool, bool) {
+// parse turns text into the Record form of t, refusing what is not a value of it.
+func (w *walker) parse(text string, fld Field, t model.Type) (any, bool, bool) {
 	r, ok := model.ParamValue(t, text)
 	if !ok {
 		w.f.add(FaultKindMismatch, "the value is not a %s, the kind of %q", fld.Kind, cut(fld.Name, maxTokenLen))
 		return nil, false, false
 	}
-	if t == model.Decimal && fraction(text) > fld.Scale {
+	return r, false, true
+}
+
+// record is parse for a literal an author wrote: a decimal over the scale of the field is refused too.
+func (w *walker) record(text string, fld Field, t model.Type) (any, bool, bool) {
+	r, null, ok := w.parse(text, fld, t)
+	if ok && t == model.Decimal && fraction(text) > fld.Scale {
 		w.f.add(FaultScaleExceeded, "the value has more than %d digits after the point of %q", fld.Scale, cut(fld.Name, maxTokenLen))
 		return nil, false, false
 	}
-	return r, false, true
+	return r, null, ok
 }
 
 // fraction is the number of digits after the point of a decimal without its trailing zeros: 1.50 and 1.5 are one value.
@@ -418,7 +434,7 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 	defer w.f.pop()
 	key := v.Slot
 	if v.Slot == RecordSlot && !w.hasRecord() {
-		w.f.add(FaultBadReference, "%s.f is the value of an eq inside an exists, and nothing else", "$"+RecordSlot)
+		w.f.add(FaultBadReference, "%s.f is the value of a comparison (eq, gt, gte, lt, lte) inside an exists, and nothing else", "$"+RecordSlot)
 		return nil, false, false
 	}
 	if v.Slot == "steps" {
@@ -434,6 +450,7 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		return nil, false, false
 	}
 	rf, ok := find(s.Fields, v.Field)
+	actorID := v.Slot == actorSlot && v.Field == "id" && fld.Kind == "ref" // the id of the actor may name a record: record.id eq $actor.id
 	switch {
 	case !ok:
 		w.f.add(FaultUnknownPath, "%q is not a field of %q", cut(v.Field, maxTokenLen), cut(key, maxTokenLen))
@@ -443,7 +460,7 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		return nil, false, false
 	case !typed:
 		return nil, false, false
-	case rf.Kind != fld.Kind:
+	case rf.Kind != fld.Kind && (!actorID || rf.Kind != "string"):
 		w.f.add(FaultKindMismatch, "%q is a %s and %q a %s", cut(v.Field, maxTokenLen), rf.Kind, cut(fld.Name, maxTokenLen), fld.Kind)
 		return nil, false, false
 	case w.check:
@@ -463,7 +480,13 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		w.f.add(code, "the value of %q is not a %s", cut(v.Field, maxTokenLen), fld.Kind)
 		return nil, false, false
 	}
-	return w.record(text, fld, t)
+	// ponytail: an actor id that is no record id (the same string, so the lower-case form) binds to the nil UUID, which no record holds (a
+	// record id is a UUID v4 and a reference has a foreign key). Not a never: a deny on a NULL reference has to stay unknown, as in SQL.
+	if actorID && model.CanonicalID(text) != text {
+		text = noRecordID
+	}
+	// read, not written by an author: the number is compared as it is, so no scale of the tested field refuses it
+	return w.parse(text, fld, t)
 }
 
 // scalar is the text of a record value of type t, or false when it is not one.

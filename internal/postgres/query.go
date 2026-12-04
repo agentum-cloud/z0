@@ -47,7 +47,7 @@ type outerRef struct {
 // Exists ("" for the table of the list itself, whose columns are unqualified); n numbers the aliases of the query. A leaf names
 // a column of t; an Any is (a OR b) and FALSE for none, an All is (a AND b) and TRUE for none; an Exists is
 // EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters; an Exists with no
-// ref has no join, and an Outer in it is e.<field> = <outer>.<name>.
+// ref has no join, and an Outer in it is e.<field> <op> <outer>.<name>.
 func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg func(any) string, n *int, inTree bool) ([]string, error) {
 	var out []string
 	for _, f := range fs {
@@ -82,11 +82,12 @@ func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg
 			out = append(out, "(("+a[0]+") AND (("+d[0]+") IS FALSE))")
 			continue
 		case model.Outer:
-			name, _ := f.Value.(string)
-			if up.t == nil || alias == "" || !t.cols[f.Field] || !up.t.cols[name] {
+			ref, _ := f.Value.(model.OuterRef)
+			op, ok := model.Cmps[ref.Cmp]
+			if !ok || op.List || up.t == nil || alias == "" || !t.cols[f.Field] || !up.t.cols[ref.Field] {
 				return nil, fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
 			}
-			out = append(out, fmt.Sprintf(`%s."%s" = %s."%s"`, alias, f.Field, up.q, name))
+			out = append(out, fmt.Sprintf(`%s."%s" %s %s."%s"`, alias, f.Field, op.SQL, up.q, ref.Field))
 			continue
 		case model.Exists:
 			e, err := s.table(f.Resource)

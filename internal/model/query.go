@@ -17,7 +17,8 @@ import (
 // holds, none is false; All: every one holds, none is true; Unless: two, the allow side and the deny side, and a record is kept when
 // the first holds and the second is definitely false, a NULL on the deny side denying). Exists is the live records of Resource whose Field (a Ref to the
 // record in hand) holds the record's id, or of any when Field is empty, and that satisfy every Sub. Outer is a Sub of an Exists: the Field of
-// the related record equals the field named by Value of the record the Exists is asked of, and a NULL on either side never matches. A Store reads them from the table of Cmps for a comparison
+// the related record compared with a field of the record the Exists is asked of, as its Value, an OuterRef, says; a NULL on either side never
+// matches. A Store reads them from the table of Cmps for a comparison
 // and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
 type Where struct {
 	Field    string
@@ -26,6 +27,12 @@ type Where struct {
 	Value    any
 	Sub      []Where
 	Resource string
+}
+
+// OuterRef is the Value of an Outer: the field of the record in hand, and the comparison, related field on the left.
+type OuterRef struct {
+	Field string `json:"field"`
+	Cmp   Cmp    `json:"cmp"`
 }
 
 // Cmp is the comparison of a Where. Cmps is its one table: a Store, the filter parameters and OpenAPI all read it, so a
@@ -47,7 +54,7 @@ const (
 	Any    = Cmp("any")
 	All    = Cmp("all")
 	Exists = Cmp("exists")
-	Outer  = Cmp("outer")  // inside an Exists: Field of the related record = the field named by Value of the record in hand
+	Outer  = Cmp("outer")  // inside an Exists: Field of the related record compared with a field of the record in hand (Value is an OuterRef)
 	Unless = Cmp("unless") // its two Sub are the allow side and the deny side: a record is kept when the first holds and the second is definitely false
 )
 

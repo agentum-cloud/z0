@@ -184,7 +184,7 @@ func TestBindRefuses(t *testing.T) {
 		{"a value of another kind", `{"field": "count", "eq": {"ref": "$actor.count"}}`, changed, []string{"/eq/ref kind_mismatch"}},
 		{"a list value", `{"field": "region", "eq": {"ref": "$actor.region"}}`, listy, []string{"/eq/ref value_not_scalar"}},
 		{"an object value", `{"field": "region", "eq": {"ref": "$actor.region"}}`, objy, []string{"/eq/ref value_not_scalar"}},
-		{"a decimal over the scale", `{"field": "amount", "eq": {"ref": "$actor.amount"}}`, wide, []string{"/eq/ref scale_exceeded"}},
+		{"a decimal over the scale, read and not written by an author", `{"field": "amount", "eq": {"ref": "$actor.amount"}}`, wide, nil},
 		{"a decimal with trailing zeros", `{"field": "amount", "eq": {"ref": "$actor.amount"}}`, wideNum, nil},
 		{"a Secret of the declaration given now", `{"field": "region", "eq": {"ref": "$actor.region"}}`, secretNow, []string{"/eq/ref secret_field"}},
 	} {

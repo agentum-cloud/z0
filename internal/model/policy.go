@@ -99,9 +99,12 @@ func CondExists(resource, field string, cs ...Cond) Cond {
 	return Cond{field: field, op: Exists, res: resource, subs: slices.Clone(cs)}
 }
 
-// CondOuter is a condition of an Exists: the field of the related record equals the field named outer of the record the Exists is asked of.
-// A NULL on either side does not match. Scope refuses it outside an Exists and on the deny side of an Unless.
-func CondOuter(field, outer string) Cond { return Cond{field: field, op: Outer, vals: []any{outer}} }
+// CondOuter is a condition of an Exists: the field of the related record, on the left, compared by op (a Cmp of one value) with the field named
+// outer of the record the Exists is asked of. A NULL on either side does not match. Scope refuses it outside an Exists and on the deny side of
+// an Unless, and refuses an order on a type that has none.
+func CondOuter(field, outer string, op Cmp) Cond {
+	return Cond{field: field, op: Outer, vals: []any{OuterRef{Field: outer, Cmp: op}}}
+}
 
 // CondUnless is the condition that allow holds and deny is definitely false: a record whose deny field is empty (NULL) is denied.
 // The deny side holds no Exists and no Unless; Scope refuses one.
@@ -307,7 +310,8 @@ func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	return w, err
 }
 
-// outerAtom is the Where of a CondOuter: the field of r and the field of the resource the enclosing Exists is asked of must be of one type.
+// outerAtom is the Where of a CondOuter: the field of r and the field of the resource the enclosing Exists is asked of must be of one type,
+// and the comparison one that the field of r takes.
 func (r Resource) outerAtom(c Cond, size *scopeSize) (Where, error) {
 	if size.outer == nil || size.deny {
 		return Where{}, fmt.Errorf("the scope of %s names a field of the record in hand outside an Exists, or on the deny side of an Unless", r.Name)
@@ -315,19 +319,22 @@ func (r Resource) outerAtom(c Cond, size *scopeSize) (Where, error) {
 	if size.nest != 1 || size.anyIn > 0 {
 		return Where{}, fmt.Errorf("the scope of %s names a field of the record in hand inside an Exists within an Exists, or under an Any: only the where of the outermost Exists may", r.Name)
 	}
-	name, _ := c.vals[0].(string)
-	t, _, err := r.fieldCmp(c.field, Eq)
+	ref, _ := c.vals[0].(OuterRef)
+	if info, ok := Cmps[ref.Cmp]; !ok || info.List {
+		return Where{}, fmt.Errorf("the scope of %s compares a field of the record in hand by %q, not a comparison of one value", r.Name, ref.Cmp)
+	}
+	t, _, err := r.fieldCmp(c.field, ref.Cmp)
 	if err != nil {
 		return Where{}, err
 	}
-	to, _, err := size.outer.fieldCmp(name, Eq)
+	to, _, err := size.outer.fieldCmp(ref.Field, Eq)
 	if err != nil {
 		return Where{}, err
 	}
 	if t != to {
-		return Where{}, fmt.Errorf("the scope compares %s.%s (%s) with %s.%s (%s)", r.Name, c.field, Types[t].Name, size.outer.Name, name, Types[to].Name)
+		return Where{}, fmt.Errorf("the scope compares %s.%s (%s) with %s.%s (%s)", r.Name, c.field, Types[t].Name, size.outer.Name, ref.Field, Types[to].Name)
 	}
-	return Where{Field: c.field, Type: t, Cmp: Outer, Value: name}, nil
+	return Where{Field: c.field, Type: t, Cmp: Outer, Value: ref}, nil
 }
 
 // unless is node for an Unless: Sub holds the allow side, then the deny side, whose tree may not hold an Exists or an Unless.
@@ -494,9 +501,9 @@ func bindOuter(ws []Where, rec Record) []Where {
 	for i, w := range ws {
 		switch w.Cmp {
 		case Outer:
-			name, _ := w.Value.(string)
-			if v := rec[name]; v != nil {
-				w = Where{Field: w.Field, Type: w.Type, Cmp: Eq, Value: v}
+			ref, _ := w.Value.(OuterRef)
+			if v := rec[ref.Field]; v != nil {
+				w = Where{Field: w.Field, Type: w.Type, Cmp: ref.Cmp, Value: v}
 			} else {
 				w = Where{Cmp: Any}
 			}

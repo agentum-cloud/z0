@@ -25,8 +25,11 @@ func (Note) Fields() []z0.Field {
 		z0.String("title").MaxLen(20).Optional().Filter(),
 		z0.String("team_id").MaxLen(20).Optional().Filter(),
 		z0.Enum("stage").Values("draft", "published").Default("draft").Strict(),
+		z0.Decimal("amount", 10, 2).Optional(),
+		z0.Time("due").Optional(),
 	}
 }
+func (Note) Edges() []z0.Edge { return []z0.Edge{z0.To("owner", Seat{}).Optional()} }
 func (Note) Moves() []z0.Move {
 	return []z0.Move{z0.MoveTo("publish", "stage", "published").From("draft")}
 }
@@ -35,7 +38,9 @@ func (Note) Policy() z0.Rule { return recRule("note") }
 type Seat struct{ z0.Schema }
 
 func (Seat) Fields() []z0.Field {
-	return []z0.Field{z0.String("team_id").MaxLen(20).Optional(), z0.String("user").MaxLen(20).Optional(), z0.Bool("active").Optional()}
+	return []z0.Field{z0.String("team_id").MaxLen(20).Optional(), z0.String("user").MaxLen(40).Optional(), z0.Bool("active").Optional(),
+		z0.String("role").MaxLen(20).Optional(), z0.Decimal("approval_limit", 10, 0).Optional(), z0.Time("valid_until").Optional(),
+		z0.String("delegate").MaxLen(40).Optional(), z0.Time("delegate_ends").Optional()}
 }
 func (Seat) Policy() z0.Rule { return recRule("seat") }
 
@@ -59,7 +64,9 @@ func recVerify(_ context.Context, tok string) (z0.Principal, error) {
 	case "viabot": // mona, through an agent
 		p.Actor, p.Via = "mona", "bot"
 	default:
-		return z0.Principal{}, z0.ErrInvalidToken
+		if len(tok) != 36 { // a UUID is an actor whose id names a record
+			return z0.Principal{}, z0.ErrInvalidToken
+		}
 	}
 	return p, nil
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -62,7 +63,7 @@ func TestRecordAnExistsWithNoFieldJoinsOnNothingAndNamesTheRecordAsked(t *testin
 		t.Fatal(err)
 	}
 	w := ws[0]
-	if w.Cmp != model.Exists || w.Field != "" || len(w.Sub) != 1 || w.Sub[0].Cmp != model.Outer || w.Sub[0].Field != "region" || w.Sub[0].Value != "region" {
+	if w.Cmp != model.Exists || w.Field != "" || len(w.Sub) != 1 || w.Sub[0].Cmp != model.Outer || w.Sub[0].Field != "region" || w.Sub[0].Value != (model.OuterRef{Field: "region", Cmp: model.Eq}) {
 		t.Fatalf("the tree: %+v", w)
 	}
 }
@@ -71,7 +72,8 @@ func TestRecordTheReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 	for name, tc := range map[string]struct{ doc, code string }{
 		"outside an exists":    {`{"field":"region","eq":{"ref":"$record.region"}}`, "unknown_path"},
 		"in":                   {existsDoc(`{"field":"region","in":[{"ref":"$record.region"}]}`), "kind_mismatch"},
-		"an order":             {existsDoc(`{"field":"count","gt":{"ref":"$record.count"}}`), "bad_reference"},
+		"an order on a string": {existsDoc(`{"field":"region","gt":{"ref":"$record.region"}}`), "kind_mismatch"},
+		"in on an id":          {existsDoc(`{"field":"id","in":[{"ref":"$record.region"}]}`), "bad_reference"},
 		"a missing field":      {existsDoc(`{"field":"region","eq":{"ref":"$record.nothing"}}`), "unknown_path"},
 		"a Secret field":       {existsDoc(`{"field":"region","eq":{"ref":"$record.pin"}}`), "secret_field"},
 		"another kind":         {existsDoc(`{"field":"region","eq":{"ref":"$record.count"}}`), "kind_mismatch"},
@@ -85,6 +87,29 @@ func TestRecordTheReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 		}
 		if err == nil || !slices.ContainsFunc(codes(err), func(c string) bool { return strings.HasSuffix(c, tc.code) }) {
 			t.Errorf("%s: %v (want %s)", name, codes(err), tc.code)
+		}
+	}
+}
+
+func TestRecordAnOrderedReferenceCarriesItsComparison(t *testing.T) {
+	for _, op := range []model.Cmp{model.Eq, model.Gt, model.Gte, model.Lt, model.Lte} {
+		n, err := ParseNode([]byte(existsDoc(`{"field":"count","` + string(op) + `":{"ref":"$record.count"}}`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Check(decl(recordEnv(nil)), ModeScope); err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+		c, err := n.Bind(recordEnv(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := withLines().Scope([]model.Cond{c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ws[0].Sub[0]; got.Cmp != model.Outer || got.Value != (model.OuterRef{Field: "count", Cmp: op}) {
+			t.Errorf("%s: %+v", op, got)
 		}
 	}
 }
@@ -116,19 +141,22 @@ func TestRecordADeclaredRecordSlotIsAnOrdinaryReference(t *testing.T) {
 func TestRecordAModelOuterIsRefusedOutsideAnExistsAndOnADenySide(t *testing.T) {
 	o := withLines()
 	for name, cs := range map[string][]model.Cond{
-		"outside an exists":      {model.CondOuter("region", "region")},
-		"another type":           {model.CondExists("line", "", model.CondOuter("count", "region"))},
-		"a missing field":        {model.CondExists("line", "", model.CondOuter("region", "nothing"))},
-		"a deny side":            {model.CondUnless(model.CondAll(), model.CondAll(model.CondOuter("region", "region")))},
-		"a nested exists":        {model.CondExists("line", "", model.CondExists("line", "", model.CondOuter("region", "region")))},
-		"under an any":           {model.CondExists("line", "", model.CondAny(model.CondOuter("region", "region"), model.CondEq("region", "eu")))},
-		"under an all in an any": {model.CondExists("line", "", model.CondAny(model.CondAll(model.CondOuter("region", "region"))))},
+		"outside an exists":      {model.CondOuter("region", "region", model.Eq)},
+		"another type":           {model.CondExists("line", "", model.CondOuter("count", "region", model.Eq))},
+		"a missing field":        {model.CondExists("line", "", model.CondOuter("region", "nothing", model.Eq))},
+		"a deny side":            {model.CondUnless(model.CondAll(), model.CondAll(model.CondOuter("region", "region", model.Eq)))},
+		"an order on a string":   {model.CondExists("line", "", model.CondOuter("region", "region", model.Gte))},
+		"an in":                  {model.CondExists("line", "", model.CondOuter("region", "region", model.In))},
+		"no comparison":          {model.CondExists("line", "", model.CondOuter("region", "region", "like"))},
+		"a nested exists":        {model.CondExists("line", "", model.CondExists("line", "", model.CondOuter("region", "region", model.Eq)))},
+		"under an any":           {model.CondExists("line", "", model.CondAny(model.CondOuter("region", "region", model.Eq), model.CondEq("region", "eu")))},
+		"under an all in an any": {model.CondExists("line", "", model.CondAny(model.CondAll(model.CondOuter("region", "region", model.Eq))))},
 	} {
 		if _, err := o.Scope(cs); err == nil {
 			t.Errorf("%s is accepted", name)
 		}
 	}
-	if _, err := o.Scope([]model.Cond{model.CondExists("line", "", model.CondOuter("region", "region"))}); err != nil {
+	if _, err := o.Scope([]model.Cond{model.CondExists("line", "", model.CondOuter("region", "region", model.Eq))}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -164,6 +192,31 @@ func TestRecordTheReferenceIsRefusedInANestedExistsAndUnderAnAny(t *testing.T) {
 		}
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestRecordTheActorIDNamesARecordOrNone(t *testing.T) {
+	const uid, none = "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "00000000-0000-0000-0000-000000000000"
+	fields := []Field{{Name: "owner", Kind: "ref"}}
+	n, err := ParseNode([]byte(`{"field":"owner","eq":{"ref":"$actor.id"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{uid: uid, "mona": none, strings.ToUpper(uid): none} {
+		e := Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{
+			Subject: {Fields: fields}, "actor": {Fields: []Field{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": id}},
+		}}
+		if err := n.Check(decl(e), ModeScope); err != nil {
+			t.Fatal(err)
+		}
+		c, err := n.Bind(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := model.Resource{Name: "r", Fields: []model.Field{{Name: "owner", Type: model.Ref}}}.Scope([]model.Cond{c})
+		if err != nil || ws[0].Cmp != model.Eq || ws[0].Value != want {
+			t.Errorf("%s binds %+v %v, want %s", id, ws, err, want)
 		}
 	}
 }

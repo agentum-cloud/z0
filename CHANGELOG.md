@@ -4,6 +4,12 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## Unreleased
 
+### Added
+
+- `contrib/policy` and the conditions (Experimental, Added): inside an `exists`, `{"ref": "$record.field"}` is the value of `gt`, `gte`, `lt` and `lte` as well as `eq` (the related field on the left; an int, a decimal, a time or a date on both sides). An approval limit is a row: `approval_limit gte $record.amount`. A bad_reference message changed with it.
+- `$actor.id` may be compared (`eq`, `in`) with a reference field, `id` included: `record.id eq $actor.id`. An actor id that is not a record id matches no record.
+- Breaking (Experimental, Changed): a decimal read from a reference (`$record`, `$actor`, a step) is no longer refused with `scale_exceeded` for more digits than the tested field's scale; only a literal is.
+
 ### Removed
 
 - Breaking (Experimental names): no rule about who may do what is left in Go. Removed: `z0.WithUnsafeOpenAccess` (an app with no rule is closed, always), `settings.ConfirmSeparatePerson` and the declaration of the setting `settings.confirm.separate_person` (the separation is the `apart` of the meta rows; a value stored under that key, ON or not a boolean, still ADDS the separation under `contrib/policy`: set `apart` in the meta rows instead, then delete the row), the rule of `settings.Setting` (who confirms, the person check; the read of a Redacted key is the reveal row's, see the upgrade note), the rules of `identity.User` and `identity.APIKey`, and the person check of `POST /auth/keys` (the rows of the policy in force decide). What stays code is listed in docs/policy.md, "What stays code and why". To keep today's behaviour: install `contrib/policy`, seed `z0/person-only` plus `z0/settings-approval` (and `z0/keys` for the keys), as `z0 init` writes them; a user's own record (`GET /users/{id}`) is closed under the engine, since no shipped row can compare the record's id with the actor yet, and an app that needs it says so with its own `WithRules`; an app that does not want the engine says its own rule for these resources with `z0.WithRules`, as `examples/identity` does. With no rule the settings, the keys and the users are closed (403, and `POST /auth/keys` names `contrib/policy` and `z0/keys`).
