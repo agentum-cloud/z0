@@ -57,6 +57,37 @@ proposer (the principal who made the current proposal, with the agent it acted t
 change, so its `widens` class names both (and `person_only` too, to keep them to persons). The Redacted reveal of a setting is not a meta row: a table that
 lets a caller read settings must ask the scopes of the request, or it shows every value; for that reason an app that holds the settings resource and wires the engine starts only when the version in force has the reveal row (a deny row on `redacted` true and `scopes` lacking `settings:reveal`, as in `testdata/examples/settings-approval.json`), and the module's own reads still narrow a get and a list besides. The resources `user` and `api_key` of `contrib/identity` are still refused until their own wiring. A complete app: `examples/settings-approval`.
 
+## Decisions
+
+`schemas, opts, err := policy.Decisions(app, policy.WithOwners(os.Getenv("Z0_OWNER")))`, then `z0.Run(schemas, opts...)` (Experimental).
+It is the second engine: an app takes this or `Schemas` and `Options`, never both, and it needs no `z0policy migrations`. The first start
+needs PostgreSQL and the tables of `<app> ddl`.
+
+| Resource | What it is |
+|---|---|
+| `decision` | one decision table; with `resource` (unique, fixed) it is the permission table of that resource |
+| `decision_version` | the table, `draft`, `active`, `retired` or `discarded`; moves `activate` and `discard`. Only a draft is edited |
+| `decision_approval` | one actor's approval of a version with the `record_version` they read; never changed, deleting it withdraws it; 409 `stale_record` for other content |
+
+Every request on a resource is judged by the version in force of its permission table; a resource with none is closed, and so is one whose
+table names a field or resource the app no longer has. `activate` is judged by the table in force before it, never by the candidate.
+
+**The first tables** (`seeds/decisions.json`) are put in force at a start while the app has no decision, for the actor ids of
+`WithOwners`, with one line of the log; with no owner every resource stays closed. They let an owner manage the three resources above and
+nothing else: each resource of the app needs a table of its own. One owner is enough: **no approval is asked**. Their deny rows: a
+permission table is never deleted (`keep-the-permission-tables`); only the creator of a version edits it (`only-its-creator-edits`); only
+a person or an agent approves (`people-and-agents-approve`), and only the creator of an approval withdraws it
+(`only-its-creator-withdraws`).
+
+**A second person.** To make an activation need one, add the input and the deny row of
+[testdata/examples/decisions-four-eyes.json](testdata/examples/decisions-four-eyes.json) to the table of `decision_version` and activate
+it. An approval then counts only for the content read, and only from another actor than the creator (the creator's agent is the same
+actor). Add it only when there is a second owner. Write such a condition as a **deny** row: a condition on an allow row is passed by any
+other row that allows. The same file is what `TestSeedNoSelfApproval` runs.
+
+**The way back in.** `<app> policy force-activate -reason TEXT seed` puts the three first tables back in force as new versions, for the
+owners of `WithOwners`, with a row of `z0_operator_log`; other tables stay. It needs `DATABASE_URL`.
+
 ## Evaluate
 
 `POST /decisions/{id}/evaluate` (with the decision tables of `policy.Decisions`; Experimental) computes a table and writes nothing. It

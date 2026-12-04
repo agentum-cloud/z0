@@ -12,7 +12,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/identity` (Experimental, Changed): new RSA signing keys have 3072 bits; the scheme and host of a `resource` compare without case.
 - `z0.ErrStale` (Experimental): a Hook that returns it, wrapped or not, is answered 409 `stale_record` with its text.
 - contrib/policy (Experimental): `policy.Decisions` with the resources `Decision`, `DecisionVersion` and `DecisionApproval`, the decision tables kept as records; the version in force of a resource's permission table judges it.
-- contrib/policy (Experimental): `POST /decisions/{id}/evaluate` computes a table and writes nothing: the version in force on stored data, any other version on what the body gives (contrib/policy/README.md, "Evaluate").
+- contrib/policy (Experimental): `POST /decisions/{id}/evaluate` computes a table and writes nothing: the version in force on stored data, any other version on what the body gives, which the caller must be able to get (contrib/policy/README.md, "Evaluate").
+- contrib/policy (Experimental): `policy.WithOwners` and the first tables of `policy.Decisions`, put in force at the first start (no approval asked), put back by `policy force-activate -reason TEXT seed`; the four-eyes rows are a documented example (contrib/policy/README.md, "Decisions").
 - `z0.Move.Target` (Experimental): the name, the field and the value of a move.
 - `z0.Explain` (Experimental): what core refuses against a rule's scope (a create, the new record of a write, a restore) answers the 403 with `decision` and `row` when the rule says why.
 - `z0.Refuse(decision, row, code, versionID)` (Experimental): a rule's denial that says why. `versionID` is on the log line only (`version_id`). The 403 over REST, `/batch` and `/mcp` has the members `decision` and `row` and the code `forbidden` or `undetermined` (a new code), and one line of the log names them. The OpenAPI `problem` schema and `code` enum grow.

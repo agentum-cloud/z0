@@ -37,6 +37,9 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
   is answered as `forbidden`), `decision` and `row`, and one line of the log (`z0: refused`) names the resource, the request id,
   the table, the row and `version_id` (`versionID`, the version of the table; the client never sees it). The client sees `decision`
   and `row` as they are: they are public text, never a value of a record or of an input. A write to a record the actor cannot get is still 404, a visitor still 401, and `z0.Allowed` says only no.
+  Row keys and table names are therefore text for the caller to read: name a deny row for what the caller must do
+  (`needs-two-approvals`). contrib/policy keeps such tables as records and computes one without writing (`POST /decisions/{id}/evaluate`,
+  [contrib/policy/README.md](../contrib/policy/README.md), "Decisions" and "Evaluate").
   The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
 - `z0.Explain(allow, why)` (Experimental): the record of a create, the record a write leaves and the record of a restore are refused
   by core against the scope, since a rule cannot test a record that is not stored. With `Explain` that 403 says why: core asks the
