@@ -178,7 +178,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	}
 	allowed, conds := model.ScopeOf(d)
 	if !allowed {
-		return nil, &model.Refusal{Resource: r.Name}
+		return nil, &model.Refusal{Resource: r.Name, Why: model.WhyOf(d)}
 	}
 	fs, err := r.Scope(conds)
 	if err != nil {

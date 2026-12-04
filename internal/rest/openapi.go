@@ -109,6 +109,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"required": []string{"status", "title", "code"},
 	}
 	schemas["problem"].(obj)["properties"].(obj)["scope"] = obj{"type": "string", "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header"}
+	for name, of := range map[string]string{"decision": "the name of the decision table that refused", "row": "the key of its row that refused, or default"} {
+		schemas["problem"].(obj)["properties"].(obj)[name] = obj{"type": "string", "description": "with the code forbidden or undetermined, when a decision table refused: " + of}
+	}
 	schemas["z0_document"] = obj{"type": "object", "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
 		"required":   []string{"_links"}}

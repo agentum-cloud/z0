@@ -539,9 +539,15 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 	problem(w, http.StatusInternalServerError, codeInternal, "internal error")
 }
 
-// logRefusal logs at error level a refusal that a rule's own error caused (never a plain no); the client learns nothing of it.
+// logRefusal logs at error level a refusal that a rule's own error caused (never a plain no), and the client learns nothing of it;
+// and, at info level, one line for a refusal that says why (z0.Refuse).
 func (h resourceHandler) logRefusal(req *http.Request, err error) {
-	if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Cause != nil {
+	ref, ok := errors.AsType[*model.Refusal](err)
+	if ok && ref.Why != nil {
+		slog.InfoContext(req.Context(), "z0: refused", "resource", ref.Resource, "method", req.Method, "path", req.URL.Path,
+			"request_id", model.RequestIDFrom(req.Context()), "decision", ref.Why.Decision, "row", ref.Why.Row, "code", ref.Why.Code)
+	}
+	if ok && ref.Cause != nil {
 		slog.ErrorContext(req.Context(), "z0: policy error",
 			"resource", ref.Resource, "method", req.Method, "path", req.URL.Path, "error", ref.Cause)
 	}

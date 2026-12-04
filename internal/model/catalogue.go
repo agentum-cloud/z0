@@ -203,8 +203,8 @@ func (op *Operation) describe(r Resource, edge bool) {
 	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyMove), CodeUnknownReference)
 	add(op.Hooked && r.Hook != nil, "hook_refused") // a resource with no Hook never answers it
 	add(op.Writes, "contention", "outcome_unknown", "database_refused")
-	add(op.Body == BodyFile, "invalid_body", "unsupported_media", "body_too_large", "contention", "outcome_unknown", "forbidden", "insufficient_scope")
-	add(op.Body == BodyBatch, "invalid_operation", "precondition_required", "invalid_record", "forbidden") // what the operations it holds answer
+	add(op.Body == BodyFile, "invalid_body", "unsupported_media", "body_too_large", "contention", "outcome_unknown", "forbidden", "undetermined", "insufficient_scope")
+	add(op.Body == BodyBatch, "invalid_operation", "precondition_required", "invalid_record", "forbidden", "undetermined") // what the operations it holds answer
 	add(op.Body == BodyBatch && r.Hook != nil, "hook_refused")
 	add(op.Body == BodyBatch && edge, "referenced", CodeUnknownReference)
 	slices.Sort(codes)

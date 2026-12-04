@@ -34,6 +34,7 @@ const (
 	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid: an item of the errors of an invalid_batch, with its own status
 	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
 	codeForbidden          = "forbidden"             // a request a policy refused
+	codeUndetermined       = "undetermined"          // a request refused because the decision table could not be computed (z0.Refuse)
 	codeInsufficientScope  = "insufficient_scope"    // a request a rule refused because the token lacks scopes it names: only with WithAuth
 	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
 	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
@@ -73,6 +74,7 @@ var problemTable = []Problem{
 	{codeInvalidOperation, 400, "no", "Correct the operation of the batch that the errors member names."},
 	{codeNotFound, 404, "no", "Use the id of a record that exists and is not deleted."},
 	{codeForbidden, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
+	{codeUndetermined, 403, "no", "The permission could not be computed: report the decision and row members to who owns the table."},
 	{codeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
 	{codePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
 	{codePreconditionNeeded, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
@@ -263,7 +265,14 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 	}
 	status, code, detail := http.StatusForbidden, codeForbidden, textForbidden
 	var extra map[string]any
-	if ref, ok := errors.AsType[*model.Refusal](err); ok && len(ref.Scopes) > 0 {
+	ref, refused := errors.AsType[*model.Refusal](err)
+	if refused && ref.Why != nil {
+		if ref.Why.Code == codeUndetermined {
+			code = codeUndetermined
+		}
+		extra = map[string]any{"decision": ref.Why.Decision, "row": ref.Why.Row}
+	}
+	if refused && len(ref.Scopes) > 0 {
 		scope := strings.Join(ref.Scopes, " ")
 		code, detail, extra = codeInsufficientScope, textInsufficientScope, map[string]any{"scope": scope}
 		if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {

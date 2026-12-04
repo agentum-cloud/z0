@@ -66,6 +66,13 @@ func Allow(filters ...Filter) Decision { return model.Allow(filters...) }
 // Deny refuses the request.
 func Deny() Decision { return model.Deny() }
 
+// Refuse is [Deny] with the reason of a decision table (Experimental): the 403, over REST, /batch and /mcp, has the members code,
+// decision (the name of the table) and row (the key of the row that refused, or "default"), and one line of the log names them.
+// code is "forbidden" or "undetermined" (the table could not be computed); any other is answered as "forbidden". The client sees
+// decision and row as they are: they are names of the app, never a value of a record or of an input. A write to a record the actor
+// cannot get still answers 404, a visitor 401, and [Allowed] says only no.
+func Refuse(decision, row, code string) Decision { return model.Refuse(decision, row, code) }
+
 // Filter is a condition of a scope, made by [Eq], [In], [Lt], [Lte], [Gt], [Gte], [Any] or [All].
 type Filter = model.Cond
 

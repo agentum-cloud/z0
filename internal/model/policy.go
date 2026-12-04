@@ -154,13 +154,23 @@ func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{al
 type Decision struct {
 	allow bool
 	conds []Cond
+	why   *Why // of a Refuse
 }
 
+// Why is what a refusal of a decision table says of itself: the table, the row that refused and the code. The client sees all three.
+type Why struct{ Decision, Row, Code string }
+
 // Allow is the decision to allow what satisfies every cond; none allows every record.
-func Allow(conds ...Cond) Decision { return Decision{true, slices.Clone(conds)} }
+func Allow(conds ...Cond) Decision { return Decision{allow: true, conds: slices.Clone(conds)} }
 
 // Deny is the decision to refuse.
 func Deny() Decision { return Decision{} }
+
+// Refuse is a Deny that says why.
+func Refuse(decision, row, code string) Decision { return Decision{why: &Why{decision, row, code}} }
+
+// WhyOf is the reason of a Refuse, nil for every other decision.
+func WhyOf(d Decision) *Why { return d.why }
 
 // ScopeOf is what the engine reads of d: whether it allows anything, and the conditions of the scope. It is a function, not two
 // methods, so that the public face of z0.Decision holds neither (a rule makes a Decision with Allow and Deny and never reads one).
@@ -196,6 +206,7 @@ type Refusal struct {
 	Cause    error
 	Resource string
 	Scopes   []string // the scopes a rule asked for with z0.InsufficientScope (valid ones only): the 403 is a step-up challenge
+	Why      *Why     // of a denial made by z0.Refuse: the 403 shows it
 }
 
 func (e *Refusal) Error() string {
