@@ -51,7 +51,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 	t.Helper()
 	pool := identity.NewDB(t, nil)
 	if _, err := pool.Exec(context.Background(), `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
+		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}
 	if ddl != "" {

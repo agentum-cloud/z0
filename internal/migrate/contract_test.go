@@ -32,7 +32,7 @@ func TestTheColumnTypePerFieldType(t *testing.T) {
 	}
 	cols, _, _ := shape(realm.Schemas[0], "things")
 	want := "a_string text NOT NULL|b_int bigint NOT NULL|c_bool boolean NOT NULL|d_time timestamptz NOT NULL|e_email text NOT NULL|f_phone text NOT NULL|g_url text NOT NULL|h_domain text NOT NULL|i_text text NOT NULL|j_date date NOT NULL|k_decimal numeric(12,2) NOT NULL|l_ip inet NOT NULL|m_cidr cidr NOT NULL|n_enum text NULL|customer_id uuid NOT NULL"
-	if got := strings.Join(cols[8:], "|"); got != want {
+	if got := strings.Join(cols[10:], "|"); got != want {
 		t.Errorf("the columns of the field types:\n%s\nwant\n%s", got, want)
 	}
 }

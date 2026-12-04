@@ -133,8 +133,9 @@ The `ETag` of an answer with `expand` names the source record, for `If-Match`; i
 ## 4. System fields
 
 Every record has `id` (a UUID), `version` (an integer from 1, one more at every write), `created_at`, `updated_at`,
-`deleted_at` (times), and `created_by`, `updated_by`, `deleted_by` (strings, present when the caller was named). They are
-read-only: a body that holds them has them ignored. `_fields` does not list them.
+`deleted_at` (times), and `created_by`, `updated_by`, `deleted_by`, `created_kind`, `created_via` (strings, present when
+known). They are read-only: a body that holds
+them has them ignored. `_fields` does not list them.
 
 The `id` of a record never changes: one sent with an update is ignored like the others. One exception: a create may
 carry its own `id`, a UUID version 4 in lower case (`_fields` does not list it, the create body of the OpenAPI document does). Any other

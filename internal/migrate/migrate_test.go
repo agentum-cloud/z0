@@ -70,7 +70,7 @@ func TestRealmHasTheColumnsAndIndexesOfTheOldDDL(t *testing.T) {
 		t.Fatal(err)
 	}
 	cols, idx, pk := shape(realm.Schemas[0], "orders")
-	wantCols := `id uuid NOT NULL|version bigint NOT NULL|created_at timestamptz NOT NULL|updated_at timestamptz NOT NULL|created_by text NULL|updated_by text NULL|deleted_at timestamptz NULL|deleted_by text NULL|number text NOT NULL|total bigint NULL|paid boolean NULL|placed_at timestamptz NULL|contact text NULL|phone text NULL`
+	wantCols := `id uuid NOT NULL|version bigint NOT NULL|created_at timestamptz NOT NULL|updated_at timestamptz NOT NULL|created_by text NULL|created_kind text NULL|created_via text NULL|updated_by text NULL|deleted_at timestamptz NULL|deleted_by text NULL|number text NOT NULL|total bigint NULL|paid boolean NULL|placed_at timestamptz NULL|contact text NULL|phone text NULL`
 	const live = " WHERE (deleted_at IS NULL)"
 	wantIdx := "orders_created_at_id_idx (created_at, id)" + live + "|orders_updated_at_id_idx (updated_at, id)" + live +
 		"|orders_number_created_at_id_idx (number, created_at, id)" + live + "|orders_total_created_at_id_idx (total, created_at, id)" + live +

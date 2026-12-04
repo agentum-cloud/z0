@@ -96,8 +96,8 @@ type CmpInfo struct {
 	List       bool
 }
 
-// Allows says whether the Cmp can be asked of a field of type t, an Enum or not, an actor stamp (created_by, updated_by) or not:
-// a list of values (In) only of an id, a Ref, an Enum or an actor stamp. Both places that take a Cmp from outside, the filter
+// Allows says whether the Cmp can be asked of a field of type t, an Enum or not, a stamp (IsStamp) or not:
+// a list of values (In) only of an id, a Ref, an Enum or a stamp. Both places that take a Cmp from outside, the filter
 // parameters and the scope of a rule, ask it here.
 func (o CmpInfo) Allows(t Type, enum, stamp bool) bool { return !o.List || t == Ref || enum || stamp }
 

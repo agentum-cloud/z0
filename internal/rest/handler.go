@@ -27,9 +27,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/engine"
 )
 
-// stampOf is the time and the actor that a write of req is stamped with.
+// stampOf is the time and the principal that a write of req is stamped with.
 func stampOf(req *http.Request) model.Stamp {
-	return model.Stamp{At: model.AtFrom(req.Context()), By: model.ActorFrom(req.Context()).ID}
+	a := model.ActorFrom(req.Context())
+	return model.Stamp{At: model.AtFrom(req.Context()), By: a.ID, Kind: a.Kind, Via: a.Via}
 }
 
 // maxBody is the largest request body: a Text of its MaxText characters takes 4 bytes each in UTF-8 (4 MiB), and the rest of the

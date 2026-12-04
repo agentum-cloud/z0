@@ -43,9 +43,21 @@ var SystemFields = []systemField{
 	systemOf("created_at", Time, false),
 	systemOf("updated_at", Time, false),
 	systemOf("created_by", String, true),
+	systemOf("created_kind", String, true), // the kind of the principal that created the record, and the agent it created it through:
+	systemOf("created_via", String, true),  // set once, so a rule can tell a record an agent made from one its person made
 	systemOf("updated_by", String, true),
 	systemOf("deleted_at", Time, true),
 	systemOf("deleted_by", String, true),
+}
+
+// IsStamp says whether name is a system field z0 fills from the principal and a where may name: a text that, like an id, can be asked
+// to be in a list.
+func IsStamp(name string) bool {
+	switch name {
+	case "created_by", "updated_by", "created_kind", "created_via":
+		return true
+	}
+	return false
 }
 
 // WritersField is the column of a resource that keeps its writers (Resource.Writers): a jsonb that may be NULL, which is the empty
@@ -139,6 +151,9 @@ func StampBump(old Record, by Stamp) Record {
 type Stamp struct {
 	At time.Time
 	By string // "" when the request has no actor
+	// Kind and Via are the principal's, kept by a create only (created_kind, created_via); "" is unknown and no agent.
+	Kind Kind
+	Via  string
 }
 
 type actorKey struct{}
@@ -244,6 +259,12 @@ func StampCreate(rec Record, by Stamp) Record {
 	setVersion(rec, 1)
 	by.set(rec, "created")
 	by.set(rec, "updated")
+	for name, v := range map[string]string{"created_kind": string(by.Kind), "created_via": by.Via} {
+		delete(rec, name)
+		if v != "" {
+			rec[name] = v
+		}
+	}
 	return rec
 }
 
@@ -253,8 +274,10 @@ func StampUpdate(old, rec Record, by Stamp) Record {
 	rec["id"] = old["id"]
 	setVersion(rec, Version(old)+1)
 	rec["created_at"] = old["created_at"]
-	if v, ok := old["created_by"]; ok {
-		rec["created_by"] = v
+	for _, name := range []string{"created_by", "created_kind", "created_via"} {
+		if v, ok := old[name]; ok {
+			rec[name] = v
+		}
 	}
 	by.set(rec, "updated")
 	return rec

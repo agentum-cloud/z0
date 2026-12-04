@@ -84,7 +84,8 @@ func system(name string) (Field, bool) {
 		return Field{Name: name, Kind: model.Types[model.Ref].Name}, true
 	case "created_at", "updated_at":
 		return Field{Name: name, Kind: model.Types[model.Time].Name}, true
-	case "created_by", "updated_by":
+	}
+	if model.IsStamp(name) {
 		return Field{Name: name, Kind: model.Types[model.String].Name}, true
 	}
 	return Field{}, false
@@ -346,7 +347,7 @@ func (w *walker) tested(name, ctx string) (Field, bool) {
 func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil bool) bool {
 	w.f.push(string(op))
 	defer w.f.pop()
-	stamp := f.Name == "created_by" || f.Name == "updated_by"
+	stamp := model.IsStamp(f.Name)
 	base, _ := op.Base()
 	switch {
 	case isNil:
@@ -356,7 +357,7 @@ func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil b
 	case set:
 		return true
 	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp):
-		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, created_by or updated_by, not %q", cut(f.Name, maxTokenLen))
+		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, created_by, updated_by, created_kind or created_via, not %q", cut(f.Name, maxTokenLen))
 	case base != model.Eq && base != model.In && !model.Types[t].Ordered:
 		w.f.add(FaultKindMismatch, "only an int, a time, a date and a decimal have an order, not %q", cut(f.Name, maxTokenLen))
 	default:

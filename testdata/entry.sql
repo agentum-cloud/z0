@@ -6,6 +6,8 @@ CREATE TABLE "entries" (
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NOT NULL,
   "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,

@@ -79,7 +79,7 @@ func specimenType(r model.Resource, name string) (model.Type, bool) {
 		return model.Ref, true
 	case "created_at", "updated_at":
 		return model.Time, true
-	case "created_by", "updated_by":
+	case "created_by", "updated_by", "created_kind", "created_via":
 		return model.String, true
 	}
 	if f, ok := r.Field(name); ok {

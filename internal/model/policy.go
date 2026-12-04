@@ -247,7 +247,7 @@ const MaxScopes = 32
 
 // Scope turns the conds of a rule into the filters of a Store, in the Record form of the fields they name. A cond that
 // names no field of r (or id, created_at, updated_at), takes a value of another type, or asks In of a field that is neither
-// a Ref nor an Enum nor id, created_by or updated_by, is an error: a scope is never guessed.
+// a Ref nor an Enum nor id or a stamp (IsStamp), is an error: a scope is never guessed.
 func (r Resource) Scope(conds []Cond) ([]Where, error) {
 	return r.scope(conds, 0, &scopeSize{root: &r})
 }
@@ -365,8 +365,8 @@ func (r Resource) fieldCmp(name string, op Cmp) (Type, bool, error) {
 		return 0, false, fmt.Errorf("the scope names %s.%s, a JSON field: no comparison reads one", r.Name, name)
 	}
 	op, _ = op.Base()
-	if !Cmps[op].Allows(t, enum, name == "created_by" || name == "updated_by") {
-		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by and updated_by can be", r.Name, name)
+	if !Cmps[op].Allows(t, enum, IsStamp(name)) {
+		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by, updated_by, created_kind and created_via can be", r.Name, name)
 	}
 	if slices.Contains(rangeOps, op) && !ordered(t) {
 		return 0, false, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, name, Cmps[op].Words)
@@ -381,7 +381,8 @@ func (r Resource) fieldType(name string) (t Type, enum, ok bool) {
 		return Ref, false, true
 	case "created_at", "updated_at":
 		return Time, false, true
-	case "created_by", "updated_by": // stamped from the actor, never from the client
+	}
+	if IsStamp(name) { // stamped from the principal, never from the client
 		return String, false, true
 	}
 	for _, f := range r.Fields {

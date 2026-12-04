@@ -120,7 +120,7 @@ func factsOf(req z0.Request, res Resource, cr Credential) facts {
 }
 
 // stamps are what z0 sets itself on a record: a write never changes them by choosing, and no row names them.
-var stamps = []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "deleted_at", "deleted_by"}
+var stamps = []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via", "deleted_at", "deleted_by"}
 
 func (f *facts) addChanged(res Resource, name string, req z0.Request) {
 	if fl, known := res.Fields[name]; (known && fl.System) || slices.Contains(stamps, name) {

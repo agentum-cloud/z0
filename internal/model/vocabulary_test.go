@@ -18,7 +18,7 @@ func vocabularyResource() Resource {
 // the model refuses (a Secret, a name that is not a field, a comparison the type has no order for) is not listed.
 func TestTheVocabularyListsTheFieldsAWhereAccepts(t *testing.T) {
 	r := vocabularyResource()
-	sample := map[string]any{"id": someID, "created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:04:05Z", "created_by": "a", "updated_by": "a",
+	sample := map[string]any{"id": someID, "created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:04:05Z", "created_by": "a", "updated_by": "a", "created_kind": "person", "created_via": "a",
 		"title": "x", "team": "a", "owner_id": someID, "pages": 3, "public": true}
 	listed := map[string]FieldVocab{}
 	for _, v := range r.Vocabulary() {

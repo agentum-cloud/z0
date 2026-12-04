@@ -23,7 +23,7 @@ type Field struct {
 	Enum     []string
 	Scale    int
 	Required bool // the record never holds NULL here (the schema requires it, or z0 sets it): a deny row cannot meet a NULL on it
-	System   bool // id, created_at, updated_at, created_by, updated_by: a row may test them, a patch never sets them
+	System   bool // id, created_at, updated_at and the stamps (created_by, ...): a row may test them, a patch never sets them
 	// Target is the resource a reference points to, "" for any other field: a path walks it. Omitted when empty, so the hash of a
 	// catalogue changes only where there is an edge.
 	Target string `json:",omitempty"`
@@ -161,7 +161,7 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		for _, k := range []string{"created_at", "updated_at"} {
 			r.Fields[k] = Field{Name: k, Kind: "time", System: true, Required: true}
 		}
-		for _, k := range []string{"created_by", "updated_by"} {
+		for _, k := range []string{"created_by", "updated_by", "created_kind", "created_via"} {
 			r.Fields[k] = Field{Name: k, Kind: "string", System: true}
 		}
 		r.Fields["version"] = Field{Name: "version", Kind: "int", System: true, Required: true} // "$old.version"

@@ -19,6 +19,14 @@
             "readOnly": true,
             "type": "string"
           },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
           "deleted_at": {
             "format": "date-time",
             "readOnly": true,
@@ -101,6 +109,14 @@
             "type": "string"
           },
           "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
             "readOnly": true,
             "type": "string"
           },
