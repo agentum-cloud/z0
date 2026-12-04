@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The connected applications and the sessions of a person, through the real app and the real rows of z0/consent: JSON at /auth/apps and /auth/sessions
+// The connected applications and the sessions of a person, through the real app and the real consent example rows: JSON at /auth/apps and /auth/sessions
 // (a login's token), pages at /account (the browser session). Needs PostgreSQL like provider_policy_test.go.
 package main
 
@@ -167,7 +167,7 @@ func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 	}
 }
 
-// The rows of z0/consent decide: with no row for the grants the person may not list or end them (403, nothing changes), as for any action.
+// The consent example rows decide: with no row for the grants the person may not list or end them (403, nothing changes), as for any action.
 func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 	for _, cut := range [][]string{{"person-reads-own"}, {"person-ends-own"}, {"person-reads-own", "person-ends-own"}} {
 		r := newRig(t, func(doc map[string]any) {

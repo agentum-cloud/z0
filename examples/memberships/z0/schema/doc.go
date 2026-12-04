@@ -2,7 +2,7 @@ package schema
 
 import "github.com/agentum-cloud/z0"
 
-// Doc is a document of a team. Who reads, writes, deletes and restores it is data: the team table of policy/seed.json (the template z0/team).
+// Doc is a document of a team. Who reads, writes, deletes and restores it is data: the team table of policy/seed.json.
 type Doc struct{ z0.Schema }
 
 // Fields lists the fields of a doc.

@@ -21,7 +21,7 @@ type FlowStep struct{ z0.Schema }
 
 func (FlowStep) Fields() []z0.Field { return []z0.Field{z0.String("node").MaxLen(40).Default("n")} }
 
-// The shipped z0/flow-approval lets the module's own handler write the runs, the steps and the tasks through its api (a row on
+// The flow-approval example lets the module's own handler write the runs, the steps and the tasks through its api (a row on
 // $request.internal and $request.handler, for the actions of reading, creating and updating: no delete and no restore), so closed by default
 // does not bury its bookkeeping, and lets nobody else write them: not another handler, not the engine's request of no handler, not a client of any kind. The evaluator and the compiled decision say the same.
 func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T) {

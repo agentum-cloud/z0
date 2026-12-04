@@ -269,7 +269,7 @@ func trunc(s string) string {
 
 // OAuthGrant is the resource of a user's consent to a client, the table oauth_grants: the scopes and the audience the user agreed to. The
 // module writes it (the consent page, a trusted client, a revoke) and no write comes through the API: its Hook refuses all of them. Before it
-// writes one the module asks the rules of the application with [z0.Allowed]: a create by the session's user (the policy z0/consent). Reads
+// writes one the module asks the rules of the application with [z0.Allowed]: a create by the session's user (the rows of oauth_grant). Reads
 // are for the rows of the policy.
 type OAuthGrant struct{ z0.Schema }
 

@@ -355,7 +355,7 @@ func (r *rig) try(email, clientID string) outcome {
 	return o
 }
 
-// TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest: the rows of z0/clients say who registers a client and with what ceiling; a
+// TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest: the clients example rows say who registers a client and with what ceiling; a
 // person may make one for themselves with a ceiling of agent, never a person ceiling or a trusted one (the operator-only fields), and nobody
 // reads or changes the client of another.
 func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) {
@@ -401,7 +401,7 @@ func rowID(r *rig, clientID string) (id string) {
 	return id
 }
 
-// TestConsentIsAskedOfTheEngineAndItsRowsDecide walks the code grant for each kind of client against the shipped rows of z0/consent: a person
+// TestConsentIsAskedOfTheEngineAndItsRowsDecide walks the code grant for each kind of client against the consent example rows: a person
 // consents (kind person), an agent client within its ceiling consents as an agent, a client whose ceiling is service is asked as a service and
 // the shipped rows have none for it, so it is closed: no grant, no code. A trusted client skips the page and still asks.
 func TestConsentIsAskedOfTheEngineAndItsRowsDecide(t *testing.T) {
@@ -439,7 +439,7 @@ func TestConsentIsAskedOfTheEngineAndItsRowsDecide(t *testing.T) {
 	}
 }
 
-// TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling cuts one row at a time from z0/consent: with no person row a client
+// TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling cuts one row at a time from the consent example rows: with no person row a client
 // of ceiling person is closed (it is asked as a person) while a client of ceiling agent still gets its grant (asked as an agent, by the agent
 // row); with no agent row it is the other way round.
 func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *testing.T) {

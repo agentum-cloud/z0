@@ -52,8 +52,8 @@ func (Note) Policy() z0.Rule {
 	}
 }
 
-// rules is what this app says about the module's two resources, as code (an app that wires contrib/policy says it as rows, z0/keys and
-// z0/owner-only; the module has no rule of its own, so without these two the users and the keys are closed): a user reads their own record
+// rules is what this app says about the module's two resources, as code (an app that wires contrib/policy says it as rows, rows of api_key
+// and owner-only rows of user; the module has no rule of its own, so without these two the users and the keys are closed): a user reads their own record
 // and nothing else; a user reads and lists their own keys and, with the scope identity:keys, renames or deletes one; the API makes none
 // (POST /auth/keys does, and asks this rule through a dry run of a create: a person's access token may make a key).
 func rules(resource string) z0.Rule {

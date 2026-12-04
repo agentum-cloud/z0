@@ -41,7 +41,7 @@ func newRegistrationSettings() registrationSettings {
 	}
 	const day = 24 * time.Hour
 	return registrationSettings{
-		dcr:            on("identity.registration.enabled", "Whether POST /register lets a client register itself (RFC 7591). Off by default. Who may is a row of the policy (z0/clients)."),
+		dcr:            on("identity.registration.enabled", "Whether POST /register lets a client register itself (RFC 7591). Off by default. Who may is a row of the policy (for oauth_client)."),
 		cimd:           on("identity.client_metadata.enabled", "Whether a client_id that is an https address is read as a Client ID Metadata Document: the server fetches it. Off by default."),
 		dcrRate:        num("identity.registration.rate", "How many registrations one address may make within identity.throttle.window.", 10, 10000),
 		dcrMax:         num("identity.registration.max_clients", "How many dynamically registered clients the server keeps: at the limit the oldest one that nobody consented to is deleted to make room for a new one, and a registration is refused when every one has a consent.", 10000, 10000000),

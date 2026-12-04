@@ -18,8 +18,8 @@ application, and your rule reads it. The code below is `examples/memberships`, a
 
 ## Roles are not in the core
 
-A membership is a resource of your app: a user, a team and a role. The policy is data (`policy/seed.json`): the table of `Doc` is the
-template `z0/team` with `members: membership`, `person_field: user` and `managers: true`, and it says "an active member of the team this doc names
+A membership is a resource of your app: a user, a team and a role. The policy is data (`policy/seed.json`): the table of `Doc`
+(`team-doc`, rows `members` and `managers`) says "an active member of the team this doc names
 reads and writes it, an active manager of that team deletes and restores it" as one row each:
 `member: {"exists": [{"field": "team_id", "eq": {"ref": "$record.team_id"}}, {"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "active", "eq": true}]}`.
 A list and a get run it as one correlated `EXISTS`, so a doc the actor may not see is neither counted, filtered nor ordered ([policy.md](policy.md), "The record
@@ -60,7 +60,7 @@ package schema
 
 import "github.com/agentum-cloud/z0"
 
-// Doc is a document of a team. Who reads, writes, deletes and restores it is data: the team table of policy/seed.json (the template z0/team).
+// Doc is a document of a team. Who reads, writes, deletes and restores it is data: the team table of policy/seed.json.
 type Doc struct{ z0.Schema }
 
 // Fields lists the fields of a doc.

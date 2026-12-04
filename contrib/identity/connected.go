@@ -18,7 +18,7 @@ import (
 
 // The connected applications and the sessions of the signed-in person: JSON at {Prefix}/apps and {Prefix}/apps/{id} (a login's access token),
 // and the pages at /account, /account/revoke and /account/end (the browser session). Both take the person's own sign-in and nothing else: a token
-// issued to a client never reaches them. What a person may do with their own grants is a row of the policy (z0/consent), asked as every action is.
+// issued to a client never reaches them. What a person may do with their own grants is a row of the policy (for oauth_grant), asked as every action is.
 const (
 	appsPath       = "/apps"
 	accountPath    = "/account"

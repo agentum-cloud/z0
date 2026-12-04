@@ -118,7 +118,7 @@ func fwWithout(move string) []string {
 	return out
 }
 
-// fwSeed is a document whose tables are the shipped z0/flow-approval rows for the version and the task (the other resources of the template are
+// fwSeed is a document whose tables are the rows of the flow-approval example for the version and the task (the other resources of the example are
 // not in the fixture's catalogue), and whose meta rows are meta.
 func fwSeed(t *testing.T, meta string) string {
 	t.Helper()
@@ -294,7 +294,7 @@ func (a *fwApp) task() string {
 	return "/flow_tasks/" + id
 }
 
-// The one row that decides a high-impact activation is the deny rows of z0/flow-approval: an agent, a person through an agent and a request
+// The one row that decides a high-impact activation is the deny rows of the flow-approval example: an agent, a person through an agent and a request
 // with no actor are refused, the same person directly is allowed; an ordinary version is activated by an agent; a version whose high_impact is
 // NULL (impossible after a publish, by hand in the store) is refused to whoever the row cannot show to be a person who acts for themselves.
 func TestEngineFlowHighImpactActivationNeedsAPersonWhoActsForThemselves(t *testing.T) {
@@ -468,7 +468,7 @@ func TestEngineFlowAdoptNeedsTheTableToShowTheVersionAndTheMetaRowsToNameIt(t *t
 	}
 }
 
-// A task is resolved by a person who acts for themselves: the deny rows of z0/flow-approval say it again where the meta rows list the move for all.
+// A task is resolved by a person who acts for themselves: the deny rows of the flow-approval example say it again where the meta rows list the move for all.
 func TestEngineFlowATaskIsResolvedByAPersonWhoActsForThemselves(t *testing.T) {
 	a := newFlowApp(t, fwSeed(t, fwMeta(1, false, flowMoves...)))
 	for tok, want := range map[string]int{"bot": 403, "viaann": 403, "ann": 200} {

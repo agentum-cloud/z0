@@ -1,7 +1,7 @@
 # outbox
 
-Tasks whose writes are handed to a handler ([docs/outbox.md](../../docs/outbox.md)). Who may read and change a task is data: `policy/seed.json` (the template
-`z0/owner-only` for `task`, a row for the handler's actor `tasks-bot`, and `z0/person-only`), put in force at the first start. The package wires no
+Tasks whose writes are handed to a handler ([docs/outbox.md](../../docs/outbox.md)). Who may read and change a task is data: `policy/seed.json` (owner-only rows
+for `task`, a row for the handler's actor `tasks-bot`, and meta rows that let only a person approve), put in force at the first start. The package wires no
 login, so an app that uses it brings its own `z0.WithAuth`; the policy can be changed only by a signed-in person (a token of kind `person`), as
 `TestTheTestPeopleCanChangeThePolicy` does with a test verifier.
 

@@ -18,14 +18,14 @@ import (
 type consentAsker interface {
 	MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error)
 	// MayManage is the question about the person's own grants (the connected applications): may who list them (op list, no grant) or end this one
-	// (op delete, the grant as stored)? The same rows, z0/consent.
+	// (op delete, the grant as stored)? The same rows, of oauth_grant.
 	MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error)
 }
 
 // allowedConsent is the asker of the module: it puts the question to the rules of the application with [z0.Allowed]. The question is the
 // create of a grant by the user of the browser session, with the kind of that session lowered to the client's ceiling (what a token of the
 // grant can never exceed), and the record a grant would be: the user, the client, the scopes and the audience. The rows of the policy say
-// who may (z0/consent); an application with no rule for the grants is closed, so a provider with no policy gives no grant. It must be
+// who may (the rows of oauth_grant); an application with no rule for the grants is closed, so a provider with no policy gives no grant. It must be
 // asked from the goroutine of the request, whose context is the application's.
 type allowedConsent struct{}
 

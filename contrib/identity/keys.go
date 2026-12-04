@@ -202,7 +202,7 @@ func (m *Module) askKey(r *http.Request, next http.Handler, caller string, b min
 		rec["expires_at"] = b.ExpiresAt
 	}
 	return ask(r, next, map[string]any{"resource": "api_keys", "op": "create", "body": rec},
-		"no rule lets this caller make a key; with no policy the keys are closed: contrib/policy, z0/keys", "a key could not be made")
+		"no rule lets this caller make a key; with no policy the keys are closed: contrib/policy, rows for api_key", "a key could not be made")
 }
 
 // ask asks the policy whether the caller of r may do op, one operation of /batch ({resource, op, body, ...}): a dry run through the API

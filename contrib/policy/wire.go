@@ -216,7 +216,7 @@ func (e *engine) startAndCheck(ctx context.Context, tx pgx.Tx) error {
 		return err
 	}
 	if doc, err := ParseDocument(raw); err == nil && !hasReveal(doc.Tables) {
-		return errors.New("policy: the app holds the settings resource and the version in force has no row that hides a redacted setting from a token without settings:reveal: add a deny row on setting with the cells `redacted eq true` and `scopes lacks settings:reveal` (the template z0/settings-approval has it); the rows must hide the value themselves, and the own filter of the module stays in force besides")
+		return errors.New("policy: the app holds the settings resource and the version in force has no row that hides a redacted setting from a token without settings:reveal: add a deny row on setting with the cells `redacted eq true` and `scopes lacks settings:reveal` (as in contrib/policy/testdata/examples/settings-approval.json); the rows must hide the value themselves, and the own filter of the module stays in force besides")
 	}
 	return nil
 }

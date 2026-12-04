@@ -1,7 +1,7 @@
 # orders
 
-Customers, products and orders, served by `z0.Run`. Who may do what is data: `policy/seed.json` holds the decision tables of the templates `z0/owner-only`
-(a signed-in caller reads and changes only the records they created) and `z0/person-only` (only a person approves a change of the policy). The
+Customers, products and orders, served by `z0.Run`. Who may do what is data: `policy/seed.json` holds owner-only decision tables
+(a signed-in caller reads and changes only the records they created) and meta rows that let only a person approve a change of the policy. The
 first start puts it in force; after that the policy is changed through the API (`contrib/policy`), never by editing the file again. The resources
 carry no rule of their own.
 

@@ -45,8 +45,8 @@ of those migrations before the module's files.
 ## Users
 
 The resource `users` (declared by the module, in `public`): `email` (as typed, `Filter`), `email_key` (the match key, unique),
-`email_verified_at`, `disabled_at`, `external_id` (unique, optional). The resource is closed under the policy engine and with no policy: no shipped row can compare the record's `id` with the actor yet
-(`z0/owner-only` matches `created_by`, which the module does not write), so an app that wants a user to `GET /users/{id}` of **their own** record says
+`email_verified_at`, `disabled_at`, `external_id` (unique, optional). The resource is closed under the policy engine and with no policy: no row can compare the record's `id` with the actor yet
+(an owner-only row matches `created_by`, which the module does not write), so an app that wants a user to `GET /users/{id}` of **their own** record says
 it with its own `WithRules`, as `examples/identity` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
 the table through its own pool; `id.CreateUser(ctx, email, identity.Verified(true))` makes a user the way the API would have
 (UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
@@ -130,7 +130,7 @@ Principal: a Principal of another verifier (an identity provider copies every cl
 does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
 logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
 
-The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under `z0/keys` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that has the scope `identity:keys` (a key with only `notes:read` cannot change its owner's keys: 403); with no policy the resource is closed; the
+The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that has the scope `identity:keys` (a key with only `notes:read` cannot change its owner's keys: 403); with no policy the resource is closed; the
 API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
 spaces. The key and its digest are in no column of it (the digest is in `identity.key_digest`).
 

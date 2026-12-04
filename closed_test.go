@@ -26,16 +26,16 @@ func withOpenRules() Option {
 	})
 }
 
-// TestAnAppWithNoRuleStartsClosedAndNamesTheTemplates: it starts (serve and mcp too), says on stderr which resources are closed and which
-// templates give them a rule, and nothing is refused at start any more.
-func TestAnAppWithNoRuleStartsClosedAndNamesTheTemplates(t *testing.T) {
+// TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt: it starts (serve and mcp too), says on stderr which resources are closed and how
+// to give them a rule, and nothing is refused at start any more.
+func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 	var e syncBuffer
 	a, err := newApp(context.Background(), resourcesOf(t, Bare{}, Bare2{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory()}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	for _, want := range []string{"z0: closed, no rule: bares, bare2s\n", "z0/owner-only", "z0/person-only", "contrib/policy", "docs/policy.md"} {
+	for _, want := range []string{"z0: closed, no rule: bares, bare2s\n", "seed a policy", "contrib/policy", "docs/policy.md"} {
 		if got := e.String(); strings.Count(got, want) != 1 {
 			t.Errorf("the start line lacks %q once: %q", want, got)
 		}

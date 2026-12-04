@@ -110,7 +110,7 @@ func (Invoice) Fields() []z0.Field {
 }
 `
 
-// minAdmins is the fewest admins a template of meta rows can start with: four-eyes asks two approvers for a widening, none of them its writer.
+// minAdmins is the fewest admins a choice of meta rows can start with: four-eyes asks two approvers for a widening, none of them its writer.
 var minAdmins = map[string]int{"person-only": 1, "policy-admin": 1, "four-eyes": 3}
 
 // quoteList writes ids as the body of a Go []string literal.

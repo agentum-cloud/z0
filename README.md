@@ -47,11 +47,11 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-An app with no `Policy` on any resource does not start: z0 does not know who may read or change what. `go tool z0 init` writes
+A resource with no rule is closed: z0 does not know who may read or change what. `go tool z0 init` writes
 `policy/seed.json` too (the same rows as data); the Go rule `Owned` of `docs/policy.md` is the escape hatch. The policy of this example is data: the file
-`policy/seed.json` holds the decision tables of the templates `z0/owner-only` (a signed-in user reads and changes only the records they
-created) and `z0/person-only` (only a person approves a change of the policy), and the first start puts it in force
-(`docs/policy.md`, "Templates"). The resources carry no rule of their own.
+`policy/seed.json` holds owner-only decision tables (a signed-in user reads and changes only the records they
+created) and meta rows that let only a person approve a change of the policy, and the first start puts it in force
+(`docs/policy.md`, "The first policy"). The resources carry no rule of their own.
 
 The `go:generate` directive in `main.go` (below) writes the list.
 

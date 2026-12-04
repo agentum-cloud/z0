@@ -67,11 +67,11 @@ func plurals(rs []model.Resource) string {
 }
 
 // closedNote is the line of assemble, which ddl, migrate and generate do not run because they serve nothing: a resource with no rule
-// answers every request with a refusal, and the line names these resources and the templates that give them a rule.
+// answers every request with a refusal, and the line names these resources and how to give them a rule.
 func closedNote(rs []model.Resource, stderr io.Writer) {
 	if names := plurals(rs); names != "" {
-		_, _ = fmt.Fprintf(stderr, "z0: closed, no rule: %s\n  every request to them is refused; to open them install contrib/policy and seed a template: "+
-			"z0/owner-only, z0/person-only or z0/team (docs/policy.md, \"Closed by default\"; `z0 init` writes the seed)\n", names)
+		_, _ = fmt.Fprintf(stderr, "z0: closed, no rule: %s\n  every request to them is refused; to open them install contrib/policy and seed a policy "+
+			"(docs/policy.md, \"Closed by default\"; `z0 init` writes the seed)\n", names)
 	}
 }
 

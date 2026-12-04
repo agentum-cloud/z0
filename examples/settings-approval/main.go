@@ -25,7 +25,7 @@ var (
 // keys are the keys the document may list: a typo in high_impact would leave a key not high impact, so the catalogue checks them.
 var keys = []string{"shop.api.page", "shop.api.burst", "shop.api.max", "shop.net.hosts"}
 
-// scopes are the scopes the rows of the template z0/settings-approval test.
+// scopes are the scopes the rows of policy/seed.json test.
 var scopes = []string{"settings:read", "settings:update", "settings:reveal"}
 
 func schemas() ([]z0.Interface, error) {

@@ -9,8 +9,8 @@ first start. A module of its own, like `examples/orders`.
   settings resource with no such row in force.
 - `shop.api.max` is an ordinary setting: it applies at once.
 
-The seed is the expansion of `z0/person-only` (admins alice and bob) and `z0/settings-approval`, with edits by hand: the `apart` of the classes
-`widens` and `meta` is true (the four eyes of a settings confirm; the shipped `z0/four-eyes` asks for two approvals, which a settings confirm cannot; and a
+The seed holds meta rows that let only a person approve (admins alice and bob) and the rows of the settings. In it the `apart` of the classes
+`widens` and `meta` is true (the four eyes of a settings confirm; a class that asks two approvals, which a settings confirm cannot gather, would leave it unconfirmable; and a
 version that changes the meta rows is judged as `meta`, so that class must ask at least what `widens` asks, else one admin alone could take a key off
 `high_impact` or drop the reveal row inside a meta change), and `shop.api.page` is added to `high_impact`.
 

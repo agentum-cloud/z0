@@ -117,7 +117,7 @@ func (Setting) Hook() z0.Hook {
 			return z0.CheckSetting(ctx, key, json.RawMessage(str(rec, "value")))
 		}
 		if verb := map[string]string{"none": "confirm", "rejected": "reject"}[str(rec, "proposal")]; verb != "" && !governed && (str(req.Old, "proposal") == "set" || str(req.Old, "proposal") == "reset") {
-			return fmt.Errorf("%s_refused: with no policy engine judging it nobody may %s a change: install contrib/policy and seed z0/settings-approval", verb, verb)
+			return fmt.Errorf("%s_refused: with no policy engine judging it nobody may %s a change: install contrib/policy and seed rows for the settings", verb, verb)
 		}
 		return propose(ctx, req, rec, info)
 	}

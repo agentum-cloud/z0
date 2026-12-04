@@ -85,7 +85,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	meta := fs.String("meta", "person-only", "the template of meta rows: "+strings.Join(metaTemplates, ", "))
+	meta := fs.String("meta", "person-only", "the meta rows of the seed: "+strings.Join(metaTemplates, ", "))
 	var owners stringList
 	fs.Var(&owners, "owner", "the actor id of an admin who may change the policy; repeat it for more admins (default: the one id of Z0_OWNER)")
 	anyone := fs.Bool("anyone", false, "let EVERY person who signs in change the policy (the start line names it)")
