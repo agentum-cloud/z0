@@ -27,7 +27,7 @@ import (
 // failure counts, a [RetryAt] does not (Experimental).
 //
 // json.Marshal writes an Event in the JSON format of CloudEvents 1.0, and its method Type is the type attribute,
-// <Resource>.<Move, else Op> (both Experimental; docs/outbox.md). z0 does not read that format back into an Event.
+// <Resource>.<Move, else Op> (both Experimental; docs/outbox.md). z0 does not read it back: json.Unmarshal into an Event is an error.
 type Event = model.Event
 
 // callHandler calls h; a panic is its error, so a handler that panics does not keep the next ones from running.

@@ -41,6 +41,11 @@ func TestAnEventIsACloudEvent(t *testing.T) {
 	if got := cloudEvent(t, bare); !reflect.DeepEqual(got, want) || bare.Type() != "refund_request.create" {
 		t.Errorf("a create: %v %q", got, bare.Type())
 	}
+	// The default decoder would match "id" to ID and fill nothing else, with no error.
+	var back Event
+	if err := json.Unmarshal([]byte(`{"specversion":"1.0","id":"i"}`), &back); err == nil || back.ID != "" {
+		t.Errorf("read back: %q %v", back.ID, err)
+	}
 }
 
 // TestADeliveredCreateAndMoveAreCloudEvents: the events a handler gets for a create and a move, on both stores.

@@ -80,7 +80,7 @@ To pass an event on (a queue, a webhook), marshal it: `json.Marshal(e)` is the J
 - `source` is `/<resource>`, the resource name: a relative reference, not the path of the API. `subject` is the record id; `time` is `At` in UTC.
 - `type`, also `Event.Type()`, is `<resource>.<move>` for a declared move and `<resource>.<op>` for every other write (`refund_request.create`). A move may not be named like an op, so the two never meet. It has no reverse-DNS prefix.
 - `data` holds `version`, `actor`, `move`, `request_id`, `internal_by` and `tags`, each left out when empty; never the record's data. The op of a move write is not in it. `Attempt` is the state of a delivery and is not in the JSON.
-- There is no `datacontenttype` (JSON is implied). z0 writes the format and does not read it back: unmarshalling it into a `z0.Event` does not give the event.
+- There is no `datacontenttype` (JSON is implied). z0 writes the format and does not read it back: `json.Unmarshal` into a `z0.Event` is an error.
 
 ## Several handlers
 

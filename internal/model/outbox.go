@@ -60,6 +60,11 @@ type Event struct {
 // name has no ".", and no move may take the name of an Op (ReservedMoves).
 func (e Event) Type() string { return e.Resource + "." + cmp.Or(e.Move, string(e.Op)) }
 
+// UnmarshalJSON refuses: the default decoder would match "id" to ID and fill nothing else, with no error.
+func (*Event) UnmarshalJSON([]byte) error {
+	return errors.New("z0: an Event is not read back from JSON")
+}
+
 // MarshalJSON writes the event in the JSON format of CloudEvents 1.0. What is z0's own goes in data, not in extension
 // attributes (their names allow no "_"); Attempt is the state of a delivery and is left out.
 //
