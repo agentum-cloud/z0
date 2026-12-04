@@ -74,10 +74,10 @@ func (DecisionVersion) Moves() []z0.Move {
 // Hook checks the table of a draft as it is saved, keeps the content of every other version, and the version in force undeleted.
 func (DecisionVersion) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		switch {
-		case req.Op == z0.OpRestore:
+		switch req.Op {
+		case z0.OpRestore:
 			return nil
-		case req.Op == z0.OpDelete:
+		case z0.OpDelete:
 			if req.Old["status"] == StatusActive {
 				return errors.New("the version in force is not deleted: activate another first")
 			}
