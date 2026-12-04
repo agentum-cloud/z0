@@ -454,6 +454,48 @@ func rowDivBreaks(t *testing.T, s model.Store) {
 	}
 }
 
+// guardNarrowed holds the three values of a where with `column = v`, which a Store may use to look for the unknown records: an empty
+// column, an empty v and mixed records answer as the Go check.
+func guardNarrowed(t *testing.T, s model.Store) {
+	for i, rec := range []model.Record{
+		{"v_string": "a", "v_int": json.Number("4")}, {"v_int": json.Number("1")}, {"v_string": "b", "v_int": json.Number("2")}, {"v_int": json.Number("4")},
+	} {
+		insert(t, s, "specimen", i+1, rec)
+	}
+	all := list(t, s, "specimen", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100})
+	own := `{"field":"v_string","eq":{"ref":"$record.v_string"}}`
+	of := func(n int) string { return fmt.Sprintf(`{"field":"v_int","eq":%d}`, n) }
+	for _, c := range []struct {
+		x       string
+		unknown string // the v_int of the records judged for which x cannot be computed
+	}{
+		{countAll(isA), "1244"},                        // an empty column is unknown beside a v that is not
+		{countAll(isA, of(1)), "1244"},                 // and decides alone
+		{countAll(isA, of(2)), ""},                     // FALSE on another condition: no record is unknown
+		{countAll(`{"all":[`+isA+`]}`, of(4)), "1244"}, // the same inside a nested all
+		{countAll(own, of(2)), "14"},                   // an empty v: every record not FALSE elsewhere is unknown, ("b", 2) too
+		{countAll(own, of(1)), "1244"},                 // the record of the empty column
+		{countAll(own, of(7)), ""},
+		{countAll(`{"field":"v_ref","eq":{"ref":"$record.id"}}`, of(2)), "1244"}, // a v that is never empty
+	} {
+		f, err := bindExpr(t, `[{"name":"x","value":`+c.x+`}]`, `{"field":"$input.x","gte":0}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := threeValues(t, s, all, f, c.x)
+		var unknown []string
+		for _, rec := range all {
+			if got[rec["id"].(string)] == model.TriUnknown {
+				unknown = append(unknown, string(rec["v_int"].(json.Number)))
+			}
+		}
+		slices.Sort(unknown)
+		if u := strings.Join(unknown, ""); u != c.unknown {
+			t.Errorf("%s: unknown for %q, want %q", c.x, u, c.unknown)
+		}
+	}
+}
+
 // notinFalseInert is Cond3 notin_false_inert: a not_in FALSE for every value of what cannot be computed makes no record err.
 func notinFalseInert(t *testing.T, s model.Store) {
 	w := `{"field":"$input.one","not_in":[1,{"ref":"$input.bad"}]}`

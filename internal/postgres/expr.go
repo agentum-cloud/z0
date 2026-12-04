@@ -155,8 +155,10 @@ func both(a, b string) string {
 
 // aggregate is expr of an aggregate: a subquery on the live records of its resource, correlated to root by its filters. It can be
 // computed only if the where is TRUE or FALSE on every one of them (Cond3 rowsOk).
-// ponytail: `(where) IS NULL` uses no index, so a filtered aggregate reads the whole table for each record judged, and under SERIALIZABLE
-// that read conflicts with any write of the table. An index-friendly guard (each indexed column `= x OR IS NULL`) if it is met.
+// The guard that looks for such a record is narrowed by each conjunct `column = v` of the where, v never NULL: a record neither TRUE nor
+// FALSE has no FALSE conjunct (Cond3 allK_false_iff), so its column is v or NULL, which an index of the column finds.
+// ponytail: a where with no such conjunct (a range, `in`, an `any`, a v that may be NULL) is still read whole for each record judged, and
+// under SERIALIZABLE that read conflicts with any write of the table. Narrow by `in` too if it is met.
 func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *int) (v, ok string, err error) {
 	t, err := s.table(e.Resource)
 	if err != nil {
@@ -164,7 +166,8 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 	}
 	*n++
 	a := fmt.Sprintf("e%d", *n)
-	parts, err := s.conds(t, a, outerRef{root: root}, e.Where, arg, n, true)
+	where := conjuncts(e.Where)
+	parts, err := s.conds(t, a, outerRef{root: root}, where, arg, n, true)
 	if err != nil {
 		return "", "", err
 	}
@@ -173,7 +176,18 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 	if len(parts) > 0 {
 		w := strings.Join(parts, " AND ") // written twice, with the same parameters
 		from += " AND " + w
-		guard = "NOT EXISTS (SELECT 1" + live + " AND (" + w + ") IS NULL)"
+		near := live
+		for i, f := range where {
+			if f.Cmp != model.Eq || f.Left != nil || !neverNull(f.Value, root) {
+				continue
+			}
+			if c := parts[i]; t.notNull[f.Field] {
+				near += " AND " + c
+			} else {
+				near += " AND (" + c + " OR " + a + `."` + f.Field + `" IS NULL)`
+			}
+		}
+		guard = "NOT EXISTS (SELECT 1" + near + " AND (" + w + ") IS NULL)"
 	}
 	guarded := func(v string) string {
 		if guard == "TRUE" {
@@ -202,4 +216,31 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 	}
 	computes := "count(*) = count(" + col + ") AND count(*) > 0"
 	return guarded("(SELECT CASE WHEN " + computes + " THEN " + g + " END" + from + ")"), both(guard, "(SELECT "+computes+from+")"), nil
+}
+
+// conjuncts are the filters ws, every All among them replaced by its own: the same condition.
+func conjuncts(ws []model.Where) []model.Where {
+	var out []model.Where
+	for _, w := range ws {
+		if w.Cmp == model.All && w.Left == nil {
+			out = append(out, conjuncts(w.Sub)...)
+		} else {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// neverNull says the value v of a filter is not NULL for any record judged of the table root: a constant, or a column that holds no NULL.
+func neverNull(v any, root *table) bool {
+	e, ok := v.(*model.Expr)
+	switch {
+	case !ok:
+		return v != nil
+	case e.Op == model.ExprLit:
+		return e.Value != nil
+	case e.Op == model.ExprOuter:
+		return root != nil && root.notNull[e.Field]
+	}
+	return false
 }

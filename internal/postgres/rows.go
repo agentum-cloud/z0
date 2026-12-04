@@ -13,6 +13,7 @@ import (
 type table struct {
 	r       model.Resource
 	cols    map[string]bool     // column names
+	notNull map[string]bool     // the columns that cannot hold NULL
 	unique  map[string][]string // unique index name to its columns
 	name    string              // quoted
 	sel     string              // SELECT <columns> FROM <table>

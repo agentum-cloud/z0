@@ -209,6 +209,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"NullFieldRefuses":    nullFieldRefuses,
 		"RowDivBreaks":        rowDivBreaks,
 		"NotinFalseInert":     notinFalseInert,
+		"GuardNarrowed":       guardNarrowed,
 		"UnknownOp":           unknownOp,
 		"Unique":              unique,
 		"UniqueTuple":         uniqueTuple,
