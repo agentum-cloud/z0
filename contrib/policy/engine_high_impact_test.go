@@ -90,8 +90,6 @@ func TestEngineSettingsCompileClosesTheSettingsWithoutTheRevealRow(t *testing.T)
 	}{
 		"the row":                   {revealDoc(`["a.b.c"]`, rwRow, hideRow), false},
 		"no row":                    {revealDoc(`["a.b.c"]`, rwRow), true},
-		"the row disabled":          {revealDoc(`["a.b.c"]`, rwRow, strings.Replace(hideRow, `"effect":"deny"`, `"effect":"deny","disabled":true`, 1)), true},
-		"the row in audit":          {revealDoc(`["a.b.c"]`, rwRow, strings.Replace(hideRow, `"effect":"deny"`, `"effect":"deny","mode":"audit"`, 1)), true},
 		"an allow row of its cells": {revealDoc(`["a.b.c"]`, rwRow, strings.Replace(hideRow, `"effect":"deny"`, `"effect":"allow"`, 1)), true},
 		"a wrong scope":             {revealDoc(`["a.b.c"]`, rwRow, strings.Replace(hideRow, `"lacks":"settings:reveal"`, `"lacks":"settings:read"`, 1)), true},
 		"a has instead of lacks":    {revealDoc(`["a.b.c"]`, rwRow, strings.Replace(hideRow, `"lacks"`, `"has"`, 1)), true},

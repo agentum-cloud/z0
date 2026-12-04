@@ -27,8 +27,8 @@ func TestRecordsADelegationOnTheMembershipRow(t *testing.T) {
 				notes = append(notes, "/notes/"+w.make("notes", `{"title":"`+title+`","team_id":"A"}`))
 			}
 			w.rows("note",
-				rowJSON("publish", "allow", `{"field":"$request.action","eq":"publish"},{"field":"$actor.direct","eq":true},"member":{"exists":[`+team+`,{"field":"user","eq":{"ref":"$actor.id"}}]}`),
-				rowJSON("delegate", "allow", `{"field":"$request.action","in":["publish","get","list"]},{"field":"$actor.direct","eq":true},"delegate":{"exists":[`+team+
+				rowJSON("publish", "allow", `{"field":"$request.action","eq":"publish"},{"field":"$actor.direct","eq":true},{"exists":"seat","where":[`+team+`,{"field":"user","eq":{"ref":"$actor.id"}}]}`),
+				rowJSON("delegate", "allow", `{"field":"$request.action","in":["publish","get","list"]},{"field":"$actor.direct","eq":true},{"exists":"seat","where":[`+team+
 					`,{"field":"delegate","eq":{"ref":"$actor.id"}},{"field":"delegate_ends","gt":{"now":"0s"}}]}`),
 				rowJSON("staff", "allow", `{"field":"$request.action","in":["get","list"]},{"exists":"seat","where":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}}]}`))
 			w.rows("seat",

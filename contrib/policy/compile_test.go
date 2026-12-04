@@ -501,9 +501,9 @@ func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 	}
 }
 
-// The where of an exists is counted all the way down, nested any, all and exists included, by the same function the compile asks: what the
+// The where of an aggregate input is counted all the way down, nested any and all included, by the same function the compile asks: what the
 // check accepts at the limit is accepted by both, one over is refused by both, and a nesting deeper than a scope tree takes is refused too.
-func TestCompileTheWhereOfAnExistsIsCountedAllTheWayDown(t *testing.T) {
+func TestCompileTheWhereOfAnAggregateInputIsCountedAllTheWayDown(t *testing.T) {
 	cat := catalogue(t)
 	atom := `{"field":"role","eq":"admin"}`
 	anyOf := func(n int) string { return `{"any":[` + strings.Repeat(atom+",", n-1) + atom + `]}` }
@@ -518,29 +518,36 @@ func TestCompileTheWhereOfAnExistsIsCountedAllTheWayDown(t *testing.T) {
 		return Compile(d, cat, "").Health, d.Validate(cat)
 	}
 	list := `{"field":"$request.action","eq":"list"}`
-	one := func(n int) string { return doc(rowJSON("r", "allow", list+`,"m1":{"exists":[`+anyOf(n)+`]}`)) }
-	// 2 + the row 1 + its action cell 1 + the exists 1 + the any 1 + n atoms = n + 6
-	if health, err := both(one(58)); err != nil || len(health) != 0 {
-		t.Fatalf("64 conditions are within the bound: %v %v", err, health)
+	// an input is inlined at every row that reads it: the bound is reached by rows, not by the 64 nodes core allows the inputs of a table
+	read := `{"field":"$input.c","gte":1}`
+	rows := func(n, reads int) string {
+		in := `"inputs":[{"name":"c","value":{"count":{"resource":"membership","where":` + anyOf(n) + `}}}],`
+		var rs []string
+		for i := range reads {
+			rs = append(rs, rowJSON(fmt.Sprintf("r%d", i), "allow", list+","+read))
+		}
+		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", in, rs...), metaJSON)
 	}
-	if health, err := both(one(59)); err == nil || !strings.Contains(err.Error(), "compile to 65 conditions") || len(health) != 1 {
+	// 2 + per row (1 + its action atom 1 + its input atom 1 + the input: 1 + the count 1 + the any 1 + n atoms) = 2 + reads * (n + 6)
+	if health, err := both(rows(14, 3)); err != nil || len(health) != 0 {
+		t.Fatalf("62 conditions are within the bound: %v %v", err, health)
+	}
+	if health, err := both(rows(15, 3)); err == nil || !strings.Contains(err.Error(), "compile to 65 conditions") || len(health) != 1 {
 		t.Fatalf("65 are over: %v %v", err, health)
 	}
-	two := doc(rowJSON("r", "allow", list+`,"m1":{"exists":[`+anyOf(40)+`]},"m2":{"exists":[`+anyOf(40)+`]}`))
-	if health, err := both(two); err == nil || !strings.Contains(err.Error(), "compile to 88 conditions") || len(health) != 1 {
-		t.Fatalf("two exists of an any of 40 atoms are 88, not 7: %v %v", err, health)
+	if health, err := both(rows(30, 3)); err == nil || !strings.Contains(err.Error(), "compile to 110 conditions") || len(health) != 1 {
+		t.Fatalf("three rows that read an input of 30 atoms are 110, not 7: %v %v", err, health)
 	}
-	// Unless, Any, All and the Exists are four levels: what its where nests in an any goes to five when it holds an all
+	// Unless, Any and All are the levels of a row: with a deny row and two allow rows the groups of a row take two, so a third group is five
+	own := `{"field":"status","eq":"new"}`
 	deep := func(inner string) string {
-		w := func(k string) string {
-			return rowJSON(k, "allow", list+`,"m1":{"exists":[`+inner+`]}`)
-		}
+		w := func(k string) string { return rowJSON(k, "allow", list+","+inner) }
 		return doc(w("r1"), w("r2"), rowJSON("d", "deny", `{"field":"$request.action","eq":"delete"}`))
 	}
-	if health, err := both(deep(`{"any":[` + atom + `]}`)); err != nil || len(health) != 0 {
+	if health, err := both(deep(`{"any":[` + own + `]}`)); err != nil || len(health) != 0 {
 		t.Fatalf("four levels: %v %v", err, health)
 	}
-	if health, err := both(deep(`{"any":[{"all":[` + atom + `]}]}`)); err == nil || !strings.Contains(err.Error(), "nest 5 levels") || len(health) != 1 {
+	if health, err := both(deep(`{"any":[{"all":[` + own + `]}]}`)); err == nil || !strings.Contains(err.Error(), "nest 5 levels") || len(health) != 1 {
 		t.Fatalf("five levels: %v %v", err, health)
 	}
 }

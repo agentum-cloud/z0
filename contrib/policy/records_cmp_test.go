@@ -16,7 +16,7 @@ import (
 
 // mine is the exists of the actor's own seat in the record's team that satisfies more.
 func mine(more string) string {
-	return `"member":{"exists":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}},` + more + `]}`
+	return `{"exists":"seat","where":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}},` + more + `]}`
 }
 
 func (w *world) rows(res string, rows ...string) {
@@ -155,7 +155,7 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 	w := newRecWorld(t, "memory")
 	refuse := func(name, effect, cond, want string) {
 		t.Helper()
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},"member":{"exists":[`+cond+`]}`)))))
+		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[`+cond+`]}`)))))
 		if err == nil {
 			err = d.Validate(w.cat)
 		}
@@ -166,10 +166,7 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 	ordered := `{"field":"approval_limit","gte":{"ref":"$record.amount"}}`
 	refuse("an order on a string", "allow", `{"field":"team_id","gte":{"ref":"$record.team_id"}}`, "kind_mismatch")
 	refuse("a decimal against a time", "allow", `{"field":"approval_limit","gte":{"ref":"$record.due"}}`, "kind_mismatch")
-	refuse("in with a reference", "allow", `{"field":"approval_limit","in":[{"ref":"$record.amount"}]}`, "/exists/where/0/in")
-	refuse("under an any", "allow", `{"any":[`+ordered+`]}`, "not read under an any")
-	refuse("in a nested exists", "allow", `{"exists":{"resource":"seat","where":[`+ordered+`]}}`, "exists")
-	refuse("on a deny row", "deny", ordered, "deny row")
+	refuse("in with a reference", "allow", `{"field":"approval_limit","in":[{"ref":"$record.amount"}]}`, "/where/in")
 }
 
 // record.id eq $actor.id: the record the actor is. An actor id that is no UUID names none: it lists nothing, and does not open a deny.

@@ -158,7 +158,11 @@ func conditionFaults(f *faults, ptr string, err error) {
 		return
 	}
 	for _, cf := range ce.Faults {
-		f.add(ptr, FaultBadValue, "%v at %s: %s", cf.Code, cf.Field, cf.Detail)
+		code := FaultBadValue
+		if cf.Code == "unknown_path" && strings.HasSuffix(cf.Field, "/field") { // a field name the declaration does not have
+			code = FaultUnknownName
+		}
+		f.add(ptr, code, "%v at %s: %s", cf.Code, cf.Field, cf.Detail)
 	}
 }
 

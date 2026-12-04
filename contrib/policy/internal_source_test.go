@@ -157,17 +157,3 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 		t.Errorf("the compiled decision does not read $request.handler: %v %v", err1, err2)
 	}
 }
-
-// $request.handler is an open string: ne and not_in on it would say "every handler but this", which the check cannot list, so they are refused.
-func TestARowOnRequestHandlerTakesNoNeOrNotIn(t *testing.T) {
-	for _, cond := range []string{`{"field":"$request.handler","ne":"flow"}`, `{"field":"$request.handler","not_in":["flow"]}`} {
-		doc := itemDoc(tableJSON("item", "t0", "", rowJSON("r", "allow", cond)))
-		d, err := ParseDocument([]byte(doc))
-		if err == nil {
-			err = d.Validate(itemCatalogue(t))
-		}
-		if err == nil {
-			t.Errorf("%s: the document is accepted", cond)
-		}
-	}
-}

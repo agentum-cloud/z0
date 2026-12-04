@@ -68,10 +68,10 @@ func sDrawCell(rng *rand.Rand, scopes []string) sCell {
 		return sDrawDom(rng, "token", TokenKinds)
 	case 4:
 		v := rng.IntN(2) == 0
-		return sCell{"present", fmt.Sprintf(`"present":{"eq":%v}`, v), func(p sPrin, _ string) *bool { return sBool((p.id != nil) == v) }}
+		return sCell{"present", fmt.Sprintf(`{"field":"$actor.present","eq":%v}`, v), func(p sPrin, _ string) *bool { return sBool((p.id != nil) == v) }}
 	case 5:
 		v := rng.IntN(2) == 0
-		return sCell{"anon", fmt.Sprintf(`"anon":{"eq":%v}`, v), func(p sPrin, _ string) *bool { return sBool(p.anonymous == v) }}
+		return sCell{"anon", fmt.Sprintf(`{"field":"$request.anonymous","eq":%v}`, v), func(p sPrin, _ string) *bool { return sBool(p.anonymous == v) }}
 	case 6:
 		x := lPick(rng, scopes...)
 		op := lPick(rng, "has", "lacks")

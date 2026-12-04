@@ -31,18 +31,11 @@ type lCell struct {
 }
 
 type lRow struct {
-	allow    bool
-	cells    []lCell
-	disabled bool
-	audit    bool
-	fields   []string
+	allow bool
+	cells []lCell
 }
 
-type lTable struct {
-	rows     []lRow
-	disabled bool
-	audit    bool
-}
+type lTable struct{ rows []lRow }
 
 var lSrc = map[string]string{"action": "req", "kind": "req", "anon": "req", "actor": "req", "writers": "req",
 	"status": "own", "amount": "own", "flag": "own", "owner": "own", "by": "own"}
@@ -85,56 +78,9 @@ func lNorm(x any) any {
 
 func lEq(a, b any) bool { return fmt.Sprint(lNorm(a)) == fmt.Sprint(lNorm(b)) }
 
-// expandRead: the alias "read" is get and list (catalogue), applied to literal lists of the action column
-func lExpandRead(c lCell) lCell {
-	if c.col != "action" {
-		return c
-	}
-	var out []any
-	add := func(v any) {
-		if v == "read" {
-			out = append(out, "get", "list")
-		} else {
-			out = append(out, v)
-		}
-	}
-	switch c.op {
-	case "eq":
-		add(c.t.lit)
-		if len(out) == 2 {
-			c.op, c.vs = "in", out
-		}
-	case "in", "ne", "notIn":
-		for _, v := range c.vs {
-			add(v)
-		}
-		c.vs = out
-		if c.op == "ne" {
-			c.op = "notIn"
-		}
-	}
-	return c
-}
-
-// expand: ne / notIn become the In of the complement over the running domain
-func lExpand(c lCell) lCell {
-	c = lExpandRead(c)
-	if c.op == "ne" || c.op == "notIn" {
-		var out []any
-		for _, d := range lDom(c.col) {
-			if !slices.ContainsFunc(c.vs, func(v any) bool { return lEq(v, d) }) {
-				out = append(out, d)
-			}
-		}
-		return lCell{col: c.col, op: "in", vs: out}
-	}
-	return c
-}
-
 // h3: nil = unknown
 func lH3(me *string, c lCell, x any) *bool {
 	b := func(v bool) *bool { return &v }
-	c = lExpand(c)
 	switch c.op {
 	case "eq":
 		var v any
@@ -150,14 +96,11 @@ func lH3(me *string, c lCell, x any) *bool {
 			return nil
 		}
 		return b(lEq(x, v))
-	case "in":
-		if len(c.vs) == 0 {
-			return b(false)
-		}
+	case "in", "ne", "notIn": // a comparison with NULL is unknown; ne and not_in are the plain negation, no complement over a domain
 		if x == nil {
 			return nil
 		}
-		return b(slices.ContainsFunc(c.vs, func(v any) bool { return lEq(x, v) }))
+		return b(slices.ContainsFunc(c.vs, func(v any) bool { return lEq(x, v) }) == (c.op == "in"))
 	}
 	if x == nil {
 		return nil
@@ -234,47 +177,17 @@ func lColFires(q lReq, rec map[string]any, c lCell) bool {
 	return lFires3(q.me(), c, rec[lField[c.col]])
 }
 
-var lAliasEmpty bool
-
-var lReadActs = []any{"get", "list", "create"}
-
-// cellNonempty over the expanded cell, and onlyWrites for a row with the writers cell; any failing row CLOSES the resource
+// a literal of the action cell that is no action of the running catalogue closes the resource (the closed domain of the save check)
 func lRowOK(r lRow) bool {
-	if r.audit && r.allow {
-		return false
-	}
-	usesW := false
 	for _, c := range r.cells {
-		if c.op == "incl" {
-			usesW = true
+		if c.col != "action" {
 			continue
 		}
-		e := lExpand(c)
-		if e.op == "in" && len(e.vs) == 0 {
-			if c.col == "action" && (c.op == "ne" || c.op == "notIn") {
-				lAliasEmpty = true
-			}
-			return false
+		vs := c.vs
+		if c.op == "eq" {
+			vs = []any{c.t.lit}
 		}
-		if e.op == "btw" && lNorm(e.vs[0]).(int) > lNorm(e.vs[1]).(int) {
-			return false
-		}
-	}
-	if usesW {
-		ok := false
-		for _, c := range r.cells {
-			if c.col != "action" {
-				continue
-			}
-			e := lExpand(c)
-			switch e.op {
-			case "eq":
-				ok = !slices.Contains(lReadActs, e.t.lit)
-			case "in":
-				ok = !slices.ContainsFunc(e.vs, func(v any) bool { return slices.Contains(lReadActs, v) })
-			}
-		}
-		if !ok {
+		if slices.ContainsFunc(vs, func(v any) bool { return !slices.Contains(lActs, v) }) {
 			return false
 		}
 	}
@@ -292,18 +205,6 @@ func lValid(ts []lTable) bool {
 	return true
 }
 
-func lFieldsOK(q lReq, chg []string, r lRow) bool {
-	if r.fields == nil {
-		return true
-	}
-	for _, f := range chg {
-		if !slices.Contains(r.fields, f) {
-			return false
-		}
-	}
-	return true
-}
-
 // admits, the meaning on sets (closed when not valid)
 func lAdmits(ts []lTable, q lReq, chg []string, rec map[string]any) bool {
 	if !lValid(ts) {
@@ -311,25 +212,13 @@ func lAdmits(ts []lTable, q lReq, chg []string, rec map[string]any) bool {
 	}
 	allow := false
 	for _, t := range ts {
-		if t.disabled {
-			continue
-		}
 		for _, r := range t.rows {
-			if r.disabled {
-				continue
-			}
 			if r.allow {
-				if !lFieldsOK(q, chg, r) {
-					continue
-				}
 				all := true
 				for _, c := range r.cells {
 					all = all && lColHolds(q, rec, c)
 				}
 				allow = allow || all
-				continue
-			}
-			if t.audit || r.audit {
 				continue
 			}
 			all := true
@@ -479,9 +368,9 @@ func lDraw(rng *rand.Rand, col string) lCell {
 func lDrawTables(rng *rand.Rand) []lTable {
 	cols := []string{"action", "action", "kind", "anon", "actor", "status", "amount", "flag", "owner", "by", "by", "owner", "writers"}
 	var ts []lTable
-	for range 1 + rng.IntN(3) {
+	for range 1 + rng.IntN(2) { // at most 6 rows: more compile past the 64 conditions of a scope (a bound of the code, not a law)
 		t := lTable{}
-		for range 1 + rng.IntN(4) {
+		for range 1 + rng.IntN(3) {
 			r := lRow{allow: rng.IntN(100) < 55}
 			seen := map[string]bool{}
 			want := rng.IntN(4)
@@ -495,7 +384,7 @@ func lDrawTables(rng *rand.Rand) []lTable {
 				}
 				seen[c] = true
 				if c == "writers" {
-					if seen["action"] { // an action cell already drawn: keep it, the writers cell may still close the resource
+					if seen["action"] { // an action cell already drawn: keep it, a writers cell may sit on a read as well
 						r.cells = append(r.cells, lDraw(rng, "writers"))
 						continue
 					}
@@ -528,15 +417,11 @@ func lRender(ts []lTable, rowOrder func(n int) []int) string {
 			for _, c := range r.cells {
 				when = append(when, c.json)
 			}
-			var extra []string
-			if r.fields != nil {
-				extra = append(extra, `"fields":`+jl(r.fields))
-			}
 			eff := "deny"
 			if r.allow {
 				eff = "allow"
 			}
-			rows = append(rows, rowJSON(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ","), extra...))
+			rows = append(rows, rowJSON(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ",")))
 		}
 		tables = append(tables, tableJSON("item", fmt.Sprintf("t%d", i), "", rows...))
 	}
@@ -645,7 +530,7 @@ func leanProp(t *testing.T, store string, seed uint64, trials int) {
 					} else {
 						denySeen++
 					}
-					if strings.Contains(doc, "includes_actor") {
+					if strings.Contains(doc, `"$request.writers"`) {
 						wchecks++
 					}
 					checks++

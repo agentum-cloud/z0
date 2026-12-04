@@ -372,14 +372,14 @@ func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T)
 		}
 	}
 	ex := func(cond string) string {
-		return `{"field":"$request.action","eq":"get"},"member":{"exists":[` + cond + `]}`
+		return `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[` + cond + `]}`
 	}
 	refuse("$record outside an exists", "allow", `{"field":"title","eq":{"ref":"$record.title"}}`, "record")
 	refuse("a missing field", "allow", ex(`{"field":"team_id","eq":{"ref":"$record.nothing"}}`), "nothing")
 	refuse("a field of another kind", "allow", ex(`{"field":"active","eq":{"ref":"$record.title"}}`), "kind")
 	refuse("a missing related field", "allow", ex(`{"field":"nothing","eq":{"ref":"$record.title"}}`), "nothing")
-	refuse("in with a reference", "allow", ex(`{"field":"team_id","in":[{"ref":"$record.team_id"}]}`), "/exists/where/0/in")
-	refuse("a range with a reference", "allow", ex(`{"field":"team_id","gt":{"ref":"$record.team_id"}}`), "/exists/where/0/gt")
+	refuse("in with a reference", "allow", ex(`{"field":"team_id","in":[{"ref":"$record.team_id"}]}`), "/where/in")
+	refuse("a range with a reference", "allow", ex(`{"field":"team_id","gt":{"ref":"$record.team_id"}}`), "/where/gt")
 }
 
 func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
@@ -391,8 +391,8 @@ func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
 	table := func(i int, exists int) string {
 		var when []string
 		when = append(when, `{"field":"$request.action","eq":"get"}`)
-		for j := range exists {
-			when = append(when, fmt.Sprintf(`"m%d":{"exists":[%s]}`, j, ref))
+		for range exists {
+			when = append(when, fmt.Sprintf(`{"exists":"seat","where":[%s]}`, ref))
 		}
 		return tableJSON("note", fmt.Sprintf("t%d", i), "", rowJSON("r", "allow", strings.Join(when, ",")))
 	}

@@ -18,7 +18,7 @@ func TestSeedRefusesATableThatShowsNoPrincipalPresentTheRecord(t *testing.T) {
 	for name, doc := range map[string]string{
 		"an allow row of read for the system only": settingsRows(metaSettingsOne, `{"key":"w","when":{"all":[{"field":"$request.action","in":["create","update","patch"]}]},"then":{"effect":"allow"}}`,
 			`{"key":"r","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"system"}]},"then":{"effect":"allow"}}`),
-		"a deny row of read for every kind": settingsDoc(metaSettingsOne, `{"key":"noread","when":{"all":[{"field":"$request.action","in":["get","list"]},"kind":{"in":`+allKinds+`}]},"then":{"effect":"deny"}}`),
+		"a deny row of read for every kind": settingsDoc(metaSettingsOne, `{"key":"noread","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":`+allKinds+`}]},"then":{"effect":"deny"}}`),
 	} {
 		ctx := context.Background()
 		tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})

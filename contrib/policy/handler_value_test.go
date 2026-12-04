@@ -30,21 +30,21 @@ func TestTheLockOutReadsInternalAndHandlerAsAPersonSendsThem(t *testing.T) {
 			m["meta"] = rows
 			for _, tb := range m["tables"].([]any) {
 				tb := tb.(map[string]any)
-				tb["columns"] = append(tb["columns"].([]any),
-					map[string]any{"key": "internal", "title": "i", "source": "$request", "field": "internal"},
-					map[string]any{"key": "handler", "title": "h", "source": "$request", "field": "handler"})
 				tb["rows"] = append(tb["rows"].([]any), row)
 			}
 		})
+	}
+	deny := func(field string, v any) map[string]any {
+		return map[string]any{"key": "x", "when": map[string]any{"all": []any{map[string]any{"field": field, "eq": v}}}, "then": map[string]any{"effect": "deny"}}
 	}
 	people := []lifecycle.Present{person("bob"), person("ann")}
 	for name, c := range map[string]struct {
 		row  map[string]any
 		want []string
 	}{
-		"deny what is not internal": {map[string]any{"key": "x", "title": "x", "effect": "deny", "when": map[string]any{"internal": map[string]any{"eq": false}}}, []string{"lock_out"}},
-		"deny the flow handler":     {map[string]any{"key": "x", "title": "x", "effect": "deny", "when": map[string]any{"handler": map[string]any{"eq": "flow"}}}, nil},
-		"deny what is internal":     {map[string]any{"key": "x", "title": "x", "effect": "deny", "when": map[string]any{"internal": map[string]any{"eq": true}}}, nil},
+		"deny what is not internal": {deny("$request.internal", false), []string{"lock_out"}},
+		"deny the flow handler":     {deny("$request.handler", "flow"), nil},
+		"deny what is internal":     {deny("$request.internal", true), nil},
 	} {
 		d := with(c.row)
 		if err := d.Validate(cat); err != nil {
@@ -121,20 +121,20 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		}
 	}
 
-	// a record's field compared with it: "" is no handler, so it matches no field, "" or absent, and the compiled decision drops the row
+	// a record's field compared with it: "" is no handler, a value like any: it matches a field that is "" and no field that is absent
 	ref := itemDoc(itemTable("t", rowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":{"ref":"$request.handler"}}`)))
 	byName := itemDoc(itemTable("t", rowJSON("mine", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":"flow"}`)))
-	never := itemDoc(itemTable("t", rowJSON("never", "allow", `{"field":"$request.action","in":["delete"]}`)))
+	none := itemDoc(itemTable("t", rowJSON("none", "allow", `{"field":"$request.action","in":["get"]},{"field":"owner","eq":""}`)))
 	refC, refD := compiled(ref)
 	byNameC, _ := compiled(byName)
-	neverC, _ := compiled(never)
+	noneC, _ := compiled(none)
 	for _, rec := range []map[string]any{{"owner": ""}, {}, {"owner": "flow"}, {"owner": "other"}} {
 		for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
 			a, err := refD.EvalWith(cat, nil, via(h), Credential{}, rec)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := h != "" && rec["owner"] == h; a.Allow != want {
+			if want := rec["owner"] == h; a.Allow != want {
 				t.Errorf("owner %v, %s: the evaluator says %v, want %v", rec["owner"], who, a.Allow, want)
 			}
 		}
@@ -149,7 +149,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		case "flow":
 			want, _, _ = byNameC.DecideWith(via(h), Credential{})
 		case "":
-			want, _, _ = neverC.DecideWith(via(h), Credential{})
+			want, _, _ = noneC.DecideWith(via(h), Credential{})
 		default:
 			continue // another handler: the row is for "other" then, the same shape as for "flow"
 		}

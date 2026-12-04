@@ -141,6 +141,9 @@ func (p *plan) scope(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, 
 		return z0.Filter{}, false, false, tr, err
 	}
 	allowed, always, ok := permitted(as, changed)
+	if !ok {
+		tr.Allow = nil // the rows that may match give the fields the write changes to none: no row allows, as Eval says
+	}
 	if !ok || slices.ContainsFunc(ds, func(m match) bool { return m.always }) {
 		return z0.Filter{}, false, false, tr, nil // no row allows; or a deny row fires on the request alone
 	}

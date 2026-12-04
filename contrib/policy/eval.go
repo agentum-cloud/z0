@@ -55,7 +55,7 @@ type facts struct {
 	action, kind, actor string
 	anonymous, present  bool
 	internal            bool   // the request is the engine's own bookkeeping: Request.Internal
-	handler             string // the handler whose api made it: Request.Handler, "" is NULL
+	handler             string // the handler whose api made it: Request.Handler, "" for none
 	at                  time.Time
 	ids, writers        []string
 	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
@@ -120,7 +120,7 @@ func (f *facts) addChanged(res Resource, name string, req z0.Request) {
 // $actor.writer_via are the actor and the agent behind them, as $request.writers is asked for each.
 func (f facts) env(res Resource) z0.Env {
 	actor := map[string]any{"present": f.present}
-	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal}
+	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
 	set := func(m map[string]any, name, v string) {
 		if v != "" {
 			m[name] = v
@@ -133,7 +133,6 @@ func (f facts) env(res Resource) z0.Env {
 	if len(f.ids) > 0 { // the requester and the agent behind them
 		actor["writer"], actor["writer_via"] = f.ids[0], f.ids[len(f.ids)-1]
 	}
-	set(request, "handler", f.handler)
 	set(request, "token", f.token)
 	if f.held {
 		request["scopes"] = f.scopes

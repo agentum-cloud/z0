@@ -389,7 +389,7 @@ func TestDocumentACountNamesAResourceAndAReferenceThatAreThere(t *testing.T) {
 	}
 	refused(t, goldenIn("order", count("ghost", "order_id", "role", `"admin"`), row), cat, FaultUnknownName, "/tables/0/inputs")
 	refused(t, goldenIn("order", count("membership", "nothing", "role", `"admin"`), row), cat, FaultUnknownName, "/tables/0/inputs")
-	refused(t, goldenIn("order", count("membership", "order_id", "nothing", `"admin"`), row), cat, FaultBadValue, "/tables/0/inputs")
+	refused(t, goldenIn("order", count("membership", "order_id", "nothing", `"admin"`), row), cat, FaultUnknownName, "/tables/0/inputs")
 	refused(t, goldenIn("order", count("membership", "order_id", "role", `7`), row), cat, FaultBadValue, "/tables/0/inputs")
 }
 

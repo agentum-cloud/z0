@@ -93,7 +93,7 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 			}
 		}
 		if err != nil {
-			conditionFaults(f, tp, err)
+			conditionFaults(f, tp+"/inputs", err)
 			return
 		}
 	}
@@ -134,7 +134,7 @@ func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr str
 	var domain []string
 	switch field {
 	case "$request.action":
-		domain = res.Actions
+		domain = slices.DeleteFunc(slices.Clone(res.Actions), func(a string) bool { return a == "read" }) // "read" is the name of a case, never of a request
 	case "$request.kind":
 		domain = Kinds
 	case "$request.token":
