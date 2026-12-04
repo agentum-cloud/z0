@@ -43,7 +43,7 @@ type Condition struct {
 
 func (c Condition) Bind(env Env) (Filter, error)
 
-func (c Condition) Check(d Decl, mode Mode, inputs ...Input) error
+func (c Condition) Check(d Decl, inputs ...Input) error
 
 func (c Condition) MarshalJSON() ([]byte, error)
 
@@ -103,7 +103,6 @@ func Enum(name string) *FieldBuilder
 
 type Env struct {
 	At    time.Time
-	Mode  Mode
 	Slots map[string]Slot
 
 	Inputs []Input
@@ -142,8 +141,6 @@ func (e Event) MarshalJSON() ([]byte, error)
 func (e Event) Type() string
 
 func (*Event) UnmarshalJSON([]byte) error
-
-func Exists(resource, refField string, fs ...Filter) Filter
 
 func ExistsSlot(resource string) string
 
@@ -301,13 +298,6 @@ func Lt(field string, v any) Filter
 func Lte(field string, v any) Filter
 
 func Match(s Interface, f Filter, rec map[string]any) (bool, error)
-
-type Mode = condition.Mode
-
-const (
-	ModeFlow  = condition.ModeFlow
-	ModeScope = condition.ModeScope
-)
 
 type Move struct {
 	// contains filtered or unexported fields

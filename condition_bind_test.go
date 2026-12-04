@@ -161,7 +161,7 @@ func TestRequestSlotBinds(t *testing.T) {
 	}
 }
 
-// boundCount is "the count of the grant_orders is at least 1", read from an input, bound in ModeScope: an aggregate, which Match, having no
+// boundCount is "the count of the grant_orders is at least 1", read from an input: an aggregate, which Match, having no
 // transaction, refuses.
 func boundCount(t *testing.T) Filter {
 	t.Helper()
