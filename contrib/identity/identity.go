@@ -28,7 +28,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// newestMigration is the file whose columns New looks for: it is the last of Migrations().
+// newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = "20261210000000_identity_kek_rewrap.sql"
 
 //go:embed migrations/*.sql
