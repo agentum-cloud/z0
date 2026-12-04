@@ -24,9 +24,10 @@ const (
 // judge is the rule source of [Decisions]: every resource is judged by the version in force of its permission table, read in the
 // transaction of the request. A resource with no such table is closed.
 type judge struct {
-	moves map[string][]z0.Move // by resource, for what evaluate leaves of a record
-	mu    sync.Mutex
-	seen  map[string]compiledTable // by resource
+	moves  map[string][]z0.Move // by resource, for what evaluate leaves of a record
+	owners []string             // [WithOwners]
+	mu     sync.Mutex
+	seen   map[string]compiledTable // by resource
 }
 
 // compiledTable is the compiled form of the last table read for a resource. It is kept by the content of the table, not by the id of the
@@ -196,8 +197,11 @@ func (p *plan) refusal(req z0.Request, cr Credential, holds func(z0.Filter) (boo
 	return rowDefault, codeForbidden, nil
 }
 
-// start compiles every permission table in force, so that one the deploy made invalid is said at start and not at its first request.
+// start seeds an app with no decision, and compiles every permission table in force, so that one the deploy made invalid is said at start and not at its first request.
 func (j *judge) start(ctx context.Context, tx pgx.Tx) error {
+	if err := j.seed(ctx, tx); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT d.resource, v."table"::text FROM decisions d JOIN decision_versions v ON v.id::text = d.active_version_id::text
 		WHERE d.resource IS NOT NULL AND d.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY d.resource`)
 	if err != nil {

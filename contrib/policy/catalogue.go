@@ -65,10 +65,10 @@ func (c Catalogue) Scopes() []string {
 
 var comparableKinds = []string{"string", "int", "bool", "time", "text", "date", "decimal", "ref", "email", "phone", "url", "domain", "ip", "cidr"}
 
-// A CatalogueOption changes what [NewCatalogue] reads.
+// A CatalogueOption changes what [NewCatalogue] and [Decisions] read.
 type CatalogueOption func(*catalogueOptions)
 
-type catalogueOptions struct{ scopes, keys []string }
+type catalogueOptions struct{ scopes, keys, owners []string }
 
 // WithScopes declares scopes no operation of the schemas names (a module's, such as the reveal of a redacted setting), so that a
 // $request.scopes cell may test them. The module's list is passed by whoever builds the catalogue: this package imports no module.

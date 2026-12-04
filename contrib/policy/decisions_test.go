@@ -16,7 +16,11 @@ import (
 
 type Refund struct{ z0.Schema }
 
-func (Refund) Fields() []z0.Field { return []z0.Field{z0.Int("amount")} }
+// Refund and RefundApproval are repeated in testdata/ddldecisions: change both and regenerate testdata/schema_decisions.sql.
+func (Refund) Fields() []z0.Field {
+	return []z0.Field{z0.Int("amount"), z0.Enum("status").Values("pending", "approved").Default("pending").Filter()}
+}
+func (Refund) Moves() []z0.Move { return []z0.Move{z0.MoveTo("approve", "status", "approved").From("pending")} }
 
 type RefundApproval struct{ z0.Schema }
 

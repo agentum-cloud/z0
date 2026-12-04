@@ -38,6 +38,22 @@ CREATE TABLE "z0_idempotency" (
 
 CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
 
+CREATE TABLE "z0_operator_log" (
+  "id" uuid NOT NULL,
+  "at" timestamptz NOT NULL,
+  "actor" text NOT NULL,
+  "kind" text NOT NULL,
+  "action" text NOT NULL,
+  "key" text NOT NULL,
+  "old_digest" text NULL,
+  "new_digest" text NULL,
+  "reason" text NOT NULL,
+  "request_id" text NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "z0_operator_log_at_idx" ON "z0_operator_log" ("at", "id");
+
 CREATE TABLE "decision_versions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -88,3 +104,48 @@ CREATE INDEX "decision_approvals_created_at_id_idx" ON "decision_approvals" ("cr
 CREATE INDEX "decision_approvals_updated_at_id_idx" ON "decision_approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_approvals_decision_version_id_created_at_id_idx" ON "decision_approvals" ("decision_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "refunds" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "amount" bigint NOT NULL,
+  "status" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "refunds_created_at_id_idx" ON "refunds" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "refunds_updated_at_id_idx" ON "refunds" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "refunds_status_created_at_id_idx" ON "refunds" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "refund_approvals" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "refund_version" bigint NOT NULL,
+  "refund_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "refund_approvals_refund_id_fkey" FOREIGN KEY ("refund_id") REFERENCES "refunds" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+);
+
+CREATE INDEX "refund_approvals_created_at_id_idx" ON "refund_approvals" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "refund_approvals_updated_at_id_idx" ON "refund_approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "refund_approvals_refund_id_created_at_id_idx" ON "refund_approvals" ("refund_id", "created_at", "id") WHERE (deleted_at IS NULL);
