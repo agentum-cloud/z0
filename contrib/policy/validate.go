@@ -115,8 +115,10 @@ func resolve(res Resource, c Column) (col, string) {
 			out.kind, out.domain = "string", res.Actions
 		case "kind":
 			out.kind, out.domain = "string", Kinds
-		case "anonymous":
+		case "anonymous", "internal":
 			out.kind, out.domain = "bool", []string{"true", "false"}
+		case "handler":
+			out.kind = "string"
 		case "token":
 			out.kind, out.domain = "string", TokenKinds
 		case "scopes":
@@ -129,7 +131,7 @@ func resolve(res Resource, c Column) (col, string) {
 			}
 			out.kind = "writers"
 		default:
-			return out, fmt.Sprintf("$request has no %q (action, anonymous, kind, token, scopes, at, writers)", c.Field)
+			return out, fmt.Sprintf("$request has no %q (action, anonymous, internal, handler, kind, token, scopes, at, writers)", c.Field)
 		}
 	case srcActor:
 		switch c.Field {
@@ -393,11 +395,11 @@ func checkCell(f *faults, cat Catalogue, res Resource, r Row, c Cell, cc col, na
 	cond, err := z0.ParseCondition(node)
 	if err == nil {
 		// $actor.id is an open string, yet a list of constant ids is judged once in Go like any request cell: the shared check lets it take in
-		fi := z0.FieldInfo{Name: cc.Field, Kind: cc.kind, Enum: cc.domain != nil && cc.kind == "string" || cc.Source == srcActor && cc.Field == "id" && c.Op == OpIn, Scale: cc.scale}
+		fi := z0.FieldInfo{Name: cc.Field, Kind: cc.kind, Enum: cc.domain != nil && cc.kind == "string" || (cc.Source == srcActor && cc.Field == "id" || cc.Source == srcRequest && cc.Field == "handler") && c.Op == OpIn, Scale: cc.scale}
 		err = cond.Check(z0.Decl{
 			z0.SubjectSlot: {fi},
 			"actor":        {{Name: "id", Kind: "string"}},
-			"request":      {{Name: "action", Kind: "string"}, {Name: "kind", Kind: "string"}, {Name: "anonymous", Kind: "bool"}, {Name: "at", Kind: "time"}},
+			"request":      {{Name: "action", Kind: "string"}, {Name: "kind", Kind: "string"}, {Name: "anonymous", Kind: "bool"}, {Name: "internal", Kind: "bool"}, {Name: "handler", Kind: "string"}, {Name: "at", Kind: "time"}},
 		}, z0.ModeScope)
 	}
 	var ce *z0.ConditionError

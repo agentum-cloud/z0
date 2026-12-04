@@ -57,6 +57,8 @@ func checkW(t *testing.T, draft, active string) []finding {
 func witnessRequest(w map[string]any) (z0.Request, Credential, map[string]any) {
 	req := z0.Request{Resource: "order", At: time.Now(), Kind: z0.Kind(str(w, "kind")), Actor: str(w, "actor"), Via: str(w, "via")}
 	req.Anonymous, _ = w["anonymous"].(bool)
+	req.Internal, _ = w["internal"].(bool)
+	req.Handler = str(w, "handler")
 	if a := str(w, "action"); slices.Contains(standardOps, a) {
 		req.Op = z0.Op(a)
 	} else {

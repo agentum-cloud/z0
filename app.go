@@ -173,7 +173,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	} else {
 		close(a.swept)
 	}
-	a.stopOutbox = startOutbox(store, handlerAPI(api), c, a.carry)
+	a.stopOutbox = startOutbox(store, api, c, a.carry)
 	a.stopSettings = func() {}
 	if c.settingsRes != "" && snap != nil {
 		a.stopSettings = pollSettings(src, snap)
@@ -250,7 +250,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rest.Authentication(w, http.StatusForbidden, "this context was made to ask a question and cannot act")
 		return
 	}
-	ctx, cancel := context.WithTimeout(a.carry(r.Context()), a.timeout)
+	ctx, cancel := context.WithTimeout(a.carry(model.WithInternal(r.Context(), "")), a.timeout) // a mark a kept context carries is not the network's
 	defer cancel()
 	a.h.ServeHTTP(w, r.WithContext(ctx))
 }
@@ -287,16 +287,36 @@ func WithPrincipal(ctx context.Context, p Principal) context.Context {
 	return context.WithValue(ctx, handlerPrincipalKey{}, p)
 }
 
-// handlerAPI is api as a handler gets it: a request through it runs as the Principal of WithPrincipal, kind narrowed to a service, when
-// its context carries one, else as the actor of [WithActor], else as the system: no actor and [KindSystem]. Nothing outside the process can set it.
-func handlerAPI(api http.Handler) http.Handler {
+type withoutInternalKey struct{}
+
+// WithoutInternal returns a context for a request through the api of a handler that is NOT the engine's own bookkeeping: its Request has
+// neither Internal nor Handler, so a rule judges it as the principal of [WithPrincipal] alone (Experimental). A module sends the effect of a
+// step that acts for someone (a flow's call) this way, so that no rule that opens a resource to Internal requests opens it to that step. It can
+// only take the mark away: the public ServeHTTP ignores it, and nothing can add the mark.
+func WithoutInternal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutInternalKey{}, true)
+}
+
+// handlerAPI is api as the handler named name gets it: a request through it runs as the Principal of WithPrincipal, kind narrowed to a service,
+// when its context carries one, else as the actor of [WithActor], with its kind narrowed to a service too and no token of its own, else as the
+// system: no actor and [KindSystem]. Nothing outside the process can set it. Every request through it has Request.Internal set and
+// Request.Handler = name unless [WithoutInternal] was applied, and no other path sets them.
+func handlerAPI(api http.Handler, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		if plain, _ := ctx.Value(withoutInternalKey{}).(bool); plain {
+			ctx = model.WithInternal(ctx, "") // a mark a kept context may carry
+		} else {
+			ctx = model.WithInternal(ctx, name) // the one place that sets Request.Internal
+		}
 		if p, ok := ctx.Value(handlerPrincipalKey{}).(Principal); ok {
 			p.Kind = model.NarrowKind(p.Kind, KindService)
 			ctx = authConfig{}.into(ctx, p)
 		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: z0's own work
-			ctx = model.WithActor(ctx, model.Actor{Kind: KindSystem})
+			ctx = model.WithActor(noPrincipal(ctx), model.Actor{Kind: KindSystem})
+		} else { // WithActor, or the context of an authenticated request: a service at most, and no token of that request
+			a.Kind, a.Anonymous = model.NarrowKind(a.Kind, KindService), false
+			ctx = model.WithActor(noPrincipal(ctx), a)
 		}
 		api.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -550,7 +570,7 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 				if carry != nil { // the app's own context: its settings and its Allowed
 					ctx = carry(ctx)
 				}
-				return callHandler(ctx, h, api, m.Event)
+				return callHandler(ctx, h, handlerAPI(api, h.Name), m.Event)
 			})
 			r.Purge = i == 0 && k == 0 // one runner of the app forgets the delivered rows
 			if h.Lease != 0 {

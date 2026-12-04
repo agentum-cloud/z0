@@ -171,6 +171,21 @@ func ActorFrom(ctx context.Context) Actor {
 	return a
 }
 
+type internalKey struct{}
+
+// WithInternal returns a context that marks the requests made under it as the engine's own bookkeeping, made through the api of the handler
+// named handler, or clears the mark when handler is "". Only the api handed to an outbox handler sets it; the key is private to this package,
+// so no header, token or caller outside the process can.
+func WithInternal(ctx context.Context, handler string) context.Context {
+	return context.WithValue(ctx, internalKey{}, handler)
+}
+
+// InternalFrom is the name of the handler whose api the requests under ctx are made through, "" for any other request.
+func InternalFrom(ctx context.Context) string {
+	h, _ := ctx.Value(internalKey{}).(string)
+	return h
+}
+
 type atKey struct{}
 
 // WithAt returns a context that carries the time of the request: the one it already carries, else now. The handler calls it

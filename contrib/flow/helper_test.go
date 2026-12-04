@@ -6,7 +6,9 @@ package flow_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -33,7 +35,8 @@ func (Order) Moves() []z0.Move {
 	return []z0.Move{z0.MoveTo("pay", "status", "paid").From("new").HighImpact(), z0.MoveTo("ship", "status", "shipped").From("paid")}
 }
 
-// Kick is an app resource whose Hook plays the engine: it writes a run and a task of it through its Writer.
+// Kick is an app resource: a write of one with a version id as its name starts the engine of the tests (engineHandler), which writes a run and a
+// task of it through its api; a name "head:<flow>:<version>" has its hook set the head of a flow, as another resource's hook may.
 type Kick struct{ z0.Schema }
 
 func (Kick) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(120)} }
@@ -42,18 +45,60 @@ func (Kick) Hook() z0.Hook {
 		if req.Op != z0.OpCreate {
 			return nil
 		}
-		w := z0.WriterFrom(ctx)
 		if f, v, ok := strings.Cut(strings.TrimPrefix(str(rec, "name"), "head:"), ":"); ok && strings.HasPrefix(str(rec, "name"), "head:") { // another resource's hook sets the head of a flow
-			return w.Patch("flow", f, map[string]any{"active_version_id": v})
+			return z0.WriterFrom(ctx).Patch("flow", f, map[string]any{"active_version_id": v})
 		}
-		run, err := w.Create("flow_run", map[string]any{"flow_version_id": rec["name"], "status": "stuck", "at": req.At.UTC().Format(time.RFC3339Nano)})
-		if err != nil {
+		if v, ok := strings.CutPrefix(str(rec, "name"), "run:"); ok { // a hook of the app writes a run through its Writer: not the engine
+			_, err := z0.WriterFrom(ctx).Create("flow_run", map[string]any{"flow_version_id": v, "status": "pending", "at": req.At.UTC().Format(time.RFC3339Nano)})
 			return err
 		}
-		_, err = w.Create("flow_task", map[string]any{"run_id": run, "kind": "stuck"})
-		return err
+		return nil
 	}
 }
+
+// apiCall sends one request through the api of a handler and answers its status and body.
+func apiCall(ctx context.Context, api http.Handler, method, path, body string) (int, string) {
+	r := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// engineHandler plays the engine as the module's handler does: on a Kick it writes a run and a task of it through its api.
+var engineHandler = z0.Handler{Name: flow.HandlerName, Resources: []string{"kick"}, Func: func(ctx context.Context, api http.Handler, e z0.Event) error {
+	if e.Op != z0.OpCreate {
+		return nil
+	}
+	c, b := apiCall(ctx, api, "GET", "/kicks/"+e.RecordID, "")
+	var k map[string]any
+	if err := json.Unmarshal([]byte(b), &k); err != nil || c != 200 {
+		return errors.New("the kick cannot be read: " + b)
+	}
+	name := str(k, "name")
+	if strings.HasPrefix(name, "head:") {
+		return nil
+	}
+	c, b = apiCall(ctx, api, "POST", "/flow_runs", `{"flow_version_id":"`+name+`","status":"stuck","at":"`+e.At.UTC().Format(time.RFC3339Nano)+`"}`)
+	var run map[string]any
+	if err := json.Unmarshal([]byte(b), &run); err != nil || c != 201 {
+		return errors.New("the run cannot be written: " + b)
+	}
+	if c, b = apiCall(ctx, api, "POST", "/flow_tasks", `{"run_id":"`+str(run, "id")+`","kind":"stuck"}`); c != 201 {
+		return errors.New("the task cannot be written: " + b)
+	}
+	if c, b = apiCall(ctx, api, "POST", "/flow_steps", `{"flow_run_id":"`+str(run, "id")+`","node":"n","phase":"do","try":1}`); c != 201 {
+		return errors.New("the step cannot be written: " + b)
+	}
+	// the effect of a call is sent without the mark: it is judged as its principal, and the module's own rows are not its to write
+	plainRun.Store(int32(codeOf(apiCall(z0.WithoutInternal(ctx), api, "POST", "/flow_runs", `{"flow_version_id":"`+name+`","status":"running","at":"2026-12-04T00:00:00Z"}`))))
+	return nil
+}}
+
+// plainRun is the status the engine of the tests got for a run written through its api without the mark.
+var plainRun atomic.Int32
+
+func codeOf(c int, _ string) int { return c }
 
 // Line is an app resource with an edge: its field order_id is a field a condition may test.
 type Line struct{ z0.Schema }
@@ -110,13 +155,17 @@ type harness struct {
 }
 
 // start runs an app of the Order and the module over the memory store; governed says a source of rules rules it (as a policy engine does).
-func start(t *testing.T, governed bool) harness {
+func start(t *testing.T, governed bool) harness { return startWith(t, governed) }
+
+// startWith is start with more options of the app (a handler of the test).
+func startWith(t *testing.T, governed bool, more ...z0.Option) harness {
 	t.Helper()
 	all, err := flow.Schemas(app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := append(flow.Options(), z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))
+	opts := append(flow.Options(), z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithHandler(engineHandler))
+	opts = append(opts, more...)
 	if governed {
 		opts = append(opts, z0.WithRules(func(name string) z0.Rule {
 			if name != "flow_version" {
@@ -161,6 +210,19 @@ func (h harness) call(tok, method, path, body string) (int, map[string]any) {
 	var m map[string]any
 	_ = json.Unmarshal(b, &m)
 	return w.Code, m
+}
+
+// kick writes a Kick named name and waits until the engine of the tests has written the task of its run.
+func (h harness) kick(name string) {
+	h.t.Helper()
+	h.must(201, "ann", "POST", "/kicks", `{"name":"`+name+`"}`)
+	for range 100 {
+		if items, _ := h.must(200, "ann", "GET", "/flow_tasks", "")["items"].([]any); len(items) > 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	h.t.Fatal("the engine of the tests wrote no task")
 }
 
 func (h harness) must(code int, tok, method, path, body string) map[string]any {

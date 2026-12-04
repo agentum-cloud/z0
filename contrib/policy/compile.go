@@ -197,7 +197,7 @@ func requestFacts(req z0.Request, res Resource) []facts {
 
 // knownCell is a column the request alone decides: the actor and its chain, the action, the kind, the token's kind, anonymous.
 func knownCell(cc col) bool {
-	return cc.kind != "writers" && (cc.Source == srcActor || cc.Source == srcRequest && slices.Contains([]string{"action", "kind", "anonymous", "token"}, cc.Field))
+	return cc.kind != "writers" && (cc.Source == srcActor || cc.Source == srcRequest && slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, cc.Field))
 }
 
 // refuses is whether an enforced deny row fires on req whatever its token is.
@@ -416,7 +416,7 @@ func (p *plan) existsFilter(env z0.Env, c Cell, cc col) (z0.Filter, error) {
 
 // env is what the binder reads of the request: $actor.id, $request.* and the fields of the record and of the resources an exists asks.
 func (p *plan) env(f facts) z0.Env {
-	rec := map[string]any{"action": f.action, "anonymous": f.anonymous}
+	rec := map[string]any{"action": f.action, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler}
 	if f.kind != "" {
 		rec["kind"] = f.kind
 	}
@@ -427,7 +427,7 @@ func (p *plan) env(f facts) z0.Env {
 		z0.SubjectSlot: {Fields: fieldInfos(p.res)},
 		"actor":        {Fields: []z0.FieldInfo{{Name: "id", Kind: "string"}}, Rec: map[string]any{"id": nilIfEmpty(f.actor)}},
 		"request": {Fields: []z0.FieldInfo{{Name: "action", Kind: "string"}, {Name: "kind", Kind: "string"}, {Name: "anonymous", Kind: "bool"},
-			{Name: "at", Kind: "time"}}, Rec: rec},
+			{Name: "internal", Kind: "bool"}, {Name: "handler", Kind: "string"}, {Name: "at", Kind: "time"}}, Rec: rec},
 	}
 	return z0.Env{At: f.at, Mode: z0.ModeScope, Slots: slots}
 }

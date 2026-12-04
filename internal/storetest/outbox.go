@@ -56,7 +56,7 @@ func RunOutbox(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 }
 
 func message(op model.Op, at time.Time) model.Message {
-	return model.Message{Handler: hd, Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: op, Version: 3, Actor: "alice", At: at, Move: "ship", RequestID: "req-1"}}
+	return model.Message{Handler: hd, Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: op, Version: 3, Actor: "alice", At: at, Move: "ship", RequestID: "req-1", InternalBy: "engine"}}
 }
 
 func enqueue(t *testing.T, s model.Store, ms ...model.Message) {

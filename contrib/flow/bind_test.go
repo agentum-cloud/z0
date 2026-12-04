@@ -166,7 +166,7 @@ func TestReadsAreStamped(t *testing.T) {
 
 // newTask makes a task the way the engine would: a Hook that writes one (the Kick resource of the tests, as in TestFlowTaskResolve).
 func (h harness) newTask() string {
-	h.must(201, "ann", "POST", "/kicks", `{"name":"`+s(h.draft("ann", h.newFlow("t"), good), "id")+`"}`)
+	h.kick(s(h.draft("ann", h.newFlow("t"), good), "id"))
 	return s(h.must(200, "ann", "GET", "/flow_tasks", "")["items"].([]any)[0].(map[string]any), "id")
 }
 

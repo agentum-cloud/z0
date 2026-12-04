@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "template": "z0/flow-approval",
-  "version": 2,
+  "version": 3,
   "title": "Flow approval",
   "parameters": {
     "resource": {
@@ -266,8 +266,8 @@
     },
     {
       "key": "flow-runs",
-      "title": "Flow runs: read",
-      "description": "The engine writes runs.",
+      "title": "Flow runs: read; the module writes",
+      "description": "The module's own handler reads, creates and updates runs and steps through its api (a row on $request.internal and $request.handler), and deletes none; a client only reads.",
       "resource": {
         "param": "run"
       },
@@ -283,6 +283,18 @@
           "title": "Kind of caller",
           "source": "$request",
           "field": "kind"
+        },
+        {
+          "key": "internal",
+          "title": "The engine's own request",
+          "source": "$request",
+          "field": "internal"
+        },
+        {
+          "key": "handler",
+          "title": "Handler",
+          "source": "$request",
+          "field": "handler"
         }
       ],
       "rows": [
@@ -303,13 +315,35 @@
               ]
             }
           }
+        },
+        {
+          "key": "engine",
+          "title": "The module's handler reads, creates and updates through its api; it deletes none",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "get",
+                "list",
+                "create",
+                "update",
+                "patch"
+              ]
+            },
+            "internal": {
+              "eq": true
+            },
+            "handler": {
+              "eq": "flow"
+            }
+          }
         }
       ]
     },
     {
       "key": "flow-steps",
-      "title": "Flow steps: read",
-      "description": "The engine writes steps.",
+      "title": "Flow steps: read; the module writes",
+      "description": "The module's own handler reads, creates and updates runs and steps through its api (a row on $request.internal and $request.handler), and deletes none; a client only reads.",
       "resource": {
         "param": "step"
       },
@@ -325,6 +359,18 @@
           "title": "Kind of caller",
           "source": "$request",
           "field": "kind"
+        },
+        {
+          "key": "internal",
+          "title": "The engine's own request",
+          "source": "$request",
+          "field": "internal"
+        },
+        {
+          "key": "handler",
+          "title": "Handler",
+          "source": "$request",
+          "field": "handler"
         }
       ],
       "rows": [
@@ -343,6 +389,28 @@
                 "person",
                 "agent"
               ]
+            }
+          }
+        },
+        {
+          "key": "engine",
+          "title": "The module's handler reads, creates and updates through its api; it deletes none",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "get",
+                "list",
+                "create",
+                "update",
+                "patch"
+              ]
+            },
+            "internal": {
+              "eq": true
+            },
+            "handler": {
+              "eq": "flow"
             }
           }
         }
@@ -392,7 +460,7 @@
     },
     {
       "key": "flow-tasks",
-      "title": "Flow tasks: read; only a person who acts for themselves resolves",
+      "title": "Flow tasks: read; the module writes; only a person who acts for themselves resolves",
       "description": "Resolving a task is decided by the meta rows, which the shipped ones keep to a person who acts for themselves, and these deny rows say it again for a document whose meta rows do not.",
       "resource": {
         "param": "task"
@@ -415,6 +483,18 @@
           "title": "Acts for themselves",
           "source": "$actor",
           "field": "direct"
+        },
+        {
+          "key": "internal",
+          "title": "The engine's own request",
+          "source": "$request",
+          "field": "internal"
+        },
+        {
+          "key": "handler",
+          "title": "Handler",
+          "source": "$request",
+          "field": "handler"
         }
       ],
       "rows": [
@@ -459,6 +539,28 @@
             },
             "direct": {
               "ne": true
+            }
+          }
+        },
+        {
+          "key": "engine",
+          "title": "The module's handler reads, creates and updates through its api; it deletes none",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "get",
+                "list",
+                "create",
+                "update",
+                "patch"
+              ]
+            },
+            "internal": {
+              "eq": true
+            },
+            "handler": {
+              "eq": "flow"
             }
           }
         }

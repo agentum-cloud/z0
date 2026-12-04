@@ -615,6 +615,8 @@ func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
 		"writers on a create":      {Request{Resource: "verdict", Op: OpCreate, New: rec, Writers: []Author{{Actor: "a"}}}, false},
 		"writers on a list":        {Request{Resource: "verdict", Op: OpList, Writers: []Author{{Actor: "a"}}}, false},
 		"an outer chain":           {Request{Resource: "verdict", Op: OpCreate, New: rec, Outer: &Request{Actor: "boss", Kind: KindPerson}}, false},
+		"an internal mark":         {Request{Resource: "verdict", Op: OpCreate, New: rec, Internal: true}, false},
+		"a handler name":           {Request{Resource: "verdict", Op: OpCreate, New: rec, Handler: "h"}, false},
 		"an unknown op":            {Request{Resource: "verdict", Op: "frob", Old: rec, New: rec}, false},
 	} {
 		if err := Allowed(ctx, c.req, p); (err == nil) != c.ok {

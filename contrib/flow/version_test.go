@@ -436,7 +436,7 @@ func TestFlowRunAndStepAreReadOnly(t *testing.T) {
 // TestFlowTaskResolve: a person resolves a task; who and when are the request's, never the body's; a resolved task is not resolved twice.
 func TestFlowTaskResolve(t *testing.T) {
 	h := start(t, true)
-	h.must(201, "ann", "POST", "/kicks", `{"name":"`+s(h.draft("ann", h.newFlow("f"), good), "id")+`"}`)
+	h.kick(s(h.draft("ann", h.newFlow("f"), good), "id"))
 	items := h.must(200, "ann", "GET", "/flow_tasks", "")["items"].([]any)
 	if len(items) != 1 {
 		t.Fatalf("tasks %v", items)

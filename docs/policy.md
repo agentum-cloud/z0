@@ -24,6 +24,10 @@ type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, e
   ([below](#separation-of-duties-the-writers-of-a-record)).
   `Outer` is nil for a client's write, and for a write a Hook made through its `Writer` the request of the write that hook belongs to
   ([below](#a-write-only-through-another-write)).
+  `Internal` is true only for a request made through the `api` a `Handler` is given ([outbox.md](outbox.md) "The engine's own writes"): the
+  engine's own bookkeeping, and `Handler` is then that handler's name ("" otherwise). Both are false and empty for a request of the network
+  (a `/batch` or MCP call made through that `api` carries them), of a Hook's `Writer` (its `Outer` carries them) and for the question of
+  `z0.Allowed`; no header, token, `WithPrincipal` or other caller can set them.
   `At` is the time of the request, one instant for every ask of the call. A rule may use it, and a control that a document offers
   may then be refused by the write (a grant that ends in between). Everything bound to the request reads it (the stamp of a write, the window of an Idempotency-Key), and a `/batch` item i is
   stamped `At` plus i microseconds (item 0 is `At`), so the stamps order the items inside one batch.
@@ -605,6 +609,9 @@ itself a move).
 ## What a rule sees of the request
 
 A table of `contrib/policy` can name these sources of a request, besides `action`, `anonymous`, `kind`, `at` and `writers`:
+
+- `$request.internal`: true for a request made through the `api` of a `Handler`, the engine's own bookkeeping ([outbox.md](outbox.md) "The engine's own writes"), false for any other, never NULL. A row on it (`"internal": {"eq": true}`) lets a module write a resource that is closed to clients, but it opens the resource to every handler: name one with `$request.handler`.
+- `$request.handler`: the Name of the handler whose `api` made the request, the empty string for any other request, never NULL (so a deny row on one handler does not refuse a person, and the lock-out check does not count it). A record field compared with it meets "" for a request through no handler. It takes `eq` and `in` of constants, like `$actor.id`. The shipped `z0/flow-approval` (version 3) has a row `engine` (`internal` true, `handler` `flow`, the actions `get`, `list`, `create`, `update` and `patch`: it deletes and restores nothing) in its tables for `flow_run`, `flow_step` and `flow_task`, so the bookkeeping of the flow engine is not buried by closed by default; a client, another handler and the effect of a flow `call` (sent without the mark) are not let in by it. The check never tries an internal request that is a visitor, a person or an agent, since none comes through a handler's `api`.
 
 - `$request.token`: the kind of the token the request carries, one of `session`, `access`, `key`, `oauth`, `delegation` or `run` (`policy.TokenKinds`); NULL when there is no token, or the issuer set a kind outside the list (so a row that tests it fails closed). The kind is what z0's identity sets on its own tokens, or what a verifier sets on purpose; contrib/oidc never copies a `token_kind` claim from an outside issuer, so an outside token reads NULL (and a deny row on this column refuses it).
 - `$request.scopes`: the scopes of the token, a set. A token with no scopes has the known empty set; no token has NULL. The set takes `has` and `lacks` of ONE literal scope (any other op is refused, and `has` and `lacks` on any other column too); a scope must be one the catalogue knows: those of the operations of the schemas, and the ones a module declares with `policy.WithScopes` (for example `settings:reveal`). An unknown scope name is refused when the version is saved.

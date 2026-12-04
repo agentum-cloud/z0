@@ -82,6 +82,8 @@ type wit struct {
 	action, kind, actor string
 	via                 string // the agent a present actor acts through: "" is the direct actor
 	anonymous           bool
+	handler             string // the handler whose api made an internal request; "" is none
+	internal            bool   // the engine's own write: a request through a handler's api, so never a visitor, a person or an agent
 	at                  time.Time
 	rec                 map[string]any
 	writers             int // 0 the requester wrote the record, 1 nobody is known to, 2 someone else
@@ -102,7 +104,7 @@ func (w *wit) facts(res Resource) facts {
 	if w.f != nil {
 		return *w.f
 	}
-	req := z0.Request{Resource: res.Name, Kind: z0.Kind(w.kind), Actor: w.actor, Via: w.via, Anonymous: w.anonymous, At: w.at}
+	req := z0.Request{Resource: res.Name, Kind: z0.Kind(w.kind), Actor: w.actor, Via: w.via, Anonymous: w.anonymous, Internal: w.internal, Handler: w.handler, At: w.at}
 	if slices.Contains(standardOps, w.action) {
 		req.Op = z0.Op(w.action)
 	} else {
@@ -150,6 +152,8 @@ func (w *wit) possible() bool {
 	case w.action == "", w.anonymous && w.actor != "", w.via != "" && w.actor == "" && !w.tokenOnly:
 		return false
 	case w.tokenOnly && (w.actor != "" || w.anonymous || (w.kind != "" && w.kind != "service")):
+		return false
+	case w.handler != "" && !w.internal, w.internal && (w.anonymous || w.kind == "person" || w.kind == "agent" || w.actor == "" && w.kind != "system" && !w.tokenOnly):
 		return false
 	case w.actor != "" && (w.kind == "" || w.kind == "system"):
 		return false
@@ -245,6 +249,12 @@ func (w *wit) out() map[string]any {
 	}
 	if w.anonymous {
 		m["anonymous"] = true
+	}
+	if w.internal {
+		m["internal"] = true
+	}
+	if w.handler != "" {
+		m["handler"] = w.handler
 	}
 	rec := map[string]any{}
 	var null []string

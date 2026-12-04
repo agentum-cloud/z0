@@ -247,7 +247,7 @@ func TestPossibleAdmitsEveryRequestZ0Sends(t *testing.T) {
 // witnessOf is the grid's candidate for a request: the one a search would build, spelled as the search spells it (an actor with no kind
 // holds the kind unknown).
 func witnessOf(req z0.Request, cr Credential) *wit {
-	w := &wit{action: cmp.Or(req.Move, string(req.Op)), kind: string(req.Kind), actor: req.Actor, via: req.Via, anonymous: req.Anonymous, at: fixedAt,
+	w := &wit{action: cmp.Or(req.Move, string(req.Op)), kind: string(req.Kind), actor: req.Actor, via: req.Via, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: fixedAt,
 		rec: map[string]any{}, exs: map[string]bool{}, writers: 1}
 	if req.Actor != "" {
 		w.kind, w.token, w.scopes, w.noToken = cmp.Or(w.kind, "unknown"), cr.Kind, slices.Clone(cr.Scopes), !cr.Held

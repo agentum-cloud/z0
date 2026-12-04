@@ -28,7 +28,7 @@ var OutboxTable = Table{
 		{"version", "bigint", false}, {"actor", "text", true}, {"created_at", "timestamptz", false},
 		{"status", "text", false}, {"attempts", "integer", false}, {"due_at", "timestamptz", false},
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
-		{"action", "text", true}, {"request_id", "text", true}, {"tags", "text[]", true},
+		{"action", "text", true}, {"request_id", "text", true}, {"tags", "text[]", true}, {"internal_by", "text", true},
 	},
 	PrimaryKey: []string{"id", "handler"},
 	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"handler", "due_at", "id"},
@@ -39,18 +39,19 @@ var OutboxTable = Table{
 // z0.Event is an alias of it, so a new member is written here once. Build one with keyed literals only and never compare
 // two: the struct is not comparable on purpose, so a slice or a map member later is no breaking change.
 type Event struct {
-	_         [0]func()
-	ID        string    // a UUID v4, stable across redeliveries: the handler deduplicates by it
-	Resource  string    // the resource name
-	RecordID  string    // the id of the record the write touched
-	Op        Op        // create, update, patch, delete or restore
-	Version   int64     // the record's version after the write
-	Actor     string    // who wrote ("" when no actor)
-	At        time.Time // when the write committed (created_at)
-	Move      string    // the name of the declared move the write was, "" for none; stored in the column action
-	RequestID string    // the id of the request that made the write ("" when none was set)
-	Tags      []string  // what the handler's Match said of the write when it was made, in order, duplicates kept; nil when none or no Match
-	Attempt   int       // which delivery of this row this is, 1 for the first; a wait does not count; set by the runner, not stored
+	_          [0]func()
+	ID         string    // a UUID v4, stable across redeliveries: the handler deduplicates by it
+	Resource   string    // the resource name
+	RecordID   string    // the id of the record the write touched
+	Op         Op        // create, update, patch, delete or restore
+	Version    int64     // the record's version after the write
+	Actor      string    // who wrote ("" when no actor)
+	At         time.Time // when the write committed (created_at)
+	Move       string    // the name of the declared move the write was, "" for none; stored in the column action
+	RequestID  string    // the id of the request that made the write ("" when none was set)
+	InternalBy string    // the Name of the handler whose api made the write (Request.Handler), "" for any other write; stored in the column internal_by
+	Tags       []string  // what the handler's Match said of the write when it was made, in order, duplicates kept; nil when none or no Match
+	Attempt    int       // which delivery of this row this is, 1 for the first; a wait does not count; set by the runner, not stored
 }
 
 // Message is one row of the outbox: what a write did (the Event, written by the engine), never the record's data, and the

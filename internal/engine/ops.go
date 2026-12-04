@@ -54,7 +54,7 @@ func emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 		return nil
 	}
 	id, _ := rec["id"].(string)
-	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
+	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Move: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Version: model.Version(rec), Actor: by.By, At: by.At}
 	req := request(ctx, r, op)
 	req.Move, req.Old, req.New = move, old, rec
 	if op == model.OpDelete {

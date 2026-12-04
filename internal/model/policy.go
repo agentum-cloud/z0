@@ -59,6 +59,12 @@ type Request struct {
 	Via string
 	// Kind is the kind of the principal that makes the request (Actor.Kind): unknown when there is none.
 	Kind Kind
+	// Internal is true only for a request the core builds for a call made through the api handed to a handler (WithHandler), the engine's
+	// own bookkeeping, and Handler is then the Name of that handler (a /batch or an MCP call made through that api is marked too). It is never
+	// set for a request that reaches the app from the network, for a hook's Writer or for Allowed, and nothing a caller supplies sets either.
+	// Handler is "" exactly when Internal is false.
+	Internal bool
+	Handler  string
 }
 
 // Cond is one condition of a scope, as a rule states it: a field and the value (or values) it must have, or a node of the

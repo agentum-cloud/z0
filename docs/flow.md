@@ -20,7 +20,7 @@ The module has no SQL of its own and no rule: its resources are closed until a p
 |---|---|
 | `flow` | `name` (unique, `[a-z][a-z0-9_-]*`), `title`, `description`, and the head `active_version`, written only by the `activate` and `retire` moves of a version of this flow. A flow with a head is not deleted. |
 | `flow_version` | `flow`, `definition`, `digest`, `reason`, `status` (`draft published active retired discarded`), the stamps below, `adopted_from`. An edit is a new draft, never an update. Only a draft is deleted. |
-| `flow_run`, `flow_step` | read by a client, written by the engine only. |
+| `flow_run`, `flow_step` | read by a client, written only by the engine: the handler named `flow.HandlerName` (`"flow"`) through its `api`, whose requests carry `Request.Internal` and `Request.Handler`. A client, another handler, a hook's `Writer` and a request sent with `z0.WithoutInternal` are refused. |
 | `flow_connection` | `name`, `adapter`, `config`, and a `secret` that no read, list or event returns. A node names a connection by `name`. |
 | `flow_task` | something a person settles (`stuck`, `parked`, `expired`); the move `resolve` (input `reason`) stamps `resolved_by` and `resolved_at` from the request. |
 | `flow_trigger` | what starts a flow; its principal is stamped from the request that set it. |

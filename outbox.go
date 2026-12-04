@@ -56,7 +56,7 @@ type Handler struct {
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
 	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
-	// with the [Request] of the write: Resource, Op, Move, Actor, At, ID, Writers and Outer, and Old (the record before, nil for a
+	// with the [Request] of the write: Resource, Op, Move, Actor, At, ID, Writers, Outer and Internal, and Old (the record before, nil for a
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
 	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
 	// write leaves no row for this handler. A nil Match gives the handler every

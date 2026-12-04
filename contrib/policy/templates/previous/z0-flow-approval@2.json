@@ -1,0 +1,468 @@
+{
+  "schema": 1,
+  "template": "z0/flow-approval",
+  "version": 2,
+  "title": "Flow approval",
+  "parameters": {
+    "resource": {
+      "type": "resource",
+      "default": "flow_version"
+    },
+    "flow": {
+      "type": "resource",
+      "default": "flow"
+    },
+    "connection": {
+      "type": "resource",
+      "default": "flow_connection"
+    },
+    "run": {
+      "type": "resource",
+      "default": "flow_run"
+    },
+    "step": {
+      "type": "resource",
+      "default": "flow_step"
+    },
+    "task": {
+      "type": "resource",
+      "default": "flow_task"
+    },
+    "trigger": {
+      "type": "resource",
+      "default": "flow_trigger"
+    }
+  },
+  "tables": [
+    {
+      "key": "flow-approval",
+      "title": "Flow versions: a person or an agent reads and drafts; a high-impact flow only a person who acts for themselves",
+      "description": "The meta rows say who may publish, activate, retire, discard, renew and adopt; a table never allows those moves but its deny rows narrow them. A high-impact flow is activated, adopted or renewed by a person who acts for themselves only (a NULL high_impact is treated alike). An approved flow is bound to the connections it names at publish: a later change of one needs a new version.",
+      "resource": {
+        "param": "resource"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        },
+        {
+          "key": "high_impact",
+          "title": "High impact",
+          "source": "record",
+          "field": "high_impact"
+        },
+        {
+          "key": "direct",
+          "title": "Acts for themselves",
+          "source": "$actor",
+          "field": "direct"
+        }
+      ],
+      "rows": [
+        {
+          "key": "person-or-agent",
+          "title": "A person or an agent reads, drafts and deletes a draft, and makes the moves the meta rows allow",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read",
+                "create",
+                "delete",
+                "publish",
+                "activate",
+                "retire",
+                "discard",
+                "renew",
+                "adopt"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        },
+        {
+          "key": "high-impact-person",
+          "title": "A high-impact flow is activated, adopted or renewed by a person only",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "in": [
+                "activate",
+                "adopt",
+                "renew"
+              ]
+            },
+            "kind": {
+              "ne": "person"
+            },
+            "high_impact": {
+              "eq": true
+            }
+          }
+        },
+        {
+          "key": "high-impact-direct",
+          "title": "A high-impact flow is not activated, adopted or renewed through an agent, even by a person's token",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "in": [
+                "activate",
+                "adopt",
+                "renew"
+              ]
+            },
+            "direct": {
+              "ne": true
+            },
+            "high_impact": {
+              "eq": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "flows",
+      "title": "Flows: a person or an agent reads and writes",
+      "description": "The head of a flow is set by the moves of its versions, whatever a row says: a write that names it is refused by the module.",
+      "resource": {
+        "param": "flow"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        }
+      ],
+      "rows": [
+        {
+          "key": "read",
+          "title": "A person or an agent reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        },
+        {
+          "key": "write",
+          "title": "A person or an agent writes",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "create",
+                "update",
+                "patch",
+                "delete",
+                "restore"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "flow-connections",
+      "title": "Flow connections: a person or an agent reads and writes",
+      "description": "The secret of a connection is never read back.",
+      "resource": {
+        "param": "connection"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        }
+      ],
+      "rows": [
+        {
+          "key": "read",
+          "title": "A person or an agent reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        },
+        {
+          "key": "write",
+          "title": "A person or an agent writes",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "create",
+                "update",
+                "patch",
+                "delete",
+                "restore"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "flow-runs",
+      "title": "Flow runs: read",
+      "description": "The engine writes runs.",
+      "resource": {
+        "param": "run"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        }
+      ],
+      "rows": [
+        {
+          "key": "read",
+          "title": "A person or an agent reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "flow-steps",
+      "title": "Flow steps: read",
+      "description": "The engine writes steps.",
+      "resource": {
+        "param": "step"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        }
+      ],
+      "rows": [
+        {
+          "key": "read",
+          "title": "A person or an agent reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "flow-triggers",
+      "title": "Flow triggers: read",
+      "description": "",
+      "resource": {
+        "param": "trigger"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        }
+      ],
+      "rows": [
+        {
+          "key": "read",
+          "title": "A person or an agent reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "key": "flow-tasks",
+      "title": "Flow tasks: read; only a person who acts for themselves resolves",
+      "description": "Resolving a task is decided by the meta rows, which the shipped ones keep to a person who acts for themselves, and these deny rows say it again for a document whose meta rows do not.",
+      "resource": {
+        "param": "task"
+      },
+      "columns": [
+        {
+          "key": "action",
+          "title": "Action",
+          "source": "$request",
+          "field": "action"
+        },
+        {
+          "key": "kind",
+          "title": "Kind of caller",
+          "source": "$request",
+          "field": "kind"
+        },
+        {
+          "key": "direct",
+          "title": "Acts for themselves",
+          "source": "$actor",
+          "field": "direct"
+        }
+      ],
+      "rows": [
+        {
+          "key": "read",
+          "title": "A person or an agent reads",
+          "effect": "allow",
+          "when": {
+            "action": {
+              "in": [
+                "read"
+              ]
+            },
+            "kind": {
+              "in": [
+                "person",
+                "agent"
+              ]
+            }
+          }
+        },
+        {
+          "key": "not-a-person-resolves",
+          "title": "No caller of another kind resolves",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "resolve"
+            },
+            "kind": {
+              "ne": "person"
+            }
+          }
+        },
+        {
+          "key": "not-direct-resolves",
+          "title": "No person who acts through an agent, or with no actor, resolves",
+          "effect": "deny",
+          "when": {
+            "action": {
+              "eq": "resolve"
+            },
+            "direct": {
+              "ne": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -57,10 +57,10 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 
 // shaped says req is one a real request of its operation can be: a get, a delete and a restore name the stored record (Old) and carry no New;
 // an update and a patch carry both; a create carries New only; a list neither; the writers belong to a stored record; a move belongs to a
-// patch or an update; the deleted ones are asked of a get and a list; no chain of outer requests is taken from the caller. Anything else is
+// patch or an update; the deleted ones are asked of a get and a list; no chain of outer requests and no Internal mark is taken from the caller. Anything else is
 // a refusal: a question with no record would be answered by a rule's scope with no record to test it against.
 func shaped(req model.Request) bool {
-	if req.Outer != nil || len(req.Writers) > 0 && req.Old == nil || req.Move != "" && req.Op != model.OpUpdate && req.Op != model.OpPatch ||
+	if req.Outer != nil || req.Internal || req.Handler != "" || len(req.Writers) > 0 && req.Old == nil || req.Move != "" && req.Op != model.OpUpdate && req.Op != model.OpPatch ||
 		req.IncludeDeleted && req.Op != model.OpGet && req.Op != model.OpList {
 		return false
 	}
@@ -78,10 +78,10 @@ func shaped(req model.Request) bool {
 }
 
 // withoutChain is ctx with no chain of writes: a question is the question of its principal alone, so the rule meets no Outer, no queue of the
-// hook's writes, no depth and no move wanted by the write it was asked in (the instant and the id of that request stay).
+// hook's writes, no depth, no Internal mark and no move wanted by the write it was asked in (the instant and the id of that request stay).
 func withoutChain(ctx context.Context) context.Context {
 	for _, k := range []any{chainKey{}, queueKey{}, depthKey{}, outerKey{}, wantKey{}} {
 		ctx = context.WithValue(ctx, k, nil)
 	}
-	return ctx
+	return model.WithInternal(ctx, "") // a question is never the engine's own bookkeeping, whatever write it was asked in
 }

@@ -53,6 +53,8 @@ func CredentialFrom(ctx context.Context) Credential {
 type facts struct {
 	action, kind, actor string
 	anonymous, present  bool
+	internal            bool   // the request is the engine's own bookkeeping: Request.Internal
+	handler             string // the handler whose api made it: Request.Handler, "" is NULL
 	at                  time.Time
 	ids, writers        []string
 	via                 []string // the chain of a present actor: known, empty when direct; NULL (unknown) when there is no actor
@@ -63,7 +65,7 @@ type facts struct {
 }
 
 func factsOf(req z0.Request, res Resource, cr Credential) facts {
-	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, at: req.At,
+	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes}
 	if f.present && req.Via != "" {
 		f.via = []string{req.Via}
@@ -135,6 +137,10 @@ func (f facts) ref(name string) (any, bool) {
 		return f.kind, true
 	case "$request.anonymous":
 		return f.anonymous, true
+	case "$request.internal":
+		return f.internal, true
+	case "$request.handler":
+		return f.handler, f.handler != ""
 	case "$request.at":
 		return f.at, !f.at.IsZero()
 	}
@@ -395,6 +401,10 @@ func (f facts) requestTri(cc col, c Cell) tri {
 		}
 	case cc.Field == "anonymous":
 		x = f.anonymous
+	case cc.Field == "internal":
+		x = f.internal
+	case cc.Field == "handler":
+		x = f.handler // "" for a request through no handler: a value, as internal is, never NULL
 	case cc.Field == "at":
 		if !f.at.IsZero() {
 			x = f.at

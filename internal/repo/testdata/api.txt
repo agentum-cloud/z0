@@ -118,17 +118,18 @@ var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
 type Event = model.Event
 
 type Event struct {
-	ID        string
-	Resource  string
-	RecordID  string
-	Op        Op
-	Version   int64
-	Actor     string
-	At        time.Time
-	Move      string
-	RequestID string
-	Tags      []string
-	Attempt   int
+	ID         string
+	Resource   string
+	RecordID   string
+	Op         Op
+	Version    int64
+	Actor      string
+	At         time.Time
+	Move       string
+	RequestID  string
+	InternalBy string
+	Tags       []string
+	Attempt    int
 	// contains filtered or unexported fields
 }
 
@@ -403,6 +404,9 @@ type Request struct {
 	Via string
 
 	Kind Kind
+
+	Internal bool
+	Handler  string
 }
 
 func RetryAt(t time.Time) error
@@ -508,6 +512,8 @@ func WithStartup(f func(ctx context.Context, tx pgx.Tx) error) Option
 func WithStorage(s Storage) Option
 
 func WithoutExplorer() Option
+
+func WithoutInternal(ctx context.Context) context.Context
 
 func WithoutMCP() Option
 

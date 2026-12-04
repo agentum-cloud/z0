@@ -52,17 +52,22 @@ func headMove(req z0.Request, rec map[string]any) bool {
 	return false
 }
 
-// readOnly refuses a client's write: the flow engine, which is Go code writing through a Writer, has an Outer request.
+// HandlerName is the Name of the handler the flow engine registers (z0.WithHandler): the one writer of the runs and the steps. A request is the
+// engine's own bookkeeping when it comes through the api of that handler, Request.Internal set and Request.Handler this name; no client, no
+// other handler and no hook of an app is.
+const HandlerName = "flow"
+
+// readOnly refuses every write but the engine's own: the handler HandlerName writing through its api.
 func readOnly(_ string) z0.Hook {
 	return func(_ context.Context, req z0.Request, _ map[string]any) error {
-		if req.Outer == nil {
+		if !req.Internal || req.Handler != HandlerName {
 			return errors.New("not_available: this resource is read-only to a client: the flow engine writes it")
 		}
 		return nil
 	}
 }
 
-// Hook: a run is read by a client and written by the engine alone.
+// Hook: a run is read by a client and written by the engine alone (its handler, through its api).
 func (FlowRun) Hook() z0.Hook { return readOnly("flow_run") }
 
 // Hook: a step is read by a client and written by the engine alone.

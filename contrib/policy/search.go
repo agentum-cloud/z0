@@ -343,6 +343,10 @@ func (g *grid) build(idx []int) *wit {
 			w.kind = s
 		case "$request|anonymous":
 			w.anonymous, _ = v.(bool)
+		case "$request|internal":
+			w.internal, _ = v.(bool)
+		case "$request|handler": // only a request through a handler's api names one: the candidate is an internal request
+			w.handler = s
 		case "$request|at":
 			if t := instant(v); !t.IsZero() {
 				w.at = t
@@ -370,6 +374,7 @@ func (g *grid) build(idx []int) *wit {
 			}
 		}
 	}
+	w.internal = w.internal || w.handler != "" // a handler is named only by a request through its api
 	if w.actor == "" {
 		// NULL scopes, or no column of the token: a visitor, or a request with no sign-in, holds no token and has no agent behind. A token
 		// value: WithPrincipal given an empty Actor, a token held by no actor, of kind service or unknown, which keeps its token kind,

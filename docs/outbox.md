@@ -9,7 +9,7 @@ leaves one message in the same transaction as the write**, and z0 delivers each 
 ```text
 func WithHandler(h z0.Handler) z0.Option
 type Handler struct { Name string; Func func(ctx context.Context, api http.Handler, e z0.Event) error; Resources []string }
-type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Move, RequestID string }
+type Event struct { ID, Resource, RecordID string; Op z0.Op; Version int64; Actor string; At time.Time; Move, RequestID, InternalBy string }
 ```
 
 Build an Event with keyed literals only (no positional ones), and do not compare Events with `==`: the struct is not comparable (a member that is a
@@ -31,8 +31,8 @@ resource that is not named leaves no row in it. A restore of a record that is no
   event**: key every step by `Event.ID:<Name>:<step>` (see "One key for each step"). z0 cannot give exactly once at the
   provider.
 - **Ids and metadata only.** An `Event` names the resource, the record id, the op, the version of the record after the write,
-  the actor, the time, the name of the move the write was (`Move`, "" for none) and the id of the request (`RequestID`, the
-  `X-Request-Id` of the answer). It never holds the record's data: `h` reads the record through the app if it needs it (the record
+  the actor, the time, the name of the move the write was (`Move`, "" for none), the id of the request (`RequestID`, the
+  `X-Request-Id` of the answer) and, for a write made through the `api` of a handler (below), that handler's name (`InternalBy`, "" for any other write: the trail by which an audit tells the engine's own writes from a service's, for as long as the outbox row lives: it exists only for a resource some handler covers, and is deleted 7 days after delivery). It never holds the record's data: `h` reads the record through the app if it needs it (the record
   may have changed, or been deleted, since).
 - **A lease.** A runner claims one message of its handler for the handler's `Lease` (60 seconds unless `Handler.Lease` says otherwise), and `h`'s context ends then. After that another runner, in this
   app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
@@ -93,6 +93,17 @@ handler that creates keeps its own record of the key.
 
 - **A loop.** The write-back is a write, so it leaves an event too, and a handler that writes back on every event answers its
   own writes for ever. Skip the events of the handler's own actor: `if e.Actor == "my-bot" { return nil }`.
+- **The engine's own writes.** Every request through `api` has `Request.Internal` set and `Request.Handler` the `Name` of the handler, and
+  no request from the network has either (nor a Hook's `Writer`, which shows it on `req.Outer`, nor `z0.Allowed`; a `/batch` or an MCP call
+  made through `api` is marked like the rest of that call). A resource that a module keeps for itself is closed to clients and open to the
+  module by a rule that names both: `if req.Internal && req.Handler == "flow" { return z0.Allow(), nil }; return z0.Deny(), nil`, or a row of
+  `contrib/policy` on `$request.internal` and `$request.handler`. A rule that tests `Internal` alone opens the resource to every handler of
+  every module. The name is the authority a rule names, and a name is held by one handler of an app: the start refuses a second `WithHandler` of the same name, so no other handler can stand in for the module that owns it. It changes only that decision: validation, constraints, hooks, the outbox, scopes and `If-Match` apply as ever, the principal
+  of the call is the one it had (`WithPrincipal`, `WithActor` or the system; a person or an agent is lowered to a service), and a resource whose
+  rule does not read it stays closed to the handler too. An `Idempotency-Key` of such a write is kept apart from every client's (whatever text a client's actor is: one that starts with the separator `\x1f` is escaped, not refused), and its outbox
+  row carries `InternalBy`. Whatever holds the `api` can write such a resource, so a handler never passes its `api` to code a client influences.
+  The effect of a step that acts for someone (a flow's `call`) is sent through `api` with `z0.WithoutInternal(ctx)` as well as `WithPrincipal`:
+  it has neither mark and a rule judges it as that principal alone. The documented use always has a principal: a `WithoutInternal` write with none runs as the system, and its Idempotency-Key is kept under the owner `''` that the clients with no actor share.
 - **The system.** A write-back through `api` without `WithPrincipal` and without `WithActor` has no actor and the kind `z0.KindSystem`: a rule tells it from a visitor and from a request that has no user by `req.Kind`, and a rule that tests only `req.Actor == ""` still sees it as one, and a rule that reads `req.Kind` sees `z0.KindSystem` where it saw unknown before. With `WithPrincipal` it carries that principal's kind, at most a service.
 - **No timeout.** A write-back through `api` has no request deadline; the 60-second lease of the message bounds the handler. The
   write-backs share the connection pool of the app.
@@ -129,7 +140,7 @@ the provider answered, and two handlers of which one fails.
 
 A handler that waits for one kind of write ("an invoice over 500 EUR becomes sent") would get a row for every write of its resources. `Handler.Match` (Experimental) lets it say, when the write is made, which writes it wants: `z0.Handler{Name: "big", Func: f, Resources: []string{"invoice"}, Match: func(r z0.Request) []string { if r.New != nil && r.Old != nil && r.New["status"] == "sent" && r.Old["status"] != "sent" { return []string{"sent"} }; return nil }}`.
 
-- **What it gets.** The `Request` of the write as a `Rule` sees it (`Resource`, `Op`, `Move`, `Actor`, `At`, `ID`, `Writers`, `Outer`), with `Old` the record as stored before (nil on a create) and `New` the record as stored by this write (nil on a delete). On a restore `Old` is the deleted record and `New` the restored record; this differs from a `Rule`, which gets no `New` on a restore. `Old`, `New` and the records of `Outer` are without their `Secret` fields.
+- **What it gets.** The `Request` of the write as a `Rule` sees it (`Resource`, `Op`, `Move`, `Actor`, `At`, `ID`, `Writers`, `Outer`, `Internal`), with `Old` the record as stored before (nil on a create) and `New` the record as stored by this write (nil on a delete). On a restore `Old` is the deleted record and `New` the restored record; this differs from a `Rule`, which gets no `New` on a restore. `Old`, `New` and the records of `Outer` are without their `Secret` fields.
 - **What it returns.** Tags, plain text: they reach the handler as `Event.Tags`, in order and as returned, a repeated tag kept. Keep them short: every claim of the row reads them. No tag (nil or empty) means no row for this handler and this write; the other handlers of the write are not affected. A handler with no `Match` gets a row for every write of its resources, with no tags.
 - **When it runs.** In the transaction of the write, once for each handler that has a `Match`, after the record is stored, and again when the database makes z0 run the write again (the tags are those of the run that committed, and the write leaves one row). The decision is taken on the write's own records, never later on what the database holds then: a second write that moves the invoice on does not change the tags the first one left.
 - **A pure function.** `Match` gets no context, no reader and no store. Keep it a pure, cheap function of its argument: it runs inside the transaction, on every retry, and a read of a database, a cache or the clock in it brings back the failure that deciding at delivery has (a later state fires the event). Never put a `Secret` in a tag: the column is plain text.
@@ -139,9 +150,9 @@ A handler that waits for one kind of write ("an invoice over 500 EUR becomes sen
 ## The table
 
 With a handler the database needs the table `z0_outbox` (id, handler, resource, record_id, op, version, actor, created_at, status,
-attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
+attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, internal_by, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
 the claim takes the rows of one handler in that order, and an index without `handler` first makes the database sort every due row for each claim). The key is `(id, handler)`: one row for each handler of an event, and `id` is `Event.ID`.
-`tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
+`internal_by` is `text`, NULL for a write that was not made through a handler's `api` (`Event.InternalBy`). `tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
 check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
 never runs DDL. `<app> mcp` delivers too, since its writes leave messages.
 

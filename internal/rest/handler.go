@@ -332,13 +332,14 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	}
 	st := stampOf(req) // the instant of the request: a rerun after 40001 has the same window and the same At
 	by, since := st.By, st.At.Add(-KeyTTL)
+	owner := keyOwner(model.InternalFrom(req.Context()), by)
 	fp := fingerprint(req, payload)
 	var res response
 	var found, replayed bool
 	err := h.store.Do(req.Context(), func(tx model.Tx) error {
 		found, replayed = false, false
 		if key != "" {
-			k, kept, err := tx.LoadKey(by, key, since)
+			k, kept, err := tx.LoadKey(owner, key, since)
 			if err != nil {
 				return err
 			}
@@ -365,7 +366,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 		found = true
 		res = h.respond(req, op.Success, rec)
 		if key != "" {
-			return tx.SaveKey(model.KeyRecord{Actor: by, Key: key, Fingerprint: fp, Value: encodeKept(res), At: st.At}, since)
+			return tx.SaveKey(model.KeyRecord{Actor: owner, Key: key, Fingerprint: fp, Value: encodeKept(res), At: st.At}, since)
 		}
 		return nil
 	})
@@ -576,4 +577,17 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string][]mod
 		return false
 	}
 	return true
+}
+
+// keyOwner is the owner a key is kept under: the actor for a client, and for the engine's own write through the api of handler a name that no
+// client can have, the one with no actor included. An actor is any text (an authenticator may give one that starts with \x1f), so an actor that
+// starts with the separator is escaped by a prefix of its own: the two sets cannot meet, and no actor is refused.
+func keyOwner(handler, by string) string {
+	switch {
+	case handler != "":
+		return "\x1fz0:internal:" + handler + ":" + by
+	case strings.HasPrefix(by, "\x1f"):
+		return "\x1fz0:client:" + by
+	}
+	return by
 }
