@@ -116,6 +116,14 @@ func rank(err error) string {
 	return "1"
 }
 
+// scopeActions is what the optional method ScopeActions of a schema lists.
+func scopeActions(v any) []string {
+	if a, ok := v.(interface{ ScopeActions() []string }); ok {
+		return slices.Clone(a.ScopeActions())
+	}
+	return nil
+}
+
 // resourceOf makes the resource of one schema type; its errors are those of the type and of its builders, not yet those of validation.
 // A resource with no name is one the type could not give.
 func resourceOf(s Interface) (model.Resource, where, error) {
@@ -207,9 +215,7 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	ms, merrs := moves(v, r.Name, w)
 	r.Moves, errs = ms, append(errs, merrs...)
-	if a, ok := v.(interface{ ScopeActions() []string }); ok {
-		r.ScopeActions = slices.Clone(a.ScopeActions())
-	}
+	r.ScopeActions = scopeActions(v)
 	if h, ok := v.(interface{ Hook() Hook }); ok {
 		r.Hook = h.Hook()
 		if r.Hook == nil {
