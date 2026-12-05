@@ -57,24 +57,7 @@ func TestAWriteThatPassesThePathDepthIsA422(t *testing.T) {
 // Two moves that are each within K alone and together pass it: both run at SERIALIZABLE, so one of them is retried, sees the other and is
 // refused. A chain b0 <- c0 <- c1 <- a0 <- a1 would have a1 four steps down; K is 3.
 func TestTwoMovesThatTogetherPassTheDepthAreNotBothKept(t *testing.T) {
-	url := scratch(t)
-	rs, err := resources([]Interface{Dept{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ddl, err := migrate.DDL(rs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, url, ddl)
-	t.Setenv("Z0_STORE", "")
-	t.Setenv("DATABASE_URL", url)
-	a, err := New([]Interface{Dept{}}, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "3"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := httptest.NewServer(a)
-	t.Cleanup(func() { ts.Close(); a.Close() })
+	ts := pgServer(t, []Interface{Dept{}}, "3")
 	post := func(parent string) string {
 		body := `{}`
 		if parent != "" {
@@ -106,4 +89,102 @@ func TestTwoMovesThatTogetherPassTheDepthAreNotBothKept(t *testing.T) {
 			t.Errorf("trial %d: the two moves answered %v, want one 200 and one 422", trial, codes)
 		}
 	}
+}
+
+// pgServer serves schemas on a scratch PostgreSQL database with z0.policy.path_depth set to k.
+func pgServer(t *testing.T, schemas []Interface, k string) *httptest.Server {
+	t.Helper()
+	url := scratch(t)
+	rs, err := resources(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := migrate.DDL(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, url, ddl)
+	t.Setenv("Z0_STORE", "")
+	t.Setenv("DATABASE_URL", url)
+	a, err := New(schemas, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": k}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	return ts
+}
+
+// DeptLink is a join resource of depts with the unique pair (child, parent): a link is checked at write.
+type DeptLink struct{ Schema }
+
+func (DeptLink) Fields() []Field { return nil }
+func (DeptLink) Policy() Rule    { return Dept{}.Policy() }
+func (DeptLink) Edges() []Edge {
+	return []Edge{To("child", Dept{}), To("parent", Dept{}).Ref("child_links")}
+}
+func (DeptLink) Indexes() []Index { return []Index{Unique("child", "parent")} }
+
+// Transfer is two edges to one resource with no unique pair, an event: it is not checked at write.
+type Transfer struct{ Schema }
+
+func (Transfer) Fields() []Field { return nil }
+func (Transfer) Policy() Rule    { return Dept{}.Policy() }
+func (Transfer) Edges() []Edge   { return []Edge{To("from", Dept{}), To("to", Dept{}).Ref("incoming")} }
+
+var linkSchemas = []Interface{Dept{}, DeptLink{}, Transfer{}}
+
+// A link of a join resource that would put a walk over K (2 here) is a 422 chain_too_deep, by the steps above its parent and by the
+// height below its child, and a restored link is checked as a new one; a transfers(from, to) with no unique pair is not checked.
+func linksPastK(t *testing.T, url string) {
+	t.Helper()
+	post := func(path, body string) (int, string) {
+		code, b := send(t, "POST", url+path, body, "")
+		var rec struct{ ID string }
+		_ = json.Unmarshal([]byte(b), &rec)
+		return code, rec.ID
+	}
+	f := make([]string, 5)
+	for i := range f {
+		_, f[i] = post("/depts", `{}`)
+	}
+	link := func(child, parent string) (int, string) {
+		return post("/dept_links", `{"child_id":"`+child+`","parent_id":"`+parent+`"}`)
+	}
+	if c1, _ := link(f[1], f[0]); c1 != 201 {
+		t.Fatalf("a first link: %d", c1)
+	}
+	c2, l2 := link(f[2], f[1]) // f2 is two steps below f0: exactly K
+	if c2 != 201 {
+		t.Fatalf("a chain of K steps: %d", c2)
+	}
+	if code, _ := link(f[3], f[2]); code != 422 {
+		t.Errorf("a link K + 1 steps above f3: %d", code)
+	}
+	if code, _ := link(f[0], f[4]); code != 422 {
+		t.Errorf("a link that puts f2 K + 1 steps below f4: %d", code)
+	}
+	if code, b := send(t, "DELETE", url+"/dept_links/"+l2, "", "", "If-Match", `"1"`); code != 204 {
+		t.Fatalf("an unlink: %d %s", code, b)
+	}
+	if code, _ := link(f[3], f[2]); code != 201 {
+		t.Errorf("a link once the chain is cut: %d", code)
+	}
+	if code, b := send(t, "POST", url+"/dept_links/"+l2+"/restore", "", "", "If-Match", `"2"`); code != 422 || !strings.Contains(b, `"chain_too_deep"`) {
+		t.Errorf("a restore that puts f3 K + 1 steps below f0: %d %s", code, b)
+	}
+	for i := range 4 {
+		if code, _ := post("/transfers", `{"from_id":"`+f[i+1]+`","to_id":"`+f[i]+`"}`); code != 201 {
+			t.Errorf("transfer %d of a chain past K: %d", i, code)
+		}
+	}
+}
+
+func TestALinkThatPassesThePathDepthIsA422(t *testing.T) {
+	_, ts := memoryApp(t, linkSchemas, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
+	linksPastK(t, ts.URL)
+}
+
+func TestALinkThatPassesThePathDepthIsA422InPostgreSQL(t *testing.T) {
+	linksPastK(t, pgServer(t, linkSchemas, "2").URL)
 }

@@ -216,7 +216,8 @@ func (Setting) ReadGuard() z0.Rule {
 	}
 }
 
-// maxOpen is what the 64 conditions of a scope leave for the open keys: the Any node and a margin.
+// maxOpen is this module's own bound on the open keys of a reader's scope, one Eq each under an Any node: well inside the 327
+// conditions core allows a scope (docs/policy.md, "The ceiling of the core").
 const maxOpen = 60
 
 // visible is the scope of a reader without the reveal scope: the rows of the keys this release declares and does not mark Redacted, now.
@@ -228,8 +229,8 @@ func visible(ctx context.Context) (z0.Filter, error) {
 			keys = append(keys, z0.Eq("base", d.Key)) // In is for ids, refs and enums only
 		}
 	}
-	// ponytail: a scope holds 64 conditions, so a reader without reveal is served only while the release declares at most 60 open
-	// settings; more fails closed. Upgrade: a core scope that takes In on a String field.
+	// ponytail: a reader without reveal is served only while the release declares at most maxOpen open settings; more fails closed.
+	// Upgrade: a core scope that takes In on a String field.
 	if len(keys) > maxOpen {
 		return z0.Filter{}, fmt.Errorf("settings: %d open settings are more than a scope of a reader without %s holds (%d)", len(keys), revealScope, maxOpen)
 	}
