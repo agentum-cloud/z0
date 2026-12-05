@@ -184,6 +184,17 @@ func Violation(f Field, v any) (code, why string) {
 	return "", ""
 }
 
+// valueGiverFault is the fault of a field whose value is given by the Hook (HookSet) or by the database (Generated).
+func (f Field) valueGiverFault() error {
+	if f.HookSet && (f.Optional || f.Default != nil) {
+		return fmt.Errorf("a HookSet field cannot be Optional or have a Default: the Hook gives it its value, and its column is NOT NULL")
+	}
+	if f.Generated && f.Default != nil {
+		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
+	}
+	return nil
+}
+
 // validateRules returns the first fault in what the field declares beyond its type.
 func (f Field) validateRules() error {
 	if err := f.secretFault(); err != nil {
@@ -241,11 +252,8 @@ func (f Field) validateRules() error {
 	if err := f.jsonFault(); err != nil {
 		return err
 	}
-	if f.HookSet && (f.Optional || f.Default != nil) {
-		return fmt.Errorf("a HookSet field cannot be Optional or have a Default: the Hook gives it its value, and its column is NOT NULL")
-	}
-	if f.Generated && f.Default != nil {
-		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
+	if err := f.valueGiverFault(); err != nil {
+		return err
 	}
 	if f.Default != nil {
 		d := DefaultValue(f)

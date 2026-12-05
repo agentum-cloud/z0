@@ -124,6 +124,18 @@ func scopeActions(v any) []string {
 	return nil
 }
 
+// copyOf is a new value of the type t that holds a copy of s (a module hands a schema that carries what its Hook needs), so a method of
+// either receiver is found.
+func copyOf(s Interface, t reflect.Type) Interface {
+	pv := reflect.New(t)
+	if rs := reflect.ValueOf(s); rs.Kind() != reflect.Pointer {
+		pv.Elem().Set(rs)
+	} else if !rs.IsNil() {
+		pv.Elem().Set(rs.Elem())
+	}
+	return pv.Interface().(Interface)
+}
+
 // resourceOf makes the resource of one schema type; its errors are those of the type and of its builders, not yet those of validation.
 // A resource with no name is one the type could not give.
 func resourceOf(s Interface) (model.Resource, where, error) {
@@ -135,13 +147,7 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		return model.Resource{}, where{}, fmt.Errorf("z0: schema %T: want a named type that embeds z0.Schema", s)
 	}
 	name := t.Name()
-	pv := reflect.New(t) // a copy of the schema given (a module hands one that carries what its Hook needs), so a method of either receiver is found
-	if rs := reflect.ValueOf(s); rs.Kind() == reflect.Pointer && !rs.IsNil() {
-		pv.Elem().Set(rs.Elem())
-	} else if rs.Kind() != reflect.Pointer {
-		pv.Elem().Set(rs)
-	}
-	v := pv.Interface().(Interface)
+	v := copyOf(s, t)
 	r := model.Resource{Name: snake(name), Plural: rules.Pluralize(snake(name))}
 	w := where{fields: fieldsPos(t), field: map[string]pos{}}
 	var errs []error
