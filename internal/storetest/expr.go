@@ -57,7 +57,7 @@ func (r rowsTx) Aggregate(resource string, g model.Agg, field string, filters []
 	return v, ok, nil
 }
 
-// Members is the two lists in plain Go, a path as a fixed point over all the rows: no queue, unlike the walk of the memory store.
+// Members is the two lists in plain Go, a path as a fixed point over all the rows: no queue, unlike the walk of the memory store, and no depth K (a test of it builds a chain).
 func (r rowsTx) Members(e *model.Expr) ([]any, bool, error) {
 	out := []any{}
 	add := func(v any) bool {
@@ -87,12 +87,15 @@ func (r rowsTx) Members(e *model.Expr) ([]any, bool, error) {
 		}
 		add(v)
 	}
-	child := cmp.Or(e.Key, "id")
+	child, edge := cmp.Or(e.Key, "id"), e.Field
+	if e.Down {
+		child, edge = edge, child
+	}
 	for grew := true; grew; {
 		grew = false
 		for _, rec := range r.rows[e.Resource] {
 			// a join walks its live rows only; a self edge walks deleted rows too
-			if (e.Key == "" || model.IsLive(rec)) && slices.Contains(out, rec[child]) && add(rec[e.Field]) {
+			if (e.Key == "" || model.IsLive(rec)) && slices.Contains(out, rec[child]) && add(rec[edge]) {
 				grew = true
 			}
 		}

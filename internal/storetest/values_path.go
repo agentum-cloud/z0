@@ -187,6 +187,10 @@ func runValuesPath(t *testing.T, mk func(t *testing.T, rs []model.Resource) mode
 		"WhereReadsUp":  whereReadsUp,
 		"ValuesKinds":   valuesKinds,
 		"MatchStore":    listsMatchStore,
+		"PathDepth":     pathDepth,
+		"PathDown":      pathDown,
+		"PathDownDepth": pathDownDepth,
+		"DownReverses":  pathDownReverses,
 	} {
 		t.Run(name, func(t *testing.T) { fn(&listWorld{t: t, s: mk(t, listResources)}) })
 	}

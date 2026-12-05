@@ -5,6 +5,7 @@
 package memstore
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -37,6 +38,13 @@ type memStore struct {
 
 	filesOnce sync.Once
 	files     *fileRows
+
+	depth func(context.Context) int // K of a path, by the context of the request; nil is model.DefaultPathDepth
+}
+
+// PathDepth makes K, the most steps a path walks, the answer of f (asked with the context of each read) in s, a store of [New].
+func PathDepth(s model.Store, f func(context.Context) int) {
+	s.(*memStore).depth = f
 }
 
 // New returns a Store that lives in memory, for tests and demos. It enforces
@@ -69,14 +77,15 @@ func (s *memStore) table(name string) (*memTable, error) {
 
 type memTx struct {
 	s     *memStore
+	ctx   context.Context
 	write bool
 	undos []func() // take back the changes of the transaction, last first
 }
 
-func (s *memStore) Do(_ context.Context, fn func(tx model.Tx) error) (err error) {
+func (s *memStore) Do(ctx context.Context, fn func(tx model.Tx) error) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx := &memTx{s: s, write: true}
+	tx := &memTx{s: s, ctx: ctx, write: true}
 	defer func() {
 		if r := recover(); r != nil {
 			tx.rollback()
@@ -89,10 +98,10 @@ func (s *memStore) Do(_ context.Context, fn func(tx model.Tx) error) (err error)
 	return err
 }
 
-func (s *memStore) View(_ context.Context, fn func(tx model.Tx) error) error {
+func (s *memStore) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return fn(&memTx{s: s})
+	return fn(&memTx{s: s, ctx: ctx})
 }
 
 func (tx *memTx) rollback() {
@@ -280,8 +289,9 @@ func (tx *memTx) Members(e *model.Expr) ([]any, bool, error) {
 	return nil, false, fmt.Errorf("memstore: %q is not a list", e.Op)
 }
 
-// path is the from of e and every ancestor of it (Path.path_stops: a cycle stops, no depth limit). A self edge walks every row,
-// deleted ones too; a join resource (e.Key) the live link rows only.
+// path is the from of e and every ancestor of it, or every descendant when e.Down. It walks in rounds: an id first found K steps from the
+// start is the last, and one found at step K + 1 makes the list not computable (Path.pathK); a cycle stops. A self edge walks every
+// row, deleted ones too; a join resource (e.Key) the live link rows only.
 func (tx *memTx) path(t *memTable, e *model.Expr) ([]any, bool, error) {
 	var queue []any
 	if from := e.Args[0]; from.IsList() {
@@ -299,27 +309,45 @@ func (tx *memTx) path(t *memTable, e *model.Expr) ([]any, bool, error) {
 			queue = []any{v}
 		}
 	}
-	child := "id"
-	if e.Key != "" {
-		child = e.Key
+	from, to := cmp.Or(e.Key, "id"), e.Field // up: from the row's own id to its parent
+	if e.Down {
+		from, to = to, from
 	}
-	parents := map[any][]any{}
+	next := map[any][]any{}
 	for _, id := range t.order {
 		rec := t.rows[id]
 		if e.Key != "" && !model.IsLive(rec) {
 			continue
 		}
-		if c, p := rec[child], rec[e.Field]; c != nil && p != nil {
-			parents[c] = append(parents[c], p)
+		if c, p := rec[from], rec[to]; c != nil && p != nil {
+			next[c] = append(next[c], p)
 		}
 	}
+	k := model.DefaultPathDepth
+	if tx.s.depth != nil {
+		k = tx.s.depth(tx.ctx)
+	}
 	seen, out := map[any]bool{}, []any{}
-	for ; len(queue) > 0; queue = queue[1:] {
-		if v := queue[0]; !seen[v] {
+	for _, v := range queue {
+		if !seen[v] {
 			seen[v] = true
 			out = append(out, v)
-			queue = append(queue, parents[v]...)
 		}
+	}
+	for round := 0; round <= k && len(queue) > 0; round++ {
+		var found []any
+		for _, v := range queue {
+			for _, w := range next[v] {
+				if !seen[w] {
+					seen[w] = true
+					found = append(found, w)
+				}
+			}
+		}
+		if round == k && len(found) > 0 {
+			return nil, false, nil
+		}
+		out, queue = append(out, found...), found
 	}
 	return out, true, nil
 }
