@@ -106,7 +106,7 @@ func normalize(r model.Resource, rec model.Record) {
 func PrepareCreate(r model.Resource, rec model.Record) error {
 	chosen, has := rec["id"]
 	id, ok := model.ClientID(chosen)
-	err := Prepare(r, rec, false)
+	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet }) // the hook gives these their value: checked after it
 	if !has {
 		return err
 	}
@@ -143,8 +143,12 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 func checkGenerated(r model.Resource, old, body model.Record) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if v, named := body[f.Name]; f.Generated && named && (old == nil || !sameValue(f, old[f.Name], v)) {
-			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is set by the database and cannot be written", f.Name)})
+		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil || !sameValue(f, old[f.Name], v)) {
+			who := "the database"
+			if f.HookSet {
+				who = "the module"
+			}
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is set by %s and cannot be written", f.Name, who)})
 		}
 	}
 	if len(errs) == 0 {

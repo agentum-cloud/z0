@@ -227,6 +227,13 @@ func (b *FieldBuilder) Immutable() *FieldBuilder { b.f.Immutable = true; return 
 // client cannot write and the database does not provide is a field a Hook or a Rule keeps, and Generated is the one case z0 needs.
 func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional = true, true; return b }
 
+// HookSet says the Hook of the resource gives the field its value when a record is created (a key it makes, a number it draws): the
+// body of a create is not held to the field before the hook, and a body that names it is 400 invalid_record, code generated (it is
+// read-only in the OpenAPI document); after the hook it is required as any field, so a hook that leaves it out is the usual 400. Its
+// column is NOT NULL: it cannot be Optional or have a Default (a field that can be empty, or has a default, needs no HookSet), and a
+// resource that has a HookSet field has a Hook. A replace or a patch leaves it as it is stored. Experimental.
+func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
+
 // Default is the value a create or an update gives the field when the body has none.
 func (b *FieldBuilder) Default(v any) *FieldBuilder { b.f.Default = v; return b }
 

@@ -51,7 +51,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	fieldCodes := model.FieldCodes
 	for code, has := range map[string]func(model.Field) bool{
 		model.CodeImmutable: func(f model.Field) bool { return f.Immutable },
-		model.CodeGenerated: func(f model.Field) bool { return f.Generated },
+		model.CodeGenerated: func(f model.Field) bool { return f.Generated || f.HookSet },
 		model.CodeTooDeep:   func(f model.Field) bool { return f.Type == model.JSON },
 	} {
 		if !slices.ContainsFunc(rs, func(r model.Resource) bool { return slices.ContainsFunc(r.Fields, has) }) {

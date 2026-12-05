@@ -162,6 +162,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Unique()` | no two live records have the same value; a write that would make one answers 409. A record that leaves the field out or null holds no value, so two of them do not clash |
 | `Filter()` | a list can be filtered by `?name=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`; a Ref or an Enum also by `?name_in=a,b,c`); adds an index |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
+| `HookSet()` | the Hook gives the field its value when a record is created (a key it makes): the body of a create is not held to it before the hook, a body that names it is a 400 `invalid_record` with the code `generated`, and after the hook it is required as any field. Not Optional (the column is NOT NULL), no Default, and the resource has a Hook. Read-only in the OpenAPI document. Experimental |
 | `Default(v)` | the value a create or an update gives the field when the body has none |
 | `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum, a Text 1,048,576) |
 | `Min(n)`, `Max(n)` | bound an Int |
@@ -432,8 +433,8 @@ The same hook is in `examples/policy`, and runs there. The contract:
   actor cannot get the record (a write to an id) it is the 404 of any refusal, and the text is not sent. A hook that panics
   refuses with the text "the hook failed" and the panic is logged at error level, never a 500. A record that fails its fields after the hook is
   the usual 400 `invalid_record`.
-- A field the hook fills must be `Optional()` or have a `Default`: a body is checked for required fields before the engine, so it is
-  a 400 before the hook runs.
+- A field the hook fills must be `Optional()`, have a `Default` or be `HookSet()`: a body is checked for required fields before the engine, so it is
+  a 400 before the hook runs. `HookSet()` is the one that keeps the column NOT NULL (a Secret or a JSON field takes no Default).
 - A delete and a restore run the hook **to refuse only**: `req.Op` is `z0.OpDelete` or `z0.OpRestore`, `req.Old` and `rec` are the stored record
   (`rec` a copy), and an error is the 422 `hook_refused` with its text ("a posted invoice cannot be deleted"; `z0.InsufficientScope` is the 403 or the 404 as above). A change the hook makes to
   `rec` is refused too: a 422 `hook_refused` with the text "the hook may only refuse a delete" (or restore) and one log line at error level,

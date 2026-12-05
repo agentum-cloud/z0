@@ -1,0 +1,81 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+type Stamped struct{ Schema }
+
+func (Stamped) Fields() []Field {
+	return []Field{String("name"), String("serial").MaxLen(20).HookSet()}
+}
+func (Stamped) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate {
+			rec["serial"] = "S-1"
+		}
+		return nil
+	}
+}
+
+type Forgetful struct{ Schema }
+
+func (Forgetful) Fields() []Field { return []Field{String("serial").HookSet()} }
+func (Forgetful) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return nil }
+}
+
+func (Stamped) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+func (Forgetful) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+
+type HookSetNoHook struct{ Schema }
+
+func (HookSetNoHook) Fields() []Field { return []Field{String("serial").HookSet()} }
+
+type HookSetOptional struct{ Schema }
+
+func (HookSetOptional) Fields() []Field { return []Field{String("serial").HookSet().Optional()} }
+func (HookSetOptional) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return nil }
+}
+
+// A HookSet field is filled by the Hook of a create: the body is not held to it before the hook, naming it is 400 generated, a hook that
+// leaves it out is the usual 400, a replace or a patch keeps it, and the declaration needs a Hook and no Optional.
+func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
+	a, err := New([]Interface{Stamped{}, Forgetful{}}, InMemory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	c, b := asUser(a, "", "POST", "/stampeds", `{"name":"x"}`)
+	if c != 201 || !strings.Contains(b, `"serial":"S-1"`) {
+		t.Fatalf("create: %d %s, want 201 with the serial the hook gave", c, b)
+	}
+	id := idOf(t, b)
+	if c, b := asUser(a, "", "POST", "/stampeds", `{"name":"x","serial":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) || !strings.Contains(b, "/serial") {
+		t.Errorf("create naming serial: %d %s, want 400 generated on /serial", c, b)
+	}
+	if c, b := asUser(a, "", "POST", "/forgetfuls", `{}`); c != 400 || !strings.Contains(b, "/serial") || !strings.Contains(b, "required") {
+		t.Errorf("a hook that leaves it out: %d %s, want 400 required on /serial", c, b)
+	}
+	if c, b := asUser(a, "", "PATCH", "/stampeds/"+id, `{"serial":"other"}`, "If-Match", `"1"`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("patch naming another serial: %d %s, want 400 generated", c, b)
+	}
+	if c, b := asUser(a, "", "PATCH", "/stampeds/"+id, `{"name":"y"}`, "If-Match", `"1"`); c != 200 || !strings.Contains(b, `"serial":"S-1"`) {
+		t.Errorf("patch of the name: %d %s, want 200 with the serial kept", c, b)
+	}
+	for _, s := range []Interface{HookSetNoHook{}, HookSetOptional{}} {
+		if _, err := New([]Interface{s}, InMemory()); err == nil || !strings.Contains(err.Error(), "HookSet") {
+			t.Errorf("%T: %v, want a refusal that names HookSet", s, err)
+		}
+	}
+}

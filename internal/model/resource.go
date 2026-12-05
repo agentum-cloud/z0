@@ -229,6 +229,11 @@ func (r Resource) check() (ps []*Problem) {
 			sound = append(sound, f)
 		}
 	}
+	for _, f := range r.Fields {
+		if f.HookSet && r.Hook == nil {
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is HookSet but the resource has no Hook to give it a value", r.Name, f.Name))
+		}
+	}
 	ps = append(ps, r.checkUniques()...)
 	ps = append(ps, r.checkMoves()...)
 	// the filter parameters are made from sound fields only

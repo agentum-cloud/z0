@@ -61,6 +61,10 @@ type Field struct {
 	// (CodeGenerated), z0 leaves its column out of the INSERT and the UPDATE and reads the stored row back, and a replace or a
 	// patch keeps it. It is Optional.
 	Generated bool
+	// HookSet means the Hook of the resource gives the field its value when the record is created: the check of the body before the
+	// hook leaves it out, a body that names it is refused (CodeGenerated), the check after the hook holds it as any required
+	// field, and a replace or a patch keeps it as for any field. It is not Optional (its column is NOT NULL) and has no Default.
+	HookSet bool
 	// Part, on a Ref field (an edge), says the record is a part of the record the edge names: every write of it (create, update,
 	// patch, delete, restore) bumps the version of that record, in the same transaction.
 	Part bool
@@ -74,6 +78,9 @@ type Field struct {
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
 const ImmutableText = "Immutable: set on create, never changed."
+
+// HookSetText is the sentence the OpenAPI description of a HookSet field ends with.
+const HookSetText = "Set by the module on create, never by a client."
 
 // GeneratedText is the sentence the OpenAPI description of a Generated field ends with.
 const GeneratedText = "Generated: set by the database, never by a client."
@@ -234,6 +241,9 @@ func (f Field) validateRules() error {
 	if err := f.jsonFault(); err != nil {
 		return err
 	}
+	if f.HookSet && (f.Optional || f.Default != nil) {
+		return fmt.Errorf("a HookSet field cannot be Optional or have a Default: the Hook gives it its value, and its column is NOT NULL")
+	}
 	if f.Generated && f.Default != nil {
 		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
 	}
@@ -322,6 +332,11 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	if f.Generated {
 		d, _ := c["description"].(string)
 		c["description"] = strings.TrimSpace(d + " " + GeneratedText)
+		c["readOnly"] = true
+	}
+	if f.HookSet {
+		d, _ := c["description"].(string)
+		c["description"] = strings.TrimSpace(d + " " + HookSetText)
 		c["readOnly"] = true
 	}
 	if !patch && f.Default != nil {
