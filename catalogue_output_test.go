@@ -51,6 +51,9 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				return []string{"If-Match", h.Get("ETag")}
 			}
 			for _, op := range ops {
+				if coreResource(op.Resource) { // core's decision rows need a table and its edges: the decision tests cover them
+					continue
+				}
 				// a fresh record of the resource, brought to the state the operation starts from
 				id, path := "", op.Path
 				var deletedMatch []string // the If-Match of a restore: the version a delete makes

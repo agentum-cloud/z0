@@ -26,6 +26,11 @@ func withOpenRules() Option {
 	})
 }
 
+// coreNote is the start line of an app without WithRules whose own resources all have a rule: core's three decision resources are closed
+// until a table of theirs is in force.
+const coreNote = "z0: closed, no rule: decisions, decision_versions, decision_approvals\n  every request to them is refused; to open them install " +
+	"contrib/policy and seed a policy (docs/policy.md, \"Closed by default\"; `z0 init` writes the seed)\n"
+
 // TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt: it starts (serve and mcp too), says on stderr which resources are closed and how
 // to give them a rule, and nothing is refused at start any more.
 func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
@@ -35,7 +40,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	for _, want := range []string{"z0: closed, no rule: bares, bare2s\n", "seed a policy", "contrib/policy", "docs/policy.md"} {
+	for _, want := range []string{"z0: closed, no rule: bares, bare2s, decisions, decision_versions, decision_approvals\n", "seed a policy", "contrib/policy", "docs/policy.md"} {
 		if got := e.String(); strings.Count(got, want) != 1 {
 			t.Errorf("the start line lacks %q once: %q", want, got)
 		}
@@ -174,10 +179,10 @@ func TestTheStartNamesTheClosedResources(t *testing.T) {
 		a.Close()
 		return e.String()
 	}
-	if got := start(nil, Order{}, Bare{}, Bare2{}); strings.Count(got, "z0: closed, no rule: bares, bare2s\n") != 1 || strings.Count(got, "closed") != 1 {
+	if got := start(nil, Order{}, Bare{}, Bare2{}); strings.Count(got, "z0: closed, no rule: bares, bare2s, decisions, decision_versions, decision_approvals\n") != 1 || strings.Count(got, "closed") != 1 {
 		t.Errorf("some without a rule: %q", got)
 	}
-	if got := start(nil, Order{}, Voucher{}); strings.Contains(got, "closed") {
+	if got := start(nil, Order{}, Voucher{}); strings.Count(got, "z0: closed, no rule: decisions, decision_versions, decision_approvals\n") != 1 || strings.Count(got, "closed") != 1 {
 		t.Errorf("every resource has a rule: %q", got)
 	}
 }

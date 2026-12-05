@@ -57,7 +57,7 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 	if string(d.Operations) != string(want) {
 		t.Errorf("operations differ from json.Marshal(Operations):\n%.300s\n%.300s", d.Operations, want)
 	}
-	if len(d.Resources) != 2 || len(d.Problems) == 0 {
+	if len(d.Resources) != 2+3 || len(d.Problems) == 0 { // with core's three decision resources
 		t.Errorf("resources %d, problems %d", len(d.Resources), len(d.Problems))
 	}
 

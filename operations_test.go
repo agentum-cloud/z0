@@ -16,8 +16,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ops) != 12 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent {
-		t.Fatalf("want batch first among 12 operations, got %d: %+v", len(ops), ops[0])
+	if len(ops) != 12+24 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 24
+		t.Fatalf("want batch first among 12+24 operations, got %d: %+v", len(ops), ops[0])
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -45,6 +45,9 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		"reopen_purchase":  {effect: EffectWrite, scope: "purchases:reopen", ifMatch: true, idem: true, errorHas: "invalid_header"},
 	}
 	for _, o := range ops[1:] {
+		if coreResource(o.Resource) { // TestTheRowSaysItsOpAndResult lists them
+			continue
+		}
 		w, ok := want[o.ID]
 		if !ok {
 			t.Errorf("unexpected operation %s", o.ID)
@@ -70,11 +73,16 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 			t.Errorf("%s: %v lists a code that does not hold for a purchase", id, e)
 		}
 	}
-	for _, o := range ops { // a purchase has no Hook, and no other resource is declared, so no row can be refused by one
-		if slices.Contains(o.Errors, "hook_refused") {
-			t.Errorf("%s lists hook_refused, and no Hook is declared", o.ID)
+	for _, o := range ops { // a purchase has no Hook; core's decision resources have the judge's, so their rows and the batch list it
+		if slices.Contains(o.Errors, "hook_refused") != (o.ID == "batch" || coreResource(o.Resource) && o.Effect != EffectRead) {
+			t.Errorf("%s: %v, and only core's decision resources declare a Hook", o.ID, o.Errors)
 		}
 	}
+}
+
+// coreResource says whether name is one of core's three decision resources, which every app has.
+func coreResource(name string) bool {
+	return slices.Contains([]string{"decision", "decision_version", "decision_approval"}, name)
 }
 
 func mustOp(t *testing.T, ops []Operation, id string) Operation {
@@ -100,7 +108,7 @@ func TestTheBatchListsTheCodesOfAnEdgeOnlyInAnAppThatHasOne(t *testing.T) {
 	for _, c := range []struct {
 		schemas []Interface
 		edge    bool
-	}{{[]Interface{Customer{}}, false}, {[]Interface{Customer{}, Invoice{}}, true}} {
+	}{{[]Interface{Customer{}}, true}, {[]Interface{Customer{}, Invoice{}}, true}} { // every app has core's decision_version edges
 		ops, err := Operations(c.schemas)
 		if err != nil {
 			t.Fatal(err)
@@ -140,6 +148,21 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		"restore_purchase": {OpRestore, ResultRecord, "purchases:restore"},
 		"pay_purchase":     {OpPatch, ResultRecord, "purchases:pay"}, "ship_purchase": {OpPatch, ResultRecord, "purchases:ship"},
 		"cancel_purchase": {OpPatch, ResultRecord, "purchases:cancel"}, "reopen_purchase": {OpPatch, ResultRecord, "purchases:reopen"},
+		// core's three decision resources, in every app
+		"list_decisions": {OpList, ResultPage, "decisions:read"}, "get_decision": {OpGet, ResultRecord, "decisions:read"},
+		"create_decision": {OpCreate, ResultRecord, "decisions:create"}, "update_decision": {OpUpdate, ResultRecord, "decisions:update"},
+		"patch_decision": {OpPatch, ResultRecord, "decisions:update"}, "delete_decision": {OpDelete, ResultNone, "decisions:delete"},
+		"restore_decision":       {OpRestore, ResultRecord, "decisions:restore"},
+		"list_decision_versions": {OpList, ResultPage, "decision_versions:read"}, "get_decision_version": {OpGet, ResultRecord, "decision_versions:read"},
+		"create_decision_version": {OpCreate, ResultRecord, "decision_versions:create"}, "update_decision_version": {OpUpdate, ResultRecord, "decision_versions:update"},
+		"patch_decision_version": {OpPatch, ResultRecord, "decision_versions:update"}, "delete_decision_version": {OpDelete, ResultNone, "decision_versions:delete"},
+		"restore_decision_version":  {OpRestore, ResultRecord, "decision_versions:restore"},
+		"activate_decision_version": {OpPatch, ResultRecord, "decision_versions:activate"}, "discard_decision_version": {OpPatch, ResultRecord, "decision_versions:discard"},
+		"retire_decision_version": {OpPatch, ResultRecord, "decision_versions:retire"},
+		"list_decision_approvals": {OpList, ResultPage, "decision_approvals:read"}, "get_decision_approval": {OpGet, ResultRecord, "decision_approvals:read"},
+		"create_decision_approval": {OpCreate, ResultRecord, "decision_approvals:create"}, "update_decision_approval": {OpUpdate, ResultRecord, "decision_approvals:update"},
+		"patch_decision_approval": {OpPatch, ResultRecord, "decision_approvals:update"}, "delete_decision_approval": {OpDelete, ResultNone, "decision_approvals:delete"},
+		"restore_decision_approval": {OpRestore, ResultRecord, "decision_approvals:restore"},
 	}
 	if len(ops) != len(want) {
 		t.Errorf("%d rows, want %d", len(ops), len(want))
@@ -173,7 +196,7 @@ func TestResourceNameIsTheCatalogueName(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, o := range ops {
-			if o.ID != "batch" && o.Resource != ResourceName(s) {
+			if o.ID != "batch" && !coreResource(o.Resource) && o.Resource != ResourceName(s) {
 				t.Errorf("%T: the row %s names %q, ResourceName %q", s, o.ID, o.Resource, ResourceName(s))
 			}
 		}

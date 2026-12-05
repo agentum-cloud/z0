@@ -537,8 +537,8 @@ func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Close()
-	if e.String() != "" {
-		t.Errorf("a warning with a policy: %q", e.String())
+	if e.String() != coreNote {
+		t.Errorf("a warning with a policy, beyond core's closed note: %q", e.String())
 	}
 }
 

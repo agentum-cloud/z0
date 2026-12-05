@@ -52,7 +52,7 @@ func TestTheExitCodes(t *testing.T) {
 			if code != c.code || (c.code != 0 && errs == "") {
 				t.Errorf("exit %d, want %d: %q", code, c.code, errs)
 			}
-			if env := c.args == nil || c.args[0] == "mcp" && len(c.args) == 1; c.code == 2 && env && strings.Count(errs, "\n") != 1 {
+			if env := c.args == nil || c.args[0] == "mcp" && len(c.args) == 1; c.code == 2 && env && strings.Count(strings.TrimPrefix(errs, coreNote), "\n") != 1 { // after core's closed note
 				t.Errorf("a wrong environment is one line on stderr: %q", errs)
 			}
 		})

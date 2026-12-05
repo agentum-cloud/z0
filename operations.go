@@ -107,7 +107,7 @@ func Operations(schemas []Interface) ([]Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	return operationsOf(rs)
+	return operationsOf(new(config).judged(rs)) // with core's hooks, as the app serves them
 }
 
 // operationsOf is Operations of the linked resources rs.

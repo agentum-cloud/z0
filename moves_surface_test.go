@@ -205,8 +205,8 @@ func TestOpenAPISaysTheMoves(t *testing.T) {
 		t.Errorf("the document of an app with moves does not list move_refused")
 	}
 	_, ts2 := memoryApp(t, []Interface{Note{}})
-	if _, _, doc2 := hdo(t, "GET", ts2.URL+"/openapi.json", ""); strings.Contains(doc2, "move_refused") || strings.Contains(doc2, `"pay"`) {
-		t.Errorf("the document of an app without a move mentions one")
+	if _, _, doc2 := hdo(t, "GET", ts2.URL+"/openapi.json", ""); !strings.Contains(doc2, "move_refused") || strings.Contains(doc2, `"pay"`) {
+		t.Errorf("the document of an app whose only moves are core's decision_version ones lists move_refused, and no move of its own")
 	}
 	_, ts3 := memoryApp(t, []Interface{Shipment{}})
 	if _, _, doc3 := hdo(t, "GET", ts3.URL+"/openapi.json", ""); !strings.Contains(doc3, "move_refused") {

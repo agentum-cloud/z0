@@ -165,7 +165,7 @@ func probeEnv(t *testing.T, pg bool, schemas []Interface, kv ...string) func(str
 	return envOf(append([]string{"DATABASE_URL", url}, kv...)...)
 }
 
-// serveOf runs serve until it prints "serving on" (then stops it) or ends by itself.
+// serveOf runs serve until it prints "serving on" (then stops it) or ends by itself; errs is without core's closed note (coreNote).
 func serveOf(t *testing.T, getenv func(string) string, schemas []Interface, opts ...Option) (code int, out, errs string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -176,11 +176,11 @@ func serveOf(t *testing.T, getenv func(string) string, schemas []Interface, opts
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if strings.Contains(o.String(), "serving on") {
 			cancel()
-			return <-done, o.String(), quiet(e.String())
+			return <-done, o.String(), strings.TrimPrefix(quiet(e.String()), coreNote)
 		}
 		select {
 		case c := <-done:
-			return c, o.String(), quiet(e.String())
+			return c, o.String(), strings.TrimPrefix(quiet(e.String()), coreNote)
 		default:
 		}
 	}
@@ -348,8 +348,8 @@ func TestStartProbeIsNotRunByNewNorByStdioMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if ne.String() != "" {
-		t.Errorf("New printed: %q", ne.String())
+	if ne.String() != coreNote {
+		t.Errorf("New printed more than core's closed note: %q", ne.String())
 	}
 	for env, want := range map[string]int{"": 1, "alice": 0} {
 		var o, e syncBuffer

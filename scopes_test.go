@@ -83,6 +83,11 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	want := []string{
 		"purchases:read", "purchases:create", "purchases:update", "purchases:delete", "purchases:restore", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
 		"ledgers:read", "ledgers:create", "ledgers:update", "ledgers:delete", "ledgers:restore",
+		// core's three decision resources, in every app
+		"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decisions:restore", "decisions:evaluate",
+		"decision_versions:read", "decision_versions:create", "decision_versions:update", "decision_versions:delete", "decision_versions:restore",
+		"decision_versions:activate", "decision_versions:discard", "decision_versions:retire",
+		"decision_approvals:read", "decision_approvals:create", "decision_approvals:update", "decision_approvals:delete", "decision_approvals:restore",
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("the scopes: %v, %v; want %v", got, err, want)

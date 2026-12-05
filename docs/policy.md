@@ -98,17 +98,17 @@ MCP and the named moves alike, whoever asks and whatever else the app holds. An 
 start says so with lines on stderr naming the closed resources and how to give them a rule; a test of z0 produces them:
 
 ```text
-z0: closed, no rule: invoices
+z0: closed, no rule: invoices, decisions, decision_versions, decision_approvals
   every request to them is refused; to open them install contrib/policy and seed a policy (docs/policy.md, "Closed by default"; `z0 init` writes the seed)
 ```
 
-`ddl`, `migrate` and `generate` serve nothing and print nothing. A resource whose rule denies refuses as well: an application opts in
+Core's three decision resources are named too: they are closed until a table of theirs is in force. `ddl`, `migrate` and `generate` serve nothing and print nothing. A resource whose rule denies refuses as well: an application opts in
 resource by resource, and a forgotten one is closed, not open. There is no switch that opens a resource with no rule; the option
 `WithUnsafeOpenAccess` of earlier releases is removed (CHANGELOG). An app with a rule on some resources prints the same lines for
 the ones with none, for example:
 
 ```text
-z0: closed, no rule: customers
+z0: closed, no rule: customers, decisions, decision_versions, decision_approvals
   every request to them is refused; to open them install contrib/policy and seed a policy (docs/policy.md, "Closed by default"; `z0 init` writes the seed)
 ```
 

@@ -101,8 +101,11 @@ func TestWithoutAHandlerThereIsNoOutboxTable(t *testing.T) {
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, h); code != 0 || !strings.Contains(o.String(), `CREATE TABLE "z0_outbox"`) || !strings.Contains(o.String(), "z0_outbox_due_idx") {
 		t.Fatalf("ddl with a handler: %d %s", code, e.String())
 	}
-	if !strings.HasPrefix(o.String(), out) {
-		t.Error("the DDL with a handler does not start with the DDL without")
+	// the outbox sits among core's tables, before the tables with an edge (core's decision_versions): cut it out, the rest is the DDL without
+	s := o.String()
+	i, j := strings.Index(s, `CREATE TABLE "z0_outbox"`), strings.Index(s, "z0_outbox_due_idx")
+	if k := j + strings.Index(s[j:], ";\n\n") + 3; i < 0 || s[:i]+s[k:] != out {
+		t.Error("the DDL with a handler is not the DDL without plus the outbox")
 	}
 }
 
