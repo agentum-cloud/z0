@@ -40,10 +40,16 @@ func (BadOvr) Fields() []Field {
 	return []Field{String("key").MaxLen(100), String("value").MaxLen(100), Enum("status").Values("on", "off").Default("on")}
 }
 
-func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
+// pollEvery sets settingsPoll to d for the test. Called before the app is made, its restore is a Cleanup that runs after the app's
+// Cleanup has closed the app and so stopped the poller that reads settingsPoll (a deferred restore would run while it still runs).
+func pollEvery(t *testing.T, d time.Duration) {
 	old := settingsPoll
-	settingsPoll = 50 * time.Millisecond
-	defer func() { settingsPoll = old }()
+	settingsPoll = d
+	t.Cleanup(func() { settingsPoll = old })
+}
+
+func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
+	pollEvery(t, 50*time.Millisecond)
 	_, ts := memoryApp(t, []Interface{Tuned{}, Ovr{}}, WithSettings(sMax), WithSettingsResource("ovrs"))
 	if c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"nope.no.key","value":"7"}`, ""); c != 422 {
 		t.Fatalf("unknown key: %d %s", c, b)
@@ -95,9 +101,7 @@ func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
 }
 
 func TestThePollReadsEveryPageOfTheRows(t *testing.T) {
-	old := settingsPoll
-	settingsPoll = 50 * time.Millisecond
-	defer func() { settingsPoll = old }()
+	pollEvery(t, 50*time.Millisecond)
 	const n = settingsPage*2 + 5 // three pages
 	decls := make([]AnySetting, n)
 	for i := range decls {
@@ -142,9 +146,7 @@ func (f *flaky) load(context.Context) (map[string]json.RawMessage, error) {
 }
 
 func TestAFailedPollKeepsTheValuesInForce(t *testing.T) {
-	old := settingsPoll
-	settingsPoll = 20 * time.Millisecond
-	defer func() { settingsPoll = old }()
+	pollEvery(t, 20*time.Millisecond)
 	f := &flaky{ok: make(chan struct{})}
 	snap, err := newSettingSnap(context.Background(), []settingDecl{sMax.decl()}, f)
 	if err != nil {

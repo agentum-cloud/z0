@@ -73,9 +73,7 @@ func TestCommittedOfASourceThatIsNoResource(t *testing.T) {
 // Of the settings resource, Committed reads the stored row, not the snapshot (which the poll of an hour never refreshes here): in a Hook
 // through the Hook's reader, in the transaction of the write; outside one, in a read of its own.
 func TestCommittedOfTheSettingsResource(t *testing.T) {
-	old := settingsPoll
-	settingsPoll = time.Hour
-	defer func() { settingsPoll = old }()
+	pollEvery(t, time.Hour)
 	a, ts := memoryApp(t, []Interface{Ovr{}, Peek{}}, WithSettings(sMax), WithSettingsResource("ovrs"))
 	if c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"t.api.max_page","value":"9"}`, ""); c != 201 {
 		t.Fatalf("set: %d %s", c, b)
