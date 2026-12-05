@@ -431,7 +431,7 @@ type settingSnap struct {
 	src   settingSource // where the values are read from (nil: none); [Setting.Committed] reads it
 	res   string        // the resource of the overrides, "" when src is another source
 
-	mu    sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
+	mu     sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
 	logged map[string]string // key: the (cut) value of the last refused value logged for it
 	unreg  map[any]error     // the settings of a Get that is not registered (one entry per Setting variable): their declFault, checked once
 }
