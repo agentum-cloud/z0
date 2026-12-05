@@ -100,14 +100,15 @@ func appCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID 
 	return bearer(w, r)
 }
 
-// sessionCaller reads the caller of both routes: the access token of a person's login (a key is 403, as in mint). The token itself is
-// checked in the transaction of the route with callerToken, so one revoked or expired in the database is a 401 there.
-func sessionCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+// personCaller reads the caller of the sessions and second-factor routes: the access token of a person's login. A key, a token issued to
+// an application and an agent are 403 (as in mint), the message naming what only a person has. The token itself is checked in the
+// transaction of the route with callerToken, so one revoked or expired in the database is a 401 there.
+func personCaller(w http.ResponseWriter, r *http.Request, what string) (p z0.Principal, tokenID string, ok bool) {
 	if p, tokenID, ok = bearer(w, r); !ok {
 		return p, "", false
 	}
 	if p.Kind != z0.KindPerson {
-		problem(w, http.StatusForbidden, "forbidden", "only a person's login has sessions", 0)
+		problem(w, http.StatusForbidden, "forbidden", "only a person's login has "+what, 0)
 		return p, "", false
 	}
 	return p, tokenID, true
@@ -115,7 +116,7 @@ func sessionCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, toke
 
 // listSessions is GET {Prefix}/sessions: the live sessions of the caller, newest first. The caller is the access token of a login (a key is 403).
 func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := sessionCaller(w, r)
+	p, tokenID, ok := personCaller(w, r, "sessions")
 	if !ok {
 		return
 	}
@@ -146,7 +147,7 @@ func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
 // an unknown one, one already ended or expired and one that is no uuid are the same 404. Ending any session but the caller's own current
 // one (a logout) needs a login within keyLogin (ASVS V7.5.2), asked before the id is looked up.
 func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
-	p, tokenID, ok := sessionCaller(w, r)
+	p, tokenID, ok := personCaller(w, r, "sessions")
 	if !ok {
 		return
 	}

@@ -17,8 +17,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/agentum-cloud/z0"
 )
 
 // The second factor of a person: a TOTP authenticator and its recovery codes. What may touch it is a fact about the credential (an access
@@ -27,19 +25,6 @@ const (
 	recoveryCodes = 10
 	recoveryChars = 26 // rand.Text: 130 random bits in base32
 )
-
-// factorCaller reads the caller of the routes of the second factor: the access token of a person's own login. A key, a token issued to an
-// application and an agent never hold a factor.
-func factorCaller(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
-	if p, tokenID, ok = bearer(w, r); !ok {
-		return p, "", false
-	}
-	if p.Kind != z0.KindPerson {
-		problem(w, http.StatusForbidden, "forbidden", "only a person's login has a second factor", 0)
-		return p, "", false
-	}
-	return p, tokenID, true
-}
 
 // mfaRoute serves the routes of the second factor under {Prefix}/mfa; it reports whether path is one of them.
 func (m *Module) mfaRoute(w http.ResponseWriter, r *http.Request) bool {
@@ -130,7 +115,7 @@ func (m *Module) factorTx(w http.ResponseWriter, r *http.Request, c caller, need
 }
 
 func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := factorCaller(w, r)
+	p, tokenID, ok := personCaller(w, r, "a second factor")
 	if !ok {
 		return
 	}
@@ -191,7 +176,7 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	if m.noKEK(w) {
 		return
 	}
-	p, tokenID, ok := factorCaller(w, r)
+	p, tokenID, ok := personCaller(w, r, "a second factor")
 	if !ok {
 		return
 	}
@@ -355,7 +340,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	if m.noKEK(w) {
 		return
 	}
-	p, tokenID, ok := factorCaller(w, r)
+	p, tokenID, ok := personCaller(w, r, "a second factor")
 	if !ok {
 		return
 	}
@@ -397,7 +382,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 
 // mfaRegenerate replaces the recovery codes: only from a login that used the second factor.
 func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := factorCaller(w, r)
+	p, tokenID, ok := personCaller(w, r, "a second factor")
 	if !ok {
 		return
 	}
@@ -430,7 +415,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 
 // mfaRemove deletes the factor and its codes, against a second factor judged as at a login.
 func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := factorCaller(w, r)
+	p, tokenID, ok := personCaller(w, r, "a second factor")
 	if !ok {
 		return
 	}
