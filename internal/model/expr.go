@@ -549,7 +549,7 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 
 // aggregate is expr of an aggregate, r being the record judged.
 func (r Resource) aggregate(e *Expr, size *scopeSize) (*Expr, error) {
-	return size.once(func(own *scopeSize) (*Expr, error) { return r.checkAggregate(e, own) })
+	return size.once(e, func(own *scopeSize) (*Expr, error) { return r.checkAggregate(e, own) })
 }
 
 func (r Resource) checkAggregate(e *Expr, size *scopeSize) (*Expr, error) {
@@ -592,7 +592,7 @@ func (r Resource) where(conds []Cond, size *scopeSize) ([]Where, error) {
 // list is expr of a list, which is read in two places only: the right of an in or not_in, and the from of a path. r is the record
 // judged. A list counts against the bound of aggregates.
 func (r Resource) list(e *Expr, size *scopeSize) (*Expr, error) {
-	return size.once(func(own *scopeSize) (*Expr, error) { return r.checkList(e, own) })
+	return size.once(e, func(own *scopeSize) (*Expr, error) { return r.checkList(e, own) })
 }
 
 func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {

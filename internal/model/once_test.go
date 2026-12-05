@@ -3,7 +3,11 @@
 
 package model
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 // countingTx counts what a judgement asks; every count is 0 and every list is {a}.
 type countingTx struct {
@@ -81,5 +85,27 @@ func TestAnExpressionWithNoFaithfulEncodingIsNotShared(t *testing.T) {
 	}
 	if a, b := lit("a").Canon(), lit("b").Canon(); a == "" || a == b {
 		t.Errorf("%q and %q", a, b)
+	}
+}
+
+// k reads, each reading the one before it twice: a policy document of 2.4 KB. The count takes each distinct read once, so it passes; the
+// reads are checked once as well, and a read that written out has more than the bound of the tree is refused before any copy is built.
+func TestAChainOfReadsEachReadingTheLastTwiceIsCheckedOnce(t *testing.T) {
+	doc := Resource{Name: "doc", Plural: "docs", Fields: []Field{{Name: "n", Type: Int, Optional: true}, {Name: "m", Type: Int, Optional: true}}}
+	doc.Peers = map[string]Resource{"doc": doc}
+	chain := func(k int) Cond {
+		e := &Expr{Op: ExprAgg, Agg: AggCount, Resource: "doc", Conds: []Cond{CondEq("n", 1)}}
+		for range k {
+			e = &Expr{Op: ExprAgg, Agg: AggCount, Resource: "doc", Conds: []Cond{CondExpr("n", nil, Eq, e), CondExpr("m", nil, Eq, e)}}
+		}
+		return CondExpr("n", nil, Gt, e)
+	}
+	if _, err := doc.Scope([]Cond{chain(3)}); err != nil {
+		t.Fatalf("a chain of 3: %v", err)
+	}
+	start := time.Now()
+	_, err := doc.Scope([]Cond{chain(14)})
+	if d := time.Since(start); err == nil || !strings.Contains(err.Error(), "written out") || d > 100*time.Millisecond {
+		t.Errorf("a chain of 14: err %v after %v, want a refusal, written out, in ms", err, d)
 	}
 }

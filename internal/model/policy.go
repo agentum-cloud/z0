@@ -283,9 +283,11 @@ func (r Resource) Scope(conds []Cond) ([]Where, error) {
 // scopeSize is what a tree has used of its bounds.
 type scopeSize struct {
 	nodes, aggs int
-	root        *Resource       // the record judged, which an ExprOuter reads at any depth
-	deny        bool            // inside the deny side of an Unless, which reads no data and does not nest
-	seen        map[string]bool // the Canon of every aggregate and list counted
+	root        *Resource             // the record judged, which an ExprOuter reads at any depth
+	deny        bool                  // inside the deny side of an Unless, which reads no data and does not nest
+	seen        map[string]bool       // the Canon of every aggregate and list counted
+	read        map[*Expr]checkedRead // by the read as the rule states it
+	span        map[*Expr]int         // by a checked read: its nodes with the reads inside it written out
 }
 
 // add counts nodes conditions and aggs aggregates of the tree against its bounds.
@@ -302,25 +304,56 @@ func (size *scopeSize) add(nodes, aggs int) error {
 
 // once is an aggregate or a list checked by build with a count of its own, which the tree's takes only the first time its Canon is met.
 // Its aggregates are the reads of its tree that name the record judged.
-func (size *scopeSize) once(build func(*scopeSize) (*Expr, error)) (*Expr, error) {
+// A read is checked once, by the pointer of e: a read shared by pointer (an input used in two places) is a DAG, and checking it by use would
+// build a tree of 2^k copies. A checked read whose copies written out (Canon, the hoisting, a judgement all write them out) are more than the
+// bound of the tree is refused, before its Canon is taken.
+func (size *scopeSize) once(e *Expr, build func(*scopeSize) (*Expr, error)) (*Expr, error) {
 	if size.seen == nil {
-		size.seen = map[string]bool{}
+		size.seen, size.read, size.span = map[string]bool{}, map[*Expr]checkedRead{}, map[*Expr]int{}
 	}
-	own := &scopeSize{root: size.root, deny: size.deny, seen: size.seen}
+	if c, ok := size.read[e]; ok {
+		if c.shared {
+			return c.out, nil
+		}
+		return c.out, size.add(c.nodes, c.aggs) // no encoding tells it from another: it counts at each use
+	}
+	own := &scopeSize{root: size.root, deny: size.deny, seen: size.seen, read: size.read, span: size.span}
 	out, err := build(own)
 	if err != nil {
 		return nil, err
 	}
-	if key := out.Canon(); key != "" {
-		if size.seen[key] {
-			return out, nil
+	n := 0
+	WalkExprs([]Where{{Left: out}}, func(x *Expr) bool {
+		if n++; x != out && x.Read() {
+			n += size.span[x] - 1
+			return false
 		}
+		return n <= MaxScopeNodes
+	})
+	if n > MaxScopeNodes {
+		return nil, fmt.Errorf("a read of the scope of %s has more than %d nodes when its copies are written out", size.root.Name, MaxScopeNodes)
+	}
+	size.span[out] = n
+	key := out.Canon()
+	if key != "" && size.seen[key] {
+		size.read[e] = checkedRead{out: out, shared: true}
+		return out, nil
+	}
+	if key != "" {
 		size.seen[key] = true
 	}
 	if out.Correlated() { // a read of nothing but the actor and the request is one InitPlan a statement: its nodes count, it is not one of the 16
 		own.aggs++
 	}
+	size.read[e] = checkedRead{out: out, nodes: own.nodes, aggs: own.aggs, shared: key != ""}
 	return out, size.add(own.nodes, own.aggs)
+}
+
+// checkedRead is what the first check of a read gave: the checked read, what it added to the count, and whether its Canon is shared.
+type checkedRead struct {
+	out         *Expr
+	nodes, aggs int
+	shared      bool
 }
 
 func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
