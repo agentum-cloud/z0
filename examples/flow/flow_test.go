@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,7 +25,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/flow"
 )
 
@@ -37,9 +35,12 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
-		z0.Run(schemas, flow.Options(&flow.Effects{})...) // exits
+		opts, err := flow.Options(&flow.Effects{})
+		if err != nil {
+			panic(err)
+		}
+		z0.Run(schemas, opts...) // exits
 	}
-	_ = os.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the SQL of the policy module are not declarations of z0
 	os.Exit(m.Run())
 }
 
@@ -139,13 +140,6 @@ func postgres(t *testing.T) z0.Option {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		t.Fatalf("apply the ddl: %v", err)
 	}
-	files, _ := fs.Glob(policy.Migrations(), "*.sql") // the SQL of the policy module: the seed needs its triggers
-	for _, f := range files {
-		sql, _ := fs.ReadFile(policy.Migrations(), f)
-		if _, err := c.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
-	}
 	_ = c.Close(ctx)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -167,7 +161,10 @@ func eachStore(t *testing.T, configure func(*env), f func(t *testing.T, e *env))
 			if configure != nil {
 				configure(e)
 			}
-			opts := flow.Options(e.fx)
+			opts, err := flow.Options(e.fx)
+			if err != nil {
+				t.Fatal(err)
+			}
 			opts = append(opts, z0.WithHandler(z0.Handler{Name: "probe", Resources: []string{"order"}, Func: func(_ context.Context, api http.Handler, _ z0.Event) error {
 				e.api.Store(&api)
 				return nil

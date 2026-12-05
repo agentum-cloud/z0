@@ -14,7 +14,6 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/flow"
-	"github.com/agentum-cloud/z0/lifecycle"
 )
 
 // verify maps a token to a principal of each kind: the three people of the example, a person with no role, an agent, a service, an
@@ -142,13 +141,11 @@ func scenario(t *testing.T, base string) []string {
 // newApp is the app the golden runs against.
 func newApp(t *testing.T) string {
 	t.Helper()
-	schemas, err := flow.Schemas()
+	schemas, eng, err := policy.Decisions(flow.All, policy.WithOwners(flow.Admin), policy.WithSeedFile("policy/seed.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := append(policy.Options(policy.WithPopulation(func(context.Context) ([]lifecycle.Present, error) {
-		return []lifecycle.Present{{Actor: flow.Admin, Kind: z0.KindPerson}}, nil
-	})), z0.WithAuth(flow.API, verify, "https://idp.example.com"), z0.WithAnonymous(), postgres(t))
+	opts := append(eng, z0.WithAuth(flow.API, verify, "https://idp.example.com"), z0.WithAnonymous(), postgres(t))
 	app, err := z0.New(schemas, opts...)
 	if err != nil {
 		t.Fatal(err)

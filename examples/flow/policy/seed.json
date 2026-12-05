@@ -1,100 +1,9 @@
-{
-  "meta": {
-    "classes": {
-      "meta": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "narrows": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "ordinary": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "widens": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      }
-    },
-    "person_only": [
-      "policy.approve",
-      "policy.activate",
-      "policy.acknowledge",
-      "settings.confirm",
-      "settings.reject",
-      "flow.resolve"
-    ],
-    "who": [
-      "ada",
-      "mona"
-    ]
-  },
-  "schema": 1,
-  "tables": [
-    {
-      "default": {
-        "effect": "deny"
-      },
+[
+  {
+    "name": "order",
+    "resource": "order",
+    "table": {
       "hit": "PRIORITY",
-      "key": "order",
       "outputs": [
         {
           "name": "effect",
@@ -108,7 +17,9 @@
           "type": "list"
         }
       ],
-      "resource": "order",
+      "default": {
+        "effect": "deny"
+      },
       "rows": [
         {
           "key": "visitor-get",
@@ -305,13 +216,13 @@
           }
         }
       ]
-    },
-    {
-      "default": {
-        "effect": "deny"
-      },
+    }
+  },
+  {
+    "name": "ledger",
+    "resource": "ledger",
+    "table": {
       "hit": "PRIORITY",
-      "key": "ledger",
       "outputs": [
         {
           "name": "effect",
@@ -321,7 +232,9 @@
           ]
         }
       ],
-      "resource": "ledger",
+      "default": {
+        "effect": "deny"
+      },
       "rows": [
         {
           "key": "all",
@@ -331,5 +244,5 @@
         }
       ]
     }
-  ]
-}
+  }
+]

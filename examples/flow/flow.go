@@ -21,7 +21,6 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy"
-	"github.com/agentum-cloud/z0/lifecycle"
 )
 
 // The actors. A token is its actor's id, to keep the example short: a real Verifier checks a signature.
@@ -36,11 +35,12 @@ const (
 const API = "https://api.example.com"
 
 // policyScopes are the scopes a person needs to change the policy; a login has every scope here.
-var policyScopes = []string{"policy_versions:read", "policy_versions:create", "policy_versions:update", "policy_versions:check", "policy_versions:activate",
-	"policy_versions:discard", "policy_head:read", "policy_approvals:read", "policy_approvals:create", "policy_activations:read"}
+var policyScopes = []string{"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decision_versions:read", "decision_versions:create",
+	"decision_versions:update", "decision_versions:delete", "decision_versions:discard", "decision_versions:activate", "decision_approvals:read",
+	"decision_approvals:create", "decision_approvals:delete"}
 
 // Verify is the Verifier of a TRIAL: the token is the actor, which anyone can write, so never serve it to anyone you do not trust. A real Verifier
-// checks a signature. The three are persons, so they can change the policy (the population of Options names two of them).
+// checks a signature. The three are persons, so they can change the policy (the owners of the engine name two of them).
 func Verify(_ context.Context, token string) (z0.Principal, error) {
 	switch token {
 	case Clerk, Manager, Admin:
@@ -96,16 +96,20 @@ func (Ledger) Fields() []z0.Field { return []z0.Field{z0.String("note").MaxLen(1
 // All is the schema of the app.
 var All = []z0.Interface{Order{}, Ledger{}}
 
-// Schemas are All and the resources of the policy engine.
-func Schemas() ([]z0.Interface, error) { return policy.Schemas(All) }
+// engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
+// decisions themselves, which the owners manage.
+func engine() ([]z0.Interface, []z0.Option, error) {
+	return policy.Decisions(All, policy.WithOwners(Manager, Admin), policy.WithSeedFile("policy/seed.json"))
+}
 
-// people are the persons of the demo: the lock-out test of the seed counts them.
-func people(context.Context) ([]lifecycle.Present, error) {
-	return []lifecycle.Present{{Actor: Manager, Kind: z0.KindPerson}, {Actor: Admin, Kind: z0.KindPerson}}, nil
+// Schemas are All and the resources of the policy engine.
+func Schemas() ([]z0.Interface, error) {
+	schemas, _, err := engine()
+	return schemas, err
 }
 
 // Options are the options of the app: the tokens, visitors, and the two handlers of the resource "order".
-func Options(fx *Effects) []z0.Option {
+func Options(fx *Effects) ([]z0.Option, error) {
 	opts := []z0.Option{
 		z0.WithAuth(API, Verify, "https://idp.example.com"),
 		z0.WithAnonymous(),
@@ -115,7 +119,8 @@ func Options(fx *Effects) []z0.Option {
 	if os.Getenv("Z0_STORE") == "memory" {
 		slog.Warn("flow: Z0_STORE=memory: the policy is read from policy/seed.json, which the memory store does not run, so every resource is closed; use PostgreSQL")
 	}
-	return append(opts, policy.Options(policy.WithPopulation(people))...)
+	_, eng, err := engine()
+	return append(opts, eng...), err
 }
 
 // Provider is the payment provider: it is given the key of the step and must answer a key it has seen with the answer it gave.
