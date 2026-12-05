@@ -134,6 +134,43 @@ func TestRejectIsDecidedLikeConfirmAndTheProposerWithdraws(t *testing.T) {
 	}
 }
 
+// A DELETE of a pending proposal ends it, so it is a reject by another road and the rows judge it as one: an agent that did not propose it
+// is refused as it is for the reject, a second person ends it, and the proposer withdraws it. A delete of a record with nothing pending is
+// the plain write row's.
+func TestADeleteOfAPendingProposalIsARejectByAnotherRoad(t *testing.T) {
+	g := newRig(t)
+	remove := func(tok, id string) int {
+		t.Helper()
+		_, _, h := g.do("alice", "GET", "/settings/"+id, "")
+		code, _, _ := g.do(tok, "DELETE", "/settings/"+id, "", "If-Match", h.Get("ETag"))
+		return code
+	}
+	_, m := g.propose("alice", "shop.api.page", "30")
+	id := m["id"].(string)
+	if c := remove("bot", id); c != 403 {
+		t.Fatalf("an agent deletes a pending proposal of a person: %d (an ungated reject)", c)
+	}
+	if p, _ := g.state(id); p != "set" {
+		t.Fatalf("the proposal went: %s", p)
+	}
+	if c := remove("bob", id); c/100 != 2 {
+		t.Fatalf("a second person ends the pending proposal by a delete: %d", c)
+	}
+	_, m = g.propose("alice", "shop.api.burst", "9")
+	if c := remove("alice", m["id"].(string)); c/100 != 2 {
+		t.Fatalf("the proposer withdraws their own proposal by a delete: %d", c)
+	}
+	_, m = g.propose("bot", "shop.api.max", "70")
+	if c := remove("bot", m["id"].(string)); c/100 != 2 {
+		t.Fatalf("an agent withdraws what it proposed by a delete: %d", c)
+	}
+	if c, m := g.set("alice", "shop.api.max@eu", "80"); c != 201 {
+		t.Fatalf("a plain setting: %d %v", c, m)
+	} else if c := remove("bot", m["id"].(string)); c/100 != 2 {
+		t.Fatalf("a delete with nothing pending is the write row's: %d", c)
+	}
+}
+
 // Only the proposer now withdraws: whoever replaced the proposal is the proposer, and the one who proposed before, or only stood behind the
 // proposal as its `via`, withdraws nothing.
 func TestOnlyTheCurrentProposerWithdraws(t *testing.T) {
@@ -166,7 +203,7 @@ func TestOnlyTheCurrentProposerWithdraws(t *testing.T) {
 // undetermined refusal into a forbidden one that names the row.
 func TestADenyRowOnAListedMoveRefusesIt(t *testing.T) {
 	g := variant(t, func(tables []map[string]any) {
-		without(t, tables, "settings-access", "own-proposal-via") // the table is at 59 conditions; the variant drops own-proposal-via (4) and adds 6, 61 under 64
+		without(t, tables, "settings-access", "own-proposal-via", "pending-delete") // the table is at 64 conditions; the variant drops own-proposal-via (4) and pending-delete (7) and adds 6, 59 under 64
 		with(t, tables, "settings-access", map[string]any{"key": "no-agent-decides", "then": map[string]any{"effect": "deny"}, "when": map[string]any{"all": []any{
 			map[string]any{"field": "$request.action", "in": []any{"confirm", "reject"}},
 			map[string]any{"field": "$request.kind", "eq": "agent"},

@@ -152,13 +152,53 @@
          },
          {
           "field": "$old.proposal",
-          "eq": "none"
-         },
-         {
-          "field": "$old.proposal",
-          "eq": "rejected"
+          "in": [
+           "none",
+           "rejected"
+          ]
          }
         ]
+       }
+      ]
+     }
+    },
+    {
+     "key": "pending-delete",
+     "then": {
+      "effect": "deny"
+     },
+     "when": {
+      "all": [
+       {
+        "field": "$request.action",
+        "in": [
+         "delete"
+        ]
+       },
+       {
+        "field": "$old.proposal",
+        "in": [
+         "set",
+         "reset"
+        ]
+       },
+       {
+        "any": [
+         {
+          "field": "$request.kind",
+          "ne": "person"
+         },
+         {
+          "field": "$actor.direct",
+          "ne": true
+         }
+        ]
+       },
+       {
+        "field": "$old.proposed_by",
+        "ne": {
+         "ref": "$actor.id"
+        }
        }
       ]
      }
@@ -291,16 +331,12 @@
         ]
        },
        {
-        "all": [
-         {
-          "field": "$request.kind",
-          "eq": "person"
-         },
-         {
-          "field": "$actor.direct",
-          "eq": true
-         }
-        ]
+        "field": "$request.kind",
+        "eq": "person"
+       },
+       {
+        "field": "$actor.direct",
+        "eq": true
        }
       ]
      }

@@ -9,7 +9,7 @@ the decision tables put in force at the first start (`policy.WithSeedFile`). A m
   the value in force is refused. They change by a proposal that another person approves (`POST /setting_approvals`, naming the `record_version`
   they read) and confirms. The row `approvals-missing` counts the approvals of the version the confirm applies, so an edit after the approval
   leaves it counting nothing; `stale-version` refuses an approval of any other version; `own-proposal*` keep the proposer from approving or confirming.
-- Only a person acting for themselves approves, confirms or rejects; the row `proposer-withdraws` lets the proposer withdraw their own proposal, an agent included.
+- Only a person acting for themselves approves, confirms or rejects; the row `proposer-withdraws` lets the proposer withdraw their own proposal, an agent included. A DELETE of a pending proposal ends it, so the row `pending-delete` refuses it as it refuses the reject.
 - A reset of a listed key goes by a proposal (`proposal: reset`, approved, confirmed): the setting is then inactive and its approvals stay readable. A DELETE of an override that approvals name is 409 `referenced`.
 - `shop.net.hosts` is Redacted: a deny row hides it from a token without `settings:reveal`.
 - `shop.api.max` is an ordinary setting: it applies at once.
