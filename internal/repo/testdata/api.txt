@@ -169,6 +169,8 @@ func (b *FieldBuilder) Filter() *FieldBuilder
 
 func (b *FieldBuilder) Generated() *FieldBuilder
 
+func (b *FieldBuilder) HookSet() *FieldBuilder
+
 func (b *FieldBuilder) Immutable() *FieldBuilder
 
 func (b *FieldBuilder) Info() FieldInfo
