@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -16,6 +17,9 @@ import (
 type Docket struct{ Schema }
 
 func (Docket) Comment() string { return "a case file" }
+func (Docket) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
 func (Docket) Fields() []Field {
 	return []Field{Enum("state").Values("open", "closed").Default("open"), String("title").MaxLen(20)}
 }
