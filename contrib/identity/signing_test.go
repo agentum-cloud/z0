@@ -416,7 +416,7 @@ func TestAddUserMakesAVerifiedUserWhoLogsIn(t *testing.T) {
 
 func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 	pool := newDB(t, nil)
-	if _, err := pool.Exec(context.Background(), `DROP INDEX signing_keys_one_live`); err != nil {
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE signing_keys DROP CONSTRAINT signing_keys_one_live`); err != nil {
 		t.Fatal(err)
 	}
 	_, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
