@@ -60,8 +60,8 @@ func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
 	if c != 201 || nxt["status"] != "next" || nxt["kid"] == "" || nxt["private_enc"] != nil || nxt["public_jwk"] == nil {
 		t.Fatalf("create: %d %v", c, nxt)
 	}
-	if c, out, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`); c != 422 || !strings.Contains(s(out, "detail"), "already exists") {
-		t.Errorf("a second next key: %d %v, want 422 already exists", c, out)
+	if c, out, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`); c != 409 || out["code"] != "unique_conflict" {
+		t.Errorf("a second next key: %d %v, want 409 unique_conflict", c, out)
 	}
 	id := s(nxt, "id")
 	rotate := func() (int, map[string]any) {
@@ -144,8 +144,8 @@ func TestTwoRotatesAndTwoCreatesAtOnceLeaveOneKey(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if codes[0]+codes[1] != 201+422 || codes[0] == codes[1] {
-		t.Fatalf("two creates: %v, want one 201 and one 422", codes)
+	if codes[0]+codes[1] != 201+409 || codes[0] == codes[1] {
+		t.Fatalf("two creates: %v, want one 201 and one 409", codes)
 	}
 	var id string
 	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM signing_keys WHERE status = 'next'`).Scan(&id); err != nil {

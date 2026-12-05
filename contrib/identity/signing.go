@@ -4,7 +4,6 @@
 package identity
 
 import (
-	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -100,9 +99,8 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	case rec["status"] != "next" || rec["retire_at"] != nil:
 		return errors.New("a key is created next, with no retire_at")
 	}
-	if live, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", alg), z0.Eq("status", "next")); err != nil || len(live) > 0 {
-		return cmp.Or(err, ErrNextKeyExists) // the exclusion constraint is the last word: a writer that raced this one is refused at its commit, retried, and lands here
-	}
+	// One next key at a time is the deferred exclusion constraint signing_keys_one_live: a second create fails at its commit and core
+	// answers 409, as for any unique clash.
 	row, err := s.m.newRow(alg, "next", 0)
 	if err != nil {
 		return err

@@ -133,13 +133,16 @@ func TestARefusalAtCommitIsARefusal(t *testing.T) {
 	}
 }
 
-// A 23P01 that is still there on the second run is the database's error as before, not a refusal; a 23514 with no constraint name
-// says the message of its author.
-func TestAFinal23P01IsNotARefusal(t *testing.T) {
+// A 23P01 that is still there on the second run is a ConflictError (the API answers 409 as for a unique index), not a refusal, and it
+// still unwraps to the database's error; a 23514 with no constraint name says the message of its author.
+func TestAFinal23P01IsAConflict(t *testing.T) {
 	store := refusalStore(t)
 	calls, err := insertAcct(t, store, 1, 10)
 	if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Code != "23P01" || calls != 2 {
 		t.Errorf("23P01: %d runs, %v, want 2 runs and the PgError", calls, err)
+	}
+	if !errors.Is(err, model.ErrConflict) {
+		t.Errorf("23P01 is no conflict: %v", err)
 	}
 	if _, ok := errors.AsType[*model.DatabaseRefusal](err); ok {
 		t.Errorf("23P01 is a refusal: %v", err)
