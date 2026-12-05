@@ -112,7 +112,11 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		return err
 	}
 	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
-	rec["not_before"] = req.At.Add(s.m.keys.maxAge.Get(ctx)).UTC().Format(time.RFC3339Nano)
+	age, err := s.m.keys.maxAge.Committed(ctx) // the stored row in this transaction, as the JWKS announces it: not the snapshot, which lags
+	if err != nil {
+		return err
+	}
+	rec["not_before"] = req.At.Add(age).UTC().Format(time.RFC3339Nano)
 	return nil
 }
 
@@ -310,7 +314,11 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
 	if !slices.Contains(m.algs(), alg) {
 		return "", fmt.Errorf("identity: %s is not one of the signing algorithms of this module", alg)
 	}
-	row, err := m.newRow(alg, "next", m.keys.maxAge.Get(ctx))
+	age, err := m.keys.maxAge.Committed(ctx)
+	if err != nil {
+		return "", err
+	}
+	row, err := m.newRow(alg, "next", age)
 	if err != nil {
 		return "", err
 	}
@@ -437,12 +445,16 @@ func (m *Module) Sign(ctx context.Context, claims []byte, typ string) (string, e
 // jwks serves the public keys. A client may cache it for the setting identity.keys.jwks_max_age; the ETag is the digest of the body.
 func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {
 	keys, err := m.Keys(r.Context())
+	var age time.Duration
+	if err == nil {
+		age, err = m.keys.maxAge.Committed(r.Context()) // the stored value, which a key made now waits for: not this instance's snapshot
+	}
 	if err == nil {
 		var body []byte
 		if body, err = jose.JWKS(keys); err == nil {
 			sum := sha256.Sum256(body)
 			etag := `"` + base64.RawURLEncoding.EncodeToString(sum[:16]) + `"`
-			w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(int(m.keys.maxAge.Get(r.Context()).Seconds())))
+			w.Header().Set("Cache-Control", "public, max-age="+strconv.Itoa(int(age.Seconds())))
 			w.Header().Set("ETag", etag)
 			if r.Header.Get("If-None-Match") == etag {
 				w.WriteHeader(http.StatusNotModified)

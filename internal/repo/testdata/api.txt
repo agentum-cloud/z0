@@ -466,6 +466,8 @@ type SettingInfo struct {
 	Redacted bool
 }
 
+func (s *Setting[T]) Committed(ctx context.Context) (T, error)
+
 func (s *Setting[T]) Get(ctx context.Context) T
 
 type Slot struct {

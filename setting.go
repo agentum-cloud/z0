@@ -304,6 +304,43 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 	return s.Default
 }
 
+// Committed is the value stored now, decoded as [Setting.Get] does, read from the stored rows and not from the snapshot, which lags
+// them by the poll (a second) and differs from one instance to another. Inside a Hook it reads in the transaction of the write, so a
+// change of the value committed meanwhile fails the write at its commit and the retry reads the new one; elsewhere it reads the source
+// once, committed. A setting that is not Live, one not registered, and an app with no store answer as Get does.
+func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
+	snap := settingsFrom(ctx)
+	if snap == nil || snap.src == nil {
+		return s.Get(ctx), nil
+	}
+	d, ok := snap.decls[s.Key]
+	if !ok || d.id != any(s) || !d.live {
+		return s.Get(ctx), nil
+	}
+	var raw json.RawMessage
+	rows, err := ReaderFrom(ctx).List(snap.res, 1, Eq("key", s.Key), Eq("status", "active"))
+	switch {
+	case snap.res != "" && err == nil:
+		if len(rows) == 1 {
+			raw = json.RawMessage(fmt.Sprint(rows[0]["value"]))
+		}
+	case snap.res == "" || errors.Is(err, model.ErrNoReader):
+		m, err := snap.src.load(ctx)
+		if err != nil {
+			return s.Default, err
+		}
+		raw = m[s.Key]
+	default:
+		return s.Default, err
+	}
+	if raw != nil {
+		if v, err := d.decode(raw); err == nil {
+			return v.(T), nil // decoded by this Setting's own decl
+		}
+	}
+	return s.Default, nil
+}
+
 // settingFault is a stored value a setting refuses, with the JSON Pointer of the member that holds it.
 type settingFault struct{ path, detail string }
 
@@ -364,15 +401,18 @@ func settingsOf(ctx context.Context, c config, st model.Store, rs []model.Resour
 	if len(c.settings) == 0 {
 		return nil, nil, nil
 	}
-	src := c.settingSrc
+	src, res := c.settingSrc, ""
 	if r, ok := c.settingsResource(rs); ok {
-		src = resSource{st, r.Name}
+		src, res = resSource{st, r.Name}, r.Name
 	}
 	decls := make([]settingDecl, len(c.settings))
 	for i, s := range c.settings {
 		decls[i] = s.decl()
 	}
 	snap, err := newSettingSnap(ctx, decls, src)
+	if snap != nil {
+		snap.res = res
+	}
 	return snap, src, err
 }
 
@@ -388,15 +428,17 @@ type settingSnap struct {
 	decls map[string]settingDecl
 	start map[string]any // read at the start: the value of a setting that is not Live
 	vals  atomic.Pointer[map[string]any]
+	src   settingSource // where the values are read from (nil: none); [Setting.Committed] reads it
+	res   string        // the resource of the overrides, "" when src is another source
 
-	mu     sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
+	mu    sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
 	logged map[string]string // key: the (cut) value of the last refused value logged for it
 	unreg  map[any]error     // the settings of a Get that is not registered (one entry per Setting variable): their declFault, checked once
 }
 
 // newSettingSnap reads the stored values from src (none when it is nil) for the settings decls.
 func newSettingSnap(ctx context.Context, decls []settingDecl, src settingSource) (*settingSnap, error) {
-	n := &settingSnap{decls: make(map[string]settingDecl, len(decls)), logged: map[string]string{}, unreg: map[any]error{}}
+	n := &settingSnap{decls: make(map[string]settingDecl, len(decls)), src: src, logged: map[string]string{}, unreg: map[any]error{}}
 	for _, d := range decls {
 		n.decls[d.key] = d
 	}
