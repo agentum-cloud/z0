@@ -6,7 +6,6 @@ package model
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 // countingTx counts what a judgement asks; every count is 0 and every list is {a}.
@@ -100,12 +99,29 @@ func TestAChainOfReadsEachReadingTheLastTwiceIsCheckedOnce(t *testing.T) {
 		}
 		return CondExpr("n", nil, Gt, e)
 	}
-	if _, err := doc.Scope([]Cond{chain(3)}); err != nil {
+	// checked once, each read is built once: the checked chain of k holds k+1 reads, a read used twice by the same pointer
+	fs, err := doc.Scope([]Cond{chain(3)})
+	if err != nil {
 		t.Fatalf("a chain of 3: %v", err)
 	}
-	start := time.Now()
-	_, err := doc.Scope([]Cond{chain(14)})
-	if d := time.Since(start); err == nil || !strings.Contains(err.Error(), "written out") || d > 100*time.Millisecond {
-		t.Errorf("a chain of 14: err %v after %v, want a refusal, written out, in ms", err, d)
+	built := map[*Expr]bool{}
+	WalkExprs(fs, func(x *Expr) bool {
+		if built[x] {
+			return false
+		}
+		built[x] = true
+		return true
+	})
+	reads := 0
+	for x := range built {
+		if x.Op == ExprAgg {
+			reads++
+		}
+	}
+	if reads != 4 {
+		t.Errorf("a chain of 3 is checked into %d reads, want 4", reads)
+	}
+	if _, err := doc.Scope([]Cond{chain(14)}); err == nil || !strings.Contains(err.Error(), "written out") {
+		t.Errorf("a chain of 14: err %v, want a refusal, written out", err)
 	}
 }
