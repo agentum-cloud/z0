@@ -170,12 +170,14 @@ func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 // The consent example rows decide: with no row for the grants the person may not list or end them (403, nothing changes), as for any action.
 func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 	for _, cut := range [][]string{{"person-reads-own"}, {"person-ends-own"}, {"person-reads-own", "person-ends-own"}} {
-		r := newRig(t, func(doc map[string]any) {
-			for _, tb := range doc["tables"].([]any) {
-				if tb := tb.(map[string]any); tb["key"] == "consent-oauth_grant" {
+		r := newRig(t, func(tables []any) []any {
+			for _, e := range tables {
+				if e := e.(map[string]any); e["name"] == "consent-oauth_grant" {
+					tb := e["table"].(map[string]any)
 					tb["rows"] = slices.DeleteFunc(tb["rows"].([]any), func(x any) bool { return slices.Contains(cut, x.(map[string]any)["key"].(string)) })
 				}
 			}
+			return tables
 		})
 		appA, appB := r.operatorClient("App A", "person", false), r.operatorClient("App B", "person", false)
 		b := r.browser()

@@ -1,5 +1,5 @@
 // The provider asked THROUGH the real policy engine: a z0 app with identity and contrib/policy, whose consent and client registration are rows of data
-// (testdata/seed.json), never Go. Needs PostgreSQL (Z0_TEST_PG, default
+// (testdata/seed.json, decision tables), never Go. Needs PostgreSQL (Z0_TEST_PG, default
 // 127.0.0.1:5464); the test is skipped when none answers, and fails when Z0_REQUIRE_PG is set.
 package main
 
@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,7 +27,6 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/policy"
-	"github.com/agentum-cloud/z0/lifecycle"
 )
 
 const (
@@ -40,25 +38,27 @@ const (
 	userSecret  = "correct horse battery"
 )
 
-// TestMain prints the DDL of the policy module's tables when the test binary is run as `ddl` (the way the outbox example makes its database).
+// TestMain prints the DDL of the app's tables when the test binary is run as `ddl` (the way the outbox example makes its database).
 func TestMain(m *testing.M) {
 	if os.Getenv("IDENTITY_EXAMPLE_DDL") != "" {
-		schemas, err := appSchemas()
+		schemas, opts, err := engine("testdata/seed.json")
 		if err != nil {
 			panic(err)
 		}
-		z0.Run(schemas, policy.Options()...) // exits; the options add the table of the engine's operator log
+		z0.Run(schemas, opts...) // exits
 	}
 	os.Exit(m.Run())
 }
 
-// appSchemas are the example's resources and the policy module's.
-func appSchemas() ([]z0.Interface, error) {
-	all, err := policy.Schemas([]z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthGrant{}})
-	return append(all, identity.APIKey{}, identity.SigningKey{}), err // the module's two tables with no resource route are not in the catalogue
+// engine is the example's resources and those of the decision tables, with the options of the engine: the first start puts the tables of the
+// file seed in force.
+func engine(seed string) ([]z0.Interface, []z0.Option, error) {
+	all, opts, err := policy.Decisions([]z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthGrant{}},
+		policy.WithOwners("ann"), policy.WithSeedFile(seed))
+	return append(all, identity.APIKey{}, identity.SigningKey{}), opts, err // the module's two tables with no resource route are not in the catalogue
 }
 
-// newDatabase makes a database of its own with the tables of the app (the example's, the policy module's), the identity module's SQL and the policy module's, and returns a pool on it.
+// newDatabase makes a database of its own with the tables of the app (the example's, the decision tables) and the identity module's SQL, and returns a pool on it.
 func newDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
@@ -109,13 +109,6 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("%s: %v", f, err)
 		}
 	}
-	mig, _ := fs.Glob(policy.Migrations(), "*.sql")
-	for _, f := range mig {
-		sql, _ := fs.ReadFile(policy.Migrations(), f)
-		if _, err := pool.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
-	}
 	return pool
 }
 
@@ -126,8 +119,8 @@ type rig struct {
 	h    http.Handler
 }
 
-// newRig starts the app. The policy in force is testdata/seed.json after edit changed its document (nil: as it is).
-func newRig(t *testing.T, edit func(doc map[string]any)) *rig {
+// newRig starts the app. The tables in force are those of testdata/seed.json after edit changed the list (nil: as it is).
+func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	t.Helper()
 	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the partial indexes of the modules' SQL are not declarations of z0
 	pool := newDatabase(t)
@@ -135,14 +128,14 @@ func newRig(t *testing.T, edit func(doc map[string]any)) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	var tables []any
+	if err := json.Unmarshal(raw, &tables); err != nil {
 		t.Fatal(err)
 	}
 	if edit != nil {
-		edit(doc)
+		tables = edit(tables)
 	}
-	raw, _ = json.Marshal(doc)
+	raw, _ = json.Marshal(tables)
 	seed := filepath.Join(t.TempDir(), "seed.json")
 	if err := os.WriteFile(seed, raw, 0o600); err != nil {
 		t.Fatal(err)
@@ -156,14 +149,11 @@ func newRig(t *testing.T, edit func(doc map[string]any)) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	schemas, err := appSchemas()
+	schemas, engineOpts, err := engine(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	people := func(context.Context) ([]lifecycle.Present, error) {
-		return []lifecycle.Present{{Actor: "ann", Kind: z0.KindPerson}}, nil // the admin the seed names: the lock-out test counts them
-	}
-	opts := append(m.Options(), policy.Options(policy.WithPopulation(people), policy.WithDocumentSeed(seed))...)
+	opts := append(m.Options(), engineOpts...)
 	opts = append(opts, z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()))
 	app, err := z0.New(schemas, opts...)
 	if err != nil {
@@ -443,14 +433,15 @@ func TestConsentIsAskedOfTheEngineAndItsRowsDecide(t *testing.T) {
 // of ceiling person is closed (it is asked as a person) while a client of ceiling agent still gets its grant (asked as an agent, by the agent
 // row); with no agent row it is the other way round.
 func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *testing.T) {
-	without := func(row string) func(map[string]any) {
-		return func(doc map[string]any) {
-			for _, tb := range doc["tables"].([]any) {
-				if tb := tb.(map[string]any); tb["key"] == "consent-oauth_grant" {
-					rows := tb["rows"].([]any)
-					tb["rows"] = slices.DeleteFunc(rows, func(x any) bool { return x.(map[string]any)["key"] == row })
+	without := func(row string) func([]any) []any {
+		return func(tables []any) []any {
+			for _, e := range tables {
+				if e := e.(map[string]any); e["name"] == "consent-oauth_grant" {
+					tb := e["table"].(map[string]any)
+					tb["rows"] = slices.DeleteFunc(tb["rows"].([]any), func(x any) bool { return x.(map[string]any)["key"] == row })
 				}
 			}
+			return tables
 		}
 	}
 	for _, c := range []struct{ cut, closed, open string }{
@@ -469,8 +460,8 @@ func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *tes
 
 // TestWithNoRuleForGrantsEveryConsentIsRefused: a policy whose tables do not name the grants closes them (and a trusted client does not open them).
 func TestWithNoRuleForGrantsEveryConsentIsRefused(t *testing.T) {
-	r := newRig(t, func(doc map[string]any) {
-		doc["tables"] = slices.DeleteFunc(doc["tables"].([]any), func(x any) bool { return x.(map[string]any)["key"] == "consent-oauth_grant" })
+	r := newRig(t, func(tables []any) []any {
+		return slices.DeleteFunc(tables, func(x any) bool { return x.(map[string]any)["name"] == "consent-oauth_grant" })
 	})
 	for _, c := range []struct {
 		name    string

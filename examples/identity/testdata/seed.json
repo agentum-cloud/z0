@@ -1,360 +1,274 @@
-{
- "meta": {
-  "classes": {
-   "meta": {
-    "apart": false,
-    "moves": [
-     "policy.approve",
-     "policy.activate",
-     "policy.acknowledge",
-     "settings.confirm",
-     "settings.reject",
-     "flow.publish",
-     "flow.activate",
-     "flow.retire",
-     "flow.discard",
-     "flow.adopt",
-     "flow.renew",
-     "flow.resolve"
-    ],
-    "need": 1
-   },
-   "narrows": {
-    "apart": false,
-    "moves": [
-     "policy.approve",
-     "policy.activate",
-     "policy.acknowledge",
-     "settings.confirm",
-     "settings.reject",
-     "flow.publish",
-     "flow.activate",
-     "flow.retire",
-     "flow.discard",
-     "flow.adopt",
-     "flow.renew",
-     "flow.resolve"
-    ],
-    "need": 1
-   },
-   "ordinary": {
-    "apart": false,
-    "moves": [
-     "policy.approve",
-     "policy.activate",
-     "policy.acknowledge",
-     "settings.confirm",
-     "settings.reject",
-     "flow.publish",
-     "flow.activate",
-     "flow.retire",
-     "flow.discard",
-     "flow.adopt",
-     "flow.renew",
-     "flow.resolve"
-    ],
-    "need": 1
-   },
-   "widens": {
-    "apart": false,
-    "moves": [
-     "policy.approve",
-     "policy.activate",
-     "policy.acknowledge",
-     "settings.confirm",
-     "settings.reject",
-     "flow.publish",
-     "flow.activate",
-     "flow.retire",
-     "flow.discard",
-     "flow.adopt",
-     "flow.renew",
-     "flow.resolve"
-    ],
-    "need": 1
-   }
-  },
-  "person_only": [
-   "policy.approve",
-   "policy.activate",
-   "policy.acknowledge",
-   "settings.confirm",
-   "settings.reject",
-   "flow.resolve"
-  ],
-  "who": [
-   "ann"
-  ]
- },
- "schema": 1,
- "tables": [
+[
   {
-   "default": {
-    "effect": "deny"
-   },
-   "hit": "PRIORITY",
-   "key": "clients-oauth_client",
-   "outputs": [
-    {
-     "name": "effect",
-     "values": [
-      "deny",
-      "allow"
-     ]
-    },
-    {
-     "name": "fields",
-     "type": "list"
+    "name": "clients-oauth_client",
+    "resource": "oauth_client",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        },
+        {
+          "name": "fields",
+          "type": "list"
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own-clients",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "owner",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "key": "register",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "create"
+              },
+              {
+                "field": "kind_ceiling",
+                "in": [
+                  "agent",
+                  "service"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "own-change",
+          "then": {
+            "effect": "allow",
+            "fields": [
+              "name",
+              "allowed_scopes",
+              "kind_ceiling",
+              "token_endpoint_auth_method",
+              "pkce_required",
+              "trusted"
+            ]
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "update",
+                  "patch"
+                ]
+              },
+              {
+                "field": "kind_ceiling",
+                "in": [
+                  "agent",
+                  "service"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              },
+              {
+                "field": "owner",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              },
+              {
+                "field": "trusted",
+                "eq": false
+              }
+            ]
+          }
+        },
+        {
+          "key": "own-delete",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "delete"
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              },
+              {
+                "field": "owner",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              }
+            ]
+          }
+        }
+      ]
     }
-   ],
-   "resource": "oauth_client",
-   "rows": [
-    {
-     "key": "own-clients",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "get",
-         "list"
-        ]
-       },
-       {
-        "field": "owner",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       }
-      ]
-     }
-    },
-    {
-     "key": "register",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "eq": "create"
-       },
-       {
-        "field": "kind_ceiling",
-        "in": [
-         "agent",
-         "service"
-        ]
-       },
-       {
-        "field": "$request.kind",
-        "in": [
-         "person",
-         "agent"
-        ]
-       }
-      ]
-     }
-    },
-    {
-     "key": "own-change",
-     "then": {
-      "effect": "allow",
-      "fields": [
-       "name",
-       "allowed_scopes",
-       "kind_ceiling",
-       "token_endpoint_auth_method",
-       "pkce_required",
-       "trusted"
-      ]
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "update",
-         "patch"
-        ]
-       },
-       {
-        "field": "kind_ceiling",
-        "in": [
-         "agent",
-         "service"
-        ]
-       },
-       {
-        "field": "$request.kind",
-        "in": [
-         "person",
-         "agent"
-        ]
-       },
-       {
-        "field": "owner",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       },
-       {
-        "field": "trusted",
-        "eq": false
-       }
-      ]
-     }
-    },
-    {
-     "key": "own-delete",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "eq": "delete"
-       },
-       {
-        "field": "$request.kind",
-        "in": [
-         "person",
-         "agent"
-        ]
-       },
-       {
-        "field": "owner",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       }
-      ]
-     }
-    }
-   ]
   },
   {
-   "default": {
-    "effect": "deny"
-   },
-   "hit": "PRIORITY",
-   "key": "consent-oauth_grant",
-   "outputs": [
-    {
-     "name": "effect",
-     "values": [
-      "deny",
-      "allow"
-     ]
+    "name": "consent-oauth_grant",
+    "resource": "oauth_grant",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "person-consents",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "create"
+              },
+              {
+                "field": "actor",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "agent-consents",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "create"
+              },
+              {
+                "field": "actor",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              },
+              {
+                "field": "$request.kind",
+                "eq": "agent"
+              }
+            ]
+          }
+        },
+        {
+          "key": "person-reads-own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "actor",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "person-ends-own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "delete"
+              },
+              {
+                "field": "actor",
+                "eq": {
+                  "ref": "$actor.id"
+                }
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
+          }
+        }
+      ]
     }
-   ],
-   "resource": "oauth_grant",
-   "rows": [
-    {
-     "key": "person-consents",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "eq": "create"
-       },
-       {
-        "field": "actor",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       },
-       {
-        "field": "$request.kind",
-        "eq": "person"
-       }
-      ]
-     }
-    },
-    {
-     "key": "agent-consents",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "eq": "create"
-       },
-       {
-        "field": "actor",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       },
-       {
-        "field": "$request.kind",
-        "eq": "agent"
-       }
-      ]
-     }
-    },
-    {
-     "key": "person-reads-own",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "get",
-         "list"
-        ]
-       },
-       {
-        "field": "actor",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       },
-       {
-        "field": "$request.kind",
-        "eq": "person"
-       }
-      ]
-     }
-    },
-    {
-     "key": "person-ends-own",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "eq": "delete"
-       },
-       {
-        "field": "actor",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       },
-       {
-        "field": "$request.kind",
-        "eq": "person"
-       }
-      ]
-     }
-    }
-   ]
   }
- ]
-}
+]
