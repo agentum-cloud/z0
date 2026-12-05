@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0"
 )
 
 // A Table is the permission table of one resource: its named inputs and its rows. The hit policy is PRIORITY over the effects deny,
@@ -81,7 +81,7 @@ func readRow(f *faults, v jv, ptr string, keys map[string]bool, fieldsOutput boo
 	}
 	r.Key = key(o, f, keys)
 	if wv, p, ok := o.get("when"); ok {
-		c, err := condition.ParseNode(wv.bytes())
+		c, err := z0.ParseCondition(wv.bytes())
 		if err != nil {
 			conditionFaults(f, p, err)
 		} else {
@@ -112,7 +112,7 @@ func readRow(f *faults, v jv, ptr string, keys map[string]bool, fieldsOutput boo
 
 // conditionFaults adds the faults of the parser or the check of core, each under ptr.
 func conditionFaults(f *faults, ptr string, err error) {
-	var ce *condition.Error
+	var ce *z0.ConditionError
 	if !errors.As(err, &ce) {
 		f.add(ptr, FaultBadValue, "%v", err)
 		return

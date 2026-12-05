@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0"
 )
 
 // MaxDocument is the largest table, in bytes: one compile, one cache entry.
@@ -205,7 +205,7 @@ func readDecisionInputs(f *faults, o *obj, t *decisionTable, perm bool) {
 		return
 	}
 	b, _ := json.Marshal(list) // a decoded value marshals
-	in, err := condition.ParseInputs(b)
+	in, err := z0.ParseInputs(b)
 	if err != nil {
 		conditionFaults(f, p, err)
 		return
@@ -285,7 +285,7 @@ func readValueRow(f *faults, v jv, ptr string, keys map[string]bool, t *decision
 	}
 	r := Row{Key: key(o, f, keys)}
 	if wv, p, ok := o.get("when"); ok {
-		c, err := condition.ParseNode(wv.bytes())
+		c, err := z0.ParseCondition(wv.bytes())
 		if err != nil {
 			conditionFaults(f, p, err)
 		} else {

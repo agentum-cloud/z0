@@ -10,7 +10,6 @@ import (
 	"fmt"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Decision is one decision table kept as records; with a resource it is the permission table of that resource, one per resource.
@@ -33,8 +32,8 @@ func (Decision) ScopeActions() []string { return []string{"evaluate"} }
 
 // Hook refuses a resource the app has not, and a client's write of active_version_id.
 func (Decision) Hook() z0.Hook {
-	return func(_ context.Context, req model.Request, rec map[string]any) error {
-		if req.Op == model.OpDelete || req.Op == model.OpRestore {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpDelete || req.Op == z0.OpRestore {
 			return nil
 		}
 		if rec["active_version_id"] != req.Old["active_version_id"] && !activationStep(req, rec) {
@@ -77,11 +76,11 @@ func (DecisionVersion) Moves() []z0.Move {
 
 // Hook checks the table of a draft as it is saved, keeps the content of every other version, and the version in force undeleted.
 func (DecisionVersion) Hook() z0.Hook {
-	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
-		case model.OpRestore:
+		case z0.OpRestore:
 			return nil
-		case model.OpDelete:
+		case z0.OpDelete:
 			if req.Old["status"] == StatusActive {
 				return errors.New("the version in force is not deleted: activate another first")
 			}
@@ -114,17 +113,17 @@ func (DecisionVersion) Hook() z0.Hook {
 
 // mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is z0.ErrAsRule, which core
 // answers as the rule does, so the hook tells a caller with no right nothing about other records.
-func mayCreate(ctx context.Context, req model.Request, rec map[string]any) error {
-	if req.Op != model.OpCreate {
+func mayCreate(ctx context.Context, req z0.Request, rec map[string]any) error {
+	if req.Op != z0.OpCreate {
 		return nil
 	}
 	p, ok := z0.PrincipalFrom(ctx)
 	if !ok { // an app without WithAuth
 		p = z0.Principal{Actor: req.Actor, Kind: req.Kind}
 	}
-	err := z0.Allowed(ctx, model.Request{Resource: req.Resource, Op: model.OpCreate, New: rec}, p)
-	if errors.Is(err, model.ErrForbidden) {
-		return model.ErrAsRule
+	err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec}, p)
+	if errors.Is(err, z0.ErrForbidden) {
+		return z0.ErrAsRule
 	}
 	return err
 }
@@ -132,7 +131,7 @@ func mayCreate(ctx context.Context, req model.Request, rec map[string]any) error
 // checkVersion checks the table of the version rec against the catalogue of now, as the table of its decision, which it returns.
 func checkVersion(ctx context.Context, rec map[string]any) (map[string]any, error) {
 	id, _ := rec["decision_id"].(string)
-	dec, found, err := model.ReaderFrom(ctx).Get("decision", id)
+	dec, found, err := z0.ReaderFrom(ctx).Get("decision", id)
 	if err != nil {
 		return nil, err
 	}
@@ -150,12 +149,12 @@ func checkVersion(ctx context.Context, rec map[string]any) (map[string]any, erro
 
 // activateSteps is the activation: a table the catalogue no longer reads is refused; else the version in force is retired and the
 // decision names this one. The two writes are queued: they run after the move is judged (by the table in force before it) and stored.
-func activateSteps(ctx context.Context, req model.Request, rec map[string]any) error {
+func activateSteps(ctx context.Context, req z0.Request, rec map[string]any) error {
 	dec, err := checkVersion(ctx, rec)
 	if err != nil {
 		return err
 	}
-	w := model.WriterFrom(ctx)
+	w := z0.WriterFrom(ctx)
 	id := str(req.Old, "id")
 	if old := str(dec, "active_version_id"); old != "" && old != id {
 		if err := w.Patch("decision_version", old, map[string]any{"status": StatusRetired}); err != nil {
@@ -167,14 +166,14 @@ func activateSteps(ctx context.Context, req model.Request, rec map[string]any) e
 
 // activationStep says whether req, which leaves rec, is a write an activation makes of itself: the pointer of its decision, or the
 // retirement of the version it replaces. Only the Hook of an activate asked by a client sets such an Outer.
-func activationStep(req model.Request, rec map[string]any) bool {
+func activationStep(req z0.Request, rec map[string]any) bool {
 	o := req.Outer
 	if o == nil || o.Outer != nil || o.Resource != "decision_version" || o.Move != "activate" || req.Old == nil {
 		return false
 	}
 	switch req.Resource {
 	case "decision":
-		return req.Op == model.OpPatch && req.Old["id"] == o.Old["decision_id"] && rec["active_version_id"] == o.Old["id"]
+		return req.Op == z0.OpPatch && req.Old["id"] == o.Old["decision_id"] && rec["active_version_id"] == o.Old["id"]
 	case "decision_version":
 		return req.Move == "retire" && req.Old["id"] != o.Old["id"] && req.Old["decision_id"] == o.Old["decision_id"]
 	}
@@ -208,11 +207,11 @@ func (DecisionApproval) Edges() []z0.Edge {
 // else is refused as stale (409). One actor approves one content once (a count of approvals counts actors), and an approval is
 // append-only.
 func (DecisionApproval) Hook() z0.Hook {
-	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
-		case model.OpDelete:
+		case z0.OpDelete:
 			return nil
-		case model.OpCreate:
+		case z0.OpCreate:
 		default:
 			return errors.New("an approval never changes and a withdrawn one is not restored: approve again")
 		}
@@ -220,7 +219,7 @@ func (DecisionApproval) Hook() z0.Hook {
 			return err
 		}
 		id, _ := rec["decision_version_id"].(string)
-		v, found, err := model.ReaderFrom(ctx).Get("decision_version", id)
+		v, found, err := z0.ReaderFrom(ctx).Get("decision_version", id)
 		if err != nil {
 			return err
 		}
@@ -228,11 +227,11 @@ func (DecisionApproval) Hook() z0.Hook {
 			return errors.New("decision_version_id: no such version")
 		}
 		if fmt.Sprint(rec["record_version"]) != fmt.Sprint(v["version"]) {
-			return fmt.Errorf("record_version %v is not the version of the record: read it again before approving: %w", rec["record_version"], model.ErrStale)
+			return fmt.Errorf("record_version %v is not the version of the record: read it again before approving: %w", rec["record_version"], z0.ErrStale)
 		}
 		// ponytail: a read, not a unique index (Indexes takes no system column): SERIALIZABLE keeps two of them from both passing.
-		mine, err := model.ReaderFrom(ctx).List("decision_approval", 1, model.CondEq("decision_version_id", id), model.CondEq("record_version", rec["record_version"]),
-			model.CondEq("created_by", req.Actor))
+		mine, err := z0.ReaderFrom(ctx).List("decision_approval", 1, z0.Eq("decision_version_id", id), z0.Eq("record_version", rec["record_version"]),
+			z0.Eq("created_by", req.Actor))
 		if err != nil {
 			return err
 		}

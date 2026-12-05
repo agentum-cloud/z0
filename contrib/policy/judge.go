@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The codes of a refusal of [z0.Refuse], and the row it names when no row of the table refused.
@@ -40,23 +39,23 @@ type compiledTable struct {
 	plan *plan
 }
 
-func (j *judge) rules(resource string) model.Rule {
-	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if ev, ok := ctx.Value(evaluationKey{}).(*evaluation); ok && resource == "decision" && req.Op == model.OpList { // the question of [judge.routes]
+func (j *judge) rules(resource string) z0.Rule {
+	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
+		if ev, ok := ctx.Value(evaluationKey{}).(*evaluation); ok && resource == "decision" && req.Op == z0.OpList { // the question of [judge.routes]
 			ev.ran = true
 			if ev.compute {
 				ev.err = j.run(ctx, rd, req, ev)
 			} else {
 				ev.err = j.find(rd, ev)
 			}
-			return model.Deny(), ev.err
+			return z0.Deny(), ev.err
 		}
 		if activationStep(req, req.New) { // judged as the move it is a step of, which the table in force before it allowed
-			return model.Allow(), nil
+			return z0.Allow(), nil
 		}
 		in, p, err := j.inForce(rd, resource)
 		if err != nil || p == nil || p.closed != "" {
-			return model.Deny(), err
+			return z0.Deny(), err
 		}
 		in.told, _ = ctx.Value(refusalKey{}).(*refusal)
 		return p.answer(rd, in, req, CredentialFrom(ctx))
@@ -74,16 +73,16 @@ type refusal struct{ decision, row, code, version string }
 
 type refusalKey struct{}
 
-func (s source) refuse(row, code string) model.Decision {
+func (s source) refuse(row, code string) z0.Decision {
 	if s.told != nil {
 		*s.told = refusal{s.decision, row, code, s.version}
 	}
-	return model.Refuse(s.decision, row, code, s.version)
+	return z0.Refuse(s.decision, row, code, s.version)
 }
 
 // inForce is the decision of resource and its version in force, compiled; a nil plan: there is none.
-func (j *judge) inForce(rd model.Reader, resource string) (source, *plan, error) {
-	ds, err := rd.List("decision", 1, model.CondEq("resource", resource))
+func (j *judge) inForce(rd z0.Reader, resource string) (source, *plan, error) {
+	ds, err := rd.List("decision", 1, z0.Eq("resource", resource))
 	if err != nil || len(ds) == 0 {
 		return source{}, nil, err
 	}
@@ -134,80 +133,80 @@ func planOf(cat Catalogue, resource string, raw []byte) *plan {
 // answer is the compiled scope of the request, and when it refuses, the row that did. What the request alone decides and a write of a
 // stored record outside the scope are refused here; a record that is not stored (a create, the record a write leaves, a restore) is
 // core's to refuse, and it asks for the row then (z0.Explain).
-func (p *plan) answer(rd model.Reader, in source, req model.Request, cr Credential) (model.Decision, error) {
+func (p *plan) answer(rd z0.Reader, in source, req z0.Request, cr Credential) (z0.Decision, error) {
 	f, all, ok, _, err := p.scope(req, cr)
 	if err != nil {
-		return model.Deny(), err
+		return z0.Deny(), err
 	}
 	if ok && all {
-		return model.Allow(), nil
+		return z0.Allow(), nil
 	}
 	id := ""
-	if req.Op != model.OpRestore { // the Reader lists live records only
+	if req.Op != z0.OpRestore { // the Reader lists live records only
 		id = str(req.Old, "id")
 	}
 	if ok {
 		stored := true
 		if id != "" {
-			found, err := rd.List(req.Resource, 1, f, model.CondEq("id", id))
+			found, err := rd.List(req.Resource, 1, f, z0.Eq("id", id))
 			if err != nil {
-				return model.Deny(), err
+				return z0.Deny(), err
 			}
 			stored = len(found) > 0
 			// no record of that id at all (z0.Allowed of one not stored): core judges the record given, by f. The Reader lists live records
 			// only: core refuses a question about a deleted one, but for the deleted ones a get asks about, which stay refused here.
 			if !stored && !req.IncludeDeleted {
-				there, err := rd.List(req.Resource, 1, model.CondEq("id", id))
+				there, err := rd.List(req.Resource, 1, z0.Eq("id", id))
 				if err != nil {
-					return model.Deny(), err
+					return z0.Deny(), err
 				}
 				stored = len(there) == 0
 			}
 		}
 		if stored {
-			return model.Explain(model.Allow(f), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+			return z0.Explain(z0.Allow(f), func(holds func(z0.Filter) (bool, error)) (z0.Decision, error) {
 				row, code, err := p.refusal(req, cr, holds)
 				return in.refuse(row, code), err
 			}), nil
 		}
 	}
-	var holds func(model.Cond) (bool, error)
+	var holds func(z0.Filter) (bool, error)
 	if id != "" {
 		holds = onStored(rd, req.Resource, id)
 	}
 	row, code, err := p.refusal(req, cr, holds)
 	if err != nil {
-		return model.Deny(), err
+		return z0.Deny(), err
 	}
 	return in.refuse(row, code), nil
 }
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
 // allow row is true, one of them that cannot be judged; else the default. A row on the record is judged by holds (nil: no record).
-func (p *plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, err error) {
+func (p *plan) refusal(req z0.Request, cr Credential, holds func(z0.Filter) (bool, error)) (row, code string, err error) {
 	as, ds, _, _, err := p.gather(req, cr)
 	if err != nil {
 		return "", "", err
 	}
-	judged := func(m match) (model.Tri, error) {
+	judged := func(m match) (tri, error) {
 		if m.row.when == nil {
-			return model.TriTrue, nil
+			return triTrue, nil
 		}
-		if v, ok := model.ConstOf(m.f); ok {
+		if v, ok := constant(m.f); ok {
 			return v, nil
 		}
 		if holds == nil { // nothing to judge it on: it says nothing
-			return model.TriFalse, nil
+			return triFalse, nil
 		}
 		return triOn(holds, m.f)
 	}
 	unknown := ""
 	for _, m := range ds {
 		v, err := judged(m)
-		if err != nil || v == model.TriTrue {
+		if err != nil || v == triTrue {
 			return m.row.key, codeForbidden, err
 		}
-		if v == model.TriUnknown && unknown == "" {
+		if v == triUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}
@@ -216,10 +215,10 @@ func (p *plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	}
 	for _, m := range as {
 		v, err := judged(m)
-		if err != nil || v == model.TriTrue { // an allow row is true: what refuses is the fields it gives, or the new record
+		if err != nil || v == triTrue { // an allow row is true: what refuses is the fields it gives, or the new record
 			return rowDefault, codeForbidden, err
 		}
-		if v == model.TriUnknown && unknown == "" {
+		if v == triUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}

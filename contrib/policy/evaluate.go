@@ -17,8 +17,6 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/condition"
-	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // evaluateDocs is the entry of the route in /openapi.json.
@@ -91,12 +89,12 @@ func (j *judge) routes(next http.Handler) http.Handler {
 			return
 		}
 		why := &refusal{}
-		err := z0.Allowed(context.WithValue(r.Context(), refusalKey{}, why), model.Request{Resource: "decision", Op: model.OpPatch, Move: "evaluate", Old: ev.decision, New: ev.decision}, p)
+		err := z0.Allowed(context.WithValue(r.Context(), refusalKey{}, why), z0.Request{Resource: "decision", Op: z0.OpPatch, Move: "evaluate", Old: ev.decision, New: ev.decision}, p)
 		if failed(w, err) {
 			return
 		}
 		if err != nil {
-			seen := z0.Allowed(r.Context(), model.Request{Resource: "decision", Op: model.OpGet, Old: ev.decision}, p)
+			seen := z0.Allowed(r.Context(), z0.Request{Resource: "decision", Op: z0.OpGet, Old: ev.decision}, p)
 			switch {
 			case failed(w, seen):
 			case seen != nil:
@@ -111,7 +109,7 @@ func (j *judge) routes(next http.Handler) http.Handler {
 			return
 		}
 		if ev.version != nil { // hidden from the caller, it answers as one that is not there
-			err = z0.Allowed(r.Context(), model.Request{Resource: "decision_version", Op: model.OpGet, Old: ev.version}, p)
+			err = z0.Allowed(r.Context(), z0.Request{Resource: "decision_version", Op: z0.OpGet, Old: ev.version}, p)
 			if failed(w, err) {
 				return
 			}
@@ -122,7 +120,7 @@ func (j *judge) routes(next http.Handler) http.Handler {
 			}
 		}
 		if ev.record != nil {
-			err = z0.Allowed(r.Context(), model.Request{Resource: ev.resource, Op: model.OpGet, Old: ev.record}, p)
+			err = z0.Allowed(r.Context(), z0.Request{Resource: ev.resource, Op: z0.OpGet, Old: ev.record}, p)
 			if failed(w, err) {
 				return
 			}
@@ -144,7 +142,7 @@ func (j *judge) routes(next http.Handler) http.Handler {
 // asked puts the question that finds or computes ev (see [judge.rules]); false: it failed and w has the answer.
 func asked(w http.ResponseWriter, r *http.Request, ev *evaluation, p z0.Principal) bool {
 	ev.ran = false
-	err := z0.Allowed(context.WithValue(r.Context(), evaluationKey{}, ev), model.Request{Resource: "decision", Op: model.OpList}, p)
+	err := z0.Allowed(context.WithValue(r.Context(), evaluationKey{}, ev), z0.Request{Resource: "decision", Op: z0.OpList}, p)
 	switch {
 	case failed(w, err):
 	case !ev.ran:
@@ -160,7 +158,7 @@ func asked(w http.ResponseWriter, r *http.Request, ev *evaluation, p z0.Principa
 
 // failed answers a question that could not be asked: the database's error.
 func failed(w http.ResponseWriter, err error) bool {
-	if err == nil || errors.Is(err, model.ErrForbidden) {
+	if err == nil || errors.Is(err, z0.ErrForbidden) {
 		return false
 	}
 	slog.Error("evaluate failed", "error", err)
@@ -214,7 +212,7 @@ func (ev *evaluation) undetermined(row, version string) {
 }
 
 // find reads what ev names and says what its body lacks; it computes nothing. The error is the database's.
-func (j *judge) find(rd model.Reader, ev *evaluation) error {
+func (j *judge) find(rd z0.Reader, ev *evaluation) error {
 	b := ev.body
 	dec, found, err := rd.Get("decision", ev.id)
 	if err != nil || !found {
@@ -268,7 +266,7 @@ func (j *judge) find(rd model.Reader, ev *evaluation) error {
 
 // run computes the answer of ev, on what find found. q is the request core built for the caller (actor, kind, instant, id); rd reads one
 // snapshot. The error is the database's or a fault of z0 itself; what the caller did wrong is a status of ev.
-func (j *judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *evaluation) error {
+func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluation) error {
 	b, v := ev.body, ev.judged
 	resource, vid, inForce := str(ev.decision, "resource"), str(v, "id"), b.VersionID == ""
 	if v == nil {
@@ -342,7 +340,7 @@ func evaluable(res Resource, action string, inForce bool) bool {
 // asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a move).
 func (e *evaluator) asks(ev *evaluation, resource string, inForce bool) bool {
 	action := ev.body.Action
-	e.req.Resource, e.req.Op, e.req.Move, e.req.IncludeDeleted = e.res.Name, model.OpPatch, "evaluate", false
+	e.req.Resource, e.req.Op, e.req.Move, e.req.IncludeDeleted = e.res.Name, z0.OpPatch, "evaluate", false
 	e.req.Old, e.req.New = nil, nil
 	if resource == "" {
 		return true
@@ -351,8 +349,8 @@ func (e *evaluator) asks(ev *evaluation, resource string, inForce bool) bool {
 		ev.bad("action: not an action that can be evaluated here")
 		return false
 	}
-	switch op := model.Op(action); op {
-	case model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore:
+	switch op := z0.Op(action); op {
+	case z0.OpGet, z0.OpList, z0.OpCreate, z0.OpUpdate, z0.OpPatch, z0.OpDelete, z0.OpRestore:
 		e.req.Op, e.req.Move = op, ""
 	default:
 		e.req.Move = action
@@ -369,9 +367,9 @@ func (j *judge) stored(e *evaluator, ev *evaluation, resource string) []map[stri
 		return nil
 	}
 	switch e.req.Op {
-	case model.OpGet:
+	case z0.OpGet:
 		return []map[string]any{rec}
-	case model.OpDelete:
+	case z0.OpDelete:
 		e.req.Old = rec
 		return []map[string]any{rec}
 	}
@@ -404,15 +402,15 @@ type evaluator struct {
 	cat    Catalogue
 	t      decisionTable
 	res    Resource
-	req    model.Request
+	req    z0.Request
 	cr     Credential
-	anchor string       // the resource of the stored record an aggregate is asked on
-	vid    string       // that record for a value table, which has none of its own
-	rd     model.Reader // nil: no data is read
+	anchor string    // the resource of the stored record an aggregate is asked on
+	vid    string    // that record for a value table, which has none of its own
+	rd     z0.Reader // nil: no data is read
 
-	computed []condition.Input // the inputs of the version in force, the caller's in place
-	slot     *condition.Slot   // else the inputs as given
-	lists    map[string][]any  // the list inputs as given, which a row reads by in and not_in
+	computed []z0.Input       // the inputs of the version in force, the caller's in place
+	slot     *z0.Slot         // else the inputs as given
+	lists    map[string][]any // the list inputs as given, which a row reads by in and not_in
 }
 
 // declared are the names of the inputs of the table, in order, and each with its value.
@@ -468,7 +466,7 @@ func (e *evaluator) inputs(ev *evaluation) bool {
 	}
 	b, err := json.Marshal(list)
 	if err == nil {
-		e.computed, err = condition.ParseInputs(boundRefs(b))
+		e.computed, err = z0.ParseInputs(boundRefs(b))
 	}
 	if err != nil { // the table was checked: only a literal of the caller's can fail
 		ev.bad("%v", err)
@@ -487,8 +485,8 @@ func (e *evaluator) supplied(ev *evaluation, vid string) bool {
 		}
 	}
 	kinds := map[string]string{}
-	e.slot, e.lists = &condition.Slot{Rec: map[string]any{"z0_yes": true}}, map[string][]any{}
-	e.slot.Fields = []condition.Field{{Name: "z0_yes", Kind: "bool"}}
+	e.slot, e.lists = &z0.Slot{Rec: map[string]any{"z0_yes": true}}, map[string][]any{}
+	e.slot.Fields = []z0.FieldInfo{{Name: "z0_yes", Kind: "bool"}}
 	for _, name := range names {
 		typ, param := e.t.Params[name]
 		if !param {
@@ -520,7 +518,7 @@ func (e *evaluator) supplied(ev *evaluation, vid string) bool {
 		if n, ok := v.(json.Number); ok && typ == "decimal" {
 			v = n.String()
 		}
-		e.slot.Fields = append(e.slot.Fields, condition.Field{Name: name, Kind: typ, Scale: 12})
+		e.slot.Fields = append(e.slot.Fields, z0.FieldInfo{Name: name, Kind: typ, Scale: 12})
 		e.slot.Rec[name] = v
 	}
 	return true
@@ -617,9 +615,9 @@ func (e *evaluator) given(when json.RawMessage) json.RawMessage {
 }
 
 // row judges one row on rec.
-func (e *evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
+func (e *evaluator) row(r Row, rec map[string]any) (tri, error) {
 	env := factsOf(e.req, e.res, e.cr).env(e.res)
-	env.Slots["record"] = condition.Slot{Fields: fieldInfos(e.res), Rec: rec}
+	env.Slots["record"] = z0.Slot{Fields: fieldInfos(e.res), Rec: rec}
 	anchor := rec
 	if e.vid != "" && e.res.Fields == nil {
 		anchor = map[string]any{"id": e.vid}
@@ -651,11 +649,11 @@ func (e *evaluator) permission(records []map[string]any) (map[string]any, string
 				return nil, "", false, err
 			}
 			switch {
-			case r.Then.Effect == deny && v == model.TriTrue:
+			case r.Then.Effect == deny && v == triTrue:
 				return denied(r.Key)
-			case r.Then.Effect == deny && v == model.TriUnknown && unsureDeny == "":
+			case r.Then.Effect == deny && v == triUnknown && unsureDeny == "":
 				unsureDeny = r.Key
-			case r.Then.Effect == allow && v == model.TriTrue:
+			case r.Then.Effect == allow && v == triTrue:
 				if yes == "" {
 					yes = r.Key
 				}
@@ -663,7 +661,7 @@ func (e *evaluator) permission(records []map[string]any) (map[string]any, string
 				for _, name := range r.Then.Fields {
 					given[name] = true
 				}
-			case r.Then.Effect == allow && v == model.TriUnknown && unsureAllow == "":
+			case r.Then.Effect == allow && v == triUnknown && unsureAllow == "":
 				unsureAllow = r.Key
 			}
 		}
@@ -699,10 +697,10 @@ func (e *evaluator) value() (map[string]any, string, bool, error) {
 		if err != nil {
 			return nil, "", false, err
 		}
-		if v == model.TriTrue && (best < 0 || rank(i) < rank(best)) {
+		if v == triTrue && (best < 0 || rank(i) < rank(best)) {
 			best = i
 		}
-		if v == model.TriUnknown && (unsure < 0 || rank(i) < rank(unsure)) {
+		if v == triUnknown && (unsure < 0 || rank(i) < rank(unsure)) {
 			unsure = i
 		}
 	}
