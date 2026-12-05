@@ -531,7 +531,7 @@ cursor of a page binds the shape of the scope, so a grant given to one reader ne
 
 - **Soft delete.** An aggregate reads live records only: a deleted `Grant` grants nothing, a restored one grants again.
 - **A list is a scan.** A list the caller sees none of is answered by judging every record of the table: a path in the scope walks up to K
-  steps for each. Measured on PostgreSQL (10,000 approvals, a caller who manages an unrelated department, K = 64): 0.1 s for a chain 5 deep
+  steps for each. Measured on PostgreSQL (10,000 approvals, a caller who manages an unrelated department, K = 64): 0.05 s for a chain 5 deep
   and 0.6 s to 2.5 s for chains 64 deep (one walk of a record gives both its members and whether the chain is within K); one that
   sees them all, or a get, costs a few milliseconds. `z0.store.list_timeout` (5 s) cancels a read past it, answered 503 `timeout`, which the
   caller may send again or narrow. Narrow the scope by a condition on an indexed field of the record (`z0.Fields` declares the index) so that the
