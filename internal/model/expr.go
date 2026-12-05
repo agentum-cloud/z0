@@ -91,8 +91,8 @@ func (e *Expr) Canon() string {
 	return string(b)
 }
 
-// correlated says e, a checked read, names the record judged, or reads an input that does (the input is in its tree): it runs once per record.
-func (e *Expr) correlated() bool {
+// Correlated says e, a checked read, names the record judged, or reads an input that does (the input is in its tree): it runs once per record.
+func (e *Expr) Correlated() bool {
 	found := false
 	WalkExprs([]Where{{Left: e}}, func(x *Expr) bool {
 		found = found || x.Op == ExprOuter

@@ -317,7 +317,7 @@ func (size *scopeSize) once(build func(*scopeSize) (*Expr, error)) (*Expr, error
 		}
 		size.seen[key] = true
 	}
-	if out.correlated() { // a read of nothing but the actor and the request is one InitPlan a statement: its nodes count, it is not one of the 16
+	if out.Correlated() { // a read of nothing but the actor and the request is one InitPlan a statement: its nodes count, it is not one of the 16
 		own.aggs++
 	}
 	return out, size.add(own.nodes, own.aggs)

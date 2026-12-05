@@ -102,6 +102,9 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 		if err != nil {
 			return "", err
 		}
+		if !list.Correlated() { // no member is NULL, so IN is = ANY and NOT IN is <> ALL, and PostgreSQL hashes the subquery once
+			return "CASE WHEN " + computes + " THEN " + left + map[bool]string{false: " IN (", true: " NOT IN ("}[neg] + q + ") END", nil
+		}
 		cmp := " = ANY"
 		if neg {
 			cmp = " <> ALL"
