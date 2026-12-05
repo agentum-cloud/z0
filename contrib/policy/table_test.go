@@ -5,7 +5,6 @@ package policy
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
@@ -31,7 +30,7 @@ func table(inputs, rows string) string {
 	if inputs != "" {
 		inputs = `"inputs":` + inputs + `,`
 	}
-	return `{"schema":1,"meta":` + metaJSON + `,"tables":[{"key":"t","resource":"refund","hit":"PRIORITY",` + inputs +
+	return `{"schema":1,"tables":[{"key":"t","resource":"refund","hit":"PRIORITY",` + inputs +
 		`"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}]}`
 }
 
@@ -54,7 +53,7 @@ func TestPrioSpec(t *testing.T) {
 		{"key":"small","when":{"field":"amount","lte":500},"then":{"effect":"allow","fields":["title"]}},
 		{"key":"paid","when":{"all":[{"field":"$old.status","eq":"paid"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"deny"}}`))
 	cat := tableCatalogue()
-	c := Compile(d, cat, "")
+	c := Compile(d, cat)
 	patch := func(status string, changed ...string) z0.Request {
 		old, new := map[string]any{"status": status}, map[string]any{"status": status}
 		for _, name := range changed {
@@ -99,7 +98,7 @@ func TestDecideSpec(t *testing.T) {
 	approvals := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[
 		{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`
 	d := parsed(t, table(approvals, `{"key":"large","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.approvals","gte":2}]},"then":{"effect":"allow"}}`))
-	if c := Compile(d, tableCatalogue(), ""); len(c.Health) != 0 {
+	if c := Compile(d, tableCatalogue()); len(c.Health) != 0 {
 		t.Fatal(c.Health)
 	}
 	for name, doc := range map[string]string{
@@ -120,25 +119,5 @@ func TestDecideSpec(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s is accepted", name)
 		}
-	}
-}
-
-// The request-only reading of a row, which the lock-out helpers ask.
-func TestKnownRows(t *testing.T) {
-	d := parsed(t, table("", `
-		{"key":"agent","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"deny"}},
-		{"key":"people","when":{"any":[{"field":"$request.kind","eq":"person"},{"all":[{"field":"$request.kind","eq":"service"},{"field":"amount","gt":1}]}]},"then":{"effect":"allow"}}`))
-	c := Compile(d, tableCatalogue(), "")
-	get := func(kind z0.Kind) z0.Request {
-		return z0.Request{Resource: "refund", Op: z0.OpGet, Actor: "a", Kind: kind}
-	}
-	p := c.plans["refund"]
-	var got []bool
-	for _, k := range []z0.Kind{z0.KindAgent, z0.KindPerson, z0.KindService, z0.KindSystem} {
-		f := factsOf(get(k), p.res, Credential{})
-		got = append(got, p.denyFires(f), p.allowMayMatch(f))
-	}
-	if want := []bool{true, false, false, true, false, true, false, false}; !slices.Equal(got, want) {
-		t.Fatalf("got %v want %v", got, want)
 	}
 }

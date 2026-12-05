@@ -113,7 +113,7 @@ func (j *judge) compiled(resource string, table any) *plan {
 	p := &plan{closed: "no table"}
 	t, err := checkDecisionTable(cat, resource, raw)
 	if err == nil {
-		p = Compile(Document{Schema: 1, Tables: []Table{t.Table}}, cat, "").plans[resource]
+		p = Compile(Document{Schema: 1, Tables: []Table{t.Table}}, cat).plans[resource]
 		if p.closed != "" {
 			slog.Warn("closed, no rule: "+resource, "error", p.closed)
 		}

@@ -26,7 +26,7 @@ func allowedBy(t *testing.T, d Document, cat Catalogue, req z0.Request, p *z0.Pr
 	if err != nil || a.Closed != "" {
 		t.Fatalf("eval: %v closed %q", err, a.Closed)
 	}
-	_, tr, err := Compile(d, cat, "").DecideWith(req, cr)
+	_, tr, err := Compile(d, cat).DecideWith(req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,8 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	m["meta"] = json.RawMessage(metaOne)
+	delete(m, "meta") // a version of 15.5 has tables only
+	delete(m, "cases")
 	if b, err = json.Marshal(m); err != nil {
 		t.Fatal(err)
 	}

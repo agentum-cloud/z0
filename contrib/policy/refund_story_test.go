@@ -112,7 +112,7 @@ func TestBoundsFaultCountsNodesAggregatesAndDepth(t *testing.T) {
 		if !parsed {
 			continue
 		}
-		if h := Compile(d, cat, "").Health; (len(h) == 0) != (c.want == "") {
+		if h := Compile(d, cat).Health; (len(h) == 0) != (c.want == "") {
 			t.Errorf("%s: compile health %v disagrees with the check", name, h)
 		}
 	}

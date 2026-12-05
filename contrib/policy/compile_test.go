@@ -69,7 +69,7 @@ func rowJSON(key, effect, when string, extra ...string) string {
 }
 
 func itemDoc(tables ...string) string {
-	return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, strings.Join(tables, ","), metaJSON)
+	return fmt.Sprintf(`{"schema":1,"tables":[%s]}`, strings.Join(tables, ","))
 }
 
 func itemTable(key string, rows ...string) string {
@@ -206,39 +206,9 @@ func TestCompileAFieldTheCatalogueLostClosesTheResource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c := Compile(d, w.cat, ""); len(c.Health) == 0 {
+		if c := Compile(d, w.cat); len(c.Health) == 0 {
 			t.Fatalf("%s: no health line", name)
 		}
-	}
-}
-
-// A version whose stored catalogue hash is not the running one still compiles, with a health line; the cache is keyed by the version id.
-func TestCompileAStaleCatalogueAndTheCacheByVersion(t *testing.T) {
-	w := seeded(t)
-	d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("all", "allow", listAll)))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c := Compile(d, w.cat, w.cat.Hash()); len(c.Health) != 0 {
-		t.Fatalf("the hash it was checked against: %v", c.Health)
-	}
-	c := Compile(d, w.cat, "another")
-	if !slices.Equal(c.Health, []string{StaleCatalogue}) || c.Rules["item"] == nil || c.CatalogueHash != w.cat.Hash() {
-		t.Fatalf("a stale catalogue still compiles: %+v", c)
-	}
-	if h2 := catalogueWith(w, func(r *Resource) { delete(r.Fields, "label") }).Hash(); h2 == w.cat.Hash() {
-		t.Fatal("the hash does not follow the catalogue")
-	}
-	var k Cache
-	builds := 0
-	build := func() (*Compiled, error) { builds++; return c, nil }
-	for _, id := range []string{"v1", "v1", "v2", "v1"} {
-		if _, err := k.Get(id, build); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if builds != 2 {
-		t.Fatalf("a version is compiled once: %d", builds)
 	}
 }
 
@@ -250,7 +220,7 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Compile(doc, w.cat, "")
+	c := Compile(doc, w.cat)
 	person := z0.Request{Resource: "item", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson}
 	bot := z0.Request{Resource: "item", Op: z0.OpList, Actor: "bot", Kind: z0.KindAgent}
 	if _, tr, _ := c.Decide(person); !slices.Equal(tr.Allow, []string{"k1", "k2"}) || len(tr.Deny) != 0 {
@@ -271,15 +241,15 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 	cat := catalogue(t)
 	doc := func(denyWhen string) Document {
-		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "",
-			rowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`), rowJSON("self", "deny", denyWhen)), metaJSON)))
+		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s]}`, tableJSON("order", "t", "",
+			rowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`), rowJSON("self", "deny", denyWhen)))))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
 	d := doc(`{"field":"$request.action","eq":"pay"},{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`)
-	c := Compile(d, cat, "")
+	c := Compile(d, cat)
 	if len(c.Health) != 0 {
 		t.Fatal(c.Health)
 	}
@@ -315,12 +285,12 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
 	cat := catalogue(t)
 	build := func(effect string) *Compiled {
-		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "",
-			rowJSON("r", effect, `{"field":"$request.action","eq":"list"},{"exists":"membership.order_id","where":[{"field":"role","eq":"admin"}]}`)), metaJSON)))
+		d, err := ParseDocument([]byte(fmt.Sprintf(`{"schema":1,"tables":[%s]}`, tableJSON("order", "t", "",
+			rowJSON("r", effect, `{"field":"$request.action","eq":"list"},{"exists":"membership.order_id","where":[{"field":"role","eq":"admin"}]}`)))))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Compile(d, cat, "")
+		return Compile(d, cat)
 	}
 	c := build("allow")
 	_, tr, err := c.Decide(z0.Request{Resource: "order", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson})
@@ -336,7 +306,7 @@ func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := Compile(d, w0(t).cat, ""); len(c.Health) == 0 {
+	if c := Compile(d, w0(t).cat); len(c.Health) == 0 {
 		t.Fatal("40 rows compile to more than 64 conditions")
 	}
 }
@@ -352,7 +322,7 @@ func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Compile(doc, w.cat, "")
+	c := Compile(doc, w.cat)
 	old := map[string]any{"id": "x", "label": "a", "amount": json.Number("1")}
 	patch := func(label string, amount json.Number) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpPatch, Actor: "ann", Kind: z0.KindPerson, Old: old, New: map[string]any{"id": "x", "label": label, "amount": amount}}
@@ -397,7 +367,7 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 	patch := func(old, new map[string]any) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpPatch, Actor: "ann", Kind: z0.KindPerson, Old: old, New: new}
 	}
-	c := Compile(doc, w.cat, "")
+	c := Compile(doc, w.cat)
 	for name, req := range map[string]struct {
 		r     z0.Request
 		allow bool
@@ -417,7 +387,7 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 	// a catalogue that lost `amount`: a write that changes it is a key no row names
 	lost := catalogueWith(w, func(r *Resource) { delete(r.Fields, "amount") })
 	req := patch(old, map[string]any{"id": "x", "label": "a", "amount": json.Number("2")})
-	if _, tr, _ := Compile(doc, lost, "").Decide(req); len(tr.Allow) != 0 {
+	if _, tr, _ := Compile(doc, lost).Decide(req); len(tr.Allow) != 0 {
 		t.Fatalf("a changed field the catalogue lost matched a row that lists fields: %+v", tr)
 	}
 	if a, _ := doc.Eval(lost, nil, req, req.New); a.Allow {
@@ -433,7 +403,7 @@ func TestCompileTheBoundsAreCountedOnceByCheckAndCompile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Compile(d, cat, "").Health, d.Validate(cat)
+		return Compile(d, cat).Health, d.Validate(cat)
 	}
 	item := itemCatalogue(t)
 	between := rowJSON("b", "allow", `{"field":"amount","gte":1},{"field":"amount","lte":2}`)
@@ -457,7 +427,7 @@ func TestCompileTheBoundsAreCountedOnceByCheckAndCompile(t *testing.T) {
 		for i := range n {
 			rs = append(rs, rowJSON(fmt.Sprintf("e%d", i), "allow", `{"field":"$request.action","eq":"list"},{"exists":"membership","where":[{"field":"role","eq":"admin"}]}`))
 		}
-		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", rs...), metaJSON)
+		return fmt.Sprintf(`{"schema":1,"tables":[%s]}`, tableJSON("order", "t", "", rs...))
 	}
 	if health, err := both(cat, exists(8)); err != nil || len(health) != 0 { // 8 exists, 2 + 8*(1+1+2)
 		t.Fatalf("8 exists are within the bound: %v %v", err, health)
@@ -508,14 +478,14 @@ func TestCompileTheWhereOfAnAggregateInputIsCountedAllTheWayDown(t *testing.T) {
 	atom := `{"field":"role","eq":"admin"}`
 	anyOf := func(n int) string { return `{"any":[` + strings.Repeat(atom+",", n-1) + atom + `]}` }
 	doc := func(rows ...string) string {
-		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", "", rows...), metaJSON)
+		return fmt.Sprintf(`{"schema":1,"tables":[%s]}`, tableJSON("order", "t", "", rows...))
 	}
 	both := func(text string) ([]string, error) {
 		d, err := ParseDocument([]byte(text))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Compile(d, cat, "").Health, d.Validate(cat)
+		return Compile(d, cat).Health, d.Validate(cat)
 	}
 	list := `{"field":"$request.action","eq":"list"}`
 	// an input is inlined at every row that reads it: the bound is reached by rows, not by the 64 nodes core allows the inputs of a table
@@ -526,7 +496,7 @@ func TestCompileTheWhereOfAnAggregateInputIsCountedAllTheWayDown(t *testing.T) {
 		for i := range reads {
 			rs = append(rs, rowJSON(fmt.Sprintf("r%d", i), "allow", list+","+read))
 		}
-		return fmt.Sprintf(`{"schema":1,"tables":[%s],"meta":%s}`, tableJSON("order", "t", in, rs...), metaJSON)
+		return fmt.Sprintf(`{"schema":1,"tables":[%s]}`, tableJSON("order", "t", in, rs...))
 	}
 	// 2 + per row (1 + its action atom 1 + its input atom 1 + the input: 1 + the count 1 + the any 1 + n atoms) = 2 + reads * (n + 6)
 	if health, err := both(rows(14, 3)); err != nil || len(health) != 0 {

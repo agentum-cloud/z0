@@ -29,7 +29,7 @@ func srcAllow(t *testing.T, doc string, req z0.Request, cr Credential) bool {
 		t.Fatalf("eval: %v closed %q\n%s", err, a.Closed, doc)
 	}
 	// the compiled decision says the same: a request-only document has no filter, so an allow row that matched and no deny row that fired
-	_, tr, err := Compile(d, cat, "").DecideWith(req, cr)
+	_, tr, err := Compile(d, cat).DecideWith(req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Compile(d, itemCatalogue(t), "")
+		c := Compile(d, itemCatalogue(t))
 		p := c.plans["item"]
 		if p == nil || p.closed != "" {
 			t.Fatalf("closed: %v\n%s", p, doc)
@@ -309,9 +309,6 @@ func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
 	}
 	if err := d.Validate(declared); err != nil {
 		t.Fatalf("a declared scope is refused: %v", err)
-	}
-	if plain.Hash() == declared.Hash() {
-		t.Error("the catalogue hash does not see the declared scope")
 	}
 }
 

@@ -43,13 +43,13 @@ func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Compile(d, itemCatalogue(t), "")
+	c := Compile(d, itemCatalogue(t))
 	engine := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}
-	if !c.refuses("item", engine) {
+	if !refuses(c, engine) {
 		t.Error("an enforced deny row on $request.internal does not refuse the engine's request")
 	}
 	engine.Internal = false
-	if c.refuses("item", engine) {
+	if refuses(c, engine) {
 		t.Error("the deny row on $request.internal refuses a request that is not the engine's")
 	}
 }
@@ -76,8 +76,8 @@ func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
 		}
 	}
 	// the compiled decision binds the reference: the two requests do not give the same filter
-	d1, _, err1 := Compile(d, cat, "").DecideWith(engine, Credential{})
-	d2, _, err2 := Compile(d, cat, "").DecideWith(get, Credential{})
+	d1, _, err1 := Compile(d, cat).DecideWith(engine, Credential{})
+	d2, _, err2 := Compile(d, cat).DecideWith(get, Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.internal: %v %v %v", err1, err2, reflect.DeepEqual(d1, d2))
 	}
@@ -120,13 +120,13 @@ func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Compile(d, itemCatalogue(t), "")
+	c := Compile(d, itemCatalogue(t))
 	req := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true, Handler: "flow"}
-	if !c.refuses("item", req) {
+	if !refuses(c, req) {
 		t.Error("an enforced deny row on $request.handler does not refuse that handler's request")
 	}
 	req.Handler = "audit"
-	if c.refuses("item", req) {
+	if refuses(c, req) {
 		t.Error("the deny row on the handler flow refuses the handler audit")
 	}
 }
@@ -151,9 +151,15 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
 		}
 	}
-	d1, _, err1 := Compile(d, cat, "").DecideWith(get("flow"), Credential{})
-	d2, _, err2 := Compile(d, cat, "").DecideWith(get("other"), Credential{})
+	d1, _, err1 := Compile(d, cat).DecideWith(get("flow"), Credential{})
+	d2, _, err2 := Compile(d, cat).DecideWith(get("other"), Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.handler: %v %v", err1, err2)
 	}
+}
+
+// refuses is whether the table denies the request outright: no row allows it, or a deny row fires on the request alone.
+func refuses(c *Compiled, req z0.Request) bool {
+	d, _, _ := c.Decide(req)
+	return reflect.DeepEqual(d, z0.Deny())
 }

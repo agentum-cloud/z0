@@ -179,7 +179,7 @@ func (w *world) installIn(cat Catalogue, doc string) *Compiled {
 	if err != nil {
 		w.t.Fatalf("%v\n%s", err, doc)
 	}
-	c := Compile(d, cat, "")
+	c := Compile(d, cat)
 	rule := c.Rules["item"]
 	if rule == nil { // no table names the resource: nothing allows
 		rule = func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Deny(), nil }

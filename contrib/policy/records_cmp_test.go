@@ -25,7 +25,7 @@ func (w *world) rows(res string, rows ...string) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	c := Compile(d, w.cat, "")
+	c := Compile(d, w.cat)
 	if len(c.Health) != 0 {
 		w.t.Fatalf("health: %v", c.Health)
 	}

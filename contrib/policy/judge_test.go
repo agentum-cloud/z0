@@ -382,20 +382,3 @@ func TestStaleReferenceClosesAtStart(t *testing.T) {
 	}
 	said("after a request")
 }
-
-// An app takes one engine: the decision tables and the policy document both give the rules of the app, and a second is refused.
-func TestTwoEnginesRefused(t *testing.T) {
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
-	schemas, opts, err := Decisions(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(schemas, append(append(opts, Options()...), z0.InMemory())...)
-	if err == nil || !strings.Contains(err.Error(), "WithRules") {
-		if err == nil {
-			app.Close()
-		}
-		t.Fatalf("two engines in one app: %v", err)
-	}
-}

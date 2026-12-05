@@ -39,31 +39,12 @@ func (d Document) Validate(cat Catalogue) error {
 		if perResource[t.Resource]++; perResource[t.Resource] > MaxTables {
 			f.add(tp+"/resource", FaultTooMany, "at most %d tables for one resource", MaxTables)
 		}
-		if isPolicyResource(t.Resource) {
-			f.add(tp+"/resource", FaultBadValue, "%s is a table of the policy module: no table decides it", t.Resource)
-			continue
-		}
 		byRes[t.Resource] = append(byRes[t.Resource], t)
 		checkTable(&f, cat, res, t, tp)
 	}
 	for _, name := range slices.Sorted(maps.Keys(byRes)) {
 		if msg := boundsFault(name, byRes[name]); msg != "" {
 			f.add("/tables", FaultTooMany, "%s", msg)
-		}
-	}
-	checkMeta(&f, d.Meta)
-	checkHighImpact(&f, cat, d.HighImpact)
-	for i, c := range d.Cases {
-		cp := fmt.Sprintf("/cases/%d", i)
-		res, ok := cat[c.Resource]
-		switch {
-		case !ok:
-			f.add(cp+"/resource", FaultUnknownName, "the app has no resource %q", c.Resource)
-		case !slices.Contains(res.Actions, c.Action):
-			f.add(cp+"/action", FaultUnknownName, "%s has no action %q", c.Resource, c.Action)
-		}
-		if c.Kind != "" && !slices.Contains(Kinds, c.Kind) {
-			f.add(cp+"/kind", FaultBadValue, "%q is none of %s", c.Kind, strings.Join(Kinds, ", "))
 		}
 	}
 	return f.err()
@@ -73,9 +54,7 @@ func (d Document) Validate(cat Catalogue) error {
 func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 	env := withRelated(facts{}.env(res), cat, t.Inputs)
 	for _, rel := range aggregated(decoded(t.Inputs)) {
-		if isPolicyResource(rel) { // a read of the policy tables as a predicate would tell a drafter's rows from an approver's
-			f.add(tp+"/inputs", FaultBadValue, "%s is a table of the policy module: no input reads it", rel)
-		} else if _, ok := cat[rel]; !ok {
+		if _, ok := cat[rel]; !ok {
 			f.add(tp+"/inputs", FaultUnknownName, "the app has no resource %q to read", rel)
 		}
 	}
@@ -215,46 +194,4 @@ func fieldInfos(r Resource) []z0.FieldInfo {
 		out = append(out, z0.FieldInfo{Name: name, Kind: "string", Secret: true})
 	}
 	return out
-}
-
-// DecisionMoves are the moves a meta row may name: the moves that decide a change, each "module.move": a version's approval and activation,
-// the acknowledgement of a finding that blocks an activation, and the confirm and the reject of a pending change of a setting. The meta rows
-// of the version in force decide them, never a table. Another module that decides (flow) adds its own with its consumer.
-var DecisionMoves = []string{"policy.approve", "policy.activate", "policy.acknowledge", "settings.confirm", "settings.reject", "flow.publish", "flow.activate", "flow.retire", "flow.discard", "flow.adopt", "flow.renew", "flow.resolve"}
-
-// policyResources are the tables of the module itself: a table may not decide them (they are closed by their own rule).
-var policyResources = []string{"policy_version", "policy_head", "policy_approval", "policy_activation"}
-
-// isPolicyResource says a resource is one of the module's own: no table decides it and no exists asks it.
-func isPolicyResource(name string) bool { return slices.Contains(policyResources, name) }
-
-func checkMeta(f *faults, m Meta) {
-	for _, c := range Classes {
-		for i, mv := range m.Classes[c].Moves {
-			if !slices.Contains(DecisionMoves, mv) {
-				f.add(fmt.Sprintf("/meta/classes/%s/moves/%d", c, i), FaultUnknownName, "%q is no decision move (%s)", mv, strings.Join(DecisionMoves, ", "))
-			}
-		}
-	}
-	for i, mv := range m.PersonOnly {
-		if !slices.Contains(DecisionMoves, mv) {
-			f.add(fmt.Sprintf("/meta/person_only/%d", i), FaultUnknownName, "%q is no decision move (%s)", mv, strings.Join(DecisionMoves, ", "))
-		}
-	}
-}
-
-// checkHighImpact refuses a high_impact key that cannot name a setting: it has a qualifier, the app has no settings resource, or the
-// catalogue was given the declared keys (WithSettingKeys) and none is this one.
-func checkHighImpact(f *faults, cat Catalogue, keys []string) {
-	for i, k := range keys {
-		p := fmt.Sprintf("/high_impact/%d", i)
-		switch r, ok := cat["setting"]; {
-		case strings.Contains(k, "@"):
-			f.add(p, FaultBadValue, "%q: name the key without its @qualifier (every qualified row follows its key)", k)
-		case !ok:
-			f.add(p, FaultUnknownName, "the app has no resource setting: no key can be high impact")
-		case r.Keys != nil && !slices.Contains(r.Keys, k):
-			f.add(p, FaultUnknownName, "no setting declares the key %q", k)
-		}
-	}
 }

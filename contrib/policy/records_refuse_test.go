@@ -123,7 +123,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Compile(d, cat, "")
+		c := Compile(d, cat)
 		if len(c.Health) != 0 {
 			t.Fatalf("health %v", c.Health)
 		}
@@ -148,7 +148,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deny := Compile(dd, cat, "")
+	deny := Compile(dd, cat)
 	if len(deny.Health) != 0 {
 		t.Fatalf("health %v", deny.Health)
 	}
@@ -192,7 +192,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Compile(d, cat, "")
+		c := Compile(d, cat)
 		got, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindSystem})
 		if err != nil {
 			t.Fatal(err)

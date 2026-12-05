@@ -4,57 +4,11 @@
 package policy
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/lifecycle"
 )
-
-// The lock-out accounting reads $request.internal and $request.handler as a person present sends them: a deny row that refuses every request
-// that is not internal refuses every confirmer (lock_out); a deny row on the flow handler refuses none of them (no finding); and a deny row on
-// the internal mark alone refuses none either.
-func TestTheLockOutReadsInternalAndHandlerAsAPersonSendsThem(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Setting{}}, WithScopes("settings:reveal", "settings:read", "settings:update"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, b := exampleDoc(t, "settings-approval", "person-only")
-	with := func(row map[string]any) Document {
-		return edit(t, b, func(m map[string]any) {
-			var rows any
-			if err := json.Unmarshal([]byte(metaSettingsOne), &rows); err != nil {
-				t.Fatal(err)
-			}
-			m["meta"] = rows
-			for _, tb := range m["tables"].([]any) {
-				tb := tb.(map[string]any)
-				tb["rows"] = append(tb["rows"].([]any), row)
-			}
-		})
-	}
-	deny := func(field string, v any) map[string]any {
-		return map[string]any{"key": "x", "when": map[string]any{"all": []any{map[string]any{"field": field, "eq": v}}}, "then": map[string]any{"effect": "deny"}}
-	}
-	people := []lifecycle.Present{person("bob"), person("ann")}
-	for name, c := range map[string]struct {
-		row  map[string]any
-		want []string
-	}{
-		"deny what is not internal": {deny("$request.internal", false), []string{"lock_out"}},
-		"deny the flow handler":     {deny("$request.handler", "flow"), nil},
-		"deny what is internal":     {deny("$request.internal", true), nil},
-	} {
-		d := with(c.row)
-		if err := d.Validate(cat); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got := denyLockOut(cat, d, people); !reflect.DeepEqual(codesOf(got), c.want) {
-			t.Errorf("%s: %v, want %v", name, got, c.want)
-		}
-	}
-}
 
 // $request.handler is a value for every request, "" for one through no handler, never NULL: a deny row on the flow handler does not fire for a
 // person (an enforced deny row that cannot be decided refuses), neither in the evaluator nor in the compiled decision.
@@ -69,7 +23,7 @@ func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
 	if !srcAllow(t, doc, person, Credential{}) {
 		t.Error("evaluator: a deny row on the flow handler refuses a person")
 	}
-	if Compile(d, itemCatalogue(t), "").refuses("item", person) {
+	if refuses(Compile(d, itemCatalogue(t)), person) {
 		t.Error("refuses: a deny row on the flow handler refuses a person outright")
 	}
 	flow := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true, Handler: "flow"}
@@ -88,7 +42,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return Compile(d, cat, ""), d
+		return Compile(d, cat), d
 	}
 	via := func(h string) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpGet, Actor: "mona", Kind: z0.KindPerson, Internal: h != "", Handler: h}
@@ -114,7 +68,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			allowed := !c.refuses("item", via(h)) && reflect.DeepEqual(dec, baseDec)
+			allowed := !refuses(c, via(h)) && reflect.DeepEqual(dec, baseDec)
 			if a.Allow != allowed || a.Allow != (h != "flow") {
 				t.Errorf("deny %s, %s: the evaluator says %v, the compiled decision %v, want %v", name, who, a.Allow, allowed, h != "flow")
 			}

@@ -201,7 +201,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 				recRules.Store(res, z0.Rule(recAllow))
 			}
 			d := seedLists(&world{t: t, url: ts.URL, cat: cat})
-			c := Compile(doc, cat, "")
+			c := Compile(doc, cat)
 			if len(c.Health) != 0 {
 				t.Fatal(c.Health)
 			}
@@ -233,43 +233,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 	}
 }
 
-// A saved version that reads values and path is checked when saved, put in force and judged by the engine, over PostgreSQL (a version
-// needs it).
-func TestListsASavedVersionIsCheckedAndJudged(t *testing.T) {
-	var open []string
-	for _, res := range []string{"folder", "team", "team_link", "share"} {
-		open = append(open, openTable(res))
-	}
-	version := func(paper string) string {
-		return fmt.Sprintf(`{"schema":1,"tables":[%s,%s],"meta":%s}`, strings.Join(open, ","), paper, metaOne)
-	}
-	l := newLCWith(t, version(openTable("paper")), "testdata/lists.sql", listSchemas())
-	d := seedLists(&world{t: t, url: l.url})
-	d.sees("the seed allows everything", "ann", "locked", "mid", "none", "open", "top")
-
-	bad := strings.Replace(paperTable(), `"edge":"parent_id","from":{"ref":"$record.folder_id"}`, `"edge":"name","from":{"ref":"$record.folder_id"}`, 1)
-	code, out := l.do("ann", "POST", "/policy_versions", `{"title":"v","reason":"why","document":`+version(bad)+`}`)
-	if code == 201 {
-		var m struct{ ID string }
-		_ = json.Unmarshal([]byte(out), &m)
-		code, out = l.move("ann", m.ID, "check")
-	}
-	if code < 400 || !strings.Contains(out, "not an edge") {
-		t.Fatalf("a path along a field that is no edge: %d %s", code, out)
-	}
-
-	v := l.propose("ann", version(paperTable()))
-	if c, out := l.move("ann", v, "check"); c != 200 {
-		t.Fatalf("check: %d %s", c, out)
-	}
-	l.approve("ann", v)
-	if c, out := l.move("ann", v, "activate"); c != 200 {
-		t.Fatalf("activate: %d %s", c, out)
-	}
-	d.judged()
-}
-
-// values and path count against the bound of the reads of other records, and read no table of the policy module and no unknown resource.
+// values and path count against the bound of the reads of other records, and read no unknown resource.
 func TestListsAreBoundedAndDeclared(t *testing.T) {
 	cat, err := NewCatalogue(listSchemas())
 	if err != nil {
@@ -290,7 +254,7 @@ func TestListsAreBoundedAndDeclared(t *testing.T) {
 		rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listsAct+`{"field":"team_id","in":{"ref":"$input.teams"}}`))
 	}
 	check(tableJSON("paper", "p", `"inputs":[`+myTeamsIn+`,`+teamsIn+`],`, rows...), "read 10 aggregates")
-	for res, want := range map[string]string{"nothing": "no resource", "policy_version": "policy module"} {
+	for res, want := range map[string]string{"nothing": "no resource"} {
 		for _, value := range []string{
 			`{"values":{"resource":"` + res + `","field":"id"}}`,
 			`{"path":{"resource":"` + res + `","edge":"parent_id","from":{"ref":"$record.folder_id"}}}`,

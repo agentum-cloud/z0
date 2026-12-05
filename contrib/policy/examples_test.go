@@ -4,7 +4,6 @@
 package policy
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,9 +12,8 @@ import (
 	"testing"
 )
 
-// exampleDoc is a document of testdata/examples, plain JSON: the tables of one file and the meta rows of another, "who" naming the admins
-// given (none: every person).
-func exampleDoc(t *testing.T, tables, meta string, admins ...string) (Document, []byte) {
+// exampleDoc is the tables of a document of testdata/examples, plain JSON.
+func exampleDoc(t *testing.T, tables string) (Document, []byte) {
 	t.Helper()
 	read := func(name string) (m map[string]any) {
 		b, err := os.ReadFile("testdata/examples/" + name + ".json")
@@ -28,11 +26,8 @@ func exampleDoc(t *testing.T, tables, meta string, admins ...string) (Document, 
 		return m
 	}
 	m := read(tables)
-	rows := read(meta)["meta"].(map[string]any)
-	if len(admins) > 0 {
-		rows["who"] = admins
-	}
-	m["meta"] = rows
+	delete(m, "meta") // a version of 15.5 has tables only
+	delete(m, "cases")
 	b, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +85,7 @@ func tbl(key, resource, rows string) string {
 }
 
 func rowsDoc(tables ...string) string {
-	return `{"schema":1,"tables":[` + strings.Join(tables, ",") + `],"meta":` + metaOne + `}`
+	return `{"schema":1,"tables":[` + strings.Join(tables, ",") + `]}`
 }
 
 func orderDoc(rows ...string) string {
@@ -99,15 +94,6 @@ func orderDoc(rows ...string) string {
 
 func exampleRow(key, when, effect string) string {
 	return fmt.Sprintf(`{"key":%q,"when":{"all":[%s]},"then":{"effect":%q}}`, key, when, effect)
-}
-
-func (l *lc) reportOf(id string) string {
-	l.t.Helper()
-	var s string
-	if err := l.db.QueryRow(context.Background(), `SELECT coalesce(report::text, 'null') FROM policy_versions WHERE id = $1`, id).Scan(&s); err != nil {
-		l.t.Fatal(err)
-	}
-	return s
 }
 
 // edit changes the JSON of a document and parses it again.

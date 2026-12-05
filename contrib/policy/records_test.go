@@ -105,7 +105,7 @@ func (w *world) installNotes(rows ...string) *Compiled {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	c := Compile(d, w.cat, "")
+	c := Compile(d, w.cat)
 	if len(c.Health) != 0 {
 		w.t.Fatalf("health: %v", c.Health)
 	}
@@ -331,7 +331,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := Compile(d, cat, "")
+		c := Compile(d, cat)
 		if len(c.Health) != 0 {
 			t.Fatalf("health %v", c.Health)
 		}
@@ -435,8 +435,8 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := z0.Request{Resource: "note", Op: z0.OpList, Actor: "mona", Kind: z0.KindPerson}
-	a, _, _ := Compile(d, cat, "").Decide(req)
-	b, _, _ := Compile(d, cat, "").Decide(req)
+	a, _, _ := Compile(d, cat).Decide(req)
+	b, _, _ := Compile(d, cat).Decide(req)
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("two compiles of one document differ")
 	}
@@ -449,7 +449,7 @@ func TestRecordsAnExistsMayNameTheRelatedRecordByTheReferenceOfTheRecord(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := Compile(d, catalogue(t), ""); len(c.Health) != 0 {
+	if c := Compile(d, catalogue(t)); len(c.Health) != 0 {
 		t.Fatalf("the reference of the record: %v", c.Health)
 	}
 }

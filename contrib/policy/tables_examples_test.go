@@ -165,7 +165,7 @@ func TestExampleTables(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s %s: %v", name, e.Name, err)
 			}
-			p := Compile(Document{Schema: 1, Tables: []Table{tb.Table}}, cat, "").plans[e.Resource]
+			p := Compile(Document{Schema: 1, Tables: []Table{tb.Table}}, cat).plans[e.Resource]
 			if p.closed != "" && len(tb.Rows) > 0 {
 				t.Fatalf("%s %s: closed: %s", name, e.Name, p.closed)
 			}

@@ -14,10 +14,8 @@ const MaxDocument = 256 << 10
 
 // The bounds of a document. A document over one is refused when it is saved.
 const (
-	MaxRows      = 64
-	MaxTables    = 8 // per resource
-	MaxCases     = 200
-	maxClassNeed = 16
+	MaxRows   = 64
+	MaxTables = 8 // per resource
 )
 
 const (
@@ -31,44 +29,11 @@ var (
 	moveRe = regexp.MustCompile(moveForm)
 )
 
-// A Document is one version of a policy: the decision tables of the resources and the meta rows that say who may change the document.
-// Schema is 1; every member the decoder does not know is refused, at any depth.
+// A Document is the decision tables of an app read in one piece: what the tests and the start check hold many tables in. Schema is 1; every
+// member the decoder does not know is refused, at any depth.
 type Document struct {
 	Schema int
 	Tables []Table
-	Meta   Meta
-	// HighImpact are the keys of the settings a person must confirm (the Hook of the settings module proposes a change of one of them instead of
-	// applying it): data of the version, a set of keys without qualifier. Absent or empty: no key is high impact under this version.
-	HighImpact []string
-	Cases      []Case
-}
-
-// A Meta is the meta rows: who may decide a change of the document, and how. They are data like any row: the engine reads those of the
-// version in force before a change to judge it, never those the change brings.
-type Meta struct {
-	Who        []string // the actors that may decide; nil: everyone; empty: no one
-	Classes    map[string]ClassRule
-	PersonOnly []string // the moves only a person makes ("policy.approve")
-}
-
-// Classes is the four classes of a change the server computes from the two documents, never from the request.
-var Classes = []string{"ordinary", "narrows", "widens", "meta"}
-
-// A ClassRule says how a change of one class is decided: Need distinct actors confirm it, Apart says none of them is its writer, and
-// Moves are the moves that confirm it ("module.move").
-type ClassRule struct {
-	Need  int
-	Apart bool
-	Moves []string
-}
-
-// A Case is an example CI runs against the document: a request, and whether it is allowed.
-type Case struct {
-	Key, Title, Resource string
-	Action, Kind, Actor  string
-	Anonymous            bool
-	Record               json.RawMessage
-	Expect               string
 }
 
 // ParseDocument reads a document: JSON of at most 256 KB, "schema": 1, a member name nowhere twice, no member the format does not know
@@ -105,15 +70,6 @@ func ParseDocument(data []byte) (Document, error) {
 			d.Tables = append(d.Tables, readTable(&f, tv, fmt.Sprintf("%s/%d", p, i), keys))
 		}
 	}
-	if v, p, ok := o.get("meta"); !ok {
-		f.add(p, FaultRequired, `"meta" is required: a document without meta rows could never be changed`)
-	} else {
-		d.Meta = readMeta(&f, v, p)
-	}
-	d.HighImpact, _ = o.strs("high_impact", false, 200, 165)
-	if v, p, ok := o.get("cases"); ok {
-		d.Cases = readCases(&f, v, p)
-	}
 	o.done()
 	return d, f.err()
 }
@@ -131,99 +87,6 @@ func key(o *obj, f *faults, keys map[string]bool) string {
 	}
 	keys[k] = true
 	return k
-}
-
-func readMeta(f *faults, v jv, ptr string) (m Meta) {
-	o := object(f, v, ptr)
-	if o == nil {
-		return
-	}
-	m.Who, _ = o.strs("who", false, 1000, 255)
-	m.PersonOnly, _ = o.strs("person_only", false, 64, 128)
-	for _, mv := range m.PersonOnly {
-		if !moveRe.MatchString(mv) {
-			_, p, _ := o.get("person_only")
-			f.add(p, FaultBadValue, "a move is module.move, like policy.approve: %q", mv)
-		}
-	}
-	m.Classes = map[string]ClassRule{}
-	cv, p, ok := o.get("classes")
-	switch {
-	case !ok:
-		f.add(p, FaultRequired, `"classes" is required: the four classes %v each say how a change is decided`, Classes)
-	default:
-		if co := object(f, cv, p); co != nil {
-			for _, name := range Classes {
-				rv, rp, ok := co.get(name)
-				if !ok {
-					f.add(rp, FaultRequired, "the class %q is required: a class with no rule could never be decided", name)
-					continue
-				}
-				m.Classes[name] = readClass(f, rv, rp)
-			}
-			co.done()
-		}
-	}
-	o.done()
-	return m
-}
-
-func readClass(f *faults, v jv, ptr string) (c ClassRule) {
-	o := object(f, v, ptr)
-	if o == nil {
-		return
-	}
-	c.Need = o.integer("need", true, 0, maxClassNeed)
-	if _, p, ok := o.get("apart"); !ok {
-		f.add(p, FaultRequired, `"apart" is required`)
-	}
-	c.Apart = o.boolean("apart")
-	c.Moves, _ = o.strs("moves", true, 16, 128)
-	for _, mv := range c.Moves {
-		if !moveRe.MatchString(mv) {
-			_, p, _ := o.get("moves")
-			f.add(p, FaultBadValue, "a move is module.move, like policy.approve: %q", mv)
-		}
-	}
-	o.done()
-	return c
-}
-
-func readCases(f *faults, v jv, ptr string) (out []Case) {
-	if v.k != kArr {
-		f.add(ptr, FaultWrongType, "an array is expected, not %s", v.k)
-		return nil
-	}
-	if len(v.arr) > MaxCases {
-		f.add(ptr, FaultTooMany, "at most %d cases are expected, not %d", MaxCases, len(v.arr))
-	}
-	keys := map[string]bool{}
-	for i, cv := range v.arr {
-		p := fmt.Sprintf("%s/%d", ptr, i)
-		o := object(f, cv, p)
-		if o == nil {
-			continue
-		}
-		var c Case
-		c.Key = key(o, f, keys)
-		c.Title = o.str("title", true, 1, 120)
-		c.Resource = o.str("resource", true, 1, 63)
-		c.Action = o.str("action", true, 1, 63)
-		c.Kind = o.str("kind", false, 0, 16)
-		c.Actor = o.str("actor", false, 0, 255)
-		c.Anonymous = o.boolean("anonymous")
-		c.Expect = o.enum("expect", true, allow, deny)
-		if rv, rp, ok := o.get("record"); ok {
-			if rv.k != kObj {
-				f.add(rp, FaultWrongType, "an object is expected, not %s", rv.k)
-			} else {
-				c.Record = rv.bytes()
-			}
-		}
-		o.done()
-		out = append(out, c)
-	}
-	return out
 }
 
 // bytes is the JSON of a value (the members in the order written).
