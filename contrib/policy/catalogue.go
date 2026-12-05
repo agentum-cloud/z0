@@ -36,7 +36,6 @@ type Resource struct {
 	Fields  map[string]Field
 	Writers bool     // the resource keeps the set of the actors that wrote each record
 	Scopes  []string // the scopes of its operations: the names a $request.scopes cell may test
-	Keys    []string // of the resource "setting" only: the setting keys the app declares (WithSettingKeys); nil when the catalogue was not given them
 	Secrets []string // the Secret fields: no row tests them, and a condition that names one is told so
 }
 
@@ -69,8 +68,8 @@ var comparableKinds = []string{"string", "int", "bool", "time", "text", "date", 
 type CatalogueOption func(*catalogueOptions)
 
 type catalogueOptions struct {
-	scopes, keys, owners []string
-	seedFile             string // [WithSeedFile]
+	scopes, owners []string
+	seedFile       string // [WithSeedFile]
 }
 
 // WithScopes declares scopes no operation of the schemas names (a module's, such as the reveal of a redacted setting), so that a
@@ -80,13 +79,6 @@ func WithScopes(names ...string) CatalogueOption {
 }
 
 var snake = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-
-// WithSettingKeys gives the catalogue the keys of the settings the app declares, so that a document's high_impact list is checked against them
-// (a key that none declares, a typo that would leave a key not high impact, is refused). Without it only the form of a key is checked.
-// ponytail: the app lists them itself; a registry read at start would need the settings of core before the schemas are known.
-func WithSettingKeys(keys ...string) CatalogueOption {
-	return func(o *catalogueOptions) { o.keys = append(o.keys, keys...) }
-}
 
 // typeAndName is the type of a schema and the name of its resource (the snake case of the type).
 func typeAndName(s z0.Interface) (reflect.Type, string) {
@@ -203,9 +195,6 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		}
 		slices.Sort(r.Actions)
 		slices.Sort(r.Scopes)
-		if name == "setting" && o.keys != nil {
-			r.Keys = slices.Compact(slices.Sorted(slices.Values(o.keys)))
-		}
 		cat[name] = r
 	}
 	return cat, nil
