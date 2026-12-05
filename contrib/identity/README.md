@@ -138,6 +138,14 @@ The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under 
 API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
 spaces. The key and its digest are in no column of it (the digest is in `identity.key_digest`).
 
+**The tables an app writes** (given with `z0.WithSeed`; with none, `user`, `api_key` and `oauth_grant` are closed). `testdata/tables.json`
+is a whole example, started by a test: `user` `own-record` (a user reads their own record); `api_key` with the input `keys` (a count of the
+actor's keys) and the rows `key-limit` (a create when the actor has 5 keys: deny), `login-required` (a create from a login older than 300
+seconds, `$request.auth_age`: deny; the code's 10 minutes stay the floor whatever the rows say), `person-mints` (a person's own access token,
+acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_grant` `person-consents` (a person gives a consent of their own;
+the kind asked is the session's lowered to the client's ceiling) and `own-grants` (a person lists and ends their own: `GET`/`DELETE /apps`).
+The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end, 100 live keys).
+
 `Prune(ctx)` deletes, `1000` rows at a time (a short pause after a full batch), the tokens that have expired and the expired keys; it never deletes a live token. Nothing calls it for
 you: run it from a timer. The rows of a hard-deleted user go with the user (a cascade); a key of one stays as a dead row.
 

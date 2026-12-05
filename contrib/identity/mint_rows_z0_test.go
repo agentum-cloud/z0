@@ -4,11 +4,14 @@
 package identity_test
 
 import (
+	"crypto/rand"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // mintSeed is a seed whose api_key table has rows (before an allow-all row) and whose note table allows everything.
@@ -82,6 +85,31 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {
 		t.Errorf("%d keys", n)
+	}
+}
+
+// The tables of the README (testdata/tables.json) start; under them a fresh login of a person mints keys up to key-limit, the next one is
+// refused by that row, and the person lists their connected applications.
+func TestTheTablesOfTheREADME(t *testing.T) {
+	t.Parallel()
+	tables, err := os.ReadFile("testdata/tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil,
+		[]z0.Option{z0.WithDecisionTables(nil, "notes:read", "notes:write", "identity:keys"), z0.WithSeed(tables)}, identity.WithKeyEncryptionKey(kek))
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	for range 5 {
+		r.mint(t, acc, keyBody("agent"), 201)
+	}
+	if c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); c != 403 || out["row"] != "key-limit" {
+		t.Errorf("a sixth key: %d %v", c, out)
+	}
+	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 200 {
+		t.Errorf("the connected applications: %d %v", c, out)
 	}
 }
 
