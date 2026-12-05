@@ -426,9 +426,9 @@ func TestOTPAddressBudgetAndSharedPair(t *testing.T) {
 func TestNewChallenge(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 3000; i++ {
-		c, err := newChallenge(8)
-		if err != nil || !codeRe.MatchString(c.code) || len(c.text) != 43 || seen[c.text] || len(c.id) != 32 || len(c.digest) != 32 {
-			t.Fatalf("%+v %v", c, err)
+		c := newChallenge(8)
+		if !codeRe.MatchString(c.code) || len(c.text) != 43 || seen[c.text] || len(c.id) != 32 || len(c.digest) != 32 {
+			t.Fatalf("%+v", c)
 		}
 		seen[c.text] = true
 	}

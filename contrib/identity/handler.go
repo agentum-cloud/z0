@@ -141,11 +141,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		hashFailed(w, err)
 		return
 	}
-	ch, err := m.challenge(r.Context())
-	if err != nil {
-		busy(w, "no randomness", err)
-		return
-	}
+	ch := m.challenge(r.Context())
 	var made, taken *string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		made, taken = nil, nil

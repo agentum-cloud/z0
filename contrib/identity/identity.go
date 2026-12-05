@@ -99,7 +99,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")
 	}
-	if cfg.Issuer != "" && len(opt.kek) != 32 {
+	if cfg.Issuer != "" && !isKEK(opt.kek) {
 		return nil, errors.New("identity: Config.Issuer needs WithKeyEncryptionKey, 32 random bytes kept outside the database: the module has no default key")
 	}
 	if cfg.Issuer != "" {

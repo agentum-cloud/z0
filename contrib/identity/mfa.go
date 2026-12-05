@@ -25,7 +25,7 @@ import (
 // token of the person's own login), not a row of the policy; where a second factor is asked for after a login is a row on $request.amr.
 const (
 	recoveryCodes = 10
-	recoveryChars = 26 // 128 random bits in base32
+	recoveryChars = 26 // rand.Text: 130 random bits in base32
 )
 
 // factorCaller reads the caller of the routes of the second factor: the access token of a person's own login. A key, a token issued to an
@@ -179,7 +179,7 @@ func (m *Module) totpIssuer() string {
 
 // noKEK answers as a route that is off when there is no key encryption key to seal a secret with.
 func (m *Module) noKEK(w http.ResponseWriter) bool {
-	if len(m.opt.kek) == 32 {
+	if isKEK(m.opt.kek) {
 		return false
 	}
 	problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
@@ -206,10 +206,7 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := make([]byte, totpBytes)
-	if _, err := rand.Read(secret); err != nil {
-		busy(w, "no randomness", err)
-		return
-	}
+	_, _ = rand.Read(secret) // never fails (Go 1.24)
 	sealed, err := m.seal(c.id, "totp", secret)
 	if err != nil {
 		busy(w, "sealing the secret failed", err)
@@ -230,18 +227,14 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 }
 
 // newRecovery makes a set of recovery codes: what the person is shown, once, and what is stored.
-func newRecovery() (shown []string, digests [][]byte, err error) {
+func newRecovery() (shown []string, digests [][]byte) {
 	for range recoveryCodes {
-		var b [16]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return nil, nil, err
-		}
-		s := base32Plain.EncodeToString(b[:])
+		s := rand.Text()
 		shown = append(shown, s[:5]+"-"+s[5:10]+"-"+s[10:15]+"-"+s[15:20]+"-"+s[20:])
 		d := sha256.Sum256([]byte(s))
 		digests = append(digests, d[:])
 	}
-	return shown, digests, nil
+	return shown, digests
 }
 
 // replaceRecovery deletes the codes of the user and writes the new set.
@@ -345,7 +338,7 @@ func (m *Module) matchFactor(ctx context.Context, tx pgx.Tx, userID, code, where
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return 0, false, false, nil
-	case err != nil || len(m.opt.kek) != 32:
+	case err != nil || !isKEK(m.opt.kek):
 		return 0, false, false, err
 	}
 	secret, e := m.open(userID, "totp", sealed)
@@ -372,11 +365,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b, "code") {
 		return
 	}
-	shown, digests, err := newRecovery()
-	if err != nil {
-		busy(w, "no randomness", err)
-		return
-	}
+	shown, digests := newRecovery()
 	ids, ok := m.gateIDs(w, r, "mfa", p.Actor, true)
 	if !ok {
 		return
@@ -426,11 +415,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	shown, digests, err := newRecovery()
-	if err != nil {
-		busy(w, "no randomness", err)
-		return
-	}
+	shown, digests := newRecovery()
 	if !m.factorTx(w, r, c, true, func(tx pgx.Tx) (*factorNo, error) {
 		var on bool
 		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND confirmed_at IS NOT NULL)`, c.id).Scan(&on); err != nil || !on {

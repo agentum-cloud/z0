@@ -212,9 +212,7 @@ func (m *Module) seal(kid, alg string, plain []byte) (string, error) {
 		return "", err
 	}
 	nonce := make([]byte, g.NonceSize(), g.NonceSize()+1+len(plain)+g.Overhead())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
+	_, _ = rand.Read(nonce) // never fails (Go 1.24)
 	out := append([]byte{sealV1}, nonce...)
 	out = g.Seal(out, nonce, plain, []byte(kid+"\x00"+alg))
 	return base64.StdEncoding.EncodeToString(out), nil

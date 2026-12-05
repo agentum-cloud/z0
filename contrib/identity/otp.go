@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -42,27 +41,20 @@ type challenge struct {
 	ttl        time.Duration
 }
 
-// newChallenge makes a challenge with a code of digits digits.
-func newChallenge(digits int) (c challenge, err error) {
-	var b [32]byte
-	if _, err = rand.Read(b[:]); err != nil {
-		return c, err
-	}
-	n, err := rand.Int(rand.Reader, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil))
-	if err != nil {
-		return c, err
-	}
-	c.text = base64.RawURLEncoding.EncodeToString(b[:])
+// newChallenge makes a challenge with a code of digits digits. crypto/rand never fails since Go 1.24 (it crashes the program instead).
+func newChallenge(digits int) (c challenge) {
+	n, _ := rand.Int(rand.Reader, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(digits)), nil))
+	c.text = randomID(32)
 	c.code = fmt.Sprintf("%0*d", digits, n.Int64())
 	c.id, c.digest = idDigest(c.text), codeDigest(c.text, c.code)
-	return c, nil
+	return c
 }
 
 // challenge makes a challenge of the digits and the life the settings give now.
-func (m *Module) challenge(ctx context.Context) (challenge, error) {
-	c, err := newChallenge(m.acct.otpDigits.Get(ctx))
+func (m *Module) challenge(ctx context.Context) challenge {
+	c := newChallenge(m.acct.otpDigits.Get(ctx))
 	c.ttl = m.acct.otpTTL.Get(ctx)
-	return c, err
+	return c
 }
 
 func idDigest(challenge string) []byte {
@@ -176,11 +168,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 	if !m.sendGate(w, r, key) {
 		return
 	}
-	ch, err := m.challenge(r.Context())
-	if err != nil {
-		busy(w, "no randomness", err)
-		return
-	}
+	ch := m.challenge(r.Context())
 	var uid, to *string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		uid, to = nil, nil

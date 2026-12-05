@@ -176,9 +176,7 @@ func (h *hasher) make(ctx context.Context, password string) (string, error) {
 	}
 	defer h.release()
 	salt := make([]byte, saltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
+	_, _ = rand.Read(salt) // never fails (Go 1.24)
 	return encode(phc{argonMemory, argonTime, argonThreads, salt, argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, keyLen)}), nil
 }
 

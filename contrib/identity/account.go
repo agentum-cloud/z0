@@ -220,11 +220,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	if !ok || !m.sendGate(w, r, key) {
 		return
 	}
-	ch, err := m.challenge(r.Context())
-	if err != nil {
-		busy(w, "no randomness", err)
-		return
-	}
+	ch := m.challenge(r.Context())
 	ctx := r.Context()
 	var refused string
 	var sent bool
