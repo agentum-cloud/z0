@@ -1,16 +1,15 @@
 # orders
 
 Customers, products and orders, served by `z0.Run`. Who may do what is data: `policy/seed.json` holds owner-only decision tables
-(a signed-in caller reads and changes only the records they created) and meta rows that let only a person approve a change of the policy. The
-first start puts it in force; after that the policy is changed through the API (`contrib/policy`), never by editing the file again. The resources
-carry no rule of their own.
+(a signed-in caller reads and changes only the records they created). The first start puts them in force, beside the tables of the decisions
+themselves, which `alice` and `bob` manage (`policy.Decisions`); after that a table is changed through the API (`contrib/policy`), never by
+editing the file again. The resources carry no rule of their own.
 
 This example is a module of its own (it imports `contrib/policy`). The engine reads its seed from PostgreSQL: with `Z0_STORE=memory` the app refuses to start and says why.
 
 ```
 createdb orders
 DATABASE_URL=postgres://localhost/orders go run . ddl | psql orders
-cat ../../contrib/policy/migrations/*.sql | psql orders
 DATABASE_URL=postgres://localhost/orders go run .
 ```
 
@@ -18,8 +17,8 @@ There is no open mode: with nothing else set, a request with no user is refused,
 
 ## A trial login
 
-To try the app by hand, set `ORDERS_DEV_LOGIN=1`. This is a TRIAL, never for a deployment: the bearer token is the user, `alice` or `bob` (both persons, so
-either can approve a change of the policy), and the login believes whatever the caller writes. So it refuses to start unless `Z0_LISTEN` is empty
+To try the app by hand, set `ORDERS_DEV_LOGIN=1`. This is a TRIAL, never for a deployment: the bearer token is the user, `alice` or `bob` (both persons and
+both owners of the decisions), and the login believes whatever the caller writes. So it refuses to start unless `Z0_LISTEN` is empty
 or a loopback address, and it refuses every request from another machine and every request that carries `Forwarded`, `X-Forwarded-For` or `X-Real-IP`.
 Put `z0.WithAuth` with a real verifier in `main.go` before you serve anyone.
 

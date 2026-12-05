@@ -4,12 +4,11 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
-	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 )
 
 // trial is the app main serves (the same options()), with ORDERS_DEV_LOGIN set or not; do sends a request as a bearer token ("" for none).
@@ -27,7 +26,7 @@ func newTrial(t *testing.T, login string) trial {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemas, err := policy.Schemas(schema.All)
+	schemas, _, err := engine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +115,8 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 	}
 }
 
-// A signed-in person drafts a change of the policy (everyone reads the products), the other approves and activates it, and the answers change: the
-// demo can change its policy, which the lock-out test of the seed promised.
+// A signed-in person drafts a new version of a table (everyone reads the products), the other approves and activates it, and the answers change: the
+// demo can change its policy.
 func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 	a := newTrial(t, "1")
 	if c, b, _ := a.do(here, "alice", "POST", "/products", `{"sku":"s1","title":"t","price":1}`); c != 201 {
@@ -131,35 +130,36 @@ func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(seed, &doc); err != nil {
+	type seeded struct {
+		Resource string
+		Table    map[string]any
+	}
+	var tables []seeded
+	if err := json.Unmarshal(seed, &tables); err != nil {
 		t.Fatal(err)
 	}
-	doc["tables"] = append(doc["tables"].([]any), map[string]any{"key": "everyone-reads-products", "resource": "product",
-		"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []any{"deny", "allow"}}}, "default": map[string]any{"effect": "deny"},
-		"rows": []any{map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}}}})
-	draft, _ := json.Marshal(map[string]any{"title": "everyone reads products", "reason": "a trial", "document": doc})
-	c, out, _ := a.do(here, "alice", "POST", "/policy_versions", string(draft))
+	table := tables[slices.IndexFunc(tables, func(e seeded) bool { return e.Resource == "product" })].Table
+	table["rows"] = append(table["rows"].([]any), map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}})
+	var found struct{ Items []struct{ ID string } }
+	if c, out, _ := a.do(here, "alice", "GET", "/decisions?resource=product", ""); c != 200 || json.Unmarshal([]byte(out), &found) != nil || len(found.Items) != 1 {
+		t.Fatalf("the decision of product: %d %s", c, out)
+	}
+	draft, _ := json.Marshal(map[string]any{"decision_id": found.Items[0].ID, "reason": "a trial", "table": table})
+	c, out, _ := a.do(here, "alice", "POST", "/decision_versions", string(draft))
 	var v struct{ ID string }
 	if c != 201 || json.Unmarshal([]byte(out), &v) != nil {
 		t.Fatalf("draft: %d %s", c, out)
 	}
 	move := func(who, name string) int {
-		_, _, etag := a.do(here, who, "GET", "/policy_versions/"+v.ID, "")
+		_, _, etag := a.do(here, who, "GET", "/decision_versions/"+v.ID, "")
 		body := `{}`
-		if name == "activate" {
-			body = `{"acknowledge":["widens"]}` // the trial widens reads: the person who activates acknowledges it
-		}
-		c, out, _ := a.do(here, who, "POST", "/policy_versions/"+v.ID+"/"+name, body, "If-Match", etag)
+		c, out, _ := a.do(here, who, "POST", "/decision_versions/"+v.ID+"/"+name, body, "If-Match", etag)
 		if c != 200 {
 			t.Logf("%s: %s", name, out)
 		}
 		return c
 	}
-	if c := move("alice", "check"); c != 200 {
-		t.Fatalf("check: %d", c)
-	}
-	if c, out, _ := a.do(here, "bob", "POST", "/policy_approvals", `{"policy_version_id":"`+v.ID+`","reason":"read it"}`); c != 201 {
+	if c, out, _ := a.do(here, "bob", "POST", "/decision_approvals", `{"decision_version_id":"`+v.ID+`","record_version":1,"reason":"read it"}`); c != 201 {
 		t.Fatalf("approve: %d %s", c, out)
 	}
 	if c := move("bob", "activate"); c != 200 {

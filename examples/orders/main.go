@@ -14,7 +14,7 @@ import (
 //go:generate go tool z0 generate ./z0/schema
 
 func main() {
-	schemas, err := policy.Schemas(schema.All) // the resources and the four of the policy
+	schemas, _, err := engine() // the resources and the three of the policy
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -26,12 +26,21 @@ func main() {
 	z0.Run(schemas, opts...)
 }
 
+// engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
+// decisions themselves, which the owners manage.
+func engine() ([]z0.Interface, []z0.Option, error) {
+	return policy.Decisions(schema.All, policy.WithOwners("alice", "bob"), policy.WithSeedFile("policy/seed.json"))
+}
+
 // options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
 func options() ([]z0.Option, error) {
 	if os.Getenv("Z0_STORE") == "memory" {
 		return nil, fmt.Errorf("the policy is read from policy/seed.json at the first start, and the memory store does not run the seed: every resource would be closed. Use PostgreSQL (DATABASE_URL, see README.md)")
 	}
-	opts := policy.Options(policy.WithPopulation(people))
+	_, opts, err := engine()
+	if err != nil {
+		return nil, err
+	}
 	if os.Getenv("ORDERS_DEV_LOGIN") == "" {
 		return opts, nil // no login: a request with no user is refused (put z0.WithAuth here in a real application)
 	}

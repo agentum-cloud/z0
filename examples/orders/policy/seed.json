@@ -1,100 +1,9 @@
-{
-  "meta": {
-    "classes": {
-      "meta": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "narrows": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "ordinary": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "widens": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      }
-    },
-    "person_only": [
-      "policy.approve",
-      "policy.activate",
-      "policy.acknowledge",
-      "settings.confirm",
-      "settings.reject",
-      "flow.resolve"
-    ],
-    "who": [
-      "alice",
-      "bob"
-    ]
-  },
-  "schema": 1,
-  "tables": [
-    {
-      "default": {
-        "effect": "deny"
-      },
+[
+  {
+    "name": "owner-only-customer",
+    "resource": "customer",
+    "table": {
       "hit": "PRIORITY",
-      "key": "owner-only-customer",
       "outputs": [
         {
           "name": "effect",
@@ -104,69 +13,9 @@
           ]
         }
       ],
-      "resource": "customer",
-      "rows": [
-        {
-          "key": "own",
-          "then": {
-            "effect": "allow"
-          },
-          "when": {
-            "field": "created_by",
-            "eq": {
-              "ref": "$actor.id"
-            }
-          }
-        }
-      ]
-    },
-    {
       "default": {
         "effect": "deny"
       },
-      "hit": "PRIORITY",
-      "key": "owner-only-order",
-      "outputs": [
-        {
-          "name": "effect",
-          "values": [
-            "deny",
-            "allow"
-          ]
-        }
-      ],
-      "resource": "order",
-      "rows": [
-        {
-          "key": "own",
-          "then": {
-            "effect": "allow"
-          },
-          "when": {
-            "field": "created_by",
-            "eq": {
-              "ref": "$actor.id"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "default": {
-        "effect": "deny"
-      },
-      "hit": "PRIORITY",
-      "key": "owner-only-product",
-      "outputs": [
-        {
-          "name": "effect",
-          "values": [
-            "deny",
-            "allow"
-          ]
-        }
-      ],
-      "resource": "product",
       "rows": [
         {
           "key": "own",
@@ -182,5 +31,71 @@
         }
       ]
     }
-  ]
-}
+  },
+  {
+    "name": "owner-only-order",
+    "resource": "order",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "owner-only-product",
+    "resource": "product",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  }
+]

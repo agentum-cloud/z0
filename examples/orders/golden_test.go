@@ -13,8 +13,6 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
-	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 )
 
 const aud = "https://orders.test"
@@ -188,11 +186,11 @@ func scenario(t *testing.T, base string) []string {
 func newApp(t *testing.T) string {
 	t.Helper()
 	database(t)
-	schemas, err := policy.Schemas(schema.All)
+	schemas, opts, err := engine()
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append(policy.Options(policy.WithPopulation(people)), z0.WithAuth(aud, verify, "https://idp.test"))...)
+	app, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
