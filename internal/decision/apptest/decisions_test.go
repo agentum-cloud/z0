@@ -152,6 +152,41 @@ func TestDecisionVersionSaveCheck(t *testing.T) {
 	a.want(422, "POST", "/decisions", `{"name":"x","resource":"nothing"}`, "no resource")
 }
 
+// IndexedApproval is RefundApproval with an index on refund_version.
+type IndexedApproval struct{ z0.Schema }
+
+func (IndexedApproval) Fields() []z0.Field  { return []z0.Field{z0.Int("refund_version")} }
+func (IndexedApproval) Indexes() []z0.Index { return []z0.Index{z0.Fields("refund_version")} }
+
+// 15.7 S11: a read correlated with the record that no index narrows is refused at save; one that reads no record is a warning, kept on
+// the version, whose warnings a client never writes.
+func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
+	a := newDecisions(t, IndexedApproval{})
+	refunds := a.decision("refunds-access", "refund")
+	read := func(res, eq string) string {
+		return permTable(`[{"name":"n","value":{"count":{"resource":"`+res+`","where":{"field":"refund_version","eq":`+eq+`}}}}]`,
+			`{"key":"k","when":{"field":"$input.n","gte":1},"then":{"effect":"allow"}}`)
+	}
+	a.want(422, "POST", "/decision_versions", versionOf(refunds, read("refund_approval", `{"ref":"$record.amount"}`)),
+		"unindexed_read", "/inputs/0", "refund_approval", "refund_version", "z0.Fields")
+	if v := a.want(201, "POST", "/decision_versions", versionOf(refunds, read("indexed_approval", `{"ref":"$record.amount"}`))); v["warnings"] != nil {
+		t.Fatalf("an indexed read warns: %v", v["warnings"])
+	}
+	one := func(v map[string]any) {
+		t.Helper()
+		ws, _ := v["warnings"].([]any)
+		if w, _ := ws[0].(map[string]any); len(ws) != 1 || w["code"] != "unindexed_read" || w["pointer"] != "/inputs/0" {
+			t.Fatalf("want one unindexed_read warning at /inputs/0: %v", v["warnings"])
+		}
+	}
+	mine := `"warnings":[{"code":"mine","pointer":"","detail":""}],"table"`
+	v := a.want(201, "POST", "/decision_versions", strings.Replace(versionOf(refunds, read("refund_approval", "3")), `"table"`, mine, 1))
+	one(v)
+	id := v["id"].(string)
+	one(a.want(200, "GET", "/decision_versions/"+id, ""))
+	one(a.want(200, "PATCH", "/decision_versions/"+id, `{"warnings":[],"reason":"edited"}`))
+}
+
 func TestOnePermissionTablePerResource(t *testing.T) {
 	a := newDecisions(t)
 	id := a.decision("refunds-access", "refund")

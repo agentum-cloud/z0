@@ -76,6 +76,7 @@ CREATE TABLE "decision_versions" (
   "deleted_by" text NULL,
   "table" jsonb NOT NULL,
   "reason" text NULL,
+  "warnings" jsonb NULL,
   "status" text NOT NULL,
   "decision_id" uuid NOT NULL,
   PRIMARY KEY ("id"),

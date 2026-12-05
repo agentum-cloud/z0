@@ -54,6 +54,8 @@ type DecisionTable struct {
 	Outputs []output          // of a value table
 	Default map[string]any    // of a value table; nil: none
 	Values  []map[string]any
+	// Warnings are what the save says of a table it keeps (an uncorrelated read no index narrows); nil for none.
+	Warnings []Warning
 }
 
 // An output of a value table: a type, or the closed list of values a PRIORITY table ranks, first first.
@@ -134,6 +136,9 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 		return t, f.err()
 	}
 	checkTable(&f, cat, res, t.Table, "")
+	if len(f) == 0 {
+		t.Warnings = checkReads(&f, cat, t.Inputs, "")
+	}
 	if !perm || len(f) > 0 {
 		// ponytail: a value table is not counted at save: each of its rows is its own read of core, refused at run time past the bounds
 		return t, f.err()

@@ -64,6 +64,97 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	}
 }
 
+// FaultUnindexedRead is a read of an input no index narrows: refused when it names the record judged (it runs once for each record), a
+// warning when it reads no record (it runs once a request).
+const FaultUnindexedRead = "unindexed_read"
+
+// A Warning is what a save says of a table it keeps: the shape of a fault, with its pointer. A version holds them in "warnings".
+type Warning struct {
+	Code    string `json:"code"`
+	Pointer string `json:"pointer"`
+	Detail  string `json:"detail"`
+}
+
+// checkReads finds the reads of the inputs (an aggregate or values; a path is narrowed by its walk) that no index narrows, by
+// [model.Resource.Narrowed], the function the store narrows the read by: a correlated one is a fault, another a warning.
+func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning) {
+	if raw == nil {
+		return nil
+	}
+	inputs, err := ParseInputs(raw)
+	if err != nil {
+		return nil // reported by checkTable
+	}
+	correlated := map[string]bool{}
+	for i, in := range inputs {
+		v := in.Value
+		correlated[in.Name] = reads(v, correlated)
+		if v.Kind != condition.Aggregate && v.Kind != condition.Values {
+			continue
+		}
+		res := cat.Resources[v.Resource]
+		ws, field := whereOf(v.Where, inputs[:i])
+		if res.Narrowed(ws) {
+			continue
+		}
+		p := fmt.Sprintf("%s/inputs/%d", tp, i)
+		detail := fmt.Sprintf("the read of %s by %s finds its records by no index: declare one, z0.Fields(%q) in Indexes() of %s", v.Resource, field, field, v.Resource)
+		if correlated[in.Name] {
+			f.add(p, FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
+			continue
+		}
+		warns = append(warns, Warning{FaultUnindexedRead, p, detail + "; it reads no record judged, so it runs once a request"})
+	}
+	return warns
+}
+
+// reads says v names the record judged ($record.f) or an input that does: a correlated read.
+func reads(v condition.Value, correlated map[string]bool) (found bool) {
+	v.Each(func(x *condition.Value) {
+		found = found || x.Kind == condition.Ref && (x.Slot == condition.RecordSlot || x.Slot == condition.InputSlot && correlated[x.Field])
+	})
+	return found
+}
+
+// whereOf is the top-level conjuncts of a where in the shape the binder gives them, as far as model.Narrow reads it: `field eq v` with v
+// a constant (a literal, a reference to the request, the actor or a literal input, a now), a column of the record judged ($record.f), or
+// a computed value; field is the first column compared, for the fault.
+func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, field string) {
+	if n == nil {
+		return nil, "a field"
+	}
+	conj := []condition.Node{*n}
+	if n.Op == model.All {
+		conj = n.Subs
+	}
+	field = "a field"
+	for _, a := range conj {
+		if a.Op == model.All || a.Op == model.Any || strings.HasPrefix(a.Field, "$") || len(a.Vals) != 1 {
+			continue
+		}
+		if field == "a field" {
+			field = a.Field
+		}
+		var val any = "constant"
+		switch x := a.Vals[0]; {
+		case x.Kind == condition.Nil:
+			val = nil
+		case x.Kind == condition.Ref && x.Slot == condition.RecordSlot:
+			val = &model.Expr{Op: model.ExprOuter, Field: x.Field}
+		case x.Kind == condition.Ref && x.Slot == condition.InputSlot:
+			for _, in := range before {
+				if in.Name == x.Field && in.Value.Kind != condition.Literal {
+					val = &model.Expr{Op: model.ExprAgg} // a computed value: not a constant of the bind
+				}
+			}
+		case x.Kind == condition.Arith:
+			val = &model.Expr{Op: model.ExprAdd}
+		}
+		ws = append(ws, model.Where{Field: a.Field, Cmp: a.Op, Value: val})
+	}
+	return ws, field
+}
+
 // checkAtom is what the shared check does not know: the closed domains and names of the app. A name outside them would leave a deny row
 // that never fires.
 func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr string) {

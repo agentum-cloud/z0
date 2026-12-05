@@ -73,6 +73,7 @@ func (j *Judge) versionHook(ctx context.Context, req model.Request, rec map[stri
 		return nil
 	}
 	if req.Old != nil {
+		rec["warnings"] = req.Old["warnings"] // a client never writes them: the save below writes them anew
 		moved := rec["status"] != req.Old["status"]
 		if moved && rec["status"] == StatusRetired && !activationStep(req) {
 			return errors.New("a version is retired by the activation of another, never by itself")
@@ -92,8 +93,19 @@ func (j *Judge) versionHook(ctx context.Context, req model.Request, rec map[stri
 	if err := j.mayCreate(ctx, req, rec); err != nil {
 		return err
 	}
-	_, err := j.checkVersion(ctx, rec)
-	return err
+	_, t, err := j.checkVersion(ctx, rec)
+	if err != nil {
+		return err
+	}
+	rec["warnings"] = nil
+	if len(t.Warnings) > 0 {
+		ws := make([]any, len(t.Warnings))
+		for i, w := range t.Warnings {
+			ws[i] = map[string]any{"code": w.Code, "pointer": w.Pointer, "detail": w.Detail}
+		}
+		rec["warnings"] = ws
+	}
+	return nil
 }
 
 // mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is model.ErrAsRule, which core
@@ -109,29 +121,30 @@ func (j *Judge) mayCreate(ctx context.Context, req model.Request, rec map[string
 	return err
 }
 
-// checkVersion checks the table of the version rec against the resources of the app, as the table of its decision, which it returns.
-func (j *Judge) checkVersion(ctx context.Context, rec map[string]any) (map[string]any, error) {
+// checkVersion checks the table of the version rec against the resources of the app, as the table of its decision, which it returns
+// with the table read.
+func (j *Judge) checkVersion(ctx context.Context, rec map[string]any) (map[string]any, DecisionTable, error) {
 	id, _ := rec["decision_id"].(string)
 	dec, found, err := model.ReaderFrom(ctx).Get(ResDecision, id)
 	if err != nil {
-		return nil, err
+		return nil, DecisionTable{}, err
 	}
 	if !found {
-		return nil, errors.New("decision_id: no such decision")
+		return nil, DecisionTable{}, errors.New("decision_id: no such decision")
 	}
 	raw, err := json.Marshal(rec["table"])
 	if err != nil {
-		return nil, err
+		return nil, DecisionTable{}, err
 	}
 	resource, _ := dec["resource"].(string)
-	_, err = CheckDecisionTable(j.cat, resource, raw)
-	return dec, err
+	t, err := CheckDecisionTable(j.cat, resource, raw)
+	return dec, t, err
 }
 
 // activateSteps is the activation: a table the app no longer reads is refused; else the version in force is retired and the decision
 // names this one. The two writes are queued: they run after the move is judged (by the table in force before it) and stored.
 func (j *Judge) activateSteps(ctx context.Context, req model.Request, rec map[string]any) error {
-	dec, err := j.checkVersion(ctx, rec)
+	dec, _, err := j.checkVersion(ctx, rec)
 	if err != nil {
 		return err
 	}
