@@ -7,11 +7,11 @@ flows; nothing runs them yet. Experimental.
 
 ```go
 schemas, err := flow.Schemas(schema.All) // the app's schemas and the module's; the catalogue of the app is what a definition is checked against
-z0.Run(schemas, append(flow.Options(), policy.Options(...)...)...)
+z0.Run(schemas, flow.Options()...) // with the decision tables of contrib/policy: see examples/flow
 ```
 
 The module has no SQL of its own and no rule: its resources are closed until a policy engine (`contrib/policy`) rules them, and the moves
-`publish`, `activate`, `renew` and `adopt` are refused (closed, never open) where no engine judges `flow_version`. Who may do each is the rows of the policy in force.
+`publish`, `activate`, `renew` and `adopt` are closed (403, never open) while no rule judges `flow_version`. Who may do each is the rows of the policy in force.
 `flow.Schemas` refuses an app schema that has one of the module's names, and one catalogue is held per process.
 
 ## The resources
@@ -87,11 +87,10 @@ The same function runs at create, at `publish` and at `activate`.
   where the setting has no override; register the setting with `flow.Options()`).
 - **renew** (`active`): the same actor that published, with a fresh request, re-stamps the token kind, the request and the expiry from the token they hold now; `published_by` stays. A renewal never widens: `scopes` and
   `published_scopes` are what they were, within what the renewing token holds (a scope regained since is not added), and a catalogue that changed what the version calls refuses it (`catalogue_changed`). A publisher whose token held a wildcard scope and who renews with explicit scopes ends with `scopes` empty (the stored wildcard is not held by the new token): the version fails closed at the step, and a new version restores it. Anyone else is told to adopt. The move has no state of its own, so each renewal flips the field `renewal` between `a` and `b`: send either.
-- **adopt** (`published` or `active`): another person takes the version over: a new draft of the flow with the same definition and `adopted_from` set. They publish it (the stamps are theirs) and activate it. The adopter is the only writer the core records of the copy, so the copy carries `adopted_from_authors`
-  (every writer of the version it was taken from, its moves included: the publisher, the activator and earlier adopters, as `actor` and `via`, and, for a copy of a copy, the whole chain; set by the module, never by a body): a row on `$request.writers` counts them as writers of the copy, so
-  where a table asks the activation to be apart from the writers, neither the author nor the adopter nor anyone who approved the source activates it. This fails closed: a copy needs a person who touched none of its chain. `apart` separates the recorded writers, not the origin of the text: a definition pasted into a new draft is written by whoever pastes it. The version
+- **adopt** (`published` or `active`): another person takes the version over: a new draft of the flow with the same definition and `adopted_from` set. They publish it (the stamps are theirs) and activate it. The adopter is the only writer the core records of the copy; the copy also carries `adopted_from_authors`
+  (every writer of the version it was taken from, its moves included: the publisher, the activator and earlier adopters, as `actor` and `via`, and, for a copy of a copy, the whole chain; set by the module, never by a body). **No row reads it yet**: the rows read only the writers the core records (`$request.writers`), so until 15.8 (hub docs/deferred.md; policy draft question Q4) the adopted copy has no separation from the authors of its source, only from its own writers (the adopter and whoever wrote the copy): a person who wrote or approved the source can activate the copy. `apart` separates the recorded writers, not the origin of the text: a definition pasted into a new draft is written by whoever pastes it. The version
   taken keeps its stamps and definition; only the field `adoption` flips between `a` and `b`.
-- **retire** (`active`) and **discard** (`draft`) take authority away. Like every move of the module they are judged by the rows of the tables in force (`flow.retire`, `flow.discard`); an activation retires the previous head, and the engine judges that write as `flow.retire`, so rows that list `flow.activate` without `flow.retire` refuse every activation over a head.
+- **retire** (`active`) and **discard** (`draft`) take authority away. Like every move of the module they are judged by the rows of the tables in force (a row names the move `retire` or `discard`).
 - **resolve** (a task, `open` to `resolved`): `reason` is required (1 to 500 characters; `reason_required`); `resolved_by` and `resolved_at` are the request's.
 - **a connection a version names** is bound to it at publish, so the people who may write a connection row cannot change what an approved flow does. Deleting a connection that a version names is not refused here:
   the run of a version re-checks the binding (the same id and hash) before it sends to the connection, and a changed connection parks the run (a later release).
