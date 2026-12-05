@@ -1,0 +1,165 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package apptest
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// stepUpVerify is verify, and four tokens of ann: pwd a password login an hour old, mfa a fresh login with a second factor, key a key
+// (amr NULL) and cc a client_credentials token (amr empty).
+func stepUpVerify(ctx context.Context, tok string) (z0.Principal, error) {
+	now := time.Now()
+	claims, ok := map[string]map[string]any{
+		"pwd": claimsOf(now.Add(-time.Hour), "pwd"),
+		"mfa": claimsOf(now, "pwd", "otp", "mfa"),
+		"key": {"token_kind": "key"},
+		"cc":  {"token_kind": "access", "amr": []string{}},
+	}[tok]
+	if !ok {
+		return verify(ctx, tok)
+	}
+	return z0.Principal{Actor: "ann", Kind: z0.KindPerson, Scopes: allScopes, Audience: []string{aud}, Claims: claims}, nil
+}
+
+// stepUpApp is the app of refunds under the real judge over store, seeded for the owner ann; the decision of refunds made.
+type stepUpApp struct {
+	decisionsAPI
+	refunds string
+}
+
+func newStepUp(t *testing.T, store string) stepUpApp {
+	t.Helper()
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners("ann"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts = append(opts, z0.WithAuth(aud, stepUpVerify, "https://idp.test"))
+	if store == "memory" {
+		opts = append(opts, z0.InMemory())
+	} else {
+		emptyPG(t, "testdata/schema_decisions.sql")
+	}
+	app, err := z0.New(schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	a := stepUpApp{decisionsAPI: decisionsAPI{t, ts.URL}}
+	a.refunds = a.decision("refunds-access", "refund")
+	return a
+}
+
+// rules puts in force a table of refunds of rows.
+func (a stepUpApp) rules(rows ...string) {
+	a.t.Helper()
+	v := a.want(201, "POST", "/decision_versions", versionOf(a.refunds, permTable("", strings.Join(rows, ","))))["id"].(string)
+	a.want(200, "POST", "/decision_versions/"+v+"/activate", "")
+}
+
+// challenged demands the 401 of a step-up for tok, with the row, and the challenge header that asks for acr ("" none) and max_age.
+func (a stepUpApp) challenged(tok, method, path, body, row, acr, maxAge string) {
+	a.t.Helper()
+	hdr := []string{}
+	if method == "PATCH" {
+		_, _, h := send(a.t, "mfa", "GET", a.url+path, "")
+		hdr = []string{"If-Match", h.Get("ETag")}
+	}
+	code, got, h := send(a.t, tok, method, a.url+path, body, hdr...)
+	ch := h.Get("WWW-Authenticate")
+	if code != 401 || !strings.Contains(got, `"code":"insufficient_user_authentication"`) || !strings.Contains(got, `"decision":"refunds-access"`) ||
+		!strings.Contains(got, `"row":"`+row+`"`) || !strings.HasPrefix(ch, `Bearer error="insufficient_user_authentication"`) ||
+		strings.Contains(ch, "acr_values") != (acr != "") || !strings.Contains(ch, acr) || strings.Contains(ch, "max_age") != (maxAge != "") ||
+		maxAge != "" && !strings.Contains(ch, `max_age="`+maxAge+`"`) {
+		a.t.Fatalf("%s %s %s: want the challenge of row %s (acr %q, max_age %q), got %d %s %s", tok, method, path, row, acr, maxAge, code, ch, got)
+	}
+}
+
+// plain demands a 403 with code and no challenge.
+func (a stepUpApp) plain(tok, method, path, code string) {
+	a.t.Helper()
+	status, got, h := send(a.t, tok, method, a.url+path, "")
+	if status != 403 || !strings.Contains(got, `"code":"`+code+`"`) || strings.Contains(h.Get("WWW-Authenticate"), "insufficient_user_authentication") {
+		a.t.Fatalf("%s %s %s: want a plain 403 %s, got %d %s %s", tok, method, path, code, status, h.Get("WWW-Authenticate"), got)
+	}
+}
+
+const mfaACR = "http://schemas.openid.net/pape/policies/2007/06/multi-factor"
+
+var (
+	everyAction = row("all", "allow", actionIn(crud))
+	needMFA  = row("mfa", "deny", `{"field":"$request.amr","lacks":"mfa"}`)
+	fresh    = row("fresh", "allow", `{"field":"$request.auth_age","lte":300}`)
+)
+
+// 15.7 S18, the laws of Z0laws StepUp over HTTP on both stores, for a row on the request alone: challenge_iff_lift (a refusal the
+// stronger login lifts is the 401 that asks for it, one that nothing lifts the 403), challenge_lifts (the login asked is let in),
+// reask_pure (the challenged write stores nothing) and no_amr_no_challenge (a key, a client_credentials token, an undetermined row).
+func TestStepUpARowOnTheRequestChallengesListGetAndWrites(t *testing.T) {
+	for _, store := range stores() {
+		t.Run(store, func(t *testing.T) {
+			a := newStepUp(t, store)
+			a.rules(everyAction)
+			id := a.want(201, "POST", "/refunds", `{"amount":50}`)["id"].(string)
+
+			a.rules(needMFA, everyAction)
+			for _, p := range []string{"/refunds", "/refunds/" + id} {
+				a.challenged("pwd", "GET", p, "", "mfa", mfaACR, "")
+				a.by("mfa", 200, "GET", p, "")
+			}
+			a.challenged("pwd", "POST", "/refunds", `{"amount":7}`, "mfa", mfaACR, "")
+			if n := len(a.by("mfa", 200, "GET", "/refunds", "")["items"].([]any)); n != 1 {
+				t.Fatalf("the challenged create stored a record: %d", n)
+			}
+			a.by("mfa", 201, "POST", "/refunds", `{"amount":7}`)
+			a.plain("cc", "GET", "/refunds", "forbidden")     // amr empty: the deny row fires, no login to step up
+			a.plain("key", "GET", "/refunds", "undetermined") // amr NULL: the deny row is undetermined, never a challenge
+
+			a.rules(fresh)
+			a.challenged("pwd", "GET", "/refunds", "", "default", "", "0")
+			a.by("mfa", 200, "GET", "/refunds", "")
+			a.plain("key", "GET", "/refunds", "forbidden")
+			a.plain("cc", "GET", "/refunds", "forbidden")
+
+			a.rules(row("list-only", "allow", actionIn(`"list"`)))
+			a.plain("pwd", "GET", "/refunds/"+id, "forbidden") // no login lifts it
+		})
+	}
+}
+
+// challenge_where_row_shows: a row on a record field is a filter: the record it hides is absent from a list and a get of it is 404, with
+// no challenge; a write the re-ask lifts on a record the caller reads is the 401 with the row.
+func TestStepUpARowOnTheRecordFiltersAndAWriteIsChallenged(t *testing.T) {
+	for _, store := range stores() {
+		t.Run(store, func(t *testing.T) {
+			a := newStepUp(t, store)
+			a.rules(everyAction)
+			small := a.want(201, "POST", "/refunds", `{"amount":50}`)["id"].(string)
+			big := a.want(201, "POST", "/refunds", `{"amount":500}`)["id"].(string)
+
+			a.rules(row("small", "allow", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","lte":100}]}`),
+				row("big", "allow", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","gt":100},{"field":"$request.amr","has":"mfa"}]}`),
+				row("edit", "allow", `{"all":[`+actionIn(`"patch","update"`)+`,{"field":"$request.amr","has":"mfa"}]}`))
+			if items := a.by("pwd", 200, "GET", "/refunds", "")["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != small {
+				t.Fatalf("pwd lists %v, want the small one", items)
+			}
+			if items := a.by("mfa", 200, "GET", "/refunds", "")["items"].([]any); len(items) != 2 {
+				t.Fatalf("mfa lists %v, want both", items)
+			}
+			if code, got, h := send(t, "pwd", "GET", a.url+"/refunds/"+big, ""); code != 404 || h.Get("WWW-Authenticate") != "" {
+				t.Fatalf("a get of the hidden record: %d %s %s", code, h.Get("WWW-Authenticate"), got)
+			}
+			a.challenged("pwd", "PATCH", "/refunds/"+small, `{"amount":60}`, "default", mfaACR, "")
+			a.by("mfa", 200, "PATCH", "/refunds/"+small, `{"amount":60}`)
+		})
+	}
+}
