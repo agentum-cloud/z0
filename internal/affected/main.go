@@ -48,11 +48,11 @@ var treeReaders = []string{"cmd/z0", "internal/affected", "internal/generate", "
 // cmd/z0 generate), which go list cannot see as imports.
 var moduleRuns = map[string][]string{"contrib/identity": {"cmd/z0", "internal/generate"}}
 
-// all reports a change that can alter every test: the module files of the root, the gate itself, and the compose files that start the
-// PostgreSQL and the PgBouncer of the tests.
+// all reports a change that can alter every test or every lint: the module files of the root, the gate itself, the lint config (one file
+// for every module), and the compose files that start the PostgreSQL and the PgBouncer of the tests.
 func all(f string) bool {
 	b := path.Base(f)
-	return f == "go.mod" || f == "go.sum" || f == "bin/check" || strings.HasPrefix(b, "compose.") || strings.HasPrefix(b, "docker-compose.")
+	return f == "go.mod" || f == "go.sum" || f == "bin/check" || f == ".golangci.yml" || strings.HasPrefix(b, "compose.") || strings.HasPrefix(b, "docker-compose.")
 }
 
 // owner is the longest directory of dirs that holds f (a file of a directory that is not a package belongs to the package above it);

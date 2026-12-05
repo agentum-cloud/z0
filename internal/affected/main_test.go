@@ -108,6 +108,7 @@ func TestSelect(t *testing.T) {
 		{"go.sum", "go.sum", "", allMods},
 		{"the gate", "bin/check", "", allMods},
 		{"a compose file", "examples/identity/compose.yaml", "", allMods},
+		{"the lint config (read by every module)", ".golangci.yml", "", allMods},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			runP, skipP, runM, skipM := Select(strings.Fields(c.changed), fakePkgs, fakeMods)
