@@ -239,6 +239,22 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	switch {
 	case !ok || w.check:
 		return model.Cond{}
+	case listed && isVia(n.Vals[0]):
+		members := w.viaList()
+		switch {
+		case len(members) == 0: // in [] is FALSE and not_in [] TRUE, a NULL left too (Cond3 inVia): never the NULL of a list not computed
+			return model.CondTri(tri(n.Op == model.NotIn))
+		case left != nil:
+			return compare(column, left, n.Op, members)
+		}
+		ids := make([]any, len(members)) // a column: the atom of a list of literals (Cond3 via_slot_agrees)
+		for i, m := range members {
+			ids[i] = m.Value
+		}
+		if n.Op == model.NotIn {
+			return model.CondNotIn(column, ids...)
+		}
+		return model.CondIn(column, ids...)
 	case listed && vals[0] == &failed:
 		return model.CondTri(model.TriUnknown)
 	case listed:
@@ -293,10 +309,40 @@ func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) 
 	return model.CondExpr(column, left, op, args...)
 }
 
+// isVia says v is {"ref": "$actor.via"}, the one list an in reads that is no input.
+func isVia(v Value) bool { return v.Kind == Ref && v.Slot == actorSlot && v.Field == "via" }
+
+// viaList is $actor.via as the list of an in or a not_in (Cond3 inVia): the ids of the agents the request came through, as constants.
+// It is never NULL: [] when the request came through none and when there is no actor (has and lacks read the same field as a set, NULL
+// with no actor). The count at save (Env.Worst) binds it as one member: [] folds the atom to a constant, which keeps fewer nodes.
+func (w *walker) viaList() []*model.Expr {
+	var ids []string
+	switch x := w.slots[actorSlot].Rec["via"].(type) {
+	case []string:
+		ids = x
+	case []any:
+		for _, v := range x {
+			s, _ := v.(string)
+			ids = append(ids, s)
+		}
+	}
+	if w.worst {
+		ids = []string{noRecordID}
+	}
+	out := make([]*model.Expr, len(ids))
+	for i, id := range ids {
+		out[i] = constant(model.Types[model.String].Name, id)
+	}
+	return out
+}
+
 // listRef reads the right side of an in that is {"ref": "$input.x"}: a list input, or one that cannot be computed (declared later,
-// or refused).
+// or refused); or {"ref": "$actor.via"}, a list of strings.
 func (w *walker) listRef(v Value) (operand, bool) {
 	var o operand
+	if _, declared := w.slots[actorSlot]; declared && isVia(v) {
+		return operand{kind: model.Types[model.String].Name, list: true}, true
+	}
 	if w.isInput(v.Slot) {
 		var ok bool
 		if o, ok = w.exprRef(v, Field{}); !ok {
@@ -308,7 +354,7 @@ func (w *walker) listRef(v Value) (operand, bool) {
 	}
 	w.f.push("ref")
 	defer w.f.pop()
-	w.f.add(FaultNotScalar, "%q is not a list input", cut(v.RefText(), maxTokenLen))
+	w.f.add(FaultNotScalar, "%q is not a list input nor $actor.via", cut(v.RefText(), maxTokenLen))
 	return o, false
 }
 

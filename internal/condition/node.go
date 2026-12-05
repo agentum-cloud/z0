@@ -328,8 +328,8 @@ func (b *builder) atom(mem []Member) (a Atom, ok bool) {
 	if op.Value.Kind == ObjectValue && len(op.Value.Members) == 1 && op.Value.Members[0].Name == "ref" {
 		switch v := b.ref(op.Value.Members[0].Value); {
 		case v.Kind != Ref: // the fault is recorded
-		case v.Slot != InputSlot:
-			b.f.add(FaultWrongType, "%s takes a list, or a ref to a list input", a.Op)
+		case v.Slot != InputSlot && !isVia(v):
+			b.f.add(FaultWrongType, "%s takes a list, a ref to a list input, or $actor.via", a.Op)
 		default:
 			v.List = true
 			a.Vals = []Value{v}
