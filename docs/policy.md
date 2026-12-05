@@ -698,8 +698,8 @@ What some rows must say, because the code asks them:
   loopback; elsewhere it refuses to start unless `Z0_ALLOW_NO_SIGN_IN=1` says so (the start check of "Closed by default" asks the rows).
 - **Confirm by a person.** A row that wants a person who acts for themselves tests both the kind (`person`) and `$actor.direct` true,
   so a person acting through an agent, an agent, a service and a request with no actor are each refused. A kind row is not a proof of
-  sign-in (see "What a rule sees of the request"). See "The decision moves of other modules" below.
-- **The reveal row.** An app that holds the settings resource has a deny row on `setting`: a record whose `redacted` is true is
+  sign-in (see "What a rule sees of the request").
+- **The reveal row** (an example the app writes, `examples/settings-approval`; no start check asks for it). An app that holds the settings resource and wants a Redacted value read only with a scope adds a deny row on `setting`: a record whose `redacted` is true is
   refused to a request whose token lacks the scope `settings:reveal` (a request with no token included). The app declares the scopes
   the rows test with `policy.WithScopes("settings:read", "settings:update", "settings:reveal")`; a catalogue without one refuses the
   version when it is saved. The column `redacted` is kept by the module (never by a client): the declaration of the key as of the last
