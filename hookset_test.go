@@ -73,6 +73,12 @@ func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
 	if c, b := asUser(a, "", "PATCH", "/stampeds/"+id, `{"name":"y"}`, "If-Match", `"1"`); c != 200 || !strings.Contains(b, `"serial":"S-1"`) {
 		t.Errorf("patch of the name: %d %s, want 200 with the serial kept", c, b)
 	}
+	if c, b := asUser(a, "", "PUT", "/stampeds/"+id, `{"name":"z"}`, "If-Match", `"2"`); c != 200 || !strings.Contains(b, `"serial":"S-1"`) {
+		t.Errorf("replace that leaves serial out: %d %s, want 200 with the serial kept", c, b)
+	}
+	if c, b := asUser(a, "", "PUT", "/stampeds/"+id, `{"name":"z","serial":"other"}`, "If-Match", `"3"`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("replace naming another serial: %d %s, want 400 generated", c, b)
+	}
 	for _, s := range []Interface{HookSetNoHook{}, HookSetOptional{}} {
 		if _, err := New([]Interface{s}, InMemory()); err == nil || !strings.Contains(err.Error(), "HookSet") {
 			t.Errorf("%T: %v, want a refusal that names HookSet", s, err)

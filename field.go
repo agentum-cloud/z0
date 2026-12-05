@@ -231,7 +231,8 @@ func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional =
 // body of a create is not held to the field before the hook, and a body that names it is 400 invalid_record, code generated (it is
 // read-only in the OpenAPI document); after the hook it is required as any field, so a hook that leaves it out is the usual 400. Its
 // column is NOT NULL: it cannot be Optional or have a Default (a field that can be empty, or has a default, needs no HookSet), and a
-// resource that has a HookSet field has a Hook. A replace or a patch leaves it as it is stored. Experimental.
+// resource that has a HookSet field has a Hook. A replace or a patch that leaves it out keeps the stored value (a replace is not refused
+// as required); one that names another value is 400 generated. Experimental.
 func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
 
 // Default is the value a create or an update gives the field when the body has none.
