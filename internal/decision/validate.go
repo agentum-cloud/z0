@@ -1,14 +1,15 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package policy
+package decision
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // MaxConditions, MaxAggregates and MaxDepth are the bounds of the scope one resource compiles to (a scope tree of core is 64
@@ -21,24 +22,24 @@ const (
 )
 
 // checkTable is the check of the inputs and the rows of one table of res.
-func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
+func checkTable(f *faults, cat app, res model.Resource, t Table, tp string) {
 	env := withRelated(facts{}.env(res), cat, t.Inputs)
 	for _, rel := range aggregated(decoded(t.Inputs)) {
-		if _, ok := cat[rel]; !ok {
+		if _, ok := cat.rs[rel]; !ok {
 			f.add(tp+"/inputs", FaultUnknownName, "the app has no resource %q to read", rel)
 		}
 	}
-	decl := z0.Decl{}
+	decl := map[string][]condition.Field{}
 	for name, s := range env.Slots {
 		decl[name] = s.Fields
 	}
-	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi z0.FieldInfo) bool { return fi.Name == handlerRef })
-	var inputs []z0.Input
+	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi condition.Field) bool { return fi.Name == handlerRef })
+	var inputs []condition.Input
 	if t.Inputs != nil {
 		var err error
-		if inputs, err = z0.ParseInputs(t.Inputs); err == nil {
-			var probe z0.Condition // the inputs are checked once, with a condition that reads none of them
-			if probe, err = z0.ParseCondition([]byte(`{"field":"$request.action","eq":"get"}`)); err == nil {
+		if inputs, err = condition.ParseInputs(t.Inputs); err == nil {
+			var probe condition.Node // the inputs are checked once, with a condition that reads none of them
+			if probe, err = condition.ParseNode([]byte(`{"field":"$request.action","eq":"get"}`)); err == nil {
 				err = probe.Check(decl, inputs...)
 			}
 		}
@@ -50,14 +51,14 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 	for j, r := range t.Rows {
 		rp := fmt.Sprintf("%s/rows/%d", tp, j)
 		for k, name := range r.Then.Fields {
-			if fl, ok := res.Fields[name]; !ok || fl.System {
+			if fl, ok := res.Field(name); !ok || fl.Secret || slices.Contains(stamps, name) {
 				f.add(fmt.Sprintf("%s/then/fields/%d", rp, k), FaultUnknownName, "%q is no field of %s a patch may set", name, t.Resource)
 			}
 		}
 		if r.When == nil {
 			continue
 		}
-		c, err := z0.ParseCondition(r.When)
+		c, err := condition.ParseNode(r.When)
 		if err == nil {
 			err = c.Check(decl, inputs...)
 		}
@@ -70,7 +71,7 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 
 // checkAtom is what the shared check does not know: the closed domains and names of the app. A name outside them would leave a deny row
 // that never fires.
-func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr string) {
+func checkAtom(f *faults, cat app, res model.Resource, a map[string]any, ptr string) {
 	if _, ok := a["exists"]; ok {
 		f.add(ptr, FaultBadValue, "a row reads no other record: read it in an input")
 		return
@@ -84,18 +85,18 @@ func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr str
 	var domain []string
 	switch field {
 	case "$request.action":
-		domain = slices.DeleteFunc(slices.Clone(res.Actions), func(a string) bool { return a == "read" }) // "read" is the name of a case, never of a request
+		domain = slices.DeleteFunc(actions(res), func(a string) bool { return a == "read" }) // "read" is the name of a case, never of a request
 	case "$request.kind":
 		domain = Kinds
 	case "$request.token":
 		domain = TokenKinds
 	case "$request.scopes":
-		domain = cat.Scopes()
+		domain = cat.scopeNames()
 	case "$request.amr": // an open string: core names no method of a login (docs/deferred.md)
 		return
 	default:
-		name := strings.TrimPrefix(strings.TrimPrefix(field, "$old."), "$new.")
-		domain = res.Fields[name].Enum
+		fl, _ := res.Field(strings.TrimPrefix(strings.TrimPrefix(field, "$old."), "$new."))
+		domain = fl.Enum
 	}
 	if domain == nil && field != "$request.scopes" {
 		return
@@ -152,14 +153,37 @@ func b2i(b bool) int {
 	return 0
 }
 
-// fieldInfos are the fields of a resource as a condition is checked against them.
-func fieldInfos(r Resource) []z0.FieldInfo {
-	out := make([]z0.FieldInfo, 0, len(r.Fields))
-	for _, fl := range r.Fields {
-		out = append(out, z0.FieldInfo{Name: fl.Name, Kind: fl.Kind, Enum: len(fl.Enum) > 0, Scale: fl.Scale, Target: fl.Target})
+// FieldsOf lists the fields of r as a condition reads them: its vocabulary (the system columns, then the declared fields and the edges;
+// a JSON field with its kind and no comparison), and last the Secrets, each marked Secret, so a condition that names one is refused as
+// secret_field and not as an unknown field.
+func FieldsOf(r model.Resource) []condition.Field {
+	var out []condition.Field
+	for _, v := range r.Vocabulary() {
+		f, _ := r.Field(v.Name) // the zero Field for a system column, which has no scale
+		out = append(out, condition.Field{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale, Target: f.Target})
 	}
-	for _, name := range r.Secrets {
-		out = append(out, z0.FieldInfo{Name: name, Kind: "string", Secret: true})
+	for _, f := range r.Fields {
+		if f.Secret {
+			out = append(out, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: true})
+		}
 	}
 	return out
+}
+
+// kindOf is the kind of the field name of r as a condition reads it, "" for none.
+func kindOf(r model.Resource, name string) string {
+	for _, f := range FieldsOf(r) {
+		if f.Name == name {
+			return f.Kind
+		}
+	}
+	return ""
+}
+
+// actions are the names a row may test for an action of r: every operation, "read", and the actions it declares that are no
+// operation (POST /decisions/{id}/evaluate).
+func actions(r model.Resource) []string {
+	out := append(r.Actions(), r.ScopeActions...)
+	slices.Sort(out)
+	return slices.Compact(out)
 }

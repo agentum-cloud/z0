@@ -120,7 +120,7 @@ var ErrNoWriter = model.ErrNoWriter
 
 var ErrStale = model.ErrStale
 
-var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
+var ErrUngoverned = dec.ErrUngoverned
 
 type Event = model.Event
 
@@ -511,6 +511,8 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option
 func WithBasePath(path string) Option
 
 func WithCrossOrigin(paths ...string) Option
+
+func WithDecisionTables(owners []string, seedFile string, scopes ...string) Option
 
 func WithDocs(fragment []byte) Option
 

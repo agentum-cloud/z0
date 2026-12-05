@@ -1,11 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package policy
+package decision
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -13,19 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// tri is a three-valued answer, as SQL's: a condition on a NULL is unknown. An allow row matches when it is true; a deny row fires
-// when it is not false, so a deny row that cannot be judged denies (closed by default). The one judge is the binder and the
-// evaluator of core: a row is its [z0.Condition].
-type tri int8
-
-const (
-	triFalse tri = iota
-	triUnknown
-	triTrue
-)
+// A row is judged three-valued, as SQL's (model.Tri): a condition on a NULL is unknown. An allow row matches when it is true; a deny row
+// fires when it is not false, so a deny row that cannot be judged denies (closed by default). The one judge is the binder and the
+// evaluator of core: a row is its [condition.Node].
 
 // A Credential is what a request carries of its token, which a [z0.Request] does not: its kind and its scopes. Held is false for a request
 // with no token (a visitor, a request with no sign-in): then the token kind and the scopes are NULL. With a token the scopes are KNOWN, so a
@@ -40,22 +33,14 @@ type Credential struct {
 	AuthTime time.Time
 }
 
-// CredentialFrom reads the credential of the request from the [z0.Principal] of ctx: none without a Principal, else its scopes and the claims
-// token_kind, amr (a []string) and auth_time (an int64, Unix seconds). Those are the Go types contrib/identity sets: the claims of an outside
-// token, decoded from JSON, have other types ([]any, float64) and read as NULL.
-func CredentialFrom(ctx context.Context) Credential {
-	p, ok := z0.PrincipalFrom(ctx)
-	if !ok {
-		return Credential{}
-	}
-	return credentialOf(p)
-}
-
-func credentialOf(p z0.Principal) Credential {
-	cr := Credential{Held: true, Scopes: p.Scopes}
-	cr.Kind, _ = p.Claims["token_kind"].(string)
-	cr.AMR, _ = p.Claims["amr"].([]string)
-	if t, ok := p.Claims["auth_time"].(int64); ok {
+// CredentialOf is the credential of a token of scopes and claims: the claims token_kind, amr (a []string) and auth_time (an int64, Unix
+// seconds). Those are the Go types contrib/identity sets: the claims of an outside token, decoded from JSON, have other types ([]any,
+// float64) and read as NULL.
+func CredentialOf(scopes []string, claims map[string]any) Credential {
+	cr := Credential{Held: true, Scopes: scopes}
+	cr.Kind, _ = claims["token_kind"].(string)
+	cr.AMR, _ = claims["amr"].([]string)
+	if t, ok := claims["auth_time"].(int64); ok {
 		cr.AuthTime = time.Unix(t, 0)
 	}
 	return cr
@@ -81,7 +66,7 @@ type facts struct {
 	old, new            map[string]any // $old and $new: the record before and after the write
 }
 
-func factsOf(req z0.Request, res Resource, cr Credential) facts {
+func factsOf(req model.Request, cr Credential) facts {
 	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
@@ -106,11 +91,11 @@ func factsOf(req z0.Request, res Resource, cr Credential) facts {
 		// every key of either record, not only the catalogue's: a key the catalogue lacks (added since it was read, a hook's, a
 		// differently cased one) that changes is a field no row names, so a row that lists fields does not match (closed)
 		for name := range req.Old {
-			f.addChanged(res, name, req)
+			f.addChanged(name, req)
 		}
 		for name := range req.New {
 			if _, both := req.Old[name]; !both {
-				f.addChanged(res, name, req)
+				f.addChanged(name, req)
 			}
 		}
 		slices.Sort(f.changed)
@@ -121,8 +106,8 @@ func factsOf(req z0.Request, res Resource, cr Credential) facts {
 // stamps are what z0 sets itself on a record: a write never changes them by choosing, and no row names them.
 var stamps = []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via", "deleted_at", "deleted_by"}
 
-func (f *facts) addChanged(res Resource, name string, req z0.Request) {
-	if fl, known := res.Fields[name]; (known && fl.System) || slices.Contains(stamps, name) {
+func (f *facts) addChanged(name string, req model.Request) {
+	if slices.Contains(stamps, name) {
 		return
 	}
 	if !reflect.DeepEqual(req.Old[name], req.New[name]) {
@@ -133,7 +118,7 @@ func (f *facts) addChanged(res Resource, name string, req z0.Request) {
 // env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
 // NULL. $old and $new are the record before and after the write; $actor.writer and
 // $actor.writer_via are the actor and the agent behind them, as $request.writers is asked for each.
-func (f facts) env(res Resource) z0.Env {
+func (f facts) env(res model.Resource) condition.Env {
 	actor := map[string]any{"present": f.present}
 	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
 	if f.handler != "" {                                                                                                                  // the reference is NULL for none
@@ -170,51 +155,25 @@ func (f facts) env(res Resource) z0.Env {
 			request["auth_age"] = int64(at.Sub(f.authTime) / time.Second)
 		}
 	}
-	field := func(name, kind string) z0.FieldInfo { return z0.FieldInfo{Name: name, Kind: kind} }
-	return z0.Env{At: at, Slots: map[string]z0.Slot{
-		z0.SubjectSlot: {Fields: fieldInfos(res)},
-		"old":          {Fields: fieldInfos(res), Rec: f.old},
-		"new":          {Fields: fieldInfos(res), Rec: f.new},
-		"actor": {Rec: actor, Fields: []z0.FieldInfo{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
+	field := func(name, kind string) condition.Field { return condition.Field{Name: name, Kind: kind} }
+	return condition.Env{At: at, Slots: map[string]condition.Slot{
+		condition.Subject: {Fields: FieldsOf(res)},
+		"old":             {Fields: FieldsOf(res), Rec: f.old},
+		"new":             {Fields: FieldsOf(res), Rec: f.new},
+		"actor": {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("direct", "bool"), field("via", "[]string"),
 			field("writer", "string"), field("writer_via", "string")}},
-		"request": {Rec: request, Fields: []z0.FieldInfo{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
+		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"), field("internal", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int")}},
 	}}
 }
 
 // withRelated adds the declared fields of every resource the inputs aggregate.
-func withRelated(env z0.Env, cat Catalogue, inputs json.RawMessage) z0.Env {
+func withRelated(env condition.Env, cat app, inputs json.RawMessage) condition.Env {
 	for _, rel := range aggregated(decoded(inputs)) {
-		env.Slots[z0.ExistsSlot(rel)] = z0.Slot{Fields: fieldInfos(cat[rel])}
+		env.Slots[condition.ExistsSlot(rel)] = condition.Slot{Fields: FieldsOf(cat.rs[rel])}
 	}
 	return env
-}
-
-// null is the constant NULL of a bound condition, which no constructor of a [z0.Filter] writes: it is asked of the binder.
-var null = func() z0.Filter {
-	c, err := z0.ParseCondition([]byte(`{"field":"$actor.id","eq":""}`))
-	if err != nil {
-		panic(err)
-	}
-	f, err := c.Bind(facts{}.env(Resource{}))
-	if err != nil {
-		panic(err)
-	}
-	return f
-}()
-
-// constant reads a bound condition that is TRUE, FALSE or NULL; ok is false for one a record decides.
-func constant(f z0.Filter) (v tri, ok bool) {
-	switch {
-	case reflect.DeepEqual(f, z0.All()):
-		return triTrue, true
-	case reflect.DeepEqual(f, z0.Any()):
-		return triFalse, true
-	case reflect.DeepEqual(f, null):
-		return triUnknown, true
-	}
-	return triUnknown, false
 }
 
 // A verdict is the answer of [Table.eval]: Allow, and the keys of the rows that decided (the allow rows that matched, or the deny rows
@@ -229,19 +188,19 @@ type verdict struct {
 // no list). A condition on NULL is unknown: it fails an allow row and fires a deny row. rec is in the Record form, as a store gives it.
 // A row that reads an aggregate is judged on the stored record, which rd lists (rd may be nil when no row does). cr is the token of the
 // request (the zero Credential: none).
-func (t Table) eval(cat Catalogue, rd z0.Reader, req z0.Request, cr Credential, rec map[string]any) (verdict, error) {
+func (t Table) eval(cat app, rd model.Reader, req model.Request, cr Credential, rec map[string]any) (verdict, error) {
 	var a verdict
-	res := cat[t.Resource]
+	res := cat.rs[t.Resource]
 	if req.At.IsZero() { // as the compiled rule does
 		req.At = time.Now()
 	}
-	f := factsOf(req, res, cr)
+	f := factsOf(req, cr)
 	var allows, denies []string
 	given, free := map[string]bool{}, false
 	env := withRelated(f.env(res), cat, t.Inputs)
-	env.Slots["record"] = z0.Slot{Fields: fieldInfos(res), Rec: rec} // the record in hand: its fields are constants
+	env.Slots["record"] = condition.Slot{Fields: FieldsOf(res), Rec: rec} // the record in hand: its fields are constants
 	if t.Inputs != nil {
-		in, err := z0.ParseInputs(boundRefs(t.Inputs))
+		in, err := condition.ParseInputs(boundRefs(t.Inputs))
 		if err != nil {
 			return verdict{}, err
 		}
@@ -253,9 +212,9 @@ func (t Table) eval(cat Catalogue, rd z0.Reader, req z0.Request, cr Credential, 
 			return verdict{}, err
 		}
 		switch {
-		case r.Then.Effect == deny && v != triFalse:
+		case r.Then.Effect == deny && v != model.TriFalse:
 			denies = append(denies, r.Key)
-		case r.Then.Effect == allow && v == triTrue:
+		case r.Then.Effect == allow && v == model.TriTrue:
 			allows = append(allows, r.Key)
 			free = free || !r.Then.HasFields
 			for _, name := range r.Then.Fields {
@@ -276,9 +235,9 @@ func (t Table) eval(cat Catalogue, rd z0.Reader, req z0.Request, cr Credential, 
 
 // rowTri judges the condition of a row on the record in hand: a field of the record is read as "$record.f", so the bind folds to a
 // constant, but for an aggregate, which asks rd whether the stored record meets the condition, and whether it meets its negation.
-func rowTri(env z0.Env, when json.RawMessage, resource string, rec map[string]any, rd z0.Reader) (tri, error) {
+func rowTri(env condition.Env, when json.RawMessage, resource string, rec map[string]any, rd model.Reader) (model.Tri, error) {
 	if when == nil {
-		return triTrue, nil
+		return model.TriTrue, nil
 	}
 	tree := decoded(when)
 	atoms(tree, func(a map[string]any) {
@@ -288,46 +247,46 @@ func rowTri(env z0.Env, when json.RawMessage, resource string, rec map[string]an
 	})
 	b, err := json.Marshal(tree)
 	if err != nil {
-		return triUnknown, err
+		return model.TriUnknown, err
 	}
-	cond, err := z0.ParseCondition(boundRefs(b))
+	cond, err := condition.ParseNode(boundRefs(b))
 	if err != nil {
-		return triUnknown, err
+		return model.TriUnknown, err
 	}
 	filter, err := cond.Bind(env)
 	if err != nil {
-		return triUnknown, err
+		return model.TriUnknown, err
 	}
-	if v, ok := constant(filter); ok {
+	if v, ok := model.ConstOf(filter); ok {
 		return v, nil
 	}
 	id, _ := rec["id"].(string)
 	if rd == nil || id == "" {
-		return triUnknown, errors.New("policy: an aggregate is judged on a stored record, with a reader")
+		return model.TriUnknown, errors.New("policy: an aggregate is judged on a stored record, with a reader")
 	}
 	return storedTri(rd, resource, id, filter)
 }
 
 // storedTri judges a bound condition on the stored record id.
-func storedTri(rd z0.Reader, resource, id string, filter z0.Filter) (tri, error) {
+func storedTri(rd model.Reader, resource, id string, filter model.Cond) (model.Tri, error) {
 	return triOn(onStored(rd, resource, id), filter)
 }
 
 // onStored says whether the stored record id meets a condition.
-func onStored(rd z0.Reader, resource, id string) func(z0.Filter) (bool, error) {
-	return func(f z0.Filter) (bool, error) {
-		rows, err := rd.List(resource, 1, f, z0.Eq("id", id))
+func onStored(rd model.Reader, resource, id string) func(model.Cond) (bool, error) {
+	return func(f model.Cond) (bool, error) {
+		rows, err := rd.List(resource, 1, f, model.CondEq("id", id))
 		return len(rows) > 0, err
 	}
 }
 
 // triOn judges a bound condition on one record: true when it meets it, false when it meets its negation, else unknown.
-func triOn(holds func(z0.Filter) (bool, error), filter z0.Filter) (tri, error) {
+func triOn(holds func(model.Cond) (bool, error), filter model.Cond) (model.Tri, error) {
 	if in, err := holds(filter); err != nil || in {
-		return triTrue, err
+		return model.TriTrue, err
 	}
-	if in, err := holds(z0.Unless(z0.All(), filter)); err != nil || in {
-		return triFalse, err
+	if in, err := holds(model.CondUnless(model.CondAll(), filter)); err != nil || in {
+		return model.TriFalse, err
 	}
-	return triUnknown, nil
+	return model.TriUnknown, nil
 }

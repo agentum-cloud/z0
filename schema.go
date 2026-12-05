@@ -73,6 +73,7 @@ func resources(schemas []Interface) ([]model.Resource, error) {
 	if len(schemas) == 0 {
 		return nil, errors.New("z0: no schema: pass the generated list, z0.New(schema.All)")
 	}
+	schemas = append(slices.Clone(schemas), coreSchemas...)
 	var rs []model.Resource
 	var own [][]error // the errors of each schema, so the output follows the order of the declarations
 	wheres := map[string]where{}

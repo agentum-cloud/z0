@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package policy
+package decision
 
 import (
 	"bytes"
@@ -12,12 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/agentum-cloud/z0"
 )
 
 // seedTables are the first permission tables of the three resources of [Decisions]; "@owners" stands for the ids of [WithOwners].
@@ -28,29 +27,19 @@ var seedTables []byte
 // seedVersion is what `policy force-activate` takes for a version: this engine only puts the seed's tables back.
 const seedVersion = "seed"
 
-// WithOwners names the actor ids the first tables of [Decisions] let manage the decision tables: they are put in force at start while the
-// app has no decision, and again by `policy force-activate`. Empty ids are dropped; with none left nothing is seeded. Experimental.
-func WithOwners(ids ...string) CatalogueOption {
-	return func(o *catalogueOptions) {
-		for _, id := range ids {
-			if strings.TrimSpace(id) != "" { // the actor id of nobody is empty: it owns nothing
-				o.owners = append(o.owners, id)
-			}
-		}
-	}
-}
+// Entry is what `policy force-activate` reports for the operator log: the action, the key, and the digests before and after.
+type Entry struct{ Action, Key, OldDigest, NewDigest string }
 
-// WithSeedFile names a file with the first permission tables of the app's own resources, for [Decisions]: a JSON list of
-// {"name","resource","table"}, one per resource, in which ["@owners"] stands for the ids of [WithOwners]. It is read at start, relative to
-// the working directory, only while the app has no decision, and after the module's own tables, so that a table it has for one of those
-// resources wins. A file that cannot be read or has a fault stops the start. Experimental.
-func WithSeedFile(path string) CatalogueOption {
-	return func(o *catalogueOptions) { o.seedFile = path }
+// Wiring is what the app serves of the decision tables until core does it itself: the first tables at start, `policy force-activate
+// seed`, POST /decisions/{id}/evaluate and its entry in /openapi.json.
+func (j *Judge) Wiring() (start func(ctx context.Context, tx pgx.Tx) error, force func(ctx context.Context, tx pgx.Tx, version, reason string) (Entry, error),
+	routes func(http.Handler) http.Handler, docs []byte) {
+	return j.Start, j.force, j.routes, evaluateDocs
 }
 
 // putTables puts the tables of file (the form of seeds/decisions.json) in force as new versions, in the transaction tx and as the system.
 // It returns the digest of what it wrote.
-func (j *judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason string) (string, error) {
+func (j *Judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason string) (string, error) {
 	owners, err := json.Marshal(j.owners)
 	if err != nil {
 		return "", err
@@ -75,7 +64,7 @@ func (j *judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason st
 			return "", fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
 		}
 		seen[t.Resource] = true
-		if _, err := checkDecisionTable(runningCatalogue(), t.Resource, t.Table); err != nil {
+		if _, err := checkDecisionTable(j.cat, t.Resource, t.Table); err != nil {
 			return "", fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
 		if err := putInForce(ctx, tx, t.Name, t.Resource, string(t.Table), reason); err != nil {
@@ -116,7 +105,7 @@ func putInForce(ctx context.Context, tx pgx.Tx, name, resource, table, reason st
 }
 
 // seed puts the first tables in force while the app has never had a decision; later starts leave what is there.
-func (j *judge) seed(ctx context.Context, tx pgx.Tx) error {
+func (j *Judge) seed(ctx context.Context, tx pgx.Tx) error {
 	var used bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM decisions)`).Scan(&used); err != nil || used {
 		return err
@@ -142,17 +131,17 @@ func (j *judge) seed(ctx context.Context, tx pgx.Tx) error {
 
 // force is `policy force-activate -reason TEXT seed`, the way back in of the operator: the seed's three tables become new versions in
 // force, whatever is in force now. Other tables stay.
-func (j *judge) force(ctx context.Context, tx pgx.Tx, version, reason string) (z0.OperatorEntry, error) {
+func (j *Judge) force(ctx context.Context, tx pgx.Tx, version, reason string) (Entry, error) {
 	if version != seedVersion {
-		return z0.OperatorEntry{}, fmt.Errorf("this engine puts the seed's tables back: the version is %q, not %q", seedVersion, version)
+		return Entry{}, fmt.Errorf("this engine puts the seed's tables back: the version is %q, not %q", seedVersion, version)
 	}
 	if len(j.owners) == 0 {
-		return z0.OperatorEntry{}, errors.New("no owner is named (policy.WithOwners): the seed's tables would let nobody in")
+		return Entry{}, errors.New("no owner is named (policy.WithOwners): the seed's tables would let nobody in")
 	}
 	digest, err := j.putTables(ctx, tx, seedTables, reason)
 	if err != nil {
-		return z0.OperatorEntry{}, err
+		return Entry{}, err
 	}
 	slog.Warn("policy: force-activate put the seed's tables back in force; they are managed by: " + strings.Join(j.owners, ", "))
-	return z0.OperatorEntry{Action: "policy.force_activate", Key: seedVersion, NewDigest: digest}, nil
+	return Entry{Action: "policy.force_activate", Key: seedVersion, NewDigest: digest}, nil
 }

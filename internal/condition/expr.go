@@ -39,13 +39,13 @@ func ParseInputs(data []byte) ([]Input, error) {
 	if !ok {
 		return nil, f.err()
 	}
-	if doc.k != kArr {
-		f.add(FaultWrongType, "inputs are a list, not %s", doc.k)
+	if doc.Kind != ArrayValue {
+		f.add(FaultWrongType, "inputs are a list, not %s", doc.Kind)
 		return nil, f.err()
 	}
 	b := builder{f: &f, input: true}
 	var out []Input
-	for i, x := range doc.arr {
+	for i, x := range doc.Elems {
 		f.pushIdx(i)
 		in := b.inputOf(x)
 		if in.Name != "" && slices.ContainsFunc(out, func(o Input) bool { return o.Name == in.Name }) {
@@ -57,22 +57,22 @@ func ParseInputs(data []byte) ([]Input, error) {
 	return out, f.err()
 }
 
-func (b *builder) inputOf(v jv) (in Input) {
-	if v.k != kObj {
-		b.f.add(FaultWrongType, "an input is an object, not %s", v.k)
+func (b *builder) inputOf(v JSON) (in Input) {
+	if v.Kind != ObjectValue {
+		b.f.add(FaultWrongType, "an input is an object, not %s", v.Kind)
 		return in
 	}
 	named, valued := false, false
-	for _, m := range v.mem {
-		switch m.name {
+	for _, m := range v.Members {
+		switch m.Name {
 		case "name":
 			in.Name, named = b.name(m, "name"), true
 		case "value":
 			b.f.push("value")
-			in.Value, valued = b.operand(m.v), true
+			in.Value, valued = b.operand(m.Value), true
 			b.f.pop()
 		default:
-			b.f.addAt(m.name, FaultUnknownKey, "the member %q is not part of an input", cut(m.name, maxTokenLen))
+			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not part of an input", cut(m.Name, maxTokenLen))
 		}
 	}
 	if !named || !valued {

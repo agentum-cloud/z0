@@ -138,6 +138,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
+	rs = c.judged(rs)
 	rs = c.withRules(rs)
 	closedNote(rs, stderr)
 	rs = withPathDepth(guardReads(closeUnruled(rs)))

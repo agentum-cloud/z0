@@ -104,11 +104,11 @@ func ParseAtom(data []byte) (Atom, error) {
 	if !ok {
 		return Atom{}, f.err()
 	}
-	if doc.k != kObj {
-		f.add(FaultWrongType, "an atom is an object, not %s", doc.k)
+	if doc.Kind != ObjectValue {
+		f.add(FaultWrongType, "an atom is an object, not %s", doc.Kind)
 		return Atom{}, f.err()
 	}
-	a, _ := (&builder{f: &f}).atom(doc.mem)
+	a, _ := (&builder{f: &f}).atom(doc.Members)
 	return a, f.err()
 }
 
@@ -120,29 +120,29 @@ type builder struct {
 }
 
 // node builds a condition from a value; depth is the groups above it.
-func (b *builder) node(v jv, depth int) Node {
-	if v.k != kObj {
-		b.f.add(FaultWrongType, "a condition is an object, not %s", v.k)
+func (b *builder) node(v JSON, depth int) Node {
+	if v.Kind != ObjectValue {
+		b.f.add(FaultWrongType, "a condition is an object, not %s", v.Kind)
 		return Node{}
 	}
 	if !b.count() {
 		return Node{}
 	}
-	var field *member
-	var heads, rest []member // operators and groups; and the atom's members
-	for i, m := range v.mem {
+	var field *Member
+	var heads, rest []Member // operators and groups; and the atom's members
+	for i, m := range v.Members {
 		switch {
-		case m.name == "field":
-			field = &v.mem[i]
-		case m.name == "all" || m.name == "any":
+		case m.Name == "field":
+			field = &v.Members[i]
+		case m.Name == "all" || m.Name == "any":
 			heads = append(heads, m)
-		case isOpName(m.name):
+		case isOpName(m.Name):
 			heads = append(heads, m)
 			rest = append(rest, m)
-		case isNot(m.name):
-			b.f.addAt(m.name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
+		case isNot(m.Name):
+			b.f.addAt(m.Name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
 		default:
-			b.f.addAt(m.name, FaultUnknownKey, "the member %q is not part of a condition", cut(m.name, maxTokenLen))
+			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not part of a condition", cut(m.Name, maxTokenLen))
 		}
 	}
 	switch {
@@ -154,9 +154,9 @@ func (b *builder) node(v jv, depth int) Node {
 		return Node{}
 	}
 	h := heads[0]
-	if h.name == "all" || h.name == "any" {
+	if h.Name == "all" || h.Name == "any" {
 		if field != nil {
-			b.f.addAt("field", FaultUnknownKey, "a %s has no field", h.name)
+			b.f.addAt("field", FaultUnknownKey, "a %s has no field", h.Name)
 		}
 		return b.group(h, depth)
 	}
@@ -190,26 +190,26 @@ func isNot(s string) bool {
 }
 
 // name reads a member that must be an identifier; at is the pointer step the string is found under.
-func (b *builder) name(m member, at string) string {
+func (b *builder) name(m Member, at string) string {
 	b.f.push(at)
 	defer b.f.pop()
-	if m.v.k != kStr {
-		b.f.add(FaultWrongType, "%s is a string, not %s", at, m.v.k)
+	if m.Value.Kind != StringValue {
+		b.f.add(FaultWrongType, "%s is a string, not %s", at, m.Value.Kind)
 		return ""
 	}
-	if !ident(m.v.s) {
+	if !ident(m.Value.Str) {
 		b.f.add(FaultBadName, "%s is a name of letters, digits and underscores", at)
 		return ""
 	}
-	return m.v.s
+	return m.Value.Str
 }
 
 // tested reads the field of an atom: a name of the record's field, or $request.f, $actor.f, $record.f (of a record in hand) or $input.x.
-func (b *builder) tested(m member) string {
-	if m.v.k == kStr && strings.HasPrefix(m.v.s, "$") {
-		slot, f, _ := strings.Cut(m.v.s[1:], ".")
+func (b *builder) tested(m Member) string {
+	if m.Value.Kind == StringValue && strings.HasPrefix(m.Value.Str, "$") {
+		slot, f, _ := strings.Cut(m.Value.Str[1:], ".")
 		if (slot == "request" || slot == actorSlot || slot == RecordSlot || slot == InputSlot || slot == "old" || slot == "new") && ident(f) {
-			return m.v.s
+			return m.Value.Str
 		}
 		b.f.addAt("field", FaultBadName, "a field is a name of the record, $request.f, $actor.f, $record.f, $old.f, $new.f or $input.x")
 		return ""
@@ -233,25 +233,25 @@ func ident(s string) bool {
 }
 
 // group builds an all or an any; h is its member and depth the groups above it.
-func (b *builder) group(h member, depth int) Node {
-	b.f.push(h.name)
+func (b *builder) group(h Member, depth int) Node {
+	b.f.push(h.Name)
 	defer b.f.pop()
 	depth++
 	if depth > model.MaxScopeDepth {
 		b.f.add(FaultTooDeep, "groups nest deeper than %d levels", model.MaxScopeDepth)
 		return Node{}
 	}
-	n := Node{Atom: Atom{Op: model.Cmp(h.name)}}
-	list := h.v
-	if list.k != kArr {
-		b.f.add(FaultWrongType, "%s is a list, not %s", h.name, list.k)
+	n := Node{Atom: Atom{Op: model.Cmp(h.Name)}}
+	list := h.Value
+	if list.Kind != ArrayValue {
+		b.f.add(FaultWrongType, "%s is a list, not %s", h.Name, list.Kind)
 		return n
 	}
-	if len(list.arr) == 0 {
-		b.f.add(FaultEmptyGroup, "%s has at least one condition", h.name)
+	if len(list.Elems) == 0 {
+		b.f.add(FaultEmptyGroup, "%s has at least one condition", h.Name)
 		return n
 	}
-	for i, c := range list.arr {
+	for i, c := range list.Elems {
 		b.f.pushIdx(i)
 		n.Subs = append(n.Subs, b.node(c, depth))
 		b.f.pop()
@@ -261,39 +261,39 @@ func (b *builder) group(h member, depth int) Node {
 
 // atom builds an operator and its value or values from members, which are the operator's alone (a node has read its field). Every
 // fault goes to the faults at the path in force, so a node and a table cell report the same codes. ok is false when it holds no atom.
-func (b *builder) atom(mem []member) (a Atom, ok bool) {
-	var op *member
+func (b *builder) atom(mem []Member) (a Atom, ok bool) {
+	var op *Member
 	for i, m := range mem {
 		switch {
-		case isOpName(m.name):
+		case isOpName(m.Name):
 			if op != nil {
 				b.f.add(FaultTwoOperators, "an atom has one operator, not %d", countOps(mem))
 				return Atom{}, false
 			}
 			op = &mem[i]
-		case isNot(m.name):
-			b.f.addAt(m.name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
+		case isNot(m.Name):
+			b.f.addAt(m.Name, FaultNotRefused, "there is no not: a condition says what is allowed, never what is not")
 		default:
-			b.f.addAt(m.name, FaultUnknownKey, "the member %q is not an operator", cut(m.name, maxTokenLen))
+			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not an operator", cut(m.Name, maxTokenLen))
 		}
 	}
 	if op == nil {
 		b.f.add(FaultMissingOp, "an atom has one of %s", opNames)
 		return Atom{}, false
 	}
-	a.Op = model.Cmp(op.name)
-	b.f.push(op.name)
+	a.Op = model.Cmp(op.Name)
+	b.f.push(op.Name)
 	defer b.f.pop()
 	if !isList(a.Op) {
-		if op.v.k == kNull && (a.Op == model.Eq || a.Op == model.Ne) {
+		if op.Value.Kind == NullValue && (a.Op == model.Eq || a.Op == model.Ne) {
 			a.Vals = []Value{{Kind: Nil}}
 		} else {
-			a.Vals = []Value{b.value(op.v)}
+			a.Vals = []Value{b.value(op.Value)}
 		}
 		return a, true
 	}
-	if op.v.k == kObj && len(op.v.mem) == 1 && op.v.mem[0].name == "ref" {
-		switch v := b.ref(op.v.mem[0].v); {
+	if op.Value.Kind == ObjectValue && len(op.Value.Members) == 1 && op.Value.Members[0].Name == "ref" {
+		switch v := b.ref(op.Value.Members[0].Value); {
 		case v.Kind != Ref: // the fault is recorded
 		case v.Slot != InputSlot:
 			b.f.add(FaultWrongType, "%s takes a list, or a ref to a list input", a.Op)
@@ -303,17 +303,17 @@ func (b *builder) atom(mem []member) (a Atom, ok bool) {
 		}
 		return a, true
 	}
-	if op.v.k != kArr {
-		b.f.add(FaultWrongType, "%s takes a list, not %s", a.Op, op.v.k)
+	if op.Value.Kind != ArrayValue {
+		b.f.add(FaultWrongType, "%s takes a list, not %s", a.Op, op.Value.Kind)
 		return a, true
 	}
-	switch n := len(op.v.arr); {
+	switch n := len(op.Value.Elems); {
 	case n == 0:
 		b.f.add(FaultEmptyList, "an %s has 1 to %d values", a.Op, model.MaxIn)
 	case n > model.MaxIn:
 		b.f.add(FaultListTooLong, "an %s has 1 to %d values, not %d", a.Op, model.MaxIn, n)
 	default:
-		for i, v := range op.v.arr {
+		for i, v := range op.Value.Elems {
 			b.f.pushIdx(i)
 			a.Vals = append(a.Vals, b.value(v))
 			b.f.pop()
@@ -322,9 +322,9 @@ func (b *builder) atom(mem []member) (a Atom, ok bool) {
 	return a, true
 }
 
-func countOps(mem []member) (n int) {
+func countOps(mem []Member) (n int) {
 	for _, m := range mem {
-		if isOpName(m.name) {
+		if isOpName(m.Name) {
 			n++
 		}
 	}
@@ -332,62 +332,62 @@ func countOps(mem []member) (n int) {
 }
 
 // value reads one value at the current path: a literal, {"ref": ...} or {"now": ...}.
-func (b *builder) value(v jv) Value {
-	switch v.k {
-	case kStr:
-		if strings.ContainsRune(v.s, 0) {
+func (b *builder) value(v JSON) Value {
+	switch v.Kind {
+	case StringValue:
+		if strings.ContainsRune(v.Str, 0) {
 			b.f.add(FaultForbidden, "a string has no NUL character")
 		}
-		return Value{Kind: Literal, Text: v.s, Str: true}
-	case kNum:
-		return Value{Kind: Literal, Text: v.s}
-	case kBool:
-		return Value{Kind: Literal, IsBool: true, Bool: v.b}
-	case kObj:
-		if len(v.mem) == 1 && v.mem[0].name == "ref" {
-			return b.ref(v.mem[0].v)
+		return Value{Kind: Literal, Text: v.Str, Str: true}
+	case NumberValue:
+		return Value{Kind: Literal, Text: v.Str}
+	case BoolValue:
+		return Value{Kind: Literal, IsBool: true, Bool: v.Bool}
+	case ObjectValue:
+		if len(v.Members) == 1 && v.Members[0].Name == "ref" {
+			return b.ref(v.Members[0].Value)
 		}
-		if len(v.mem) == 1 && v.mem[0].name == "now" {
-			return b.now(v.mem[0].v)
+		if len(v.Members) == 1 && v.Members[0].Name == "now" {
+			return b.now(v.Members[0].Value)
 		}
-		if len(v.mem) == 1 {
-			switch name := model.ExprOp(v.mem[0].name); {
+		if len(v.Members) == 1 {
+			switch name := model.ExprOp(v.Members[0].Name); {
 			case name == model.ExprAdd || name == model.ExprSub || name == model.ExprMul || name == model.ExprDiv:
-				return b.arith(v.mem[0])
+				return b.arith(v.Members[0])
 			case slices.Contains(model.Aggs, model.Agg(name)):
-				return b.aggregate(v.mem[0])
+				return b.aggregate(v.Members[0])
 			case name == model.ExprValues || name == model.ExprPath:
-				return b.list(v.mem[0])
+				return b.list(v.Members[0])
 			}
 		}
 		b.f.add(FaultNotScalar, `an object is a value only as {"ref": "$slot.field"}, {"now": "-72h"} or {"+": [a, b]} (-, *, /)`)
 	default:
-		b.f.add(FaultNotScalar, "a value is a string, a number, a boolean, a ref or a now, not %s", v.k)
+		b.f.add(FaultNotScalar, "a value is a string, a number, a boolean, a ref or a now, not %s", v.Kind)
 	}
 	return Value{}
 }
 
 // operand is a value where null stands for itself: of an arithmetic, and of an input.
-func (b *builder) operand(v jv) Value {
-	if v.k == kNull {
+func (b *builder) operand(v JSON) Value {
+	if v.Kind == NullValue {
 		return Value{Kind: Nil}
 	}
 	return b.value(v)
 }
 
 // arith reads {"+": [a, b]} and its like.
-func (b *builder) arith(m member) Value {
-	b.f.push(m.name)
+func (b *builder) arith(m Member) Value {
+	b.f.push(m.Name)
 	defer b.f.pop()
 	if !b.count() {
 		return Value{}
 	}
-	if m.v.k != kArr || len(m.v.arr) != 2 {
-		b.f.add(FaultWrongType, "%s takes a list of two values", m.name)
+	if m.Value.Kind != ArrayValue || len(m.Value.Elems) != 2 {
+		b.f.add(FaultWrongType, "%s takes a list of two values", m.Name)
 		return Value{}
 	}
-	out := Value{Kind: Arith, Fn: m.name}
-	for i, a := range m.v.arr {
+	out := Value{Kind: Arith, Fn: m.Name}
+	for i, a := range m.Value.Elems {
 		b.f.pushIdx(i)
 		out.Args = append(out.Args, b.operand(a))
 		b.f.pop()
@@ -396,8 +396,8 @@ func (b *builder) arith(m member) Value {
 }
 
 // aggregate reads {"count": {"resource": r, "where": cond}} and, with a field, the other aggregates.
-func (b *builder) aggregate(m member) Value {
-	b.f.push(m.name)
+func (b *builder) aggregate(m Member) Value {
+	b.f.push(m.Name)
 	defer b.f.pop()
 	if !b.input {
 		b.f.add(FaultNotScalar, "an aggregate is a value of an input only")
@@ -406,22 +406,22 @@ func (b *builder) aggregate(m member) Value {
 	if !b.count() {
 		return Value{}
 	}
-	if m.v.k != kObj {
-		b.f.add(FaultWrongType, "%s is an object, not %s", m.name, m.v.k)
+	if m.Value.Kind != ObjectValue {
+		b.f.add(FaultWrongType, "%s is an object, not %s", m.Name, m.Value.Kind)
 		return Value{}
 	}
-	out := Value{Kind: Aggregate, Fn: m.name}
-	count := model.Agg(m.name) == model.AggCount
-	for _, x := range m.v.mem {
+	out := Value{Kind: Aggregate, Fn: m.Name}
+	count := model.Agg(m.Name) == model.AggCount
+	for _, x := range m.Value.Members {
 		switch {
-		case x.name == "resource":
+		case x.Name == "resource":
 			out.Resource = b.name(x, "resource")
-		case x.name == "field" && !count:
+		case x.Name == "field" && !count:
 			out.Field = b.name(x, "field")
-		case x.name == "where":
-			out.Where = b.where(x.v)
+		case x.Name == "where":
+			out.Where = b.where(x.Value)
 		default:
-			b.f.addAt(x.name, FaultUnknownKey, "the member %q is not part of a %s", cut(x.name, maxTokenLen), m.name)
+			b.f.addAt(x.Name, FaultUnknownKey, "the member %q is not part of a %s", cut(x.Name, maxTokenLen), m.Name)
 		}
 	}
 	if out.Resource == "" || !count && out.Field == "" {
@@ -431,7 +431,7 @@ func (b *builder) aggregate(m member) Value {
 }
 
 // where reads the where of an aggregate or of values: a condition, with no aggregate or list in it.
-func (b *builder) where(v jv) *Node {
+func (b *builder) where(v JSON) *Node {
 	b.f.push("where")
 	defer b.f.pop()
 	b.input = false
@@ -441,47 +441,47 @@ func (b *builder) where(v jv) *Node {
 }
 
 // list reads {"values": {"resource": r, "field": f, "where": cond}} or {"path": {"resource": r, "key": k, "edge": e, "from": v}}.
-func (b *builder) list(m member) Value {
-	b.f.push(m.name)
+func (b *builder) list(m Member) Value {
+	b.f.push(m.Name)
 	defer b.f.pop()
 	if !b.input {
-		b.f.add(FaultNotScalar, "%s is a value of an input only", m.name)
+		b.f.add(FaultNotScalar, "%s is a value of an input only", m.Name)
 		return Value{}
 	}
 	if !b.count() {
 		return Value{}
 	}
-	if m.v.k != kObj {
-		b.f.add(FaultWrongType, "%s is an object, not %s", m.name, m.v.k)
+	if m.Value.Kind != ObjectValue {
+		b.f.add(FaultWrongType, "%s is an object, not %s", m.Name, m.Value.Kind)
 		return Value{}
 	}
-	out, path := Value{Kind: Values, Fn: m.name}, m.name == string(model.ExprPath)
+	out, path := Value{Kind: Values, Fn: m.Name}, m.Name == string(model.ExprPath)
 	if path {
 		out.Kind = Path
 	}
-	for _, x := range m.v.mem {
+	for _, x := range m.Value.Members {
 		switch {
-		case x.name == "resource":
+		case x.Name == "resource":
 			out.Resource = b.name(x, "resource")
-		case x.name == "field" && !path:
+		case x.Name == "field" && !path:
 			out.Field = b.name(x, "field")
-		case x.name == "where" && !path:
-			out.Where = b.where(x.v)
-		case x.name == "key" && path:
+		case x.Name == "where" && !path:
+			out.Where = b.where(x.Value)
+		case x.Name == "key" && path:
 			out.Key = b.name(x, "key")
-		case x.name == "edge" && path:
+		case x.Name == "edge" && path:
 			out.Field = b.name(x, "edge")
-		case x.name == "down" && path:
-			if x.v.k != kBool {
-				b.f.addAt("down", FaultWrongType, "down is true or false, not %s", x.v.k)
+		case x.Name == "down" && path:
+			if x.Value.Kind != BoolValue {
+				b.f.addAt("down", FaultWrongType, "down is true or false, not %s", x.Value.Kind)
 			}
-			out.Down = x.v.b
-		case x.name == "from" && path:
+			out.Down = x.Value.Bool
+		case x.Name == "from" && path:
 			b.f.push("from")
-			out.Args = []Value{b.operand(x.v)}
+			out.Args = []Value{b.operand(x.Value)}
 			b.f.pop()
 		default:
-			b.f.addAt(x.name, FaultUnknownKey, "the member %q is not part of a %s", cut(x.name, maxTokenLen), m.name)
+			b.f.addAt(x.Name, FaultUnknownKey, "the member %q is not part of a %s", cut(x.Name, maxTokenLen), m.Name)
 		}
 	}
 	if out.Resource == "" || out.Field == "" || path && out.Args == nil {
@@ -491,16 +491,16 @@ func (b *builder) list(m member) Value {
 }
 
 // ref reads the string of a {"ref": ...}: $slot.field, or $steps.name.field: a whole value, no deeper path.
-func (b *builder) ref(v jv) Value {
+func (b *builder) ref(v JSON) Value {
 	b.f.push("ref")
 	defer b.f.pop()
-	if v.k != kStr {
-		b.f.add(FaultWrongType, "a ref is a string, not %s", v.k)
+	if v.Kind != StringValue {
+		b.f.add(FaultWrongType, "a ref is a string, not %s", v.Kind)
 		return Value{}
 	}
-	parts := strings.Split(strings.TrimPrefix(v.s, "$"), ".")
+	parts := strings.Split(strings.TrimPrefix(v.Str, "$"), ".")
 	out := Value{Kind: Ref}
-	ok := strings.HasPrefix(v.s, "$") && len(v.s) <= MaxStringLen
+	ok := strings.HasPrefix(v.Str, "$") && len(v.Str) <= MaxStringLen
 	switch {
 	case !ok:
 	case len(parts) == 2:
@@ -523,14 +523,14 @@ func (b *builder) ref(v jv) Value {
 var calendar = map[byte]bool{'d': true, 'w': true, 'y': true}
 
 // now reads the string of a {"now": ...}: an optional sign and a fixed duration of hours, minutes and seconds, at most ten years.
-func (b *builder) now(v jv) Value {
+func (b *builder) now(v JSON) Value {
 	b.f.push("now")
 	defer b.f.pop()
-	if v.k != kStr {
-		b.f.add(FaultWrongType, "a now is a string, not %s", v.k)
+	if v.Kind != StringValue {
+		b.f.add(FaultWrongType, "a now is a string, not %s", v.Kind)
 		return Value{}
 	}
-	d, code, detail := ParseDuration(v.s)
+	d, code, detail := ParseDuration(v.Str)
 	if code != "" {
 		b.f.add(code, "%s", detail)
 		return Value{}

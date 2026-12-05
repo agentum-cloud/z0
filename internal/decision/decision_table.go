@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package policy
+package decision
 
 import (
 	"encoding/json"
@@ -9,7 +9,8 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // MaxDocument is the largest table, in bytes: one compile, one cache entry.
@@ -34,40 +35,10 @@ func key(o *obj, f *faults, keys map[string]bool) string {
 	case !keyRe.MatchString(k):
 		f.add(p, FaultBadValue, "a key is a lower-case letter, then lower-case letters, digits, - and _, at most 64 in all")
 	case keys[k]:
-		f.add(p, FaultDuplicateKey, "the key %q is used twice here", k)
+		f.add(p, condition.FaultDuplicateKey, "the key %q is used twice here", k)
 	}
 	keys[k] = true
 	return k
-}
-
-// bytes is the JSON of a value (the members in the order written).
-func (v jv) bytes() []byte {
-	b, _ := json.Marshal(v.any())
-	return b
-}
-
-func (v jv) any() any {
-	switch v.k {
-	case kObj:
-		m := make(map[string]any, len(v.mem))
-		for _, e := range v.mem {
-			m[e.name] = e.v.any()
-		}
-		return m
-	case kArr:
-		a := make([]any, len(v.arr))
-		for i, e := range v.arr {
-			a[i] = e.any()
-		}
-		return a
-	case kStr:
-		return v.s
-	case kNum:
-		return v.n
-	case kBool:
-		return v.b
-	}
-	return nil
 }
 
 // The hit policies of a decision table: the first row that matches, or the output value that ranks first.
@@ -97,27 +68,28 @@ type output struct {
 var zeros = map[string]any{"int": 0, "decimal": 0, "string": "", "bool": false}
 
 // checkDecisionTable reads the table JSON of a version of a decision and checks it against the catalogue: the permission table of
-// resource, or with resource "" a value table. Every fault is in the *[Error].
-func checkDecisionTable(cat Catalogue, resource string, data []byte) (decisionTable, error) {
-	var f faults
+// resource, or with resource "" a value table. Every fault is in the *[condition.Error].
+func checkDecisionTable(cat app, resource string, data []byte) (decisionTable, error) {
 	var t decisionTable
 	if len(data) > MaxDocument {
+		var f faults
 		f.add("", FaultTooLong, "a table is at most %d bytes, this has %d", MaxDocument, len(data))
 		return t, f.err()
 	}
-	root, bad := readTree(data)
-	if bad != nil {
-		return t, &Error{Faults: []Fault{*bad}}
+	root, read, ok := condition.Read(data)
+	f := faults(read)
+	if !ok || len(f) > 0 {
+		return t, f.err()
 	}
 	o := object(&f, root, "")
 	if o == nil {
 		return t, f.err()
 	}
-	res := Resource{Name: "value table"}
+	res := model.Resource{Name: "value table"}
 	perm := resource != ""
 	if perm {
 		var ok bool
-		if res, ok = cat[resource]; !ok {
+		if res, ok = cat.rs[resource]; !ok {
 			f.add("", FaultUnknownName, "the app has no resource %q", resource)
 			return t, f.err()
 		}
@@ -143,14 +115,14 @@ func checkDecisionTable(cat Catalogue, resource string, data []byte) (decisionTa
 	}
 	if rv, p, ok := o.get("rows"); !ok {
 		f.add(p, FaultRequired, `"rows" is required`)
-	} else if rv.k != kArr {
-		f.add(p, FaultWrongType, "an array is expected, not %s", rv.k)
+	} else if rv.Kind != condition.ArrayValue {
+		f.add(p, condition.FaultWrongType, "an array is expected, not %s", rv.Kind)
 	} else {
-		if len(rv.arr) > MaxRows {
-			f.add(p, FaultTooMany, "at most %d rows are expected, not %d", MaxRows, len(rv.arr))
+		if len(rv.Elems) > MaxRows {
+			f.add(p, FaultTooMany, "at most %d rows are expected, not %d", MaxRows, len(rv.Elems))
 		}
 		keys := map[string]bool{}
-		for i, r := range rv.arr {
+		for i, r := range rv.Elems {
 			rp := fmt.Sprintf("%s/%d", p, i)
 			if perm {
 				t.Rows = append(t.Rows, readRow(&f, r, rp, keys, t.FieldsOutput))
@@ -177,15 +149,15 @@ func readDecisionInputs(f *faults, o *obj, t *decisionTable, perm bool) {
 	if !ok {
 		return
 	}
-	if v.k != kArr {
-		f.add(p, FaultWrongType, "an array is expected, not %s", v.k)
+	if v.Kind != condition.ArrayValue {
+		f.add(p, condition.FaultWrongType, "an array is expected, not %s", v.Kind)
 		return
 	}
 	list := []any{}
-	for i, e := range v.arr {
-		m, _ := e.any().(map[string]any)
+	for i, e := range v.Elems {
+		m, _ := anyOf(e).(map[string]any)
 		if _, typed := m["type"]; !typed {
-			list = append(list, e.any())
+			list = append(list, anyOf(e))
 			continue
 		}
 		eo := object(f, e, fmt.Sprintf("%s/%d", p, i))
@@ -205,7 +177,7 @@ func readDecisionInputs(f *faults, o *obj, t *decisionTable, perm bool) {
 		return
 	}
 	b, _ := json.Marshal(list) // a decoded value marshals
-	in, err := z0.ParseInputs(b)
+	in, err := condition.ParseInputs(b)
 	if err != nil {
 		conditionFaults(f, p, err)
 		return
@@ -215,19 +187,19 @@ func readDecisionInputs(f *faults, o *obj, t *decisionTable, perm bool) {
 
 func readValueOutputs(f *faults, o *obj, t *decisionTable) {
 	v, p, ok := o.get("outputs")
-	if !ok || v.k != kArr || len(v.arr) == 0 || len(v.arr) > 16 {
+	if !ok || v.Kind != condition.ArrayValue || len(v.Elems) == 0 || len(v.Elems) > 16 {
 		f.add(p, FaultBadValue, `"outputs" is a list of 1 to 16 outputs`)
 		return
 	}
 	names := map[string]bool{}
-	for i, e := range v.arr {
+	for i, e := range v.Elems {
 		eo := object(f, e, fmt.Sprintf("%s/%d", p, i))
 		if eo == nil {
 			continue
 		}
 		out := output{Name: eo.str("name", true, 1, 63)}
 		if names[out.Name] {
-			f.add(eo.ptr, FaultDuplicateKey, "the output %q is declared twice", out.Name)
+			f.add(eo.ptr, condition.FaultDuplicateKey, "the output %q is declared twice", out.Name)
 		}
 		names[out.Name] = true
 		if values, has := eo.strs("values", false, 64, 63); has {
@@ -245,7 +217,7 @@ func readValueOutputs(f *faults, o *obj, t *decisionTable) {
 }
 
 // readValues reads what a row or the default gives: a literal of its kind for every output, and nothing else.
-func readValues(f *faults, v jv, ptr string, outputs []output) map[string]any {
+func readValues(f *faults, v condition.JSON, ptr string, outputs []output) map[string]any {
 	o := object(f, v, ptr)
 	if o == nil {
 		return nil
@@ -260,32 +232,32 @@ func readValues(f *faults, v jv, ptr string, outputs []output) map[string]any {
 		fits := false
 		switch out.Type {
 		case "int":
-			_, err := e.n.Int64()
-			fits = e.k == kNum && err == nil
+			_, err := json.Number(e.Str).Int64()
+			fits = e.Kind == condition.NumberValue && err == nil
 		case "decimal":
-			fits = e.k == kNum
+			fits = e.Kind == condition.NumberValue
 		case "bool":
-			fits = e.k == kBool
+			fits = e.Kind == condition.BoolValue
 		case "string":
-			fits = e.k == kStr && (out.Values == nil || slices.Contains(out.Values, e.s))
+			fits = e.Kind == condition.StringValue && (out.Values == nil || slices.Contains(out.Values, e.Str))
 		}
 		if !fits {
 			f.add(p, FaultBadValue, "no value of the output %q", out.Name)
 		}
-		got[out.Name] = e.any()
+		got[out.Name] = anyOf(e)
 	}
 	o.done()
 	return got
 }
 
-func readValueRow(f *faults, v jv, ptr string, keys map[string]bool, t *decisionTable) {
+func readValueRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, t *decisionTable) {
 	o := object(f, v, ptr)
 	if o == nil {
 		return
 	}
 	r := Row{Key: key(o, f, keys)}
 	if wv, p, ok := o.get("when"); ok {
-		c, err := z0.ParseCondition(wv.bytes())
+		c, err := condition.ParseNode(bytesOf(wv))
 		if err != nil {
 			conditionFaults(f, p, err)
 		} else {

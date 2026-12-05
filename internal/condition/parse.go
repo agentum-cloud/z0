@@ -184,83 +184,95 @@ func quote(s string) string {
 	return string(b)
 }
 
-type kind uint8
+// JSONKind is the kind of a JSON value Read gives.
+type JSONKind uint8
 
 const (
-	kNull kind = iota
-	kBool
-	kNum
-	kStr
-	kObj
-	kArr
+	NullValue JSONKind = iota
+	BoolValue
+	NumberValue
+	StringValue
+	ObjectValue
+	ArrayValue
 )
 
-// jv is a JSON value as read: its members in document order.
-type jv struct {
-	k   kind
-	s   string // a string, or a number as written
-	b   bool
-	mem []member
-	arr []jv
+// JSON is a JSON value as read: its members in document order.
+type JSON struct {
+	Kind    JSONKind
+	Str     string // a string, or a number as written
+	Bool    bool
+	Members []Member
+	Elems   []JSON
 }
 
-type member struct {
-	name string
-	v    jv
+// Member is one member of an object, as written.
+type Member struct {
+	Name  string
+	Value JSON
 }
 
-func (k kind) String() string {
+func (k JSONKind) String() string {
 	return [...]string{"null", "a boolean", "a number", "a string", "an object", "a list"}[k]
+}
+
+// Read reads one JSON document of data under the bounds of a condition (MaxBytes, MaxRawDepth, MaxMembers, MaxArray, MaxStringLen,
+// MaxNumberLen), the one reader of a document of z0 (a condition, a decision table): a tree with the members in document order. A
+// repeated member is a fault at the second, whose value is skipped, and the reading goes on; ok is false for a document that is not
+// JSON or passes a bound, and then there is no tree.
+func Read(data []byte) (v JSON, fs []Fault, ok bool) {
+	var f faults
+	v, ok = readDoc(data, &f)
+	return v, f.list, ok
 }
 
 // readDoc reads one JSON value of data into a tree. A repeated member name is a fault at the second (its value is skipped, the first
 // stays); a document that is not JSON, or passes a bound, is one fault and no tree.
-func readDoc(data []byte, f *faults) (jv, bool) {
+func readDoc(data []byte, f *faults) (JSON, bool) {
 	if len(data) > MaxBytes {
 		f.add(FaultTooLarge, "the condition is larger than %d bytes", MaxBytes)
-		return jv{}, false
+		return JSON{}, false
 	}
 	d := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowDuplicateNames(true))
 	v, ok := readValue(d, f, 1)
 	if !ok {
-		return jv{}, false
+		return JSON{}, false
 	}
 	if _, err := d.ReadToken(); !errors.Is(err, io.EOF) {
 		f.add(FaultInvalidJSON, "the condition is not one JSON value")
-		return jv{}, false
+		return JSON{}, false
 	}
 	return v, true
 }
 
-func readValue(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
+func readValue(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
 	tok, err := d.ReadToken()
 	if err != nil {
 		f.add(FaultInvalidJSON, "the condition is not valid JSON")
-		return jv{}, false
+		return JSON{}, false
 	}
 	switch tok.Kind() {
 	case 'n':
-		return jv{k: kNull}, true
+		return JSON{Kind: NullValue}, true
 	case 't', 'f':
-		return jv{k: kBool, b: tok.Bool()}, true
+		return JSON{Kind: BoolValue, Bool: tok.Bool()}, true
 	case '"':
 		s := tok.String()
 		if len(s) > MaxStringLen {
 			f.add(FaultTooLarge, "a string is longer than %d bytes", MaxStringLen)
-			return jv{k: kStr}, true
+			return JSON{Kind: StringValue}, true
 		}
-		return jv{k: kStr, s: s}, true
+		return JSON{Kind: StringValue, Str: s}, true
 	case '0':
 		s := tok.String()
 		if len(s) > MaxNumberLen {
 			f.add(FaultTooLarge, "a number is longer than %d bytes", MaxNumberLen)
-			return jv{k: kNum, s: "0"}, true
+			return JSON{Kind: NumberValue, Str: "0"}, true
 		}
-		return jv{k: kNum, s: s}, true
+		return JSON{Kind: NumberValue, Str: s}, true
 	case '{', '[':
 		if depth >= MaxRawDepth {
 			f.add(FaultTooDeep, "the condition nests deeper than %d levels", MaxRawDepth)
-			return jv{}, false
+			return JSON{}, false
 		}
 		if tok.Kind() == '{' {
 			return readObject(d, f, depth)
@@ -268,22 +280,22 @@ func readValue(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
 		return readArray(d, f, depth)
 	}
 	f.add(FaultInvalidJSON, "the condition is not valid JSON")
-	return jv{}, false
+	return JSON{}, false
 }
 
-func readObject(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
-	out := jv{k: kObj}
+func readObject(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
+	out := JSON{Kind: ObjectValue}
 	over := false
 	for d.PeekKind() != '}' {
 		nt, err := d.ReadToken()
 		if err != nil || nt.Kind() != '"' {
 			f.add(FaultInvalidJSON, "the condition is not valid JSON")
-			return jv{}, false
+			return JSON{}, false
 		}
 		name := nt.String()
 		dup := false
-		for _, m := range out.mem {
-			if m.name == name {
+		for _, m := range out.Members {
+			if m.Name == name {
 				dup = true
 				break
 			}
@@ -291,19 +303,19 @@ func readObject(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
 		switch {
 		case dup:
 			f.addAt(name, FaultDuplicateKey, "the member %q is given twice", cut(name, maxTokenLen))
-		case len(out.mem) >= MaxMembers:
+		case len(out.Members) >= MaxMembers:
 			if !over {
 				f.add(FaultTooManyMembers, "an object has more than %d members", MaxMembers)
 				over = true
 			}
 		}
 		if over || f.full() { // the document is refused: no more of it is read
-			return jv{}, false
+			return JSON{}, false
 		}
-		if dup || len(out.mem) >= MaxMembers {
+		if dup || len(out.Members) >= MaxMembers {
 			if err := d.SkipValue(); err != nil {
 				f.add(FaultInvalidJSON, "the condition is not valid JSON")
-				return jv{}, false
+				return JSON{}, false
 			}
 			continue
 		}
@@ -311,28 +323,28 @@ func readObject(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
 		v, ok := readValue(d, f, depth+1)
 		f.pop()
 		if !ok {
-			return jv{}, false
+			return JSON{}, false
 		}
-		out.mem = append(out.mem, member{name, v})
+		out.Members = append(out.Members, Member{name, v})
 	}
 	_, _ = d.ReadToken() // the }
 	return out, true
 }
 
-func readArray(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
-	out := jv{k: kArr}
+func readArray(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
+	out := JSON{Kind: ArrayValue}
 	for d.PeekKind() != ']' {
-		if len(out.arr) >= MaxArray {
+		if len(out.Elems) >= MaxArray {
 			f.add(FaultListTooLong, "a list has more than %d members", MaxArray)
-			return jv{}, false // refused: no more of it is read
+			return JSON{}, false // refused: no more of it is read
 		}
-		f.pushIdx(len(out.arr))
+		f.pushIdx(len(out.Elems))
 		v, ok := readValue(d, f, depth+1)
 		f.pop()
 		if !ok {
-			return jv{}, false
+			return JSON{}, false
 		}
-		out.arr = append(out.arr, v)
+		out.Elems = append(out.Elems, v)
 	}
 	_, _ = d.ReadToken() // the ]
 	return out, true

@@ -15,13 +15,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // ErrUngoverned is what a [Rule] of a [WithRules] source returns when the source rules nothing about this resource in this request: no rule
 // is in force that names it. The resource's own Policy then decides (a resource that declares none stays closed). Any other answer of the
 // source, a refusal or a fault, is final: the source was asked and it decides. Experimental.
-var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
+var ErrUngoverned = dec.ErrUngoverned
 
 // WithRules lets a module supply the [Rule] of resources (Experimental); it is given once, a second WithRules is a setup error: for each resource name rules returns the Rule it keeps for it, nil
 // for a resource it does not know. The source ranks above the resource's own Policy(): where its Rule answers, that answer decides and
@@ -163,6 +164,7 @@ func policyCommand(ctx context.Context, args []string, getenv func(string) strin
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return exitCode(err)
 	}
+	rs = c.judged(rs)
 	switch {
 	case c.force == nil:
 		return fail(2, "the app keeps its policy in no module that has this command (policy.Options)")

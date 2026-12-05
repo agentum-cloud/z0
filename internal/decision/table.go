@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package policy
+package decision
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
 )
 
 // A Table is the permission table of one resource: its named inputs and its rows. The hit policy is PRIORITY over the effects deny,
@@ -48,11 +48,11 @@ func readOutputs(f *faults, o *obj) (fields bool) {
 		return
 	}
 	const form = `the outputs of a permission table are {"name":"effect","values":["deny","allow"]} and optionally {"name":"fields","type":"list"}`
-	if v.k != kArr || len(v.arr) < 1 || len(v.arr) > 2 {
+	if v.Kind != condition.ArrayValue || len(v.Elems) < 1 || len(v.Elems) > 2 {
 		f.add(p, FaultBadValue, form)
 		return
 	}
-	for i, e := range v.arr {
+	for i, e := range v.Elems {
 		eo := object(f, e, fmt.Sprintf("%s/%d", p, i))
 		if eo == nil {
 			continue
@@ -74,14 +74,14 @@ func readOutputs(f *faults, o *obj) (fields bool) {
 	return fields
 }
 
-func readRow(f *faults, v jv, ptr string, keys map[string]bool, fieldsOutput bool) (r Row) {
+func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fieldsOutput bool) (r Row) {
 	o := object(f, v, ptr)
 	if o == nil {
 		return
 	}
 	r.Key = key(o, f, keys)
 	if wv, p, ok := o.get("when"); ok {
-		c, err := z0.ParseCondition(wv.bytes())
+		c, err := condition.ParseNode(bytesOf(wv))
 		if err != nil {
 			conditionFaults(f, p, err)
 		} else {
@@ -112,7 +112,7 @@ func readRow(f *faults, v jv, ptr string, keys map[string]bool, fieldsOutput boo
 
 // conditionFaults adds the faults of the parser or the check of core, each under ptr.
 func conditionFaults(f *faults, ptr string, err error) {
-	var ce *z0.ConditionError
+	var ce *condition.Error
 	if !errors.As(err, &ce) {
 		f.add(ptr, FaultBadValue, "%v", err)
 		return

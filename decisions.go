@@ -1,0 +1,140 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+
+	dec "github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The decision tables are core resources of every app: a decision, the versions of its table and the approvals of a version. The
+// permission table in force of a resource judges it (internal/decision); a resource with none is judged by its own Policy until the
+// Go rules are gone, and a resource with neither is closed. Their hooks are the judge's, set at assembly.
+
+// decision is one decision table kept as records; with a resource it is the permission table of that resource, one per resource. The
+// table itself is the content of its versions.
+type decision struct{ Schema }
+
+// Fields lists the decision.
+func (decision) Fields() []Field {
+	return []Field{
+		String("name").MinLen(1).MaxLen(63).Unique().Filter(),
+		String("title").MaxLen(120).Optional(),
+		String("description").MaxLen(2000).Optional(),
+		String("resource").MaxLen(40).Optional().Unique().Immutable().Filter().Comment("The resource this table is the permission table of, by name."),
+		String("active_version_id").MaxLen(36).Optional().Comment("The version in force; only an activation writes it."),
+	}
+}
+
+// ScopeActions gives evaluate, which is no move, its own scope: "decisions:evaluate".
+func (decision) ScopeActions() []string { return []string{"evaluate"} }
+
+// decisionVersion is one version of the table of a decision.
+type decisionVersion struct{ Schema }
+
+// Fields lists the version.
+func (decisionVersion) Fields() []Field {
+	return []Field{
+		JSON("table").Comment("The table: hit, inputs, outputs, default, rows."),
+		String("reason").MaxLen(500).Optional().Comment("Why this change."),
+		Enum("status").Values(dec.StatusDraft, dec.StatusActive, dec.StatusRetired, dec.StatusDiscarded).Default(dec.StatusDraft).Strict().Filter(),
+	}
+}
+
+// Edges: the decision the version is of.
+func (decisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
+
+// Moves are activate, discard and retire; retire is only a step of an activation.
+func (decisionVersion) Moves() []Move {
+	return []Move{
+		MoveTo("activate", "status", dec.StatusActive).From(dec.StatusDraft, dec.StatusRetired),
+		MoveTo("discard", "status", dec.StatusDiscarded).From(dec.StatusDraft),
+		MoveTo("retire", "status", dec.StatusRetired).From(dec.StatusActive),
+	}
+}
+
+// decisionApproval is one actor's approval of the content of a version: record_version is the version of the record the approver read.
+// It is never changed; deleting it withdraws it. Who may approve is a row of its permission table.
+type decisionApproval struct{ Schema }
+
+// Fields lists the approval.
+func (decisionApproval) Fields() []Field {
+	return []Field{
+		Int("record_version").Immutable(),
+		String("reason").MaxLen(500).Optional().Immutable(),
+	}
+}
+
+// Edges: the version approved.
+func (decisionApproval) Edges() []Edge {
+	return []Edge{To("decision_version", decisionVersion{}).Immutable()}
+}
+
+// coreSchemas are the schema types core declares for every app, after the app's own.
+var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}}
+
+// WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental, until contrib/policy is gone): at start,
+// while the app has no decision, the first tables of the three decision resources for the actor ids owners (empty ids are dropped) and
+// the app's own of the file seedFile ("" for none); `policy force-activate -reason TEXT seed`, which puts the first tables back; POST
+// /decisions/{id}/evaluate; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
+func WithDecisionTables(owners []string, seedFile string, scopes ...string) Option {
+	return func(c *config) {
+		for _, id := range owners {
+			if strings.TrimSpace(id) != "" { // the actor id of nobody is empty: it owns nothing
+				c.decisions.Owners = append(c.decisions.Owners, id)
+			}
+		}
+		c.decisions.SeedFile, c.decisionsGiven = seedFile, true
+		for _, sc := range scopes {
+			if sc == "" || len(sc) > 255 || strings.ContainsFunc(sc, unicode.IsSpace) {
+				c.decisionsErr = fmt.Errorf("WithDecisionTables: %q is not a scope name (one word of at most 255 bytes)", sc)
+			}
+			c.decisions.Scopes = append(c.decisions.Scopes, sc)
+		}
+	}
+}
+
+// judged is rs with core's judge: the hooks of the three decision resources, and the judge as the rule source unless the app gives one
+// ([WithRules]); with [WithDecisionTables] also the startup, the force-activate, the evaluate route and its entry of the judge.
+func (c *config) judged(rs []model.Resource) []model.Resource {
+	j := dec.New(rs, dec.Core{
+		Credential: func(ctx context.Context) (dec.Credential, bool) {
+			p, ok := PrincipalFrom(ctx)
+			if !ok {
+				return dec.Credential{}, false
+			}
+			return dec.CredentialOf(p.Scopes, p.Claims), true
+		},
+		Allowed: func(ctx context.Context, req model.Request) error {
+			p, ok := PrincipalFrom(ctx)
+			if !ok { // an app without WithAuth
+				p = Principal{Actor: req.Actor, Kind: req.Kind}
+			}
+			req.Actor, req.Kind = "", ""
+			return Allowed(ctx, req, p)
+		},
+		InsufficientScope: WriteInsufficientScope,
+	}, c.decisions)
+	if c.rules == nil {
+		c.rules = j.Rules
+	}
+	if c.decisionsGiven {
+		start, force, routes, docs := j.Wiring()
+		c.startup = start
+		c.force = func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) {
+			e, err := force(ctx, tx, version, reason)
+			return OperatorEntry(e), err
+		}
+		c.mw = append(c.mw, routes)
+		WithDocs(docs)(c)
+	}
+	return j.Hooks(rs)
+}

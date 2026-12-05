@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/jackc/pgx/v5"
@@ -51,6 +52,9 @@ type config struct {
 	rulesGiven     int                        // how many times WithRules was given
 	startup        func(context.Context, pgx.Tx) error
 	force          func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
+	decisions      dec.Options                                                                         // WithDecisionTables
+	decisionsGiven bool
+	decisionsErr   error // a scope name WithDecisionTables refuses
 }
 
 // plurals lists the URL names of the resources that have no Policy (and so no rule from a source), in the order given.
@@ -362,6 +366,7 @@ func (c config) check(rs []model.Resource) error {
 	faults := []func() error{
 		c.authErr,
 		c.scopesErr,
+		func() error { return c.decisionsErr },
 		func() error { return c.anonErr(rs) },
 		func() error { return c.publicFault(rs) },
 		func() error { return c.docsFault(rs) },
