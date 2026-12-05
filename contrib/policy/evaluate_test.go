@@ -73,7 +73,11 @@ func TestEvaluateDraftReadsNothing(t *testing.T) {
 		if err := d.Decode(&ev.body); err != nil {
 			t.Fatal(err)
 		}
-		if err := newJudge(schemas).run(context.Background(), rd, z0.Request{Actor: "ann", At: time.Now()}, ev); err != nil {
+		j := newJudge(schemas)
+		if err := j.find(rd, ev); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.run(context.Background(), rd, z0.Request{Actor: "ann", At: time.Now()}, ev); err != nil {
 			t.Fatal(err)
 		}
 		return ev.status, ev.answer

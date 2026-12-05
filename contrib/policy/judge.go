@@ -40,7 +40,12 @@ type compiledTable struct {
 func (j *judge) rules(resource string) z0.Rule {
 	return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 		if ev, ok := ctx.Value(evaluationKey{}).(*evaluation); ok && resource == "decision" && req.Op == z0.OpList { // the question of [judge.routes]
-			ev.ran, ev.err = true, j.run(ctx, rd, req, ev)
+			ev.ran = true
+			if ev.compute {
+				ev.err = j.run(ctx, rd, req, ev)
+			} else {
+				ev.err = j.find(rd, ev)
+			}
 			return z0.Deny(), ev.err
 		}
 		if activationStep(req, req.New) { // judged as the move it is a step of, which the table in force before it allowed

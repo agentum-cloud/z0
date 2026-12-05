@@ -43,12 +43,14 @@ type evaluation struct {
 	id   string
 	body evaluateBody
 
+	compute  bool // the second question: what find found, and the caller may be told of, is computed
 	ran      bool
 	err      error
 	decision map[string]any // nil: no such decision
 	resource string         // of record
 	record   map[string]any // the stored record evaluated, which the caller must be able to get
 	version  map[string]any // the version a version_id names, which the caller must be able to get
+	judged   map[string]any // the version computed: that one, else the one in force; nil: there is none
 	status   int
 	answer   map[string]any
 }
@@ -56,7 +58,7 @@ type evaluation struct {
 type evaluationKey struct{}
 
 // routes serves evaluate in front of the app. The caller is judged by core: by the table of decision (the action evaluate on the decision)
-// as a get of the version a version_id names and, for a stored record, of that record. The answer is computed first and sent only after.
+// as a get of the version a version_id names and, for a stored record, of that record. All that is asked before anything is computed.
 func (j *judge) routes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, found := strings.CutPrefix(r.URL.Path, "/decisions/")
@@ -78,25 +80,16 @@ func (j *judge) routes(next http.Handler) http.Handler {
 			problem(w, http.StatusBadRequest, "invalid_body", "the body is one JSON object with the members of an evaluation", nil)
 			return
 		}
-		// ponytail: up to three snapshots (compute, may evaluate, may get); one needs a public reader outside a rule (15.7, in core)
-		err := z0.Allowed(context.WithValue(r.Context(), evaluationKey{}, ev), z0.Request{Resource: "decision", Op: z0.OpList}, p)
-		if failed(w, err) {
+		// ponytail: up to five snapshots (find, may evaluate, may get twice, compute); one needs a public reader outside a rule (15.7, in core)
+		if !asked(w, r, ev, p) {
 			return
 		}
-		switch {
-		case !ev.ran:
-			problem(w, http.StatusForbidden, "forbidden", "not allowed", nil)
-			return
-		case ev.err != nil:
-			slog.ErrorContext(r.Context(), "evaluate failed", "error", ev.err)
-			problem(w, http.StatusInternalServerError, "internal_error", "the evaluation failed", nil)
-			return
-		case ev.decision == nil:
+		if ev.decision == nil {
 			notFound(w)
 			return
 		}
 		why := &refusal{}
-		err = z0.Allowed(context.WithValue(r.Context(), refusalKey{}, why), z0.Request{Resource: "decision", Op: z0.OpPatch, Move: "evaluate", Old: ev.decision, New: ev.decision}, p)
+		err := z0.Allowed(context.WithValue(r.Context(), refusalKey{}, why), z0.Request{Resource: "decision", Op: z0.OpPatch, Move: "evaluate", Old: ev.decision, New: ev.decision}, p)
 		if failed(w, err) {
 			return
 		}
@@ -136,8 +129,31 @@ func (j *judge) routes(next http.Handler) http.Handler {
 				return
 			}
 		}
+		if ev.status == 0 { // the body fits what was found
+			ev.compute = true
+			if !asked(w, r, ev, p) {
+				return
+			}
+		}
 		write(w, ev.status, ev.answer)
 	})
+}
+
+// asked puts the question that finds or computes ev (see [judge.rules]); false: it failed and w has the answer.
+func asked(w http.ResponseWriter, r *http.Request, ev *evaluation, p z0.Principal) bool {
+	ev.ran = false
+	err := z0.Allowed(context.WithValue(r.Context(), evaluationKey{}, ev), z0.Request{Resource: "decision", Op: z0.OpList}, p)
+	switch {
+	case failed(w, err):
+	case !ev.ran:
+		problem(w, http.StatusForbidden, "forbidden", "not allowed", nil)
+	case ev.err != nil:
+		slog.ErrorContext(r.Context(), "evaluate failed", "error", ev.err)
+		problem(w, http.StatusInternalServerError, "internal_error", "the evaluation failed", nil)
+	default:
+		return true
+	}
+	return false
 }
 
 // failed answers a question that could not be asked: the database's error.
@@ -195,9 +211,8 @@ func (ev *evaluation) undetermined(row, version string) {
 		map[string]any{"decision": name, "row": row, "version_id": version})
 }
 
-// run computes the answer of ev. q is the request core built for the caller (actor, kind, instant, id); rd reads one snapshot. The error
-// is the database's or a fault of z0 itself; what the caller did wrong is a status of ev.
-func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluation) error {
+// find reads what ev names and says what its body lacks; it computes nothing. The error is the database's.
+func (j *judge) find(rd z0.Reader, ev *evaluation) error {
 	b := ev.body
 	dec, found, err := rd.Get("decision", ev.id)
 	if err != nil || !found {
@@ -218,9 +233,7 @@ func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluat
 		return nil
 	}
 	if inForce {
-		vid = str(dec, "active_version_id")
-		if vid == "" {
-			ev.undetermined(rowDefault, "")
+		if vid = str(dec, "active_version_id"); vid == "" {
 			return nil
 		}
 	}
@@ -232,8 +245,33 @@ func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluat
 		noVersion(ev)
 		return nil
 	}
+	ev.judged = v
 	if !inForce {
 		ev.version = v
+		return nil
+	}
+	// a value table, a resource the app has not, or an action that is refused whatever the record: no record is read
+	if res, known := runningCatalogue()[resource]; !known || !evaluable(res, b.Action, true) {
+		return nil
+	}
+	rec, found, err := rd.Get(resource, b.RecordID)
+	if err != nil {
+		return err
+	}
+	if found {
+		ev.resource, ev.record = resource, rec
+	}
+	return nil
+}
+
+// run computes the answer of ev, on what find found. q is the request core built for the caller (actor, kind, instant, id); rd reads one
+// snapshot. The error is the database's or a fault of z0 itself; what the caller did wrong is a status of ev.
+func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluation) error {
+	b, v := ev.body, ev.judged
+	resource, vid, inForce := str(ev.decision, "resource"), str(v, "id"), b.VersionID == ""
+	if v == nil {
+		ev.undetermined(rowDefault, "")
+		return nil
 	}
 	raw, err := json.Marshal(v["table"])
 	if err != nil {
@@ -242,7 +280,7 @@ func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluat
 	cat := runningCatalogue()
 	t, err := checkDecisionTable(cat, resource, raw)
 	if err != nil {
-		slog.Warn("evaluate: the table is not valid", "decision", str(dec, "name"), "version_id", vid, "error", err)
+		slog.Warn("evaluate: the table is not valid", "decision", str(ev.decision, "name"), "version_id", vid, "error", err)
 		ev.undetermined(rowDefault, vid)
 		return nil
 	}
@@ -260,8 +298,8 @@ func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluat
 		}
 		e.rd, e.vid = rd, vid
 		if resource != "" {
-			if records, err = j.stored(rd, e, ev, resource); err != nil || records == nil {
-				return err
+			if records = j.stored(e, ev, resource); records == nil {
+				return nil
 			}
 		}
 	} else {
@@ -294,6 +332,11 @@ func (j *judge) run(ctx context.Context, rd z0.Reader, q z0.Request, ev *evaluat
 	return nil
 }
 
+// evaluable says a permission table of res can be asked about action; the version in force has no stored record for list, create and restore.
+func evaluable(res Resource, action string, inForce bool) bool {
+	return action != "read" && slices.Contains(res.Actions, action) && (!inForce || !slices.Contains([]string{"list", "create", "restore"}, action))
+}
+
 // asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a move).
 func (e *evaluator) asks(ev *evaluation, resource string, inForce bool) bool {
 	action := ev.body.Action
@@ -302,8 +345,7 @@ func (e *evaluator) asks(ev *evaluation, resource string, inForce bool) bool {
 	if resource == "" {
 		return true
 	}
-	// list, create and restore have no stored record the version in force could be asked about
-	if action == "read" || !slices.Contains(e.res.Actions, action) || inForce && slices.Contains([]string{"list", "create", "restore"}, action) {
+	if !evaluable(e.res, action, inForce) {
 		ev.bad("action: not an action that can be evaluated here")
 		return false
 	}
@@ -316,24 +358,20 @@ func (e *evaluator) asks(ev *evaluation, resource string, inForce bool) bool {
 	return true
 }
 
-// stored reads the record the request names and returns what the rows are judged on: for a write, the record it leaves (nothing changed
-// but what the move sets) and the stored one. nil: no such record.
-func (j *judge) stored(rd z0.Reader, e *evaluator, ev *evaluation, resource string) ([]map[string]any, error) {
-	rec, found, err := rd.Get(resource, ev.body.RecordID)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
+// stored is what the rows are judged on for the record the request names: for a write, the record it leaves (nothing changed but what the
+// move sets) and the stored one. nil: no such record.
+func (j *judge) stored(e *evaluator, ev *evaluation, resource string) []map[string]any {
+	rec := ev.record
+	if rec == nil {
 		ev.refuse(http.StatusNotFound, "not_found", "no such record")
-		return nil, nil
+		return nil
 	}
-	ev.resource, ev.record = resource, rec
 	switch e.req.Op {
 	case z0.OpGet:
-		return []map[string]any{rec}, nil
+		return []map[string]any{rec}
 	case z0.OpDelete:
 		e.req.Old = rec
-		return []map[string]any{rec}, nil
+		return []map[string]any{rec}
 	}
 	left := rec
 	for _, m := range j.moves[resource] {
@@ -343,7 +381,7 @@ func (j *judge) stored(rd z0.Reader, e *evaluator, ev *evaluation, resource stri
 		}
 	}
 	e.req.Old, e.req.New = rec, left
-	return []map[string]any{left, rec}, nil
+	return []map[string]any{left, rec}
 }
 
 // known says the records of the body have no member the resource has not (a typo would be read as empty).
