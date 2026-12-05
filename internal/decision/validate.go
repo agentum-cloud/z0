@@ -111,6 +111,149 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning) {
 	return warns
 }
 
+// FaultNullUnguarded is a comparison of a field that can be empty that nothing beside it decides for NULL. It is never refused (a NULL
+// never lifts a deny row: a row that cannot be computed refuses), but the access it loses goes without notice, so the save warns.
+const FaultNullUnguarded = "null_unguarded"
+
+// checkNulls warns null_unguarded once for each deny row and each where of a read that compares a field that can be NULL ([nullable]; in
+// a where also a `$record.f` ref) with anything but `eq null` or `ne null`, where no sibling decides it: `F ne null` in an all around it
+// (FALSE), `F eq null` in an any (TRUE). An allow row is never warned. The text of a where a deny row reads says that `ne null` there
+// leaves the empty records out and may lift the deny.
+func checkNulls(cat App, res model.Resource, t Table) (warns []Warning) {
+	var inputs []condition.Input
+	if t.Inputs != nil {
+		inputs, _ = ParseInputs(t.Inputs) // a fault is reported by checkTable
+	}
+	denied := map[string]bool{} // the inputs a deny row reads, and the inputs they read
+	mark := func(v *condition.Value) {
+		if v.Kind == condition.Ref && v.Slot == condition.InputSlot {
+			denied[v.Field] = true
+		}
+	}
+	inRow := func(name string) bool {
+		name = strings.TrimPrefix(strings.TrimPrefix(name, "$old."), "$new.")
+		return !strings.HasPrefix(name, "$") && nullable(res, name)
+	}
+	for j, r := range t.Rows {
+		if r.Then.Effect != deny || r.When == nil {
+			continue
+		}
+		c, err := condition.ParseNode(r.When)
+		if err != nil {
+			continue
+		}
+		c.EachValue(mark)
+		c.Atoms(func(a *condition.Node) {
+			if in, ok := strings.CutPrefix(a.Field, "$input."); ok {
+				denied[in] = true
+			}
+		})
+		if ptr, names := unguarded(c, fmt.Sprintf("/rows/%d/when", j), inRow); ptr != "" {
+			warns = append(warns, Warning{FaultNullUnguarded, ptr, fmt.Sprintf("%s can be empty: then the deny row cannot be computed and "+
+				"refuses, and the access is lost without notice; if that is not meant, decide the empty case beside it (`eq null` in an any, "+
+				"or `ne null` in an all, which lets the empty records through)", strings.Join(names, ", "))})
+		}
+	}
+	for i := len(inputs) - 1; i >= 0; i-- {
+		if denied[inputs[i].Name] {
+			inputs[i].Value.Each(mark)
+		}
+	}
+	for i, in := range inputs {
+		v := in.Value
+		if v.Kind != condition.Aggregate && v.Kind != condition.Values || v.Where == nil {
+			continue
+		}
+		read := cat.Resources[v.Resource]
+		inWhere := func(name string) bool {
+			if f, ok := strings.CutPrefix(name, "$record."); ok {
+				return nullable(res, f)
+			}
+			return !strings.HasPrefix(name, "$") && nullable(read, name)
+		}
+		ptr, names := unguarded(*v.Where, fmt.Sprintf("/inputs/%d/value/%s/where", i, v.Fn), inWhere)
+		if ptr == "" {
+			continue
+		}
+		detail := fmt.Sprintf("%s can be empty: one record of %s with it empty makes the read not computable, ", strings.Join(names, ", "), v.Resource)
+		if denied[in.Name] {
+			detail += "and the deny row that reads it refuses every request; a `ne null` here leaves those records out of the read and " +
+				"may lift the deny, so decide which the rule means"
+		} else {
+			detail += "and the allow row that reads it grants nothing; `ne null` beside it in an all leaves those records out"
+		}
+		warns = append(warns, Warning{FaultNullUnguarded, ptr, detail})
+	}
+	return warns
+}
+
+// unguarded is the pointer of the first atom of n (at ptr) that compares a name null says can be NULL with anything but `eq null` or `ne
+// null`, no sibling around it deciding that name, and every such name of n; "" for none.
+func unguarded(n condition.Node, ptr string, null func(string) bool) (first string, names []string) {
+	var walk func(n condition.Node, ptr string, decided map[string]bool)
+	walk = func(n condition.Node, ptr string, decided map[string]bool) {
+		if n.Op == model.All || n.Op == model.Any {
+			decides := model.Ne // FALSE decides an all
+			if n.Op == model.Any {
+				decides = model.Eq // TRUE an any
+			}
+			inner := map[string]bool{}
+			for k := range decided {
+				inner[k] = true
+			}
+			for _, s := range n.Subs {
+				if s.Op == decides && isNullTest(s) {
+					inner[s.Field] = true
+				}
+			}
+			for k, s := range n.Subs {
+				walk(s, fmt.Sprintf("%s/%s/%d", ptr, n.Op, k), inner)
+			}
+			return
+		}
+		if isNullTest(n) {
+			return
+		}
+		compared := []string{n.Field}
+		for _, v := range n.Vals {
+			if v.Kind == condition.Ref && v.Slot == condition.RecordSlot {
+				compared = append(compared, v.RefText())
+			}
+		}
+		for _, name := range compared {
+			if null(name) && !decided[name] {
+				if first == "" {
+					first = ptr
+				}
+				if !slices.Contains(names, name) {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	walk(n, ptr, nil)
+	return first, names
+}
+
+// isNullTest says the atom n is `eq null` or `ne null`, which is never NULL.
+func isNullTest(n condition.Node) bool {
+	return (n.Op == model.Eq || n.Op == model.Ne) && len(n.Vals) == 1 && n.Vals[0].Kind == condition.Nil
+}
+
+// nullable says the column name of r can hold NULL: a system column that may, or an Optional field with no Default (a create and an
+// update give the Default for a null, and a patch keeps the stored value).
+func nullable(r model.Resource, name string) bool {
+	if f, ok := r.Field(name); ok && f.Default != nil {
+		return false
+	}
+	for _, c := range r.Columns() {
+		if c.Name == name {
+			return c.Null
+		}
+	}
+	return false
+}
+
 // reads says v names the record judged ($record.f) or an input that does: a correlated read.
 func reads(v condition.Value, correlated map[string]bool) (found bool) {
 	v.Each(func(x *condition.Value) {

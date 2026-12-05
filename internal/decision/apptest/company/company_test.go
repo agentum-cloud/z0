@@ -21,7 +21,18 @@ type (
 	ApprovalLimit  struct{ z0.Schema }
 	Refund         struct{ z0.Schema }
 	RefundApproval struct{ z0.Schema }
+	Document       struct{ z0.Schema }
+	Share          struct{ z0.Schema }
 )
+
+func (Document) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
+func (Document) Edges() []z0.Edge   { return []z0.Edge{z0.To("department", Department{})} }
+func (Share) Fields() []z0.Field {
+	return []z0.Field{z0.String("user").MaxLen(100).Optional().Filter()}
+}
+func (Share) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("document", Document{}), z0.To("department", Department{}).Optional()}
+}
 
 func (Department) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(100)} }
 func (Department) Edges() []z0.Edge {
@@ -57,31 +68,11 @@ func (RefundApproval) Edges() []z0.Edge {
 // while pending or of one who approves through an agent: the old bounds (8 reads, 64 conditions for every row) refused each but the one in
 // force; per action they save.
 func TestTheTrialsApprovalTablesSave(t *testing.T) {
-	var j *decision.Judge
-	decision.Assembled = func(built *decision.Judge) { j = built }
-	app, err := z0.New([]z0.Interface{Department{}, Membership{}, ApprovalLimit{}, Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables(nil))
-	decision.Assembled = nil
-	if app != nil {
-		app.Close()
-	}
-	if err == nil && j == nil {
-		err = errors.New("z0.New built no judge")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	cat := j.App()
-	read := func(name string) string {
-		b, err := os.ReadFile("testdata/" + name + ".json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	inForce := read("refund_approval")
+	cat := catalogue(t)
+	inForce := read(t, "refund_approval")
 	with := func(row string) string { return strings.Replace(inForce, `"rows": [`, `"rows": [`+row+`,`, 1) }
 	for name, table := range map[string]string{
-		"too-big":   read("refund_approval-too-big"),
+		"too-big":   read(t, "refund_approval-too-big"),
 		"in force":  inForce,
 		"+withdraw": with(`{"key": "withdraw-while-pending", "when": {"all": [{"field": "$request.action", "in": ["delete"]}, {"field": "$input.matches", "gte": 1}]}, "then": {"effect": "allow"}}`),
 		"+direct":   with(`{"key": "not-through-an-agent", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"field": "$actor.direct", "eq": false}]}, "then": {"effect": "deny"}}`),
@@ -92,5 +83,84 @@ func TestTheTrialsApprovalTablesSave(t *testing.T) {
 		if _, err := decision.CheckDecisionTable(cat, "refund_approval", []byte(table)); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// catalogue is the app of the trial's company schemas as the judge checks a table against it.
+func catalogue(t *testing.T) decision.App {
+	t.Helper()
+	var j *decision.Judge
+	decision.Assembled = func(built *decision.Judge) { j = built }
+	app, err := z0.New([]z0.Interface{Department{}, Membership{}, ApprovalLimit{}, Refund{}, RefundApproval{}, Document{}, Share{}},
+		z0.InMemory(), z0.WithDecisionTables(nil))
+	decision.Assembled = nil
+	if app != nil {
+		app.Close()
+	}
+	if err == nil && j == nil {
+		err = errors.New("z0.New built no judge")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j.App()
+}
+
+func read(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// 15.7 S12: a NULL a condition does not decide loses access without notice, so the save warns null_unguarded (never refuses): the
+// trial's naive share count once, at its where; the guarded document table, a deny row that decides the NULL, and an allow row never.
+func TestANullNoSiblingDecidesIsWarnedAtSave(t *testing.T) {
+	cat := catalogue(t)
+	nulls := func(resource, table string) (ws []decision.Warning) {
+		t.Helper()
+		d, err := decision.CheckDecisionTable(cat, resource, []byte(table))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range d.Warnings {
+			if w.Code == "null_unguarded" {
+				ws = append(ws, w)
+			}
+		}
+		return ws
+	}
+	ws := nulls("document", read(t, "document-naive-share"))
+	if len(ws) != 1 || !strings.HasPrefix(ws[0].Pointer, "/inputs/5/value/count/where/") || !strings.Contains(ws[0].Detail, "user") {
+		t.Fatalf("the naive share: want one null_unguarded at /inputs/5/value/count/where/..., got %+v", ws)
+	}
+	if ws := nulls("document", read(t, "document")); len(ws) != 0 {
+		t.Fatalf("the guarded document table warns: %+v", ws)
+	}
+	table := func(effect, when string) string {
+		return `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+			`{"key":"all","then":{"effect":"allow"}},{"key":"r","when":` + when + `,"then":{"effect":"` + effect + `"}}]}`
+	}
+	agent := `{"field":"created_via","ne":{"ref":"$actor.id"}}`
+	if ws := nulls("document", table("deny", agent)); len(ws) != 1 || ws[0].Pointer != "/rows/1/when" {
+		t.Fatalf("a deny row on created_via: want one null_unguarded at /rows/1/when, got %+v", ws)
+	}
+	for name, c := range map[string]struct{ effect, when string }{
+		"an allow row":           {"allow", agent},
+		"any[eq null, ne actor]": {"deny", `{"any":[{"field":"created_via","eq":null},` + agent + `]}`},
+		"all[ne null, ne actor]": {"deny", `{"all":[{"field":"created_via","ne":null},` + agent + `]}`},
+	} {
+		if ws := nulls("document", table(c.effect, c.when)); len(ws) != 0 {
+			t.Errorf("%s warns: %+v", name, ws)
+		}
+	}
+	// a read under a deny row: the text never offers `ne null` as a plain fix, it says it may lift the deny
+	under := `{"hit":"PRIORITY","inputs":[{"name":"n","value":{"count":{"resource":"share","where":{"all":[{"field":"document_id","eq":{"ref":"$record.id"}},{"field":"user","ne":{"ref":"$actor.id"}}]}}}}],` +
+		`"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"all","then":{"effect":"allow"}},` +
+		`{"key":"r","when":{"field":"$input.n","gt":0},"then":{"effect":"deny"}}]}`
+	if ws := nulls("document", under); len(ws) != 1 || !strings.Contains(ws[0].Detail, "may lift the deny") {
+		t.Fatalf("a read under a deny row: %+v", ws)
 	}
 }
