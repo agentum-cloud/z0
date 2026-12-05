@@ -322,7 +322,7 @@ func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
 	if c, b, _ := post(m, "/auth/signup", "192.0.2.1:1", body); c != 503 {
 		t.Errorf("signup with a required field of the app: %d %s, want 503", c, b)
 	}
-	if _, err := m.CreateUser(ctx, "bob@example.com"); err == nil {
+	if _, err := m.CreateUser(ctx, "bob@example.com", false); err == nil {
 		t.Error("CreateUser with a required field of the app succeeded")
 	}
 	if _, err := pool.Exec(ctx, `ALTER TABLE users ALTER COLUMN display_name SET DEFAULT ''`); err != nil {
@@ -331,7 +331,7 @@ func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
 	if c, b, _ := post(m, "/auth/signup", "192.0.2.2:1", body); c != 202 {
 		t.Errorf("signup once the field has a default: %d %s, want 202", c, b)
 	}
-	if _, err := m.CreateUser(ctx, "bob@example.com"); err != nil {
+	if _, err := m.CreateUser(ctx, "bob@example.com", false); err != nil {
 		t.Errorf("CreateUser once the field has a default: %v", err)
 	}
 }

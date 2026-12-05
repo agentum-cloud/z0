@@ -52,7 +52,7 @@ func TestAccountCreateRecord(t *testing.T) {
 		case "note": // a create of "mk:<address>" makes that user from the request's context
 			return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
 				if n, _ := req.New["name"].(string); strings.HasPrefix(n, "mk:") {
-					if _, err := r.m.CreateUser(ctx, strings.TrimPrefix(n, "mk:")); err != nil {
+					if _, err := r.m.CreateUser(ctx, strings.TrimPrefix(n, "mk:"), false); err != nil {
 						return z0.Decision{}, err
 					}
 					return z0.Allow(), nil
@@ -82,7 +82,7 @@ func TestAccountCreateRecord(t *testing.T) {
 	is(t, "CreateUser with a principal: created_kind", kind, "person")
 	isNull(t, "CreateUser with a principal: created_via", via)
 
-	if _, err := r.m.CreateUser(context.Background(), "cy@example.com"); err != nil {
+	if _, err := r.m.CreateUser(context.Background(), "cy@example.com", false); err != nil {
 		t.Fatal(err)
 	}
 	by, kind, via = stamped(t, r, "cy@example.com")

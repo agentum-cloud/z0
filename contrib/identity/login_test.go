@@ -71,7 +71,7 @@ func TestSignupLeavesAnUnverifiedUser(t *testing.T) {
 func TestCreateUserVerifiedOption(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
-	u, err := m.CreateUser(ctx, "ann@example.com", Verified(true))
+	u, err := m.CreateUser(ctx, "ann@example.com", true)
 	if err != nil || u.EmailVerifiedAt == nil {
 		t.Fatalf("%+v %v", u, err)
 	}
@@ -82,7 +82,7 @@ func TestCreateUserVerifiedOption(t *testing.T) {
 	if c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword)); c != 401 {
 		t.Errorf("a user with no password logged in: %d", c)
 	}
-	if u, _ := m.CreateUser(ctx, "bob@example.com"); u.EmailVerifiedAt != nil {
+	if u, _ := m.CreateUser(ctx, "bob@example.com", false); u.EmailVerifiedAt != nil {
 		t.Errorf("unverified by default: %+v", u)
 	}
 }

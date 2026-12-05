@@ -65,14 +65,14 @@ func TestEmailKey(t *testing.T) {
 func TestCreateUser(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
-	u, err := m.CreateUser(ctx, "Ann@Example.com")
+	u, err := m.CreateUser(ctx, "Ann@Example.com", false)
 	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "Ann@Example.com" {
 		t.Fatalf("CreateUser: %+v %v", u, err)
 	}
-	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com"); !errors.Is(err, ErrEmailTaken) {
+	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com", false); !errors.Is(err, ErrEmailTaken) {
 		t.Errorf("a taken key: %v", err)
 	}
-	if _, err := m.CreateUser(ctx, "ann\u202e@example.com"); !errors.Is(err, ErrInvalidEmail) {
+	if _, err := m.CreateUser(ctx, "ann\u202e@example.com", false); !errors.Is(err, ErrInvalidEmail) {
 		t.Errorf("a bidi control: %v", err)
 	}
 	a, _, ok, err := m.account(ctx, "ann@example.com")
@@ -81,5 +81,24 @@ func TestCreateUser(t *testing.T) {
 	}
 	if v := u.ID[14]; v != '4' {
 		t.Errorf("the id %s is not a UUID v4", u.ID)
+	}
+}
+
+// TestCreateUserVerifiedBool: the verified flag is a plain bool; true stores email_verified_at, false leaves it NULL.
+func TestCreateUserVerifiedBool(t *testing.T) {
+	m := newModule(t, newDB(t, nil), nil)
+	ctx := context.Background()
+	for _, c := range []struct {
+		email    string
+		verified bool
+	}{{"yes@example.com", true}, {"no@example.com", false}} {
+		u, err := m.CreateUser(ctx, c.email, c.verified)
+		if err != nil || (u.EmailVerifiedAt != nil) != c.verified {
+			t.Fatalf("CreateUser(%s, %v): %+v %v", c.email, c.verified, u, err)
+		}
+		a, _, ok, err := m.account(ctx, c.email)
+		if err != nil || !ok || (a.EmailVerifiedAt != nil) != c.verified {
+			t.Errorf("stored %s: %+v %v %v", c.email, a, ok, err)
+		}
 	}
 }

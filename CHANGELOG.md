@@ -60,6 +60,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- Breaking (Experimental): `identity.Module.CreateUser(ctx, email, verified bool)` takes the verified flag as a plain bool; `identity.CreateOption` and `identity.Verified` are gone (`CreateUser(ctx, email, identity.Verified(true))` becomes `CreateUser(ctx, email, true)`, a call without it passes `false`).
 - Breaking (Experimental, Changed): the policy engine is part of core, and every app declares core's three decision tables, `decisions`, `decision_versions` and `decision_approvals`, with or without `contrib/policy`. Upgrade: every app adds a migration for them (`migrate diff`, then `migrate hash`; `examples/identity` has `20261220000000_decisions.sql`) and applies it before the deploy; an app whose database lacks them does not start.
 - Breaking (Experimental, Changed): `z0.Allowed` refuses a question about a deleted record, but for a restore and a get that sets `IncludeDeleted` (before: judged on the record given). A real request of it is not found. Under `policy.Decisions` a record whose id is not stored at all is now judged by the rows on the record given (before: refused), so `contrib/identity` can end a browser session.
 - The text of a plain Hook error in the 422 `hook_refused` is cut to 512 bytes, ended by `…`, as the text of a `z0.FieldError` and of a stale refusal is (before: sent whole).

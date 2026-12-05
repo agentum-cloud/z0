@@ -110,7 +110,7 @@ Written deviations:
 - The TOTP parameters are constants, not settings (RFC 6238 interop).
 - Recovery codes come as a set of 10, each used once, and a new set at `POST /mfa/recovery`; not a new code after each use (NIST SP 800-63B-4).
 
-A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnverifiedLogin`. A user your code makes with `id.CreateUser` has no password until one of the flows sets it. The module's own inserts say who made the user: a sign-up sets `created_by` to the new user's id and `created_kind` to `person`; `CreateUser` sets `created_by`, `created_kind` and `created_via` from the `Principal` of its context (the request of a person, an agent or a service), and leaves them NULL when the context has none; `AddUser` and `z0identity user add` leave them NULL (the operator is no principal). A row on `created_kind` therefore matches a signed-up user.
+A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnverifiedLogin`. A user your code makes with `id.CreateUser(ctx, email, verified)` (`verified` true: the address is known to be theirs) has no password until one of the flows sets it. The module's own inserts say who made the user: a sign-up sets `created_by` to the new user's id and `created_kind` to `person`; `CreateUser` sets `created_by`, `created_kind` and `created_via` from the `Principal` of its context (the request of a person, an agent or a service), and leaves them NULL when the context has none; `AddUser` and `z0identity user add` leave them NULL (the operator is no principal). A row on `created_kind` therefore matches a signed-up user.
 
 ## The Sender
 

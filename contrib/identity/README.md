@@ -50,7 +50,7 @@ The resource `users` (declared by the module, in `public`): `email` (as typed, `
 `email_verified_at`, `disabled_at`, `external_id` (unique, optional). The resource is closed under the policy engine and with no policy: no row can compare the record's `id` with the actor yet
 (an owner-only row matches `created_by`, which the module does not write), so an app that wants a user to `GET /users/{id}` of **their own** record says
 it with its own `WithRules`, as `examples/identity` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
-the table through its own pool; `id.CreateUser(ctx, email, identity.Verified(true))` makes a user the way the API would have
+the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
 (UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
 
 **Add fields** by embedding: `type User struct { z0.Schema; identity.User }` with your own `Fields`. A
@@ -166,7 +166,7 @@ A write that kept clashing for the whole retry budget (2 s, or the request's dea
 (it may have been written: look before you send it again): both as core does. `/token` and `/revoke` keep the OAuth `temporarily_unavailable`.
 
 **A login needs a verified email** (`email_verified_at` set) unless `Config.AllowUnverifiedLogin`. Without that, whoever signs up
-first with someone else's address and a password of their own would own the account the owner meets later. `Verified(true)` is for an address your
+first with someone else's address and a password of their own would own the account the owner meets later. `CreateUser(ctx, email, true)` is for an address your
 application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with
 `CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one.
 

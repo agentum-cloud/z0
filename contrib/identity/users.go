@@ -136,25 +136,13 @@ WITH u AS (
   INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u WHERE $3 <> '' RETURNING 1)
 SELECT id FROM u`
 
-// CreateOption changes what [Module.CreateUser] makes.
-type CreateOption func(*createOpts)
-
-type createOpts struct{ verified bool }
-
-// Verified(true) makes the user with a verified address: for an application that already knows it belongs to them (it sent the
-// invitation, an administrator typed it). Without it the user is unverified and cannot log in with a password (see
-// [Config.AllowUnverifiedLogin]) until the address is verified.
-func Verified(v bool) CreateOption { return func(o *createOpts) { o.verified = v } }
-
-// CreateUser makes a user with no password, unverified unless [Verified] says otherwise, and returns it. A user the application
+// CreateUser makes a user with no password and returns it. verified true makes the user with a verified address: for an application
+// that already knows it belongs to them (it sent the invitation, an administrator typed it). With false the user is unverified and
+// cannot log in with a password (see [Config.AllowUnverifiedLogin]) until the address is verified. A user the application
 // makes has no way to log in with a password until the reset flow sets one, which also verifies the address. It fills the system columns of the resource itself (a
 // UUID v4 id, version 1, created_at and updated_at): the API reads such a row like any other. The write fires no outbox event.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
-func (m *Module) CreateUser(ctx context.Context, email string, opts ...CreateOption) (Account, error) {
-	var o createOpts
-	for _, f := range opts {
-		f(&o)
-	}
+func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
 	key, err := EmailKey(email)
 	if err != nil {
 		return Account{}, err
@@ -163,7 +151,7 @@ func (m *Module) CreateUser(ctx context.Context, email string, opts ...CreateOpt
 	if p, ok := z0.PrincipalFrom(ctx); ok {
 		by = &p
 	}
-	id, made, err := m.insertUser(ctx, email, key, "", o.verified, by)
+	id, made, err := m.insertUser(ctx, email, key, "", verified, by)
 	if err != nil {
 		return Account{}, err
 	}
@@ -171,7 +159,7 @@ func (m *Module) CreateUser(ctx context.Context, email string, opts ...CreateOpt
 		return Account{}, ErrEmailTaken
 	}
 	a := Account{ID: id, Email: email, EmailKey: key}
-	if o.verified {
+	if verified {
 		now := time.Now()
 		a.EmailVerifiedAt = &now
 	}
