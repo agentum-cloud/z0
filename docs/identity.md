@@ -107,6 +107,7 @@ Written deviations:
   authenticator (SP 800-63B 5.1.3.1), so it never makes `mfa`.
 - The TOTP step before the current one is accepted too (RFC 6238 5.2, network delay), so a code lives up to 60 seconds where ASVS V6.5.5 asks 30.
 - The TOTP parameters are constants, not settings (RFC 6238 interop).
+- Recovery codes come as a set of 10, each used once, and a new set at `POST /mfa/recovery`; not a new code after each use (NIST SP 800-63B-4).
 
 A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnverifiedLogin`. A user your code makes with `id.CreateUser` has no password until one of the flows sets it. The module's own inserts say who made the user: a sign-up sets `created_by` to the new user's id and `created_kind` to `person`; `CreateUser` sets `created_by`, `created_kind` and `created_via` from the `Principal` of its context (the request of a person, an agent or a service), and leaves them NULL when the context has none; `AddUser` and `z0identity user add` leave them NULL (the operator is no principal). A row on `created_kind` therefore matches a signed-up user.
 
@@ -115,7 +116,7 @@ A login needs a verified email (set by `/otp/verify`), unless `Config.AllowUnver
 The module renders and sends no mail. It calls `Config.Sender`, `func(ctx, identity.Message) error`, with `To`, `Purpose`, `Code`, `ExpiresIn` and `Locale` (the `Accept-Language` of the request).
 
 - `verify` and `reset` carry a `Code` of `identity.otp.digits` digits (8), valid `identity.otp.ttl` (10 minutes). The text **must say what the code is for and end with "if you did not ask for this, ignore this message"**: anyone can make the module send a code to any address, and that line is what stops the owner from reading it out to a stranger.
-- `account_exists` (someone signed up with your address), `password_changed`, `email_changed` (sent to the old address) and `factor_locked` (too many wrong second-factor codes: use a recovery code, and change the password if it was not you) carry no code.
+- `account_exists` (someone signed up with your address), `password_changed`, `email_changed` (sent to the old address), `factor_locked` (too many wrong second-factor codes: use a recovery code, and change the password if it was not you), `factor_added` and `factor_removed` (a second factor was turned on or removed) and `recovery_code_used` (one of your recovery codes was spent: at a login or a removal) carry no code (NIST SP 800-63B-4 4.1.2.1, 4.2). A factor removed with a recovery code sends both `factor_removed` and `recovery_code_used`. `z0identity mfa reset` sends nothing: the operator tells the person.
 - It runs in a goroutine after the commit that made the code, with a one-minute limit, at most 64 at once (a message past that is dropped and logged). The answer to the client never waits for it. An error or a panic is logged without the code or the address. A crash loses one mail and the user asks again; queue inside your `Sender` if you need more. Never log or store `Code`.
 - With no `Sender`, no code is sent and no one can verify.
 - A `Sender` over `net/smtp` that sends to a local Mailpit (a web inbox, no account anywhere) is in `examples/identity`.
