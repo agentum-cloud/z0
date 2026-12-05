@@ -26,7 +26,7 @@ var pkgLayer = map[string]int{
 	"internal/memstore": 2, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2,
 	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/mcp": 0,
 	"internal/storetest": 4, ".": 5, "storagetest": 6, "lifecycle": 6,
-	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/repo": 8,
+	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/repo": 8,
 }
 
 // leaves are the packages that no package imports but the facade (and tests): the stores and the migrations are chosen in one place,
