@@ -210,6 +210,8 @@ type FieldInfo struct {
 	Target string
 }
 
+func Fields(names ...string) Index
+
 func File(name string) *FieldBuilder
 
 type Filter = model.Cond

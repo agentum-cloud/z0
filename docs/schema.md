@@ -341,6 +341,13 @@ edge `tag` stands for its field `tag_id`). The single `Unique()` of a field is t
 - Adding a tuple to a resource that has rows: `go run . migrate diff` writes `CREATE UNIQUE INDEX CONCURRENTLY`, `migrate lint`
   flags it (MF101) and the file fails with 23505 while two live rows hold the same values. Remove the duplicates first.
 
+`z0.Fields(names...)` in the same method declares a plain index (not unique) over the names, in that order, partial over live records
+like the index of `Filter()`: `func (Order) Indexes() []z0.Index { return []z0.Index{z0.Fields("owner", "status")} }`. It
+constrains nothing and opens no filter or sort of the API (`?owner=` stays 400); it serves a policy that reads the table by its first
+name, and the check of a policy counts the first name as indexed (an edge, a `Unique`, a `Filter` or a `Sort` field already is). The
+same faults as a unique tuple are refused at start, and two indexes of one name. `migrate diff` and `ddl` write it; a database that
+lacks it starts with a warning.
+
 ### Hooks
 
 A resource declares `func (T) Hook() z0.Hook` to complete or refuse the record of a create, an update and a patch, and to refuse a delete and a restore. Use it to

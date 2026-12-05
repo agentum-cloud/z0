@@ -138,6 +138,9 @@ func (r Resource) Table() Table {
 			index(f.Name, "created_at", "id") // name = x, in the default order
 		}
 	}
+	for _, p := range r.Plain {
+		index(r.columnsOf(p)...)
+	}
 	return t
 }
 
@@ -226,6 +229,18 @@ type UniqueIndex struct {
 	Columns []string
 }
 
+// columnsOf is the columns of the names of a tuple: a field's name, or an edge's field.
+func (r Resource) columnsOf(names []string) []string {
+	cols := make([]string, len(names))
+	for i, n := range names {
+		cols[i] = n
+		if f, ok := r.Member(n); ok {
+			cols[i] = f.Name
+		}
+	}
+	return cols
+}
+
 func (r Resource) UniqueIndexes() []UniqueIndex {
 	var out []UniqueIndex
 	add := func(cols ...string) {
@@ -242,14 +257,7 @@ func (r Resource) UniqueIndexes() []UniqueIndex {
 		}
 	}
 	for _, t := range r.Uniques {
-		cols := make([]string, len(t))
-		for i, n := range t {
-			cols[i] = n
-			if f, ok := r.Member(n); ok {
-				cols[i] = f.Name
-			}
-		}
-		add(cols...)
+		add(r.columnsOf(t)...)
 	}
 	return out
 }

@@ -244,7 +244,11 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	if ix, ok := v.(interface{ Indexes() []Index }); ok {
 		for _, x := range ix.Indexes() {
-			r.Uniques = append(r.Uniques, x.names)
+			if x.plain {
+				r.Plain = append(r.Plain, x.names)
+			} else {
+				r.Uniques = append(r.Uniques, x.names)
+			}
 		}
 	}
 	return r, w, errors.Join(errs...)
@@ -271,8 +275,12 @@ var optionalMethods = []struct {
 
 func hasMethod[T any](v any) bool { _, ok := v.(T); return ok }
 
-// Index is a unique constraint over several fields, made by [Unique]. A schema declares its indexes with a method Indexes() []Index.
-type Index struct{ names []string }
+// Index is a unique constraint over several fields, made by [Unique], or a plain index, made by [Fields]. A schema declares its
+// indexes with a method Indexes() []Index.
+type Index struct {
+	names []string
+	plain bool
+}
 
 // Unique is a constraint: at most one live record of the resource holds a given value of all the named fields and edges together.
 // A name is a field's, or an edge's (the edge "tag" is the field tag_id). A record that leaves one of them null holds no value
@@ -280,7 +288,16 @@ type Index struct{ names []string }
 // join: the same pair twice is 409.
 //
 //	func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }
-func Unique(names ...string) Index { return Index{names} }
+func Unique(names ...string) Index { return Index{names: names} }
+
+// Fields is a plain index over the named fields or edges, in that order (the edge "tag" is the field tag_id), over live records: it
+// makes a read by the first name cheap, the one a policy asks of another resource (`where: {field: "owner", eq: $record.owner}`).
+// It constrains nothing, opens no filter or sort of the API (a `?owner=` stays 400), and makes the field indexed for the check of a
+// policy. `z0 migrate diff` builds it and the start check warns when it is missing. Fields that already lead an index (an edge, a
+// Unique, a Filter or a Sort field) need none.
+//
+//	func (Order) Indexes() []z0.Index { return []z0.Index{z0.Fields("owner", "status")} }
+func Fields(names ...string) Index { return Index{names: names, plain: true} }
 
 // methodFault says why the optional method of a schema type (v, a pointer to it) is not the one z0 wants: it has the
 // name with another signature, or two embedded types give it at the same depth so that Go selects none, and the resource

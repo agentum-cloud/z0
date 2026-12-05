@@ -21,6 +21,9 @@ type Resource struct {
 	// "tag" is the field tag_id), of which at most one live record holds a given value; a tuple with a null member holds
 	// nothing. A Unique field is a tuple of one and is not repeated here.
 	Uniques [][]string
+	// Plain are the plain indexes over several fields (z0.Fields): each is the names of one tuple, as in Uniques, in the order of the
+	// index; it constrains nothing and opens no filter.
+	Plain [][]string
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
 	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
@@ -247,42 +250,59 @@ func (r Resource) check() (ps []*Problem) {
 // MaxUniqueMembers is PostgreSQL's limit of columns of one index, 32.
 const MaxUniqueMembers = 32
 
-// checkUniques is the faults of the unique tuples: an empty one, a name that is no field or edge, a name twice, a field that
-// has no index, and too many members; and two different constraints that would make one index name (a field a_b with Unique() and
-// the tuple (a, b)), which is refused because the second would silently go.
+// checkUniques is the faults of the unique tuples and of the plain ones (Fields): an empty one, a name that is no field or edge, a
+// name twice, a field that has no index, and too many members; and two different constraints that would make one index name (a field
+// a_b with Unique() and the tuple (a, b)), which is refused because the second would silently go; a plain index whose name is another
+// plain index's, built in or declared.
 func (r Resource) checkUniques() (ps []*Problem) {
-	for _, t := range r.Uniques {
-		in := map[string]bool{}
-		fault := func(format string, args ...any) {
-			ps = append(ps, bad(r.Name, "", "resource %q: Unique(%s): "+format, append([]any{r.Name, strings.Join(t, ", ")}, args...)...))
-		}
-		if len(t) == 0 {
-			fault("a unique constraint needs at least one field or edge")
-		}
-		if len(t) > MaxUniqueMembers {
-			fault("at most %d members", MaxUniqueMembers)
-		}
-		for _, n := range t {
-			f, ok := r.Member(n)
-			switch {
-			case !ok:
-				fault("%q is neither a field nor an edge of the resource", n)
-			case in[f.Name]:
-				fault("%q is named twice", n)
-			case Types[f.Type].Unindexed:
-				fault("%q cannot be unique: a %s has no index", n, f.Type)
-			case f.Secret:
-				fault("%q is Secret: a conflict would say its value is taken", n)
+	tuples := func(kind, what string, ts [][]string) {
+		for _, t := range ts {
+			in := map[string]bool{}
+			fault := func(format string, args ...any) {
+				ps = append(ps, bad(r.Name, "", "resource %q: "+kind+"(%s): "+format, append([]any{r.Name, strings.Join(t, ", ")}, args...)...))
 			}
-			in[f.Name] = true
+			if len(t) == 0 {
+				fault("%s needs at least one field or edge", what)
+			}
+			if len(t) > MaxUniqueMembers {
+				fault("at most %d members", MaxUniqueMembers)
+			}
+			for _, n := range t {
+				f, ok := r.Member(n)
+				switch {
+				case !ok:
+					fault("%q is neither a field nor an edge of the resource", n)
+				case in[f.Name]:
+					fault("%q is named twice", n)
+				case Types[f.Type].Unindexed && kind == "Unique":
+					fault("%q cannot be unique: a %s has no index", n, f.Type)
+				case Types[f.Type].Unindexed:
+					fault("%q cannot be indexed: a %s has no index", n, f.Type)
+				case f.Secret && kind == "Unique":
+					fault("%q is Secret: a conflict would say its value is taken", n)
+				}
+				in[f.Name] = true
+			}
 		}
 	}
+	tuples("Unique", "a unique constraint", r.Uniques)
+	tuples("Fields", "an index", r.Plain)
 	var names []string
 	for _, u := range r.UniqueIndexes() {
 		if slices.Contains(names, u.Name) {
 			ps = append(ps, bad(r.Name, "", "resource %q: two unique constraints would both be the index %q (a field named like the others joined by _): rename a field", r.Name, u.Name))
 		}
 		names = append(names, u.Name)
+	}
+	names = nil
+	for _, ix := range r.Table().Indexes {
+		if ix.Unique {
+			continue
+		}
+		if slices.Contains(names, ix.Name) {
+			ps = append(ps, bad(r.Name, "", "resource %q: two indexes would both be %q (Fields twice, or the columns of an index z0 makes already): drop one", r.Name, ix.Name))
+		}
+		names = append(names, ix.Name)
 	}
 	return ps
 }
