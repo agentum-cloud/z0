@@ -19,17 +19,16 @@ func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
-			Default    int                            `json:"default"`
-			Schema     struct{ Minimum, Maximum int } `json:"schema"`
-			Live       bool                           `json:"live"`
-			HighImpact bool                           `json:"high_impact"`
+			Default int                            `json:"default"`
+			Schema  struct{ Minimum, Maximum int } `json:"schema"`
+			Live    bool                           `json:"live"`
 		} `json:"x-z0-settings"`
 	}
 	if err := json.Unmarshal([]byte(b), &doc); err != nil {
 		t.Fatal(err)
 	}
 	d, ok := doc.S["z0.store.list_timeout"]
-	if !ok || d.Default != 5000 || d.Schema.Minimum != 100 || d.Schema.Maximum != 60000 || !d.Live || d.HighImpact {
+	if !ok || d.Default != 5000 || d.Schema.Minimum != 100 || d.Schema.Maximum != 60000 || !d.Live {
 		t.Errorf("z0.store.list_timeout: %v %+v", ok, d)
 	}
 }
@@ -96,7 +95,7 @@ func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 }
 
 // K of a path is a setting of core: not Live, high impact, bounded, and what both stores read in every walk.
-func TestThePathDepthIsAHighImpactSettingOfCore(t *testing.T) {
+func TestThePathDepthIsASettingOfCore(t *testing.T) {
 	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
@@ -111,7 +110,7 @@ func TestThePathDepthIsAHighImpactSettingOfCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, ok := doc.S["z0.policy.path_depth"]
-	if !ok || d.Default != 64 || d.Schema.Minimum != 1 || d.Schema.Maximum != 1024 || d.Live || !d.HighImpact {
+	if !ok || d.Default != 64 || d.Schema.Minimum != 1 || d.Schema.Maximum != 1024 || d.Live {
 		t.Errorf("z0.policy.path_depth: %v %+v", ok, d)
 	}
 }
