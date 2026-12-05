@@ -257,7 +257,7 @@ func newJudge(schemas []z0.Interface) *judge {
 // DecisionApproval added, and the options that wire it. An app takes this or [Schemas] and [Options], never both. Every request is judged
 // by the version in force of the permission table of its resource; a resource with none is closed, whatever its Go Policy says. POST
 // /decisions/{id}/evaluate computes a table without writing. At start an app with no decision gets the first tables, for the ids of
-// [WithOwners]; `policy force-activate -reason TEXT seed` puts them back. Experimental.
+// [WithOwners] and the app's own of [WithSeedFile]; `policy force-activate -reason TEXT seed` puts them back. Experimental.
 func Decisions(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, []z0.Option, error) {
 	all := append(slicesClone(app), Decision{}, DecisionVersion{}, DecisionApproval{})
 	if err := register(all, opts...); err != nil {
@@ -268,6 +268,6 @@ func Decisions(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, []z
 		f(&o)
 	}
 	j := newJudge(all)
-	j.owners = o.owners
+	j.owners, j.seedFile = o.owners, o.seedFile
 	return all, []z0.Option{z0.WithRules(j.rules), z0.WithStartup(j.start), z0.WithForceActivate(j.force), z0.WithMiddleware(j.routes), z0.WithDocs(evaluateDocs)}, nil
 }

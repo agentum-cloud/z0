@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -375,4 +376,57 @@ func TestForceActivateWithTheNameTaken(t *testing.T) {
 		t.Fatalf("force: %v", err)
 	}
 	a.want(201, "POST", "/decision_versions", versionOf(a.decisionOf("decision_version"), permTable("", anyRow)))
+}
+
+// TestSeedFile: the app's own first tables are put in force beside the module's, only while there is no decision, and a fault stops the start.
+func TestSeedFile(t *testing.T) {
+	db := emptyPG(t, "testdata/schema_decisions.sql")
+	resetCatalogue()
+	t.Cleanup(resetCatalogue)
+	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
+	file := filepath.Join(t.TempDir(), "seed.json")
+	write := func(rows string) {
+		if err := os.WriteFile(file, []byte(`[{"name":"refunds","resource":"refund","table":`+permTable("", rows)+`}]`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}}, WithSeedFile(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...); err == nil {
+		t.Fatal("started with a seed file that is not there")
+	}
+	write(`{"key":"all","when":{"field":"$actor.id","in":["@nobody"]},"then":{"effect":"maybe"}}`)
+	if _, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...); err == nil {
+		t.Fatal("started with a faulty seed file")
+	}
+	write(`{"key":"owners","when":{"field":"$actor.id","in":["@owners"]},"then":{"effect":"allow"}}`)
+	a.url = a.start("ann")
+	a.url = a.startSeeded(file, "ann")
+	a.want(403, "POST", "/refunds", `{"amount":1}`) // the app had decisions already: the file is not read
+	if _, err := db.Exec(context.Background(), `TRUNCATE decisions, decision_versions CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	a.url = a.startSeeded(file, "ann")
+	a.want(201, "POST", "/refunds", `{"amount":1}`)
+	a.by("bob", 403, "POST", "/refunds", `{"amount":1}`)
+	a.want(200, "GET", "/decisions", "", `"refunds"`)
+}
+
+// startSeeded is start with a seed file of the app.
+func (a seededApp) startSeeded(file string, owners ...string) string {
+	a.t.Helper()
+	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}}, WithOwners(owners...), WithSeedFile(file))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	app, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	a.t.Cleanup(ts.Close)
+	return ts.URL
 }

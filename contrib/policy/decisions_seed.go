@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -39,23 +40,41 @@ func WithOwners(ids ...string) CatalogueOption {
 	}
 }
 
-// putSeed puts the seed's tables, for the owners of the app, in force as new versions, in the transaction tx and as the system. It returns
-// the digest of what it wrote.
-func (j *judge) putSeed(ctx context.Context, tx pgx.Tx, reason string) (string, error) {
+// WithSeedFile names a file with the first permission tables of the app's own resources, for [Decisions]: a JSON list of
+// {"name","resource","table"}, one per resource, in which ["@owners"] stands for the ids of [WithOwners]. It is read at start, relative to
+// the working directory, only while the app has no decision, and after the module's own tables, so that a table it has for one of those
+// resources wins. A file that cannot be read or has a fault stops the start. Experimental.
+func WithSeedFile(path string) CatalogueOption {
+	return func(o *catalogueOptions) { o.seedFile = path }
+}
+
+// putTables puts the tables of file (the form of seeds/decisions.json) in force as new versions, in the transaction tx and as the system.
+// It returns the digest of what it wrote.
+func (j *judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason string) (string, error) {
 	owners, err := json.Marshal(j.owners)
 	if err != nil {
 		return "", err
 	}
-	doc := bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), owners)
+	if len(j.owners) == 0 {
+		owners = []byte("[]") // never null
+	}
+	doc := bytes.ReplaceAll(file, []byte(`["@owners"]`), owners)
 	var tables []struct {
 		Name     string          `json:"name"`
 		Resource string          `json:"resource"`
 		Table    json.RawMessage `json:"table"`
 	}
-	if err := json.Unmarshal(doc, &tables); err != nil {
-		return "", err
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&tables); err != nil {
+		return "", fmt.Errorf("policy: the seed tables: %w", err)
 	}
+	seen := map[string]bool{}
 	for _, t := range tables {
+		if t.Name == "" || t.Resource == "" || seen[t.Resource] {
+			return "", fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
+		}
+		seen[t.Resource] = true
 		if _, err := checkDecisionTable(runningCatalogue(), t.Resource, t.Table); err != nil {
 			return "", fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
@@ -103,14 +122,22 @@ func (j *judge) seed(ctx context.Context, tx pgx.Tx) error {
 		return err
 	}
 	if len(j.owners) == 0 {
-		slog.Warn("policy: no decision table and no owner (policy.WithOwners): every resource is closed")
+		slog.Warn("policy: no owner (policy.WithOwners): nobody may change the decision tables, and a resource with none is closed")
+	} else {
+		if _, err := j.putTables(ctx, tx, seedTables, "the first tables"); err != nil {
+			return err
+		}
+		slog.Info("policy: the first decision tables are put in force; they are managed by: " + strings.Join(j.owners, ", "))
+	}
+	if j.seedFile == "" {
 		return nil
 	}
-	if _, err := j.putSeed(ctx, tx, "the first tables"); err != nil {
-		return err
+	file, err := os.ReadFile(j.seedFile)
+	if err != nil {
+		return fmt.Errorf("policy: the seed file: %w", err)
 	}
-	slog.Info("policy: the first decision tables are put in force; they are managed by: " + strings.Join(j.owners, ", "))
-	return nil
+	_, err = j.putTables(ctx, tx, file, "the first tables, from "+j.seedFile)
+	return err
 }
 
 // force is `policy force-activate -reason TEXT seed`, the way back in of the operator: the seed's three tables become new versions in
@@ -122,7 +149,7 @@ func (j *judge) force(ctx context.Context, tx pgx.Tx, version, reason string) (z
 	if len(j.owners) == 0 {
 		return z0.OperatorEntry{}, errors.New("no owner is named (policy.WithOwners): the seed's tables would let nobody in")
 	}
-	digest, err := j.putSeed(ctx, tx, reason)
+	digest, err := j.putTables(ctx, tx, seedTables, reason)
 	if err != nil {
 		return z0.OperatorEntry{}, err
 	}

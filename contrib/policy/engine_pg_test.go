@@ -204,7 +204,7 @@ func TestEngineTheSeedFileIsReadOnlyOnAnEmptyHead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e := newEngine(WithPopulation(theEngine.population()), WithSeedFile(path))
+		e := newEngine(WithPopulation(theEngine.population()), WithDocumentSeed(path))
 		if err := e.start(ctx, tx); err != nil {
 			_ = tx.Rollback(ctx)
 			return err

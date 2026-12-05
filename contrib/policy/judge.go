@@ -26,8 +26,10 @@ const (
 type judge struct {
 	moves  map[string][]z0.Move // by resource, for what evaluate leaves of a record
 	owners []string             // [WithOwners]
-	mu     sync.Mutex
-	seen   map[string]compiledTable // by resource
+
+	seedFile string // [WithSeedFile]
+	mu       sync.Mutex
+	seen     map[string]compiledTable // by resource
 }
 
 // compiledTable is the compiled form of the last table read for a resource. It is kept by the content of the table, not by the id of the

@@ -163,7 +163,7 @@ func newRig(t *testing.T, edit func(doc map[string]any)) *rig {
 	people := func(context.Context) ([]lifecycle.Present, error) {
 		return []lifecycle.Present{{Actor: "ann", Kind: z0.KindPerson}}, nil // the admin the seed names: the lock-out test counts them
 	}
-	opts := append(m.Options(), policy.Options(policy.WithPopulation(people), policy.WithSeedFile(seed))...)
+	opts := append(m.Options(), policy.Options(policy.WithPopulation(people), policy.WithDocumentSeed(seed))...)
 	opts = append(opts, z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()))
 	app, err := z0.New(schemas, opts...)
 	if err != nil {

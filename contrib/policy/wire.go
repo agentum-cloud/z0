@@ -45,8 +45,8 @@ type Option func(*engine)
 // With none given, an error, an empty list or a list nobody in it can change from, nothing is activated and the seed is refused (fail closed).
 func WithPopulation(f Population) Option { return func(e *engine) { e.pop = f } }
 
-// WithSeedFile names the file the first policy is read from at start (default policy/seed.json), used only while the head and the trail are empty.
-func WithSeedFile(path string) Option { return func(e *engine) { e.seed = path } }
+// WithDocumentSeed names the file the first policy is read from at start (default policy/seed.json), used only while the head and the trail are empty.
+func WithDocumentSeed(path string) Option { return func(e *engine) { e.seed = path } }
 
 func (e *engine) population() Population {
 	e.mu.Lock()
