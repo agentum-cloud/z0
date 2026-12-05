@@ -100,14 +100,6 @@ func (Parcel) Fields() []Field {
 	return []Field{String("owner").MaxLen(20).Immutable(), Enum("status").Values("new", "paid").Default("new")}
 }
 func (Parcel) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
-func (Parcel) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(Eq("owner", req.Actor)), nil
-	}
-}
 
 // TestAHiddenRecordNeverAnswersAboutItsState: a stranger who asks a move gets the 404 of an absent record whatever state the record
 // is in (never move_refused), and the owner learns the state only after the version.

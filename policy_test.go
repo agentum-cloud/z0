@@ -94,14 +94,6 @@ func TestAPolicyScopesByTheActorAndClosesTheRest(t *testing.T) {
 type Note2 struct{ Schema }
 
 func (Note2) Fields() []Field { return []Field{String("title").MaxLen(50)} }
-func (Note2) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpDelete {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
 // The delete a rule refuses is refused the same way on every surface: the resource path, POST /batch and the MCP run tool.
 func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {

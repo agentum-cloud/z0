@@ -111,9 +111,6 @@ func TestRefusalShape(t *testing.T) {
 type StaleSeal struct{ Schema }
 
 func (StaleSeal) Fields() []Field { return []Field{Int("record_version")} }
-func (StaleSeal) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (StaleSeal) Hook() Hook {
 	return func(context.Context, Request, map[string]any) error { return fmt.Errorf("read it again: %w", ErrStale) }
 }
@@ -136,11 +133,6 @@ func TestAHookAnswersStaleRecord(t *testing.T) {
 type StaleParcel struct{ Schema }
 
 func (StaleParcel) Fields() []Field { return []Field{String("owner"), String("note").Optional()} }
-func (StaleParcel) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		return Allow(Eq("owner", req.Actor)), nil
-	}
-}
 func (StaleParcel) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		if req.Op == OpCreate {

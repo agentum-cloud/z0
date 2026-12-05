@@ -10,16 +10,36 @@ import (
 	"testing"
 )
 
-// allowed are the test resources that are about a feature, not about authorization: a table lets every request through, so these tests
-// run as a deployed app does (an app with a table). The tests of authorization give their own tables.
-var allowed = map[reflect.Type]bool{}
+// rowsOf are the rows of the table of each test resource. The resources about a feature, not about authorization, have the allow-all
+// row, so these tests run as a deployed app does (an app with a table); a resource whose test rule was ported (S24 to S26) has the rows
+// that say the rule. Tests of authorization that switch rows give their own tables.
+var rowsOf = map[reflect.Type]string{}
+
+// ownRows let an actor do anything to the records whose field holds their id, and a visitor nothing (no id).
+func ownRows(field string) string {
+	return `[{"key":"own","when":{"field":"` + field + `","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`
+}
+
+// noDeleteRows refuse a delete and allow the rest.
+const noDeleteRows = `[{"key":"no-delete","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}},` + allowRow + `]`
 
 func init() {
 	for _, s := range []Interface{Order{}, Voucher{}, VoucherLine{}, Tuned{}, Gauge{}, Driver{}, Counter{}, Chit{}, Berth{}, Sku{}, Shipment{},
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
 		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
-		Plain{}, Stamped{}, Forgetful{}, Docket{}, Dept{}, DeptLink{}, Transfer{}} {
-		allowed[reflect.TypeOf(s)] = true
+		Plain{}, Stamped{}, Forgetful{}, Docket{}, Dept{}, DeptLink{}, Transfer{}, StaleSeal{}} {
+		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
+	}
+	for _, t := range []table{ // the ported rules, each with the file of its test
+		{Job{}, ownRows("owner")},         // hook_test
+		{Parcel{}, ownRows("owner")},      // moves_surface_test
+		{StaleParcel{}, ownRows("owner")}, // refusal_test
+		{Coffer{}, ownRows("owner")},      // hook_scope_test
+		{Note2{}, noDeleteRows},           // policy_test
+		{Owned{}, `[{"key":"not-a-patch","when":{"field":"$request.action","ne":"patch"},"then":{"effect":"allow"}},` + // moves_test
+			`{"key":"own-patch","when":{"field":"created_by","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`},
+	} {
+		rowsOf[reflect.TypeOf(t.of)] = t.rows
 	}
 }
 
@@ -37,15 +57,18 @@ func seededDDL(t *testing.T, schemas []Interface) string {
 // allowAll is the Go rule that lets every request through, for the probe tests that are not ported yet (startprobe_test, S24 to S26).
 func allowAll(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
 
-// allowAllSeed is the option that seeds an allow-all table for each of schemas, when every one of them is an allowed resource; else none
-// (the app's other resources keep their own rules, and a table in force would close them).
+// allowAllSeed is the option that seeds the table of rowsOf for each of schemas, when every one of them has one; else none (the app's
+// other resources keep their own rules, and a table in force would close them).
 func allowAllSeed(schemas []Interface) []Option {
+	var ts []table
 	for _, s := range schemas {
-		if !allowed[reflect.TypeOf(s)] {
+		rows, ok := rowsOf[reflect.TypeOf(s)]
+		if !ok {
 			return nil
 		}
+		ts = append(ts, table{s, rows})
 	}
-	return allowTables(schemas...)
+	return seedTables(ts...)
 }
 
 // allowRow is the row that lets every request through.

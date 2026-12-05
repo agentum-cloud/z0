@@ -41,14 +41,6 @@ type Job struct{ Schema }
 func (Job) Fields() []Field {
 	return []Field{String("title").MaxLen(50), String("owner").MaxLen(20).Optional().Filter(), Int("n").Optional()}
 }
-func (Job) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(Eq("owner", req.Actor)), nil
-	}
-}
 func (Job) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		hookCalls.Add(1)

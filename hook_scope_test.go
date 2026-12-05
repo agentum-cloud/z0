@@ -31,14 +31,6 @@ func (Coffer) Fields() []Field {
 	}
 }
 func (Coffer) Moves() []Move { return []Move{MoveTo("close", "status", "closed").From("open")} }
-func (Coffer) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(Eq("owner", req.Actor)), nil
-	}
-}
 func (Coffer) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		op := string(req.Op)

@@ -517,14 +517,6 @@ func (Owned) Fields() []Field {
 	return []Field{Enum("status").Values("new", "paid").Default("new"), String("note").MaxLen(50).Optional()}
 }
 func (Owned) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
-func (Owned) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpPatch && req.Move == "" {
-			return Allow(Eq("created_by", req.Actor)), nil
-		}
-		return Allow(), nil
-	}
-}
 
 // TestAMovePlusAnEditIsHeldToThePatchScope: eve may pay bob's record, not patch it, so her pay with an edit is refused.
 func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
