@@ -3,7 +3,11 @@
 
 package model
 
-import "testing"
+import (
+	"reflect"
+	"slices"
+	"testing"
+)
 
 // shareRes has an edge (indexed by Filter), a Unique code, a Sort level, a plain status, and a tuple whose first name is `team`.
 var shareRes = Resource{Name: "share", Plural: "shares", Uniques: [][]string{{"team", "doc_id"}}, Fields: []Field{
@@ -63,8 +67,24 @@ func TestAReadIsNarrowedByATopLevelEqOnAnIndexedColumn(t *testing.T) {
 	}
 }
 
+// A self edge has a full index (a walk and the depth check of a write read deleted rows too, 15.B S4); an edge to another resource only
+// its live one, if any.
+func TestASelfEdgeHasAFullIndex(t *testing.T) {
+	folder := Resource{Name: "folder", Plural: "folders", Fields: []Field{{Name: "parent", Type: Ref, Target: "folder", Optional: true}}}
+	want := Index{Name: "folders_parent_idx", Columns: []string{"parent"}}
+	if ixs := folder.Table().Indexes; !slices.ContainsFunc(ixs, func(ix Index) bool { return reflect.DeepEqual(ix, want) }) {
+		t.Errorf("a self edge has no full index: %+v", ixs)
+	}
+	for _, ix := range shareRes.Table().Indexes {
+		if !ix.Live {
+			t.Errorf("an edge to another resource has the full index %+v", ix)
+		}
+	}
+}
+
 func TestAReadExprIsNarrowedByItsTargetsIndexes(t *testing.T) {
-	peers := map[string]Resource{"share": shareRes}
+	folder := Resource{Name: "folder", Plural: "folders", Fields: []Field{{Name: "parent", Type: Ref, Target: "folder", Optional: true}}}
+	peers := map[string]Resource{"share": shareRes, "folder": folder}
 	by := func(field string) []Where {
 		return []Where{{Field: field, Cmp: Eq, Value: &Expr{Op: ExprOuter, Field: "id"}}}
 	}
@@ -75,7 +95,12 @@ func TestAReadExprIsNarrowedByItsTargetsIndexes(t *testing.T) {
 		"an aggregate on an edge":      {&Expr{Op: ExprAgg, Agg: AggCount, Resource: "share", Where: by("doc_id")}, true},
 		"values on a plain column":     {&Expr{Op: ExprValues, Resource: "share", Field: "code", Where: by("status")}, false},
 		"values on a Unique column":    {&Expr{Op: ExprValues, Resource: "share", Field: "code", Where: by("code")}, true},
-		"a path walks by an index":     {&Expr{Op: ExprPath, Resource: "share", Field: "doc_id"}, true},
+		"a path up walks by the id":    {&Expr{Op: ExprPath, Resource: "folder", Field: "parent"}, true},
+		"a path down a self edge":      {&Expr{Op: ExprPath, Resource: "folder", Field: "parent", Down: true}, true},
+		"down a live index only":       {&Expr{Op: ExprPath, Resource: "share", Field: "doc_id", Down: true}, false},
+		"through an indexed key":       {&Expr{Op: ExprPath, Resource: "share", Field: "code", Key: "doc_id"}, true},
+		"through an unindexed key":     {&Expr{Op: ExprPath, Resource: "share", Field: "doc_id", Key: "status"}, false},
+		"a path on no resource":        {&Expr{Op: ExprPath, Resource: "gone", Field: "parent"}, false},
 		"a resource that is not there": {&Expr{Op: ExprAgg, Agg: AggCount, Resource: "gone", Where: by("doc_id")}, false},
 		"a literal reads nothing":      {&Expr{Op: ExprLit}, true},
 	} {

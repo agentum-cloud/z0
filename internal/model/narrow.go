@@ -36,13 +36,16 @@ func Narrow(f Where) (outer *Expr, ok bool) {
 }
 
 // Indexed says field leads an index z0 declares on the table of r: the id, an edge, a Unique, Filter or Sort field, the stamps, the
-// first name of an Indexes() entry. The table is partial (live rows), as every read of it is.
-func (r Resource) Indexed(field string) bool {
+// first name of an Indexes() entry. A partial one (live rows) serves, as every read but a walk's is of live rows.
+func (r Resource) Indexed(field string) bool { return r.indexed(field, false) }
+
+// indexed is Indexed; with all, only an index that holds deleted rows too serves (a walk over a self edge reads them).
+func (r Resource) indexed(field string, all bool) bool {
 	if field == "id" {
 		return true
 	}
 	for _, ix := range r.Table().Indexes {
-		if len(ix.Columns) > 0 && ix.Columns[0] == field {
+		if len(ix.Columns) > 0 && ix.Columns[0] == field && (!all || !ix.Live && ix.Where == "") {
 			return true
 		}
 	}
@@ -60,13 +63,22 @@ func (r Resource) Narrowed(ws []Where) bool {
 	return false
 }
 
-// Narrowed says e is not a read that scans: a path walks by the primary key or an edge, an aggregate or `values` is Narrowed on the
-// resource it reads (peers by name), and anything else reads no table. A resource that peers lacks is not narrowed.
+// Narrowed says e is not a read that scans: a path up a self edge walks by the primary key, down it by the full index of the edge, and
+// through a join resource by an index of its key (live link rows); an aggregate or `values` is Narrowed on the resource it reads (peers
+// by name), and anything else reads no table. A resource that peers lacks is not narrowed.
 func (e *Expr) Narrowed(peers map[string]Resource) bool {
 	switch e.Op {
-	case ExprAgg, ExprValues:
+	case ExprAgg, ExprValues, ExprPath:
 		r, ok := peers[e.Resource]
-		return ok && r.Narrowed(e.Where)
+		switch {
+		case !ok:
+			return false
+		case e.Op != ExprPath:
+			return r.Narrowed(e.Where)
+		case e.Key != "":
+			return r.Indexed(e.Key)
+		}
+		return !e.Down || r.indexed(e.Field, true)
 	}
 	return true
 }

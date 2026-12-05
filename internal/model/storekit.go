@@ -115,7 +115,7 @@ func columnType(f Field) string {
 
 // Table is the table of r, named by its plural. The indexes serve the lists the
 // API allows: the default order, the built-in updated_at sort, and what each
-// field declares; they skip deleted rows. The name of an index is the table and
+// field declares; they skip deleted rows, but for the full index of each self edge. The name of an index is the table and
 // its columns and "_idx", or for a unique index the table, the field and "_key"
 // (as PostgreSQL would name them), cut and hashed to 63 bytes.
 //
@@ -136,6 +136,9 @@ func (r Resource) Table() Table {
 		}
 		if f.Filter && !f.Unique && !Types[f.Type].Unindexed { // the unique index answers name = x
 			index(f.Name, "created_at", "id") // name = x, in the default order
+		}
+		if f.Type == Ref && f.Target == r.Name { // a walk down and the depth check of a write read deleted rows too: a full index
+			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + "_idx"), Columns: []string{f.Name}})
 		}
 	}
 	for _, p := range r.Plain {
