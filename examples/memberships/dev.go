@@ -8,20 +8,14 @@ import (
 	"net/http"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/lifecycle"
 )
-
-// people are the persons of this trial: the lock-out test of the seed counts them (somebody present must be able to change the policy), and the
-// trial login below signs them in as persons. A real application lists the people of its own login.
-func people(context.Context) ([]lifecycle.Present, error) {
-	return []lifecycle.Present{{Actor: "admin", Kind: z0.KindPerson}, {Actor: "mona", Kind: z0.KindPerson}}, nil
-}
 
 const audience = "http://localhost:8080"
 
 // policyScopes are the scopes a person needs to change the policy; a login has every scope here.
-var policyScopes = []string{"policy_versions:read", "policy_versions:create", "policy_versions:update", "policy_versions:check", "policy_versions:activate",
-	"policy_versions:discard", "policy_head:read", "policy_approvals:read", "policy_approvals:create", "policy_activations:read"}
+var policyScopes = []string{"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decision_versions:read", "decision_versions:create",
+	"decision_versions:update", "decision_versions:delete", "decision_versions:discard", "decision_versions:activate", "decision_approvals:read",
+	"decision_approvals:create", "decision_approvals:delete"}
 
 // trialVerify is a TRIAL login: the bearer token is the user, admin or mona, and both are persons. It believes whatever the caller writes.
 func trialVerify(_ context.Context, token string) (z0.Principal, error) {

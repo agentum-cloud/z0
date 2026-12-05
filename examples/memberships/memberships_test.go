@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -19,8 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
-	"github.com/agentum-cloud/z0/examples/memberships/z0/schema"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a PostgreSQL test is made from it, as a team makes theirs.
@@ -83,13 +80,6 @@ func postgres(t *testing.T) z0.Option {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		t.Fatalf("apply the ddl: %v", err)
 	}
-	files, _ := fs.Glob(policy.Migrations(), "*.sql") // the SQL of the policy module
-	for _, f := range files {
-		sql, _ := fs.ReadFile(policy.Migrations(), f)
-		if _, err := c.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
-	}
 	_ = c.Close(ctx)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -111,13 +101,12 @@ type api struct {
 
 func newAPI(t *testing.T, store z0.Option, opts ...z0.Option) api {
 	t.Helper()
-	schemas, err := policy.Schemas(schema.All)
+	schemas, engineOpts, err := engine()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the module's SQL are not declarations of z0
 	// the policy of the example is policy/seed.json, put in force at the first start (a PostgreSQL: the memory store does not run the seed)
-	app, err := z0.New(schemas, slices.Concat([]z0.Option{store}, policy.Options(policy.WithPopulation(people)), opts)...)
+	app, err := z0.New(schemas, slices.Concat([]z0.Option{store}, engineOpts, opts)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,6 +160,16 @@ func (a api) status(actor, method, path, body string, want int) {
 	a.t.Helper()
 	if got, out := a.do(actor, method, path, body); got != want {
 		a.t.Errorf("%s %s as %q: %d %s, want %d", method, path, actor, got, out, want)
+	}
+}
+
+// refused is a write the table refuses on a record the actor can get: 403 that names the decision and the winning row
+// (docs/policy-engine-draft.md §4); no row allows it, so the row is the default.
+func (a api) refused(actor, method, path, body string) {
+	a.t.Helper()
+	code, out := a.do(actor, method, path, body)
+	if code != 403 || !strings.Contains(out, `"decision":"team-doc"`) || !strings.Contains(out, `"row":"default"`) {
+		a.t.Errorf("%s %s as %q: %d %s, want 403 by the default row of team-doc", method, path, actor, code, out)
 	}
 }
 
@@ -233,9 +232,10 @@ func TestANonMemberSeesNothing(t *testing.T) {
 
 func TestOnlyAManagerDeletes(t *testing.T) {
 	eachWorld(t, func(t *testing.T, w world) {
-		w.status("bob", "DELETE", "/docs/"+w.docA, "", 404) // a member of A, no manager anywhere: the doc is not there for the delete
-		w.status("ann", "DELETE", "/docs/"+w.docA, "", 404)
-		w.status("mona", "DELETE", "/docs/"+w.docB, "", 404) // manages A only
+		w.refused("bob", "DELETE", "/docs/"+w.docA, "") // a member of A, no manager anywhere: reads the doc, may not delete it
+		w.refused("ann", "DELETE", "/docs/"+w.docA, "")
+		w.status("mona", "GET", "/docs/"+w.docB, "", 404)    // manages A only: the doc of B is not there for her
+		w.status("mona", "DELETE", "/docs/"+w.docB, "", 404) // and not for her delete either
 		w.status("mona", "DELETE", "/docs/"+w.docA, "", 204)
 		w.status("mona", "GET", "/docs/"+w.docA, "", 404)
 	})
@@ -246,7 +246,8 @@ func TestOnlyAManagerRestores(t *testing.T) {
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("mona", "DELETE", "/docs/"+w.docA, "", 204)
 		restore := `{"operations":[{"resource":"docs","op":"restore","id":"` + w.docA + `","if_match":2}]}`
-		w.status("bob", "POST", "/batch", restore, 404)
+		w.refused("bob", "POST", "/batch", restore)
+		w.status("dee", "POST", "/batch", restore, 404) // dee cannot get a doc of A
 		w.status("mona", "POST", "/batch", restore, 200)
 		w.status("bob", "GET", "/docs/"+w.docA, "", 200)
 	})
@@ -298,7 +299,7 @@ func TestAnAgentActingForAMemberIsAllowedAsTheMember(t *testing.T) {
 		for _, who := range []string{"ann", "ann-agent"} {
 			w.status(who, "GET", "/docs/"+w.docB, "", 200)
 			w.status(who, "PATCH", "/docs/"+w.docB, `{"title":"b2"}`, 200)
-			w.status(who, "DELETE", "/docs/"+w.docB, "", 404)
+			w.refused(who, "DELETE", "/docs/"+w.docB, "")
 		}
 		w.status("cy-agent", "GET", "/docs/"+w.docB, "", 404) // an agent has the rights of its person, and cy has none
 		w.status("", "GET", "/docs", "", 401)
@@ -351,13 +352,5 @@ func TestTheTrialLoginServesOnlyThisMachine(t *testing.T) {
 	}
 	if _, err := trialLogin("0.0.0.0:8080"); err == nil {
 		t.Error("the trial login starts on a public address")
-	}
-}
-
-// The people of the trial can change the policy: the admin drafts a change and mona, a person present, is no admin and is refused.
-func TestTheTrialPeopleAreThePersonsTheSeedCounts(t *testing.T) {
-	ps, err := people(context.Background())
-	if err != nil || len(ps) != 2 || ps[0].Actor != "admin" || ps[0].Kind != z0.KindPerson {
-		t.Fatalf("%v %v", ps, err)
 	}
 }
