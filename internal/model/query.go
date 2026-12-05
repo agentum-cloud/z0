@@ -119,7 +119,7 @@ var Cmps = map[Cmp]CmpInfo{
 	In:  {"IN", "equal to one of", func(c int) bool { return c == 0 }, true},
 }
 
-// Position is where a page ended: the sort value and the id of its last record.
+// Position is where a page ended: the sort value and the id of its last record. The value is nil when the sort field is masked on it.
 type Position struct {
 	Value any
 	ID    string
@@ -129,9 +129,12 @@ type Position struct {
 // (SortField, id), both ascending or both descending, so it is total and a page
 // can continue after a Position even when the record there changed or was deleted.
 type Query struct {
-	Filters        []Where
-	SortField      string // created_at, updated_at, or a field with Sort
-	SortType       Type
+	Filters   []Where
+	SortField string // created_at, updated_at, or a field with Sort
+	SortType  Type
+	// SortMask, when not nil, is where the sort field is shown (draft §6): the sort value of a record it does not hold TRUE on is NULL,
+	// which sorts last ascending and first descending (PostgreSQL's default), and a Position may hold it.
+	SortMask       []Where
 	Desc           bool
 	After          *Position // nil for the first page
 	Limit          int
@@ -200,15 +203,15 @@ func canonicalValue(t Type, v any) bool {
 
 // DecodeCursor reads a cursor. It accepts only what EncodeCursor makes: the same bytes
 // come back from encoding what was read, the id is in lower case and a value that has a canonical
-// form is in it. A cursor is a position in the data, not a secret, so the check is of its shape;
-// one whose id was changed to another id is still a position.
+// form is in it; a null value is the position of a record whose sort field is masked (Query.SortMask). A cursor is a position in the
+// data, not a secret, so the check is of its shape; one whose id was changed to another id is still a position.
 func DecodeCursor(s, key string, t Type, desc bool, fs []Where) (*Position, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(s)
 	var c CursorToken
 	if err == nil {
 		err = Unmarshal(raw, &c)
 	}
-	if err != nil || CanonicalID(c.I) != c.I || c.V == nil || !Types[t].Check(c.V) || !canonicalValue(t, c.V) {
+	if err != nil || CanonicalID(c.I) != c.I || c.V != nil && (!Types[t].Check(c.V) || !canonicalValue(t, c.V)) {
 		return nil, errors.New("cursor is not valid")
 	}
 	if EncodeToken(c) != s { // data after the object, a member that is not one, base64 that is not canonical: none is what was issued

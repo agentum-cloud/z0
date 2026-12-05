@@ -391,7 +391,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				if res.code == http.StatusNoContent && !wantsHyper(req) {
 					return engine.ReplayDelete(req.Context(), h.r) // the answer shows no record: the rule is not asked (see send), the token's scope is
 				}
-				if visible, err := h.replayable(req.Context(), tx, res); err != nil || !visible {
+				if visible, err := h.replayable(req.Context(), tx, &res); err != nil || !visible {
 					found = false // not found, as a GET of an absent id; a refusal is err; the key stays either way
 					return err
 				}

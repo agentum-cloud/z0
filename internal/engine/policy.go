@@ -422,10 +422,11 @@ func listSize(recs []model.Record) (n int) {
 }
 
 // ReplayScope is the scope a kept answer of r is tested with before it is sent again: the one a Get of r is answered with,
-// asked once (op get, deleted records not included, no Old or New). No rule is asked, and nothing read, when the app has
-// no policy. A *model.Refusal is a denial, an error of the rule, or no rule while another resource has one.
-func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Where, error) {
-	return scope(ctx, tx, r, request(ctx, r, model.OpGet))
+// asked once (op get, deleted records not included, no Old or New), and the field mask of that get, which the replayed record is
+// masked with (Mask). No rule is asked, and nothing read, when the app has no policy. A *model.Refusal is a denial, an error of the
+// rule, or no rule while another resource has one.
+func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource) ([]model.Where, map[string]model.Cond, error) {
+	return scopeMask(ctx, tx, r, request(ctx, r, model.OpGet))
 }
 
 // ReplayDelete is what a kept answer of a delete that shows no record is tested with: the scope of the token for the delete, as

@@ -13,7 +13,8 @@ import (
 // shown is kept on a record that meets its condition, and dropped from the others; a field not in shown is kept. shown is the mask of the
 // decision that allowed the read or the write (model.MaskOf), nil for none. A condition core cannot judge hides its field; conditions that
 // are the same filters are judged once a record.
-// ponytail: each record is judged in Go after the read; S20 puts the mask in the store's query.
+// ponytail: the body is masked in Go after the read (the filter and the sort in the store's query, maskQuery), so a page is weighed
+// for model.PageBytes with its hidden values; mask the columns in the store when a page's length must not depend on them.
 func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]model.Cond) error {
 	if len(shown) == 0 {
 		return nil
@@ -24,10 +25,7 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	}
 	conds := map[string]cond{}
 	for name, c := range shown {
-		w, err := r.Scope([]model.Cond{c})
-		if err != nil {
-			w = []model.Where{{Cmp: model.Any}} // an Any of none: FALSE
-		}
+		w := shownWhere(r, c)
 		conds[name] = cond{w, model.FilterDigest(w)}
 	}
 	for i, rec := range recs {
@@ -56,11 +54,47 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	return nil
 }
 
+// shownWhere is the filters of the condition c of a field mask: where the field is shown. One core cannot judge is FALSE.
+func shownWhere(r model.Resource, c model.Cond) []model.Where {
+	w, err := r.Scope([]model.Cond{c})
+	if err != nil {
+		return []model.Where{{Cmp: model.Any}} // an Any of none: FALSE
+	}
+	return w
+}
+
+// maskQuery makes the client's filters of q and its sort read a masked field as empty (draft §6): a filter on a field of shown holds
+// only where the field is shown (every Cmp of a client's filter is NULL on an empty field, so it is the filter of the masked value),
+// and the sort value is NULL where it is hidden (Query.SortMask). The cursor is then made of the masked record (mask).
+func maskQuery(r model.Resource, q *model.Query, shown map[string]model.Cond) {
+	if len(shown) == 0 {
+		return
+	}
+	fs := make([]model.Where, len(q.Filters))
+	for i, f := range q.Filters {
+		fs[i] = f
+		if c, ok := shown[f.Field]; ok {
+			fs[i] = model.Where{Cmp: model.All, Sub: append(shownWhere(r, c), f)}
+		}
+	}
+	q.Filters = fs
+	if c, ok := shown[q.SortField]; ok {
+		q.SortMask = shownWhere(r, c)
+	}
+}
+
+// Mask is the record rec of r without the fields shown hides on it (see mask): what an idempotent replay shows.
+func Mask(tx model.Tx, r model.Resource, rec model.Record, shown map[string]model.Cond) (model.Record, error) {
+	one := []model.Record{rec}
+	err := mask(tx, r, one, shown)
+	return one[0], err
+}
+
 // masked is the answer of a write of the stored record rec (answer), without the fields shown hides on it.
 func masked(tx model.Tx, r model.Resource, rec model.Record, shown map[string]model.Cond) (model.Record, error) {
-	one := []model.Record{rec}
-	if err := mask(tx, r, one, shown); err != nil {
+	rec, err := Mask(tx, r, rec, shown)
+	if err != nil {
 		return nil, err
 	}
-	return answer(tx, r, one[0])
+	return answer(tx, r, rec)
 }

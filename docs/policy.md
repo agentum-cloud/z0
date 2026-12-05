@@ -195,6 +195,25 @@ Reachable whatever the rules, as they are documents and transports, not resource
   resource. One they cannot get, a closed resource or an absent one all answer 400 `unknown_reference`, as if absent. The
   scope of the write itself does not decide this.
 
+## The fields a read shows
+
+An allow row of a permission table may list `fields`: what a get of a record it allows shows. A record shows the union of the `fields`
+of the get's allow rows true on it (a row with no `fields` gives every field; `created_by` and `updated_by` are fields a row may name),
+and a field shown by none is absent from the answer, never `null`. The id, the version and the other stamps are always shown. The mask
+is the get's on every read path: a list shows of each record what a get of it shows, an expanded edge is masked by its target's get (a
+hidden edge expands nothing), the answer of a write shows what a get of the record shows now, and an idempotent replay is masked by the
+get's rows at the replay, not by those of the first answer. A Go rule gives no mask.
+
+A hidden field reads as empty wherever a client names it, so neither a filter, a sort nor a cursor tests its value: a filter on it
+matches no record that hides it (`?rank=3` finds none of them), a sort places such a record as NULL (last ascending, first descending,
+records of one value by id, on both stores), and a cursor made on such a record holds `null`, never the value. The mask is the same
+condition in the statement of the list and in the answer, so pages over hidden values return every record once.
+
+A row's condition may read a field that the row does not show: a row `rank eq 3` that shows only `title` lists exactly the records of
+rank 3, so the list tells the rank it hides. The mask hides values from the answer and from the client's filters, not what the rows'
+own conditions select (no Lean law covers this case): a field that must not be learned at all is read by no condition of a row that
+may show the record.
+
 ## What a rule sees of a write
 
 A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the rule, so

@@ -137,15 +137,17 @@ func decodeKept(value []byte) (response, error) {
 // the scope asks for the rows that point at it), so a record that was deleted or moved since still replays what it answered. A *model.Refusal (a denial, a rule's error or panic, no rule while
 // another resource has one) is an error; false is a record outside the scope. In a batch every record is tested against the
 // resource of its own operation, and one refusal refuses the whole replay, without saying which item. With no policy nothing
-// is asked, so the answer is the one kept.
-func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res response) (bool, error) {
+// is asked, so the answer is the one kept. A record that may be shown is masked in res as a get of it is now (engine.Mask): the
+// fields the get's mask hides on it are left out.
+func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res *response) (bool, error) {
 	type item struct {
 		r   model.Resource
 		rec model.Record
+		put func(model.Record)
 	}
 	var items []item
 	if h.batched == nil {
-		items = []item{{h.r, res.rec}}
+		items = []item{{h.r, res.rec, func(rec model.Record) { res.rec = rec }}}
 	} else {
 		results, _ := res.rec["results"].([]any)
 		if len(results) != len(h.batched) {
@@ -154,26 +156,35 @@ func (h resourceHandler) replayable(ctx context.Context, tx model.Tx, res respon
 		for i, v := range results {
 			m, _ := v.(map[string]any)
 			if rec, ok := m["record"].(map[string]any); ok { // a delete keeps no record
-				items = append(items, item{h.batched[i], rec})
+				items = append(items, item{h.batched[i], rec, func(rec model.Record) { m["record"] = map[string]any(rec) }})
 			}
 		}
 	}
-	scopes := map[string][]model.Where{}
+	type asked struct {
+		fs    []model.Where
+		shown map[string]model.Cond
+	}
+	scopes := map[string]asked{}
 	visible := true
 	for _, it := range items {
-		fs, asked := scopes[it.r.Name]
-		if !asked {
+		a, done := scopes[it.r.Name]
+		if !done {
 			var err error
-			if fs, err = engine.ReplayScope(ctx, tx, it.r); err != nil {
+			if a.fs, a.shown, err = engine.ReplayScope(ctx, tx, it.r); err != nil {
 				return false, err
 			}
-			scopes[it.r.Name] = fs
+			scopes[it.r.Name] = a
 		}
-		in, err := model.Matches(tx, fs, it.rec)
+		in, err := model.Matches(tx, a.fs, it.rec)
 		if err != nil {
 			return false, err
 		}
 		visible = visible && in
+		rec, err := engine.Mask(tx, it.r, it.rec, a.shown)
+		if err != nil {
+			return false, err
+		}
+		it.put(rec)
 	}
 	return visible, nil
 }

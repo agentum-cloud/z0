@@ -396,9 +396,31 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 		}
 		rows = append(rows, rec)
 	}
-	// the order is (sort value, id), both up or both down
+	vals := make(map[string]any, len(rows)) // the sort value of each row: NULL where q.SortMask does not hold
+	for _, rec := range rows {
+		v := rec[q.SortField]
+		if q.SortMask != nil {
+			if in, err := model.Matches(tx, q.SortMask, rec); err != nil {
+				return nil, err
+			} else if !in {
+				v = nil
+			}
+		}
+		vals[rec["id"].(string)] = v
+	}
+	// the order is (sort value, id), both up or both down; a NULL is after every value, as PostgreSQL's ASC NULLS LAST, DESC NULLS FIRST
 	order := func(rec model.Record, pos model.Position) int {
-		c := model.Compare(q.SortType, rec[q.SortField], pos.Value)
+		v := vals[rec["id"].(string)]
+		var c int
+		switch {
+		case v == nil && pos.Value == nil:
+		case v == nil:
+			c = 1
+		case pos.Value == nil:
+			c = -1
+		default:
+			c = model.Compare(q.SortType, v, pos.Value)
+		}
 		if c == 0 {
 			c = strings.Compare(rec["id"].(string), pos.ID)
 		}
@@ -408,7 +430,8 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 		return c
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
-		return order(rows[i], model.Position{Value: rows[j][q.SortField], ID: rows[j]["id"].(string)}) < 0
+		id := rows[j]["id"].(string)
+		return order(rows[i], model.Position{Value: vals[id], ID: id}) < 0
 	})
 	if q.After != nil {
 		i := sort.Search(len(rows), func(i int) bool { return order(rows[i], *q.After) > 0 })

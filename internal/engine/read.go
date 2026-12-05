@@ -133,10 +133,14 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		if err != nil {
 			return err
 		}
+		maskQuery(r, &q, shown) // the client's filters and the sort only: the scope reads the record as stored
 		q.Filters = slices.Concat(q.Filters, sc)
 		bound = q.Filters
 		if cursor != "" {
 			pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc, q.Filters)
+			if err == nil && pos.Value == nil && q.SortMask == nil { // a NULL position is issued only where the sort field is masked
+				err = errors.New("cursor is not valid")
+			}
 			if err != nil {
 				return &InvalidCursor{err}
 			}

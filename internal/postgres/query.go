@@ -6,6 +6,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -184,7 +185,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if !q.IncludeDeleted {
 		where = append(where, model.LiveSQL)
 	}
-	n := hoisting(tx.s.depth(tx.ctx), q.Filters)
+	n := hoisting(tx.s.depth(tx.ctx), slices.Concat(q.Filters, q.SortMask))
 	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, n, false)
 	if err != nil {
 		return nil, err
@@ -197,22 +198,60 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if !t.cols[q.SortField] {
 		return nil, fmt.Errorf("postgres: cannot sort by %q", q.SortField)
 	}
+	sortBy := `"` + q.SortField + `"`
+	if q.SortMask != nil { // the masked value: NULL where the field is hidden, the same Where the engine masks the record with
+		shown, err := tx.s.conds(t, "", outerRef{root: t}, []model.Where{{Cmp: model.All, Sub: q.SortMask}}, arg, n, false)
+		if err != nil {
+			return nil, err
+		}
+		sortBy = "CASE WHEN " + shown[0] + " THEN " + sortBy + " END"
+	}
 	if q.After != nil {
-		v, ok := t.r.ColumnValue(q.SortField, q.After.Value)
-		id, idok := model.UUIDBytes(q.After.ID)
-		if !ok || !idok {
+		where = append(where, keyset(t, q, sortBy, after, arg))
+		if where[len(where)-1] == "" {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
-		where = append(where, fmt.Sprintf(`("%s", "id") %s (%s, %s)`, q.SortField, after, arg(v), arg(id)))
 	}
 	sql := n.with() + t.sel + n.joins.String()
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
-	sql += fmt.Sprintf(` ORDER BY "%s" %s, "id" %s LIMIT %s`, q.SortField, dir, dir, arg(q.Limit))
+	// NULL sorts last ascending and first descending (the default of PostgreSQL), as memstore does
+	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, arg(q.Limit))
 	recs, err := t.rows(tx.ctx, tx.q, q.Answer, sql, args...)
 	if recs == nil {
 		recs = []model.Record{}
 	}
 	return recs, err
+}
+
+// keyset is the condition of the rows after q.After in the order of v (the sort value, sortBy of List) and id, op ">" ascending and "<"
+// descending; "" when the position does not fit the sort. It is NULL-safe on v, the order of (v IS NULL, v, id): ascending, after a value
+// come the greater values and every NULL, after a NULL the NULLs of a greater id; descending, after a value the smaller values, after a
+// NULL the NULLs of a smaller id and every value. An unmasked sort column is NOT NULL (Sort needs a required field) and keeps the plain
+// row comparison, which its index answers.
+func keyset(t *table, q model.Query, v, op string, arg func(any) string) string {
+	id, ok := model.UUIDBytes(q.After.ID)
+	if !ok {
+		return ""
+	}
+	if q.After.Value == nil {
+		rest := " IS NULL AND " // ascending: the NULLs after it
+		if q.Desc {
+			rest = " IS NOT NULL OR " // descending: every value, and the NULLs after it
+		}
+		return "(" + v + rest + `"id" ` + op + " " + arg(id) + ")"
+	}
+	val, ok := t.r.ColumnValue(q.SortField, q.After.Value)
+	if !ok {
+		return ""
+	}
+	rows := fmt.Sprintf(`(%s, "id") %s (%s, %s)`, v, op, arg(val), arg(id))
+	switch {
+	case q.SortMask == nil:
+		return rows
+	case q.Desc:
+		return "(" + v + " IS NOT NULL AND " + rows + ")"
+	}
+	return "(" + v + " IS NULL OR " + rows + ")"
 }
