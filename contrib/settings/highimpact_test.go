@@ -18,12 +18,12 @@ import (
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
-// rate is high impact and live; fixed is read at the start only.
+// rate is live; fixed is read at the start only.
 var (
-	rate  = &z0.Setting[int]{Key: "shop.api.rate", Default: 10, Min: 1, Max: 100, Live: true, HighImpact: true}
+	rate  = &z0.Setting[int]{Key: "shop.api.rate", Default: 10, Min: 1, Max: 100, Live: true}
 	fixed = &z0.Setting[int]{Key: "shop.api.fixed", Default: 5, Min: 1, Max: 100}
 	// limit names its own scope: a token that has only settings:update may not write it.
-	limit = &z0.Setting[int]{Key: "shop.bill.limit", Default: 1, Min: 1, Max: 100, Live: true, HighImpact: true, Scope: "billing:admin"}
+	limit = &z0.Setting[int]{Key: "shop.bill.limit", Default: 1, Min: 1, Max: 100, Live: true, Scope: "billing:admin"}
 )
 
 // verifyHI: ann, bob and carol are people, agent7 is an agent that acts for ann (Via), agent7id and agentk are agents without Via, viap is a person with an agent behind it (Via), svc is

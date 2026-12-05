@@ -93,7 +93,7 @@ type keySettings struct{ maxAge, retired *z0.Setting[time.Duration] }
 
 func newKeySettings(o options) keySettings {
 	set := func(key, doc string, def, lo, hi time.Duration) *z0.Setting[time.Duration] {
-		return &z0.Setting[time.Duration]{Key: key, Default: def, Min: min(lo, def), Max: max(hi, def), Live: true, HighImpact: true, Doc: doc}
+		return &z0.Setting[time.Duration]{Key: key, Default: def, Min: min(lo, def), Max: max(hi, def), Live: true, Doc: doc}
 	}
 	return keySettings{
 		maxAge:  set("identity.keys.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),

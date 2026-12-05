@@ -131,19 +131,14 @@ func TestNoPublicRoadReachesAResourceWithNoRule(t *testing.T) {
 	}
 }
 
-// TestTwoRuleSourcesAreRefusedAtStart: one source rules the app, and the one that answers for the high-impact keys is that source. A second
-// WithRules would replace the first one's rules and keep its answers, so it is a setup error, as is a second WithHighImpact.
+// TestTwoRuleSourcesAreRefusedAtStart: one source rules the app. A second WithRules would replace the first one's rules, so it is a setup error.
 func TestTwoRuleSourcesAreRefusedAtStart(t *testing.T) {
-	high := WithHighImpact(func(context.Context, Reader, string, string) (bool, bool, error) { return false, true, nil })
 	for name, c := range map[string]struct {
 		opts []Option
 		bad  bool
 	}{
-		"one WithRules":                 {[]Option{withOpenRules()}, false},
-		"one of each":                   {[]Option{withOpenRules(), high}, false},
-		"WithRules twice":               {[]Option{withOpenRules(), withOpenRules()}, true},
-		"WithHighImpact twice":          {[]Option{withOpenRules(), high, high}, true},
-		"an engine's pair, then a rule": {[]Option{withOpenRules(), high, withOpenRules()}, true},
+		"one WithRules":   {[]Option{withOpenRules()}, false},
+		"WithRules twice": {[]Option{withOpenRules(), withOpenRules()}, true},
 	} {
 		a, err := New([]Interface{Bare{}}, append([]Option{InMemory()}, c.opts...)...)
 		if err == nil {

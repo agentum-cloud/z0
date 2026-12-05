@@ -538,7 +538,7 @@ func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 					return own
 				}
 				return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-					if req.Op == z0.OpCreate && !z0.Governing(ctx) {
+					if req.Op == z0.OpCreate {
 						if req.New["expires_at"] == nil {
 							return z0.Deny(), nil
 						}

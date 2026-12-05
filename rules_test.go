@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +16,7 @@ import (
 
 func engineAllow(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
 
-// Alpha and Beta keep a Go Policy; Gamma has none; Delta's hook asks Governed.
+// Alpha and Beta keep a Go Policy; Gamma and Delta have none.
 type Alpha struct{ Schema }
 
 func (Alpha) Plural() string  { return "alphas" }
@@ -36,37 +34,16 @@ type Gamma struct{ Schema }
 func (Gamma) Plural() string  { return "gammas" }
 func (Gamma) Fields() []Field { return []Field{String("n").MaxLen(5).Optional()} }
 
-// decided counts the requests alpha's source Rule was asked to decide, not only asked whether it rules.
-var decided atomic.Int32
-
-var governedSeen struct {
-	sync.Mutex
-	alpha, beta, gamma, nobody bool
-}
-
 type Delta struct{ Schema }
 
 func (Delta) Plural() string  { return "deltas" }
 func (Delta) Fields() []Field { return []Field{String("n").MaxLen(5).Optional()} }
-func (Delta) Hook() Hook {
-	return func(ctx context.Context, _ Request, _ map[string]any) error {
-		governedSeen.Lock()
-		defer governedSeen.Unlock()
-		governedSeen.alpha, governedSeen.beta, governedSeen.gamma, governedSeen.nobody = Governed(ctx, "alpha"), Governed(ctx, "beta"), Governed(ctx, "gamma"), Governed(ctx, "nobody")
-		return nil
-	}
-}
 
 // engineSource rules alpha (a refusal, over its own Policy), leaves beta and gamma to their own (ErrUngoverned), allows delta, knows no other.
 func engineSource(name string) Rule {
 	switch name {
 	case "alpha":
-		return func(ctx context.Context, _ Reader, _ Request) (Decision, error) {
-			if !Governing(ctx) {
-				decided.Add(1)
-			}
-			return Deny(), nil
-		}
+		return func(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
 	case "beta", "gamma":
 		return func(context.Context, Reader, Request) (Decision, error) { return Deny(), ErrUngoverned }
 	case "delta":
@@ -100,31 +77,6 @@ func TestEngineSourceOutranksThePolicyAndUngovernedFallsBack(t *testing.T) {
 		if got := engineGet(a, path); got != want {
 			t.Errorf("GET %s: %d, want %d", path, got, want)
 		}
-	}
-}
-
-// Governed tells a Hook whether the source rules a resource; it is false for a resource it leaves to its Policy, one it does not know, and
-// outside a Hook.
-func TestEngineGovernedInAHook(t *testing.T) {
-	a, _ := engineApp(t)
-	decided.Store(0)
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "http://localhost/deltas", strings.NewReader(`{"n":"x"}`))
-	r.Header.Set("Content-Type", "application/json")
-	a.ServeHTTP(w, r)
-	if w.Code != 201 {
-		t.Fatalf("create: %d %s", w.Code, w.Body.String())
-	}
-	governedSeen.Lock()
-	defer governedSeen.Unlock()
-	if !governedSeen.alpha || governedSeen.beta || governedSeen.gamma || governedSeen.nobody {
-		t.Errorf("Governed: alpha %t beta %t gamma %t nobody %t", governedSeen.alpha, governedSeen.beta, governedSeen.gamma, governedSeen.nobody)
-	}
-	if decided.Load() != 0 {
-		t.Errorf("Governed made the source decide %d requests that never happened", decided.Load())
-	}
-	if Governed(context.Background(), "alpha") {
-		t.Error("Governed outside a Hook is true")
 	}
 }
 
@@ -223,69 +175,4 @@ func TestEngineStartupRunsOnceAtStartOverPostgreSQL(t *testing.T) {
 		t.Fatalf("the memory store ran the startup: %v", err)
 	}
 	m.Close()
-}
-
-// Eps keeps a Go Policy that shows only the records whose n is "ok"; its Hook asks HighImpactIn about the key "k".
-type Eps struct{ Schema }
-
-var highSeen struct {
-	sync.Mutex
-	high, governed bool
-}
-
-func (Eps) Plural() string  { return "epses" }
-func (Eps) Fields() []Field { return []Field{String("n").MaxLen(5).Optional()} }
-func (Eps) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(Eq("n", "ok")), nil }
-}
-func (Eps) Hook() Hook {
-	return func(ctx context.Context, req Request, _ map[string]any) error {
-		high, governed, err := HighImpactIn(ctx, req.Resource, "k")
-		highSeen.Lock()
-		highSeen.high, highSeen.governed = high, governed
-		highSeen.Unlock()
-		return err
-	}
-}
-
-// The source of WithHighImpact answers the Hook through HighImpactIn, and for a resource it answers for the resource's own Policy still narrows a
-// get and a list besides the Rule of the source (both must allow); for a resource it does not answer for, the Rule of the source alone decides.
-func TestEngineHighImpactSourceAndTheOwnReads(t *testing.T) {
-	for _, governed := range []bool{true, false} {
-		src := func(name string) Rule {
-			if name == "eps" {
-				return engineAllow
-			}
-			return nil
-		}
-		a, err := New([]Interface{Eps{}}, InMemory(), WithRules(src), WithHighImpact(func(_ context.Context, _ Reader, resource, key string) (bool, bool, error) {
-			return resource == "eps" && key == "k", governed, nil
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(a.Close)
-		for _, n := range []string{"ok", "no"} {
-			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodPost, "http://localhost/epses", strings.NewReader(`{"n":"`+n+`"}`))
-			r.Header.Set("Content-Type", "application/json")
-			a.ServeHTTP(w, r)
-			if w.Code != 201 {
-				t.Fatalf("create %s: %d %s", n, w.Code, w.Body.String())
-			}
-		}
-		highSeen.Lock()
-		if highSeen.governed != governed || governed && !highSeen.high {
-			t.Errorf("governed=%t: the Hook was told high %t governed %t", governed, highSeen.high, highSeen.governed)
-		}
-		highSeen.Unlock()
-		w := httptest.NewRecorder()
-		a.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost/epses", nil))
-		if got, both := strings.Count(w.Body.String(), `"n":"ok"`), strings.Contains(w.Body.String(), `"n":"no"`); got != 1 || both == governed {
-			t.Errorf("governed=%t: the list is %s", governed, w.Body.String())
-		}
-	}
-	if _, governed, err := HighImpactIn(context.Background(), "eps", "k"); governed || err != nil {
-		t.Errorf("HighImpactIn outside a Hook: governed %t, %v", governed, err)
-	}
 }

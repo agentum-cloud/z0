@@ -43,15 +43,14 @@ import (
 //
 // [Setting.Get] never answers a value outside the bounds declared now, and never fails: where nothing is stored, it answers Default.
 type Setting[T ~int | ~int64 | ~bool | ~string] struct {
-	Key        string
-	Default    T
-	Min, Max   T   // numbers: both required
-	OneOf      []T // strings: required
-	Live       bool
-	Scope      string // the scope that may change it; empty: the update scope of the settings resource
-	HighImpact bool
-	Redacted   bool // an address, a host list or the like: no listing, error text or log line of z0 holds its value, default or allowed values; core keeps it from them, the settings module answers set or not set and checks the reveal scope for the value itself
-	Doc        string
+	Key      string
+	Default  T
+	Min, Max T   // numbers: both required
+	OneOf    []T // strings: required
+	Live     bool
+	Scope    string // the scope that may change it; empty: the update scope of the settings resource
+	Redacted bool   // an address, a host list or the like: no listing, error text or log line of z0 holds its value, default or allowed values; core keeps it from them, the settings module answers set or not set and checks the reveal scope for the value itself
+	Doc      string
 }
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithSettings] takes it.
@@ -101,7 +100,7 @@ func (s *Setting[T]) show(v T) string {
 }
 
 func (s *Setting[T]) decl() settingDecl {
-	return settingDecl{key: s.Key, scope: s.Scope, doc: s.Doc, live: s.Live, high: s.HighImpact, redacted: s.Redacted, id: s, fault: s.declFault(),
+	return settingDecl{key: s.Key, scope: s.Scope, doc: s.Doc, live: s.Live, redacted: s.Redacted, id: s, fault: s.declFault(),
 		check:  func(raw json.RawMessage) error { _, err := s.parse(raw); return err },
 		decode: func(raw json.RawMessage) (any, error) { return s.parse(raw) }, entry: s.entry()}
 }
@@ -140,7 +139,7 @@ func (s *Setting[T]) entry() map[string]any {
 			delete(schema, "maximum")
 		}
 	}
-	e := map[string]any{"schema": schema, "live": s.Live, "high_impact": s.HighImpact, "redacted": s.Redacted, "scope": scope, "description": s.Doc}
+	e := map[string]any{"schema": schema, "live": s.Live, "redacted": s.Redacted, "scope": scope, "description": s.Doc}
 	if !s.Redacted {
 		e["default"] = def
 	}
@@ -469,14 +468,12 @@ func settingsFrom(ctx context.Context) *settingSnap {
 	return n
 }
 
-// SettingInfo is what a module that stores settings needs of a declaration: the scope that may change the key, whether a change is of
-// high impact, and whether it applies at once.
+// SettingInfo is what a module that stores settings needs of a declaration: the scope that may change the key, and whether it applies at once.
 type SettingInfo struct {
-	Key        string // the declared key, without a qualifier
-	Scope      string // "" when the declaration names none
-	HighImpact bool
-	Live       bool
-	Redacted   bool // its value is not for every reader: a module that stores it hides it from a reader without the reveal scope
+	Key      string // the declared key, without a qualifier
+	Scope    string // "" when the declaration names none
+	Live     bool
+	Redacted bool // its value is not for every reader: a module that stores it hides it from a reader without the reveal scope
 }
 
 // LookupSetting is the declaration of key (a qualifier, "@q", is cut), false when the app declares none. It needs the context of a
@@ -488,7 +485,7 @@ func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	}
 	base, _, _ := strings.Cut(key, "@")
 	d, ok := snap.decls[base]
-	return SettingInfo{Key: d.key, Scope: d.scope, HighImpact: d.high, Live: d.live, Redacted: d.redacted}, ok
+	return SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted}, ok
 }
 
 // DeclaredSettings lists the declarations of this release (keys without qualifier), in no order; nil outside a request of the app. A module
@@ -500,7 +497,7 @@ func DeclaredSettings(ctx context.Context) []SettingInfo {
 	}
 	out := make([]SettingInfo, 0, len(snap.decls))
 	for _, d := range snap.decls {
-		out = append(out, SettingInfo{Key: d.key, Scope: d.scope, HighImpact: d.high, Live: d.live, Redacted: d.redacted})
+		out = append(out, SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted})
 	}
 	return out
 }

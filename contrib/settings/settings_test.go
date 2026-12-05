@@ -30,13 +30,9 @@ func ungovernedOptions() []z0.Option {
 	return append(settings.Options(), z0.WithRules(func(string) z0.Rule { return allow }))
 }
 
-// testOptions is ungovernedOptions with a stand-in for the engine that judges the moves (it says the resource is governed and adds no key to
-// the high-impact ones): the tests here are of the module's Hook (the bounds, the proposals, the redaction, the live read); who may do what
-// is a policy's rows and is tested with contrib/policy.
-func testOptions() []z0.Option {
-	judges := func(context.Context, z0.Reader, string, string) (bool, bool, error) { return false, true, nil }
-	return append(ungovernedOptions(), z0.WithHighImpact(judges))
-}
+// testOptions is the module's options and a source of rules that allows every request: the tests here are of the module's Hook (the bounds,
+// the proposals, the redaction, the live read); who may do what is a policy's rows and is tested with contrib/policy.
+func testOptions() []z0.Option { return ungovernedOptions() }
 
 var maxPage = &z0.Setting[int]{Key: "shop.api.max_page", Default: 50, Min: 1, Max: 100, Live: true}
 

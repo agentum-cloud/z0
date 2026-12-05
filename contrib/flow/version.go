@@ -102,13 +102,6 @@ func orNil(s string) any {
 
 func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
-func governed(ctx context.Context, move string) error {
-	if !z0.Governed(ctx, "flow_version") {
-		return fmt.Errorf("not_governed: no policy engine judges flow_version, so %s is refused (install contrib/policy and put a table for it in force)", move)
-	}
-	return nil
-}
-
 func versionHook(ctx context.Context, req z0.Request, rec map[string]any) error {
 	switch req.Op {
 	case z0.OpDelete:
@@ -256,9 +249,6 @@ func stampAuthority(ctx context.Context, req z0.Request, conf config, rec map[st
 }
 
 func publish(ctx context.Context, req z0.Request, c *catalogue, conf config, rec map[string]any) error {
-	if err := governed(ctx, "publish"); err != nil {
-		return err
-	}
 	pr, err := principal(ctx)
 	if err != nil {
 		return err
@@ -321,9 +311,6 @@ func catalogueChanged() error {
 }
 
 func renew(ctx context.Context, req z0.Request, c *catalogue, conf config, rec map[string]any) error {
-	if err := governed(ctx, "renew"); err != nil {
-		return err
-	}
 	if str(req.Old, "status") != StatusActive {
 		return errors.New("not_available: only an active version is renewed")
 	}
@@ -363,9 +350,6 @@ func renew(ctx context.Context, req z0.Request, c *catalogue, conf config, rec m
 }
 
 func activate(ctx context.Context, req z0.Request, c *catalogue, rec map[string]any) error {
-	if err := governed(ctx, "activate"); err != nil {
-		return err
-	}
 	if rec["confirm_digest"] != req.Old["digest"] || rec["confirm_digest"] == nil {
 		return z0.FieldError{Field: "/confirm_digest", Code: "digest_mismatch", Detail: "the digest of the definition you read: " + str(req.Old, "digest")}
 	}
@@ -417,9 +401,6 @@ func retire(ctx context.Context, req z0.Request) error {
 // request may take. It makes a draft of the same flow with the same definition and adopted_from set; its adopter publishes it with their own stamps.
 // The only write to the version taken is the flip of adoption (core refuses a move that changes nothing).
 func adopt(ctx context.Context, req z0.Request, rec map[string]any) error {
-	if err := governed(ctx, "adopt"); err != nil {
-		return err
-	}
 	if _, err := principal(ctx); err != nil {
 		return err
 	}

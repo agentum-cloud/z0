@@ -31,13 +31,13 @@ type registrationSettings struct {
 
 func newRegistrationSettings() registrationSettings {
 	on := func(key, doc string) *z0.Setting[bool] {
-		return &z0.Setting[bool]{Key: key, Default: false, Live: true, HighImpact: true, Doc: doc}
+		return &z0.Setting[bool]{Key: key, Default: false, Live: true, Doc: doc}
 	}
 	num := func(key, doc string, def, hi int) *z0.Setting[int] {
-		return &z0.Setting[int]{Key: key, Default: def, Min: 1, Max: hi, Live: true, HighImpact: true, Doc: doc}
+		return &z0.Setting[int]{Key: key, Default: def, Min: 1, Max: hi, Live: true, Doc: doc}
 	}
 	dur := func(key, doc string, def, lo, hi time.Duration) *z0.Setting[time.Duration] {
-		return &z0.Setting[time.Duration]{Key: key, Default: def, Min: lo, Max: hi, Live: true, HighImpact: true, Doc: doc}
+		return &z0.Setting[time.Duration]{Key: key, Default: def, Min: lo, Max: hi, Live: true, Doc: doc}
 	}
 	const day = 24 * time.Hour
 	return registrationSettings{

@@ -53,16 +53,16 @@ type throttleSettings struct {
 
 func newThrottleSettings() throttleSettings {
 	return throttleSettings{
-		attempts: &z0.Setting[int]{Key: "identity.throttle.attempts", Default: 5, Min: 1, Max: 1000, Live: true, HighImpact: true,
+		attempts: &z0.Setting[int]{Key: "identity.throttle.attempts", Default: 5, Min: 1, Max: 1000, Live: true,
 			Doc: "How many attempts one email may make from one address within the window (an address may make ten times as many, an account twenty times as many in an hour). A successful login is not counted."},
-		window: &z0.Setting[time.Duration]{Key: "identity.throttle.window", Default: 15 * time.Minute, Min: time.Minute, Max: 24 * time.Hour, Live: true, HighImpact: true,
+		window: &z0.Setting[time.Duration]{Key: "identity.throttle.window", Default: 15 * time.Minute, Min: time.Minute, Max: 24 * time.Hour, Live: true,
 			Doc: "The window of the attempts of a pair of an email and an address."},
-		revokeRate: &z0.Setting[int]{Key: "identity.revoke.rate", Default: 100, Min: 1, Max: 100000, Live: true, HighImpact: true,
+		revokeRate: &z0.Setting[int]{Key: "identity.revoke.rate", Default: 100, Min: 1, Max: 100000, Live: true,
 			Doc: "How many revocations (POST /revoke, every attempt counted, a good one too) one client may make from one address within identity.throttle.window; an address may make ten times as many (RFC 7009 5)."},
-		addressRate: &z0.Setting[int]{Key: "identity.token.address_rate", Default: 1000, Min: 10, Max: 100000, Live: true, HighImpact: true,
+		addressRate: &z0.Setting[int]{Key: "identity.token.address_rate", Default: 1000, Min: 10, Max: 100000, Live: true,
 			Doc: "How many requests that name no client and end or refresh nothing (a refused refresh at POST /token, a POST /revoke of no live token) one address may make within identity.throttle.window, the two routes together; one that refreshes or revokes is never refused."},
 		// at most 100 (NIST SP 800-63B 5.2.2)
-		maxFailures: &z0.Setting[int]{Key: "identity.mfa.max_failures", Default: 100, Min: 1, Max: 100, Live: true, HighImpact: true,
+		maxFailures: &z0.Setting[int]{Key: "identity.mfa.max_failures", Default: 100, Min: 1, Max: 100, Live: true,
 			Doc: "How many authenticator (TOTP) codes of one person may be wrong since the last right code or recovery code before no authenticator code is judged any more (RFC 4226 7.2); a recovery code unlocks."},
 	}
 }

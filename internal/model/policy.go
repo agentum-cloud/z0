@@ -562,13 +562,6 @@ func WithReader(ctx context.Context, rd Reader) context.Context {
 	return context.WithValue(ctx, readerKey{}, rd)
 }
 
-type peersKey struct{}
-
-// WithPeers returns a context that carries the resources of the app, so a hook can ask whether a rules source rules one (GovernedIn).
-func WithPeers(ctx context.Context, peers map[string]Resource) context.Context {
-	return context.WithValue(ctx, peersKey{}, peers)
-}
-
 type questionKey struct{}
 
 // WithQuestion marks ctx as the one a question of z0.Allowed hands to a rule: it carries a principal that no request made, so no entry that acts
@@ -595,28 +588,6 @@ func WithAsker(ctx context.Context, a Asker) context.Context {
 func AskerFrom(ctx context.Context) Asker {
 	a, _ := ctx.Value(askerKey{}).(Asker)
 	return a
-}
-
-// GovernedIn says whether a rules source rules the resource in the request whose hook ctx is, false outside a hook or for a resource no
-// source rules. Any doubt of the source (it answered a fault) is true: the engine is then the one that decides, and it refuses.
-func GovernedIn(ctx context.Context, resource string) bool {
-	peers, _ := ctx.Value(peersKey{}).(map[string]Resource)
-	r, ok := peers[resource]
-	if !ok || r.Govern == nil {
-		return false
-	}
-	return r.Govern(ctx, ReaderFrom(ctx))
-}
-
-// HighImpactIn asks the high-impact source of the app about a key of the resource, through the reader of the hook's transaction: governed is
-// false outside a hook, for a resource with no source, and when the source does not answer for it (the caller keeps its own flag then).
-func HighImpactIn(ctx context.Context, resource, key string) (high, governed bool, err error) {
-	peers, _ := ctx.Value(peersKey{}).(map[string]Resource)
-	r, ok := peers[resource]
-	if !ok || r.HighImpactKey == nil {
-		return false, false, nil
-	}
-	return r.HighImpactKey(ctx, ReaderFrom(ctx), key)
 }
 
 // ErrNoReader is what the Reader of a context that carries none answers: ReaderFrom was called outside a hook.

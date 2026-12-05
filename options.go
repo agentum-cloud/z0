@@ -36,21 +36,19 @@ type config struct {
 	auths          int                               // how many WithAuth options were given: more than one is refused
 	resScopes      []string                          // WithResourceScopes; checked by config.check
 	resScopesGiven int
-	public         map[string]http.Handler                                                                     // WithPublic: exact path to handler
-	ownAuth        map[string]bool                                                                             // WithPublicAuthorization: the public paths whose handler sees the Authorization header
-	cross          map[string]bool                                                                             // WithCrossOrigin: exact paths
-	publicErr      error                                                                                       // a WithPublic handler or path that is refused, reported by newApp
-	docs           []rest.Docs                                                                                 // WithDocs: fragments of the OpenAPI document
-	docsErrs       []error                                                                                     // a WithDocs fragment that is refused
-	anon           bool                                                                                        // WithAnonymous
-	settings       []AnySetting                                                                                // WithSettings; checked by config.check
-	settingSrc     settingSource                                                                               // where the stored values come from: none until a module gives one
-	settingsRes    string                                                                                      // WithSettingsResource: the resource that holds the overrides
-	storage        Storage                                                                                     // WithStorage; nil for the default of the store
-	rules          func(resource string) Rule                                                                  // WithRules
-	rulesGiven     int                                                                                         // how many times WithRules was given
-	highImpact     func(ctx context.Context, rd Reader, resource, key string) (high, governed bool, err error) // WithHighImpact
-	highGiven      int                                                                                         // how many times WithHighImpact was given
+	public         map[string]http.Handler    // WithPublic: exact path to handler
+	ownAuth        map[string]bool            // WithPublicAuthorization: the public paths whose handler sees the Authorization header
+	cross          map[string]bool            // WithCrossOrigin: exact paths
+	publicErr      error                      // a WithPublic handler or path that is refused, reported by newApp
+	docs           []rest.Docs                // WithDocs: fragments of the OpenAPI document
+	docsErrs       []error                    // a WithDocs fragment that is refused
+	anon           bool                       // WithAnonymous
+	settings       []AnySetting               // WithSettings; checked by config.check
+	settingSrc     settingSource              // where the stored values come from: none until a module gives one
+	settingsRes    string                     // WithSettingsResource: the resource that holds the overrides
+	storage        Storage                    // WithStorage; nil for the default of the store
+	rules          func(resource string) Rule // WithRules
+	rulesGiven     int                        // how many times WithRules was given
 	startup        func(context.Context, pgx.Tx) error
 	force          func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
 }
@@ -372,9 +370,9 @@ func (c config) check(rs []model.Resource) error {
 			}
 			return nil
 		},
-		func() error { // one source rules the app, and the one that answers for the high-impact keys is that source: a second would replace its rules and keep its answer
-			if c.rulesGiven > 1 || c.highGiven > 1 {
-				return errors.New("WithRules or WithHighImpact is given twice: one rule source rules the app (a policy engine and an app's own rules cannot both be given; the last would replace the other's rules and keep its answers)")
+		func() error { // one source rules the app: a second would replace its rules
+			if c.rulesGiven > 1 {
+				return errors.New("WithRules is given twice: one rule source rules the app (a policy engine and an app's own rules cannot both be given; the last would replace the other's rules)")
 			}
 			return nil
 		},

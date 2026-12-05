@@ -144,7 +144,7 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 	return p, nil
 }
 
-// flowUngoverned makes the source of rules answer that it does not rule flow_version (as with no engine for it).
+// flowUngoverned makes the source of rules answer that it does not rule flow_version (as with no engine for it): the closed rule refuses every write.
 var flowUngoverned, annDisabled atomic.Bool
 
 var allow = func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
@@ -172,7 +172,7 @@ func startWith(t *testing.T, governed bool, more ...z0.Option) harness {
 				return allow
 			}
 			return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-				if flowUngoverned.Load() && z0.Governing(ctx) { // the Hook asks whether a rule judges the moves: none does; every request is let through
+				if flowUngoverned.Load() && req.Op != z0.OpGet { // the reads still pass: the test reads the record's ETag
 					return z0.Decision{}, z0.ErrUngoverned
 				}
 				return allow(ctx, rd, req)

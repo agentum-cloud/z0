@@ -64,7 +64,7 @@ func release(t *testing.T, maxPage int) (h hi, probe func() string) {
 	t.Helper()
 	page := &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: maxPage, Live: true}
 	fx := &z0.Setting[int]{Key: "shop.api.fixed", Default: 5, Min: 1, Max: 100}
-	rt := &z0.Setting[int]{Key: "shop.api.rate", Default: 10, Min: 1, Max: maxPage, Live: true, HighImpact: true}
+	rt := &z0.Setting[int]{Key: "shop.api.rate", Default: 10, Min: 1, Max: maxPage, Live: true}
 	pr := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%d %d %d", page.Get(r.Context()), fx.Get(r.Context()), rt.Get(r.Context()))
 	})

@@ -362,8 +362,7 @@ func TestFlowOwnResourcesAreNotTargets(t *testing.T) {
 	}
 }
 
-// TestNoEngineRefuses: where nothing judges flow_version the Hook of the module refuses publish, activate, renew and adopt: closed, never open. The
-// requests themselves are let through here, so it is the Hook's own check that answers.
+// TestNoEngineRefuses: where nothing judges flow_version publish, activate, renew and adopt are refused by the closed rule: closed, never open.
 func TestNoEngineRefuses(t *testing.T) {
 	h := start(t, true)
 	fid := h.newFlow("f")
@@ -381,7 +380,7 @@ func TestNoEngineRefuses(t *testing.T) {
 		{"renew", s(act, "id"), `{"renewal":"a"}`},
 		{"adopt", s(pub, "id"), `{"adoption":"a"}`},
 	} {
-		if code, m := h.call("ann", "POST", "/flow_versions/"+c.id+"/"+c.move, c.body); code != 422 || !strings.Contains(fmt.Sprint(m), "not_governed") {
+		if code, m := h.call("ann", "POST", "/flow_versions/"+c.id+"/"+c.move, c.body); code != 403 {
 			t.Errorf("%s: %d %v", c.move, code, m)
 		}
 	}
