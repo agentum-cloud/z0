@@ -140,40 +140,43 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if cmd == "kek rewrap" {
 		return rewrap(ctx, pool, kek, previous, stdout, fail)
 	}
-	// The module makes a first key for an algorithm that has none: a command must not make keys as a side effect, so the algorithm has to
-	// be one the application already signs with.
+	if err := keyCommand(ctx, pool, cmd, fs, *alg, *jwksAge, *reason, getenv("Z0_IDENTITY_ISSUER"), kek, previous, stdout); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+// keyCommand is key add-next or key rotate. The module makes a first key for an algorithm that has none: a command must not make keys as
+// a side effect, so the algorithm has to be one the application already signs with.
+func keyCommand(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.FlagSet, alg string, age time.Duration, reason, issuer string, kek []byte, previous [][]byte, stdout io.Writer) error {
 	var has bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL)`, *alg).Scan(&has); err != nil {
-		return fail("the keys cannot be read:", err)
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL)`, alg).Scan(&has); err != nil {
+		return fmt.Errorf("the keys cannot be read: %w", err)
 	}
 	if !has {
-		return fail("there is no active key of", *alg, ": the application makes the first one at its start (WithSigningAlgorithms)")
+		return fmt.Errorf("there is no active key of %s: the application makes the first one at its start (WithSigningAlgorithms)", alg)
 	}
-	if cmd == "key add-next" && flagGiven(fs, "jwks-max-age") && *jwksAge == 0 { // the operator's override of the horizon
-		if *reason == "" {
-			return fail("--jwks-max-age 0s clears the horizon of the signing keys and needs --reason TEXT")
+	if cmd == "key add-next" && flagGiven(fs, "jwks-max-age") && age == 0 { // the operator's override of the horizon
+		if err := resetHorizon(ctx, pool, reason, stdout); err != nil {
+			return err
 		}
-		if err := resetHorizon(ctx, pool, *reason); err != nil {
-			return fail(err)
-		}
-		_, _ = fmt.Fprintln(stdout, "horizon reset: clients holding a JWKS answer older than this may fail to verify tokens until they refetch")
 	}
-	m, err := openModule(ctx, pool, cmd, fs, getenv("Z0_IDENTITY_ISSUER"), kek, previous, *alg, *jwksAge)
+	m, err := openModule(ctx, pool, cmd, fs, issuer, kek, previous, alg, age)
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	defer m.Close()
 	var kid string
 	if cmd == "key add-next" {
-		kid, err = m.AddNextKey(ctx, *alg)
+		kid, err = m.AddNextKey(ctx, alg)
 	} else {
-		kid, err = m.Rotate(ctx, *alg)
+		kid, err = m.Rotate(ctx, alg)
 	}
 	if err != nil {
-		return fail(err)
+		return err
 	}
 	_, _ = fmt.Fprintln(stdout, cmd, "ok", kid)
-	return 0
+	return nil
 }
 
 // keyEncryptionKeys reads Z0_IDENTITY_KEK and, when set, the keys of Z0_IDENTITY_KEK_PREVIOUS. No error says a value.
@@ -329,7 +332,10 @@ func flagGiven(fs *flag.FlagSet, name string) (given bool) {
 // lowering) and appends one row of z0_operator_log: the reason, no value. The table belongs to an app with a settings resource; without
 // it the override would leave no trace, so the command refuses and writes nothing.
 // ponytail: no retry on 40001, the operator runs the command again.
-func resetHorizon(ctx context.Context, pool *pgxpool.Pool, reason string) error {
+func resetHorizon(ctx context.Context, pool *pgxpool.Pool, reason string, stdout io.Writer) error {
+	if reason == "" {
+		return errors.New("--jwks-max-age 0s clears the horizon of the signing keys and needs --reason TEXT")
+	}
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return err
@@ -346,7 +352,11 @@ func resetHorizon(ctx context.Context, pool *pgxpool.Pool, reason string) error 
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(stdout, "horizon reset: clients holding a JWKS answer older than this may fail to verify tokens until they refetch")
+	return nil
 }
 
 // stringList is a flag that may be repeated.
