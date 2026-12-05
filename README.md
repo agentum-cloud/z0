@@ -13,7 +13,7 @@ go tool z0 init -owner ann   # or Z0_OWNER=ann: the one person who may change th
 go generate ./...
 # then PostgreSQL, DATABASE_URL, Z0_OWNER and a sign-in: the five steps of docs/schema.md
 ```
-`go tool z0 init` writes `main.go`, one resource and `policy/seed.json`, the owner-only rows of the policy engine (data, not Go). The files of `examples/orders` below show what a larger application
+`go tool z0 init` writes `main.go` and one resource, and no policy document: the first start seeds the decision tables for the owner. The files of `examples/orders` below show what a larger application
 looks like (in `main.go` the schema package is imported under the name of your own module).
 
 A resource embeds `z0.Schema` (`z0/schema/order.go`):

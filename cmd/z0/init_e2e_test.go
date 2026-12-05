@@ -6,7 +6,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,7 +26,6 @@ var quickstart = []string{
 	"go tool z0 init -owner ann",
 	"go generate ./...",
 	`go run . ddl | psql "$DATABASE_URL"`,
-	`go run github.com/agentum-cloud/z0/contrib/policy/cmd/z0policy migrations | psql "$DATABASE_URL"`,
 	"go run .",
 }
 
@@ -58,8 +56,7 @@ import (
 func authOption() z0.Option {
 	return z0.WithAuth("https://shop.test", func(_ context.Context, tok string) (z0.Principal, error) {
 		p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{"https://shop.test", "https://shop.test/mcp"}, Scopes: []string{
-			"invoices:read", "invoices:create", "policy_versions:read", "policy_versions:create", "policy_versions:update",
-			"policy_versions:check", "policy_versions:activate", "policy_head:read", "policy_approvals:read", "policy_approvals:create"}}
+			"invoices:read", "invoices:create", "decisions:read", "decision_versions:read"}}
 		switch tok {
 		case "ann", "bob":
 		case "bot":
@@ -71,24 +68,6 @@ func authOption() z0.Option {
 	}, "https://idp.test")
 }
 `
-
-// publicReadTable is the table of a switch on top of the first policy: anyone gets and lists invoices.
-const publicReadTable = `{"key":"public-read-invoice","resource":"invoice","hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[{"key":"anyone-reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]}`
-
-// withTable is the document doc with one more table.
-func withTable(t *testing.T, doc []byte, table string) []byte {
-	t.Helper()
-	var d map[string]any
-	if err := json.Unmarshal(doc, &d); err != nil {
-		t.Fatal(err)
-	}
-	d["tables"] = append(d["tables"].([]any), json.RawMessage(table))
-	out, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
 
 // newShop makes the module of a new app in dir that uses this checkout of z0 and of contrib/policy. Its go.mod gets the dependencies of
 // the policy module (a file that imports the offline command lets tidy add them, and goes before init). It returns a go runner for dir.
@@ -150,11 +129,11 @@ func builtInit(t *testing.T) (dir, exe string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wire = "policy.Options(policy.WithPopulation(people))...)"
+	const wire = "z0.Run(schemas, opts...)"
 	if !bytes.Contains(main, []byte(wire)) {
 		t.Fatalf("main.go does not wire the engine:\n%s", main)
 	}
-	main = bytes.Replace(main, []byte(wire), []byte("append(policy.Options(policy.WithPopulation(people)), authOption())...)"), 1)
+	main = bytes.Replace(main, []byte(wire), []byte("z0.Run(schemas, append(opts, authOption())...)"), 1)
 	for name, content := range map[string][]byte{"main.go": main, "auth.go": []byte(authGo)} {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
 			t.Fatal(err)
@@ -192,7 +171,7 @@ func pgFor(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close(ctx) })
-	scripts := []string{sqlOf(t, dir, quickstart[2]), sqlOf(t, dir, quickstart[3])}
+	scripts := []string{sqlOf(t, dir, quickstart[2])}
 	for _, s := range scripts {
 		if _, err := d.Exec(ctx, s); err != nil {
 			t.Fatalf("%v\n%.300s", err, s)
@@ -240,103 +219,14 @@ func (a api) want(code int, tok, method, path, body string, hdr ...string) strin
 	return out
 }
 
-// draft imports a document as a draft by tok and returns its id.
-func (a api) draft(tok, title string, doc []byte) string {
-	a.t.Helper()
-	body, _ := json.Marshal(map[string]any{"title": title, "reason": "a test", "document": json.RawMessage(doc)})
-	var v struct{ ID string }
-	if err := json.Unmarshal([]byte(a.want(201, tok, "POST", "/policy_versions", string(body))), &v); err != nil || v.ID == "" {
-		a.t.Fatalf("draft: %v", err)
-	}
-	return v.ID
-}
-
-// move checks the version as tok, or approves, or activates it, with the ETag it reads first.
-func (a api) move(tok, id, move string, code int) {
-	a.t.Helper()
-	_, _, etag := a.do("ann", "GET", "/policy_versions/"+id, "")
-	if move == "approve" {
-		a.want(code, tok, "POST", "/policy_approvals", `{"policy_version_id":"`+id+`","reason":"read it"}`)
-		return
-	}
-	a.want(code, tok, "POST", "/policy_versions/"+id+"/"+move, `{}`, "If-Match", etag)
-}
-
-// TestInitThenStartSeedsTheHead: z0 init writes the seed as data, the first start puts it in force (no Go rule), a company of one turns
-// a switch on and off alone by importing a document as a draft, and an agent may not import one: only the person drafts and approves. It
+// TestInitThenStartSeedsTheDecisions: z0 init writes no policy document, the first start puts the first decision tables in force for the
+// owner (no Go rule), the owner reads them and another person does not, and the app's own resource is closed until a table names it. It
 // runs the real init and the built app, so it needs the module cache and a PostgreSQL.
-func TestInitThenStartSeedsTheHead(t *testing.T) {
+func TestInitThenStartSeedsTheDecisions(t *testing.T) {
 	dir, exe := builtInit(t)
-	dsn := pgFor(t, dir)
-	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_OWNER=ann", "Z0_SCHEMA_CHECK=warn")
-	defer func() {
-		if errs := stop(); strings.Contains(errs, "no version is in force") {
-			t.Errorf("the seed was not read: %s", errs)
-		}
-	}()
-	ctx := context.Background()
-	db, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(dir, "policy")); err == nil {
+		t.Fatal("init wrote a policy directory")
 	}
-	defer func() { _ = db.Close(ctx) }()
-	var seeded int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM policy_activations WHERE kind = 'seed'`).Scan(&seeded); err != nil || seeded != 1 {
-		t.Fatalf("seed rows: %d, %v", seeded, err)
-	}
-	a := api{t, url}
-
-	// The seed owns the invoice: the owner reads it, another person does not.
-	var inv struct{ ID string }
-	if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/invoices", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`)), &inv); err != nil {
-		t.Fatal(err)
-	}
-	a.want(404, "bob", "GET", "/invoices/"+inv.ID, "")
-	a.want(200, "ann", "GET", "/invoices/"+inv.ID, "")
-	if out := a.want(200, "bob", "GET", "/invoices", ""); strings.Contains(out, "A-1") {
-		t.Fatalf("bob lists ann's invoice: %s", out)
-	}
-	a.want(401, "", "GET", "/invoices", "") // no sign-in: refused
-
-	// A company of one turns a switch on, and off again, alone: each is an import of a document as a draft, then check, approve, activate.
-	off, err := os.ReadFile(filepath.Join(dir, "policy", "seed.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	on := withTable(t, off, publicReadTable)
-	for _, step := range []struct {
-		title    string
-		doc      []byte
-		bobReads int
-	}{{"public read on", on, 200}, {"public read off", off, 404}} {
-		id := a.draft("ann", step.title, step.doc)
-		for _, m := range []string{"check", "approve", "activate"} {
-			a.move("ann", id, m, map[bool]int{true: 201, false: 200}[m == "approve"])
-		}
-		a.want(step.bobReads, "bob", "GET", "/invoices/"+inv.ID, "")
-	}
-
-	// An agent is not an admin: it cannot import a draft; it cannot approve or activate the owner's either; the person does.
-	body, _ := json.Marshal(map[string]any{"title": "by the agent", "reason": "a test", "document": json.RawMessage(on)})
-	a.want(403, "bot", "POST", "/policy_versions", string(body))
-	id := a.draft("ann", "by the owner", on)
-	a.move("ann", id, "check", 200)
-	a.move("bot", id, "approve", 403)
-	a.move("bot", id, "activate", 404)
-	a.move("ann", id, "approve", 201)
-	a.move("ann", id, "activate", 200)
-	a.want(200, "bob", "GET", "/invoices/"+inv.ID, "")
-	var status string
-	if err := db.QueryRow(ctx, `SELECT status FROM policy_versions WHERE id = $1`, id).Scan(&status); err != nil || status != "active" {
-		t.Fatalf("the agent's version: %q, %v", status, err)
-	}
-}
-
-// TestInitANonAdminPersonCannotChangeThePolicy: the seed names the owner as the one admin. A second person who signs in cannot draft, check,
-// approve or activate a change (real requests); the owner can; adding an admin is a change judged by the rows in force; a document whose
-// four-eyes need more admins than are present is refused, and the start lines say who may change the policy.
-func TestInitANonAdminPersonCannotChangeThePolicy(t *testing.T) {
-	dir, exe := builtInit(t)
 	bad := exec.Command(exe)
 	bad.Dir, bad.Env = dir, append(os.Environ(), "Z0_STORE=memory", "Z0_OWNER=ann smith")
 	if out, err := bad.CombinedOutput(); err == nil || !strings.Contains(string(out), "Z0_OWNER must be an actor id") {
@@ -344,60 +234,26 @@ func TestInitANonAdminPersonCannotChangeThePolicy(t *testing.T) {
 	}
 	dsn := pgFor(t, dir)
 	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_OWNER=ann", "Z0_SCHEMA_CHECK=warn")
-	a := api{t, url}
-	meta := func(name string, admins ...string) []byte {
-		doc, err := seedDocument(name, admins, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return doc
-	}
-	// bob is a person and not an admin: he cannot even draft; a draft of the owner's he cannot check, approve or activate.
-	body, _ := json.Marshal(map[string]any{"title": "bob's", "reason": "a test", "document": json.RawMessage(meta("person-only", "bob"))})
-	a.want(403, "bob", "POST", "/policy_versions", string(body))
-	two := a.draft("ann", "bob becomes an admin", meta("person-only", "ann", "bob"))
-	a.want(404, "bob", "POST", "/policy_versions/"+two+"/check", `{}`, "If-Match", etagOf(a, two)) // a version of the policy is not visible to him
-	a.want(403, "bob", "POST", "/policy_approvals", `{"policy_version_id":"`+two+`","reason":"read it"}`)
-	a.want(404, "bob", "POST", "/policy_versions/"+two+"/activate", `{}`, "If-Match", etagOf(a, two))
-	// adding an admin is a change like any other: the owner approves and activates it, and then bob acts alone.
-	a.move("ann", two, "check", 200)
-	a.move("ann", two, "approve", 201)
-	a.move("ann", two, "activate", 200)
-	id := a.draft("bob", "bob drafts", meta("policy-admin", "ann", "bob"))
-	for _, m := range []string{"check", "approve", "activate"} {
-		a.move("bob", id, m, map[bool]int{true: 201, false: 200}[m == "approve"])
-	}
-	// a document that needs more admins than there are present is refused at the check (422, nothing stored), whoever asks, and the refusal names the check.
-	id = a.draft("bob", "two-person confirmation", meta("four-eyes", "ann", "bob"))
-	code, out, _ := a.do("bob", "POST", "/policy_versions/"+id+"/check", `{}`, "If-Match", etagOf(a, id))
-	if code != 422 || !strings.Contains(out, "could not be completed by the principals present") {
-		t.Errorf("the check does not refuse, or does not say why: %d %s", code, out)
-	}
-	errs := stop()
-	for _, line := range []string{
-		"policy population: ann (from Z0_OWNER); the lock-out check counts 1 in all (the owner and the other admins named at init); who may draft, approve and activate is the list of admins in policy/seed.json",
-		"the policy can be changed by: ann; add admins through a policy change approved by one of them",
-	} {
-		if !strings.Contains(errs, line) {
-			t.Errorf("no start line %q in %q", line, errs)
-		}
-	}
-}
-
-// TestInitTheStartLineOffersNoForceActivateWithNoSeed: with no seed file and no version, force-activate cannot help (no version exists),
-// so the line leaves it out and the engine's own warning says to put a seed at its absolute path.
-func TestInitTheStartLineOffersNoForceActivateWithNoSeed(t *testing.T) {
-	dir, exe := builtInit(t)
-	if err := os.Remove(filepath.Join(dir, "policy", "seed.json")); err != nil {
+	defer stop()
+	ctx := context.Background()
+	db, err := pgx.Connect(ctx, dsn)
+	if err != nil {
 		t.Fatal(err)
 	}
-	dsn := pgFor(t, dir)
-	_, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_OWNER=ann", "Z0_SCHEMA_CHECK=warn")
-	errs := stop()
-	abs, _ := filepath.Abs(filepath.Join(dir, "policy", "seed.json"))
-	if !strings.Contains(errs, "policy population: ann (from Z0_OWNER)") || strings.Contains(errs, "if nobody can sign in as a person, use `policy force-activate`") ||
-		!strings.Contains(errs, "put a seed at ") || !strings.Contains(errs, "seed.json and restart") {
-		t.Errorf("start output: %q (seed would be %s)", errs, abs)
+	defer func() { _ = db.Close(ctx) }()
+	var seeded int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM decision_versions`).Scan(&seeded); err != nil || seeded == 0 {
+		t.Fatalf("seeded versions: %d, %v", seeded, err)
+	}
+	a := api{t, url}
+	a.want(200, "ann", "GET", "/decision_versions", "")
+	if code, _, _ := a.do("bob", "GET", "/decision_versions", ""); code == 200 {
+		t.Errorf("bob reads the decision tables")
+	}
+	a.want(401, "", "GET", "/decision_versions", "")
+	// no table names the invoice: it is closed, to its owner as well
+	if code, _, _ := a.do("ann", "POST", "/invoices", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`); code != 403 {
+		t.Errorf("a create of an invoice with no table: %d, want 403", code)
 	}
 }
 
@@ -427,9 +283,4 @@ func TestTheQuickstartIsWhatTheEndToEndRuns(t *testing.T) {
 		}
 		i++
 	}
-}
-
-func etagOf(a api, id string) string {
-	_, _, etag := a.do("ann", "GET", "/policy_versions/"+id, "")
-	return etag
 }

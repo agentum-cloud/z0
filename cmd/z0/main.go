@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Command z0 is the tool of the z0 library. `z0 init -owner ID [-meta T] [dir]` writes a first application (main.go, one example schema, z0/migrations,
-// policy/seed.json) into a directory that has a go.mod and neither main.go, z0 nor policy; `z0 generate [dir]` writes schemas_gen.go, the list of the schema types of the package in
+// Command z0 is the tool of the z0 library. `z0 init -owner ID [dir]` writes a first application (main.go, one example schema, z0/migrations;
+// no policy document) into a directory that has a go.mod and neither main.go nor z0; `z0 generate [dir]` writes schemas_gen.go, the list of the schema types of the package in
 // dir (default "."); `z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date, for CI. Exit codes: 0 ok,
 // 1 error, 2 usage.
 package main
@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/generate"
 )
 
-const usage = `usage: z0 init -owner ID [-owner ID ...] [-anyone] [-meta T] [dir]   write main.go, an example schema, z0/migrations and policy/seed.json into dir (default .); T names the meta rows (person-only, four-eyes, policy-admin)
+const usage = `usage: z0 init -owner ID [-owner ID ...] [dir]   write main.go, an example schema and z0/migrations into dir (default .); the owners own the first decision tables
        z0 generate [-check] [dir]   write schemas_gen.go, the list of the schema types of the package in dir (default .)`
 
 // say prints one line; a failed write to a terminal has no better remedy.
@@ -85,10 +85,8 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	meta := fs.String("meta", "person-only", "the meta rows of the seed: "+strings.Join(metaTemplates, ", "))
 	var owners stringList
-	fs.Var(&owners, "owner", "the actor id of an admin who may change the policy; repeat it for more admins (default: the one id of Z0_OWNER)")
-	anyone := fs.Bool("anyone", false, "let EVERY person who signs in change the policy (the start line names it)")
+	fs.Var(&owners, "owner", "the actor id of an owner of the decision tables; repeat it for more owners (default: the one id of Z0_OWNER)")
 	if fs.Parse(args) != nil || fs.NArg() > 1 {
 		say(stderr, usage)
 		return 2
@@ -100,7 +98,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	if len(owners) == 0 && os.Getenv("Z0_OWNER") != "" {
 		owners = stringList{os.Getenv("Z0_OWNER")}
 	}
-	err := initApp(dir, *meta, owners, *anyone, stdout)
+	err := initApp(dir, owners, stdout)
 	var r refusal
 	switch {
 	case err == nil:

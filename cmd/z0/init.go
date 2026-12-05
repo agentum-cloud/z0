@@ -4,8 +4,6 @@
 package main
 
 import (
-	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,15 +19,12 @@ import (
 const mainTemplate = `package main
 
 import (
-	"context"
-	"errors"
 	"log"
 	"os"
 	"strings"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy"
-	"github.com/agentum-cloud/z0/lifecycle"
 
 	SCHEMA_IMPORT
 )
@@ -38,48 +33,18 @@ import (
 
 func main() {
 	owner := os.Getenv("Z0_OWNER")
-	if owner != "" && !plainID(owner) {
+	if owner != "" && !plainID(owner) { // empty: no owner is seeded (a command such as ddl needs none)
 		log.Fatal("Z0_OWNER must be an actor id: 1 to 128 characters, letters, digits and . _ : @ | + - only")
 	}
-	if owner != "" && len(os.Args) == 1 { // serving: say what the one name is for
-		tail := "; if nobody can sign in as a person, use ` + "`policy force-activate`" + `"
-		if _, err := os.Stat("policy/seed.json"); err != nil {
-			tail = "" // with no seed and no version in force the policy engine says where to put one
-		}
-		n := 1 // the owner and the other admins named at init, counted once each
-		for _, a := range admins {
-			if a != owner {
-				n++
-			}
-		}
-		log.Printf("policy population: %s (from Z0_OWNER); the lock-out check counts %d in all (the owner and the other admins named at init); who may draft, approve and activate is the list of admins in policy/seed.json (the meta rows' who)%s", owner, n, tail)
-	}
-	schemas, err := policy.Schemas(schema.All) // the resources and the four of the policy
+	// The first start puts the first decision tables in force for these owners; after that they are changed through the API (docs/policy.md).
+	schemas, opts, err := policy.Decisions(schema.All, policy.WithOwners(append([]string{owner}, admins...)...))
 	if err != nil {
 		log.Fatal(err)
 	}
-	// The first start puts policy/seed.json in force; after that the policy is changed through the API (docs/policy.md).
-	z0.Run(schemas, policy.Options(policy.WithPopulation(people))...)
+	z0.Run(schemas, opts...)
 }
 
-// people lists who is present: the people who could approve a change of the policy. z0 refuses a first policy that nobody present can
-// change again. This is an input of that check, not a rule: who may approve is in the policy. Replace it with your own list (the accounts
-// of your identity module, a table of yours); until then they are the person whose actor id is in Z0_OWNER and the other admins named at init.
-func people(context.Context) ([]lifecycle.Present, error) {
-	owner := os.Getenv("Z0_OWNER")
-	if !plainID(owner) {
-		return nil, errors.New("set Z0_OWNER to the actor id of the person who owns this app (1 to 128 characters: letters, digits and . _ : @ | + - only), or list your people in main.go")
-	}
-	present := []lifecycle.Present{{Actor: owner, Kind: z0.KindPerson}}
-	for _, a := range admins {
-		if a != owner {
-			present = append(present, lifecycle.Present{Actor: a, Kind: z0.KindPerson})
-		}
-	}
-	return present, nil
-}
-
-// admins are the other admins named by z0 init (-owner more than once): present besides Z0_OWNER, so the first start counts them.
+// admins are the other owners named by z0 init (-owner more than once): they own the decision tables besides Z0_OWNER.
 var admins = []string{ADMINS}
 
 func plainID(s string) bool {
@@ -94,7 +59,7 @@ package schema
 
 import "github.com/agentum-cloud/z0"
 
-// Invoice is one invoice: a day, an amount and a free note. Who may reach it is a row of policy/seed.json, not code.
+// Invoice is one invoice: a day, an amount and a free note. Who may reach it is a row of a decision table, not code.
 type Invoice struct {
 	z0.Schema
 }
@@ -110,9 +75,6 @@ func (Invoice) Fields() []z0.Field {
 }
 `
 
-// minAdmins is the fewest admins a choice of meta rows can start with: four-eyes asks two approvers for a widening, none of them its writer.
-var minAdmins = map[string]int{"person-only": 1, "policy-admin": 1, "four-eyes": 3}
-
 // quoteList writes ids as the body of a Go []string literal.
 func quoteList(ids []string) string {
 	q := make([]string, len(ids))
@@ -121,15 +83,6 @@ func quoteList(ids []string) string {
 	}
 	return strings.Join(q, ", ")
 }
-
-// seeds holds the first policy of a new app, one plain example per choice of meta rows: the owner-only rows for the generated resource
-// (invoice) and the meta rows, which name nobody until init writes the admins.
-//
-//go:embed seeds/*.json
-var seeds embed.FS
-
-// metaTemplates are the choices of -meta: one file of seeds each.
-var metaTemplates = []string{"person-only", "four-eyes", "policy-admin"}
 
 // policyModule is the module that holds the policy engine and the offline command that prints its SQL.
 const policyModule = "github.com/agentum-cloud/z0/contrib/policy"
@@ -161,27 +114,6 @@ func noPolicyModule() refusal {
 	return refusal("go.mod does not require " + policyModule + ": run `go get " + policyModule + "` first (nothing is downloaded by z0): nothing written")
 }
 
-// seedDocument is the seed of a new app: the example of seeds/ for meta, with "who" naming who may change the policy: the admins, or nobody
-// by name (every person who signs in) when the author asked for it.
-func seedDocument(meta string, owners []string, anyone bool) ([]byte, error) {
-	b, err := seeds.ReadFile("seeds/" + meta + ".json")
-	if err != nil {
-		return nil, err
-	}
-	var d struct {
-		Meta   map[string]any `json:"meta"`
-		Schema int            `json:"schema"`
-		Tables []any          `json:"tables"`
-	}
-	if err := json.Unmarshal(b, &d); err != nil {
-		return nil, err
-	}
-	if !anyone {
-		d.Meta["who"] = owners
-	}
-	return json.MarshalIndent(d, "", "  ")
-}
-
 // plainID says whether s is an actor id the seed and the first start accept: 1 to 128 characters, letters, digits and . _ : @ | + - only.
 func plainID(s string) bool {
 	return s != "" && len(s) <= 128 && strings.IndexFunc(s, func(r rune) bool {
@@ -194,29 +126,22 @@ type refusal string
 
 func (r refusal) Error() string { return string(r) }
 
-// initApp writes main.go, z0/schema/invoice.go, z0/migrations/ and policy/seed.json (the example of seeds/ for meta) into dir, then the list of the schema types. It writes nothing when dir has no go.mod, already holds main.go, z0 or
-// policy, or the seed cannot be made.
-func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) error {
-	if !slices.Contains(metaTemplates, meta) {
-		return refusal(fmt.Sprintf("-meta %q: one of %s", meta, strings.Join(metaTemplates, ", ")))
-	}
+// initApp writes main.go, z0/schema/invoice.go and z0/migrations/ into dir, then the list of the schema types. It writes no policy document:
+// the app's first decision tables are put in force at its first start, for the owners (policy.WithOwners). It writes nothing when dir has no
+// go.mod, already holds main.go or z0, or its go.mod does not require the policy module.
+func initApp(dir string, owners []string, stdout io.Writer) error {
 	if len(owners) == 0 || slices.ContainsFunc(owners, func(o string) bool { return !plainID(o) }) {
-		return refusal("the owner is required: -owner ID or Z0_OWNER, an actor id of 1 to 128 characters (letters, digits and . _ : @ | + - only); -owner may be repeated to name more admins: nothing written")
+		return refusal("the owner is required: -owner ID or Z0_OWNER, an actor id of 1 to 128 characters (letters, digits and . _ : @ | + - only); -owner may be repeated to name more owners: nothing written")
 	}
 	if len(slices.Compact(slices.Sorted(slices.Values(owners)))) != len(owners) {
-		return refusal("-owner names the same admin twice: nothing written")
-	}
-	// The lock-out refuses a first policy that fewer people than the rule needs could complete: one more than "need" when the rule keeps the
-	// confirmers apart from the writer (lifecycle.LockOut). Refuse here the seed that check would always refuse.
-	if least := minAdmins[meta]; len(owners) < least { // -anyone too: the population of the lock-out is the admins named, and four-eyes starts with fewer than it needs only to be refused
-		return refusal(fmt.Sprintf("-meta %s needs at least %d admins (two approvers apart from the writer), %d named: add another -owner, or use -meta person-only: nothing written", meta, least, len(owners)))
+		return refusal("-owner names the same owner twice: nothing written")
 	}
 	owner := owners[0]
 	mod, err := modulePath(filepath.Join(dir, "go.mod"))
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{"main.go", "z0", "policy"} {
+	for _, name := range []string{"main.go", "z0"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			return refusal(fmt.Sprintf("%s already exists in %s: nothing written", name, dir))
 		}
@@ -224,21 +149,16 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 	if !requiresPolicy(filepath.Join(dir, "go.mod")) {
 		return noPolicyModule()
 	}
-	seed, err := seedDocument(meta, owners, anyone)
-	if err != nil {
-		return fmt.Errorf("policy/seed.json: %w", err)
-	}
 	schemaDir := filepath.Join(dir, "z0", "schema")
 	migrations := filepath.Join(dir, "z0", "migrations")
-	for _, d := range []string{schemaDir, migrations, filepath.Join(dir, "policy")} {
+	for _, d := range []string{schemaDir, migrations} {
 		if err := os.MkdirAll(d, 0o755); err != nil { // #nosec G301 -- the source tree of a project, readable like any directory git makes
 			return err
 		}
 	}
 	files := map[string]string{
-		filepath.Join(dir, "main.go"):             strings.NewReplacer("SCHEMA_IMPORT", strconv.Quote(mod+"/z0/schema"), "ADMINS", quoteList(owners[1:])).Replace(mainTemplate),
-		filepath.Join(schemaDir, "invoice.go"):    invoiceTemplate,
-		filepath.Join(dir, "policy", "seed.json"): string(seed) + "\n",
+		filepath.Join(dir, "main.go"):          strings.NewReplacer("SCHEMA_IMPORT", strconv.Quote(mod+"/z0/schema"), "ADMINS", quoteList(owners[1:])).Replace(mainTemplate),
+		filepath.Join(schemaDir, "invoice.go"): invoiceTemplate,
 		// git keeps no empty directory.
 		filepath.Join(migrations, ".gitkeep"): "",
 	}
@@ -250,17 +170,9 @@ func initApp(dir, meta string, owners []string, anyone bool, stdout io.Writer) e
 	if _, err := generate.Generate(schemaDir); err != nil {
 		return err
 	}
-	say(stdout, "z0 init: wrote main.go, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/, policy/seed.json")
-	say(stdout, "z0 init: the first start puts policy/seed.json in force (owner-only rows, "+meta+" meta rows); run it with Z0_OWNER="+owner+" (the first start counts "+strconv.Itoa(len(owners))+" in all: the owner and every other admin named with -owner), and add a sign-in (docs/auth.md)")
-	if anyone {
-		say(stdout, "z0 init: -anyone: EVERY person who signs in may draft, approve and activate a change of the policy; the start line names it")
-	} else {
-		say(stdout, "z0 init: the policy can be changed by: "+strings.Join(owners, ", ")+"; add admins through a policy change approved by one of them")
-	}
+	say(stdout, "z0 init: wrote main.go, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/")
+	say(stdout, "z0 init: no policy document is written: the first start puts the first decision tables in force for "+strings.Join(owners, ", ")+" (run it with Z0_OWNER="+owner+"); every other resource is closed until a table names it (docs/policy.md)")
 	say(stdout, "z0 init: a trial with no sign-in is not available until a later release")
-	if meta == "four-eyes" {
-		say(stdout, "z0 init: four-eyes: the admins are present at the first start through people() in main.go; keep at least three of them")
-	}
 	return nil
 }
 

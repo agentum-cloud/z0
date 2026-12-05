@@ -11,23 +11,21 @@ mkdir shop && cd shop
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
 go get github.com/agentum-cloud/z0/contrib/policy
-go tool z0 init -owner ann   # the one person who may change the policy
+go tool z0 init -owner ann   # the person who owns the decision tables
 go generate ./...
 createdb shop  # PostgreSQL 18 or later
-export DATABASE_URL=postgres://localhost/shop Z0_OWNER=ann  # Z0_OWNER: the actor id of the one person the first policy counts
+export DATABASE_URL=postgres://localhost/shop Z0_OWNER=ann  # Z0_OWNER: the actor id of the owner of the first decision tables
 go run . ddl | psql "$DATABASE_URL"
-go run github.com/agentum-cloud/z0/contrib/policy/cmd/z0policy migrations | psql "$DATABASE_URL"
-go run .  # the first start puts policy/seed.json in force
+go run .  # the first start puts the first decision tables in force
 ```
 
 The first policy is data, and it needs PostgreSQL: over the memory store (`Z0_STORE=memory`) no seed is put in force and the start warns that every resource is refused. A new app also has no sign-in:
 until you wire one (`z0.WithAuth`, `docs/auth.md`) every request is refused, by design; `examples/orders` shows a trial login for a local try.
 
-`z0 init -owner ID [-owner ID ...] [-anyone] [-meta person-only|four-eyes|policy-admin]` (the owner is `-owner` or `Z0_OWNER`, required: exit 2 and nothing written without one; repeat `-owner` to name more admins, and meta rows that need more admins than were named, `four-eyes` needing three, are refused with exit 2) refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go`, `z0/` or `policy/` (exit 2, nothing
-written). It writes `main.go` (the `go:generate` directive, `policy.Schemas(schema.All)` and `z0.Run` with `policy.Options`), `z0/schema/invoice.go` (one resource of
-four fields, no rule), `z0/schema/schemas_gen.go`, `z0/migrations/` (a `.gitkeep`) and `policy/seed.json`: owner-only rows for the
-resource and the meta rows chosen, as data. It needs `contrib/policy` in `go.mod` (`go get github.com/agentum-cloud/z0/contrib/policy`), runs and downloads nothing, and prints that a trial with no sign-in is not available until a later release.
-The first start puts the seed in force, so it needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl` and the SQL of `z0policy migrations`, the steps above) and `Z0_OWNER`, the actor id of the one person `people()` in `main.go` lists (1 to 128 characters, letters, digits and `. _ : @ | + -`; anything else stops the start). The owner is written into the seed as the only admin of the policy (`who` of the meta rows): only an admin drafts, approves and activates a change, and adding another admin is itself a change they approve. `-anyone` leaves `who` out instead, where every person who signs in may rewrite the policy (a trial only). `Z0_OWNER` is also the input of the lock-out check, which counts the admins: a policy the admins could not change again is refused. The start prints `policy population: <id> (from Z0_OWNER): ...` and says so; if nobody can sign in as a person, `policy force-activate` replaces the version in force (with no seed and no version there is nothing to force: put a seed at the absolute path the start warning names and restart). A change that needs more people than the one counted is refused ("could not be completed by the principals present"). The generated code never executes anything from the seed; add a sign-in (`docs/auth.md`).
+`z0 init -owner ID [-owner ID ...]` (the owner is `-owner` or `Z0_OWNER`, required: exit 2 and nothing written without one; repeat `-owner` to name more owners) refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go` or `z0/` (exit 2, nothing
+written). It writes `main.go` (the `go:generate` directive, `policy.Decisions(schema.All, policy.WithOwners(...))` and `z0.Run`), `z0/schema/invoice.go` (one resource of
+four fields, no rule), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It writes no policy document. It needs `contrib/policy` in `go.mod` (`go get github.com/agentum-cloud/z0/contrib/policy`), runs and downloads nothing, and prints that a trial with no sign-in is not available until a later release.
+The first start needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above) and `Z0_OWNER`, the actor id of the owner (1 to 128 characters, letters, digits and `. _ : @ | + -`; anything else stops the start). It puts the first decision tables in force for the owners (`docs/policy.md`): they manage the decision tables, and every other resource, the invoice too, is closed until a table names it. The generated code never executes anything from a table; add a sign-in (`docs/auth.md`).
 
 ## 1. A resource
 
@@ -63,7 +61,7 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-A resource needs a rule: one with none is closed (`docs/policy.md`, "Closed by default"). `z0 init` writes `policy/seed.json` (the Go rule `Owned` of `docs/policy.md` is the escape hatch). The orders example keeps its policy as data too: `policy/seed.json`
+A resource needs a rule: one with none is closed (`docs/policy.md`, "Closed by default"). `z0 init` writes no table: the owners add one (the Go rule `Owned` of `docs/policy.md` is the escape hatch). The orders example keeps its policy as data too: `policy/seed.json`
 holds owner-only decision tables, put in force at the first start (`contrib/policy/README.md`, "Decisions"),
 so its resources carry no rule.
 
