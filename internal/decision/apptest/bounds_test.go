@@ -48,12 +48,13 @@ func randomRequest(rng *rand.Rand, action string) (z0.Request, decision.Credenti
 }
 
 // What saves is never refused at run time for its size: on random tables, the count of the save for an action bounds core's count of
-// the scope of every request that asks it, in nodes and in correlated reads.
+// the scope of every request that asks it, in nodes and in correlated reads; and the count of the save for get bounds each condition of
+// the field mask of every request (the fields a get of the record shows, whatever the action).
 func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 	cat := itemCatalogue(t)
 	res := cat.Resources["item"]
 	rng := rand.New(rand.NewPCG(157, 8))
-	tables, scopes := 0, 0
+	tables, scopes, masks := 0, 0, 0
 	for range 400 {
 		text := render(randomTable(rng))
 		d, err := decision.CheckDecisionTable(cat, "item", []byte(text))
@@ -62,6 +63,10 @@ func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 		}
 		tables++
 		p := decision.Compile(cat, res, d.Table)
+		gn, ga, err := p.Worst("get")
+		if err != nil {
+			t.Fatalf("get: %v\n%s", err, text)
+		}
 		for _, action := range boundActions {
 			wn, wa, err := p.Worst(action)
 			if err != nil {
@@ -70,19 +75,35 @@ func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 			for range 8 {
 				req, cr := randomRequest(rng, action)
 				f, all, ok, _, err := p.Scope(req, cr)
-				if err != nil || !ok || all {
+				if err != nil || !ok {
 					continue
 				}
-				scopes++
-				n, a, err := res.ScopeCount([]model.Cond{f})
-				if err != nil || n > wn || a > wa {
-					t.Fatalf("%s %+v: run %d nodes %d reads (%v), save %d nodes %d reads\n%s", action, req, n, a, err, wn, wa, text)
+				if !all {
+					scopes++
+					n, a, err := res.ScopeCount([]model.Cond{f})
+					if err != nil || n > wn || a > wa {
+						t.Fatalf("%s %+v: run %d nodes %d reads (%v), save %d nodes %d reads\n%s", action, req, n, a, err, wn, wa, text)
+					}
+				}
+				mask, err := p.Mask(req, cr)
+				if err != nil {
+					t.Fatalf("%s %+v: the mask: %v\n%s", action, req, err, text)
+				}
+				for name, c := range mask {
+					if _, constant := model.ConstOf(c); constant {
+						continue // shown on none: no tree to bound
+					}
+					masks++
+					n, a, err := res.ScopeCount([]model.Cond{c})
+					if err != nil || n > gn || a > ga {
+						t.Fatalf("%s %+v: the mask of %s: run %d nodes %d reads (%v), save of get %d nodes %d reads\n%s", action, req, name, n, a, err, gn, ga, text)
+					}
 				}
 			}
 		}
 	}
-	if tables < 100 || scopes < 1000 {
-		t.Fatalf("too few draws: %d tables, %d scopes", tables, scopes)
+	if tables < 100 || scopes < 1000 || masks < 1000 {
+		t.Fatalf("too few draws: %d tables, %d scopes, %d masks", tables, scopes, masks)
 	}
 }
 

@@ -55,6 +55,15 @@ func (p *Plan) Decide(req model.Request, cr Credential) (model.Decision, Trace, 
 	return model.Allow(f), tr, nil
 }
 
+// Mask is the field mask the judge gives req when its scope allows ([Plan.mask]).
+func (p *Plan) Mask(req model.Request, cr Credential) (map[string]model.Cond, error) {
+	as, ds, _, _, err := p.Gather(req, cr)
+	if err != nil {
+		return nil, err
+	}
+	return p.mask(req, cr, as, ds)
+}
+
 // Scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
 // every record, else f is what a record must satisfy.
 func (p *Plan) Scope(req model.Request, cr Credential) (f model.Cond, all, ok bool, tr Trace, err error) {
@@ -91,20 +100,73 @@ func scopeOf(as, ds []match, changed []string) (f model.Cond, all, ok, given boo
 // at least the nodes a TRUE or a FALSE leaves, as they fold away, and Env.Worst keeps a group of NULLs a group), every row not FALSE kept.
 // An update or a patch is counted for the three shapes permitted gives a write: one that changes nothing (every allow row), one that changes
 // every field the kept allow rows list (one copy of a row per distinct group), and one that changes a field no row lists too (the rows
-// without a list); the most of each. err is why core refuses a tree.
+// without a list); the most of each. A write is counted for a visitor too, whom only the allow rows that read $request.anonymous admit
+// ([visitorWrite]). get counts the field mask as well ([Plan.mask]: what a get shows, whatever the action asks): for each field, the
+// scope of the get's allow rows that give it. err is why core refuses a tree.
 func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
+	as, ds, err := p.worstRows(action)
+	if err != nil {
+		return 0, 0, err
+	}
+	res := p.res
+	if res.Peers == nil { // a resource read alone: its peers are the app's
+		res.Peers = p.cat.Resources
+	}
+	count := func(f model.Cond, all, ok bool) error {
+		if !ok || all {
+			return nil
+		}
+		n, a, err := res.ScopeCount([]model.Cond{f})
+		nodes, aggs = max(nodes, n), max(aggs, a)
+		return err
+	}
+	sets := [][]match{as}
+	if action != string(model.OpGet) && action != string(model.OpList) {
+		sets = append(sets, slices.DeleteFunc(slices.Clone(as), func(m match) bool { return !readsVisitor(m.row.when) }))
+	}
+	for _, as := range sets {
+		writes := [][]string{nil}
+		if action == string(model.OpUpdate) || action == string(model.OpPatch) {
+			var changed []string
+			for _, m := range as {
+				changed = append(changed, m.row.then.Fields...)
+			}
+			slices.Sort(changed)
+			changed = slices.Compact(changed)
+			writes = append(writes, changed, append(slices.Clone(changed), "")) // "" is a field no row lists
+		}
+		for _, changed := range writes {
+			f, all, ok, _ := scopeOf(as, ds, changed)
+			if err := count(f, all, ok); err != nil {
+				return nodes, aggs, err
+			}
+		}
+	}
+	if action != string(model.OpGet) {
+		return nodes, aggs, nil
+	}
+	for _, name := range p.maskNames() { // a field shown on none is the constant FALSE: no tree
+		f, all, ok, _ := scopeOf(givers(as, name), ds, nil)
+		if err := count(f, all, ok); err != nil {
+			return nodes, aggs, err
+		}
+	}
+	return nodes, aggs, nil
+}
+
+// worstRows are the allow and the deny rows Worst binds for action: with the action alone known and every other fact NULL, every row not
+// FALSE kept.
+func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 	env := Facts{}.env(p.res)
 	env.Worst = true
 	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": action}}
 	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields}
-	var as, ds []match
-	var changed []string
 	for i := range p.rows {
 		r := &p.rows[i]
 		m := match{row: r, always: r.when == nil}
 		if r.when != nil {
 			if m.f, err = p.bind(env, r); err != nil {
-				return 0, 0, err
+				return nil, nil, err
 			}
 			v, constant := model.ConstOf(m.f)
 			if constant && v == model.TriFalse {
@@ -114,35 +176,11 @@ func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 		}
 		if r.then.Effect == deny {
 			ds = append(ds, m)
-			continue
-		}
-		as = append(as, m)
-		if action == string(model.OpUpdate) || action == string(model.OpPatch) {
-			changed = append(changed, r.then.Fields...)
+		} else {
+			as = append(as, m)
 		}
 	}
-	writes := [][]string{nil}
-	if action == string(model.OpUpdate) || action == string(model.OpPatch) {
-		slices.Sort(changed)
-		changed = slices.Compact(changed)
-		writes = append(writes, changed, append(slices.Clone(changed), "")) // "" is a field no row lists
-	}
-	res := p.res
-	if res.Peers == nil { // a resource read alone: its peers are the app's
-		res.Peers = p.cat.Resources
-	}
-	for _, changed := range writes {
-		f, all, ok, _ := scopeOf(as, ds, changed)
-		if !ok || all {
-			continue
-		}
-		n, a, err := res.ScopeCount([]model.Cond{f})
-		if err != nil {
-			return n, a, err
-		}
-		nodes, aggs = max(nodes, n), max(aggs, a)
-	}
-	return nodes, aggs, nil
+	return as, ds, nil
 }
 
 // bind is the condition of the row r bound in env, with the inputs of its table.

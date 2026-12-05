@@ -335,15 +335,9 @@ func (p *Plan) mask(req model.Request, cr Credential, as, ds []match) (map[strin
 			return nil, err
 		}
 	}
-	names := []string{"created_by", "updated_by"}
-	for _, f := range p.res.Fields {
-		names = append(names, f.Name)
-	}
 	var out map[string]model.Cond
-	for _, name := range names {
-		by := slices.DeleteFunc(slices.Clone(as), func(m match) bool {
-			return m.row.then.HasFields && !slices.Contains(m.row.then.Fields, name)
-		})
+	for _, name := range p.maskNames() {
+		by := givers(as, name)
 		if get && len(by) == len(as) {
 			continue
 		}
@@ -360,6 +354,22 @@ func (p *Plan) mask(req model.Request, cr Credential, as, ds []match) (map[strin
 		out[name] = c
 	}
 	return out, nil
+}
+
+// maskNames are the fields a mask may hide: the stamps created_by and updated_by, and the declared fields.
+func (p *Plan) maskNames() []string {
+	names := []string{"created_by", "updated_by"}
+	for _, f := range p.res.Fields {
+		names = append(names, f.Name)
+	}
+	return names
+}
+
+// givers are the allow rows of as that give the field name: those that list it, and those that list none.
+func givers(as []match, name string) []match {
+	return slices.DeleteFunc(slices.Clone(as), func(m match) bool {
+		return m.row.then.HasFields && !slices.Contains(m.row.then.Fields, name)
+	})
 }
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
