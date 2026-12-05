@@ -559,7 +559,7 @@ func (e *Evaluator) given(when json.RawMessage) json.RawMessage {
 // row judges one row on rec.
 func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
 	env := FactsOf(e.req, e.cr).env(e.res)
-	env.Slots["record"] = condition.Slot{Fields: FieldsOf(e.res), Rec: rec}
+	inHand(env, e.res, rec)
 	anchor := rec
 	if e.vid != "" && e.res.Fields == nil {
 		anchor = map[string]any{"id": e.vid}
@@ -573,6 +573,15 @@ func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
 	return rowTri(env, e.given(r.When), e.anchor, anchor, e.rd)
 }
 
+// Permission is the answer evaluate gives of the permission table t on the records, asked as req with the token cr and no data read: the
+// effect ("" when undetermined), the row that decided, and whether it was determined. The property tests compare it with Eval and the plan.
+func Permission(cat App, t Table, req model.Request, cr Credential, records ...map[string]any) (effect, row string, determined bool, err error) {
+	e := &Evaluator{cat: cat, t: DecisionTable{Table: t}, res: cat.Resources[t.Resource], anchor: t.Resource, req: req, cr: cr}
+	v, row, determined, err := e.permission(records)
+	effect, _ = v["effect"].(string)
+	return effect, row, determined, err
+}
+
 // permission is PRIORITY over deny, allow on each record in turn, as core judges a write on the record it leaves and the stored one: a true
 // deny row; else a deny row that cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row
 // that cannot be judged (undetermined); else the default, deny.
@@ -583,40 +592,22 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 		return map[string]any{"effect": deny}, row, true, nil
 	}
 	for _, rec := range records {
-		var yes, unsureDeny, unsureAllow string
-		given, free := map[string]bool{}, false
-		for _, r := range e.t.Rows {
-			v, err := e.row(r, rec)
-			if err != nil {
-				return nil, "", false, err
-			}
-			switch {
-			case r.Then.Effect == deny && v == model.TriTrue:
-				return denied(r.Key)
-			case r.Then.Effect == deny && v == model.TriUnknown && unsureDeny == "":
-				unsureDeny = r.Key
-			case r.Then.Effect == allow && v == model.TriTrue:
-				if yes == "" {
-					yes = r.Key
-				}
-				free = free || !r.Then.HasFields
-				for _, name := range r.Then.Fields {
-					given[name] = true
-				}
-			case r.Then.Effect == allow && v == model.TriUnknown && unsureAllow == "":
-				unsureAllow = r.Key
-			}
+		s, err := sortRows(e.t.Rows, func(r Row) (model.Tri, error) { return e.row(r, rec) })
+		if err != nil {
+			return nil, "", false, err
 		}
 		switch {
-		case unsureDeny != "":
-			return nil, unsureDeny, false, nil
-		case yes == "" && unsureAllow != "":
-			return nil, unsureAllow, false, nil
-		case yes == "" || !free && slices.ContainsFunc(changed, func(c string) bool { return !given[c] }):
+		case len(s.denyTrue) > 0:
+			return denied(s.denyTrue[0])
+		case len(s.denyUnknown) > 0:
+			return nil, s.denyUnknown[0], false, nil
+		case len(s.allowTrue) == 0 && len(s.allowUnknown) > 0:
+			return nil, s.allowUnknown[0], false, nil
+		case len(s.allowTrue) == 0 || !s.covers(changed):
 			return denied(rowDefault)
 		}
 		if winner == "" {
-			winner = yes
+			winner = s.allowTrue[0]
 		}
 	}
 	return map[string]any{"effect": allow}, winner, true, nil

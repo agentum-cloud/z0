@@ -25,7 +25,8 @@ const (
 
 // The slots a condition's references and tested fields are read from. A slot is a name: "trigger", "actor", "input", "request", and
 // "steps.<name>" for a step. Subject is the slot of the record the atoms test (a flow's trigger, the resource of a scope); no reference
-// reads it. The fields of the resource of an aggregate are the slot ExistsSlot(resource).
+// reads it. A bind whose Subject has a Rec holds the record in hand, which the slot record declares: an atom's field f is read as
+// $record.f, a constant. The fields of the resource of an aggregate are the slot ExistsSlot(resource).
 const Subject = "subject"
 
 // actorSlot is the slot of the principal ("$actor.id"), and noRecordID the nil UUID, the id of no record.
@@ -152,6 +153,9 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 		subs := w.subs(n.Subs, ctx)
 		w.f.pop()
 		return model.Fold(n.Op, subs...)
+	}
+	if ctx == Subject && w.slots[Subject].Rec != nil && w.hasRecord() && !strings.HasPrefix(n.Field, "$") { // the record in hand: its field is $record.f, a constant
+		n.Field = "$" + RecordSlot + "." + n.Field
 	}
 	if w.open(n) {
 		return w.exprAtom(n, ctx)

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -168,6 +167,12 @@ func (f Facts) env(res model.Resource) condition.Env {
 	}}
 }
 
+// inHand gives env the record rec of res in hand, the subject of the rows and the slot record: the bind reads its fields as constants.
+func inHand(env condition.Env, res model.Resource, rec map[string]any) {
+	env.Slots[condition.Subject] = condition.Slot{Fields: FieldsOf(res), Rec: rec}
+	env.Slots[condition.RecordSlot] = condition.Slot{Fields: FieldsOf(res), Rec: rec}
+}
+
 // withRelated adds the declared fields of every resource the inputs aggregate.
 func withRelated(env condition.Env, cat App, inputs json.RawMessage) condition.Env {
 	for _, rel := range aggregated(decoded(inputs)) {
@@ -195,10 +200,8 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 		req.At = time.Now()
 	}
 	f := FactsOf(req, cr)
-	var allows, denies []string
-	given, free := map[string]bool{}, false
 	env := withRelated(f.env(res), cat, t.Inputs)
-	env.Slots["record"] = condition.Slot{Fields: FieldsOf(res), Rec: rec} // the record in hand: its fields are constants
+	inHand(env, res, rec)
 	if t.Inputs != nil {
 		in, err := condition.ParseInputs(BoundRefs(t.Inputs))
 		if err != nil {
@@ -206,50 +209,68 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 		}
 		env.Inputs = in
 	}
-	for _, r := range t.Rows {
-		v, err := rowTri(env, r.When, res.Name, rec, rd)
-		if err != nil {
-			return Verdict{}, err
-		}
-		switch {
-		case r.Then.Effect == deny && v != model.TriFalse:
-			denies = append(denies, r.Key)
-		case r.Then.Effect == allow && v == model.TriTrue:
-			allows = append(allows, r.Key)
-			free = free || !r.Then.HasFields
-			for _, name := range r.Then.Fields {
-				given[name] = true
-			}
-		}
+	s, err := sortRows(t.Rows, func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) })
+	if err != nil {
+		return Verdict{}, err
 	}
-	slices.Sort(allows)
-	slices.Sort(denies)
+	denies := slices.Sorted(slices.Values(append(s.denyTrue, s.denyUnknown...))) // a deny row that cannot be judged denies
 	switch {
 	case len(denies) > 0:
 		a.Rows = denies
-	case len(allows) > 0 && (free || !slices.ContainsFunc(f.changed, func(c string) bool { return !given[c] })):
-		a.Allow, a.Rows = true, allows
+	case len(s.allowTrue) > 0 && s.covers(f.changed):
+		a.Allow, a.Rows = true, slices.Sorted(slices.Values(s.allowTrue))
 	}
 	return a, nil
 }
 
-// rowTri judges the condition of a row on the record in hand: a field of the record is read as "$record.f", so the bind folds to a
-// constant, but for an aggregate, which asks rd whether the stored record meets the condition, and whether it meets its negation.
+// sorted are the keys of the rows of a permission table by what each answers on one record, in the order of the table: the deny rows that
+// are true and those that cannot be judged, the allow rows that are true and those that cannot be judged; and the fields the true allow
+// rows give (free: one of them gives no list).
+type sorted struct {
+	denyTrue, denyUnknown, allowTrue, allowUnknown []string
+	given                                          map[string]bool
+	free                                           bool
+}
+
+// sortRows is the one loop over the rows of a permission table, each judged by judge; Eval and evaluate read its answer.
+func sortRows(rows []Row, judge func(Row) (model.Tri, error)) (sorted, error) {
+	s := sorted{given: map[string]bool{}}
+	for _, r := range rows {
+		v, err := judge(r)
+		if err != nil {
+			return sorted{}, err
+		}
+		switch {
+		case r.Then.Effect == deny && v == model.TriTrue:
+			s.denyTrue = append(s.denyTrue, r.Key)
+		case r.Then.Effect == deny && v == model.TriUnknown:
+			s.denyUnknown = append(s.denyUnknown, r.Key)
+		case r.Then.Effect == allow && v == model.TriTrue:
+			s.allowTrue = append(s.allowTrue, r.Key)
+			s.free = s.free || !r.Then.HasFields
+			for _, name := range r.Then.Fields {
+				s.given[name] = true
+			}
+		case r.Then.Effect == allow && v == model.TriUnknown:
+			s.allowUnknown = append(s.allowUnknown, r.Key)
+		}
+	}
+	return s, nil
+}
+
+// covers says the true allow rows give every field of changed.
+func (s sorted) covers(changed []string) bool {
+	return s.free || !slices.ContainsFunc(changed, func(c string) bool { return !s.given[c] })
+}
+
+// rowTri judges the condition of a row on the record in hand, which env declares as the slot record: the bind reads a field of the record
+// from it, so the condition folds to a constant, but for an aggregate, which asks rd whether the stored record meets the condition, and
+// whether it meets its negation.
 func rowTri(env condition.Env, when json.RawMessage, resource string, rec map[string]any, rd model.Reader) (model.Tri, error) {
 	if when == nil {
 		return model.TriTrue, nil
 	}
-	tree := decoded(when)
-	atoms(tree, func(a map[string]any) {
-		if field, _ := a["field"].(string); !strings.HasPrefix(field, "$") {
-			a["field"] = "$record." + field
-		}
-	})
-	b, err := json.Marshal(tree)
-	if err != nil {
-		return model.TriUnknown, err
-	}
-	cond, err := condition.ParseNode(BoundRefs(b))
+	cond, err := condition.ParseNode(BoundRefs(when))
 	if err != nil {
 		return model.TriUnknown, err
 	}
