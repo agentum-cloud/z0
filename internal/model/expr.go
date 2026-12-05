@@ -28,8 +28,12 @@ const (
 	ExprFail  = ExprOp("fail") // cannot be computed
 	// The two lists, read only on the right of in and not_in and as the Args[0] of a path.
 	ExprValues = ExprOp("values") // the non-empty Field of the live records of Resource that satisfy every filter
-	ExprPath   = ExprOp("path")   // Args[0] and every ancestor along the edge Field of Resource; Key is a join resource's child edge, "" a self edge
+	ExprPath   = ExprOp("path")   // Args[0] and every ancestor along the edge Field of Resource (every descendant when Down); Key is a join resource's child edge, "" a self edge
 )
+
+// DefaultPathDepth is K, the most steps a path walks from its start: an id found K + 1 steps away makes the list not computable (Z0laws
+// Path.pathK). The setting z0.policy.path_depth is K of an app.
+const DefaultPathDepth = 64
 
 // Agg is the function of an aggregate.
 type Agg string
@@ -55,6 +59,7 @@ type Expr struct {
 	Value    any  // ExprLit
 	Field    string
 	Key      string  // ExprPath
+	Down     bool    // ExprPath: walk the self edge in reverse, to the rows that point at the one reached
 	Args     []*Expr // two, of an arithmetic; the from of a path
 	Agg      Agg
 	Resource string
@@ -73,11 +78,12 @@ func (e *Expr) MarshalJSON() ([]byte, error) {
 		Value any     `json:"value,omitempty"`
 		Field string  `json:"field,omitempty"`
 		Key   string  `json:"key,omitempty"`
+		Down  bool    `json:"down,omitempty"`
 		Args  []*Expr `json:"args,omitempty"`
 		Agg   Agg     `json:"agg,omitempty"`
 		Res   string  `json:"res,omitempty"`
 		Where []wire  `json:"where,omitempty"`
-	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Key, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
+	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Key, e.Down, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
 }
 
 // Canon is the canonical encoding of a checked or bound e: two with one Canon are one value on one record in one snapshot, so an
@@ -650,5 +656,5 @@ func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {
 	if from.typed() && from.Type != Ref {
 		return nil, fmt.Errorf("the scope of %s walks from a %s, not an id", r.Name, Types[from.Type].Name)
 	}
-	return &Expr{Op: ExprPath, Type: Ref, Resource: t.Name, Key: e.Key, Field: e.Field, Args: []*Expr{from}}, nil
+	return &Expr{Op: ExprPath, Type: Ref, Resource: t.Name, Key: e.Key, Down: e.Down, Field: e.Field, Args: []*Expr{from}}, nil
 }

@@ -43,6 +43,7 @@ func listEnv(inputs []Input) Env {
 const (
 	pathUp    = `{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$record.folder_id"}}}`
 	pathJoin  = `{"path":{"resource":"link","key":"child_id","edge":"parent_id","from":{"ref":"$actor.id"}}}`
+	pathDown  = `{"path":{"resource":"folder","edge":"parent_id","down":true,"from":{"ref":"$record.folder_id"}}}`
 	valueName = `{"values":{"resource":"folder","field":"name","where":{"field":"owner_id","eq":null}}}`
 )
 
@@ -57,7 +58,7 @@ func parsed(inputs, doc string) ([]Input, Node, error) {
 
 func TestListsRoundTrip(t *testing.T) {
 	inputs := `[{"name":"up","value":` + pathUp + `},{"name":"groups","value":` + pathJoin + `},{"name":"names","value":` + valueName +
-		`},{"name":"more","value":{"path":{"resource":"folder","edge":"parent_id","from":null}}}]`
+		`},{"name":"more","value":{"path":{"resource":"folder","edge":"parent_id","from":null}}},{"name":"dn","value":` + pathDown + `}]`
 	doc := `{"all":[{"field":"folder_id","in":{"ref":"$input.up"}},{"field":"name","not_in":{"ref":"$input.names"}},{"field":"name","in":[{"ref":"$input.names"}]}]}`
 	in, n, err := parsed(inputs, doc)
 	if err != nil {
@@ -86,6 +87,8 @@ func TestListsRefused(t *testing.T) {
 		"values with an edge":  {value(`{"values":{"resource":"folder","field":"name","edge":"parent_id"}}`), isNull, FaultUnknownKey},
 		"path with no from":    {path(`"resource":"folder","edge":"parent_id"`), isNull, FaultMissingField},
 		"path with a where":    {path(`"resource":"folder","edge":"parent_id","from":null,"where":{}`), isNull, FaultUnknownKey},
+		"down with a key":      {path(`"resource":"link","key":"child_id","edge":"parent_id","down":true,"from":null`), isNull, FaultKindMismatch},
+		"down not a boolean":   {path(`"resource":"folder","edge":"parent_id","down":"yes","from":null`), isNull, FaultWrongType},
 		"from a JSON list":     {path(`"resource":"folder","edge":"parent_id","from":[]`), isNull, FaultNotScalar},
 		// values
 		"values of no resource": {value(`{"values":{"resource":"nope","field":"name"}}`), isNull, FaultUnknownPath},
@@ -131,7 +134,7 @@ func TestListsRefused(t *testing.T) {
 // What bind builds for each form, and for the in that reads it.
 func TestListsBound(t *testing.T) {
 	in, _, err := parsed(`[{"name":"up","value":`+pathUp+`},{"name":"groups","value":`+pathJoin+`},{"name":"names","value":`+valueName+
-		`},{"name":"more","value":{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$input.up"}}}},{"name":"none","value":{"path":{"resource":"folder","edge":"parent_id","from":null}}}]`, isNull)
+		`},{"name":"more","value":{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$input.up"}}}},{"name":"none","value":{"path":{"resource":"folder","edge":"parent_id","from":null}}},{"name":"dn","value":`+pathDown+`}]`, isNull)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +158,9 @@ func TestListsBound(t *testing.T) {
 	}
 	if names.kind != "string" || names.e.Op != model.ExprValues || names.e.Field != "name" || len(names.e.Conds) != 1 {
 		t.Errorf("values: %+v", names.e)
+	}
+	if dn := w.bound["dn"].e; !dn.Down || up.e.Down || dn.Canon() == up.e.Canon() || dn.Field != "parent_id" || dn.Key != "" {
+		t.Errorf("down: %+v, up %+v", dn, up.e)
 	}
 	if more.e.Args[0] != up.e {
 		t.Errorf("a path from a list: %+v", more.e.Args[0])

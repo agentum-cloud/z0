@@ -544,6 +544,10 @@ func (w *walker) path(v Value) (operand, bool) {
 	}
 	edge := target("edge", v.Field)
 	ok := edge != ""
+	if v.Down && v.Key != "" {
+		w.f.addAt("down", FaultKindMismatch, "down walks a self edge: a path with a key cannot go down")
+		ok = false
+	}
 	if v.Key != "" {
 		key := target("key", v.Key)
 		if ok = ok && key != ""; ok && key != edge {
@@ -569,6 +573,6 @@ func (w *walker) path(v Value) (operand, bool) {
 	if !ok || !read {
 		return operand{}, false
 	}
-	e := &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: v.Resource, Key: v.Key, Field: v.Field, Args: []*model.Expr{from.e}}
+	e := &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: v.Resource, Key: v.Key, Down: v.Down, Field: v.Field, Args: []*model.Expr{from.e}}
 	return operand{e: e, kind: id.Kind, list: true}, true
 }

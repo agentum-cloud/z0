@@ -25,7 +25,7 @@ const (
 	Arith                      // {"+": [a, b]}, and -, * and /
 	Aggregate                  // {"count": {"resource": "r", "where": {...}}}, and sum, min, max, mean, median of a field: an input's only
 	Values                     // {"values": {"resource": "r", "field": "f", "where": {...}}}: a list, the value of an input only
-	Path                       // {"path": {"resource": "r", "key": "k", "edge": "e", "from": v}}: a list, the value of an input only
+	Path                       // {"path": {"resource": "r", "key": "k", "edge": "e", "down": true, "from": v}}: a list, the value of an input only
 )
 
 // Value is one value of an atom: a literal (Text is the string, or the number as written; Bool is a boolean literal, IsBool says
@@ -46,6 +46,7 @@ type Value struct {
 	Args     []Value // the two of an Arith; the from of a Path
 	Resource string  // of an Aggregate, Values and a Path
 	Key      string  // of a Path: the child edge of a join resource, "" for a self edge
+	Down     bool    // of a Path: walk the self edge in reverse, to every descendant
 	Where    *Node   // of an Aggregate and Values, nil for none
 }
 
@@ -470,6 +471,11 @@ func (b *builder) list(m member) Value {
 			out.Key = b.name(x, "key")
 		case x.name == "edge" && path:
 			out.Field = b.name(x, "edge")
+		case x.name == "down" && path:
+			if x.v.k != kBool {
+				b.f.addAt("down", FaultWrongType, "down is true or false, not %s", x.v.k)
+			}
+			out.Down = x.v.b
 		case x.name == "from" && path:
 			b.f.push("from")
 			out.Args = []Value{b.operand(x.v)}
@@ -658,7 +664,11 @@ func (v Value) appendJSON(b *bytes.Buffer) {
 		if v.Key != "" {
 			b.WriteString(`,"key":` + quote(v.Key))
 		}
-		b.WriteString(`,"edge":` + quote(v.Field) + `,"from":`)
+		b.WriteString(`,"edge":` + quote(v.Field))
+		if v.Down {
+			b.WriteString(`,"down":true`)
+		}
+		b.WriteString(`,"from":`)
 		v.Args[0].appendJSON(b)
 		b.WriteString(`}}`)
 	case Ref:
