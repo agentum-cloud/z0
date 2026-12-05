@@ -15,6 +15,21 @@ import (
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
 
+// SignIDToken signs claims as the module signs an ID token: the active key of the first algorithm, typ JWT.
+func (m *Module) SignIDToken(ctx context.Context, claims []byte) (string, error) {
+	return m.signWith(ctx, m.algs()[0], claims, "JWT")
+}
+
+// VerifiedBy says jws verifies with the JWKS body jwks.
+func VerifiedBy(jwks []byte, jws string) bool {
+	set, err := jose.ParseJWKS(jwks)
+	if err != nil {
+		return false
+	}
+	_, _, err = set.Verify(jws, "RS256")
+	return err == nil
+}
+
 var HoldPasswordRow, WaitForLocks = holdPasswordRow, waitForLocks
 
 func (m *Module) ExportedAccount(ctx context.Context, key string) (Account, string, bool, error) {

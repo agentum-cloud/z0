@@ -6,6 +6,8 @@ package identity_test
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,6 +103,66 @@ func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
 	if ks, _ := jwks["keys"].([]any); len(ks) != 2 {
 		t.Errorf("the JWKS lists the active and the retired key: %v", jwks)
 	}
+}
+
+// After a rotate through the API, an ID token signed by the new kid verifies with the JWKS a client fetched before the rotate (it listed
+// the key as next), and one the old key signed verifies with the JWKS until the retired window ends, then no more.
+func TestAnIDTokenOfEitherKeyVerifiesAcrossAnAPIRotate(t *testing.T) {
+	r, rows, acc := keysRig(t)
+	rows.create.Store(true)
+	rows.rotate.Store(true)
+	rows.retire.Store(true)
+	ctx := context.Background()
+	jwks := func() []byte {
+		t.Helper()
+		_, body, _ := r.do(t, "GET", "/.well-known/jwks.json", "", "")
+		b, _ := json.Marshal(body)
+		return b
+	}
+	sign := func() string {
+		t.Helper()
+		tok, err := r.m.SignIDToken(ctx, []byte(`{"iss":"http://localhost","sub":"ann"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	old := sign()
+	c, nxt, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`)
+	if c != 201 {
+		t.Fatalf("create: %d %v", c, nxt)
+	}
+	before := jwks()
+	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET not_before = now() - interval '1 second' WHERE status = 'next';
+		UPDATE identity.signing_horizon SET horizon = NULL; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+	if c, out, _ := r.do(t, "POST", "/signing_keys/"+s(nxt, "id")+"/rotate", acc, `{}`, "If-Match", `"1"`); c != 200 {
+		t.Fatalf("rotate: %d %v", c, out)
+	}
+	tok := sign()
+	if h, _ := claimsOfJWS(t, tok); h["kid"] != nxt["kid"] {
+		t.Fatalf("after the rotate the ID token is signed by %v, want the new kid %v", h["kid"], nxt["kid"])
+	}
+	if !identity.VerifiedBy(before, tok) {
+		t.Error("an ID token of the new key does not verify with the JWKS fetched before the rotate")
+	}
+	if !identity.VerifiedBy(jwks(), old) {
+		t.Error("an ID token of the old key does not verify with the JWKS inside the retired window")
+	}
+	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET retire_at = now() - interval '1 second' WHERE status = 'retired'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+	if identity.VerifiedBy(jwks(), old) {
+		t.Error("an ID token of the old key still verifies with the JWKS after the retired window")
+	}
+}
+
+// claimsOfJWS is the header of a compact JWS, unchecked.
+func claimsOfJWS(t *testing.T, jws string) (map[string]any, error) {
+	t.Helper()
+	var h map[string]any
+	b, err := base64.RawURLEncoding.DecodeString(strings.Split(jws, ".")[0])
+	if err == nil {
+		err = json.Unmarshal(b, &h)
+	}
+	return h, err
 }
 
 // A create the rows refuse is answered as the rows answer before any work: 60 at once (more than the pool holds) are all 403 within
