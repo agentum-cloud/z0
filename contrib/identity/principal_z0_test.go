@@ -215,9 +215,6 @@ func TestTheLifetimesAreSettingsWithTheOptionsAsDefaults(t *testing.T) {
 		`CREATE TABLE overrides (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 			created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL)`,
 		`CREATE UNIQUE INDEX overrides_key_key ON overrides (key) WHERE (deleted_at IS NULL)`,
-		`CREATE TABLE z0_operator_log (id uuid PRIMARY KEY, at timestamptz NOT NULL, actor text NOT NULL, kind text NOT NULL, action text NOT NULL, key text NOT NULL,
-			old_digest text, new_digest text, reason text NOT NULL, request_id text)`,
-		`CREATE INDEX z0_operator_log_at_idx ON z0_operator_log (at, id)`,
 		`INSERT INTO overrides (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), 'identity.token.access_ttl', '120000', 'active')`,
 	} {
 		if _, err := pool.Exec(ctx, q); err != nil {

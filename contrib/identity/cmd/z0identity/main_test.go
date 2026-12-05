@@ -202,7 +202,7 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 		}
 	}
 	// The application stored an hour for identity.keys.jwks_max_age: without the flag the command takes it (milliseconds, as stored).
-	if _, err := db.Exec(ctx, `CREATE TABLE settings (key text, value text, status text, deleted_at timestamptz);
+	if _, err := db.Exec(ctx, `DROP TABLE IF EXISTS z0_operator_log; CREATE TABLE settings (key text, value text, status text, deleted_at timestamptz);
 		INSERT INTO settings VALUES ('identity.keys.jwks_max_age', '3600000', 'active', NULL)`); err != nil {
 		t.Fatal(err)
 	}

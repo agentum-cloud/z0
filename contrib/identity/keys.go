@@ -6,10 +6,11 @@ package identity
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -26,8 +27,9 @@ import (
 
 // APIKey is the resource of the keys (z0k_...) a user minted: the table api_keys. A user lists, reads, renames and deletes their own
 // keys through the API; nobody creates one there (only POST {Prefix}/keys does, which shows the key once), changes its scopes or
-// audiences, or restores a deleted one: a deleted key stays revoked. The key itself and its digest are in no column (the digest is in
-// identity.key_digest). scopes and audience are lists separated by spaces, as OAuth writes scope.
+// audiences, or restores a deleted one: a deleted key stays revoked. The key itself is in no column; its digest passes through the
+// column digest (a Secret the Hook fills at the mint) and a trigger moves it into identity.key_digest before the row is written, so
+// the column stays empty. scopes and audience are lists separated by spaces, as OAuth writes scope.
 type APIKey struct{ z0.Schema }
 
 // Fields: the member `actor` is the id of the user the key acts as.
@@ -42,17 +44,25 @@ func (APIKey) Fields() []z0.Field {
 		z0.Time("last_used_at").Optional().Comment("The last use, to the minute."),
 		z0.String("minted_by_family").MaxLen(36).Optional().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
 		z0.String("kind").MaxLen(10).Optional().Comment("What the key was declared at its mint: agent or service; none for a key made before the kind existed."),
+		z0.String("digest").Secret().HookSet().Comment("The digest of the key at its mint, moved into identity.key_digest by a trigger: always empty here."),
 	}
 }
 
 // frozen are the members only the module writes.
 var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "last_used_at", "minted_by_family", "kind"}
 
-// dryKey marks the request of the mint that asks the policy whether the caller may make a key; only this module sets it (a client cannot).
-type dryKey struct{}
+// minting marks the create of the mint (only this module sets it, a client cannot): the digest of the key, in hex, and the scopes of the
+// minter's access token as the mint read them.
+type minting struct {
+	digest string
+	held   []string
+}
 
-// Hook refuses every create of a key made through the API (they are made at POST {Prefix}/keys only, which asks the policy through a dry run
-// of a create). It refuses a change of a
+// mintingKey is the context key of a minting.
+type mintingKey struct{}
+
+// Hook refuses every create of a key made through the API but the mint's (POST {Prefix}/keys), whose key's scopes it keeps within the
+// minter's (the engine answers insufficient_scope with its challenge) and whose digest it fills. It refuses a change of a
 // frozen member of an update or a patch whoever rules the keys: the verifier reads them, so no rule may widen a key or give it to another user.
 // It refuses a restore whoever rules the keys: a deleted key stays revoked (a restore would skip the checks of the mint).
 func (APIKey) Hook() z0.Hook {
@@ -71,9 +81,17 @@ func (APIKey) Hook() z0.Hook {
 		if req.Op != z0.OpCreate {
 			return nil
 		}
-		if ctx.Value(dryKey{}) == nil {
+		mk, ok := ctx.Value(mintingKey{}).(minting)
+		if !ok {
 			return errors.New("a key is made at POST /keys, not here")
 		}
+		scopes, _ := rec["scopes"].(string)
+		for _, s := range append([]string{keysScope}, strings.Fields(scopes)...) {
+			if !slices.Contains(mk.held, s) {
+				return z0.InsufficientScope(s)
+			}
+		}
+		rec["digest"] = mk.digest
 		return nil
 	}
 }
@@ -121,17 +139,8 @@ type mintBody struct {
 	Kind      string     `json:"kind"` // "agent" or "service", required: the person who mints says what holds the key
 }
 
-func insufficient(w http.ResponseWriter, scope string) {
-	w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+scope+`"`)
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "title": "Forbidden", "code": "insufficient_scope", "scope": scope,
-		"detail": "the token lacks what the key would carry"})
-}
-
-// mint makes a key for the caller: an ACCESS token with the scope identity:keys, and the rows of the policy in force say who may (see
-// [judge]; with no policy the keys are closed; a key never mints a key until the chain of a key's minter is recorded, whatever the rows). The key has the kind
+// mint makes a key for the caller: an ACCESS token with the scope identity:keys, and the api_key table in force says who may, in the
+// transaction of the create (a key never mints a key until the chain of a key's minter is recorded, whatever the rows). The key has the kind
 // the body says, agent or service. The actor
 // is the caller's: the body has no owner, and a member the route does not know is refused. The key's scopes and audiences are
 // within the caller's (403 for more, 400 `invalid_record` for a scope the module does not have). The key is in the answer once.
@@ -140,10 +149,6 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	// grant's token (a key made by it would outlive the consent: the keys scope is never given to a client, and its token makes none)
 	p, tokenID, ok := bearer(w, r)
 	if !ok {
-		return
-	}
-	if !slices.Contains(p.Scopes, keysScope) {
-		insufficient(w, keysScope)
 		return
 	}
 	var b mintBody
@@ -158,55 +163,59 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 		end := time.Now().Add(longest)
 		b.ExpiresAt = &end
 	}
-	ref := m.askKey(r, next, p.Actor, b)
-	switch {
-	case ref != nil:
-		problem(w, ref.status, ref.code, ref.detail, 0)
-		return
-	case p.Via != "", p.Kind != z0.KindPerson && b.Kind != string(p.Kind):
+	if p.Via != "" || p.Kind != z0.KindPerson && b.Kind != string(p.Kind) {
 		// the attenuation is code, whoever the rows allow: no minter reached through an agent (the chain is not recorded on the key) and no
 		// minter that is not a person makes a key of another kind than its own
 		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
 		return
 	}
-	res, ref, err := m.mintKey(r.Context(), tokenID, p.Actor, b)
+	tok, ref, err := m.minter(r.Context(), tokenID, p.Actor, b)
 	switch {
 	case err != nil:
 		busy(w, "a key could not be made", err)
-	case ref != nil && ref.scope != "":
-		insufficient(w, ref.scope)
+		return
 	case ref != nil:
 		if ref.code == "login_required" {
 			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_user_authentication", max_age="`+strconv.Itoa(int(keyLogin.Seconds()))+`"`)
 		}
 		problem(w, ref.status, ref.code, ref.detail, 0)
-	default:
-		// A reference relative to the request URL, with as many "../" as the Prefix has segments: right behind a proxy that removes a
-		// base path (WithBasePath) or under http.StripPrefix, which the module cannot see.
-		w.Header().Set("Location", strings.Repeat("../", strings.Count(m.cfg.Prefix, "/"))+"api_keys/"+res.id)
-		writeJSON(w, http.StatusCreated, map[string]any{"id": res.id, "key": res.key, "prefix": res.key[:10], "name": b.Name,
-			"kind": b.Kind, "scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.created})
+		return
 	}
-}
-
-// askKey asks the policy whether the caller may make this key.
-func (m *Module) askKey(r *http.Request, next http.Handler, caller string, b mintBody) *refusal {
-	rec := map[string]any{"name": b.Name, "actor": caller, "prefix": "z0k_dryrun", "scopes": strings.Join(b.Scopes, " "), "audience": strings.Join(b.Audience, " "), "kind": b.Kind}
+	key, digest := newToken(prefixKey)
+	rec := map[string]any{"name": b.Name, "actor": p.Actor, "prefix": key[:10], "scopes": strings.Join(b.Scopes, " "),
+		"audience": strings.Join(b.Audience, " "), "kind": b.Kind, "minted_by_family": tok.family}
 	if b.ExpiresAt != nil {
 		rec["expires_at"] = b.ExpiresAt
 	}
-	return ask(r, next, map[string]any{"resource": "api_keys", "op": "create", "body": rec},
-		"no rule lets this caller make a key; with no policy the keys are closed: contrib/policy, rows for api_key", "a key could not be made")
+	rr := create(r, next, rec, minting{digest: hex.EncodeToString(digest), held: tok.scopes})
+	if rr.Code != http.StatusCreated { // the engine's answer: the row that refused, the scope challenge, the 401
+		maps.Copy(w.Header(), rr.Header())
+		w.Header().Del("Location")
+		w.WriteHeader(rr.Code)
+		_, _ = w.Write(rr.Body.Bytes())
+		return
+	}
+	var res struct {
+		ID        string `json:"id"`
+		CreatedAt string `json:"created_at"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &res); err != nil || res.ID == "" {
+		busy(w, "a key could not be made", errors.Join(errors.New("identity: the answer of the create"), err))
+		return
+	}
+	// A reference relative to the request URL, with as many "../" as the Prefix has segments: right behind a proxy that removes a
+	// base path (WithBasePath) or under http.StripPrefix, which the module cannot see.
+	w.Header().Set("Location", strings.Repeat("../", strings.Count(m.cfg.Prefix, "/"))+"api_keys/"+res.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"id": res.ID, "key": key, "prefix": key[:10], "name": b.Name,
+		"kind": b.Kind, "scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.CreatedAt})
 }
 
-// ask asks the policy whether the caller of r may do op, one operation of /batch ({resource, op, body, ...}): a dry run through the API
-// with the caller's own credentials, so the rows see the caller's kind, token and agent chain as they do for any request. ref is nil when
-// the policy allows it, and otherwise the refusal: forbidden (denied is its text) when the policy says no or there is none (the
-// resource is closed), unauthorized without a token, unavailable (failed is its text) when it cannot answer.
-func ask(r *http.Request, next http.Handler, op map[string]any, denied, failed string) (ref *refusal) {
-	body, _ := json.Marshal(map[string]any{"dry_run": true, "operations": []any{op}})
-	q := r.Clone(context.WithValue(r.Context(), dryKey{}, true))
-	q.Method, q.URL.Path, q.URL.RawQuery, q.RequestURI = http.MethodPost, "/batch", "", ""
+// create sends rec as a create of api_keys through the API with the caller's own credentials, so the table sees the caller's kind, token
+// and agent chain as for any request and judges it in the transaction of the write; mk lets the Hook through.
+func create(r *http.Request, next http.Handler, rec map[string]any, mk minting) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(rec)
+	q := r.Clone(context.WithValue(r.Context(), mintingKey{}, mk))
+	q.Method, q.URL.Path, q.URL.RawPath, q.URL.RawQuery, q.RequestURI = http.MethodPost, "/api_keys", "", "", ""
 	q.Body, q.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	q.Header.Set("Content-Type", "application/json")
 	for _, h := range []string{"Idempotency-Key", "If-Match", "Content-Encoding"} {
@@ -214,37 +223,24 @@ func ask(r *http.Request, next http.Handler, op map[string]any, denied, failed s
 	}
 	rr := httptest.NewRecorder()
 	next.ServeHTTP(rr, q)
-	switch c := rr.Code; {
-	case c/100 == 2:
-		return nil
-	case c == http.StatusUnauthorized:
-		return &refusal{status: c, code: "unauthorized", detail: "a token is needed"}
-	case c == http.StatusForbidden || c == http.StatusNotFound:
-		return &refusal{status: http.StatusForbidden, code: "forbidden", detail: denied}
-	}
-	slog.Error("identity: the policy could not be asked", "status", rr.Code)
-	return &refusal{status: http.StatusServiceUnavailable, code: "unavailable", detail: failed}
+	return rr
 }
 
-type minted struct {
-	id, key string
-	created time.Time
-}
-
-// refusal is an answer that is not an error of the server; scope is set for a 403 that names a scope.
+// refusal is an answer that is not an error of the server.
 type refusal struct {
 	status       int
 	code, detail string
-	scope        string
 }
 
-// mintKey makes the key in ONE transaction that also reads the minter (the access token with id tokenID, which must be the caller's own:
-// a claim of a Principal another verifier made is trusted only when the row it names has the same actor): a revoke, a reset or a
-// disabling that commits first is seen, and one that commits after it makes this transaction run again and see it.
-func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (out minted, ref *refusal, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		out, ref = minted{}, nil
-		tok, found, e := tokenOf(ctx, tx, tokenID, caller)
+// minter reads, in one transaction, the minter (the access token with id tokenID, which must be the caller's own: a claim of a Principal
+// another verifier made is trusted only when the row it names has the same actor) and the caller's live keys. The create that follows is
+// another transaction: the table's rows judge it there.
+func (m *Module) minter(ctx context.Context, tokenID, caller string, b mintBody) (tok tokenRow, ref *refusal, err error) {
+	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
+		ref = nil
+		var found bool
+		var e error
+		tok, found, e = tokenOf(ctx, tx, tokenID, caller)
 		if e != nil {
 			return e
 		}
@@ -252,19 +248,9 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 			ref = &refusal{status: http.StatusUnauthorized, code: "invalid_token", detail: "the token is no longer valid"}
 			return nil
 		}
-		if !slices.Contains(tok.scopes, keysScope) {
-			ref = &refusal{scope: keysScope}
-			return nil
-		}
 		if !tok.fresh { // a refresh copies auth_time and never makes it fresh: a stolen session cannot mint a key that outlives it
 			ref = &refusal{status: http.StatusForbidden, code: "login_required", detail: "a key needs a login within the last 10 minutes: log in again"}
 			return nil
-		}
-		for _, s := range b.Scopes {
-			if !slices.Contains(tok.scopes, s) {
-				ref = &refusal{scope: s}
-				return nil
-			}
 		}
 		for _, a := range b.Audience {
 			if !slices.Contains(tok.audience, a) {
@@ -278,18 +264,10 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 		}
 		if n >= maxKeys {
 			ref = &refusal{status: http.StatusConflict, code: "key_limit", detail: "the user has too many keys: delete one"}
-			return nil
 		}
-		key, digest := newToken(prefixKey)
-		out.key = key
-		return tx.QueryRow(ctx, `WITH k AS (
-			INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, expires_at, minted_by_family, kind)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $8, $9) RETURNING id, created_at)
-			, d AS (INSERT INTO identity.key_digest (digest, key_id, kind) SELECT $7, id, $9 FROM k)
-			SELECT id::text, created_at FROM k`,
-			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), b.ExpiresAt, digest, tok.family, b.Kind).Scan(&out.id, &out.created)
+		return nil
 	})
-	return out, ref, err
+	return tok, ref, err
 }
 
 // checkMint returns what is wrong with the body, "" when nothing.

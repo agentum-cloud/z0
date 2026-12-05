@@ -293,7 +293,7 @@ func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 	ann, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent", "notes:read", "identity:keys"))
-	if c != 403 || !strings.Contains(s(out, "detail"), "rows for api_key") {
+	if c != 403 || out["code"] != "forbidden" {
 		t.Errorf("mint with no policy: %d %v", c, out)
 	}
 	for _, path := range []string{"/api_keys", "/users", "/users/" + ann} {

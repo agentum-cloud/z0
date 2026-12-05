@@ -213,6 +213,22 @@ func mintDirect(t *testing.T, m *Module, acc string) string {
 	return res.key
 }
 
+// mintKey makes a key as the mint does but with no app to judge it: the minter's checks, then the row, whose trigger moves the digest.
+func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (k struct{ id, key string }, ref *refusal, err error) {
+	tok, ref, err := m.minter(ctx, tokenID, caller, b)
+	if err != nil || ref != nil {
+		return k, ref, err
+	}
+	key, digest := newToken(prefixKey)
+	k.key = key
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, minted_by_family, kind, digest)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $7, $8) RETURNING id::text`,
+			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tok.family, b.Kind, hex.EncodeToString(digest)).Scan(&k.id)
+	})
+	return k, ref, err
+}
+
 // Reuse of a used refresh token: refused inside the grace, the family revoked after it.
 func TestReuseAfterTheGrace(t *testing.T) {
 	t.Parallel()
