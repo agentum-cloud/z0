@@ -169,7 +169,7 @@ The key seals two things: the private signing keys and the TOTP secrets (also wi
 5. Check: run it once more without `Z0_IDENTITY_KEK_PREVIOUS`. `kek rewrap: 0 re-sealed, 0 open with no key given` and exit status 0 say every row opens with the new key alone.
 6. Deploy without the previous key. Keep the old key for as long as a backup sealed with it may be restored.
 
-A row that opens with no key given (another key, a row copied from another place) is listed, left as it is, and makes the exit status 1: give the missing key; or, for a factor, `z0identity mfa reset`; or delete a signing key row that nothing needs any more. While step 3 or 4 is not done, `z0identity key add-next` and `key rotate` read `Z0_IDENTITY_KEK_PREVIOUS` too. If the old key leaked together with the database, sealing again is not enough: what it sealed is known, so rotate the signing keys and have the factors enrolled anew.
+A row that opens with no key given (another key, a row copied from another place) is listed, left as it is, and makes the exit status 1: give the missing key; or, for a factor, `z0identity mfa reset`; or, for a signing key, rotate it out (a key row is never deleted, nor soft-deleted: the database refuses both, so the row stays listed). While step 3 or 4 is not done, `z0identity key add-next` and `key rotate` read `Z0_IDENTITY_KEK_PREVIOUS` too. If the old key leaked together with the database, sealing again is not enough: what it sealed is known, so rotate the signing keys and have the factors enrolled anew.
 
 ## The authorization server
 
