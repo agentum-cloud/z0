@@ -11,10 +11,14 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 type Dept struct{ Schema }
@@ -60,7 +64,7 @@ func TestAWriteThatPassesThePathDepthIsA422(t *testing.T) {
 // Two moves that are each within K alone and together pass it: both run at SERIALIZABLE, so one of them is retried, sees the other and is
 // refused. A chain b0 <- c0 <- c1 <- a0 <- a1 would have a1 four steps down; K is 3.
 func TestTwoMovesThatTogetherPassTheDepthAreNotBothKept(t *testing.T) {
-	ts := pgServer(t, []Interface{Dept{}}, "3")
+	ts := pgServer(t, []Interface{Dept{}}, "3", nil)
 	post := func(parent string) string {
 		body := `{}`
 		if parent != "" {
@@ -94,8 +98,8 @@ func TestTwoMovesThatTogetherPassTheDepthAreNotBothKept(t *testing.T) {
 	}
 }
 
-// pgServer serves schemas on a scratch PostgreSQL database with z0.policy.path_depth set to k.
-func pgServer(t *testing.T, schemas []Interface, k string) *httptest.Server {
+// pgServer serves schemas on a scratch PostgreSQL database with z0.policy.path_depth set to k; a non-nil tr sees every statement.
+func pgServer(t *testing.T, schemas []Interface, k string, tr pgx.QueryTracer) *httptest.Server {
 	t.Helper()
 	url := scratch(t)
 	rs, err := resources(schemas)
@@ -109,7 +113,21 @@ func pgServer(t *testing.T, schemas []Interface, k string) *httptest.Server {
 	exec(t, url, ddl)
 	t.Setenv("Z0_STORE", "")
 	t.Setenv("DATABASE_URL", url)
-	a, err := New(schemas, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": k}))
+	opts := []Option{WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": k})}
+	if tr != nil {
+		cfg, err := postgres.Config(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConnConfig.Tracer = tr
+		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close) // after the server's cleanup below
+		opts = append(opts, WithPool(pool))
+	}
+	a, err := New(schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,14 +207,30 @@ func TestALinkThatPassesThePathDepthIsA422(t *testing.T) {
 }
 
 func TestALinkThatPassesThePathDepthIsA422InPostgreSQL(t *testing.T) {
-	linksPastK(t, pgServer(t, linkSchemas, "2").URL)
+	linksPastK(t, pgServer(t, linkSchemas, "2", nil).URL)
 }
 
-// On 5,000 depts and 50,000 random links (K = 64) a link is checked by two level walks, one statement each, that read each link once: it
-// answers in under 50 ms (the Go walk of one List per level took 3 to 5 s), and a link under a chain of 64 is still refused. The fastest
-// of five links is timed, so a pause of the machine does not fail it (each walk reads all 50,000 links: about 20 ms when idle).
+// linkReads counts the statements that name dept_links while on is set.
+type linkReads struct {
+	on atomic.Bool
+	n  atomic.Int64
+}
+
+func (r *linkReads) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if r.on.Load() && strings.Contains(d.SQL, "dept_links") {
+		r.n.Add(1)
+	}
+	return ctx
+}
+
+func (*linkReads) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// On 5,000 depts and 50,000 random links (K = 64) a link is checked by two level walks, one statement each, that read each link once (the
+// Go walk of one List per level ran a statement per level and took 3 to 5 s), and a link under a chain of 64 is still refused. The
+// statements that name dept_links are counted, not timed: a count does not move with the load of the machine.
 func TestALinkOnADenseGraphIsCheckedFast(t *testing.T) {
-	ts := pgServer(t, linkSchemas, "64")
+	reads := &linkReads{}
+	ts := pgServer(t, linkSchemas, "64", reads)
 	id := func(group, i int) string { return fmt.Sprintf("00000000-0000-4000-%d000-%012d", group, i) }
 	ins := `INSERT INTO %s (id, version, created_at, updated_at%s) SELECT %s, 1, now(), now()%s FROM generate_series(%d, %d) i`
 	uid := func(group, col string) string {
@@ -214,20 +248,14 @@ func TestALinkOnADenseGraphIsCheckedFast(t *testing.T) {
 		code, _ := send(t, "POST", ts.URL+"/dept_links", `{"child_id":"`+child+`","parent_id":"`+parent+`"}`, "")
 		return code
 	}
-	if code := link(id(8, 1), id(8, 2)); code != 201 { // warms the connection and the plans
+	reads.on.Store(true)
+	code := link(id(8, 1), id(8, 2))
+	reads.on.Store(false)
+	if code != 201 {
 		t.Fatalf("a link on the dense graph: %d", code)
 	}
-	fastest := time.Hour
-	for i := range 5 {
-		start := time.Now()
-		if code := link(id(8, 10+i), id(8, 20+i)); code != 201 {
-			t.Fatalf("a link on the dense graph: %d", code)
-		}
-		fastest = min(fastest, time.Since(start))
-	}
-	t.Logf("the fastest of five links: %v", fastest)
-	if fastest >= 50*time.Millisecond {
-		t.Errorf("the fastest of five links on the dense graph took %v, want under 50 ms", fastest)
+	if n := reads.n.Load(); n != 3 { // the walk up from the parent, the walk down from the child, the insert
+		t.Errorf("a link on the dense graph ran %d statements that name dept_links, want 3", n)
 	}
 	if code := link(id(9, 0), id(8, 3)); code != 422 { // c0 has 64 levels below it: 1 + 1 + 64 > 64
 		t.Errorf("a link above a chain of K: %d", code)
