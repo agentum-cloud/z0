@@ -12,6 +12,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/jackc/pgx/v5"
 )
 
 // A field in or not in a list of 20,000 values that names no record judged is IN (subquery), which PostgreSQL hashes once; the answer is the
@@ -63,6 +64,54 @@ func TestAListOfValuesNamingNoRecordIsAnINSubquery(t *testing.T) {
 			c.cmp == model.NotIn && !slices.Equal(got, odd) {
 			t.Errorf("%v: the list is %d records, %v", c.cmp, len(got), got)
 		}
+	}
+}
+
+// A path writes its recursive walk once, whatever reads it: its members and its condition of being computable come from one query
+// (Path.depthCTE_agrees), for a list asked of the database and for one filtering a list, a seed read of the record judged or not.
+func TestAPathIsOneWalkInTheStatement(t *testing.T) {
+	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
+	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
+	var root string
+	for i := range 3 {
+		rec := model.NewRecord(model.Record{}, model.Stamp{})
+		if i > 0 {
+			rec["parent"] = root
+		}
+		root = rec["id"].(string)
+		if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("folder", rec) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up := func(seed *model.Expr) *model.Expr {
+		return &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: "folder", Field: "parent", Args: []*model.Expr{seed}}
+	}
+	lit := &model.Expr{Op: model.ExprLit, Type: model.Ref, Value: root}
+	outer := &model.Expr{Op: model.ExprOuter, Type: model.Ref, Field: "parent"}
+	err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
+		sql, err := s.ReadSQLForTest(t.Context(), tx, up(lit))
+		if err != nil {
+			return err
+		}
+		if n := strings.Count(sql, "WITH RECURSIVE"); n != 1 {
+			t.Errorf("the members of a path: %d walks, want 1:\n%s", n, sql)
+		}
+		for name, seed := range map[string]*model.Expr{"literal seed": lit, "seed of the record judged": outer} {
+			for _, cmp := range []model.Cmp{model.In, model.NotIn} {
+				sql, _, err := s.ListSQLForTest(t.Context(), tx, "folder", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100,
+					Filters: []model.Where{{Field: "id", Cmp: cmp, Value: up(seed)}}})
+				if err != nil {
+					return err
+				}
+				if n := strings.Count(sql, "WITH RECURSIVE"); n != 1 {
+					t.Errorf("%s, %v: a list filtered by a path has %d walks, want 1:\n%s", name, cmp, n, sql)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

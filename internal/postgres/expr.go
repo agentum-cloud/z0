@@ -218,6 +218,9 @@ func hoisting(k int, ws []model.Where) *laterals {
 		key := e.Canon()
 		if key == "" || !seen[key] {
 			seen[key] = true
+			if key != "" && e.Op == model.ExprPath {
+				l.hoist[key] = true // a path is a lateral even read once (members)
+			}
 			return true
 		}
 		l.hoist[key] = true
@@ -230,22 +233,35 @@ func hoisting(k int, ws []model.Where) *laterals {
 // first use, after the laterals it reads: one row for each record (no FROM; OFFSET 0 keeps PostgreSQL from writing it back into each
 // use), Cond3 lateral_agrees. The names hold a space, which no table or field does.
 func (l *laterals) read(e *model.Expr, build func() (v, ok string, err error)) (v, ok string, err error) {
+	return l.readFrom(e, func() (string, string, string, error) {
+		v, ok, err := build()
+		return v, ok, "", err
+	})
+}
+
+// readFrom is read for a read whose v and ok are two columns of one query, from (" FROM ..."): it is always a lateral, so the query is
+// written once, shared by each use of e when e is hoisted.
+func (l *laterals) readFrom(e *model.Expr, build func() (v, ok, from string, err error)) (v, ok string, err error) {
 	var key string
 	if len(l.hoist) > 0 {
 		key = e.Canon()
 	}
-	if !l.hoist[key] {
-		return build()
-	}
+	shared := l.hoist[key]
 	name := l.names[key]
-	if name == "" {
-		if v, ok, err = build(); err != nil {
+	if !shared || name == "" {
+		var from string
+		if v, ok, from, err = build(); err != nil {
 			return "", "", err
+		}
+		if !shared && from == "" {
+			return v, ok, nil
 		}
 		l.n++
 		name = fmt.Sprintf(`"in %d"`, l.n)
-		l.names[key] = name
-		l.joins.WriteString(" CROSS JOIN LATERAL (SELECT " + v + ` AS "in v", ` + ok + ` AS "in ok" OFFSET 0) AS ` + name)
+		if shared {
+			l.names[key] = name
+		}
+		l.joins.WriteString(" CROSS JOIN LATERAL (SELECT " + v + ` AS "in v", ` + ok + ` AS "in ok"` + from + " OFFSET 0) AS " + name)
 	}
 	return name + `."in v"`, name + `."in ok"`, nil
 }
@@ -354,6 +370,10 @@ func (s *Store) subquery(e *model.Expr, root *table, arg func(any) string, n *la
 // ponytail: a path is a recursive query run again for each row listed, about 0.1 ms a row inside an aggregate; a join
 // resource needs an index on its key column (declare Filter on the edge), else each step reads the whole table.
 func (s *Store) members(e *model.Expr, root *table, arg func(any) string, n *laterals) (q, ok string, err error) {
+	if e.Op == model.ExprPath { // always a lateral: one walk gives the members and the condition
+		v, ok, err := n.readFrom(e, func() (string, string, string, error) { return s.walk(e, root, arg, n) })
+		return "SELECT unnest(" + v + ")", ok, err
+	}
 	if !n.hoist[e.Canon()] {
 		return s.memberQuery(e, root, arg, n)
 	}
@@ -385,40 +405,47 @@ func (s *Store) memberQuery(e *model.Expr, root *table, arg func(any) string, n 
 			x += "::numeric"
 		}
 		return "SELECT " + x + from + " AND " + col + " IS NOT NULL", guard, nil
-	case model.ExprPath:
-		// a self edge goes from a row by its id, deleted ones too; a join resource through its live link rows only
-		key, live := "id", ""
-		if e.Key != "" {
-			key, live = e.Key, " AND p."+model.LiveSQL
-		}
-		if !t.cols[key] || !t.cols[e.Field] || len(e.Args) != 1 || e.Down && e.Key != "" {
-			return "", "", fmt.Errorf("postgres: cannot walk %q of %q", e.Field, e.Resource)
-		}
-		var seeds string
-		if from := e.Args[0]; from.IsList() {
-			seeds, ok, err = s.members(from, root, arg, n)
-		} else {
-			var v string
-			v, ok, err = s.expr(from, root, arg, n)
-			seeds = "SELECT (" + v + ")::uuid" // a bare NULL would be text
-		}
-		if err != nil {
-			return "", "", err
-		}
-		n.n++
-		up := fmt.Sprintf(`"up %d"`, n.n) // the space: no table is named so, the walked one included
-		from, to, k := key, e.Field, strconv.Itoa(n.k)
-		if e.Down {
-			from, to = to, from
-		}
-		// d is the steps from the start, capped at K + 1. UNION, never UNION ALL: with d it stops a cycle at K + 1 rows of an id (Path.path_stops).
-		walk := "WITH RECURSIVE " + up + "(id, d) AS (SELECT x, 0 FROM (" + seeds + ") t(x) WHERE x IS NOT NULL UNION SELECT p.\"" + to + "\", " + up +
-			".d + 1 FROM " + t.name + " AS p JOIN " + up + " ON p.\"" + from + "\" = " + up + ".id WHERE p.\"" + to + "\" IS NOT NULL" + live +
-			" AND " + up + ".d <= " + k + ") "
-		// the members are the ids at most K steps away; the list cannot be computed when some id is K + 1 steps at best, never when a row
-		// of a cycle is (Path.depthCTE_agrees, depthCTE_maxd_breaks)
-		by := " FROM " + up + " GROUP BY id HAVING min(d) "
-		return walk + "SELECT id" + by + "<= " + k, both(ok, "NOT EXISTS ("+walk+"SELECT"+by+"> "+k+")"), nil
 	}
 	return "", "", fmt.Errorf("postgres: %q is not a list", e.Op)
+}
+
+// walk is the members of a path as an array v and its condition ok of being computable, both columns of the one query from (Cond3 SQ;
+// Path.depthCTE_agrees): over no id v is '{}' and ok is true.
+func (s *Store) walk(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok, from string, err error) {
+	t, err := s.table(e.Resource)
+	if err != nil {
+		return "", "", "", err
+	}
+	// a self edge goes from a row by its id, deleted ones too; a join resource through its live link rows only
+	key, live := "id", ""
+	if e.Key != "" {
+		key, live = e.Key, " AND p."+model.LiveSQL
+	}
+	if !t.cols[key] || !t.cols[e.Field] || len(e.Args) != 1 || e.Down && e.Key != "" {
+		return "", "", "", fmt.Errorf("postgres: cannot walk %q of %q", e.Field, e.Resource)
+	}
+	var seeds string
+	if from := e.Args[0]; from.IsList() {
+		seeds, ok, err = s.members(from, root, arg, n)
+	} else {
+		var x string
+		x, ok, err = s.expr(from, root, arg, n)
+		seeds = "SELECT (" + x + ")::uuid" // a bare NULL would be text
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	n.n++
+	up := fmt.Sprintf(`"up %d"`, n.n) // the space: no table is named so, the walked one included
+	edge, to, k := key, e.Field, strconv.Itoa(n.k)
+	if e.Down {
+		edge, to = to, edge
+	}
+	// d is the steps from the start, capped at K + 1. UNION, never UNION ALL: with d it stops a cycle at K + 1 rows of an id (Path.path_stops).
+	walk := "WITH RECURSIVE " + up + "(id, d) AS (SELECT x, 0 FROM (" + seeds + ") t(x) WHERE x IS NOT NULL UNION SELECT p.\"" + to + "\", " + up +
+		".d + 1 FROM " + t.name + " AS p JOIN " + up + " ON p.\"" + edge + "\" = " + up + ".id WHERE p.\"" + to + "\" IS NOT NULL" + live +
+		" AND " + up + ".d <= " + k + ") SELECT id, min(d) AS d FROM " + up + " GROUP BY id"
+	// the members are the ids at most K steps away; the list cannot be computed when some id is K + 1 steps at best, never when a row
+	// of a cycle is (Path.depthCTE_agrees, depthCTE_maxd_breaks)
+	return "coalesce(array_agg(w.id) FILTER (WHERE w.d <= " + k + "), '{}')", both(ok, "coalesce(bool_and(w.d <= "+k+"), TRUE)"), " FROM (" + walk + ") AS w", nil
 }
