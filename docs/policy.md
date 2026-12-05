@@ -530,6 +530,12 @@ the scope is one SQL statement, with a correlated subquery of the live grants of
 cursor of a page binds the shape of the scope, so a grant given to one reader never breaks the cursor of another.
 
 - **Soft delete.** An aggregate reads live records only: a deleted `Grant` grants nothing, a restored one grants again.
+- **A list is a scan.** A list the caller sees none of is answered by judging every record of the table: a path in the scope walks up to K
+  steps for each. Measured on PostgreSQL (10,000 approvals, a caller who manages an unrelated department, K = 64): 0.26 s for a chain 5 deep
+  and 4.6 s to 8.9 s for chains 64 deep (a record's walk is run twice, once for its members and once to know that the chain is within K); one that
+  sees them all, or a get, costs a few milliseconds. `z0.store.list_timeout` (5 s) cancels a read past it, answered 503 `timeout`, which the
+  caller may send again or narrow. Narrow the scope by a condition on an indexed field of the record (`z0.Fields` declares the index) so that the
+  database reads few records. The numbers are tuning, not promised.
 - **A write.** The scope of a create, an update and a patch is tested on the new record, and one of a get, an update, a patch and a delete on the
   stored one (Old). Without an aggregate that is a comparison in Go with no read; each aggregate of the tree costs one read of the
   transaction (`Aggregate` over the live records that match its `where`), in the order of the tree and stopping at the first condition that
@@ -742,7 +748,7 @@ A policy kept as data (contrib/policy) leaves no rule of who may do what in Go. 
 ## What a policy does not do
 
 - **The ceiling of the core: a bounded tree of conditions, positive only.** A scope is an AND of filters, and `z0.Any` (OR) and
-  `z0.All` (AND) nest inside it, up to 4 levels, 64 conditions and 8 aggregates (numbers of tuning, not promises); a rule that returns
+  `z0.All` (AND) nest inside it, up to 4 levels, 64 conditions and 16 aggregates or lists that name the record judged, or read one that does, for each action (a read of nothing but the actor and the request counts only its conditions; numbers of tuning, not promises); a rule that returns
   a larger tree is refused like any scope that does not fit (403, logged once, never a 500). There is no `Not`: a scope says what
   is allowed, never what is not, so a list under it is the filter of the check over SQL's three-valued logic, a NULL is outside
   the scope, and a deny-list cannot be said (it would open at the 201st record the Reader reads). There are no per-grant
