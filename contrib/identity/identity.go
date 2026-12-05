@@ -57,12 +57,12 @@ type Module struct {
 	acct      accountSettings
 	prov      providerSettings
 	reg       registrationSettings
-	fetch     *fetcher      // the one fetch of a client metadata document (cimdfetch.go)
-	cimdSlots chan struct{} // the fetches in flight
-	cimdNew   atomic.Int64  // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
-	consent   consentAsker  // the one question of a consent to the policy (the engine, z0.Allowed; a test double stands in for it in unit tests)
+	fetch     *fetcher                                       // the one fetch of a client metadata document (cimdfetch.go)
+	cimdSlots chan struct{}                                  // the fetches in flight
+	cimdNew   atomic.Int64                                   // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
+	consent   consentAsker                                   // the one question of a consent to the policy (the engine, z0.Allowed; a test double stands in for it in unit tests)
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
-	opened    sync.Map      // kid -> *jose.Private: the private keys opened with the key encryption key
+	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
 	bg        context.Context // ends at Close: the context of a Sender call
 	slots     chan struct{}   // the Sender calls in flight

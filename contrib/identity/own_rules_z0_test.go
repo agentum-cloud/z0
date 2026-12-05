@@ -60,7 +60,9 @@ var (
 )
 
 // ownSeed seeds the tables of the module's user and api_key, and extra.
-func ownSeed(extra ...string) []z0.Option { return seedOf(append([]string{userTable, keyTable}, extra...)...) }
+func ownSeed(extra ...string) []z0.Option {
+	return seedOf(append([]string{userTable, keyTable}, extra...)...)
+}
 
 // setTable puts a new version of the table of res in force, as an activation does: the rows a test changes while it runs.
 func setTable(t *testing.T, pool *pgxpool.Pool, res, table string) {
