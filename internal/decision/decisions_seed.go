@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -42,10 +43,13 @@ func (j *Judge) Start(ctx context.Context, tx model.Tx) ([]string, error) {
 	}
 	if len(ever) == 0 {
 		if len(j.owners) == 0 {
-			slog.Warn("policy: no owner (WithDecisionTables): nobody may change the decision tables, and a resource with none is closed")
+			slog.Warn("policy: no owner (policy.WithOwners, z0.WithDecisionTables): nobody may change the decision tables, and a resource with none is closed")
 		}
 		if _, err := j.Seed(ctx, tx, "policy.seed", "the first tables"); err != nil {
 			return nil, err
+		}
+		if len(j.owners) > 0 {
+			slog.Info("policy: the first decision tables are put in force; they are managed by: " + strings.Join(j.owners, ", "))
 		}
 	}
 	return j.untabled(tx)

@@ -18,6 +18,26 @@
       },
       "rows": [
         {
+          "key": "pay-needs-mfa",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "pay"
+                ]
+              },
+              {
+                "field": "$request.amr",
+                "lacks": "mfa"
+              }
+            ]
+          }
+        },
+        {
           "key": "read",
           "then": {
             "effect": "allow"

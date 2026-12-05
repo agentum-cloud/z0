@@ -86,6 +86,52 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 	}
 }
 
+// 15.7 S04 item 4: the example's deny row pay-needs-mfa refuses a pay without mfa on its own, with an allow-all row beside it: a person
+// without mfa is refused, with mfa allowed, and a key (amr NULL, the row undetermined) refused.
+func TestMFAExampleDenyRow(t *testing.T) {
+	b, err := os.ReadFile("testdata/tables/confirm-mfa.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []struct {
+		Table struct {
+			Rows []json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(b, &entries); err != nil || len(entries) != 1 {
+		t.Fatal(err, len(entries))
+	}
+	var deny json.RawMessage
+	for _, r := range entries[0].Table.Rows {
+		if strings.Contains(string(r), `"pay-needs-mfa"`) {
+			deny = r
+		}
+	}
+	if deny == nil {
+		t.Fatal("no row pay-needs-mfa in the example")
+	}
+	all := `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+	cat := exampleCatalogue()
+	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"}, cat.Resources["item"].Fields...)
+	d := checked(t, cat, "invoice", `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[`+
+		string(deny)+`,`+all+`]}`)
+	now := time.Now()
+	for name, c := range map[string]struct {
+		claims map[string]any
+		want   bool
+	}{
+		"a person without mfa": {claimsOf(now, "pwd"), false},
+		"a person with mfa":    {claimsOf(now, "pwd", "otp", "mfa"), true},
+		"a key":                {map[string]any{"token_kind": "key"}, false},
+	} {
+		req := z0.Request{Resource: "invoice", Move: "pay", Op: z0.OpPatch, Actor: "ana", Kind: z0.KindPerson, At: now,
+			Old: map[string]any{}, New: map[string]any{}}
+		if got := allowedBy(t, d, cat, req, &z0.Principal{Actor: "ana", Kind: z0.KindPerson, Claims: c.claims}); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // T18: the two sources are NULL when the token says nothing, a NULL denies and never allows, and a method that is none is refused at save.
 func TestSourcesAMRAndAuthAge(t *testing.T) {
 	cat := itemCatalogue(t)
