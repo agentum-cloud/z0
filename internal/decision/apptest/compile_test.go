@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (

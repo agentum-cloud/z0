@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 // An INDEPENDENT reference written from the statements of the laws of the tables (admits, colHolds, colFires, h3, fires3, expand,
