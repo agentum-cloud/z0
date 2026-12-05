@@ -272,7 +272,7 @@ func both(a, b string) string {
 func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) string, n *laterals) (a, from, guard string, err error) {
 	n.n++
 	a = fmt.Sprintf("e%d", n.n)
-	where := conjuncts(ws)
+	where := model.Conjuncts(ws)
 	parts, err := s.conds(t, a, outerRef{root: root}, where, arg, n, true)
 	if err != nil {
 		return "", "", "", err
@@ -285,13 +285,15 @@ func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) s
 		near := live
 		var empty []string // the columns of the record judged that narrow: v is NULL where one is
 		for i, f := range where {
-			if f.Cmp != model.Eq || f.Left != nil {
+			outer, ok := model.Narrow(f)
+			if !ok {
 				continue
 			}
-			if e, isExpr := f.Value.(*model.Expr); isExpr && e.Op == model.ExprOuter && root != nil {
-				empty = append(empty, root.name+`."`+e.Field+`" IS NULL`)
-			} else if !constant(f.Value) {
-				continue
+			if outer != nil {
+				if root == nil {
+					continue
+				}
+				empty = append(empty, root.name+`."`+outer.Field+`" IS NULL`)
 			}
 			near += " AND (" + parts[i] + " OR " + a + `."` + f.Field + `" IS NULL)`
 		}
@@ -419,25 +421,4 @@ func (s *Store) memberQuery(e *model.Expr, root *table, arg func(any) string, n 
 		return walk + "SELECT id" + by + "<= " + k, both(ok, "NOT EXISTS ("+walk+"SELECT"+by+"> "+k+")"), nil
 	}
 	return "", "", fmt.Errorf("postgres: %q is not a list", e.Op)
-}
-
-// conjuncts are the filters ws, every All among them replaced by its own: the same condition.
-func conjuncts(ws []model.Where) []model.Where {
-	var out []model.Where
-	for _, w := range ws {
-		if w.Cmp == model.All && w.Left == nil {
-			out = append(out, conjuncts(w.Sub)...)
-		} else {
-			out = append(out, w)
-		}
-	}
-	return out
-}
-
-// constant says the value v of a filter is a constant, not NULL.
-func constant(v any) bool {
-	if e, ok := v.(*model.Expr); ok {
-		return e.Op == model.ExprLit && e.Value != nil
-	}
-	return v != nil
 }
