@@ -63,6 +63,17 @@ func (e *TooManyParameters) Error() string {
 	return fmt.Sprintf("z0: the read binds %d parameters, more than the %d a statement takes", e.N, MaxParameters)
 }
 
+// TooDeep is returned by a write that sets the self edge Field of a record so that a walk of a path along it, from the deepest record
+// of the subtree moved, would take more than K steps (Z0laws Path.reparent_keeps_depth); the API answers 422 too_deep.
+type TooDeep struct {
+	Field string
+	K     int
+}
+
+func (e *TooDeep) Error() string {
+	return fmt.Sprintf("z0: the chain of %s would be deeper than %d steps", e.Field, e.K)
+}
+
 var (
 	// ErrContention is returned by Do when PostgreSQL kept refusing to serialize the transaction.
 	ErrContention = errors.New("z0: too many concurrent writes; try again")

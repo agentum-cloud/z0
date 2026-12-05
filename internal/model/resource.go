@@ -36,8 +36,11 @@ type Resource struct {
 	// Effect of that row (Catalogue); nothing else reads it.
 	HighImpact []Op
 	// Hook is the hook of the resource, nil when it has none: the engine calls it on a create, an update and a patch.
-	Hook  Hook
-	Peers map[string]Resource
+	Hook Hook
+	// PathDepth is K, the most steps a path walks along a self edge of this resource, asked with the context of the write (a setting
+	// of the app); nil is DefaultPathDepth. A write that sets a self edge is refused as TooDeep when it would pass K.
+	PathDepth func(context.Context) int
+	Peers     map[string]Resource
 	// Outbox lists the handlers that hold this resource (name and Match), so every write of it enqueues one row for each in its transaction
 	// (set by EnableOutbox; Link keeps it). Without one the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.

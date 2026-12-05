@@ -166,6 +166,9 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		if err := checkTargets(ctx, tx, r, rec); err != nil {
 			return nil, err
 		}
+		if err := checkDepth(ctx, tx, r, old, rec); err != nil {
+			return nil, err
+		}
 	}
 	w := model.Author{Actor: by.By, Via: model.ActorFrom(ctx).Via}
 	if r.Writers {
