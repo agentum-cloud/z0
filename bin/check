@@ -12,6 +12,7 @@
 #                              packages whose tests read the tree or run the go command, and the modules that import a changed package
 #                              (internal/affected plans it); gofmt, deadcode and the licences stay whole; no gosec and no govulncheck
 #                              (bin/scan). It is partial and says so: never a merge gate.
+#                              Z0_FAST_JOBS=n (n > 1) runs those tests n at a time instead of one after the other.
 #   bin/check --pkg <dir>      one package, before asking for the gate: gofmt, vet, golangci-lint and the race test of <dir> in the module
 #                              that holds it (a <dir> with a go.mod of its own is the whole module; "." is the root package alone).
 #
@@ -102,15 +103,43 @@ if wanted examples/identity; then
 	step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
 fi
 # the tests, last: every static step above has passed
-if [ "$fast" = 1 ]; then
-	[ -z "$pkgs" ] || { step "go test (planned)"; go test -race -count=1 $pkgs; }
+if [ "$fast" = 1 ] && [ "${Z0_FAST_JOBS:-1}" -gt 1 ]; then
+	# Z0_FAST_JOBS=n: --fast runs the tests of the planned packages ("root") and modules n at a time (they are independent: each module is
+	# its own build, and the tests make a database of their own), prints each log in order with its seconds, and fails when any failed.
+	# The full gate never does: it streams one module after the other.
+	d=$(mktemp -d); jobs=""; export pkgs
+	[ -z "$pkgs" ] || jobs=root
+	for m in $tmods examples/identity; do
+		if wanted "$m"; then jobs="$jobs $m"; fi
+	done
+	step "tests, $Z0_FAST_JOBS at a time"
+	# shellcheck disable=SC2016
+	printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
+		d=$1 j=$2; n=$(echo "$j" | tr / _); s=$(date +%s)
+		case $j in
+		root) cmd="go test -race -count=1 $pkgs" ;;
+		examples/identity) cd "$j"; cmd="go test -tags e2e -count=1 ." ;;
+		*) cd "$j"; cmd="go test -race -count=1 ./..." ;;
+		esac
+		if $cmd >"$d/$n.log" 2>&1; then r=ok; else r=FAIL; fi
+		echo "$r $(($(date +%s) - s))s" >"$d/$n.res"' sh "$d" {} || true
+	failed=0
+	for j in $jobs; do
+		n=$(echo "$j" | tr / _); cat "$d/$n.log"; echo "  $j (test): $(cat "$d/$n.res")"
+		case $(cat "$d/$n.res") in ok*) ;; *) failed=1 ;; esac
+	done
+	[ "$failed" = 0 ] || { echo "bin/check --fast: a test failed"; exit 1; }
 else
-	step "go test"; go test -race -count=1 ./...
+	if [ "$fast" = 1 ]; then
+		[ -z "$pkgs" ] || { step "go test (planned)"; go test -race -count=1 $pkgs; }
+	else
+		step "go test"; go test -race -count=1 ./...
+	fi
+	for m in $tmods; do
+		if wanted "$m"; then step "$m (test)"; (cd "$m" && go test -race -count=1 ./...); fi
+	done
+	if wanted examples/identity; then step "examples/identity (test)"; (cd examples/identity && go test -tags e2e -count=1 .); fi
 fi
-for m in $tmods; do
-	if wanted "$m"; then step "$m (test)"; (cd "$m" && go test -race -count=1 ./...); fi
-done
-if wanted examples/identity; then step "examples/identity (test)"; (cd examples/identity && go test -tags e2e -count=1 .); fi
 # gosec and govulncheck on every module of the tree (every go.mod), only in the full gate; a scanner that did not really scan fails
 # (bin/scan says how, and how to install them)
 [ "$fast" = 1 ] || { step "bin/scan"; bin/scan; }

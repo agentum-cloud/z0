@@ -47,85 +47,87 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 		{"three planned, a module that is not planned broken", "contrib/oidc contrib/identity examples/identity", "contrib/settings", false},
 		{"none planned, one broken", "", "contrib/identity", false},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			dir, stubs := t.TempDir(), t.TempDir()
-			put := func(base, name, body string, mode os.FileMode) {
-				p := filepath.Join(base, name)
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(p, []byte(body), mode); err != nil {
-					t.Fatal(err)
-				}
-			}
-			put(dir, "bin/check", string(script), 0o755)
-			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
-			put(dir, "bin/scan", "#!/bin/sh\necho ran >>\"$LOG.scan\"\n", 0o755)
-			put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
-			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
-			for _, m := range strings.Fields(all) {
-				put(dir, m+"/go.mod", "module m\n", 0o644)
-			}
-			put(stubs, "go", stubGo, 0o755)
-			for _, tool := range []string{"gofmt", "golangci-lint", "deadcode"} {
-				put(stubs, tool, "#!/bin/sh\n", 0o755)
-			}
-			plan := "run pkg github.com/agentum-cloud/z0/internal/repo\n"
-			for _, m := range strings.Fields(all) {
-				verb := "skip"
-				if strings.Contains(" "+c.planned+" ", " "+m+" ") {
-					verb = "run"
-				}
-				plan += verb + " mod " + m + "\n"
-			}
-			put(dir, "plan", plan, 0o644)
-			cmd := exec.Command("sh", "bin/check", "--fast", "HEAD")
-			cmd.Dir = dir
-			cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "PLAN=" + filepath.Join(dir, "plan"), "LOG=" + filepath.Join(dir, "log"), "BREAK=" + c.broken}
-			out, err := cmd.CombinedOutput()
-			if c.fails && err == nil {
-				t.Errorf("bin/check --fast passed with the test of %s broken:\n%s", c.broken, out)
-			}
-			if !c.fails && err != nil {
-				t.Errorf("bin/check --fast failed:\n%s", out)
-			}
-			if !c.fails && !strings.Contains(string(out), "partial: run bin/check before the merge") {
-				t.Errorf("the last line does not say it is partial:\n%s", out)
-			}
-			if c.fails && !strings.Contains(string(out), "FAIL") {
-				t.Errorf("bin/check --fast failed, but not in the test of the broken module:\n%s", out)
-			}
-			// a test that needs a PostgreSQL must fail without one, not skip: the gate sets Z0_REQUIRE_PG and the PgBouncer address
-			env, _ := os.ReadFile(filepath.Join(dir, "log.env"))
-			if got := strings.Fields(string(env)); len(got) == 0 || len(got)%2 != 0 {
-				t.Errorf("no go test ran, or its settings are unreadable: %q", env)
-			} else {
-				for i := 0; i < len(got); i += 2 {
-					if got[i] != "1" || got[i+1] != "127.0.0.1:6432" {
-						t.Errorf("go test ran with Z0_REQUIRE_PG=%q Z0_TEST_PGBOUNCER=%q, want 1 and 127.0.0.1:6432", got[i], got[i+1])
+		for _, jobs := range []string{"1", "3"} { // Z0_FAST_JOBS: the tests one after the other, or three at a time
+			t.Run(c.name+" jobs "+jobs, func(t *testing.T) {
+				dir, stubs := t.TempDir(), t.TempDir()
+				put := func(base, name, body string, mode os.FileMode) {
+					p := filepath.Join(base, name)
+					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(p, []byte(body), mode); err != nil {
+						t.Fatal(err)
 					}
 				}
-			}
-			// --fast vets only the planned modules (and the root) and never runs the scanners
-			vets, _ := os.ReadFile(filepath.Join(dir, "log.vet"))
-			if !c.fails && c.broken != "" && !strings.Contains(c.planned, c.broken) && strings.Contains(string(vets), "/"+c.broken+"\n") {
-				t.Errorf("%s was vetted, but it is not planned:\n%s", c.broken, vets)
-			}
-			if _, err := os.Stat(filepath.Join(dir, "log.scan")); err == nil {
-				t.Errorf("bin/check --fast ran bin/scan")
-			}
-			log, _ := os.ReadFile(filepath.Join(dir, "log"))
-			if !c.fails {
-				for _, m := range strings.Fields(c.planned) {
-					if !strings.Contains(string(log), "/"+m+"\n") {
-						t.Errorf("the test of the planned module %s did not run:\n%s", m, log)
+				put(dir, "bin/check", string(script), 0o755)
+				put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
+				put(dir, "bin/scan", "#!/bin/sh\necho ran >>\"$LOG.scan\"\n", 0o755)
+				put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
+				put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
+				for _, m := range strings.Fields(all) {
+					put(dir, m+"/go.mod", "module m\n", 0o644)
+				}
+				put(stubs, "go", stubGo, 0o755)
+				for _, tool := range []string{"gofmt", "golangci-lint", "deadcode"} {
+					put(stubs, tool, "#!/bin/sh\n", 0o755)
+				}
+				plan := "run pkg github.com/agentum-cloud/z0/internal/repo\n"
+				for _, m := range strings.Fields(all) {
+					verb := "skip"
+					if strings.Contains(" "+c.planned+" ", " "+m+" ") {
+						verb = "run"
+					}
+					plan += verb + " mod " + m + "\n"
+				}
+				put(dir, "plan", plan, 0o644)
+				cmd := exec.Command("sh", "bin/check", "--fast", "HEAD")
+				cmd.Dir = dir
+				cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "PLAN=" + filepath.Join(dir, "plan"), "LOG=" + filepath.Join(dir, "log"), "BREAK=" + c.broken, "Z0_FAST_JOBS=" + jobs}
+				out, err := cmd.CombinedOutput()
+				if c.fails && err == nil {
+					t.Errorf("bin/check --fast passed with the test of %s broken:\n%s", c.broken, out)
+				}
+				if !c.fails && err != nil {
+					t.Errorf("bin/check --fast failed:\n%s", out)
+				}
+				if !c.fails && !strings.Contains(string(out), "partial: run bin/check before the merge") {
+					t.Errorf("the last line does not say it is partial:\n%s", out)
+				}
+				if c.fails && !strings.Contains(string(out), "FAIL") {
+					t.Errorf("bin/check --fast failed, but not in the test of the broken module:\n%s", out)
+				}
+				// a test that needs a PostgreSQL must fail without one, not skip: the gate sets Z0_REQUIRE_PG and the PgBouncer address
+				env, _ := os.ReadFile(filepath.Join(dir, "log.env"))
+				if got := strings.Fields(string(env)); len(got) == 0 || len(got)%2 != 0 {
+					t.Errorf("no go test ran, or its settings are unreadable: %q", env)
+				} else {
+					for i := 0; i < len(got); i += 2 {
+						if got[i] != "1" || got[i+1] != "127.0.0.1:6432" {
+							t.Errorf("go test ran with Z0_REQUIRE_PG=%q Z0_TEST_PGBOUNCER=%q, want 1 and 127.0.0.1:6432", got[i], got[i+1])
+						}
 					}
 				}
-				if c.broken != "" && !strings.Contains(c.planned, c.broken) && strings.Contains(string(log), "/"+c.broken+"\n") {
-					t.Errorf("the test of %s ran, but it is not planned:\n%s", c.broken, log)
+				// --fast vets only the planned modules (and the root) and never runs the scanners
+				vets, _ := os.ReadFile(filepath.Join(dir, "log.vet"))
+				if !c.fails && c.broken != "" && !strings.Contains(c.planned, c.broken) && strings.Contains(string(vets), "/"+c.broken+"\n") {
+					t.Errorf("%s was vetted, but it is not planned:\n%s", c.broken, vets)
 				}
-			}
-		})
+				if _, err := os.Stat(filepath.Join(dir, "log.scan")); err == nil {
+					t.Errorf("bin/check --fast ran bin/scan")
+				}
+				log, _ := os.ReadFile(filepath.Join(dir, "log"))
+				if !c.fails {
+					for _, m := range strings.Fields(c.planned) {
+						if !strings.Contains(string(log), "/"+m+"\n") {
+							t.Errorf("the test of the planned module %s did not run:\n%s", m, log)
+						}
+					}
+					if c.broken != "" && !strings.Contains(c.planned, c.broken) && strings.Contains(string(log), "/"+c.broken+"\n") {
+						t.Errorf("the test of %s ran, but it is not planned:\n%s", c.broken, log)
+					}
+				}
+			})
+		}
 	}
 }
 

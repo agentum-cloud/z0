@@ -1,12 +1,14 @@
 # Checking a change
 
 `bin/check` is the gate: formatting, vet, golangci-lint, deadcode, the licences, the race tests of every module and the
-security scanners. It prints one line a step and nothing else when it passes. `bin/check --fast [<base>]` runs the same static
-steps and only the tests the change can reach; it is a loop for a change in progress and never a substitute for `bin/check`.
+security scanners. It prints the name of each step and its seconds, and the total at the end. `bin/check --fast [<base>]` vets and
+lints only what the change can reach, runs only the tests it can reach and never runs the scanners; `Z0_FAST_JOBS=3` runs those tests
+three at a time. It is a loop for a change in progress and never a substitute for `bin/check`. `bin/check --pkg <dir>` checks one
+package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate.
 
 ## The scanners
 
-`bin/scan` runs `gosec` and `govulncheck` in every module of the tree (every `go.mod`). It is a step of `bin/check`.
+`bin/scan` runs `gosec` and `govulncheck` in every module of the tree (every `go.mod`). It is a step of the full `bin/check` (not of `--fast`).
 
 - A scanner that did not really scan fails the gate. gosec must scan exactly the non-test `.go` files that `go list` knows for the
   module, with no Go error; a skipped file, a file it could not load and a module scanned as empty all fail. Each run
