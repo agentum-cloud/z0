@@ -5,8 +5,11 @@ package identity
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
 // The helpers of the internal tests, for the external ones.
@@ -19,6 +22,14 @@ func (m *Module) ExportedAccount(ctx context.Context, key string) (Account, stri
 }
 
 var AdminURL = adminURL
+
+// CountKeyDraws counts the private keys drawn until the test ends (a test that calls it is not parallel).
+func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
+	n, was := new(atomic.Int64), generateKey
+	generateKey = func(alg string) (*jose.Private, error) { n.Add(1); return was(alg) }
+	t.Cleanup(func() { generateKey = was })
+	return n
+}
 
 // MarkVerified runs markVerified in a transaction of its own.
 func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {

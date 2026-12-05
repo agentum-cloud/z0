@@ -89,7 +89,17 @@ func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
 }
 
 // addNext is the create: the body is {"alg"} alone; the key, its public JWK, its sealed private key and not_before are the module's.
+// The rows are asked first: a caller they refuse gets their answer (z0.ErrAsRule) before any work, and draws no key.
 func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]any) error {
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok { // an app without WithAuth
+		p = z0.Principal{Actor: req.Actor, Kind: req.Kind}
+	}
+	if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec}, p); errors.Is(err, z0.ErrForbidden) {
+		return z0.ErrAsRule
+	} else if err != nil {
+		return err
+	}
 	alg, _ := rec["alg"].(string)
 	switch {
 	case s.m == nil || !s.m.provider():
@@ -99,17 +109,6 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	case rec["status"] != "next" || rec["retire_at"] != nil:
 		return errors.New("a key is created next, with no retire_at")
 	}
-	// One next key at a time is the deferred exclusion constraint signing_keys_one_live: a second create fails at its commit and core
-	// answers 409, as for any unique clash.
-	row, err := s.m.newRow(alg, "next", 0)
-	if err != nil {
-		return err
-	}
-	var jwk map[string]any
-	if err := json.Unmarshal([]byte(row.jwk), &jwk); err != nil {
-		return err
-	}
-	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
 	age, err := s.m.keys.maxAge.Committed(ctx) // the stored row in this transaction, as the JWKS announces it: not the snapshot, which lags
 	if err != nil {
 		return err
@@ -122,6 +121,17 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if h != nil && h.After(nb) {
 		nb = *h
 	}
+	// One next key at a time is the deferred exclusion constraint signing_keys_one_live: a second create fails at its commit and core
+	// answers 409, as for any unique clash.
+	row, err := s.m.newRow(alg, "next", 0)
+	if err != nil {
+		return err
+	}
+	var jwk map[string]any
+	if err := json.Unmarshal([]byte(row.jwk), &jwk); err != nil {
+		return err
+	}
+	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
 	rec["not_before"] = nb.UTC().Format(time.RFC3339Nano)
 	return nil
 }
@@ -259,8 +269,11 @@ type keyRow struct {
 	publish                       time.Duration // how long after now the key may sign; the database's clock counts it, as it counts Rotate's
 }
 
+// generateKey draws a new private key; a test counts the draws through it.
+var generateKey = jose.Generate
+
 func (m *Module) newRow(alg, status string, publish time.Duration) (keyRow, error) {
-	p, err := jose.Generate(alg)
+	p, err := generateKey(alg)
 	if err != nil {
 		return keyRow{}, err
 	}

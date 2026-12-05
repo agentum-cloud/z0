@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -99,6 +100,36 @@ func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
 	_, jwks, _ := r.do(t, "GET", "/.well-known/jwks.json", "", "")
 	if ks, _ := jwks["keys"].([]any); len(ks) != 2 {
 		t.Errorf("the JWKS lists the active and the retired key: %v", jwks)
+	}
+}
+
+// A create the rows refuse is answered as the rows answer before any work: 60 at once (more than the pool holds) are all 403 within
+// seconds, draw no key and sight no horizon.
+func TestARefusedCreateDrawsNoKey(t *testing.T) {
+	r, _, acc := keysRig(t)
+	drawn := identity.CountKeyDraws(t)
+	codes := make([]int, 60)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Go(func() { codes[i], _, _ = r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`) })
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("60 refused creates did not finish in 15 s")
+	}
+	for i, c := range codes {
+		if c != 403 {
+			t.Fatalf("create %d: %d, want 403", i, c)
+		}
+	}
+	if n := drawn.Load(); n != 0 {
+		t.Errorf("refused creates drew %d keys", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.signing_horizon`); n != 0 {
+		t.Errorf("a refused create sighted the horizon")
 	}
 }
 
