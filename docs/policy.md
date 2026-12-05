@@ -115,8 +115,8 @@ z0: closed, no rule: customers, decisions, decision_versions, decision_approvals
 **Many resources, one rule.** A resource has one `Policy()` method of its own, and a type that several resources embed gives
 it to all of them, so the rule is written once and each resource says one word, as `Invoice` does in `type Invoice struct{
 z0.Schema; Owned }`. A method of the resource itself wins over the embedded one, as in any Go type, so one resource can differ.
-`z0 init` no longer writes it: its `main.go` wires `policy.Decisions`, and the same answers are data (see "The first policy"). The Go rule stays as an escape hatch, with
-`examples/policy` as its example: an app copies the file from here:
+`z0 init` no longer writes it: its `main.go` wires `policy.Decisions`, and the same answers are data (see "The first policy"). The Go rule stays as an escape hatch
+(`examples/policy` is the grants example, all rows, below): an app copies the file from here:
 
 ```go
 package schema
@@ -402,138 +402,101 @@ What the caller must fill, which is the contract of `Env` and not this page's co
 
 ## An example
 
-A document belongs to a team, a member puts a user in a team, and a user acts on the documents of their teams. The rule of
-`Doc` reads the members through the Reader. Only `"admin"` changes teams and members (an actor id is whatever your middleware
-says it is).
+Who may read a document is data: a `grants` join resource, granted and revoked as records and judged by rows, with no rule in Go
+(round table 56 #1). The owner of a doc grants it; a grantee may grant it on, and the child grant names its `parent`; a grant is
+revoked by the move `revoke`, never deleted, and revoking one cuts every grant made from it, because a grant admits only while no
+grant up its `path` is revoked (an actor id is whatever your middleware says it is).
 
 ```go
-// Package policy declares documents that belong to teams: a user reads and writes the documents of the teams they are a member of.
+// Package policy is the grants example: who may read a document is data, granted and revoked as records and judged by the rows of
+// seed.json, with no rule in Go. The owner of a doc grants it to a user; a grantee may grant it on (a child grant names its parent);
+// revoking a grant cuts every grant derived from it; a grant is revoked, never deleted.
 package policy
 
 import (
-	"context"
-	"errors"
-	"strings"
+	_ "embed"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// Team groups users. Anyone may read teams; only the actor "admin" changes them.
-type Team struct{ z0.Schema }
+// Seed is the permission tables of Doc and Grant (seed.json), for [z0.WithSeed].
+//
+//go:embed seed.json
+var Seed []byte
 
-// Fields lists the fields of a team.
-func (Team) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(100)} }
-
-// Policy is the rule of Team.
-func (Team) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "admin" || req.Op == z0.OpGet || req.Op == z0.OpList {
-			return z0.Allow(), nil
-		}
-		return z0.Deny(), nil
-	}
-}
-
-// Member puts a user in a team. A user reads their own memberships; only "admin" changes them.
-type Member struct{ z0.Schema }
-
-// Fields lists the fields of a member.
-func (Member) Fields() []z0.Field { return []z0.Field{z0.String("user").MaxLen(100).Filter()} }
-
-// Edges names the team of a member.
-func (Member) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
-
-// Policy is the rule of Member.
-func (Member) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch {
-		case req.Actor == "admin":
-			return z0.Allow(), nil
-		case req.Op == z0.OpGet || req.Op == z0.OpList:
-			return z0.Allow(z0.Eq("user", req.Actor)), nil
-		}
-		return z0.Deny(), nil
-	}
-}
-
-// Doc belongs to a team.
+// Doc is a document: its creator owns it; a user who holds a live grant of it, whose chain of parents holds no revoked grant, reads it.
 type Doc struct{ z0.Schema }
 
 // Fields lists the fields of a doc.
-func (Doc) Fields() []z0.Field {
-	return []z0.Field{z0.String("title").MaxLen(200), z0.String("author").MaxLen(100).Optional()}
-}
+func (Doc) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
 
-// Edges names the team of a doc.
-func (Doc) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
+// Grant gives a doc to a user (grantee). A grant made from another (parent) holds only while every grant up its chain is active.
+type Grant struct{ z0.Schema }
 
-// Policy is the rule of Doc: the actor acts on the docs of the teams that a member record puts them in. The rule reads the
-// members through the Reader, as they are, whatever the rule of Member says.
-func (Doc) Policy() z0.Rule {
-	return func(_ context.Context, r z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			return z0.Deny(), nil
-		}
-		members, err := r.List("member", 200, z0.Eq("user", req.Actor))
-		if err != nil || len(members) == 0 {
-			return z0.Deny(), err // an error of the Reader is not a refusal: it is returned as it is
-		}
-		teams := make([]any, len(members))
-		for i, m := range members {
-			teams[i] = m["team_id"]
-		}
-		return z0.Allow(z0.In("team_id", teams...)), nil
+// Fields lists the fields of a grant.
+func (Grant) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("grantee").MaxLen(100).Immutable().Filter(),
+		z0.Enum("status").Values("active", "revoked").Default("active").Strict().Filter(),
 	}
 }
 
-// Hook fills the author of a new doc from the actor and refuses a blank title (422). It runs before the rule, which sees the record
-// it leaves. A field a hook fills is Optional: the body is checked before the hook runs.
-func (Doc) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, rec map[string]any) error {
-		if req.Op == z0.OpCreate {
-			rec["author"] = req.Actor
-		}
-		if title, _ := rec["title"].(string); strings.TrimSpace(title) == "" {
-			return errors.New("the title is blank")
-		}
-		return nil
-	}
+// Edges: the doc granted, and the grant this one was made from (none for a grant of the owner).
+func (Grant) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("doc", Doc{}).Immutable(), z0.To("parent", Grant{}).Optional().Immutable()}
 }
 
-// Note is its owner's, or everyone's once it is shared: a scope that is an OR, which an AND of filters cannot say.
-type Note struct{ z0.Schema }
-
-// Fields lists the fields of a note.
-func (Note) Fields() []z0.Field {
-	return []z0.Field{z0.String("title").MaxLen(200), z0.String("owner").MaxLen(100).Filter(), z0.Bool("shared").Default(false).Filter()}
-}
-
-// Policy is the rule of Note: the actor reads and writes the notes they own and the ones shared with everyone.
-func (Note) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			return z0.Deny(), nil
-		}
-		return z0.Allow(z0.Any(z0.Eq("owner", req.Actor), z0.Eq("shared", true))), nil
-	}
-}
+// Moves: revoke ends a grant and, through the rows, every grant made from it.
+func (Grant) Moves() []z0.Move { return []z0.Move{z0.MoveTo("revoke", "status", "revoked").From("active")} }
 ```
 
-With alice a member of team a and bob of team b, as `examples/policy` runs it:
+The rows of `seed.json` that decide it. A doc admits a grantee through four inputs: `mine`, the actor's live grants of the doc;
+`held`, how many; `up`, those grants and every grant above them along `parent` (a `path` from a list); `revoked`, how many of `up`
+are revoked. The grant table refuses a delete and a restore with a deny row, so that no later allow row can take a grant away
+except by `revoke`:
+
+```json
+{"key": "granted", "then": {"effect": "allow"}, "when": {"all": [
+  {"field": "$request.action", "in": ["get", "list"]},
+  {"field": "$input.held", "gte": 1},
+  {"field": "$input.revoked", "eq": 0}]}}
+{"name": "up", "value": {"path": {"resource": "grant", "edge": "parent_id", "from": {"ref": "$input.mine"}}}}
+{"name": "revoked", "value": {"count": {"resource": "grant", "where": {"all": [
+  {"field": "id", "in": {"ref": "$input.up"}}, {"field": "status", "eq": "revoked"}]}}}}
+{"key": "never-deleted", "then": {"effect": "deny"}, "when": {"field": "$request.action", "in": ["delete", "restore"]}}
+```
+
+A grantee grants on (`grantee-grants-on`) only from a live grant of their own whose chain holds no revoked grant; only who made a
+grant revokes it. An actor with two grants of one doc, one of them under a revoked grant, is refused: the count is over all of
+them. As `examples/policy` runs it:
 
 ```text
-alice creates a doc of team a: 201
-alice creates a doc of team b: 403
-alice lists: 1
-bob lists: 0
-carol, in no team, lists: 403
-the hook set the author: true
-alice creates a doc with a blank title: 422
-alice lists her notes: 2
-bob lists the shared one only: 1
+ann grants her doc to bob: 201
+bob grants it on to carol: 201
+carol grants it as if she owned it: 403
+carol reads it: 200
+ann revokes bob's grant: 200
+carol reads it: 404
+ann deletes the grant: 403
 ```
 
-Bob's `GET /docs/<alice's doc>` answers 404, the answer for an id that does not exist; his `PUT` and `DELETE` of it do too. A `Note` is its owner's or everyone's once `shared`: an `Any` of two filters, which an AND cannot say.
+Carol's `GET /docs/<ann's doc>` after the revoke answers 404, the answer for an id that does not exist.
+
+**Four eyes.** A write that needs the approval of another actor is a deny row over a count of approvals: here a refund is paid
+only once someone other than the payer approved the version being paid (`refund_approval` has the edge `refund` and the field
+`refund_version`, which the approver sets to the version they read):
+
+```json
+{"name": "others", "value": {"count": {"resource": "refund_approval", "where": {"all": [
+  {"field": "refund_id", "eq": {"ref": "$record.id"}},
+  {"field": "refund_version", "eq": {"ref": "$old.version"}},
+  {"field": "created_by", "ne": {"ref": "$actor.id"}}]}}}}
+{"key": "needs-another-approval", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "eq": "pay"}, {"field": "$input.others", "lt": 1}]}}
+```
+
+The `ne` with a reference in the `where` is what makes it another actor; `$old.version` binds the approval to the content approved,
+so a change after the approval needs a new one. The deny row's key is what the caller reads in the 403.
 
 ## Own, shared or covered by a grant
 

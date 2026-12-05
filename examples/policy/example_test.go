@@ -10,59 +10,58 @@ import (
 	"github.com/agentum-cloud/z0/examples/policy"
 )
 
-// Alice is a member of team a, bob of team b: each sees only the documents of their own team.
+// Ann grants her doc to bob, who grants it on to carol; when ann revokes bob's grant, carol's, made from it, goes too.
 func Example() {
-	app, err := z0.New([]z0.Interface{policy.Team{}, policy.Member{}, policy.Doc{}, policy.Note{}}, z0.InMemory())
+	app, err := z0.New([]z0.Interface{policy.Doc{}, policy.Grant{}}, z0.InMemory(), z0.WithSeed(policy.Seed))
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	defer app.Close()
-	do := func(actor, method, path, body string) (int, string) {
+	do := func(actor, method, path, body string) (int, map[string]any) {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"
 		req.Header.Set("Content-Type", "application/json")
+		if method == "DELETE" || method == "POST" && strings.Count(path, "/") == 3 { // a delete and a move need the ETag of their record
+			rec := path
+			if method == "POST" {
+				rec = path[:strings.LastIndex(path, "/")]
+			}
+			get := httptest.NewRequest("GET", rec, nil)
+			get.Host = "localhost"
+			w := httptest.NewRecorder()
+			app.ServeHTTP(w, get.WithContext(z0.WithActor(req.Context(), actor)))
+			req.Header.Set("If-Match", w.Header().Get("ETag"))
+		}
 		w := httptest.NewRecorder()
 		app.ServeHTTP(w, req.WithContext(z0.WithActor(req.Context(), actor)))
-		return w.Code, w.Body.String()
+		var m map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &m)
+		return w.Code, m
 	}
-	id := func(actor, path, body string) string {
-		_, b := do(actor, "POST", path, body)
-		var rec struct{ ID string }
-		_ = json.Unmarshal([]byte(b), &rec)
-		return rec.ID
-	}
-	a, b := id("admin", "/teams", `{"name":"a"}`), id("admin", "/teams", `{"name":"b"}`)
-	id("admin", "/members", `{"user":"alice","team_id":"`+a+`"}`)
-	id("admin", "/members", `{"user":"bob","team_id":"`+b+`"}`)
-
-	code, doc := do("alice", "POST", "/docs", `{"title":"plan","team_id":"`+a+`"}`)
-	fmt.Println("alice creates a doc of team a:", code)
-	code, _ = do("alice", "POST", "/docs", `{"title":"plan","team_id":"`+b+`"}`)
-	fmt.Println("alice creates a doc of team b:", code)
-	_, list := do("alice", "GET", "/docs", "")
-	fmt.Println("alice lists:", strings.Count(list, `"title"`))
-	_, list = do("bob", "GET", "/docs", "")
-	fmt.Println("bob lists:", strings.Count(list, `"title"`))
-	code, _ = do("carol", "GET", "/docs", "")
-	fmt.Println("carol, in no team, lists:", code)
-	fmt.Println("the hook set the author:", strings.Contains(doc, `"author":"alice"`))
-	code, _ = do("alice", "POST", "/docs", `{"title":" ","team_id":"`+a+`"}`)
-	fmt.Println("alice creates a doc with a blank title:", code)
-	id("alice", "/notes", `{"title":"mine","owner":"alice"}`)
-	id("alice", "/notes", `{"title":"for all","owner":"alice","shared":true}`)
-	_, list = do("alice", "GET", "/notes", "")
-	fmt.Println("alice lists her notes:", strings.Count(list, `"title"`))
-	_, list = do("bob", "GET", "/notes", "")
-	fmt.Println("bob lists the shared one only:", strings.Count(list, `"title"`))
+	_, d := do("ann", "POST", "/docs", `{"title":"plan"}`)
+	doc := d["id"].(string)
+	code, g := do("ann", "POST", "/grants", `{"doc_id":"`+doc+`","grantee":"bob"}`)
+	fmt.Println("ann grants her doc to bob:", code)
+	bob := g["id"].(string)
+	code, _ = do("bob", "POST", "/grants", `{"doc_id":"`+doc+`","grantee":"carol","parent_id":"`+bob+`"}`)
+	fmt.Println("bob grants it on to carol:", code)
+	code, _ = do("carol", "POST", "/grants", `{"doc_id":"`+doc+`","grantee":"eve"}`)
+	fmt.Println("carol grants it as if she owned it:", code)
+	code, _ = do("carol", "GET", "/docs/"+doc, "")
+	fmt.Println("carol reads it:", code)
+	code, _ = do("ann", "POST", "/grants/"+bob+"/revoke", `{}`)
+	fmt.Println("ann revokes bob's grant:", code)
+	code, _ = do("carol", "GET", "/docs/"+doc, "")
+	fmt.Println("carol reads it:", code)
+	code, _ = do("ann", "DELETE", "/grants/"+bob, "")
+	fmt.Println("ann deletes the grant:", code)
 	// Output:
-	// alice creates a doc of team a: 201
-	// alice creates a doc of team b: 403
-	// alice lists: 1
-	// bob lists: 0
-	// carol, in no team, lists: 403
-	// the hook set the author: true
-	// alice creates a doc with a blank title: 422
-	// alice lists her notes: 2
-	// bob lists the shared one only: 1
+	// ann grants her doc to bob: 201
+	// bob grants it on to carol: 201
+	// carol grants it as if she owned it: 403
+	// carol reads it: 200
+	// ann revokes bob's grant: 200
+	// carol reads it: 404
+	// ann deletes the grant: 403
 }

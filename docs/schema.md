@@ -379,7 +379,7 @@ func (Doc) Hook() z0.Hook {
 }
 ```
 
-The same hook is in `examples/policy`, and runs there. The contract:
+The contract:
 
 - `rec` is a copy of the new record, with its system fields, in the form a client sees (an `Int` is a `json.Number`); the hook changes
   it, and the engine takes it back when the hook returns nil. `req` has `Resource`, `Actor`, `Op` and `Old` (the stored record; nil
