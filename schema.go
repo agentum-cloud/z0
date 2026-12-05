@@ -225,12 +225,7 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: Comment(): %s", r.Name, msg)))
 		}
 	}
-	if k, ok := v.(interface{ Writers() bool }); ok {
-		r.Writers = k.Writers()
-	}
-	if u, ok := v.(interface{ Unstored() bool }); ok {
-		r.Unstored = u.Unstored()
-	}
+	marks(v, &r)
 	ms, merrs := moves(v, r.Name, w)
 	r.Moves, errs = ms, append(errs, merrs...)
 	r.ScopeActions = scopeActions(v)
@@ -264,6 +259,16 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		r.Uniques, r.Plain = splitIndexes(ix.Indexes())
 	}
 	return r, w, errors.Join(errs...)
+}
+
+// marks reads the optional bool methods of a schema (v, a pointer to it) into r: Writers and Unstored.
+func marks(v any, r *model.Resource) {
+	if k, ok := v.(interface{ Writers() bool }); ok {
+		r.Writers = k.Writers()
+	}
+	if u, ok := v.(interface{ Unstored() bool }); ok {
+		r.Unstored = u.Unstored()
+	}
 }
 
 // splitIndexes is the names of the unique tuples and of the plain ones of xs.
