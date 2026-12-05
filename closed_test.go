@@ -50,6 +50,20 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 	}
 }
 
+// TestTheClosedNoteNamesWhatNoTableRules: an app that wires decision tables is told at start, after the seed, every resource with no
+// table in force; with no seed (no owner, no WithSeed) that is all of them, whatever their Go Policy.
+func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
+	var e syncBuffer
+	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithDecisionTables(nil, "")}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if want := "z0: closed, no rule: alphas, bares, decisions, decision_versions, decision_approvals\n"; strings.Count(e.String(), want) != 1 {
+		t.Errorf("the start line is not %q once: %q", want, e.String())
+	}
+}
+
 // TestAnAppWithNoRuleOpensNothing: every road to a resource that nothing rules refuses, whatever the resource: REST (all operations), the
 // batch (dry run or not), the named move, MCP and the explorer's data. A record cannot be made, so none is read either.
 func TestAnAppWithNoRuleOpensNothing(t *testing.T) {

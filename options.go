@@ -53,8 +53,8 @@ type config struct {
 	startup        func(context.Context, pgx.Tx) error
 	force          func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
 	decisions      dec.Options                                                                         // WithDecisionTables
-	decisionsGiven bool
-	decisionsErr   error // a scope name WithDecisionTables refuses
+	judge          *dec.Judge                                                                          // core's judge, set at assembly
+	decisionsErr   error                                                                               // a scope name WithDecisionTables refuses
 }
 
 // plurals lists the URL names of the resources that have no Policy (and so no rule from a source), in the order given.
@@ -69,9 +69,9 @@ func plurals(rs []model.Resource) string {
 }
 
 // closedNote is the line of assemble, which ddl, migrate and generate do not run because they serve nothing: a resource with no rule
-// answers every request with a refusal, and the line names these resources and how to give them a rule.
-func closedNote(rs []model.Resource, stderr io.Writer) {
-	if names := plurals(rs); names != "" {
+// answers every request with a refusal, and the line names these resources (their URL names) and how to give them a rule.
+func closedNote(names string, stderr io.Writer) {
+	if names != "" {
 		_, _ = fmt.Fprintf(stderr, "z0: closed, no rule: %s\n  every request to them is refused; to open them install contrib/policy and seed a policy "+
 			"(docs/policy.md, \"Closed by default\"; `z0 init` writes the seed)\n", names)
 	}
@@ -84,7 +84,7 @@ func (c config) extra(rs []model.Resource) []model.Table {
 	if len(c.handlers) > 0 {
 		ts = append(ts, model.OutboxTable)
 	}
-	if _, ok := c.settingsResource(rs); ok || c.force != nil || c.decisionsGiven { // WithDecisionTables gives force-activate
+	if _, ok := c.settingsResource(rs); ok || c.force != nil || c.decisions.Tables { // WithDecisionTables gives force-activate
 		ts = append(ts, model.OperatorLogTable)
 	}
 	if model.HasFile(rs) {

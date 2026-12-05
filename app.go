@@ -138,8 +138,8 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
-	if c.rules == nil && !c.decisionsGiven { // before the judge wraps every resource: with no Policy and no table seeded, closed
-		closedNote(rs, stderr)
+	if c.rules == nil && !c.decisions.Tables { // before the judge wraps every resource: with no Policy and no tables wired, closed
+		closedNote(plurals(rs), stderr)
 	}
 	rs = c.judged(rs)
 	rs = c.withRules(rs)
@@ -158,6 +158,20 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.runStartup(ctx, store); err != nil {
 		closeStore()
 		return nil, err
+	}
+	if c.decisions.Tables { // after the seed: every resource no table in force rules is closed, whatever its Go Policy
+		var names []string
+		if err := store.View(ctx, func(tx model.Tx) (err error) { names, err = c.judge.Untabled(tx); return err }); err != nil {
+			closeStore()
+			return nil, err
+		}
+		var closed []string
+		for _, r := range rs {
+			if slices.Contains(names, r.Name) {
+				closed = append(closed, r.Plural)
+			}
+		}
+		closedNote(strings.Join(closed, ", "), stderr)
 	}
 	api, err := newHandler(ers, store, c)
 	if err != nil {

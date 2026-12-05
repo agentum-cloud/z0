@@ -281,11 +281,40 @@ func TestNoTableClosed(t *testing.T) {
 		a.want(403, "GET", r, "")
 		a.want(403, "POST", r, body)
 	}
-	// the bridge until the Go rules are gone (S32): a resource with no table in force is judged by its own Policy
-	a.want(200, "GET", "/open_to_alls", "")
-	a.want(201, "POST", "/open_to_alls", `{}`)
+	// an app that wires decision tables: a resource with no table in force is closed, whatever its Go Policy says
+	a.want(403, "GET", "/open_to_alls", "")
+	a.want(403, "POST", "/open_to_alls", `{}`)
 	a.want(403, "GET", "/decision_versions", "")
 	a.want(403, "GET", "/decision_approvals", "")
+}
+
+// the bridge until the Go rules are gone (S32): in an app that wires no decision tables, a resource is judged by its own Policy, and
+// one with none is closed.
+func TestNoTablesWiredBridge(t *testing.T) {
+	app, err := z0.New([]z0.Interface{Refund{}, openToAll{}}, z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	a := decisionsAPI{t, ts.URL}
+	a.want(200, "GET", "/open_to_alls", "")
+	a.want(201, "POST", "/open_to_alls", `{}`)
+	a.want(403, "GET", "/refunds", "")
+	a.want(403, "POST", "/decisions", `{"name":"x"}`)
+}
+
+// a decision whose version is in force is not deleted (409): its version names it and is never deleted while in force, so a delete
+// cannot leave its resource with no table.
+func TestActiveDecisionNotDeleted(t *testing.T) {
+	a := newJudged(t)
+	a.govern(permTable("", row("all", "allow", actionIn(versionActions))))
+	refunds := a.decision("refunds-access", "refund")
+	a.want(200, "POST", a.draft(refunds, "one", permTable("", row("all", "allow", actionIn(crud))))+"/activate", "")
+	a.want(409, "DELETE", "/decisions/"+refunds, "", `"code":"referenced"`)
+	a.want(422, "DELETE", a.inForce(refunds), "")
+	a.want(200, "GET", "/refunds", "")
 }
 
 type openToAll struct{ z0.Schema }

@@ -92,7 +92,7 @@ func WithDecisionTables(owners []string, seedFile string, scopes ...string) Opti
 				c.decisions.Owners = append(c.decisions.Owners, id)
 			}
 		}
-		c.decisions.SeedFile, c.decisionsGiven = seedFile, true
+		c.decisions.SeedFile, c.decisions.Tables = seedFile, true
 		for _, sc := range scopes {
 			if sc == "" || len(sc) > 255 || strings.ContainsFunc(sc, unicode.IsSpace) {
 				c.decisionsErr = fmt.Errorf("WithDecisionTables: %q is not a scope name (one word of at most 255 bytes)", sc)
@@ -123,13 +123,14 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		},
 		InsufficientScope: WriteInsufficientScope,
 	}, c.decisions)
+	c.judge = j
 	if dec.Assembled != nil {
 		dec.Assembled(j)
 	}
 	if c.rules == nil {
 		c.rules = j.Rules
 	}
-	if c.decisionsGiven {
+	if c.decisions.Tables {
 		start, force, routes, docs := j.Wiring()
 		c.startup = start
 		c.force = func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) {

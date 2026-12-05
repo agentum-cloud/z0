@@ -68,9 +68,10 @@ type Core struct {
 	InsufficientScope func(w http.ResponseWriter, r *http.Request, err error) bool
 }
 
-// Options are what the app gives the judge beyond its resources: the ids the first tables let manage the decision tables, the app's
-// seed file, and the scopes no operation names.
+// Options are what the app gives the judge beyond its resources: whether it wires the decision tables, the ids the first tables let
+// manage them, the app's seed file, and the scopes no operation names.
 type Options struct {
+	Tables   bool
 	Owners   []string
 	SeedFile string
 	Scopes   []string
@@ -81,6 +82,7 @@ type Options struct {
 type Judge struct {
 	cat      App
 	core     Core
+	tables   bool
 	owners   []string
 	seedFile string
 	mu       sync.Mutex
@@ -89,7 +91,7 @@ type Judge struct {
 
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, core Core, o Options) *Judge {
-	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, owners: o.Owners, seedFile: o.SeedFile}
+	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, tables: o.Tables, owners: o.Owners, seedFile: o.SeedFile}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
@@ -149,7 +151,9 @@ func (j *Judge) Rules(resource string) model.Rule {
 		switch {
 		case err != nil:
 			return model.Deny(), err
-		case p == nil: // no table in force: the resource's own Policy (the bridge, until the Go rules are gone)
+		case p == nil && (j.tables || in.decision != ""): // no table in force where tables are wired, or a decision names it: closed
+			return model.Deny(), nil
+		case p == nil: // an app that wires no decision tables: the resource's own Policy (the bridge, until the Go rules are gone, S32)
 			return model.Deny(), ErrUngoverned
 		case p.Closed != "":
 			return model.Deny(), nil
@@ -177,21 +181,22 @@ func (s source) refuse(row, code string) model.Decision {
 	return model.Refuse(s.decision, row, code, s.version)
 }
 
-// inForce is the decision of resource and its version in force, compiled; a nil plan: there is none.
+// inForce is the decision of resource and its version in force, compiled; a nil plan: there is none (the source names the decision
+// when one names resource).
 func (j *Judge) inForce(rd model.Reader, resource string) (source, *Plan, error) {
 	ds, err := rd.List("decision", 1, model.CondEq("resource", resource))
 	if err != nil || len(ds) == 0 {
 		return source{}, nil, err
 	}
-	id := Str(ds[0], "active_version_id")
-	if id == "" {
-		return source{}, nil, nil
+	in := source{decision: Str(ds[0], "name"), version: Str(ds[0], "active_version_id")}
+	if in.version == "" {
+		return in, nil, nil
 	}
-	v, found, err := rd.Get("decision_version", id)
+	v, found, err := rd.Get("decision_version", in.version)
 	if err != nil || !found || v["status"] != StatusActive || v["decision_id"] != ds[0]["id"] {
-		return source{}, nil, err
+		return in, nil, err
 	}
-	return source{decision: Str(ds[0], "name"), version: id}, j.compiled(resource, v["table"]), nil
+	return in, j.compiled(resource, v["table"]), nil
 }
 
 // compiled is the plan of the table of resource against the running catalogue. A table that names what the catalogue lacks gives a closed
@@ -323,6 +328,33 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 		return unknown, codeUndetermined, nil
 	}
 	return rowDefault, codeForbidden, nil
+}
+
+// Untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed.
+func (j *Judge) Untabled(tx model.Tx) ([]string, error) {
+	var out []string
+	for name := range j.cat.Resources {
+		ds, err := tx.List(ResDecision, model.Query{Filters: []model.Where{{Field: "resource", Type: model.String, Cmp: model.Eq, Value: name}},
+			SortField: "created_at", SortType: model.Time, Limit: 1})
+		if err != nil {
+			return nil, err
+		}
+		in := false
+		if id := ""; len(ds) == 1 {
+			if id = Str(ds[0], "active_version_id"); id != "" {
+				v, found, err := tx.Get(ResVersion, id)
+				if err != nil {
+					return nil, err
+				}
+				in = found && v["status"] == StatusActive && v["deleted_at"] == nil
+			}
+		}
+		if !in {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // Start seeds an app with no decision, and compiles every permission table in force, so that one the deploy made invalid is said at start and not at its first request.
