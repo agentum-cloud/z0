@@ -79,9 +79,6 @@ func newCfgRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 	return newAppRig(t, edit, send, nil, opts...)
 }
 
-// noRules as the options of newAppRig make an app with no rule at all: its keys and users are closed. A nil list gets ownRules.
-var noRules = []z0.Option{}
-
 // newAppRig is newCfgRig with options of the app too (a WithRules source of a test); nil gets the rows of ownRules.
 func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
