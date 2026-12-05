@@ -10,6 +10,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - Breaking (Experimental, Changed): `contrib/identity` refuses a new password under 8 characters (before: 8 bytes) or among the 3000 most common ones, at sign-up, change, reset and `user add`; stored passwords still sign in.
 - Breaking (Experimental, Changed): `contrib/identity` asks a login of the last 10 minutes (403 `login_required`) to end any session but the caller's own current one.
 - `contrib/identity` (Experimental, Changed): new RSA signing keys have 3072 bits; the scheme and host of a `resource` compare without case.
+- `z0.ErrAsRule` (Experimental): a Hook of a create that returns it refuses as the rule does; the create Hooks of the decision tables use it, so a caller with no right learns nothing of other records.
 - `z0.ErrStale` (Experimental): a Hook that returns it, wrapped or not, is answered 409 `stale_record` with its text.
 - contrib/policy (Experimental): `policy.Decisions` with the resources `Decision`, `DecisionVersion` and `DecisionApproval`, the decision tables kept as records; the version in force of a resource's permission table judges it.
 - `WithDocs` (Experimental) also describes a route behind the token: a path that is not public, every operation stating `security: [{"bearer": []}]`. `POST /decisions/{id}/evaluate` is in `/openapi.json` with it.

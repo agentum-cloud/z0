@@ -110,6 +110,8 @@ type Env struct {
 
 func Eq(field string, v any) Filter
 
+var ErrAsRule = model.ErrAsRule
+
 var ErrForbidden = model.ErrForbidden
 
 var ErrInvalidToken = errors.New("invalid token")

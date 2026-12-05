@@ -32,6 +32,9 @@ func (e *HookRefusal) Is(target error) bool { return e.Stale && target == model.
 
 func (e *HookRefusal) Error() string { return e.Msg }
 
+// errAsTheRule is a create Hook's model.ErrAsRule: the rule gives the answer (see OpCreate).
+var errAsTheRule = errors.New("z0: a create hook refused as the rule")
+
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
 // record it leaves, or an error: a *HookRefusal when the hook refused (or panicked: logged, never shown, as a rule that panics is),
 // a *model.Refusal when it asked for scopes (see callHook), an *Invalid when the record fails its Check after the hook. The system fields are the engine's: the hook's change to any of
@@ -169,6 +172,9 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	if err := r.Hook(hctx, req, rec); err != nil {
 		if _, ok := errors.AsType[*model.ScopeError](err); ok { // z0.InsufficientScope: refused as the rule's scope refusal is
 			return &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
+		}
+		if req.Op == model.OpCreate && errors.Is(err, model.ErrAsRule) {
+			return errAsTheRule
 		}
 		if errors.Is(err, model.ErrStale) { // z0.ErrStale: a 409 with the text of the hook, hidden like any refusal of it
 			return &HookRefusal{Msg: model.CapText(err.Error(), model.MaxFieldDetail), Stale: true}

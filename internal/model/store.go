@@ -79,6 +79,9 @@ var ErrPreconditionFailed = errors.New("z0: precondition failed")
 // ErrStale is the refusal of a Hook whose request names a version of another record that is no longer its version: a 409.
 var ErrStale = errors.New("z0: the record is not at the version named")
 
+// ErrAsRule is the refusal of a Hook of a create that leaves the answer to the rule.
+var ErrAsRule = errors.New("z0: the hook refuses as the rule does")
+
 // A Store keeps records and runs transactions over them. It is storage and
 // nothing else: the rules of the API (versions, If-Match, soft delete, system
 // fields) are written once in the engine and run inside a Tx. A Tx has 14

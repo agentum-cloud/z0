@@ -103,9 +103,29 @@ func (DecisionVersion) Hook() z0.Hook {
 				return nil
 			}
 		}
+		if err := mayCreate(ctx, req, rec); err != nil {
+			return err
+		}
 		_, err := checkVersion(ctx, rec)
 		return err
 	}
+}
+
+// mayCreate asks the rules whether the caller may create rec, for a Hook to call before it reads: a no is z0.ErrAsRule, which core
+// answers as the rule does, so the hook tells a caller with no right nothing about other records.
+func mayCreate(ctx context.Context, req z0.Request, rec map[string]any) error {
+	if req.Op != z0.OpCreate {
+		return nil
+	}
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok { // an app without WithAuth
+		p = z0.Principal{Actor: req.Actor, Kind: req.Kind}
+	}
+	err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec}, p)
+	if errors.Is(err, z0.ErrForbidden) {
+		return z0.ErrAsRule
+	}
+	return err
 }
 
 // checkVersion checks the table of the version rec against the catalogue of now, as the table of its decision, which it returns.
@@ -194,6 +214,9 @@ func (DecisionApproval) Hook() z0.Hook {
 		case z0.OpCreate:
 		default:
 			return errors.New("an approval never changes and a withdrawn one is not restored: approve again")
+		}
+		if err := mayCreate(ctx, req, rec); err != nil {
+			return err
 		}
 		id, _ := rec["decision_version_id"].(string)
 		v, found, err := z0.ReaderFrom(ctx).Get("decision_version", id)

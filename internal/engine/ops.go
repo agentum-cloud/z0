@@ -225,8 +225,12 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err := checkGenerated(r, nil, rec); err != nil {
 		return nil, err
 	}
-	rec, err := runHook(ctx, tx, r, req, model.StampCreate(rec, by))
-	if err != nil {
+	stamped := model.StampCreate(rec, by)
+	rec, err := runHook(ctx, tx, r, req, stamped)
+	held := errors.Is(err, errAsTheRule) // the rule is asked of the record as the hook got it, and the write is refused whatever it says
+	if held {
+		rec = stamped
+	} else if err != nil {
 		return nil, err
 	}
 	req.New = rec
@@ -239,6 +243,9 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 			return nil, err
 		}
 		return nil, leftOut(ctx, &reader{tx: tx, peers: r.Peers}, r, rec, req)
+	}
+	if held {
+		return nil, &model.Refusal{Resource: r.Name}
 	}
 	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
 		return nil, err
