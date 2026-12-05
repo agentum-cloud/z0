@@ -197,7 +197,7 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	// application then signs with the new key, and what the old one signed still verifies inside the retired window.
 	drop := func() {
 		t.Helper()
-		if _, err := db.Exec(ctx, `UPDATE signing_keys SET deleted_at = now() WHERE status = 'next'`); err != nil {
+		if _, err := db.Exec(ctx, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET deleted_at = now() WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
 			t.Fatal(err)
 		}
 	}

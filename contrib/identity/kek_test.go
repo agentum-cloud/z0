@@ -112,7 +112,7 @@ func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 	if _, err := first.AddNextKey(ctx, "RS256"); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, pool, `UPDATE signing_keys SET deleted_at = now() WHERE kid = (SELECT kid FROM signing_keys WHERE status = 'retired' LIMIT 1)`)
+	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET deleted_at = now() WHERE kid = (SELECT kid FROM signing_keys WHERE status = 'retired' LIMIT 1); ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	id, secret := factor(t, first, "a@example.com")
 
 	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(kek(t), older))

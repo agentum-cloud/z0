@@ -951,7 +951,7 @@ func TestASigningFailureAfterTheCommitRevokesTheFamily(t *testing.T) {
 	if code == "" {
 		t.Fatalf("no code %v", w.Header())
 	}
-	exec(t, pool, `UPDATE signing_keys SET deleted_at = now() WHERE alg = 'RS256' AND status = 'active'`)
+	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET deleted_at = now() WHERE alg = 'RS256' AND status = 'active'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	st, out, _ := a.token(exchange(code, v, c))
 	if live := countWhere(t, pool, "identity.token", "kind <> 'browser' AND kind <> 'code' AND revoked_at IS NULL"); st != 503 || live != 0 {
 		t.Errorf("status %d %v, %d live tokens of the family", st, out, live)

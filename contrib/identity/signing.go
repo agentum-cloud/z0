@@ -113,7 +113,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if err != nil {
 		return err
 	}
-	h, err := s.m.horizon(ctx, age)
+	h, err := s.m.sight(ctx, age)
 	if err != nil {
 		return err
 	}
@@ -322,22 +322,27 @@ func (m *Module) ensureActive(ctx context.Context, alg string) error {
 // horizon is the instant before which no next key may sign (nil: none), after it has seen the stored max-age as the JWKS is about to
 // announce it. A client may hold an answer for the max-age it announced, so a lowering of the setting frees a new key only when the
 // answers sent before it have expired: when the value seen differs from the last one seen, the horizon becomes the later of itself and now
-// plus the last value (a bound on the instant of the change, which is no later than now). Every JWKS answer and every create asks
-// first, so an answer that announced a value is preceded by the sight of it. The one row is written only when the value changes.
-func (m *Module) horizon(ctx context.Context, age time.Duration) (h *time.Time, err error) {
+// plus the last value (a bound on the instant of the change, which is no later than now). Every JWKS answer, every create and every
+// rotate asks first, so an answer that announced a value is preceded by the sight of it. The first sight (the table is new) starts the
+// horizon at now plus the value seen: the answers sent before the table existed announced it too. The one row is written only when the
+// value changes. It runs in tx, the transaction of the key row it bounds.
+func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (h *time.Time, err error) {
 	ms := age.Milliseconds()
 	var seen int64
-	switch err = m.pool.QueryRow(ctx, `SELECT max_age_ms, horizon FROM identity.signing_horizon`).Scan(&seen, &h); {
+	switch err = tx.QueryRow(ctx, `SELECT max_age_ms, horizon FROM identity.signing_horizon`).Scan(&seen, &h); {
 	case err == nil && seen == ms:
 		return h, nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
-	if _, err = m.pool.Exec(ctx, `INSERT INTO identity.signing_horizon AS s (max_age_ms) VALUES ($1)
-		ON CONFLICT (id) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1 WHERE s.max_age_ms <> $1`, ms); err != nil {
-		return nil, err
-	}
-	err = m.pool.QueryRow(ctx, `SELECT horizon FROM identity.signing_horizon`).Scan(&h)
+	err = tx.QueryRow(ctx, `INSERT INTO identity.signing_horizon AS s (max_age_ms, horizon) VALUES ($1::bigint, now() + $1::bigint * interval '1 millisecond')
+		ON CONFLICT (id) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1::bigint RETURNING horizon`, ms).Scan(&h)
+	return h, err
+}
+
+// sight is horizon in a transaction of its own, for the paths that are not yet in the transaction of their key row (the Hook, the JWKS).
+func (m *Module) sight(ctx context.Context, age time.Duration) (h *time.Time, err error) {
+	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { h, e = m.horizon(ctx, tx, age); return })
 	return h, err
 }
 
@@ -354,16 +359,16 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	h, err := m.horizon(ctx, age)
-	if err != nil {
-		return "", err
-	}
 	row, err := m.newRow(alg, "next", age)
 	if err != nil {
 		return "", err
 	}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds(), h)
+		h, err := m.horizon(ctx, tx, age)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds(), h)
 		return err
 	})
 	if conflict(err) {
@@ -381,10 +386,18 @@ func (m *Module) Rotate(ctx context.Context, alg string) (string, error) {
 		return "", errNoProvider
 	}
 	window := m.keys.retired.Get(ctx)
+	age, err := m.keys.maxAge.Committed(ctx)
+	if err != nil {
+		return "", err
+	}
 	var kid string
-	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		h, err := m.horizon(ctx, tx, age) // a lowering since the key was made still holds it back
+		if err != nil {
+			return err
+		}
 		var ready bool
-		switch err := tx.QueryRow(ctx, `SELECT kid, not_before <= now() FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&kid, &ready); {
+		switch err := tx.QueryRow(ctx, `SELECT kid, GREATEST(not_before, $2::timestamptz) <= now() FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg, h).Scan(&kid, &ready); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoNextKey
 		case err != nil:
@@ -396,7 +409,7 @@ func (m *Module) Rotate(ctx context.Context, alg string) (string, error) {
 			WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL`, alg, window.Milliseconds()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE signing_keys SET status = 'active', version = version + 1, updated_at = now() WHERE kid = $1 AND status = 'next'`, kid)
+		_, err = tx.Exec(ctx, `UPDATE signing_keys SET status = 'active', version = version + 1, updated_at = now() WHERE kid = $1 AND status = 'next'`, kid)
 		return err
 	})
 	return kid, err
@@ -489,7 +502,7 @@ func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		age, err = m.keys.maxAge.Committed(r.Context()) // the stored value, which a key made now waits for: not this instance's snapshot
 		if err == nil {
-			_, err = m.horizon(r.Context(), age) // the value is seen before it is announced
+			_, err = m.sight(r.Context(), age) // the value is seen before it is announced
 		}
 	}
 	if err == nil {
