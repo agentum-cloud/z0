@@ -1,7 +1,9 @@
 -- The database gives a key its not_before, on its own clock and in the transaction of the key row, on every path (the API, AddNextKey,
--- Rotate). A next key inserted gets the later of now() plus the max-age last seen (the max_age_ms of identity.signing_horizon, the value the
--- JWKS last announced) and the horizon; while no sight is recorded yet, the later of now() and the not_before the inserter proposes (its
--- now plus the stored max-age, as a first sight would set the horizon). Any other key inserted gets now(). A next key is not made active
+-- Rotate). The clock of an insert is clock_timestamp(), the instant of the insert, not now(), the start of its transaction (the API create
+-- draws its key inside it). A next key inserted gets the later of that clock plus the max-age last seen (the max_age_ms of
+-- identity.signing_horizon, the value the JWKS last announced) and the horizon; while no sight is recorded yet, the later of that clock and
+-- the not_before the inserter proposes (its now plus the stored max-age, as a first sight would set the horizon). Any other key inserted
+-- gets that clock. A next key is not made active
 -- while now() is before the later of its not_before and the horizon (P0001, the words of identity.ErrKeyNotPublished). Every other rule of
 -- signing_key_life stands. Nothing to do where the function was never made (no provider), as in 20261212000000.
 DO $do$
@@ -27,12 +29,12 @@ BEGIN
       IF NEW.status = 'next' THEN
         SELECT s.max_age_ms, s.horizon INTO ms, h FROM identity.signing_horizon s;
         IF FOUND THEN
-          NEW.not_before := greatest(now() + ms * interval '1 millisecond', h);
+          NEW.not_before := greatest(clock_timestamp() + ms * interval '1 millisecond', h);
         ELSE
-          NEW.not_before := greatest(NEW.not_before, now());
+          NEW.not_before := greatest(NEW.not_before, clock_timestamp());
         END IF;
       ELSE
-        NEW.not_before := now();
+        NEW.not_before := clock_timestamp();
       END IF;
       RETURN NEW;
     END IF;

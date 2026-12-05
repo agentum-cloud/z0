@@ -62,3 +62,17 @@ func TestTheTriggerGivesTheNotBeforeAndHoldsTheRotate(t *testing.T) {
 		t.Errorf("a key made active before its not_before: %v", err)
 	}
 }
+
+// The trigger reads the clock at the insert, not at the start of its transaction: the API create draws its RSA key inside the
+// transaction, and a JWKS answer serialized before the insert may be cached max-age from then.
+func TestTheTriggerTakesTheClockAtTheInsert(t *testing.T) {
+	r, _, _ := keysRig(t)
+	r.exec(t, `INSERT INTO identity.signing_horizon (max_age_ms, horizon) VALUES (100000, now() - interval '1 hour')`)
+	// One implicit transaction: created_at is its start, the insert comes half a second later.
+	r.exec(t, `SELECT pg_sleep(0.5); INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
+		SELECT gen_random_uuid(), 1, now(), now(), 'k-' || gen_random_uuid(), 'RS256', public_jwk, private_enc, 'next', now()
+		FROM signing_keys WHERE status = 'active'`)
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'next' AND not_before >= created_at + interval '100.5 seconds'`); n != 1 {
+		t.Error("the not_before was taken from the start of the transaction, not the insert")
+	}
+}

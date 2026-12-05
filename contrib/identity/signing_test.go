@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -425,6 +426,23 @@ func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 	}
 	if m := newModule(t, pool, nil); len(m.Resources()) != 2 {
 		t.Error("a module without the provider lists the key resource")
+	}
+}
+
+// The publication wait lives only in the trigger of 20261216000000: a database whose trigger function is still the one of 20261212000000
+// (every file up to 20261215000000 applied) is refused at start, or a next key would sign at once.
+func TestTheStartRefusesADatabaseWithoutTheNotBeforeTrigger(t *testing.T) {
+	pool := newDB(t, nil)
+	old, err := fs.ReadFile(Migrations(), "20261212000000_identity_signing_key_fixed.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), string(old)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
+	if err == nil || !strings.Contains(err.Error(), "20261216000000_identity_signing_key_not_before.sql") {
+		t.Errorf("%v", err)
 	}
 }
 

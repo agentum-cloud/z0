@@ -310,10 +310,10 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 // fails answers Default and the error.
 //
 // Inside a Hook, with the settings resource ([WithSettingsResource]), it reads the one row of the key through the Hook's reader, in the
-// SERIALIZABLE transaction of the write: the row is in the write's read set, so a transaction that changes it and commits first makes
-// this write fail with 40001 (at a statement or at its commit), z0 retries the whole request, and the retry's Hook reads the new value;
-// one that commits after this write is serialized after it. What the Hook derived from the value is thus never older than the value
-// in force when the write commits. Elsewhere it reads the one row of the key in a read-only transaction of its own (REPEATABLE READ):
+// SERIALIZABLE transaction of the write: the value of the transaction's snapshot. A transaction that changes the row after that snapshot
+// may still commit alongside the write, which is then serialized before the change and commits with the value it read; PostgreSQL aborts
+// one of them (40001, and z0 retries the request) only when the two form a cycle of read-write dependencies, as when the other one also
+// reads what this write writes. Elsewhere it reads the one row of the key in a read-only transaction of its own (REPEATABLE READ):
 // the value committed at that instant, which another transaction may change right after. A source that is not the settings resource is
 // read whole, once.
 func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
