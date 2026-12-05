@@ -46,10 +46,6 @@ func withOwners(ids ...string) tablesOption {
 
 func withSeedFile(path string) tablesOption { return func(o *decision.Options) { o.SeedFile = path } }
 
-func withScopes(names ...string) tablesOption {
-	return func(o *decision.Options) { o.Scopes = append(o.Scopes, names...) }
-}
-
 // decisions is what contrib/policy.Decisions does: the schemas as they are and the option of [z0.WithDecisionTables].
 func decisions(app []z0.Interface, opts ...tablesOption) ([]z0.Interface, []z0.Option, error) {
 	var o decision.Options
