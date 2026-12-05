@@ -128,6 +128,36 @@ func TestMaskFilterSortCursor(t *testing.T) {
 	})
 }
 
+// Satchel has a long body, which lockerReaders hides on every record.
+type Satchel struct{ Schema }
+
+func (Satchel) Fields() []Field { return []Field{String("title").MaxLen(20), Text("body")} }
+func (Satchel) Public() []Op    { return []Op{OpGet, OpList} }
+func (Satchel) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
+}
+
+// The page bound weighs a record after its mask, so a page's length never tells of a hidden value: twelve satchels whose hidden
+// bodies weigh about 1 MiB each (over the 8 MiB bound in all) come in one page, as twelve whose bodies weigh one byte do.
+func TestMaskAPageWeighsTheMaskedRecords(t *testing.T) {
+	seed := []byte(`[{"name":"satchels","resource":"satchel","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
+		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + personCreates + `,` + lockerReaders + `]}}]`)
+	onBothStores(t, func(t *testing.T, mk appMaker) {
+		for _, size := range []int{1, 1<<20 - 64} {
+			_, ts := mk(t, []Interface{Satchel{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(seed), WithAnonymous())
+			body := fmt.Sprintf(`{"title":"t","body":%q}`, strings.Repeat("x", size))
+			for range 12 {
+				if code, _, got := hdo(t, "POST", ts.URL+"/satchels", body, bearerOf("person")...); code != 201 {
+					t.Fatalf("create: %d %.200s", code, got)
+				}
+			}
+			if p := listPouches(t, ts.URL+"/satchels", "limit=50"); len(p.Items) != 12 || p.Next != "" {
+				t.Errorf("hidden bodies of %d bytes: a page of %d records, next %q; want all 12 and no next", size, len(p.Items), p.Next)
+			}
+		}
+	})
+}
+
 // A row whose condition reads a field it hides still tells of that field through the records it shows (not proved in Lean): rank-three
 // shows only the locker of rank 3, without its rank, and so says that its rank is 3.
 func TestMaskARowThatReadsAHiddenFieldTellsItByItsRecords(t *testing.T) {

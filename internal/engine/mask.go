@@ -5,6 +5,7 @@ package engine
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -13,8 +14,7 @@ import (
 // shown is kept on a record that meets its condition, and dropped from the others; a field not in shown is kept. shown is the mask of the
 // decision that allowed the read or the write (model.MaskOf), nil for none. A condition core cannot judge hides its field; conditions that
 // are the same filters are judged once a record.
-// ponytail: the body is masked in Go after the read (the filter and the sort in the store's query, maskQuery), so a page is weighed
-// for model.PageBytes with its hidden values; mask the columns in the store when a page's length must not depend on them.
+// The body is masked in Go after the read; the store's query has the filter, the sort and the weight of a page (maskQuery, maskOf).
 func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]model.Cond) error {
 	if len(shown) == 0 {
 		return nil
@@ -54,6 +54,18 @@ func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]m
 	return nil
 }
 
+// maskOf is shown as the filters of each field (Query.Mask), nil for none: what a store weighs a page with.
+func maskOf(r model.Resource, shown map[string]model.Cond) map[string][]model.Where {
+	if len(shown) == 0 {
+		return nil
+	}
+	out := make(map[string][]model.Where, len(shown))
+	for name, c := range shown {
+		out[name] = shownWhere(r, c)
+	}
+	return out
+}
+
 // shownWhere is the filters of the condition c of a field mask: where the field is shown. One core cannot judge is FALSE.
 func shownWhere(r model.Resource, c model.Cond) []model.Where {
 	w, err := r.Scope([]model.Cond{c})
@@ -65,21 +77,23 @@ func shownWhere(r model.Resource, c model.Cond) []model.Where {
 
 // maskQuery makes the client's filters of q and its sort read a masked field as empty (draft §6): a filter on a field of shown holds
 // only where the field is shown (every Cmp of a client's filter is NULL on an empty field, so it is the filter of the masked value),
-// and the sort value is NULL where it is hidden (Query.SortMask). The cursor is then made of the masked record (mask).
+// and the sort value is NULL where it is hidden (Query.SortMask). The cursor is then made of the masked record (mask), and the store
+// weighs the page with the mask (Query.Mask).
 func maskQuery(r model.Resource, q *model.Query, shown map[string]model.Cond) {
 	if len(shown) == 0 {
 		return
 	}
+	q.Mask = maskOf(r, shown)
 	fs := make([]model.Where, len(q.Filters))
 	for i, f := range q.Filters {
 		fs[i] = f
-		if c, ok := shown[f.Field]; ok {
-			fs[i] = model.Where{Cmp: model.All, Sub: append(shownWhere(r, c), f)}
+		if w, ok := q.Mask[f.Field]; ok {
+			fs[i] = model.Where{Cmp: model.All, Sub: append(slices.Clip(w), f)}
 		}
 	}
 	q.Filters = fs
-	if c, ok := shown[q.SortField]; ok {
-		q.SortMask = shownWhere(r, c)
+	if w, ok := q.Mask[q.SortField]; ok {
+		q.SortMask = w
 	}
 }
 

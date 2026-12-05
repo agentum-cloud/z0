@@ -134,7 +134,11 @@ type Query struct {
 	SortType  Type
 	// SortMask, when not nil, is where the sort field is shown (draft §6): the sort value of a record it does not hold TRUE on is NULL,
 	// which sorts last ascending and first descending (PostgreSQL's default), and a Position may hold it.
-	SortMask       []Where
+	SortMask []Where
+	// Mask is the field mask of a read (draft §6): each field it names is hidden on a record its filters do not hold TRUE on. A Store
+	// returns the records as stored, but weighs each for the page bound without its hidden fields, so the length of a page never
+	// depends on a hidden value.
+	Mask           map[string][]Where
 	Desc           bool
 	After          *Position // nil for the first page
 	Limit          int

@@ -6,6 +6,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -21,7 +22,8 @@ func tooMany(args []any) error {
 }
 
 // rows reads the rows of a query into records (without their Secret fields when hide), up to the one that takes them over model.PageBytes (a page needs no more).
-func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...any) ([]model.Record, error) {
+// The query's last columns are one boolean for each of masked, whether that field is shown: a record is weighed without the ones hidden.
+func (t *table) rows(ctx context.Context, q db, hide bool, masked []string, sql string, args ...any) ([]model.Record, error) {
 	if err := tooMany(args); err != nil {
 		return nil, err
 	}
@@ -37,12 +39,19 @@ func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...a
 		if err != nil {
 			return nil, err
 		}
-		rec := t.r.FromValues(vals)
+		shown := vals[len(vals)-len(masked):]
+		rec := t.r.FromValues(vals[:len(vals)-len(masked)])
 		if hide { // an answer's page is weighed without its Secret fields
 			rec = model.Hide(t.r, rec)
 		}
 		out = append(out, rec)
-		if size += model.RecordSize(out[len(out)-1]); size > model.PageBytes && len(out) > 1 {
+		size += model.RecordSize(rec)
+		for i, name := range masked {
+			if v, has := rec[name]; has && shown[i] != true {
+				size -= model.RecordSize(model.Record{name: v})
+			}
+		}
+		if size > model.PageBytes && len(out) > 1 {
 			break
 		}
 	}
@@ -185,7 +194,12 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if !q.IncludeDeleted {
 		where = append(where, model.LiveSQL)
 	}
-	n := hoisting(tx.s.depth(tx.ctx), slices.Concat(q.Filters, q.SortMask))
+	masked := slices.Sorted(maps.Keys(q.Mask))
+	all := slices.Concat(q.Filters, q.SortMask)
+	for _, name := range masked {
+		all = append(all, q.Mask[name]...)
+	}
+	n := hoisting(tx.s.depth(tx.ctx), all)
 	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, n, false)
 	if err != nil {
 		return nil, err
@@ -212,13 +226,25 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
 	}
-	sql := n.with() + t.sel + n.joins.String()
+	sel := t.sel
+	if len(masked) > 0 { // whether each masked field is shown, for the weight of the page (rows)
+		var cols []string
+		for _, name := range masked {
+			shown, err := tx.s.conds(t, "", outerRef{root: t}, []model.Where{{Cmp: model.All, Sub: q.Mask[name]}}, arg, n, false)
+			if err != nil {
+				return nil, err
+			}
+			cols = append(cols, "("+shown[0]+") IS TRUE")
+		}
+		sel = strings.TrimSuffix(sel, " FROM "+t.name) + ", " + strings.Join(cols, ", ") + " FROM " + t.name
+	}
+	sql := n.with() + sel + n.joins.String()
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
 	// NULL sorts last ascending and first descending (the default of PostgreSQL), as memstore does
 	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, arg(q.Limit))
-	recs, err := t.rows(tx.ctx, tx.q, q.Answer, sql, args...)
+	recs, err := t.rows(tx.ctx, tx.q, q.Answer, masked, sql, args...)
 	if recs == nil {
 		recs = []model.Record{}
 	}

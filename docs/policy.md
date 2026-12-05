@@ -207,7 +207,8 @@ get's rows at the replay, not by those of the first answer. A Go rule gives no m
 A hidden field reads as empty wherever a client names it, so neither a filter, a sort nor a cursor tests its value: a filter on it
 matches no record that hides it (`?rank=3` finds none of them), a sort places such a record as NULL (last ascending, first descending,
 records of one value by id, on both stores), and a cursor made on such a record holds `null`, never the value. The mask is the same
-condition in the statement of the list and in the answer, so pages over hidden values return every record once.
+condition in the statement of the list and in the answer, so pages over hidden values return every record once. A page's byte bound
+weighs each record as masked, so how many records a page holds does not depend on a hidden value either.
 
 A row's condition may read a field that the row does not show: a row `rank eq 3` that shows only `title` lists exactly the records of
 rank 3, so the list tells the rank it hides. The mask hides values from the answer and from the client's filters, not what the rows'

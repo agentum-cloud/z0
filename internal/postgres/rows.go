@@ -38,7 +38,7 @@ func (tx *pgTx) Get(resource, id string) (model.Record, bool, error) {
 	if !ok {
 		return nil, false, nil
 	}
-	recs, err := t.rows(tx.ctx, tx.q, false, t.sel+` WHERE "id" = $1`, u)
+	recs, err := t.rows(tx.ctx, tx.q, false, nil, t.sel+` WHERE "id" = $1`, u)
 	if err != nil || len(recs) == 0 {
 		return nil, false, err
 	}
@@ -75,7 +75,7 @@ func (t *table) store(tx *pgTx, sql string, rec model.Record) error {
 	for i, c := range t.written {
 		args[i] = all[c]
 	}
-	stored, err := t.rows(tx.ctx, tx.q, false, sql, args...)
+	stored, err := t.rows(tx.ctx, tx.q, false, nil, sql, args...)
 	if err != nil {
 		return t.fail(err)
 	}
