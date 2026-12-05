@@ -59,9 +59,6 @@ func Options() []z0.Option {
 	return []z0.Option{z0.WithSettingsResource("settings")}
 }
 
-// readOnly are the keys of the startup tier: read at the start from the process, never stored.
-var readOnly = []string{"z0.http.", "z0.db."}
-
 func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
 // orNil is how an Optional text field holds nothing.
@@ -82,7 +79,7 @@ func (Setting) Hook() z0.Hook {
 		if lacks(ctx, key) { // one answer whatever the key and the value, and whichever Rule the app runs: no refusal may name the bounds of a Redacted key
 			return errLacks()
 		}
-		if slices.ContainsFunc(readOnly, func(p string) bool { return strings.HasPrefix(key, p) }) {
+		if z0.IsStartupSetting(key) {
 			return fmt.Errorf("read_only: %q is read from the process at the start and cannot be stored", key)
 		}
 		info, known := z0.LookupSetting(ctx, key)

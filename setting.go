@@ -570,6 +570,11 @@ func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	return SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted}, ok
 }
 
+// IsStartupSetting says whether key is of the startup tier, z0.http. and z0.db.: read from the process at the start, never stored.
+func IsStartupSetting(key string) bool {
+	return strings.HasPrefix(key, "z0.http.") || strings.HasPrefix(key, "z0.db.")
+}
+
 // DeclaredSettings lists the declarations of this release (keys without qualifier), in no order; nil outside a request of the app. A module
 // that stores values decides who sees a row by the declaration NOW, never by a copy kept in the row.
 func DeclaredSettings(ctx context.Context) []SettingInfo {

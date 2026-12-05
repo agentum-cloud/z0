@@ -68,7 +68,7 @@ func settingsCommand(ctx context.Context, args []string, getenv func(string) str
 		return fail(2, "a memory store ends with its process: set DATABASE_URL")
 	case strings.TrimSpace(*reason) == "" || utf8.RuneCountInString(*reason) > maxForceReason || !utf8.ValidString(*reason) || strings.ContainsRune(*reason, 0):
 		return fail(2, fmt.Sprintf("-reason is required: 1 to %d characters of text", maxForceReason))
-	case strings.HasPrefix(key, "z0.http.") || strings.HasPrefix(key, "z0.db."):
+	case IsStartupSetting(key):
 		return fail(2, fmt.Sprintf("%q is a startup setting: it is read before any store is, and is never stored", key))
 	}
 	decls := make([]settingDecl, len(c.settings))
