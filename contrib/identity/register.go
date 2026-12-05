@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,7 +104,7 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"client_id": id, "client_id_issued_at": issued, "redirect_uris": rm.redirects, "client_name": rm.name, "grant_types": rm.grantTypes,
-		"response_types": []string{"code"}, "token_endpoint_auth_method": authNone, "scope": strings.Join(rm.scopes, " "), "id_token_signed_response_alg": cmpOr(rm.idAlg, rs256)}
+		"response_types": []string{"code"}, "token_endpoint_auth_method": authNone, "scope": strings.Join(rm.scopes, " "), "id_token_signed_response_alg": cmp.Or(rm.idAlg, rs256)}
 	if rm.postLogout != nil {
 		out["post_logout_redirect_uris"] = rm.postLogout
 	}

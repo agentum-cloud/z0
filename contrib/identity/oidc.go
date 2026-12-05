@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -92,14 +93,7 @@ func (m *Module) issueID(ctx context.Context, in idInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return m.signWith(ctx, cmpOr(in.alg, rs256), claims, jwtTyp)
-}
-
-func cmpOr(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
+	return m.signWith(ctx, cmp.Or(in.alg, rs256), claims, jwtTyp)
 }
 
 // hintClaims is what an id_token_hint says once it is verified.

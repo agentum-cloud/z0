@@ -751,7 +751,9 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func retryAfter(d time.Duration) string { return itoa(int((d + time.Second - 1) / time.Second)) }
+func retryAfter(d time.Duration) string {
+	return strconv.Itoa(int((d + time.Second - 1) / time.Second))
+}
 
 // lifetimeWords says how long a consent and the tokens of it last (RFC 6749 10.2, ASVS V10.7.2): the consent until it is withdrawn, an access
 // token for its lifetime, and with offline_access the refresh tokens for their idle and absolute limits.
@@ -776,7 +778,7 @@ func durWords(d time.Duration) string {
 			if n == 1 {
 				return "1 " + u.name
 			}
-			return itoa(n) + " " + u.name + "s"
+			return strconv.Itoa(n) + " " + u.name + "s"
 		}
 	}
 	return d.String()

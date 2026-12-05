@@ -52,7 +52,3 @@ func busy(w http.ResponseWriter, what string, err error) {
 		problem(w, http.StatusServiceUnavailable, "unavailable", "try again later", 5*time.Second)
 	}
 }
-
-func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
-
-func itoa(n int) string { return strconv.Itoa(n) }

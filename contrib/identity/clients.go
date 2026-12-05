@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
@@ -344,10 +345,10 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	if err != nil {
 		return c, false, err
 	}
-	if err := jsonUnmarshal(redirects, &c.redirects); err != nil || z0.ParseKind(c.ceiling) == z0.KindUnknown {
+	if err := json.Unmarshal(redirects, &c.redirects); err != nil || z0.ParseKind(c.ceiling) == z0.KindUnknown {
 		return c, false, nil
 	}
-	if jsonUnmarshal(postLogout, &c.postLogout) != nil {
+	if json.Unmarshal(postLogout, &c.postLogout) != nil {
 		c.postLogout = nil // an unreadable list is none: nothing is redirected to
 	}
 	c.scopes = strings.Fields(scopes)

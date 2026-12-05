@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -82,7 +83,7 @@ func (m *Module) readable(w http.ResponseWriter, r *http.Request, id string) (bo
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}
-		if err != nil || jsonUnmarshal(held, &redirects) != nil || !there(redirects) {
+		if err != nil || json.Unmarshal(held, &redirects) != nil || !there(redirects) {
 			return false, err
 		}
 		var fe *fetchError

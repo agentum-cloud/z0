@@ -82,10 +82,10 @@ func (m *Module) client(ctx context.Context, q queryer, id string) (client, bool
 	if err != nil {
 		return client{}, false, err
 	}
-	if err := jsonUnmarshal(redirects, &c.redirects); err != nil {
+	if err := json.Unmarshal(redirects, &c.redirects); err != nil {
 		return client{}, false, nil
 	}
-	if jsonUnmarshal(postLogout, &c.postLogout) != nil {
+	if json.Unmarshal(postLogout, &c.postLogout) != nil {
 		c.postLogout = nil
 	}
 	c.scopes = strings.Fields(scopes)
