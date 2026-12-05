@@ -132,14 +132,6 @@ func TestAHandlerWritesBackOnceThroughTheAPI(t *testing.T) {
 type Ward struct{ Schema }
 
 func (Ward) Fields() []Field { return []Field{String("title").MaxLen(20)} }
-func (Ward) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "bot" && req.Op != OpGet && req.Op != OpList {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
 func TestAPolicyThatRefusesTheHandlersActorRefusesItsWriteBack(t *testing.T) {
 	codes := make(chan [2]int, 4)
