@@ -37,13 +37,18 @@ func (m *Module) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n
 // SetRevokeClients sets identity.password_change.revoke_clients before an app is built on the module.
 func (m *Module) SetRevokeClients(on bool) { m.prov.revokeClients.Default = on }
 
-// Judge runs the judge of a second factor in a transaction of its own.
+// Judge runs the judge of a second factor in a transaction of its own and, after the commit, tells a spent recovery code as every
+// caller of secondFactor does (NIST SP 800-63B-4 4.2).
 func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok bool, err error) {
+	var used string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
 		j, e := m.secondFactor(ctx, tx, userID, code, recovery)
-		ok = j.ok
+		ok, used = j.ok, j.used
 		return e
 	})
+	if err == nil && used != "" {
+		m.mail(Message{To: used, Purpose: PurposeRecoveryCodeUsed})
+	}
 	return ok, err
 }
 

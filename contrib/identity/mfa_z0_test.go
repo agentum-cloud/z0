@@ -264,7 +264,7 @@ func TestMFARemove(t *testing.T) {
 }
 
 // A recovery code spent, a factor removed and a factor turned on (enrolledUser checks that one) are each told to the person once, with no
-// code (NIST SP 800-63B-4 4.1.2.1, 4.2); a factor removed with a recovery code tells both.
+// code (NIST SP 800-63B-4 4.1.2.1, 4.2), whoever judged it; a factor removed with a recovery code tells both.
 func TestMFAChangesAreTold(t *testing.T) {
 	t.Parallel()
 	r := enrolledUser(t)
@@ -286,6 +286,10 @@ func TestMFAChangesAreTold(t *testing.T) {
 		}
 	}
 	r.second(t, r.password(t), "recovery_code", r.codes[0], 200)
+	told(identity.PurposeRecoveryCodeUsed)
+	if !r.judge(t, r.id, "", r.codes[1]) {
+		t.Fatal("a recovery code judged outside a login")
+	}
 	told(identity.PurposeRecoveryCodeUsed)
 	r.remove(t, r.login, r.code(t, r.secret, 0), 204, "")
 	told(identity.PurposeFactorRemoved)
