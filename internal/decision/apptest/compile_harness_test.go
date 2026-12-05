@@ -249,7 +249,7 @@ func (w *world) visible(tok string) []string {
 	return ls
 }
 
-func itemCatalogue(t *testing.T) decision.App {
+func itemCatalogue(t testing.TB) decision.App {
 	t.Helper()
 	cat, err := appOf([]z0.Interface{fixture.Item{}})
 	if err != nil {

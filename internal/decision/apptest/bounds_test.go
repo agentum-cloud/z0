@@ -119,6 +119,64 @@ func TestBoundsARowCountsForTheActionsItMayHoldFor(t *testing.T) {
 	}
 }
 
+// 15.7 S10: a permission table has no row limit (its size is bounded per action and by the bytes of a document); a value table keeps 64.
+func TestBoundsAPermissionTableHasNoRowLimit(t *testing.T) {
+	item := itemCatalogue(t)
+	var perm, value []string
+	for i := range 65 {
+		perm = append(perm, rowJSON(fmt.Sprintf("r%d", i), "allow", fmt.Sprintf(`{"field":"amount","gt":%d}`, i)))
+		value = append(value, fmt.Sprintf(`{"key":"r%d","then":{"n":%d}}`, i, i))
+	}
+	if err := checkOnly(item, "item", tableJSON("", perm...)); err != nil {
+		t.Fatalf("65 rows of a permission table: %v", err)
+	}
+	_, err := decision.CheckDecisionTable(item, "", []byte(`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"rows":[`+strings.Join(value, ",")+`]}`))
+	if err == nil || !strings.Contains(err.Error(), "at most 64 rows") {
+		t.Fatalf("65 rows of a value table: %v", err)
+	}
+}
+
+// bigTable is a permission table of item near the bytes of a document: 32 rows, each a list of 200 people and a record atom, which every
+// request binds (Gather binds every row before it drops one).
+func bigTable(b *testing.B) (decision.App, string) {
+	cat := itemCatalogue(b)
+	var rows []string
+	for r := range 32 {
+		ids := make([]string, 200)
+		for i := range ids {
+			ids[i] = fmt.Sprintf(`"00000000-0000-4000-8000-%012d"`, r*200+i)
+		}
+		rows = append(rows, rowJSON(fmt.Sprintf("r%d", r), "allow", `{"field":"$actor.id","in":[`+strings.Join(ids, ",")+`]},`+fmt.Sprintf(`{"field":"amount","gt":%d}`, r)))
+	}
+	return cat, tableJSON("", rows...)
+}
+
+// 15.7 S10: the save of a table near 256 KiB (the check and the count of every action) and the bind of one request on it.
+func BenchmarkBigTableSave(b *testing.B) {
+	cat, text := bigTable(b)
+	b.SetBytes(int64(len(text)))
+	for b.Loop() {
+		if _, err := decision.CheckDecisionTable(cat, "item", []byte(text)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkBigTableBind(b *testing.B) {
+	cat, text := bigTable(b)
+	d, err := decision.CheckDecisionTable(cat, "item", []byte(text))
+	if err != nil {
+		b.Fatal(err)
+	}
+	p := decision.Compile(cat, cat.Resources["item"], d.Table)
+	req := z0.Request{Resource: "item", Op: z0.OpList, Actor: "00000000-0000-4000-8000-000000006399", Kind: z0.KindPerson}
+	for b.Loop() {
+		if _, _, ok, _, err := p.Scope(req, decision.Credential{}); err != nil || !ok {
+			b.Fatal(ok, err)
+		}
+	}
+}
+
 // A table at core's bounds for an action saves; one condition or one correlated read more is refused, naming the action.
 func TestBoundsATableAtTheBoundsOfAnActionSaves(t *testing.T) {
 	item := itemCatalogue(t)

@@ -13,7 +13,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// MaxRows is the most rows of a table. A table over it is refused when it is saved.
+// MaxRows is the most rows of a value table, refused over it when it is saved. A permission table has no row limit: its scope is bounded
+// per action ([Plan.Worst]) and its document by [condition.MaxBytes].
 const MaxRows = 64
 
 const (
@@ -115,7 +116,7 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 	} else if rv.Kind != condition.ArrayValue {
 		f.add(p, condition.FaultWrongType, "an array is expected, not %s", rv.Kind)
 	} else {
-		if len(rv.Elems) > MaxRows {
+		if !perm && len(rv.Elems) > MaxRows {
 			f.add(p, FaultTooMany, "at most %d rows are expected, not %d", MaxRows, len(rv.Elems))
 		}
 		keys := map[string]bool{}
