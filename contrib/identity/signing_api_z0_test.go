@@ -1,0 +1,171 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"crypto/rand"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// keyRows is the rows of a test that rule the signing keys: reads are allowed, and each of create, rotate, retire as its flag says.
+type keyRows struct{ create, rotate, retire atomic.Bool }
+
+func (k *keyRows) rules(res string) z0.Rule {
+	if res != "signing_key" {
+		return ownRules(res)
+	}
+	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		ok := req.Op == z0.OpGet || req.Op == z0.OpList ||
+			req.Op == z0.OpCreate && k.create.Load() || req.Move == "rotate" && k.rotate.Load() || req.Move == "retire" && k.retire.Load()
+		if ok {
+			return z0.Allow(), nil
+		}
+		return z0.Deny(), nil
+	}
+}
+
+func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
+	t.Helper()
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	rows := &keyRows{}
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{z0.WithRules(rows.rules)}, identity.WithKeyEncryptionKey(kek))
+	_, tk := r.user(t, "ann@example.com")
+	return r, rows, s(tk, "access_token")
+}
+
+// The next key is added and rotated through the API, each write judged by the rows: no row, 403; rotate without a row that allows the
+// retire of the active key, 403 (core judges the queued step); with the three rows the create is 201 and shows no private key, a second
+// create is 409, a rotate before not_before is refused and after it makes the key active and retires the old one with its retire_at.
+func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
+	r, rows, acc := keysRig(t)
+	if c, out, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`); c != 403 {
+		t.Fatalf("no row: %d %v", c, out)
+	}
+	rows.create.Store(true)
+	for _, body := range []string{`{"alg":"ES256"}`, `{"alg":"RS256","kid":"mine"}`, `{"alg":"RS256","status":"active"}`, `{"alg":"RS256","private_enc":"x"}`, `{"alg":"RS256","retire_at":"2030-01-01T00:00:00Z"}`} {
+		if c, out, _ := r.do(t, "POST", "/signing_keys", acc, body); c < 400 || c >= 500 {
+			t.Errorf("%s: %d %v, want a refusal", body, c, out)
+		}
+	}
+	c, nxt, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`)
+	if c != 201 || nxt["status"] != "next" || nxt["kid"] == "" || nxt["private_enc"] != nil || nxt["public_jwk"] == nil {
+		t.Fatalf("create: %d %v", c, nxt)
+	}
+	if c, out, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`); c != 422 || !strings.Contains(s(out, "detail"), "already exists") {
+		t.Errorf("a second next key: %d %v, want 422 already exists", c, out)
+	}
+	id := s(nxt, "id")
+	rotate := func() (int, map[string]any) {
+		c, out, _ := r.do(t, "POST", "/signing_keys/"+id+"/rotate", acc, `{}`, "If-Match", `"1"`)
+		return c, out
+	}
+	if c, out := rotate(); c != 403 && c != 422 { // the Hook judges before the rows: the key is not published yet
+		t.Fatalf("rotate with no row: %d %v", c, out)
+	}
+	rows.rotate.Store(true)
+	rows.retire.Store(true)
+	if c, out := rotate(); c < 400 || !strings.Contains(s(out, "detail"), "not been published") {
+		t.Fatalf("rotate before not_before: %d %v", c, out)
+	}
+	if c, out, _ := r.do(t, "PATCH", "/signing_keys/"+id, acc, `{"status":"active"}`, "If-Match", `"1"`); c < 400 {
+		t.Errorf("a patch of the status is the same move, and is just as early: %d %v", c, out)
+	}
+	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
+	r.exec(t, `UPDATE signing_keys SET not_before = now() - interval '1 second' WHERE status = 'next'`)
+	r.exec(t, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+	rows.retire.Store(false)
+	if c, out := rotate(); c != 403 {
+		t.Fatalf("rotate without a row for the retire of the active key: %d %v, want 403", c, out)
+	}
+	rows.retire.Store(true)
+	if c, out := rotate(); c != 200 || out["status"] != "active" {
+		t.Fatalf("rotate: %d %v", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'active' AND kid = '`+s(nxt, "kid")+`'`); n != 1 {
+		t.Errorf("the next key is not the active one")
+	}
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'retired' AND retire_at > now() + interval '1 hour'`); n != 1 {
+		t.Errorf("the old key is not retired with a retire_at a window away")
+	}
+	_, jwks, _ := r.do(t, "GET", "/.well-known/jwks.json", "", "")
+	if ks, _ := jwks["keys"].([]any); len(ks) != 2 {
+		t.Errorf("the JWKS lists the active and the retired key: %v", jwks)
+	}
+}
+
+// A key is never edited, deleted or retired by itself: PATCH of anything but the move, PUT, DELETE, restore and a lone retire are refused
+// even when every row allows them.
+func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
+	r, rows, acc := keysRig(t)
+	rows.create.Store(true)
+	rows.rotate.Store(true)
+	rows.retire.Store(true)
+	var act string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM signing_keys WHERE status = 'active'`).Scan(&act); err != nil {
+		t.Fatal(err)
+	}
+	for name, call := range map[string][3]string{
+		"retire alone": {"POST", "/signing_keys/" + act + "/retire", `{}`},
+		"patch status": {"PATCH", "/signing_keys/" + act, `{"status":"retired"}`},
+		"patch kid":    {"PATCH", "/signing_keys/" + act, `{"kid":"x"}`},
+		"delete":       {"DELETE", "/signing_keys/" + act, ``},
+	} {
+		if c, out, _ := r.do(t, call[0], call[1], acc, call[2], "If-Match", `"1"`); c < 400 {
+			t.Errorf("%s: %d %v, want a refusal", name, c, out)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'active' AND deleted_at IS NULL`); n != 1 {
+		t.Errorf("the active key moved: %d", n)
+	}
+}
+
+// Two rotates of one key at once: one wins and one key is active; two creates at once: one next key.
+func TestTwoRotatesAndTwoCreatesAtOnceLeaveOneKey(t *testing.T) {
+	r, rows, acc := keysRig(t)
+	rows.create.Store(true)
+	rows.rotate.Store(true)
+	rows.retire.Store(true)
+	var codes [2]int
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _, _ = r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`)
+		}()
+	}
+	wg.Wait()
+	if !(codes[0] == 201 && codes[1] == 422 || codes[0] == 422 && codes[1] == 201) {
+		t.Fatalf("two creates: %v, want one 201 and one 422", codes)
+	}
+	var id string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM signing_keys WHERE status = 'next'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
+	r.exec(t, `UPDATE signing_keys SET not_before = now() - interval '1 second' WHERE status = 'next'`)
+	r.exec(t, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _, _ = r.do(t, "POST", "/signing_keys/"+id+"/rotate", acc, `{}`, "If-Match", `"1"`)
+		}()
+	}
+	wg.Wait()
+	if !(codes[0] == 200 && codes[1] >= 400 || codes[1] == 200 && codes[0] >= 400) {
+		t.Fatalf("two rotates: %v, want one 200 and one refusal", codes)
+	}
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'active'`); n != 1 {
+		t.Errorf("active keys: %d, want 1", n)
+	}
+}

@@ -135,7 +135,13 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		return model.Resource{}, where{}, fmt.Errorf("z0: schema %T: want a named type that embeds z0.Schema", s)
 	}
 	name := t.Name()
-	v := reflect.New(t).Interface().(Interface) // the zero value, so a method of either receiver is found
+	pv := reflect.New(t) // a copy of the schema given (a module hands one that carries what its Hook needs), so a method of either receiver is found
+	if rs := reflect.ValueOf(s); rs.Kind() == reflect.Pointer && !rs.IsNil() {
+		pv.Elem().Set(rs.Elem())
+	} else if rs.Kind() != reflect.Pointer {
+		pv.Elem().Set(rs)
+	}
+	v := pv.Interface().(Interface)
 	r := model.Resource{Name: snake(name), Plural: rules.Pluralize(snake(name))}
 	w := where{fields: fieldsPos(t), field: map[string]pos{}}
 	var errs []error

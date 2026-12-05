@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -56,7 +57,7 @@ func (SigningKey) Fields() []z0.Field {
 func (SigningKey) Moves() []z0.Move {
 	return []z0.Move{
 		z0.MoveTo("rotate", "status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
-		z0.MoveTo("retire", "status", "retired").From("active").Comment("Retire the active key: only as the step of a rotate."),
+		z0.MoveTo("retire", "status", "retired").From("active").Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
 	}
 }
 
@@ -98,6 +99,9 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		return fmt.Errorf("alg: %s is not one of the signing algorithms of this module", alg)
 	case rec["status"] != "next" || rec["retire_at"] != nil:
 		return errors.New("a key is created next, with no retire_at")
+	}
+	if live, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", alg), z0.Eq("status", "next")); err != nil || len(live) > 0 {
+		return cmp.Or(err, ErrNextKeyExists) // the exclusion constraint is the last word: a writer that raced this one is refused at its commit, retried, and lands here
 	}
 	row, err := s.m.newRow(alg, "next", 0)
 	if err != nil {
