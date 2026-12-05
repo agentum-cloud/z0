@@ -30,7 +30,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	if err != nil {
 		return Account{}, err
 	}
-	id, made, err := m.insertUser(ctx, email, key, hash, true)
+	id, made, err := m.insertUser(ctx, email, key, hash, true, nil)
 	if err != nil {
 		return Account{}, err
 	}

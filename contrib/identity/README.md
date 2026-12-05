@@ -125,7 +125,7 @@ come from a **login within the last 10 minutes** (`auth_time`): an older session
 and never makes it fresh), gets 403 `login_required` with `WWW-Authenticate: Bearer error="insufficient_user_authentication"`, and
 the detail says to log in again, so a stolen session cannot mint a key that outlives it. The key's user is the
 caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
-400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (default 90 days; `0` is no cap, and then a key may never expire) caps the life: a key
+400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (the default of the live setting `identity.api_key.max_ttl`: 90 days; `0` is no cap, and then a key may never expire) caps the life: a key
 with no `expires_at` gets `now + d` (and the rows judge it with that end), one that asks for later is a 400 `invalid_record`. The route reads the caller's token inside its own transaction, so a revoke or a reset
 that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
 Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. At most 100 live keys a user (409). It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`

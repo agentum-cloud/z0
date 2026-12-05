@@ -124,11 +124,12 @@ func EmailKey(email string) (string, error) {
 
 // insertUser is one statement whatever the answer: the user and the password row appear together, or, for a taken key, nothing
 // does (ON CONFLICT DO NOTHING), so a signup of a known and of an unknown address run the same statements. hash may be empty (no
-// password row); $4 says the address is already verified. It reports whether a user was made.
+// password row); $4 says the address is already verified; $5, $6 and $7 are created_by, created_kind and created_via (NULL: unknown). It
+// reports whether a user was made.
 const insertUser = `
 WITH u AS (
-  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
-  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END)
+  INSERT INTO users (id, version, created_at, updated_at, created_by, created_kind, created_via, email, email_key, email_verified_at)
+  VALUES (gen_random_uuid(), 1, now(), now(), $5::text, $6::text, $7::text, $1, $2, CASE WHEN $4 THEN now() END)
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (
@@ -158,7 +159,11 @@ func (m *Module) CreateUser(ctx context.Context, email string, opts ...CreateOpt
 	if err != nil {
 		return Account{}, err
 	}
-	id, made, err := m.insertUser(ctx, email, key, "", o.verified)
+	var by *z0.Principal
+	if p, ok := z0.PrincipalFrom(ctx); ok {
+		by = &p
+	}
+	id, made, err := m.insertUser(ctx, email, key, "", o.verified, by)
 	if err != nil {
 		return Account{}, err
 	}
@@ -173,10 +178,15 @@ func (m *Module) CreateUser(ctx context.Context, email string, opts ...CreateOpt
 	return a, nil
 }
 
-func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool) (id string, made bool, err error) {
+// insertUser's by is the principal that made the user, nil for none.
+func (m *Module) insertUser(ctx context.Context, email, key, hash string, verified bool, by *z0.Principal) (id string, made bool, err error) {
+	var who, kind, via *string // NULL: unknown
+	if by != nil {
+		who, kind, via = nullable(by.Actor), nullable(string(by.Kind)), nullable(by.Via)
+	}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		id, made = "", false
-		e := tx.QueryRow(ctx, insertUser, email, key, hash, verified).Scan(&id)
+		e := tx.QueryRow(ctx, insertUser, email, key, hash, verified, who, kind, via).Scan(&id)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -201,6 +211,13 @@ func (m *Module) account(ctx context.Context, key string) (a Account, hash strin
 		return e
 	})
 	return a, hash, ok, err
+}
+
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // retryable says PostgreSQL asks for the transaction to run again: a serialization failure or a deadlock.

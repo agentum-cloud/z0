@@ -74,11 +74,12 @@ func (c challenge) answer(w http.ResponseWriter) {
 }
 
 // signupSQL is one statement whatever the address is: a new user with its password row and a verify challenge for it, or, for a taken
-// key, nothing but a challenge with no user. It returns the id of the new user and the address a taken key has (the one that is told).
+// key, nothing but a challenge with no user. The new user made itself: created_by is its own id, created_kind person. It returns the id of the new user and the address a taken key has (the one that is told).
 const signupSQL = `
-WITH u AS (
-  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
-  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, NULL)
+WITH n AS (SELECT gen_random_uuid() AS id)
+, u AS (
+  INSERT INTO users (id, version, created_at, updated_at, created_by, created_kind, email, email_key, email_verified_at)
+  SELECT n.id, 1, now(), now(), n.id::text, 'person', $1, $2, NULL FROM n
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u RETURNING 1)

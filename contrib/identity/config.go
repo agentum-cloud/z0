@@ -123,8 +123,9 @@ func WithRefreshTTL(idle, absolute time.Duration) Option {
 // lost answer back: a retry inside it is invalid_grant too, so a client refreshes one at a time and logs in again when it lost one.
 func WithReuseGrace(d time.Duration) Option { return func(o *options) { o.grace = d } }
 
-// WithMaxKeyTTL caps the life of a key (default 90 days): a POST /keys without expires_at gets this one, one that asks for later is a
-// 400. WithMaxKeyTTL(0) is no cap: a key without expires_at never expires. A key that is already stored keeps the end it has, or none.
+// WithMaxKeyTTL is the default of the setting identity.api_key.max_ttl (90 days, 0 to 3650 days): the longest life of a key. A POST /keys
+// without expires_at gets it, one that asks for later is a 400. 0 is no cap: a key without expires_at never expires. A key that is
+// already stored keeps the end it has, or none.
 func WithMaxKeyTTL(d time.Duration) Option { return func(o *options) { o.maxKey = d } }
 
 // maxGrace is the longest reuse grace, of the option and of the setting: inside it a replay of a stolen refresh token goes unnoticed.

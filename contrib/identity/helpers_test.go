@@ -186,7 +186,7 @@ func signed(t *testing.T, m *Module, email, password string, verified bool) stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, made, err := m.insertUser(context.Background(), email, key, hashedOnce(t, m, password), verified)
+	id, made, err := m.insertUser(context.Background(), email, key, hashedOnce(t, m, password), verified, nil)
 	if err != nil || !made {
 		t.Fatalf("insertUser: %v %v", made, err)
 	}
