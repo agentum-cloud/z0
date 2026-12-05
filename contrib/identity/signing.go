@@ -183,17 +183,14 @@ func WithSigningAlgorithms(algs ...string) Option {
 	return func(o *options) { o.algs = slices.Clone(algs) }
 }
 
-// keySettings are the settings of the keys: how long a client may cache the JWKS, and how long a retired key stays in it. Both are high
-// impact: a longer window keeps a key trusted that an operator wanted gone.
+// keySettings are the settings of the keys: how long a client may cache the JWKS, and how long a retired key stays in it. A longer window
+// keeps a key trusted that an operator wanted gone.
 type keySettings struct{ maxAge, retired *z0.Setting[time.Duration] }
 
 func newKeySettings(o options) keySettings {
-	set := func(key, doc string, def, lo, hi time.Duration) *z0.Setting[time.Duration] {
-		return &z0.Setting[time.Duration]{Key: key, Default: def, Min: min(lo, def), Max: max(hi, def), Live: true, Doc: doc}
-	}
 	return keySettings{
-		maxAge:  set("identity.keys.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),
-		retired: set("identity.keys.retired_window", "How long a retired signing key stays in the JWKS: at least the life of the longest token it signed.", o.retiredWindow, time.Minute, 30*24*time.Hour),
+		maxAge:  dur("identity.keys.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),
+		retired: dur("identity.keys.retired_window", "How long a retired signing key stays in the JWKS: at least the life of the longest token it signed.", o.retiredWindow, time.Minute, 30*day),
 	}
 }
 

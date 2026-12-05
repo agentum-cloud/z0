@@ -28,7 +28,8 @@ const (
 	introspectPath = "/introspect"
 )
 
-// providerSettings are the lifetimes of the provider. All are high impact: a longer one keeps a login, a code or a request alive longer.
+// providerSettings are the lifetimes of the provider (a longer one keeps a login, a code or a request alive longer), the rate of its
+// authorization requests and what a change of password ends.
 type providerSettings struct {
 	code, request, browserIdle, browserAbsolute, idToken *z0.Setting[time.Duration]
 	rate                                                 *z0.Setting[int]
@@ -36,20 +37,16 @@ type providerSettings struct {
 }
 
 func newProviderSettings() providerSettings {
-	set := func(key, doc string, def, lo, hi time.Duration) *z0.Setting[time.Duration] {
-		return &z0.Setting[time.Duration]{Key: key, Default: def, Min: lo, Max: hi, Live: true, Doc: doc}
-	}
-	const day = 24 * time.Hour
 	return providerSettings{
-		revokeClients: &z0.Setting[bool]{Key: "identity.password_change.revoke_clients", Default: false, Live: true,
-			Doc: "Whether a change of password also ends the tokens of the applications the person consented to (their consents stay). Off: it ends the person's other sign-ins only; a reset by mail always ends every token."},
-		code:            set("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
-		request:         set("identity.provider.request_ttl", "How long the login and the consent of one authorization request may take.", 10*time.Minute, time.Minute, time.Hour),
-		browserIdle:     set("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
-		browserAbsolute: set("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),
-		idToken:         set("identity.provider.id_token_ttl", "How long an ID token is valid (its exp is its iat plus this).", 10*time.Minute, time.Minute, time.Hour),
-		rate: &z0.Setting[int]{Key: "identity.provider.authorize_rate", Default: 120, Min: 1, Max: 100000, Live: true,
-			Doc: "How many authorization requests (each stores a row of at most 4 KiB until it expires) one address may start within identity.throttle.window."},
+		revokeClients: on("identity.password_change.revoke_clients", "Whether a change of password also ends the tokens of the applications the person consented to (their consents stay). Off: it ends the person's other sign-ins only; a reset by mail always ends every token.",
+			false),
+		code:            dur("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
+		request:         dur("identity.provider.request_ttl", "How long the login and the consent of one authorization request may take.", 10*time.Minute, time.Minute, time.Hour),
+		browserIdle:     dur("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
+		browserAbsolute: dur("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),
+		idToken:         dur("identity.provider.id_token_ttl", "How long an ID token is valid (its exp is its iat plus this).", 10*time.Minute, time.Minute, time.Hour),
+		rate: num("identity.provider.authorize_rate", "How many authorization requests (each stores a row of at most 4 KiB until it expires) one address may start within identity.throttle.window.",
+			120, 1, 100000),
 	}
 }
 

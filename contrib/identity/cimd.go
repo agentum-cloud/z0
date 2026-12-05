@@ -30,26 +30,16 @@ type registrationSettings struct {
 }
 
 func newRegistrationSettings() registrationSettings {
-	on := func(key, doc string) *z0.Setting[bool] {
-		return &z0.Setting[bool]{Key: key, Default: false, Live: true, Doc: doc}
-	}
-	num := func(key, doc string, def, hi int) *z0.Setting[int] {
-		return &z0.Setting[int]{Key: key, Default: def, Min: 1, Max: hi, Live: true, Doc: doc}
-	}
-	dur := func(key, doc string, def, lo, hi time.Duration) *z0.Setting[time.Duration] {
-		return &z0.Setting[time.Duration]{Key: key, Default: def, Min: lo, Max: hi, Live: true, Doc: doc}
-	}
-	const day = 24 * time.Hour
 	return registrationSettings{
-		dcr:            on("identity.registration.enabled", "Whether POST /register lets a client register itself (RFC 7591). Off by default. Who may is a row of the policy (for oauth_client)."),
-		cimd:           on("identity.client_metadata.enabled", "Whether a client_id that is an https address is read as a Client ID Metadata Document: the server fetches it. Off by default."),
-		dcrRate:        num("identity.registration.rate", "How many registrations one address may make within identity.throttle.window.", 10, 10000),
-		dcrMax:         num("identity.registration.max_clients", "How many dynamically registered clients the server keeps: at the limit the oldest one that nobody consented to is deleted to make room for a new one, and a registration is refused when every one has a consent.", 10000, 10000000),
-		cimdRate:       num("identity.client_metadata.fetch_rate", "How many fetches that are not served from the cache one address, and one document address, may cause within identity.throttle.window.", 30, 10000),
-		cimdMaxDocs:    num("identity.client_metadata.max_documents", "How many client metadata documents the server keeps: at the limit the document fetched longest ago that no consent stands on is dropped to make room for a new one, and a new one is not fetched when every one has a consent.", 10000, 10000000),
-		cimdPerAddr:    num("identity.client_metadata.max_per_address", "How many client metadata documents one address (an IPv4 address, an IPv6 /64) may have in the cache: at the limit its own oldest one without a consent is dropped for a new one.", 100, 10000000),
-		cimdReserved:   num("identity.client_metadata.reserved_slots", "How many of the 8 fetch slots only the refresh of a document that is already cached may use (a new document may use the other ones), so that strangers who fetch documents of their own cannot keep a cached client from being refreshed.", 2, 7),
-		dcrPerAddr:     num("identity.registration.max_per_address", "How many registered clients one address (an IPv4 address, an IPv6 /64) may have: at the limit its own oldest one that nobody consented to is deleted for a new one.", 100, 10000000),
+		dcr:            on("identity.registration.enabled", "Whether POST /register lets a client register itself (RFC 7591). Off by default. Who may is a row of the policy (for oauth_client).", false),
+		cimd:           on("identity.client_metadata.enabled", "Whether a client_id that is an https address is read as a Client ID Metadata Document: the server fetches it. Off by default.", false),
+		dcrRate:        num("identity.registration.rate", "How many registrations one address may make within identity.throttle.window.", 10, 1, 10000),
+		dcrMax:         num("identity.registration.max_clients", "How many dynamically registered clients the server keeps: at the limit the oldest one that nobody consented to is deleted to make room for a new one, and a registration is refused when every one has a consent.", 10000, 1, 10000000),
+		cimdRate:       num("identity.client_metadata.fetch_rate", "How many fetches that are not served from the cache one address, and one document address, may cause within identity.throttle.window.", 30, 1, 10000),
+		cimdMaxDocs:    num("identity.client_metadata.max_documents", "How many client metadata documents the server keeps: at the limit the document fetched longest ago that no consent stands on is dropped to make room for a new one, and a new one is not fetched when every one has a consent.", 10000, 1, 10000000),
+		cimdPerAddr:    num("identity.client_metadata.max_per_address", "How many client metadata documents one address (an IPv4 address, an IPv6 /64) may have in the cache: at the limit its own oldest one without a consent is dropped for a new one.", 100, 1, 10000000),
+		cimdReserved:   num("identity.client_metadata.reserved_slots", "How many of the 8 fetch slots only the refresh of a document that is already cached may use (a new document may use the other ones), so that strangers who fetch documents of their own cannot keep a cached client from being refreshed.", 2, 1, 7),
+		dcrPerAddr:     num("identity.registration.max_per_address", "How many registered clients one address (an IPv4 address, an IPv6 /64) may have: at the limit its own oldest one that nobody consented to is deleted for a new one.", 100, 1, 10000000),
 		dcrUnused:      dur("identity.registration.unused_ttl", "How long a dynamically registered client that nobody consented to is kept.", 7*day, time.Hour, 365*day),
 		cimdMin:        dur("identity.client_metadata.min_ttl", "The shortest time a fetched document is kept, whatever its cache headers say (the time when it says none).", 5*time.Minute, 10*time.Second, time.Hour),
 		cimdStaleLimit: dur("identity.client_metadata.stale_limit", "How long past its expiry a cached document is still served when a limit of this server (the fetch rates, the fetch slots) forbids fetching it again; it is never served past max_ttl either. Each such answer is logged.", time.Hour, time.Minute, day),
