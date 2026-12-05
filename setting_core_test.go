@@ -62,3 +62,31 @@ func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
 		t.Errorf("with no settings in the context %v, want the default", got)
 	}
 }
+
+// An app that registers no setting has no snapshot to read, and every read of its PostgreSQL store still has the timeout of 5 s.
+func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
+	url := scratch(t)
+	rs, err := resources([]Interface{Tuned{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := migrate.DDL(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, url, ddl)
+	t.Setenv("Z0_STORE", "")
+	t.Setenv("DATABASE_URL", url)
+	a, err := New([]Interface{Tuned{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	s, ok := a.store.(*postgres.Store)
+	if !ok {
+		t.Fatalf("the store is %T", a.store)
+	}
+	if got := s.ListTimeout(a.carry(t.Context())); got != 5*time.Second {
+		t.Errorf("a read of an app with no settings has the timeout %v, want 5s", got)
+	}
+}

@@ -105,7 +105,9 @@ func (o CmpInfo) Allows(t Type, enum, stamp bool) bool { return !o.List || t == 
 
 // AllowsInRule is Allows for a condition of a rule, which also takes a list of plain strings: the same as an Any of Eq, written shorter.
 // The filter parameters keep Allows, since a client's list of strings would be unbounded work.
-func (o CmpInfo) AllowsInRule(t Type, enum, stamp bool) bool { return o.Allows(t, enum, stamp) || t == String }
+func (o CmpInfo) AllowsInRule(t Type, enum, stamp bool) bool {
+	return o.Allows(t, enum, stamp) || t == String
+}
 
 var Cmps = map[Cmp]CmpInfo{
 	Eq:  {"=", "equal to", func(c int) bool { return c == 0 }, false},
