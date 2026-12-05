@@ -1,13 +1,17 @@
 # oidc-keycloak: a z0 app whose tokens come from Keycloak
 
-A z0 app with one resource, `Order`, behind a real Keycloak (26.8.2, pinned in `compose.yaml`) through `contrib/identity/oidc`. It shows:
+A z0 app with two resources, `Order` and `Membership`, behind a real Keycloak (26.8.2, pinned in `compose.yaml`) through `contrib/identity/oidc`. It shows:
 
 - `oidc.New(ctx, issuer)` as the `Verifier` of `z0.WithAuth`: the app trusts the signature, the issuer and the expiry of Keycloak's tokens, and z0 checks the audience.
-- A rule that reads the token: no principal, no `org_id` claim: deny. `orders:read` for a get and a list, `orders:write` for the rest, else
-  `z0.InsufficientScope("orders:write")` (a 403 with the step-up challenge). Every operation is scoped to the `org_id` of the token.
-- The same rule through `/mcp`: the tool call of an agent carries the caller's actor and principal.
+- The org is data, not a claim: a `Membership` (user_id, org) says who belongs to which org, and the table of `order` in `seed.json`
+  counts it. A member reads with `orders:read` and writes with `orders:write`, and only the orders of their org; anything else is a
+  403 `forbidden` (no step-up challenge: a row does not name a scope). The owner (the user id the `membership` table names, alice)
+  writes the memberships through the API. Copying a claim of the IdP (here the `org_id` claim, from the user attribute `org`) into
+  memberships is the app's job: no row reads a token's claims.
+- The same rows through `/mcp`: the tool call of an agent carries the caller's actor and principal.
 
-It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no JOSE library. `main.go` is the whole app.
+It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no JOSE library. `main.go` and `seed.json` are the
+whole app; `main_test.go` runs the rows with a verifier in place of Keycloak.
 
 ## Run it
 
@@ -19,11 +23,13 @@ go run .                                         # on 127.0.0.1:8181; the app, w
 docker compose -p z0-keycloak-example down -v    # when done
 ```
 
-`./e2e.sh` does all of it (start, 39 checks, tear down, also on a failure) and prints PASS or FAIL per line; it takes about a minute, part of it
+`./e2e.sh` does all of it (start, the memberships, 42 checks, tear down, also on a failure) and prints PASS or FAIL per line; it takes about a minute, part of it
 the wait for an expired token. `APP_PORT=8282 ./e2e.sh` serves the app elsewhere (the port is the audience in the tokens: the script passes it to
 the realm as `Z0_RESOURCE`).
 
-The realm `z0` has users `alice` and `bob` (password: their name; org `acme`) and `carol` (org `beta`). All can read; alice and carol can write, bob cannot.
+The realm `z0` has users `alice` and `bob` (password: their name; org `acme`) and `carol` (org `beta`), with fixed ids (`realm.json`), so
+`seed.json` can name alice as the owner. All can read; alice and carol can write, bob cannot. A fresh app has no memberships: as alice, add
+them first (`e2e.sh` does), e.g. `curl -s -X POST localhost:8181/memberships -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"user_id":"00000000-0000-4000-8000-0000000a11ce","org":"acme"}'`.
 
 ## A token by hand
 

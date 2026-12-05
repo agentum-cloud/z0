@@ -260,6 +260,7 @@
   ],
   "users": [
     {
+      "id": "00000000-0000-4000-8000-0000000a11ce",
       "username": "alice",
       "enabled": true,
       "emailVerified": true,
@@ -284,6 +285,7 @@
       ]
     },
     {
+      "id": "00000000-0000-4000-8000-000000000b0b",
       "username": "bob",
       "enabled": true,
       "emailVerified": true,
@@ -307,6 +309,7 @@
       ]
     },
     {
+      "id": "00000000-0000-4000-8000-0000000ca201",
       "username": "carol",
       "enabled": true,
       "emailVerified": true,
