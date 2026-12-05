@@ -114,7 +114,15 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if err != nil {
 		return err
 	}
-	rec["not_before"] = req.At.Add(age).UTC().Format(time.RFC3339Nano)
+	h, err := s.m.horizon(ctx, age)
+	if err != nil {
+		return err
+	}
+	nb := req.At.Add(age)
+	if h != nil && h.After(nb) {
+		nb = *h
+	}
+	rec["not_before"] = nb.UTC().Format(time.RFC3339Nano)
 	return nil
 }
 
@@ -277,7 +285,7 @@ func (m *Module) newRow(alg, status string, publish time.Duration) (keyRow, erro
 }
 
 const insertKey = `INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
-	VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, now() + $6 * interval '1 millisecond')`
+	VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, GREATEST(now() + $6 * interval '1 millisecond', $7::timestamptz))`
 
 // ensureActive makes the first key of alg when there is none. Replicas that start together each make one in their own transaction, and the
 // unique index (one active key for each algorithm) lets one of them commit: the others find it on their retry and write nothing.
@@ -298,9 +306,31 @@ func (m *Module) ensureActive(ctx context.Context, alg string) error {
 		if ok, err := has(tx); err != nil || ok {
 			return err
 		}
-		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds())
+		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds(), nil)
 		return err
 	})
+}
+
+// horizon is the instant before which no next key may sign (nil: none), after it has seen the stored max-age as the JWKS is about to
+// announce it. A client may hold an answer for the max-age it announced, so a lowering of the setting frees a new key only when the
+// answers sent before it have expired: when the value seen differs from the last one seen, the horizon becomes the later of itself and now
+// plus the last value (a bound on the instant of the change, which is no later than now). Every JWKS answer and every create asks
+// first, so an answer that announced a value is preceded by the sight of it. The one row is written only when the value changes.
+func (m *Module) horizon(ctx context.Context, age time.Duration) (h *time.Time, err error) {
+	ms := age.Milliseconds()
+	var seen int64
+	switch err = m.pool.QueryRow(ctx, `SELECT max_age_ms, horizon FROM identity.signing_horizon`).Scan(&seen, &h); {
+	case err == nil && seen == ms:
+		return h, nil
+	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		return nil, err
+	}
+	if _, err = m.pool.Exec(ctx, `INSERT INTO identity.signing_horizon AS s (max_age_ms) VALUES ($1)
+		ON CONFLICT (id) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1 WHERE s.max_age_ms <> $1`, ms); err != nil {
+		return nil, err
+	}
+	err = m.pool.QueryRow(ctx, `SELECT horizon FROM identity.signing_horizon`).Scan(&h)
+	return h, err
 }
 
 // AddNextKey makes a key of alg and publishes it in the JWKS as `next`, to sign no earlier than the JWKS max-age (setting
@@ -316,12 +346,16 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	h, err := m.horizon(ctx, age)
+	if err != nil {
+		return "", err
+	}
 	row, err := m.newRow(alg, "next", age)
 	if err != nil {
 		return "", err
 	}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds())
+		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds(), h)
 		return err
 	})
 	if conflict(err) {
@@ -446,6 +480,9 @@ func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {
 	var age time.Duration
 	if err == nil {
 		age, err = m.keys.maxAge.Committed(r.Context()) // the stored value, which a key made now waits for: not this instance's snapshot
+		if err == nil {
+			_, err = m.horizon(r.Context(), age) // the value is seen before it is announced
+		}
 	}
 	if err == nil {
 		var body []byte

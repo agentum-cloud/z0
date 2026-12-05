@@ -141,7 +141,7 @@ type Reader = model.Reader
 // then not sent. A hook that panics refuses as an error does, with the text "the hook failed"; the panic is logged at error
 // level. A delete and a restore run the hook to refuse only; an idempotent replay runs none.
 //
-// A field the hook fills must be optional or have a default: the body of a create or an update is checked before the engine.
+// A field the hook fills must be optional, have a default or be [FieldBuilder.HookSet]: the body of a create or an update is checked before the engine.
 type Hook = model.Hook
 
 // ReaderFrom returns the [Reader] of the hook whose context ctx is: the live records of any resource, raw (no policy applies),

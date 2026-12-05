@@ -13,12 +13,10 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// A client may hold the JWKS for the max-age the JWKS announced, and a key made after a lowering of that setting must wait for what was
-// announced, not for what this instance's snapshot (a second behind the stored row) still says. The row is lowered from 100 s to 10 s
-// and the key made at once: its not_before and the Cache-Control of the JWKS both follow the stored row, in the transaction of the write.
-// (When the poll happens to run between the update and the create the snapshot has caught up and the test cannot tell: it never fails
-// by chance, and fails nearly every run against a create that reads the snapshot.)
-func TestAKeyMadeAfterALoweringWaitsForTheStoredMaxAge(t *testing.T) {
+// A client that fetched the JWKS while max-age was 100 s may hold it for 100 s after, whatever the setting says since: a key made after the
+// lowering to 10 s must wait for the end of that answer (the horizon), not 10 s. Once the horizon has passed the lowered value rules. The
+// row is lowered and the key made at once, so the snapshot of this instance (a second behind the stored row) cannot be what the create reads.
+func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	pool := identity.NewDB(t, nil)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
@@ -59,15 +57,30 @@ func TestAKeyMadeAfterALoweringWaitsForTheStoredMaxAge(t *testing.T) {
 	t.Cleanup(r.srv.Close)
 	_, tk := r.user(t, "ann@example.com")
 	settle() // the snapshot holds 100 s
+	if c, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); c != 200 || h.Get("Cache-Control") != "public, max-age=100" {
+		t.Fatalf("the first answer: %d %q", c, h.Get("Cache-Control"))
+	}
 	set("10000")
-	c, nxt, _ := r.do(t, "POST", "/signing_keys", s(tk, "access_token"), `{"alg":"RS256"}`)
-	if c != 201 {
-		t.Fatalf("create: %d %v", c, nxt)
+	create := func() {
+		t.Helper()
+		if c, nxt, _ := r.do(t, "POST", "/signing_keys", s(tk, "access_token"), `{"alg":"RS256"}`); c != 201 {
+			t.Fatalf("create: %d %v", c, nxt)
+		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'next' AND not_before - now() BETWEEN interval '5 seconds' AND interval '12 seconds'`); n != 1 {
-		t.Errorf("not_before is not the stored 10 s from now")
+	waits := func(from, to string) {
+		t.Helper()
+		if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'next' AND not_before - now() BETWEEN interval '`+from+`' AND interval '`+to+`'`); n != 1 {
+			t.Errorf("not_before is not between %s and %s from now", from, to)
+		}
 	}
+	create()
+	waits("90 seconds", "101 seconds") // the old answer is held until 100 s after it was sent
 	if _, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); h.Get("Cache-Control") != "public, max-age=10" {
 		t.Errorf("the JWKS announces %q, want the stored 10 s", h.Get("Cache-Control"))
 	}
+	if _, err := pool.Exec(ctx, `UPDATE identity.signing_horizon SET horizon = now() - interval '1 second'; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
+	create()
+	waits("5 seconds", "12 seconds") // no answer of 100 s is held any more
 }

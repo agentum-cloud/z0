@@ -104,7 +104,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if cfg.Issuer != "" {
 		var keys, prov bool
 		if err := pool.QueryRow(ctx, `SELECT
-			EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.signing_keys_one_live') AND indisvalid),
+			EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.signing_keys_one_live') AND indisvalid) AND to_regclass('identity.signing_horizon') IS NOT NULL,
 			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('identity.client_metadata') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_grant') AND indisvalid)
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.oauth_grants_one_live') AND indisvalid)
@@ -117,7 +117,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, fmt.Errorf("identity: %w", err)
 		}
 		if !keys {
-			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql and 20261203000004_identity_signing_keys_index.sql of identity.Migrations()")
+			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql, 20261203000004_identity_signing_keys_index.sql, 20261212000000_identity_signing_key_fixed.sql, 20261213000000_identity_signing_key_deferred.sql and 20261214000000_identity_signing_horizon.sql of identity.Migrations()")
 		}
 		if !prov {
 			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql and 20261207000000_identity_logout.sql of identity.Migrations(), and the members id_token_alg and post_logout_redirect_uris of OAuthClient (z0 migrate diff)")
