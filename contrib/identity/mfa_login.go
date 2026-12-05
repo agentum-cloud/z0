@@ -22,9 +22,7 @@ import (
 // browser session.
 const (
 	prefixPending = "z0mf_"
-	pendingTTL    = 5 * time.Minute // ponytail: a constant until identity has a setting for it
-	pendingTries  = "5"             // wrong codes a pending row takes; a constant of the SQL
-	livePending   = ` kind = 'mfa' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < ` + pendingTries
+	livePending   = ` kind = 'mfa' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < $2` // $2: identity.mfa.pending_attempts
 )
 
 // pendingLogin is what an issuing path returns instead of tokens or a session: the first factor passed and the second is asked.
@@ -34,7 +32,7 @@ func (pendingLogin) Error() string { return "identity: the login needs its secon
 
 // pendingStep is asked by every path that issues a login from a first factor, in the transaction that would issue it: for a user with a
 // confirmed factor it writes the pending row (amr is the first factor) and returns its challenge; for any other user it returns "".
-func pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string) (challenge string, err error) {
+func (m *Module) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string) (challenge string, err error) {
 	tok, d, err := newToken(prefixPending)
 	if err != nil {
 		return "", err
@@ -45,7 +43,7 @@ func pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string) (c
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
 		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person'
-		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND confirmed_at IS NOT NULL)`, d, fam, userID, amr, pendingTTL.Seconds())
+		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND confirmed_at IS NOT NULL)`, d, fam, userID, amr, m.acct.pendingTTL.Get(ctx).Seconds())
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}
@@ -72,9 +70,9 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 	if !shaped(challenge, prefixPending) {
 		return "", loginRefused, 0, nil
 	}
-	d := digestOf(challenge)
+	d, tries := digestOf(challenge), m.acct.pendingAttempts.Get(ctx)
 	// whose account the attempt counts against; the transaction below reads the row again
-	err = m.pool.QueryRow(ctx, `SELECT actor::text FROM identity.token WHERE digest = $1 AND`+livePending, d).Scan(&userID) // #nosec G202 -- constants only
+	err = m.pool.QueryRow(ctx, `SELECT actor::text FROM identity.token WHERE digest = $1 AND`+livePending, d, tries).Scan(&userID) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", loginRefused, 0, nil
 	}
@@ -100,7 +98,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		done, j = false, judged{}
 		var amr []string
 		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+livePending+`
-			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, d).Scan(&amr) // #nosec G202 -- constants only
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)`, d, tries).Scan(&amr) // #nosec G202 -- constants only
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -112,10 +110,10 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 			return e
 		}
 		if !j.ok {
-			_, e = tx.Exec(ctx, `UPDATE identity.token SET attempts = attempts + 1 WHERE digest = $1 AND`+livePending, d) // #nosec G202 -- constants only
+			_, e = tx.Exec(ctx, `UPDATE identity.token SET attempts = attempts + 1 WHERE digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
 			return e
 		}
-		tag, e := tx.Exec(ctx, `UPDATE identity.token SET used_at = now() WHERE digest = $1 AND`+livePending, d) // #nosec G202 -- constants only
+		tag, e := tx.Exec(ctx, `UPDATE identity.token SET used_at = now() WHERE digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
 		if e != nil {
 			return e
 		}
@@ -141,12 +139,12 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 }
 
 // mfaRequired is the answer of an API login whose first factor passed and whose user has a second one.
-func mfaRequired(w http.ResponseWriter, challenge string) {
+func mfaRequired(w http.ResponseWriter, challenge string, ttl time.Duration) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusUnauthorized)
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": http.StatusUnauthorized, "title": http.StatusText(http.StatusUnauthorized), "code": "mfa_required",
-		"detail": "send a code of the second factor or a recovery code with the challenge", "challenge": challenge, "expires_in": int(pendingTTL / time.Second)})
+		"detail": "send a code of the second factor or a recovery code with the challenge", "challenge": challenge, "expires_in": int(ttl / time.Second)})
 }
 
 // loginMFA is POST {Prefix}/login/mfa: {challenge, code} or {challenge, recovery_code}, answered with the tokens of a login.

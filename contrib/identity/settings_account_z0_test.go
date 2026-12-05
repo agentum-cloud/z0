@@ -17,7 +17,7 @@ import (
 // storedRig is a tokRig whose app reads its settings from a stored table: set changes one at run time, as an administrator does.
 type storedRig struct{ *tokRig }
 
-func newStoredRig(t *testing.T, edit func(*identity.Config), send identity.Sender) *storedRig {
+func newStoredRig(t *testing.T, edit func(*identity.Config), send identity.Sender, opts ...identity.Option) *storedRig {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
 	ctx := context.Background()
@@ -34,7 +34,7 @@ func newStoredRig(t *testing.T, edit func(*identity.Config), send identity.Sende
 	if edit != nil {
 		edit(&cfg)
 	}
-	m, err := identity.New(ctx, pool, cfg, identity.WithScopes("notes:read", "notes:write"))
+	m, err := identity.New(ctx, pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:write")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

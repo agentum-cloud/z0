@@ -258,7 +258,7 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 	var step pendingLogin
 	switch {
 	case errors.As(err, &step):
-		mfaRequired(w, step.challenge)
+		mfaRequired(w, step.challenge, m.acct.pendingTTL.Get(r.Context()))
 		return
 	case err != nil:
 		busy(w, "issuing a token failed", err)

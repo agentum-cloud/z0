@@ -156,12 +156,12 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	if !decode(w, r, &b, "name, kind, scopes, audience and expires_at") {
 		return
 	}
-	if msg := m.checkMint(b); msg != "" {
+	if msg := m.checkMint(r.Context(), b); msg != "" {
 		problem(w, http.StatusBadRequest, "invalid_record", msg, 0)
 		return
 	}
-	if m.opt.maxKey > 0 && b.ExpiresAt == nil { // WithMaxKeyTTL: a key with no end gets the longest one, before the rows judge it
-		end := time.Now().Add(m.opt.maxKey)
+	if longest := m.acct.maxKeyTTL.Get(r.Context()); longest > 0 && b.ExpiresAt == nil { // identity.api_key.max_ttl: a key with no end gets the longest one, before the rows judge it
+		end := time.Now().Add(longest)
 		b.ExpiresAt = &end
 	}
 	ref := m.askKey(r, next, p.Actor, b)
@@ -308,7 +308,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 }
 
 // checkMint returns what is wrong with the body, "" when nothing.
-func (m *Module) checkMint(b mintBody) string {
+func (m *Module) checkMint(ctx context.Context, b mintBody) string {
+	longest := m.acct.maxKeyTTL.Get(ctx)
 	switch {
 	case b.Kind != kindAgent && b.Kind != kindService:
 		return "kind (at /kind) is required: agent or service, never person"
@@ -318,8 +319,8 @@ func (m *Module) checkMint(b mintBody) string {
 		return "scopes (1 to 32) and audience (1 to 8) are required"
 	case b.ExpiresAt != nil && !b.ExpiresAt.After(time.Now()):
 		return "expires_at must be in the future"
-	case b.ExpiresAt != nil && m.opt.maxKey > 0 && b.ExpiresAt.After(time.Now().Add(m.opt.maxKey)):
-		return "expires_at is later than the longest life of a key (" + m.opt.maxKey.String() + ")"
+	case b.ExpiresAt != nil && longest > 0 && b.ExpiresAt.After(time.Now().Add(longest)):
+		return "expires_at is later than the longest life of a key (" + longest.String() + ")"
 	}
 	for _, s := range b.Scopes {
 		if !validScope(s) || !slices.Contains(m.opt.scopes, s) {

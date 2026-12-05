@@ -157,7 +157,7 @@ func pendingFor(t *testing.T, m *Module, uid string, n int) (chs []string) {
 	for range n {
 		var ch string
 		if err := m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) {
-			ch, e = pendingStep(context.Background(), tx, uid, []string{"pwd"})
+			ch, e = m.pendingStep(context.Background(), tx, uid, []string{"pwd"})
 			return e
 		}); err != nil || ch == "" {
 			t.Fatal(ch, err)

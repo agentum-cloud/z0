@@ -107,7 +107,7 @@ func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err 
 	var challenge string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
 		p = pair{}
-		if challenge, e = pendingStep(ctx, tx, actor, g.amr); e != nil || challenge != "" {
+		if challenge, e = m.pendingStep(ctx, tx, actor, g.amr); e != nil || challenge != "" {
 			return e
 		}
 		p, e = m.insertPair(ctx, tx, g, g.aud)

@@ -110,7 +110,7 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 	}
 	var challenge string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
-		if challenge, e = pendingStep(r.Context(), tx, actor, []string{amr}); e != nil || challenge != "" {
+		if challenge, e = m.pendingStep(r.Context(), tx, actor, []string{amr}); e != nil || challenge != "" {
 			return e
 		}
 		return write(tx, actor, []string{amr})

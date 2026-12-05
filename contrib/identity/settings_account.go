@@ -9,16 +9,19 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// accountSettings are the choices of the account routes: who may sign up and log in, and the codes mailed to an address. The default of
-// each is what the Config or the code always had; the bounds hold it.
+// accountSettings are the choices of the account routes: who may sign up and log in, the codes mailed to an address, the second step of a
+// login and the life of a key. The default of each is what the Config, an option or the code always had; the bounds hold it.
 type accountSettings struct {
 	signupOpen, allowUnverified *z0.Setting[bool]
 	otpTTL                      *z0.Setting[time.Duration]
 	otpAttempts, otpDigits      *z0.Setting[int]
 	otpSendRate, passwordMin    *z0.Setting[int]
+	pendingTTL, confirmTTL      *z0.Setting[time.Duration]
+	pendingAttempts             *z0.Setting[int]
+	maxKeyTTL                   *z0.Setting[time.Duration]
 }
 
-func newAccountSettings(cfg Config) accountSettings {
+func newAccountSettings(cfg Config, o options) accountSettings {
 	return accountSettings{
 		signupOpen: &z0.Setting[bool]{Key: "identity.signup.open", Default: cfg.SignupOpen, Live: true,
 			Doc: "Whether anyone may sign up (POST /signup). Off: the route answers 404."},
@@ -34,9 +37,17 @@ func newAccountSettings(cfg Config) accountSettings {
 			Doc: "How many codes one email may be sent from one address in an hour (an email may be sent four times as many from all addresses)."},
 		passwordMin: &z0.Setting[int]{Key: "identity.password.min_length", Default: 8, Min: 8, Max: 64, Live: true,
 			Doc: "The fewest characters of a new password (sign-up, change, reset). A stored password shorter than this still logs in."},
+		pendingTTL: &z0.Setting[time.Duration]{Key: "identity.mfa.pending_ttl", Default: 5 * time.Minute, Min: time.Minute, Max: 30 * time.Minute, Live: true,
+			Doc: "How long a login that passed its first factor waits for the second step (a code of the authenticator or a recovery code)."},
+		pendingAttempts: &z0.Setting[int]{Key: "identity.mfa.pending_attempts", Default: 5, Min: 1, Max: 10, Live: true,
+			Doc: "How many wrong codes one waiting login takes before it is spent and the person logs in again."},
+		confirmTTL: &z0.Setting[time.Duration]{Key: "identity.mfa.confirm_ttl", Default: 10 * time.Minute, Min: time.Minute, Max: time.Hour, Live: true,
+			Doc: "How long a new authenticator waits for the code that confirms it; an older unconfirmed one is confirmed by nothing."},
+		maxKeyTTL: &z0.Setting[time.Duration]{Key: "identity.api_key.max_ttl", Default: o.maxKey, Min: 0, Max: max(3650*24*time.Hour, o.maxKey), Live: true,
+			Doc: "The longest life of a new API key: a mint with no expires_at gets it, one that asks for later is refused. 0 is no cap. A stored key keeps the end it has."},
 	}
 }
 
 func (a accountSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{a.signupOpen, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin}
+	return []z0.AnySetting{a.signupOpen, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.pendingTTL, a.pendingAttempts, a.confirmTTL, a.maxKeyTTL}
 }

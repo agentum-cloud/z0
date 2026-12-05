@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,7 +24,6 @@ import (
 // The second factor of a person: a TOTP authenticator and its recovery codes. What may touch it is a fact about the credential (an access
 // token of the person's own login), not a row of the policy; where a second factor is asked for after a login is a row on $request.amr.
 const (
-	confirmTTL    = 10 * time.Minute // an unconfirmed factor older than this is confirmed by nothing
 	recoveryCodes = 10
 	recoveryChars = 26 // 128 random bits in base32
 )
@@ -146,7 +144,7 @@ func (m *Module) mfaState(w http.ResponseWriter, r *http.Request) {
 		}
 		var on bool
 		switch err := tx.QueryRow(r.Context(), `SELECT confirmed_at IS NOT NULL, failures >= $3 FROM identity.mfa
-			WHERE user_id = $1 AND (confirmed_at IS NOT NULL OR created_at > now() - $2::float8 * interval '1 second')`, p.Actor, confirmTTL.Seconds(), m.thrSet.maxFailures.Get(r.Context())).Scan(&on, &locked); {
+			WHERE user_id = $1 AND (confirmed_at IS NOT NULL OR created_at > now() - $2::float8 * interval '1 second')`, p.Actor, m.acct.confirmTTL.Get(r.Context()).Seconds(), m.thrSet.maxFailures.Get(r.Context())).Scan(&on, &locked); {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return err
@@ -372,7 +370,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if !m.factorTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(tx pgx.Tx) (*factorNo, error) {
-		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(confirmTTL.Seconds())))
+		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
 		if err != nil || !ok {
 			return factorBadCode, err
 		}
