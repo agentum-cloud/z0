@@ -179,7 +179,7 @@ func TestAChainOfInputsCompilesLinearlyOnEveryPath(t *testing.T) {
 	} {
 		_, small := check(3, cond)
 		_, large := check(6, cond)
-		if len(large) > 3*len(small) || !strings.Contains(large, "CROSS JOIN LATERAL") {
+		if len(large) > 3*len(small) || !strings.Contains(large, "AS MATERIALIZED") { // bound: it names no record, a CTE
 			t.Errorf("%s: 3 levels are %d bytes of SQL, 6 levels %d: not linear", name, len(small), len(large))
 		}
 	}

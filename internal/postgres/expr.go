@@ -28,7 +28,7 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 		return "", false, err
 	}
 	var out *string
-	if err := t.q.QueryRow(t.ctx, "SELECT trim_scale("+v+")::text"+l.from(), args...).Scan(&out); err != nil || out == nil {
+	if err := t.q.QueryRow(t.ctx, l.with()+"SELECT trim_scale("+v+")::text"+l.from(), args...).Scan(&out); err != nil || out == nil {
 		return "", false, err
 	}
 	return *out, true, nil
@@ -46,7 +46,7 @@ func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 		return nil, false, err
 	}
 	var out any // NULL: the list cannot be computed, which the empty array is not
-	if err := t.q.QueryRow(t.ctx, "SELECT CASE WHEN "+ok+" THEN ARRAY("+q+") END"+l.from(), args...).Scan(&out); err != nil || out == nil {
+	if err := t.q.QueryRow(t.ctx, l.with()+"SELECT CASE WHEN "+ok+" THEN ARRAY("+q+") END"+l.from(), args...).Scan(&out); err != nil || out == nil {
 		return nil, false, err
 	}
 	cols, isArray := out.([]any)
@@ -189,13 +189,16 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 	return "", "", fmt.Errorf("postgres: cannot compute %q", e.Op)
 }
 
-// laterals is what one statement shares: the number of its last alias, the reads (by Canon) to compute once, and their joins.
+// laterals is what one statement shares: the number of its last alias, the reads (by Canon) to compute once, and their joins: a lateral
+// for a read correlated with the record judged, a CTE (named in once) for one that is not.
 type laterals struct {
 	k     int // K, the most steps a path walks
 	n     int
 	hoist map[string]bool
 	names map[string]string
+	once  map[string]bool
 	joins strings.Builder
+	ctes  strings.Builder
 }
 
 // from is the FROM of a statement that has no table of its own: one row for the laterals to join.
@@ -206,10 +209,19 @@ func (l *laterals) from() string {
 	return ` FROM (SELECT) AS "in 0"` + l.joins.String()
 }
 
-// hoisting is the laterals of a list: every aggregate and list that ws read in two places or more, correlated or not (a copy takes its
-// parameters again, past the bound of a scope). What is inside a read met again is not counted twice: it is compiled with the first.
+// with is the WITH that starts a statement, its CTEs, or "".
+func (l *laterals) with() string {
+	if l.ctes.Len() == 0 {
+		return ""
+	}
+	return "WITH " + l.ctes.String() + " "
+}
+
+// hoisting is the reads of a list to write once: every aggregate and list that ws read in two places or more, correlated or not (a copy
+// takes its parameters again, past the bound of a scope), and every path. What is inside a read met again is not counted twice: it is
+// compiled with the first.
 func hoisting(k int, ws []model.Where) *laterals {
-	l := &laterals{k: k, hoist: map[string]bool{}, names: map[string]string{}}
+	l := &laterals{k: k, hoist: map[string]bool{}, names: map[string]string{}, once: map[string]bool{}}
 	seen := map[string]bool{}
 	model.WalkExprs(ws, func(e *model.Expr) bool {
 		if !e.Read() {
@@ -229,9 +241,11 @@ func hoisting(k int, ws []model.Where) *laterals {
 	return l
 }
 
-// read is the value v and the condition ok of the read e, as build writes them. A hoisted one is the columns of a lateral made at its
-// first use, after the laterals it reads: one row for each record (no FROM; OFFSET 0 keeps PostgreSQL from writing it back into each
-// use), Cond3 lateral_agrees. The names hold a space, which no table or field does.
+// read is the value v and the condition ok of the read e, as build writes them. A hoisted one is the columns of one row made at its first
+// use, after the rows it reads. Correlated with the record judged, it is a lateral, one row for each record (no FROM; OFFSET 0 keeps
+// PostgreSQL from writing it back into each use), Cond3 lateral_agrees; else a MATERIALIZED CTE, one row for the statement, each use an
+// uncorrelated subquery: no read that holds it becomes correlated, and an IN of it is hashed. The names hold a space, which no table or
+// field does.
 func (l *laterals) read(e *model.Expr, build func() (v, ok string, err error)) (v, ok string, err error) {
 	return l.readFrom(e, func() (string, string, string, error) {
 		v, ok, err := build()
@@ -239,8 +253,8 @@ func (l *laterals) read(e *model.Expr, build func() (v, ok string, err error)) (
 	})
 }
 
-// readFrom is read for a read whose v and ok are two columns of one query, from (" FROM ..."): it is always a lateral, so the query is
-// written once, shared by each use of e when e is hoisted.
+// readFrom is read for a read whose v and ok are two columns of one query, from (" FROM ..."): it is always a lateral or a CTE, so the
+// query is written once, shared by each use of e when e is hoisted.
 func (l *laterals) readFrom(e *model.Expr, build func() (v, ok, from string, err error)) (v, ok string, err error) {
 	var key string
 	if len(l.hoist) > 0 {
@@ -258,10 +272,22 @@ func (l *laterals) readFrom(e *model.Expr, build func() (v, ok, from string, err
 		}
 		l.n++
 		name = fmt.Sprintf(`"in %d"`, l.n)
+		row := "SELECT " + v + ` AS "in v", ` + ok + ` AS "in ok"` + from
+		if e.Correlated() {
+			l.joins.WriteString(" CROSS JOIN LATERAL (" + row + " OFFSET 0) AS " + name)
+		} else { // one row for the statement: a CTE each use reads by an uncorrelated subquery (an InitPlan), which an IN hashes
+			if l.ctes.Len() > 0 {
+				l.ctes.WriteString(", ")
+			}
+			l.ctes.WriteString(name + " AS MATERIALIZED (" + row + ")")
+			l.once[name] = true
+		}
 		if shared {
 			l.names[key] = name
 		}
-		l.joins.WriteString(" CROSS JOIN LATERAL (SELECT " + v + ` AS "in v", ` + ok + ` AS "in ok"` + from + " OFFSET 0) AS " + name)
+	}
+	if l.once[name] {
+		return `(SELECT "in v" FROM ` + name + ")", `(SELECT "in ok" FROM ` + name + ")", nil
 	}
 	return name + `."in v"`, name + `."in ok"`, nil
 }
@@ -367,10 +393,10 @@ func (s *Store) subquery(e *model.Expr, root *table, arg func(any) string, n *la
 
 // members is a values or path list as SQL (Cond3 SQ): q the subquery of its members, no NULL among them, and ok the condition that the
 // list can be computed. Over a list that cannot, q says nothing: it is never read as the empty one.
-// ponytail: a path is a recursive query run again for each row listed, about 0.1 ms a row inside an aggregate; a join
+// ponytail: a path from the record judged is a recursive query run again for each row listed, about 0.1 ms a row inside an aggregate; a join
 // resource needs an index on its key column (declare Filter on the edge), else each step reads the whole table.
 func (s *Store) members(e *model.Expr, root *table, arg func(any) string, n *laterals) (q, ok string, err error) {
-	if e.Op == model.ExprPath { // always a lateral: one walk gives the members and the condition
+	if e.Op == model.ExprPath { // always a lateral or a CTE: one walk gives the members and the condition
 		v, ok, err := n.readFrom(e, func() (string, string, string, error) { return s.walk(e, root, arg, n) })
 		return "SELECT unnest(" + v + ")", ok, err
 	}

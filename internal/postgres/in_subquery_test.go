@@ -67,6 +67,86 @@ func TestAListOfValuesNamingNoRecordIsAnINSubquery(t *testing.T) {
 	}
 }
 
+// A read that names no record judged is computed once for the statement and an `in` of it is hashed, whatever it holds or however often it
+// is read: a list read twice, a path from a literal (down or up), a list whose where reads such a path. No read of it is a lateral, which
+// PostgreSQL would run again for each record (15.B S2, F1). The answers are the walks'.
+func TestAReadNamingNoRecordIsComputedOncePerStatement(t *testing.T) {
+	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
+	folder.Peers = map[string]model.Resource{"folder": folder}
+	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
+	var chain []string // root, mid, leaf
+	for i := range 3 {
+		rec := model.NewRecord(model.Record{}, model.Stamp{})
+		if i > 0 {
+			rec["parent"] = chain[i-1]
+		}
+		chain = append(chain, rec["id"].(string))
+		if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("folder", rec) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := func(down bool, from string) *model.Expr {
+		return &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: "folder", Field: "parent", Down: down,
+			Args: []*model.Expr{{Op: model.ExprLit, Type: model.Ref, Value: from}}}
+	}
+	scope := func(cs ...model.Cond) []model.Where {
+		ws, err := folder.Scope(cs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+	// (a where on parent cannot be computed on the root, whose parent is NULL: id is never NULL)
+	mid := &model.Expr{Op: model.ExprValues, Resource: "folder", Field: "id", Conds: []model.Cond{model.CondEq("id", chain[1])}}
+	above := &model.Expr{Op: model.ExprValues, Resource: "folder", Field: "id", Conds: []model.Cond{model.CondExpr("id", nil, model.In, path(false, chain[1]))}}
+	for _, c := range []struct {
+		name string
+		fs   []model.Where
+		want []string
+	}{
+		{"a list read twice", scope(model.CondExpr("id", nil, model.In, mid), model.CondExpr("id", nil, model.In, mid)), chain[1:2]},
+		{"in a path down from a literal", []model.Where{{Field: "id", Cmp: model.In, Value: path(true, chain[1])}}, chain[1:]},
+		{"not in a path down from a literal", []model.Where{{Field: "id", Cmp: model.NotIn, Value: path(true, chain[1])}}, chain[:1]},
+		{"a list whose where reads a path", scope(model.CondExpr("parent", nil, model.In, above)), chain[1:]},
+	} {
+		var sql, plan string
+		var got []string
+		err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
+			var args []any
+			var err error
+			if sql, args, err = s.ListSQLForTest(t.Context(), tx, "folder", model.Query{Filters: c.fs, SortField: "created_at", SortType: model.Time, Limit: 100}); err != nil {
+				return err
+			}
+			rows, err := tx.Query(t.Context(), "EXPLAIN "+sql, args...)
+			if err != nil {
+				return err
+			}
+			lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			plan = strings.Join(lines, "\n")
+			return err
+		})
+		if err == nil {
+			err = s.View(t.Context(), func(tx model.Tx) error {
+				recs, err := tx.List("folder", model.Query{Filters: c.fs, SortField: "created_at", SortType: model.Time, Limit: 100})
+				for _, r := range recs {
+					got = append(got, r["id"].(string))
+				}
+				return err
+			})
+		}
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", c.name, err, sql)
+		}
+		if strings.Contains(sql, "LATERAL") || !strings.Contains(plan, "hashed SubPlan") {
+			t.Errorf("%s: not one hashed read for the statement:\n%s\n%s", c.name, sql, plan)
+		}
+		slices.Sort(got)
+		if want := slices.Sorted(slices.Values(c.want)); !slices.Equal(got, want) {
+			t.Errorf("%s: the list is %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // A path writes its recursive walk once, whatever reads it: its members and its condition of being computable come from one query
 // (Path.depthCTE_agrees), for a list asked of the database and for one filtering a list, a seed read of the record judged or not.
 func TestAPathIsOneWalkInTheStatement(t *testing.T) {

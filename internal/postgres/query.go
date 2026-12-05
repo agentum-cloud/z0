@@ -205,7 +205,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		}
 		where = append(where, fmt.Sprintf(`("%s", "id") %s (%s, %s)`, q.SortField, after, arg(v), arg(id)))
 	}
-	sql := t.sel + n.joins.String()
+	sql := n.with() + t.sel + n.joins.String()
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}
