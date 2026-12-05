@@ -19,16 +19,11 @@ import (
 // and uses them: a list ANDs them into its query, anything else tests the record in hand with model.Matches. REST,
 // /batch, /mcp and the explorer reach the engine and nothing else, so none of them can skip it.
 
-// scope returns the filters op of r allows, nil when it allows every record. The answer is a *model.Refusal when no rule
-// allows the operation: none declared while another resource has one (closed by default), a denial, an error of the rule
-// or a scope that does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as
-// it is: it is not a refusal.
-func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) ([]model.Where, error) {
-	fs, _, err := scopeMask(ctx, tx, r, req)
-	return fs, err
-}
-
-// scopeMask is scope and the field mask of the decision (model.MaskOf), which says what the answer of the request shows.
+// scopeMask returns the filters op of r allows, nil when it allows every record, and the field mask of the decision
+// (model.MaskOf), which says what the answer of the request shows. The answer is a *model.Refusal when no rule allows the
+// operation: none declared while another resource has one (closed by default), a denial, an error of the rule or a scope that
+// does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as it is: it is not a
+// refusal.
 func scopeMask(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) ([]model.Where, map[string]model.Cond, error) {
 	rd := &reader{tx: tx, peers: r.Peers}
 	fs, err := scopeWith(ctx, rd, r, req)
