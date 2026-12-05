@@ -99,7 +99,7 @@ start says so with lines on stderr naming the closed resources and how to give t
 
 ```text
 z0: closed, no rule: invoices
-  every request to them is refused; to open them install contrib/policy and seed a policy (docs/policy.md, "Closed by default"; `z0 init` wires the first tables)
+  every request to them is refused; to open them install contrib/policy and seed a policy (docs/policy.md, "Closed by default"; `z0 init` writes the seed)
 ```
 
 `ddl`, `migrate` and `generate` serve nothing and print nothing. A resource whose rule denies refuses as well: an application opts in
@@ -109,7 +109,7 @@ the ones with none, for example:
 
 ```text
 z0: closed, no rule: customers
-  every request to them is refused; to open them install contrib/policy and seed a policy (docs/policy.md, "Closed by default"; `z0 init` wires the first tables)
+  every request to them is refused; to open them install contrib/policy and seed a policy (docs/policy.md, "Closed by default"; `z0 init` writes the seed)
 ```
 
 **Many resources, one rule.** A resource has one `Policy()` method of its own, and a type that several resources embed gives

@@ -17,7 +17,8 @@ import (
 const aud = "https://policy.test"
 
 var allScopes = []string{
-	"policy_versions:read", "policy_versions:create", "policy_versions:update", "policy_head:read", "policy_approvals:read", "policy_activations:read",
+	"decisions:read", "decisions:create", "decisions:update", "decision_versions:read", "decision_versions:create", "decision_versions:update",
+	"decision_approvals:read", "decision_approvals:create", "decision_approvals:delete",
 }
 
 // verify: ann is a person who holds every scope; bot an agent that holds every scope; viaann is ann with the agent bot behind the token;

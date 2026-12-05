@@ -60,7 +60,7 @@ type AnySetting interface{ decl() settingDecl }
 type settingDecl struct {
 	key        string
 	scope, doc string
-	live, high bool
+	live       bool
 	redacted   bool
 	id         any                                // the *Setting itself: a Get of another Setting with the same key is not registered
 	fault      error                              // why the declaration is refused, nil when it holds
