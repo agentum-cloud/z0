@@ -25,6 +25,8 @@ CREATE INDEX "folders_updated_at_id_idx" ON "folders" ("updated_at", "id") WHERE
 
 CREATE INDEX "folders_parent_id_created_at_id_idx" ON "folders" ("parent_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "folders_name_idx" ON "folders" ("name") WHERE (deleted_at IS NULL);
+
 CREATE TABLE IF NOT EXISTS "z0_idempotency" (
   "actor" text NOT NULL,
   "key" text NOT NULL,

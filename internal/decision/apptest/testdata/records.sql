@@ -52,6 +52,8 @@ CREATE INDEX "seats_created_at_id_idx" ON "seats" ("created_at", "id") WHERE (de
 
 CREATE INDEX "seats_updated_at_id_idx" ON "seats" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "seats_team_id_idx" ON "seats" ("team_id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "z0_idempotency" (
   "actor" text NOT NULL,
   "key" text NOT NULL,

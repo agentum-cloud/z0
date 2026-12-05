@@ -25,6 +25,8 @@ CREATE INDEX "items_created_at_id_idx" ON "items" ("created_at", "id") WHERE (de
 
 CREATE INDEX "items_updated_at_id_idx" ON "items" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "items_owner_idx" ON "items" ("owner") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,

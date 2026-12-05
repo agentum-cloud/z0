@@ -30,7 +30,8 @@ func (Folder) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(2
 func (Folder) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("parent", Folder{}).Optional().Ref("children")}
 }
-func (Folder) Policy() z0.Rule { return recRule("folder") }
+func (Folder) Indexes() []z0.Index { return []z0.Index{z0.Fields("name")} } // locked counts by `name eq`, the conjunct that narrows
+func (Folder) Policy() z0.Rule     { return recRule("folder") }
 
 func (Team) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
 func (Team) Policy() z0.Rule    { return recRule("team") }

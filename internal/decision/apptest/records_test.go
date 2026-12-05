@@ -43,7 +43,8 @@ func (Seat) Fields() []z0.Field {
 		z0.String("role").MaxLen(20).Optional(), z0.Decimal("approval_limit", 10, 0).Optional(), z0.Time("valid_until").Optional(),
 		z0.String("delegate").MaxLen(40).Optional(), z0.Time("delegate_ends").Optional()}
 }
-func (Seat) Policy() z0.Rule { return recRule("seat") }
+func (Seat) Indexes() []z0.Index { return []z0.Index{z0.Fields("team_id")} } // the seats of the record's team, read by the tables
+func (Seat) Policy() z0.Rule     { return recRule("seat") }
 
 var recRules sync.Map // resource name -> z0.Rule
 

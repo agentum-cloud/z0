@@ -17,7 +17,7 @@ func tableCatalogue() decision.App {
 	refund := model.Resource{Name: "refund", Plural: "refunds", Fields: []model.Field{fieldOf("amount", model.Int), fieldOf("note", model.String),
 		fieldOf("title", model.String), {Name: "status", Type: model.String, Enum: []string{"new", "paid"}}},
 		Moves: []model.Move{{Name: "approve", Field: "status", To: "paid", From: []string{"new"}}}}
-	approval := model.Resource{Name: "refund_approval", Plural: "refund_approvals", Fields: []model.Field{{Name: "refund_id", Type: model.Ref, Target: "refund"},
+	approval := model.Resource{Name: "refund_approval", Plural: "refund_approvals", Fields: []model.Field{{Name: "refund_id", Type: model.Ref, Target: "refund", Filter: true},
 		fieldOf("refund_version", model.Int)}}
 	return decision.AppOf([]model.Resource{refund, approval})
 }

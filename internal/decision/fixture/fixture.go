@@ -32,6 +32,9 @@ func (Item) Fields() []z0.Field {
 	}
 }
 
+// Indexes makes owner indexed: a table reads the items of the record's owner (`owner eq $record.owner`), refused unindexed.
+func (Item) Indexes() []z0.Index { return []z0.Index{z0.Fields("owner")} }
+
 // Moves has one move, submit: a write the Rule is asked about by its own name.
 func (Item) Moves() []z0.Move { return []z0.Move{z0.MoveTo("submit", "stage", "review").From("draft")} }
 
