@@ -188,6 +188,9 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	if b.ExpiresAt != nil {
 		rec["expires_at"] = b.ExpiresAt
 	}
+	if f := m.spy.Load(); f != nil {
+		(*f)(z0.Request{Resource: "api_key", Op: z0.OpCreate, New: rec, Actor: p.Actor, Kind: p.Kind, Via: p.Via}, p)
+	}
 	rr := create(r, next, rec, minting{digest: hex.EncodeToString(digest), token: tokenID, held: tok.scopes})
 	var refused struct{ Detail string }
 	if rr.Code == http.StatusUnprocessableEntity && json.Unmarshal(rr.Body.Bytes(), &refused) == nil && refused.Detail == minterGone {

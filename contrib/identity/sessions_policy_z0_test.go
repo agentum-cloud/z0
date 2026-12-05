@@ -18,19 +18,17 @@ func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
 	t.Helper()
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	rules := func(res string) z0.Rule {
-		if res == "oauth_grant" {
-			return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-				kind.Store(req.Kind)
-				if say.Load() {
-					return z0.Allow(), nil
-				}
-				return z0.Deny(), nil
-			}
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "")), identity.WithKeyEncryptionKey(kek))
+	r.m.SpyConsent(func(who z0.Principal) { kind.Store(who.Kind) })
+	r.say = func(yes bool) { // the grants' rows: one that allows every action, or none
+		say.Store(yes)
+		if yes {
+			setTable(t, r.pool, "oauth_grant", rowsTable("", allowAllRow))
+		} else {
+			setTable(t, r.pool, "oauth_grant", rowsTable(""))
 		}
-		return ownRules(res)
 	}
-	return newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{z0.WithRules(rules)}, identity.WithKeyEncryptionKey(kek))
+	return r
 }
 
 // Ending a browser session at DELETE {Prefix}/sessions/{id} is asked of the rules like ending a grant, and the kind of the caller is what the
@@ -58,13 +56,13 @@ func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 	if kind.Load() != z0.KindPerson {
 		t.Errorf("the rules were asked for %v", kind.Load())
 	}
-	say.Store(true)
+	r.say(true)
 	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+fam, acc, ""); c != 204 || liveOf() != 0 {
 		t.Errorf("a yes from the rules: %d %v, live %d", c, out, liveOf())
 	}
 
 	// an API login is not a browser session: no question, whatever the rules say
-	say.Store(false)
+	r.say(false)
 	_, second := r.do2(t, "ann@example.com")
 	var other string
 	for _, x := range r.sessions(t, second) {
@@ -91,7 +89,7 @@ func TestTheKindOfTheCallerOfTheAppsRoutesIsLeftToThePolicy(t *testing.T) {
 	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 403 || kind.Load() != z0.KindAgent {
 		t.Fatalf("an agent whose rows say no: %d %v, asked for %v", c, out, kind.Load())
 	}
-	say.Store(true)
+	r.say(true)
 	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 200 {
 		t.Errorf("an agent whose rows say yes: %d %v", c, out)
 	}

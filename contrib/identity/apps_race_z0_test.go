@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"testing"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -17,13 +16,7 @@ import (
 func TestTheAppsRoutesReadTheCallersTokenInTheirTransaction(t *testing.T) {
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	rules := func(res string) z0.Rule {
-		if res == "oauth_grant" {
-			return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-		}
-		return ownRules(res)
-	}
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{z0.WithRules(rules)}, identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	ctx := context.Background()

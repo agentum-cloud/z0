@@ -10,29 +10,37 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // keyRows is the rows of a test that rule the signing keys: reads are allowed, and each of create, rotate, retire as its flag says.
-type keyRows struct{ create, rotate, retire atomic.Bool }
+type keyRows struct {
+	create, rotate, retire flag
+	pool                   *pgxpool.Pool // of the app, once it runs
+}
 
-func (k *keyRows) rules(res string) z0.Rule {
-	if res != "signing_key" {
-		return ownRules(res)
-	}
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		ok := req.Op == z0.OpGet || req.Op == z0.OpList ||
-			req.Op == z0.OpCreate && k.create.Load() || req.Move == "rotate" && k.rotate.Load() || req.Move == "retire" && k.retire.Load()
-		if ok {
-			return z0.Allow(), nil
+// table is the table of signing_key the flags say.
+func (k *keyRows) table() string {
+	actions := []string{`"get"`, `"list"`}
+	for a, f := range map[string]*flag{"create": &k.create, "rotate": &k.rotate, "retire": &k.retire} {
+		if f.Load() {
+			actions = append(actions, `"`+a+`"`)
 		}
-		return z0.Deny(), nil
 	}
+	return rowsTable("", `{"key":"flags","when":{"field":"$request.action","in":[`+strings.Join(actions, ",")+`]},"then":{"effect":"allow"}}`)
+}
+
+// seed is the option of the tables of the app, and puts the table of signing_key in force at each change of a flag once the app runs.
+func (k *keyRows) seed(t *testing.T, extra ...string) []z0.Option {
+	sync := func() { setTable(t, k.pool, "signing_key", k.table()) }
+	k.create.sync, k.rotate.sync, k.retire.sync = sync, sync, sync
+	return ownSeed(append(extra, `{"name":"signing_key","resource":"signing_key","table":`+k.table()+`}`)...)
 }
 
 func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
@@ -40,7 +48,8 @@ func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	rows := &keyRows{}
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{z0.WithRules(rows.rules)}, identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, rows.seed(t, noteTable), identity.WithKeyEncryptionKey(kek))
+	rows.pool = r.pool
 	_, tk := r.user(t, "ann@example.com")
 	return r, rows, s(tk, "access_token")
 }

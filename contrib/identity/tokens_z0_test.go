@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,38 +24,29 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// Note is a resource whose Rule decides on Principal.Scopes as they are: z0 carries the scopes, the rule checks them.
+// Note is a resource whose rows (noteRows) decide on Principal.Scopes as they are: z0 carries the scopes, the rows check them.
 type Note struct{ z0.Schema }
 
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
-func (Note) Policy() z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		p, ok := z0.PrincipalFrom(ctx)
-		if !ok {
-			return z0.Deny(), nil
+
+// Hook is the test's double: it records who writes each note (seen) and, for a note named as a key of makers, makes that user with the
+// request's context.
+func (Note) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		n, _ := rec["name"].(string)
+		if p, ok := z0.PrincipalFrom(ctx); ok && n != "" && req.Op == z0.OpCreate { // who wrote, by the name of the note (see TestKindOfAToken)
+			seen.Store(n, string(p.Kind)+"|"+p.Via+"|"+p.Actor)
 		}
-		if n, _ := req.New["name"].(string); n != "" { // what the Rule saw, by the name of the note (see TestKindOfAToken)
-			seen.Store(n, string(req.Kind)+"|"+req.Via+"|"+req.Actor)
-			if strings.HasPrefix(n, "approve") && req.Kind != z0.KindPerson { // the app's own "only a person approves"
-				return z0.Deny(), nil
-			}
-			if strings.HasPrefix(n, "open") { // a note the Rule lets anyone make: the scopes are then z0's own check (Principal.CheckScopes) alone
-				return z0.Allow(), nil
-			}
+		if m, ok := makers.Load(n); ok {
+			_, err := m.(*identity.Module).CreateUser(ctx, strings.TrimPrefix(n, "mk:"), false)
+			return err
 		}
-		need := "notes:write"
-		if req.Op == z0.OpGet || req.Op == z0.OpList {
-			need = "notes:read"
-		}
-		if !slices.Contains(p.Scopes, need) {
-			return z0.Decision{}, z0.InsufficientScope(need)
-		}
-		return z0.Allow(), nil
+		return nil
 	}
 }
 
-// seen is what the Rule of Note saw of each write: "kind|via|actor", by the name of the note.
-var seen sync.Map
+// seen is who wrote each note: "kind|via|actor", by the name of the note; makers are the modules that make a user for a note "mk:<address>".
+var seen, makers sync.Map
 
 type tokRig struct {
 	pool *pgxpool.Pool
@@ -65,6 +55,7 @@ type tokRig struct {
 	hook atomic.Value // func(): runs after the Verifier accepted a token
 	kind atomic.Value // z0.Kind: when set, the Verifier lowers every token to it (an app's own wrapper that narrows a login)
 	edit atomic.Value // func(z0.Principal) z0.Principal: when set, the Verifier hands the Principal on through it (a verifier of another issuer)
+	say  func(bool)   // policyRig's: the grants' rows say yes or no
 }
 
 func newTokRig(t *testing.T, opts ...identity.Option) *tokRig { return newMailRig(t, nil, opts...) }
@@ -111,7 +102,7 @@ func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 		return p, err
 	}
 	if appOpts == nil {
-		appOpts = []z0.Option{z0.WithRules(ownRules)}
+		appOpts = ownSeed(noteTable)
 	}
 	app, err := z0.New(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer())), appOpts...)...)
 	if err != nil {
@@ -212,7 +203,7 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 		t.Errorf("a key reads: %d %v", c, out)
 	}
 	c, out, hdr := r.do(t, "POST", "/notes", key, `{"name":"b"}`)
-	if c != 403 || out["code"] != "insufficient_scope" || !strings.Contains(hdr.Get("WWW-Authenticate"), `scope="notes:write"`) {
+	if c != 403 || out["code"] != "forbidden" { // ruling S23-2: a key runs no scope check, the rows refuse
 		t.Errorf("a read key writes: %d %v %v", c, out, hdr)
 	}
 	if c, _, _ := r.do(t, "GET", "/mcp", key, ""); c != 401 {
@@ -532,27 +523,15 @@ func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 	}{"default": {nil, 201}, "no cap": {[]identity.Option{identity.WithMaxKeyTTL(0)}, 403}} {
 		t.Run(name, func(t *testing.T) {
 			var seen atomic.Pointer[string]
-			rules := func(resource string) z0.Rule {
-				own := ownRules(resource)
-				if resource != "api_key" {
-					return own
+			noEnd := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"expires_at","eq":null}]},"then":{"effect":"deny"}}`
+			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, noEnd), noteTable), c.opts...)
+			r.m.Spy(func(req z0.Request, _ z0.Principal) {
+				if req.Resource == "api_key" && req.New["expires_at"] != nil {
+					b, _ := json.Marshal(req.New["expires_at"])
+					v := strings.Trim(string(b), `"`)
+					seen.Store(&v)
 				}
-				return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-					if req.Op == z0.OpCreate {
-						if req.New["expires_at"] == nil {
-							return z0.Deny(), nil
-						}
-						b, err := json.Marshal(req.New["expires_at"])
-						v := strings.Trim(string(b), `"`)
-						seen.Store(&v)
-						if err != nil {
-							return z0.Decision{}, err
-						}
-					}
-					return own(ctx, rd, req)
-				}
-			}
-			r := newAppRig(t, nil, nil, []z0.Option{z0.WithRules(rules)}, c.opts...)
+			})
 			_, tk := r.user(t, "ann@example.com")
 			r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, c.want)
 			if c.want != 201 {
@@ -619,7 +598,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			app, err := z0.New(append(r.m.Resources(), Note{}, SettingRow{}),
-				append(r.m.Options(), z0.WithPool(r.pool), z0.WithRules(ownRules), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer()))...)
+				append(append(r.m.Options(), z0.WithPool(r.pool), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())), ownSeed(noteTable)...)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -664,7 +643,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID}}, nil
 	}
-	app, err := z0.New(append(r.m.Resources(), Note{}), append(r.m.Options(), z0.WithPool(r.pool), z0.WithRules(ownRules), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example"))...)
+	app, err := z0.New(append(r.m.Resources(), Note{}), append(append(r.m.Options(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), ownSeed(noteTable)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,7 +678,7 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 		t.Errorf("a weak key reads: %d", c)
 	}
 	c, out, hdr := r.do(t, "PATCH", url, weak, `{"name":"renamed"}`, "If-Match", etag(weak))
-	if c != 403 || out["code"] != "insufficient_scope" || !strings.Contains(hdr.Get("WWW-Authenticate"), `scope="identity:keys"`) {
+	if c != 403 || out["code"] != "forbidden" { // ruling S23-2: a key runs no scope check, the rows refuse
 		t.Errorf("a weak key renames: %d %v %v", c, out, hdr)
 	}
 	if c, _, _ := r.do(t, "DELETE", url, weak, "", "If-Match", etag(weak)); c != 403 {

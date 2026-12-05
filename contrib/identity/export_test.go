@@ -9,11 +9,30 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
+
+// Spy tells f of each question the module puts to the rows itself: a mint's create of api_key (before the write) and a registration's
+// create of oauth_client, with who asks. A test double that counts or watches; the rows alone answer.
+func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
+
+// SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
+func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
+
+type spyConsent struct{ f func(z0.Principal) }
+
+func (s spyConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error) {
+	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience)
+}
+
+func (s spyConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
+	s.f(who)
+	return allowedConsent{}.MayManage(ctx, who, op, grant)
+}
 
 // SignIDToken signs claims as the module signs an ID token: the active key of the first algorithm, typ JWT.
 func (m *Module) SignIDToken(ctx context.Context, claims []byte) (string, error) {

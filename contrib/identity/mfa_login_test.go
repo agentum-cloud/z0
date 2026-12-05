@@ -110,24 +110,16 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	var seen map[string]any
-	rules := func(res string) z0.Rule {
-		if res != "oauth_grant" {
-			return nil
-		}
-		return func(ctx context.Context, _ z0.Reader, _ z0.Request) (z0.Decision, error) {
-			p, _ := z0.PrincipalFrom(ctx)
-			seen = p.Claims
-			return z0.Allow(), nil
-		}
-	}
+	grants := z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`))
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), z0.WithRules(rules), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(m.pool), grants, z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer app.Close()
 	double := m.consent
-	m.consent = allowedConsent{}
+	m.consent = seeingConsent{&seen}
 	defer func() { m.consent = double }()
 	asked := func(method, path, body string) *httptest.ResponseRecorder {
 		seen = nil
@@ -149,6 +141,19 @@ func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.R
 	w := asked("POST", "/consent", form.Encode())
 	asked("GET", accountPath, "") // the person's own grants are asked with the same claims
 	return w
+}
+
+// seeingConsent is the module's asker that keeps the claims each question is put with.
+type seeingConsent struct{ seen *map[string]any }
+
+func (s seeingConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error) {
+	*s.seen = bs.claims()
+	return allowedConsent{}.MayConsent(ctx, bs, c, scopes, audience)
+}
+
+func (s seeingConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
+	*s.seen = who.Claims
+	return allowedConsent{}.MayManage(ctx, who, op, grant)
 }
 
 var mfaPage = regexp.MustCompile(`name="request" value="([^"]+)".*name="challenge" value="(z0mf_[^"]+)"`)

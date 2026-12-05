@@ -36,9 +36,6 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 type Probe struct{ z0.Schema }
 
 func (Probe) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
-func (Probe) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
 
 type rig struct {
 	pool *pgxpool.Pool
@@ -68,7 +65,7 @@ func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identit
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(append(schemas, Probe{}), append(m.Options(), z0.WithPool(pool), z0.WithRules(ownRules), z0.WithAuth(resource, verify, "https://idp.example"))...)
+	app, err := z0.New(append(schemas, Probe{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(userTable, tableOf("probe", "", allowAllRow))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

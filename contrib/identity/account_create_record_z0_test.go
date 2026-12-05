@@ -5,10 +5,8 @@ package identity_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -39,30 +37,10 @@ func is(t *testing.T, what string, p *string, want string) {
 // none), the CLI's AddUser nobody. A row on created_kind then matches a signed-up user.
 func TestAccountCreateRecord(t *testing.T) {
 	t.Parallel()
-	var r *tokRig
-	rules := func(resource string) z0.Rule {
-		switch resource {
-		case "user":
-			return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-				if req.Op == z0.OpGet {
-					return z0.Allow(z0.Eq("created_kind", "person")), nil
-				}
-				return z0.Deny(), nil
-			}
-		case "note": // a create of "mk:<address>" makes that user from the request's context
-			return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-				if n, _ := req.New["name"].(string); strings.HasPrefix(n, "mk:") {
-					if _, err := r.m.CreateUser(ctx, strings.TrimPrefix(n, "mk:"), false); err != nil {
-						return z0.Decision{}, err
-					}
-					return z0.Allow(), nil
-				}
-				return z0.Deny(), nil
-			}
-		}
-		return ownRules(resource)
-	}
-	r = newAppRig(t, nil, nil, []z0.Option{z0.WithRules(rules)})
+	signedUp := `{"key":"signed-up","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"created_kind","eq":"person"}]},"then":{"effect":"allow"}}`
+	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:bob@example.com"}]},"then":{"effect":"allow"}}`
+	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", signedUp), keyTable, tableOf("note", "", mk)))
+	makers.Store("mk:bob@example.com", r.m) // a create of "mk:<address>" makes that user from the request's context (Note's Hook)
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 

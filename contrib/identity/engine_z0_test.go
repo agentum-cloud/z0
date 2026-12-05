@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,68 +16,94 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // keyRules is the rule source of these tests: a WithRules source that rules the keys by the rows an app could write (a person's
 // access token may make a key, an agent may when agents is set, nobody may declare a person) and, besides, the reads and the renames of
 // ownRules.
 type keyRules struct {
-	agents, denyAll, fail atomic.Bool
-	allowWrites           atomic.Bool // the rows allow every update and patch of the actor's own key and user record (the shape of the owner-only row: no fields)
-	allowAll              atomic.Bool // the rows allow every action but a create on the actor's own key (the owner-only row: delete and restore too)
-	allowMint             atomic.Bool // the rows allow every create of a key, whoever asks (a loose row: the code alone limits the minter)
+	agents, denyAll, fail flag
+	allowWrites           flag // the rows allow every update and patch of the actor's own key and user record (the shape of the owner-only row: no fields)
+	allowAll              flag // the rows allow every action but a create on the actor's own key (the owner-only row: delete and restore too)
+	allowMint             flag // the rows allow every create of a key, whoever asks (a loose row: the code alone limits the minter)
 	asked                 atomic.Int32
-	onJudge               atomic.Pointer[func()] // runs once, when a create is judged: the world changes between the dry run and the write
+	onJudge               atomic.Pointer[func()] // runs once, when a create is asked of the rows: the world changes between the dry run and the write
 }
 
-func (k *keyRules) rules(resource string) z0.Rule {
-	if resource == "user" && k.allowWrites.Load() {
-		return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-			if req.Op == z0.OpUpdate || req.Op == z0.OpPatch || req.Op == z0.OpDelete || req.Op == z0.OpRestore {
-				return z0.Allow(z0.Eq("id", req.Actor)), nil
-			}
-			return ownRules("user")(context.Background(), nil, req)
+// tables are the tables of user and api_key the flags say.
+func (k *keyRules) tables() (user, key string) {
+	row := func(key, effect string, when ...string) string {
+		return `{"key":"` + key + `","when":{"all":[` + strings.Join(when, ",") + `]},"then":{"effect":"` + effect + `"}}`
+	}
+	const create, mine = `{"field":"$request.action","eq":"create"}`, `{"field":"created_by","eq":{"ref":"$actor.id"}}`
+	users, keys := []string{ownUserRow}, []string{ownKeyReads, ownKeyWrites}
+	if k.allowWrites.Load() {
+		users = append(users, row("user-writes", "allow", `{"field":"$request.action","in":["update","patch","delete","restore"]}`, `{"field":"id","eq":{"ref":"$actor.id"}}`))
+		keys = append(keys, row("key-writes", "allow", `{"field":"$request.action","in":["update","patch"]}`, mine))
+	}
+	if k.allowAll.Load() {
+		keys = append(keys, row("key-all", "allow", `{"field":"$request.action","ne":"create"}`, mine))
+	}
+	switch {
+	case k.allowMint.Load():
+		keys = append(keys, row("any-mint", "allow", create))
+	default:
+		keys = append(keys, row("no-person-key", "deny", create, `{"field":"kind","eq":"person"}`), row("no-via", "deny", create, `{"field":"$actor.direct","eq":false}`),
+			row("login-mints", "allow", create, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`))
+		if k.denyAll.Load() {
+			keys = append(keys, row("deny-all", "deny", create))
+		}
+		if k.agents.Load() {
+			keys = append(keys, row("agents-mint", "allow", create, `{"field":"$request.kind","eq":"agent"}`))
 		}
 	}
-	if resource != "api_key" {
-		return ownRules(resource)
-	}
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch {
-		case k.allowWrites.Load() && (req.Op == z0.OpUpdate || req.Op == z0.OpPatch):
-			return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-		case k.allowAll.Load() && req.Op != z0.OpCreate:
-			return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-		case req.Op != z0.OpCreate:
-			return ownRules("api_key")(ctx, nil, req)
-		}
-		k.asked.Add(1)
-		if f := k.onJudge.Swap(nil); f != nil {
-			(*f)()
-		}
-		p, _ := z0.PrincipalFrom(ctx)
-		declared, _ := req.New["kind"].(string)
-		switch {
-		case k.fail.Load():
-			return z0.Decision{}, errors.New("the rows cannot be read")
-		case k.allowMint.Load():
-			return z0.Allow(), nil
-		case k.denyAll.Load(), declared == "person", req.Via != "":
-			return z0.Deny(), nil
-		case req.Kind == z0.KindPerson && p.Claims["token_kind"] == "access", req.Kind == z0.KindAgent && k.agents.Load():
-			return z0.Allow(), nil
-		}
-		return z0.Deny(), nil
-	}
+	return rowsTable("", users...), rowsTable("", keys...)
 }
 
-// noRules as the options of newAppRig make an app with no rule at all: its keys and users are closed. A nil list gets ownRules.
+// seed is the option of the tables the flags say, and puts them in force at each change of a flag once the app runs on pool.
+func (k *keyRules) seed(t *testing.T, pool **pgxpool.Pool, extra ...string) []z0.Option {
+	sync := func() {
+		user, key := k.tables()
+		setTable(t, *pool, "user", user)
+		setTable(t, *pool, "api_key", key)
+		if k.fail.Load() { // the rows cannot be read
+			breakTable(t, *pool, "api_key")
+		}
+	}
+	for _, f := range []*flag{&k.agents, &k.denyAll, &k.fail, &k.allowWrites, &k.allowAll, &k.allowMint} {
+		f.sync = sync
+	}
+	user, key := k.tables()
+	return seedOf(append([]string{`{"name":"user","resource":"user","table":` + user + `}`, `{"name":"api_key","resource":"api_key","table":` + key + `}`}, extra...)...)
+}
+
+// noRules as the options of newAppRig make an app with no table at all: its keys and users are closed. A nil list gets ownSeed.
 var noRules = []z0.Option{}
+
+// keyRig is newAppRig on the tables of k; the rig counts the creates of a key asked of the rows (k.asked) and runs k.onJudge at the next one.
+func keyRig(t *testing.T, k *keyRules, send identity.Sender, appOpts ...z0.Option) *tokRig {
+	t.Helper()
+	var pool *pgxpool.Pool
+	r := newAppRig(t, nil, send, append(k.seed(t, &pool, noteTable), appOpts...))
+	pool = r.pool
+	r.m.Spy(func(req z0.Request, _ z0.Principal) {
+		if req.Resource == "api_key" {
+			k.asked.Add(1)
+			if f := k.onJudge.Swap(nil); f != nil {
+				(*f)()
+			}
+		}
+	})
+	return r
+}
 
 func engineRig(t *testing.T, k *keyRules, appOpts ...z0.Option) *tokRig {
 	t.Helper()
-	return newAppRig(t, nil, nil, append([]z0.Option{z0.WithRules(k.rules)}, appOpts...))
+	return keyRig(t, k, nil, appOpts...)
 }
 
 func keyBody(kind string, scopes ...string) string {
@@ -399,7 +424,7 @@ func TestEngineVerificationIsTheModulesOwn(t *testing.T) {
 	k := &keyRules{}
 	k.allowWrites.Store(true)
 	mails := make(inbox, 20)
-	r := newAppRig(t, nil, mails.send, []z0.Option{z0.WithRules(k.rules)})
+	r := keyRig(t, k, mails.send)
 	ch, code := r.signup(t, mails, "ann@example.com", "my own password 1")
 	if c, out := r.login(t, "ann@example.com", "my own password 1"); c != 401 {
 		t.Fatalf("login before the proof: %d %v", c, out)
@@ -477,7 +502,7 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 	k := &keyRules{}
 	k.allowWrites.Store(true)
 	mails := make(inbox, 20)
-	r := newAppRig(t, nil, mails.send, []z0.Option{z0.WithRules(k.rules)})
+	r := keyRig(t, k, mails.send)
 	ch, code := r.signup(t, mails, "ann@example.com", "my own password 1")
 	c, tk := r.prove(t, ch, "ann@example.com", "verify", code, "")
 	if c != 200 {

@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,7 +25,13 @@ type regRig struct {
 	pool *pgxpool.Pool
 	m    *identity.Module
 	srv  *httptest.Server
-	mode atomic.Value // "": no row (refuses), "open": anyone signed in (a Go rule admits no visitor's write), "person": a person only
+	mode value // "": no row (refuses), "open": the allow-all row, "person": a person only
+}
+
+// clientRows are the rows of oauth_client for each mode.
+var clientRows = map[any]string{
+	"open":   rowsTable("", allowAllRow),
+	"person": rowsTable("", `{"key":"person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`),
 }
 
 func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
@@ -42,25 +47,17 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	t.Cleanup(m.Close)
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
-	rules := func(res string) z0.Rule {
-		if res != "oauth_client" {
-			return ownRules(res)
-		}
-		return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-			switch r.mode.Load() {
-			case "open":
-				return z0.Allow(), nil
-			case "person":
-				if req.Kind == z0.KindPerson && req.Op == z0.OpCreate {
-					return z0.Allow(), nil
-				}
-			}
-			return z0.Deny(), nil
-		}
-	}
-	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithRules(rules))...)
+	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())),
+		ownSeed(tableOf("oauth_grant", ""), tableOf("oauth_client", ""))...)...)
 	if err != nil {
 		t.Fatal(err)
+	}
+	r.mode.sync = func() {
+		tb, ok := clientRows[r.mode.Load()]
+		if !ok {
+			tb = rowsTable("")
+		}
+		setTable(t, pool, "oauth_client", tb)
 	}
 	t.Cleanup(app.Close)
 	r.srv = httptest.NewServer(app)
@@ -79,13 +76,7 @@ const grantsTable = `{"name":"grants","resource":"oauth_grant","table":{"hit":"P
 // oauth_client given and the tables more (WithSeed), with no Go rule: a visitor's write is admitted only by a row.
 func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...string) *regRig {
 	t.Helper()
-	pool := identity.NewDB(t, nil)
-	// the seed logs to the operator log, which the module's own schema (testdata/schema.sql, an app without WithSeed) has not
-	if _, err := pool.Exec(context.Background(), `CREATE TABLE "z0_operator_log" ("id" uuid NOT NULL, "at" timestamptz NOT NULL, "actor" text NOT NULL,
-		"kind" text NOT NULL, "action" text NOT NULL, "key" text NOT NULL, "old_digest" text NULL, "new_digest" text NULL, "reason" text NOT NULL,
-		"request_id" text NULL, PRIMARY KEY ("id")); CREATE INDEX "z0_operator_log_at_idx" ON "z0_operator_log" ("at", "id")`); err != nil {
-		t.Fatal(err)
-	}
+	pool := identity.NewDB(t, nil) // its schema has the operator log the seed writes to
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}

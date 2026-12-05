@@ -83,6 +83,9 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 		}
 		rec["post_logout_redirect_uris"] = l
 	}
+	if f := m.spy.Load(); f != nil {
+		(*f)(z0.Request{Resource: "oauth_client", Op: z0.OpCreate, New: rec, Actor: who.Actor, Kind: who.Kind}, who)
+	}
 	switch err := z0.Allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpCreate, New: rec}, who); {
 	case err == nil:
 	case errors.Is(err, z0.ErrForbidden):

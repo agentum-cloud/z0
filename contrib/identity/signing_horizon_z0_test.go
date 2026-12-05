@@ -73,10 +73,10 @@ func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	rows := &keyRows{}
+	rows := &keyRows{pool: pool}
 	rows.create.Store(true)
 	app, err := z0.New(append(m.Resources(), Note{}, SettingRow{}),
-		append(m.Options(), z0.WithPool(pool), z0.WithRules(rows.rules), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer()))...)
+		append(append(m.Options(), z0.WithPool(pool), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer())), rows.seed(t, noteTable)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

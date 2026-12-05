@@ -40,7 +40,7 @@ func newStoredRig(t *testing.T, edit func(*identity.Config), send identity.Sende
 	}
 	t.Cleanup(m.Close)
 	app, err := z0.New(append(m.Resources(), Note{}, SettingRow{}),
-		append(m.Options(), z0.WithPool(pool), z0.WithRules(ownRules), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer()))...)
+		append(append(m.Options(), z0.WithPool(pool), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
