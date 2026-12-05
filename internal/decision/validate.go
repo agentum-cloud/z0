@@ -240,12 +240,9 @@ func isNullTest(n condition.Node) bool {
 	return (n.Op == model.Eq || n.Op == model.Ne) && len(n.Vals) == 1 && n.Vals[0].Kind == condition.Nil
 }
 
-// nullable says the column name of r can hold NULL: a system column that may, or an Optional field with no Default (a create and an
-// update give the Default for a null, and a patch keeps the stored value).
+// nullable says the column name of r can hold NULL: a system column that may, or an Optional field, with a Default or not (a patch can
+// still set it to null); only a field that is not Optional (NOT NULL) is never NULL.
 func nullable(r model.Resource, name string) bool {
-	if f, ok := r.Field(name); ok && f.Default != nil {
-		return false
-	}
 	for _, c := range r.Columns() {
 		if c.Name == name {
 			return c.Null

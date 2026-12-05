@@ -28,7 +28,7 @@ type (
 func (Document) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
 func (Document) Edges() []z0.Edge   { return []z0.Edge{z0.To("department", Department{})} }
 func (Share) Fields() []z0.Field {
-	return []z0.Field{z0.String("user").MaxLen(100).Optional().Filter()}
+	return []z0.Field{z0.String("user").MaxLen(100).Optional().Filter(), z0.Enum("level").Values("view", "edit").Default("view").Optional()}
 }
 func (Share) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("document", Document{}), z0.To("department", Department{}).Optional()}
@@ -40,7 +40,7 @@ func (Department) Edges() []z0.Edge {
 }
 
 func (Membership) Fields() []z0.Field {
-	return []z0.Field{z0.String("user").MaxLen(100).Filter(), z0.Enum("role").Values("member", "lead", "manager").Default("member").Optional()}
+	return []z0.Field{z0.String("user").MaxLen(100).Filter(), z0.Enum("role").Values("member", "lead", "manager").Default("member")}
 }
 func (Membership) Edges() []z0.Edge       { return []z0.Edge{z0.To("department", Department{})} }
 func (Membership) Indexes() []z0.Index    { return []z0.Index{z0.Unique("user", "department")} }
@@ -146,6 +146,10 @@ func TestANullNoSiblingDecidesIsWarnedAtSave(t *testing.T) {
 	agent := `{"field":"created_via","ne":{"ref":"$actor.id"}}`
 	if ws := nulls("document", table("deny", agent)); len(ws) != 1 || ws[0].Pointer != "/rows/1/when" {
 		t.Fatalf("a deny row on created_via: want one null_unguarded at /rows/1/when, got %+v", ws)
+	}
+	// an Optional field with a Default can still be NULL (a patch sets it null); only a field that is not Optional is never NULL
+	if ws := nulls("share", table("deny", `{"field":"level","ne":"edit"}`)); len(ws) != 1 || !strings.Contains(ws[0].Detail, "level") {
+		t.Fatalf("a deny row on share.level (Optional, Default view): want one null_unguarded, got %+v", ws)
 	}
 	for name, c := range map[string]struct{ effect, when string }{
 		"an allow row":           {"allow", agent},
