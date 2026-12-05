@@ -236,11 +236,13 @@ func TestListsAreBoundedAndDeclared(t *testing.T) {
 			t.Errorf("want %q: %v", want, err)
 		}
 	}
-	var rows []string
-	for i := range 5 { // each row reads the path and the values it starts from
-		rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listsAct+`{"field":"team_id","in":{"ref":"$input.teams"}}`))
+	// 16 values and a path, each a read of the record judged: one past core's 16 (a read of the caller alone, as my_teams, adds none)
+	inputs, rows := []string{upIn}, []string{rowJSON("up", "allow", listsAct+`{"field":"folder_id","in":{"ref":"$input.up"}}`)}
+	for i := range 16 {
+		inputs = append(inputs, fmt.Sprintf(`{"name":"v%d","value":{"values":{"resource":"share","field":"folder_id","where":{"all":[{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"who","eq":"w%d"}]}}}}`, i, i))
+		rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listsAct+fmt.Sprintf(`{"field":"folder_id","in":{"ref":"$input.v%d"}}`, i)))
 	}
-	check(tableJSON(`"inputs":[`+myTeamsIn+`,`+teamsIn+`],`, rows...), "read 10 aggregates")
+	check(tableJSON(`"inputs":[`+strings.Join(inputs, ",")+`],`, rows...), "16 aggregates")
 	for res, want := range map[string]string{"nothing": "no resource"} {
 		for _, value := range []string{
 			`{"values":{"resource":"` + res + `","field":"id"}}`,

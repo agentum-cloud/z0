@@ -91,10 +91,13 @@ func scopeOf(as, ds []match, changed []string) (f model.Cond, all, ok, given boo
 
 // Worst is what the scope of a request that asks action costs at most, counted by core ([model.Resource.ScopeCount]): the rows bound as
 // Gather binds them with the action alone known and every other fact NULL (a row FALSE then is FALSE for every such request; a NULL keeps
-// at least the nodes a TRUE or a FALSE leaves, as they fold away), every row not FALSE kept, and an update or a patch that changes every
-// field the allow rows kept list (one copy of a row per distinct group). err is why core refuses that tree.
+// at least the nodes a TRUE or a FALSE leaves, as they fold away, and Env.Worst keeps a group of NULLs a group), every row not FALSE kept.
+// An update or a patch is counted for the three shapes permitted gives a write: one that changes nothing (every allow row), one that changes
+// every field the kept allow rows list (one copy of a row per distinct group), and one that changes a field no row lists too (the rows
+// without a list); the most of each. err is why core refuses a tree.
 func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 	env := Facts{}.env(p.res)
+	env.Worst = true
 	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": action}}
 	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields}
 	var as, ds []match
@@ -121,16 +124,28 @@ func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 			changed = append(changed, r.then.Fields...)
 		}
 	}
-	slices.Sort(changed)
-	f, all, ok, _ := scopeOf(as, ds, slices.Compact(changed))
-	if !ok || all {
-		return 0, 0, nil
+	writes := [][]string{nil}
+	if action == string(model.OpUpdate) || action == string(model.OpPatch) {
+		slices.Sort(changed)
+		changed = slices.Compact(changed)
+		writes = append(writes, changed, append(slices.Clone(changed), "")) // "" is a field no row lists
 	}
 	res := p.res
 	if res.Peers == nil { // a resource read alone: its peers are the app's
 		res.Peers = p.cat.Resources
 	}
-	return res.ScopeCount([]model.Cond{f})
+	for _, changed := range writes {
+		f, all, ok, _ := scopeOf(as, ds, changed)
+		if !ok || all {
+			continue
+		}
+		n, a, err := res.ScopeCount([]model.Cond{f})
+		if err != nil {
+			return n, a, err
+		}
+		nodes, aggs = max(nodes, n), max(aggs, a)
+	}
+	return nodes, aggs, nil
 }
 
 // bind is the condition of the row r bound in env, with the inputs of its table.

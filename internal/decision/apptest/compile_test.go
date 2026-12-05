@@ -280,12 +280,12 @@ func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
 		t.Fatalf("exists on an allow row: %v %+v %v", healthOf(c), tr, err)
 	}
 	var rows []string
-	for i := range 40 {
-		rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listAll))
+	for i := range 41 { // an all (1) of an any (1) of 6 atoms each: 1 + 41*8 = 329 conditions for list
+		rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listAll+`,{"any":[`+strings.TrimSuffix(strings.Repeat(`{"field":"amount","gt":0},`, 6), ",")+`]}`))
 	}
 	many := tableJSON("", rows...)
 	if c := decision.PlanOf(w0(t).cat, "item", []byte(many)); len(healthOf(c)) == 0 {
-		t.Fatal("40 rows compile to more than 64 conditions")
+		t.Fatal("41 rows compile to more than 327 conditions")
 	}
 }
 

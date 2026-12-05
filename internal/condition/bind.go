@@ -66,6 +66,9 @@ type Env struct {
 	Slots map[string]Slot
 	// Inputs are the named values "$input.x" reads, in order; a declared slot "input" (a flow's) is read instead.
 	Inputs []Input
+	// Worst keeps an all or an any whose members are NULLs only as a group, where a bind folds it to one NULL: a fact left NULL by a count
+	// at save is an open atom of some request, so the save's tree is never smaller than a request's. Only the save's count sets it.
+	Worst bool
 }
 
 var typeOfKind = func() map[string]model.Type {
@@ -123,7 +126,7 @@ func (n Node) Bind(env Env) (model.Cond, error) {
 	if env.At.IsZero() {
 		return model.Cond{}, errors.New("condition: the environment has no instant")
 	}
-	w := walker{slots: env.Slots, at: env.At}
+	w := walker{slots: env.Slots, at: env.At, worst: env.Worst}
 	w.define(env.Inputs)
 	c := w.node(n, Subject)
 	if err := w.f.err(); err != nil {
@@ -137,6 +140,7 @@ type walker struct {
 	f     faults
 	slots map[string]Slot
 	check bool
+	worst bool // Env.Worst
 	at    time.Time
 
 	declared map[string]bool    // the names of the inputs
@@ -152,7 +156,15 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 		w.f.push(string(n.Op))
 		subs := w.subs(n.Subs, ctx)
 		w.f.pop()
-		return model.Fold(n.Op, subs...)
+		c := model.Fold(n.Op, subs...)
+		if t, ok := model.ConstOf(c); w.worst && ok && t == model.TriUnknown { // NULLs and units only: the NULLs stay a group
+			nulls := slices.DeleteFunc(subs, func(s model.Cond) bool { v, _ := model.ConstOf(s); return v != model.TriUnknown })
+			if n.Op == model.All {
+				return model.CondAll(nulls...)
+			}
+			return model.CondAny(nulls...)
+		}
+		return c
 	}
 	if ctx == Subject && w.slots[Subject].Rec != nil && w.hasRecord() && !strings.HasPrefix(n.Field, "$") { // the record in hand: its field is $record.f, a constant
 		n.Field = "$" + RecordSlot + "." + n.Field

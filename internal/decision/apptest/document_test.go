@@ -184,8 +184,8 @@ func TestDocumentBoundsAreRefusedAtSave(t *testing.T) {
 	}
 	row := `{"key":"r%d","then":{"effect":"allow"}}`
 	refused(t, golden(n(65, row)), cat, decision.FaultTooMany, "/rows")
-	// 20 rows of 3 atoms: 20*4+2 = 82 conditions
-	wide := `{"key":"r%d","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},{"field":"rush","eq":true}]},"then":{"effect":"allow"}}`
+	// 20 rows of an all of the kind (unknown at save: NULL) and an any of 30 atoms: 1 + 20*33 = 661 conditions for get, past 327
+	wide := `{"key":"r%d","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},` + rushAny(30) + `]},"then":{"effect":"allow"}}`
 	refused(t, golden(n(20, wide)), cat, decision.FaultTooMany, "/rows")
 	refused(t, replace(`"key":"own"`, `"key":"`+strings.Repeat("x", decision.MaxDocument)+`"`), cat, decision.FaultTooLong, "")
 }
@@ -228,18 +228,24 @@ func TestDocumentAnEffectIsRequired(t *testing.T) {
 
 func TestDocumentTheConditionBoundIsExact(t *testing.T) {
 	cat := catalogue(t)
-	n := func(k int) string {
+	row := `{"key":"%s","when":{"all":[{"field":"$request.action","in":["get","list"]},%s]},"then":{"effect":"allow"}}`
+	n := func(k int) string { // five rows of an all (1) of an any (1) of 60 atoms, and one of k; the action folds away
 		var s []string
-		for i := range k {
-			s = append(s, fmt.Sprintf(`{"key":"r%d","when":{"all":[{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`, i))
+		for i := range 5 {
+			s = append(s, fmt.Sprintf(row, fmt.Sprintf("r%d", i), rushAny(60)))
 		}
-		return "[" + strings.Join(s, ",") + "]"
+		return "[" + strings.Join(append(s, fmt.Sprintf(row, "last", rushAny(k))), ",") + "]"
 	}
-	err := checkOnly(cat, "order", golden(n(31))) // 31 rows of 2 conditions, the Any and the Unless: 64
+	err := checkOnly(cat, "order", golden(n(14))) // the any of the rows: 1 + 5*62 + 16 = 327
 	if err != nil {
-		t.Fatalf("64 conditions are within the bound: %v", err)
+		t.Fatalf("327 conditions are within the bound: %v", err)
 	}
-	refused(t, golden(n(32)), cat, decision.FaultTooMany, "/rows")
+	refused(t, golden(n(15)), cat, decision.FaultTooMany, "/rows")
+}
+
+// rushAny is an any of k atoms on rush.
+func rushAny(k int) string {
+	return `{"any":[` + strings.TrimSuffix(strings.Repeat(`{"field":"rush","eq":true},`, k), ",") + `]}`
 }
 
 func TestDocumentARequestAnonymousFieldTakesABoolean(t *testing.T) {

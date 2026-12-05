@@ -1,0 +1,20 @@
+{"hit": "PRIORITY",
+ "inputs": [
+  {"name": "dept", "value": {"values": {"resource": "refund", "field": "department_id", "where": {"field": "id", "eq": {"ref": "$record.refund_id"}}}}},
+  {"name": "up", "value": {"path": {"resource": "department", "edge": "parent_id", "from": {"ref": "$input.dept"}}}},
+  {"name": "roles", "value": {"values": {"resource": "membership", "field": "role", "where": {"all": [{"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "department_id", "in": {"ref": "$input.up"}}]}}}},
+  {"name": "limit", "value": {"max": {"resource": "approval_limit", "field": "amount", "where": {"all": [{"field": "department_id", "in": {"ref": "$input.dept"}}, {"field": "role", "in": {"ref": "$input.roles"}}]}}}},
+  {"name": "amount", "value": {"max": {"resource": "refund", "field": "amount", "where": {"field": "id", "eq": {"ref": "$record.refund_id"}}}}},
+  {"name": "own", "value": {"count": {"resource": "refund", "where": {"all": [{"field": "id", "eq": {"ref": "$record.refund_id"}}, {"any": [{"field": "created_by", "eq": {"ref": "$actor.id"}}, {"all": [{"field": "created_via", "ne": null}, {"field": "created_via", "eq": {"ref": "$actor.id"}}]}]}]}}}},
+  {"name": "mine", "value": {"count": {"resource": "refund_approval", "where": {"all": [{"field": "refund_id", "eq": {"ref": "$record.refund_id"}}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}}},
+  {"name": "over", "value": {"count": {"resource": "membership", "where": {"all": [{"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "role", "eq": "manager"}, {"field": "department_id", "in": {"ref": "$input.up"}}]}}}}],
+ "outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}],
+ "default": {"effect": "deny"},
+ "rows": [
+  {"key": "within-limit", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"field": "$input.limit", "gte": {"ref": "$input.amount"}}]}, "then": {"effect": "allow"}},
+  {"key": "managers-above-read", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.over", "gte": 1}]}, "then": {"effect": "allow"}},
+  {"key": "own-approvals-read", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}},
+  {"key": "nobody-approves-own", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"field": "$input.own", "gte": 1}]}, "then": {"effect": "deny"}},
+  {"key": "once-each", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"field": "$input.mine", "gte": 1}]}, "then": {"effect": "deny"}},
+  {"key": "amount-is-not-what-you-saw", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"field": "amount", "ne": {"ref": "$input.amount"}}]}, "then": {"effect": "deny"}},
+  {"key": "over-your-limit", "when": {"all": [{"field": "$request.action", "in": ["create"]}, {"field": "$input.limit", "lt": {"ref": "$input.amount"}}]}, "then": {"effect": "deny"}}]}
