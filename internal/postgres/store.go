@@ -156,13 +156,6 @@ func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 	return s.run(ctx, func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx, write: true}) })
 }
 
-// Raw runs fn in one SERIALIZABLE transaction of the retry rule of Do, with the pgx transaction itself and the way to append a row of
-// the operator log in it: the seed and the break-glass of a module, which write with SQL of their own. fn runs again from the start on a
-// serialization failure, so it must not keep what it did.
-func (s *Store) Raw(ctx context.Context, fn func(tx pgx.Tx, log func(model.OperatorLogRow) error) error) error {
-	return s.run(ctx, func(tx pgx.Tx) error { return fn(tx, (&pgTx{ctx: ctx, s: s, q: tx, write: true}).AppendOperatorLog) })
-}
-
 // View runs fn in one read-only REPEATABLE READ transaction, so every read of fn sees the same snapshot and a
 // write fails in the database as well as in pgTx. It takes no SIREAD locks, so the read-only anomaly of
 // SERIALIZABLE writers stays possible; SERIALIZABLE READ ONLY DEFERRABLE would close it at the price of waiting.

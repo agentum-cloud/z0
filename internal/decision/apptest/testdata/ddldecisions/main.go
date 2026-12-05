@@ -26,5 +26,5 @@ func (RefundApproval) Fields() []z0.Field { return []z0.Field{z0.Int("refund_ver
 func (RefundApproval) Edges() []z0.Edge { return []z0.Edge{z0.To("refund", Refund{})} }
 
 func main() {
-	z0.Run([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithDecisionTables(nil, ""))
+	z0.Run([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithDecisionTables(nil))
 }

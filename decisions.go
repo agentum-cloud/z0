@@ -9,8 +9,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/jackc/pgx/v5"
-
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -82,17 +80,17 @@ func (decisionApproval) Edges() []Edge {
 var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}}
 
 // WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental, until contrib/policy is gone): at start,
-// while the app has no decision, the first tables of the three decision resources for the actor ids owners (empty ids are dropped) and
-// the app's own of the file seedFile ("" for none); `policy force-activate -reason TEXT seed`, which puts the first tables back; POST
+// while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
+// dropped) and those of [WithSeed]; `policy force-activate -reason TEXT seed`, which puts the same tables back; POST
 // /decisions/{id}/evaluate; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
-func WithDecisionTables(owners []string, seedFile string, scopes ...string) Option {
+func WithDecisionTables(owners []string, scopes ...string) Option {
 	return func(c *config) {
 		for _, id := range owners {
 			if strings.TrimSpace(id) != "" { // the actor id of nobody is empty: it owns nothing
 				c.decisions.Owners = append(c.decisions.Owners, id)
 			}
 		}
-		c.decisions.SeedFile, c.decisions.Tables = seedFile, true
+		c.decisions.Tables = true
 		for _, sc := range scopes {
 			if sc == "" || len(sc) > 255 || strings.ContainsFunc(sc, unicode.IsSpace) {
 				c.decisionsErr = fmt.Errorf("WithDecisionTables: %q is not a scope name (one word of at most 255 bytes)", sc)
@@ -102,8 +100,15 @@ func WithDecisionTables(owners []string, seedFile string, scopes ...string) Opti
 	}
 }
 
+// WithSeed gives the app's own first permission tables (Experimental), put in force beside core's by the seed of [WithDecisionTables],
+// which it implies: data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources. A table that
+// does not check stops the start.
+func WithSeed(data []byte) Option {
+	return func(c *config) { c.decisions.Seed, c.decisions.Tables = data, true }
+}
+
 // judged is rs with core's judge: the hooks of the three decision resources, and the judge as the rule source unless the app gives one
-// ([WithRules]); with [WithDecisionTables] also the startup, the force-activate, the evaluate route and its entry of the judge.
+// ([WithRules]); with [WithDecisionTables] also the evaluate route and its entry of the judge.
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	j := dec.New(rs, dec.Core{
 		Credential: func(ctx context.Context) (dec.Credential, bool) {
@@ -131,12 +136,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		c.rules = j.Rules
 	}
 	if c.decisions.Tables {
-		start, force, routes, docs := j.Wiring()
-		c.startup = start
-		c.force = func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) {
-			e, err := force(ctx, tx, version, reason)
-			return OperatorEntry(e), err
-		}
+		routes, docs := j.Wiring()
 		c.mw = append(c.mw, routes)
 		WithDocs(docs)(c)
 	}

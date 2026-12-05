@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -44,12 +43,8 @@ func newFlowTables(t *testing.T, without ...string) *fwApp {
 		}
 	}
 	seed, _ := json.Marshal(mine)
-	file := filepath.Join(t.TempDir(), "seed.json")
-	if err := os.WriteFile(file, seed, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("Z0_SCHEMA_CHECK", "warn")
-	schemas, opts, err := decisions([]z0.Interface{FlowVersion{}, FlowTask{}}, withOwners("ann"), withSeedFile(file))
+	schemas, opts, err := decisions([]z0.Interface{FlowVersion{}, FlowTask{}}, withOwners("ann"), withSeed(seed))
 	if err != nil {
 		t.Fatal(err)
 	}

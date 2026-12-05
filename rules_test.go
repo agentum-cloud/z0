@@ -5,13 +5,10 @@ package z0
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5"
 )
 
 func engineAllow(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
@@ -105,74 +102,33 @@ func TestEngineTheStartProbeAsksTheSource(t *testing.T) {
 func TestEngineForceActivateCommand(t *testing.T) {
 	schemas := []Interface{Alpha{}}
 	var o, e syncBuffer
-	stub := func(context.Context, pgx.Tx, string, string) (OperatorEntry, error) {
-		return OperatorEntry{Action: "policy.force_activate", Key: "v1", NewDigest: strings.Repeat("a", 64)}, nil
-	}
-	failing := func(context.Context, pgx.Tx, string, string) (OperatorEntry, error) {
-		return OperatorEntry{}, errors.New("not checked")
-	}
+	stub := WithDecisionTables([]string{"ann"})
 	for name, c := range map[string]struct {
 		opts []Option
 		args []string
 	}{
-		"no module":         {[]Option{WithRules(engineSource)}, []string{"-reason", "ops", "v1"}},
-		"no reason":         {[]Option{WithForceActivate(stub)}, []string{"v1"}},
-		"a blank reason":    {[]Option{WithForceActivate(stub)}, []string{"-reason", "  ", "v1"}},
-		"a memory store":    {[]Option{WithForceActivate(stub), InMemory()}, []string{"-reason", "ops", "v1"}},
-		"no version at all": {[]Option{WithForceActivate(stub)}, []string{"-reason", "ops"}},
+		"no module":         {[]Option{WithRules(engineSource)}, []string{"-reason", "ops", "seed"}},
+		"no reason":         {[]Option{stub}, []string{"seed"}},
+		"a blank reason":    {[]Option{stub}, []string{"-reason", "  ", "seed"}},
+		"a memory store":    {[]Option{stub, InMemory()}, []string{"-reason", "ops", "seed"}},
+		"no version at all": {[]Option{stub}, []string{"-reason", "ops"}},
 	} {
 		if code := run(context.Background(), append([]string{"policy", "force-activate"}, c.args...), envOf("DATABASE_URL", "postgres://nobody@127.0.0.1:1/x"), nil, &o, &e, schemas, c.opts...); code != 2 {
 			t.Errorf("%s: exit %d, want 2 (%s)", name, code, e.String())
 		}
 	}
 	u := scratch(t)
-	withLog := []Option{WithForceActivate(stub), quick}
+	withLog := []Option{stub, quick}
 	var ddl, ee syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &ddl, &ee, schemas, withLog...); code != 0 {
 		t.Fatal(ee.String())
 	}
 	exec(t, u, ddl.String())
-	code, out, errs := do2(t, envOf("DATABASE_URL", u), schemas, withLog, "policy", "force-activate", "-reason", "nobody can decide", "v1")
+	code, out, errs := do2(t, envOf("DATABASE_URL", u), schemas, withLog, "policy", "force-activate", "-reason", "nobody can decide", "seed")
 	if code != 0 || !strings.Contains(out, "logged") || logCount(t, u) != 1 {
 		t.Fatalf("force-activate: %d %q %q, rows %d", code, out, errs, logCount(t, u))
 	}
-	if code, _, _ = do2(t, envOf("DATABASE_URL", u), schemas, []Option{WithForceActivate(failing), quick}, "policy", "force-activate", "-reason", "x", "v2"); code != 1 || logCount(t, u) != 1 {
+	if code, _, _ = do2(t, envOf("DATABASE_URL", u), schemas, withLog, "policy", "force-activate", "-reason", "x", "v2"); code != 1 || logCount(t, u) != 1 {
 		t.Fatalf("a failed force wrote a row or exited %d", code)
 	}
-}
-
-// The startup function runs once at start in a transaction over PostgreSQL, an error of it stops the start, and over the memory store it
-// is not run.
-func TestEngineStartupRunsOnceAtStartOverPostgreSQL(t *testing.T) {
-	schemas := []Interface{Alpha{}}
-	u := scratch(t)
-	var ddl, e syncBuffer
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &ddl, &e, schemas, quick); code != 0 {
-		t.Fatal(e.String())
-	}
-	exec(t, u, ddl.String())
-	t.Setenv("DATABASE_URL", u)
-	calls := 0
-	a, err := New(schemas, quick, WithStartup(func(ctx context.Context, tx pgx.Tx) error {
-		calls++
-		_, err := tx.Exec(ctx, `SELECT 1`)
-		return err
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.Close()
-	if calls != 1 {
-		t.Fatalf("the startup ran %d times", calls)
-	}
-	if a, err = New(schemas, quick, WithStartup(func(context.Context, pgx.Tx) error { return errors.New("no seed") })); err == nil {
-		a.Close()
-		t.Fatal("a failed startup did not stop the start")
-	}
-	t.Setenv("DATABASE_URL", "")
-	m, err := New(schemas, InMemory(), WithStartup(func(context.Context, pgx.Tx) error { return errors.New("never") }))
-	if err != nil {
-		t.Fatalf("the memory store ran the startup: %v", err)
-	}
-	m.Close()
 }

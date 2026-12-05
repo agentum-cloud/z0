@@ -155,13 +155,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err != nil {
 		return nil, err
 	}
-	if err := c.runStartup(ctx, store); err != nil {
-		closeStore()
-		return nil, err
-	}
-	if c.decisions.Tables { // after the seed: every resource no table in force rules is closed, whatever its Go Policy
+	if c.decisions.Tables { // the seed, then every resource no table in force rules is closed, whatever its Go Policy
 		var names []string
-		if err := store.View(ctx, func(tx model.Tx) (err error) { names, err = c.judge.Untabled(tx); return err }); err != nil {
+		sctx := model.WithRequestID(model.WithAt(ctx), model.NewID())
+		if err := store.Do(sctx, func(tx model.Tx) (err error) { names, err = c.judge.Start(sctx, tx); return err }); err != nil {
 			closeStore()
 			return nil, err
 		}

@@ -24,7 +24,7 @@ func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Jud
 // appOf is the app a table of schemas is checked against, with the scopes a module declares: the resources z0.New makes of schemas,
 // core's three decision resources among them.
 func appOf(schemas []z0.Interface, scopes ...string) (decision.App, error) {
-	app, j, err := assemble(schemas, z0.InMemory(), z0.WithDecisionTables(nil, "", scopes...))
+	app, j, err := assemble(schemas, z0.InMemory(), z0.WithDecisionTables(nil, scopes...))
 	if app != nil {
 		app.Close()
 	}
@@ -44,13 +44,13 @@ func withOwners(ids ...string) tablesOption {
 	return func(o *decision.Options) { o.Owners = append(o.Owners, ids...) }
 }
 
-func withSeedFile(path string) tablesOption { return func(o *decision.Options) { o.SeedFile = path } }
+func withSeed(data []byte) tablesOption { return func(o *decision.Options) { o.Seed = data } }
 
-// decisions is what contrib/policy.Decisions does: the schemas as they are and the option of [z0.WithDecisionTables].
+// decisions is what contrib/policy.Decisions does: the schemas as they are and the option of [z0.WithDecisionTables], with [z0.WithSeed].
 func decisions(app []z0.Interface, opts ...tablesOption) ([]z0.Interface, []z0.Option, error) {
 	var o decision.Options
 	for _, f := range opts {
 		f(&o)
 	}
-	return app, []z0.Option{z0.WithDecisionTables(o.Owners, o.SeedFile, o.Scopes...)}, nil
+	return app, []z0.Option{z0.WithDecisionTables(o.Owners, o.Scopes...), z0.WithSeed(o.Seed)}, nil
 }

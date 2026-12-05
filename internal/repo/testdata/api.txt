@@ -366,8 +366,6 @@ type Operation struct {
 
 func Operations(schemas []Interface) ([]Operation, error)
 
-type OperatorEntry struct{ Action, Key, OldDigest, NewDigest string }
-
 type Option func(*config)
 
 func ParseCondition(data []byte) (Condition, error)
@@ -512,11 +510,9 @@ func WithBasePath(path string) Option
 
 func WithCrossOrigin(paths ...string) Option
 
-func WithDecisionTables(owners []string, seedFile string, scopes ...string) Option
+func WithDecisionTables(owners []string, scopes ...string) Option
 
 func WithDocs(fragment []byte) Option
-
-func WithForceActivate(f func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error)) Option
 
 func WithHandler(h Handler) Option
 
@@ -536,11 +532,11 @@ func WithResourceScopes(scopes ...string) Option
 
 func WithRules(rules func(resource string) Rule) Option
 
+func WithSeed(data []byte) Option
+
 func WithSettings(ss ...AnySetting) Option
 
 func WithSettingsResource(name string) Option
-
-func WithStartup(f func(ctx context.Context, tx pgx.Tx) error) Option
 
 func WithStorage(s Storage) Option
 

@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/jackc/pgx/v5"
 )
 
 // The codes of a refusal of [z0.Refuse], and the row it names when no row of the table refused.
@@ -69,29 +68,29 @@ type Core struct {
 }
 
 // Options are what the app gives the judge beyond its resources: whether it wires the decision tables, the ids the first tables let
-// manage them, the app's seed file, and the scopes no operation names.
+// manage them, the app's own first tables (the form of seeds/decisions.json), and the scopes no operation names.
 type Options struct {
-	Tables   bool
-	Owners   []string
-	SeedFile string
-	Scopes   []string
+	Tables bool
+	Owners []string
+	Seed   []byte
+	Scopes []string
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
 // request, decides; with none, [ErrUngoverned].
 type Judge struct {
-	cat      App
-	core     Core
-	tables   bool
-	owners   []string
-	seedFile string
-	mu       sync.Mutex
-	seen     map[string]compiledTable // by resource
+	cat    App
+	core   Core
+	tables bool
+	owners []string
+	seed   []byte
+	mu     sync.Mutex
+	seen   map[string]compiledTable // by resource
 }
 
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, core Core, o Options) *Judge {
-	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, tables: o.Tables, owners: o.Owners, seedFile: o.SeedFile}
+	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, tables: o.Tables, owners: o.Owners, seed: o.Seed}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
@@ -330,8 +329,9 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	return rowDefault, codeForbidden, nil
 }
 
-// Untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed.
-func (j *Judge) Untabled(tx model.Tx) ([]string, error) {
+// untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed. It
+// compiles each table in force.
+func (j *Judge) untabled(tx model.Tx) ([]string, error) {
 	var out []string
 	for name := range j.cat.Resources {
 		ds, err := tx.List(ResDecision, model.Query{Filters: []model.Where{{Field: "resource", Type: model.String, Cmp: model.Eq, Value: name}},
@@ -346,7 +346,9 @@ func (j *Judge) Untabled(tx model.Tx) ([]string, error) {
 				if err != nil {
 					return nil, err
 				}
-				in = found && v["status"] == StatusActive && model.IsLive(v)
+				if in = found && v["status"] == StatusActive && model.IsLive(v); in {
+					j.compiled(name, v["table"])
+				}
 			}
 		}
 		if !in {
@@ -355,22 +357,4 @@ func (j *Judge) Untabled(tx model.Tx) ([]string, error) {
 	}
 	slices.Sort(out)
 	return out, nil
-}
-
-// Start seeds an app with no decision, and compiles every permission table in force, so that one the deploy made invalid is said at start and not at its first request.
-func (j *Judge) Start(ctx context.Context, tx pgx.Tx) error {
-	if err := j.seed(ctx, tx); err != nil {
-		return err
-	}
-	rows, err := tx.Query(ctx, `SELECT d.resource, v."table"::text FROM decisions d JOIN decision_versions v ON v.id::text = d.active_version_id::text
-		WHERE d.resource IS NOT NULL AND d.`+model.LiveSQL+` AND v.`+model.LiveSQL+` ORDER BY d.resource`)
-	if err != nil {
-		return err
-	}
-	var resource, table string
-	_, err = pgx.ForEachRow(rows, []any{&resource, &table}, func() error {
-		j.compiled(resource, decoded(json.RawMessage(table)))
-		return nil
-	})
-	return err
 }

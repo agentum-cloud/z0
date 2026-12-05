@@ -8,12 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/jackc/pgx/v5"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -101,44 +98,9 @@ func guardReads(rs []model.Resource) []model.Resource {
 	return out
 }
 
-// WithStartup runs f once at start, after the store is open and checked and before anything is served, in one SERIALIZABLE transaction
-// that is run again on a serialization failure (Experimental): a module's first write (the seed of a policy). An error stops the start.
-// It needs a PostgreSQL store; over the memory store it is not run, and the start says so (a warning).
-func WithStartup(f func(ctx context.Context, tx pgx.Tx) error) Option {
-	return func(c *config) { c.startup = f }
-}
-
-// OperatorEntry is what an operator command of a module reports, and what the operator log keeps: the action, the key it was done to, and
-// the digests before and after (never a value: no digest of a Redacted value either).
-type OperatorEntry struct{ Action, Key, OldDigest, NewDigest string }
-
-// WithForceActivate sets what `<app> policy force-activate -reason TEXT VERSION` does (Experimental): f runs in one SERIALIZABLE transaction
-// with the pgx transaction, outside the API (no token, rule or hook applies; whoever runs the binary with the database credentials is the
-// operator), and the core appends the row of the operator log in the same transaction. f must never put a value of a Redacted field in what
-// it returns or in its error. Over the memory store the command is refused.
-func WithForceActivate(f func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error)) Option {
-	return func(c *config) { c.force = f }
-}
-
-// rawStore is the store that gives a module's SQL its transaction: the PostgreSQL one.
-type rawStore interface {
-	Raw(ctx context.Context, fn func(tx pgx.Tx, log func(model.OperatorLogRow) error) error) error
-}
-
-// runStartup runs the startup function of the app, if it has one and the store is PostgreSQL.
-func (c config) runStartup(ctx context.Context, store model.Store) error {
-	raw, ok := store.(rawStore)
-	if c.startup != nil && !ok {
-		slog.Warn("z0: the memory store runs no startup: a policy seed is not put in force, so every resource a policy engine governs refuses every request; the policy engine needs PostgreSQL (DATABASE_URL)")
-	}
-	if c.startup == nil || !ok {
-		return nil
-	}
-	return raw.Raw(ctx, func(tx pgx.Tx, _ func(model.OperatorLogRow) error) error { return c.startup(ctx, tx) })
-}
-
-// policyCommand runs `policy force-activate -reason TEXT VERSION`: one SERIALIZABLE transaction of the module's function and one row of
-// z0_operator_log. Nothing is written for a wrong setup (exit 2).
+// policyCommand runs `policy force-activate -reason TEXT seed`: one SERIALIZABLE transaction of the seed ([WithDecisionTables]), with its
+// row of z0_operator_log, outside the API (no token, rule or hook applies; whoever runs the binary with the database credentials is the
+// operator). Nothing is written for a wrong setup (exit 2).
 func policyCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
 		_, _ = io.WriteString(stdout, usage())
@@ -166,7 +128,7 @@ func policyCommand(ctx context.Context, args []string, getenv func(string) strin
 	}
 	rs = c.judged(rs)
 	switch {
-	case c.force == nil:
+	case !c.decisions.Tables:
 		return fail(2, "the app keeps its policy in no module that has this command (policy.Options)")
 	case c.memory || getenv("Z0_STORE") != "":
 		return fail(2, "a memory store ends with its process: set DATABASE_URL")
@@ -178,23 +140,12 @@ func policyCommand(ctx context.Context, args []string, getenv func(string) strin
 		return fail(exitCode(err), err)
 	}
 	defer closeStore()
-	raw, ok := store.(rawStore)
-	if !ok {
-		return fail(2, "this store cannot run the command: set DATABASE_URL")
-	}
 	wctx := model.WithRequestID(model.WithAt(ctx), model.NewID())
-	var e OperatorEntry
-	err = raw.Raw(wctx, func(tx pgx.Tx, log func(model.OperatorLogRow) error) error {
-		var err error
-		if e, err = c.force(wctx, tx, f.Arg(0), *reason); err != nil {
-			return err
-		}
-		return log(model.OperatorLogRow{ID: model.NewID(), At: model.AtFrom(wctx), Actor: "operator", Kind: "system", Action: e.Action, Key: e.Key,
-			OldDigest: e.OldDigest, NewDigest: e.NewDigest, Reason: *reason, RequestID: model.RequestIDFrom(wctx)})
-	})
+	var digest string
+	err = store.Do(wctx, func(tx model.Tx) (err error) { digest, err = c.judge.Force(wctx, tx, f.Arg(0), *reason); return err })
 	if err != nil {
 		return fail(1, err)
 	}
-	_, _ = fmt.Fprintf(stdout, "z0: policy force-activate: %s done (was %s, now %s), logged in %s\n", e.Key, short(e.OldDigest), short(e.NewDigest), databaseOf(getenv("DATABASE_URL")))
+	_, _ = fmt.Fprintf(stdout, "z0: policy force-activate: %s done (now %s), logged in %s\n", f.Arg(0), short(digest), databaseOf(getenv("DATABASE_URL")))
 	return 0
 }

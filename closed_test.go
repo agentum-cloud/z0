@@ -54,7 +54,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 // table in force; with no seed (no owner, no WithSeed) that is all of them, whatever their Go Policy.
 func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 	var e syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithDecisionTables(nil, "")}))
+	a, err := newApp(context.Background(), resourcesOf(t, Alpha{}, Bare{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithDecisionTables(nil)}))
 	if err != nil {
 		t.Fatal(err)
 	}

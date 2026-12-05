@@ -11,17 +11,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"log/slog"
+	"maps"
 	"net/http"
-	"os"
-	"strings"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// seedTables are the first permission tables of the three resources of [Decisions]; "@owners" stands for the ids of [WithOwners].
+// seedTables are the first permission tables of the three resources of core's decision tables; "@owners" stands for the owners' ids.
 //
 //go:embed seeds/decisions.json
 var seedTables []byte
@@ -29,27 +27,75 @@ var seedTables []byte
 // SeedVersion is what `policy force-activate` takes for a version: this engine only puts the seed's tables back.
 const SeedVersion = "seed"
 
-// Entry is what `policy force-activate` reports for the operator log: the action, the key, and the digests before and after.
-type Entry struct{ Action, Key, OldDigest, NewDigest string }
-
-// Wiring is what the app serves of the decision tables until core does it itself: the first tables at start, `policy force-activate
-// seed`, POST /decisions/{id}/evaluate and its entry in /openapi.json.
-func (j *Judge) Wiring() (start func(ctx context.Context, tx pgx.Tx) error, force func(ctx context.Context, tx pgx.Tx, version, reason string) (Entry, error),
-	routes func(http.Handler) http.Handler, docs []byte) {
-	return j.Start, j.force, j.routes, evaluateDocs
+// Wiring is what the app serves of the decision tables until core does it itself: POST /decisions/{id}/evaluate and its entry in
+// /openapi.json.
+func (j *Judge) Wiring() (routes func(http.Handler) http.Handler, docs []byte) {
+	return j.routes, evaluateDocs
 }
 
-// putTables puts the tables of file (the form of seeds/decisions.json) in force as new versions, in the transaction tx and as the system.
-// It returns the digest of what it wrote.
-func (j *Judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason string) (string, error) {
-	owners, err := json.Marshal(j.owners)
+// Start seeds an app that has never had a decision (deleted ones count), and compiles every permission table in force, so that one the
+// deploy made invalid is said at start and not at its first request. It returns the resources no table in force rules, sorted.
+func (j *Judge) Start(ctx context.Context, tx model.Tx) ([]string, error) {
+	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	if len(ever) == 0 {
+		if len(j.owners) == 0 {
+			slog.Warn("policy: no owner (WithDecisionTables): nobody may change the decision tables, and a resource with none is closed")
+		}
+		if _, err := j.Seed(ctx, tx, "policy.seed", "the first tables"); err != nil {
+			return nil, err
+		}
+	}
+	return j.untabled(tx)
+}
+
+// Force is `policy force-activate -reason TEXT seed`, the way back in of the operator: the seed's tables become new versions in force,
+// whatever is in force now. It returns the digest of what it wrote.
+func (j *Judge) Force(ctx context.Context, tx model.Tx, version, reason string) (string, error) {
+	if version != SeedVersion {
+		return "", fmt.Errorf("this engine puts the seed's tables back: the version is %q, not %q", SeedVersion, version)
 	}
 	if len(j.owners) == 0 {
-		owners = []byte("[]") // never null
+		return "", errors.New("no owner is named (WithDecisionTables): the seed's tables would let nobody in")
 	}
-	doc := bytes.ReplaceAll(file, []byte(`["@owners"]`), owners)
+	return j.Seed(ctx, tx, "policy.force_activate", reason)
+}
+
+// Seed is the one path of the seed, for the start and `policy force-activate`: core's three tables for the owners (none without an
+// owner) and the app's own ([z0.WithSeed]) are each put in force as a new version, through tx and outside every rule and hook, and one row
+// of the operator log says so (action, the digest, reason). It returns the digest of what it wrote; "" and no row when there was nothing.
+func (j *Judge) Seed(ctx context.Context, tx model.Tx, action, reason string) (string, error) {
+	by := model.Stamp{At: model.AtFrom(ctx)}
+	h := sha256.New()
+	wrote := false
+	if len(j.owners) > 0 {
+		owners, err := json.Marshal(j.owners)
+		if err != nil {
+			return "", err
+		}
+		if err := j.putTables(tx, bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), owners), reason, by, h); err != nil {
+			return "", err
+		}
+		wrote = true
+	}
+	if len(j.seed) > 0 {
+		if err := j.putTables(tx, j.seed, reason, by, h); err != nil {
+			return "", err
+		}
+		wrote = true
+	}
+	if !wrote {
+		return "", nil
+	}
+	digest := fmt.Sprintf("%x", h.Sum(nil))
+	return digest, tx.AppendOperatorLog(model.OperatorLogRow{ID: model.NewID(), At: by.At, Actor: "operator", Kind: "system", Action: action,
+		Key: SeedVersion, NewDigest: digest, Reason: reason, RequestID: model.RequestIDFrom(ctx)})
+}
+
+// putTables puts the tables of doc (the form of seeds/decisions.json) in force as new versions, and adds doc to h.
+func (j *Judge) putTables(tx model.Tx, doc []byte, reason string, by model.Stamp, h hash.Hash) error {
 	var tables []struct {
 		Name     string          `json:"name"`
 		Resource string          `json:"resource"`
@@ -58,92 +104,69 @@ func (j *Judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason st
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&tables); err != nil {
-		return "", fmt.Errorf("policy: the seed tables: %w", err)
+		return fmt.Errorf("policy: the seed tables: %w", err)
 	}
 	seen := map[string]bool{}
 	for _, t := range tables {
 		if t.Name == "" || t.Resource == "" || seen[t.Resource] {
-			return "", fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
+			return fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
 		}
 		seen[t.Resource] = true
 		if _, err := CheckDecisionTable(j.cat, t.Resource, t.Table); err != nil {
-			return "", fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
+			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
-		if err := putInForce(ctx, tx, t.Name, t.Resource, string(t.Table), reason); err != nil {
-			return "", fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
+		if err := putInForce(tx, t.Name, t.Resource, t.Table, reason, by); err != nil {
+			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(doc)), nil
+	h.Write(doc)
+	return nil
 }
 
 // putInForce adds table as the version in force of the permission table of resource, retiring the one before; the decision is made, with
 // name (with a random tail when a live decision holds it), when the resource has none.
-func putInForce(ctx context.Context, tx pgx.Tx, name, resource, table, reason string) error {
-	var id string
-	var old *string
-	err := tx.QueryRow(ctx, `SELECT id::text, active_version_id FROM decisions WHERE resource = $1 AND `+model.LiveSQL+` FOR UPDATE`, resource).Scan(&id, &old)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, `INSERT INTO decisions (id, version, created_at, updated_at, created_kind, name, resource)
-			VALUES (gen_random_uuid(), 1, now(), now(), 'system',
-			CASE WHEN EXISTS (SELECT 1 FROM decisions WHERE name = $1 AND `+model.LiveSQL+`) THEN left($1, 54) || '-' || left(gen_random_uuid()::text, 8) ELSE $1 END,
-			$2) RETURNING id::text`, name, resource).Scan(&id)
+func putInForce(tx model.Tx, name, resource string, table json.RawMessage, reason string, by model.Stamp) error {
+	eq := func(field, v string) model.Query {
+		return model.Query{Filters: []model.Where{{Field: field, Type: model.String, Cmp: model.Eq, Value: v}}, SortField: "created_at", SortType: model.Time, Limit: 1}
 	}
+	ds, err := tx.List(ResDecision, eq("resource", resource))
 	if err != nil {
 		return err
 	}
-	if old != nil {
-		if _, err := tx.Exec(ctx, `UPDATE decision_versions SET status = $2, version = version + 1, updated_at = now() WHERE id::text = $1 AND status = $3`,
-			*old, StatusRetired, StatusActive); err != nil {
-			return err
-		}
-	}
-	var version string
-	if err := tx.QueryRow(ctx, `INSERT INTO decision_versions (id, version, created_at, updated_at, created_kind, "table", reason, status, decision_id)
-		VALUES (gen_random_uuid(), 1, now(), now(), 'system', $1::jsonb, $2, $3, $4) RETURNING id::text`, table, reason, StatusActive, id).Scan(&version); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE decisions SET active_version_id = $2, version = version + 1, updated_at = now() WHERE id::text = $1`, id, version)
-	return err
-}
-
-// seed puts the first tables in force while the app has never had a decision; later starts leave what is there.
-func (j *Judge) seed(ctx context.Context, tx pgx.Tx) error {
-	var used bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM decisions)`).Scan(&used); err != nil || used {
-		return err
-	}
-	if len(j.owners) == 0 {
-		slog.Warn("policy: no owner (policy.WithOwners): nobody may change the decision tables, and a resource with none is closed")
+	var d model.Record
+	if len(ds) == 1 {
+		d = ds[0]
 	} else {
-		if _, err := j.putTables(ctx, tx, seedTables, "the first tables"); err != nil {
+		taken, err := tx.List(ResDecision, eq("name", name))
+		if err != nil {
 			return err
 		}
-		slog.Info("policy: the first decision tables are put in force; they are managed by: " + strings.Join(j.owners, ", "))
+		if len(taken) > 0 {
+			name = name[:min(len(name), 54)] + "-" + model.NewID()[:8]
+		}
+		d = model.StampCreate(model.Record{"name": name, "resource": resource}, by)
+		if err := tx.Insert(ResDecision, d); err != nil {
+			return err
+		}
 	}
-	if j.seedFile == "" {
-		return nil
+	if old := Str(d, "active_version_id"); old != "" {
+		v, found, err := tx.Get(ResVersion, old)
+		if err != nil {
+			return err
+		}
+		if found && v["status"] == StatusActive {
+			retired := maps.Clone(v)
+			retired["status"] = StatusRetired
+			if err := tx.Update(ResVersion, model.StampUpdate(v, retired, by)); err != nil {
+				return err
+			}
+		}
 	}
-	file, err := os.ReadFile(j.seedFile)
-	if err != nil {
-		return fmt.Errorf("policy: the seed file: %w", err)
+	v := model.StampCreate(model.Record{"table": decoded(table), "reason": reason, "status": StatusActive, "decision_id": Str(d, "id")}, by)
+	if err := tx.Insert(ResVersion, v); err != nil {
+		return err
 	}
-	_, err = j.putTables(ctx, tx, file, "the first tables, from "+j.seedFile)
-	return err
-}
-
-// force is `policy force-activate -reason TEXT seed`, the way back in of the operator: the seed's three tables become new versions in
-// force, whatever is in force now. Other tables stay.
-func (j *Judge) force(ctx context.Context, tx pgx.Tx, version, reason string) (Entry, error) {
-	if version != SeedVersion {
-		return Entry{}, fmt.Errorf("this engine puts the seed's tables back: the version is %q, not %q", SeedVersion, version)
-	}
-	if len(j.owners) == 0 {
-		return Entry{}, errors.New("no owner is named (policy.WithOwners): the seed's tables would let nobody in")
-	}
-	digest, err := j.putTables(ctx, tx, seedTables, reason)
-	if err != nil {
-		return Entry{}, err
-	}
-	slog.Warn("policy: force-activate put the seed's tables back in force; they are managed by: " + strings.Join(j.owners, ", "))
-	return Entry{Action: "policy.force_activate", Key: SeedVersion, NewDigest: digest}, nil
+	nd := maps.Clone(d)
+	nd["active_version_id"] = Str(v, "id")
+	return tx.Update(ResDecision, model.StampUpdate(d, nd, by))
 }

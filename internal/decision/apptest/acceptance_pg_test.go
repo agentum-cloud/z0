@@ -8,18 +8,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/memstore"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // seededApp is the app of the decision tables over PostgreSQL as an operator starts it: the real judge and the seed, nothing let past them.
@@ -330,14 +335,9 @@ func TestDecisionsForceActivate(t *testing.T) {
 	v := a.version("ann", versions, permTable("", row("see", "allow", actionIn(`"get","list"`))))
 	a.want(200, "POST", "/decision_versions/"+v+"/activate", "")
 	a.want(403, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow))) // locked out
-	force := func(version string, owners ...string) (z0.OperatorEntry, error) {
+	force := func(version string, owners ...string) (string, error) {
 		t.Helper()
-		var e decision.Entry
-		err := pgx.BeginTxFunc(context.Background(), a.db, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) (err error) {
-			e, err = forceOf(t, owners...)(context.Background(), tx, version, "locked out")
-			return err
-		})
-		return z0.OperatorEntry(e), err
+		return forceOf(t, owners)(version, "locked out")
 	}
 	if _, err := force("3", "ann"); err == nil {
 		t.Error("a version was accepted")
@@ -346,7 +346,7 @@ func TestDecisionsForceActivate(t *testing.T) {
 		t.Error("the tables were put back for no owner")
 	}
 	e, err := force(decision.SeedVersion, "ann")
-	if err != nil || e.Action != "policy.force_activate" || e.Key != decision.SeedVersion || e.NewDigest == "" {
+	if err != nil || e == "" || a.text(`SELECT action || ' ' || key FROM z0_operator_log ORDER BY at DESC LIMIT 1`) != "policy.force_activate seed" {
 		t.Fatalf("force: %+v %v", e, err)
 	}
 	a.want(201, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow)))
@@ -355,16 +355,30 @@ func TestDecisionsForceActivate(t *testing.T) {
 	}
 }
 
-// forceOf is the force-activate of the judge of an app of refunds, for the owners.
-func forceOf(t *testing.T, owners ...string) func(ctx context.Context, tx pgx.Tx, version, reason string) (decision.Entry, error) {
+// forceOf is the force-activate of the judge of an app of refunds, for the owners and the seed data, over the database of the test
+// (DATABASE_URL) through core's store: what `policy force-activate` runs.
+func forceOf(t *testing.T, owners []string, seed ...byte) func(version, reason string) (string, error) {
 	t.Helper()
-	app, j, err := assemble([]z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables(owners, ""))
+	app, j, err := assemble([]z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables(owners), z0.WithSeed(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	_, force, _, _ := j.Wiring()
-	return force
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	st, err := postgres.New(ctx, pool, slices.Collect(maps.Values(j.App().Resources)), model.OperatorLogTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(version, reason string) (d string, err error) {
+		wctx := model.WithAt(ctx)
+		err = st.Do(wctx, func(tx model.Tx) (err error) { d, err = j.Force(wctx, tx, version, reason); return err })
+		return d, err
+	}
 }
 
 // The way back works when a live decision already holds the name the seed would give the new permission table.
@@ -373,12 +387,7 @@ func TestForceActivateWithTheNameTaken(t *testing.T) {
 	name := a.text(`SELECT name FROM decisions WHERE resource = 'decision_version'`)
 	a.text(`UPDATE decisions SET deleted_at = now() WHERE resource = 'decision_version' RETURNING id::text`)
 	a.want(201, "POST", "/decisions", `{"name":"`+name+`"}`)
-	force := forceOf(t, "ann")
-	err := pgx.BeginTxFunc(context.Background(), a.db, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
-		_, err := force(context.Background(), tx, decision.SeedVersion, "the table was deleted")
-		return err
-	})
-	if err != nil {
+	if _, err := forceOf(t, []string{"ann"})(decision.SeedVersion, "the table was deleted"); err != nil {
 		t.Fatalf("force: %v", err)
 	}
 	a.want(201, "POST", "/decision_versions", versionOf(a.decisionOf("decision_version"), permTable("", anyRow)))
@@ -388,24 +397,19 @@ func TestForceActivateWithTheNameTaken(t *testing.T) {
 func TestSeedFile(t *testing.T) {
 	db := emptyPG(t, "testdata/schema_decisions.sql")
 	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
-	file := filepath.Join(t.TempDir(), "seed.json")
+	var file []byte
 	write := func(rows string) {
-		if err := os.WriteFile(file, []byte(`[{"name":"refunds","resource":"refund","table":`+permTable("", rows)+`}]`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		file = []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", rows) + `}]`)
 	}
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeedFile(file))
+	write(`{"key":"all","when":{"field":"$actor.id","in":["@nobody"]},"then":{"effect":"maybe"}}`)
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeed(file))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...); err == nil {
-		t.Fatal("started with a seed file that is not there")
-	}
-	write(`{"key":"all","when":{"field":"$actor.id","in":["@nobody"]},"then":{"effect":"maybe"}}`)
-	if _, err := z0.New(schemas, append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...); err == nil {
 		t.Fatal("started with a faulty seed file")
 	}
-	write(`{"key":"owners","when":{"field":"$actor.id","in":["@owners"]},"then":{"effect":"allow"}}`)
+	write(`{"key":"owners","when":{"field":"$actor.id","in":["ann"]},"then":{"effect":"allow"}}`)
 	a.url = a.start("ann")
 	a.url = a.startSeeded(file, "ann")
 	a.want(403, "POST", "/refunds", `{"amount":1}`) // the app had decisions already: the file is not read
@@ -418,10 +422,112 @@ func TestSeedFile(t *testing.T) {
 	a.want(200, "GET", "/decisions", "", `"refunds"`)
 }
 
-// startSeeded is start with a seed file of the app.
-func (a seededApp) startSeeded(file string, owners ...string) string {
+// TestSeedOnePath: the start and `policy force-activate` run one seed through core's store, on the memory store and on PostgreSQL: the
+// same tables in force (core's three for the owners, and the app's of WithSeed) and one row of the operator log each; a start of an app
+// that has had a decision seeds nothing.
+func TestSeedOnePath(t *testing.T) {
+	seed := []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", anyRow) + `}]`)
+	app, j, err := assemble([]z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables([]string{"ann"}), z0.WithSeed(seed),
+		z0.WithAuth(aud, verify, "https://idp.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ts := httptest.NewServer(app)
+	t.Cleanup(ts.Close)
+	mem := ruledApp{decisionsAPI: decisionsAPI{t: t, url: ts.URL}}
+	mem.want(200, "GET", "/decisions", "", `"refunds"`, `"decisions-access"`) // the app start seeded the memory store
+	mem.by("bob", 403, "GET", "/decisions", "")
+
+	db := emptyPG(t, "testdata/schema_decisions.sql")
+	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
+	a.url = a.startSeeded(seed, "ann")
+	if got := a.text(`SELECT count(*) || ' ' || string_agg(action || ' ' || key, ',') FROM z0_operator_log`); got != "1 policy.seed seed" {
+		t.Fatalf("the start logged %q", got)
+	}
+	pool, err := pgxpool.New(context.Background(), os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	pg, err := postgres.New(context.Background(), pool, slices.Collect(maps.Values(j.App().Resources)), model.OperatorLogTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, st := range map[string]model.Store{"memory": memstore.New(slices.Collect(maps.Values(j.App().Resources))...), "postgres": pg} {
+		logged := 0
+		run := func(f func(ctx context.Context, tx model.Tx) error) string {
+			t.Helper()
+			ctx := model.WithAt(context.Background())
+			var tables string
+			if err := st.Do(ctx, func(tx model.Tx) error {
+				if err := f(ctx, countingTx{tx, &logged}); err != nil {
+					return err
+				}
+				tables, err = inForceTables(tx)
+				return err
+			}); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return tables
+		}
+		start := func(ctx context.Context, tx model.Tx) error { _, err := j.Start(ctx, tx); return err }
+		force := func(ctx context.Context, tx model.Tx) error {
+			_, err := j.Force(ctx, tx, decision.SeedVersion, "locked out")
+			return err
+		}
+		if name == "memory" {
+			if first := run(start); logged != 1 || !strings.Contains(first, "refund=") {
+				t.Fatalf("memory start: %d rows logged, tables %s", logged, first)
+			}
+		}
+		was := run(start) // PostgreSQL: the app start above seeded it already
+		if logged != map[string]int{"memory": 1, "postgres": 0}[name] {
+			t.Errorf("%s: a start after the seed logged %d", name, logged)
+		}
+		if now := run(force); now != was || logged != map[string]int{"memory": 2, "postgres": 1}[name] {
+			t.Errorf("%s: force-activate left %s (was %s), logged %d", name, now, was, logged)
+		}
+	}
+	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != "4 4" {
+		t.Errorf("postgres: active and retired after the force: %s, want 4 4", got)
+	}
+}
+
+// countingTx counts the rows of the operator log its writes append.
+type countingTx struct {
+	model.Tx
+	n *int
+}
+
+func (c countingTx) AppendOperatorLog(r model.OperatorLogRow) error {
+	*c.n++
+	return c.Tx.AppendOperatorLog(r)
+}
+
+// inForceTables is each resource with a decision, and the table of its version in force, sorted.
+func inForceTables(tx model.Tx) (string, error) {
+	ds, err := tx.List(decision.ResDecision, model.Query{SortField: "created_at", SortType: model.Time, Limit: 100})
+	if err != nil {
+		return "", err
+	}
+	var out []string
+	for _, d := range ds {
+		v, _, err := tx.Get(decision.ResVersion, decision.Str(d, "active_version_id"))
+		if err != nil {
+			return "", err
+		}
+		b, _ := json.Marshal(v["table"])
+		out = append(out, decision.Str(d, "resource")+"="+string(b))
+	}
+	slices.Sort(out)
+	return strings.Join(out, ";"), nil
+}
+
+// startSeeded is start with the app's seed data.
+func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	a.t.Helper()
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners(owners...), withSeedFile(file))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners(owners...), withSeed(file))
 	if err != nil {
 		a.t.Fatal(err)
 	}

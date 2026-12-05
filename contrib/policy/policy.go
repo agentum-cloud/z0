@@ -6,7 +6,12 @@
 // [z0.WithDecisionTables]. Experimental; it goes when core seeds and serves evaluate itself.
 package policy
 
-import "github.com/agentum-cloud/z0"
+import (
+	"fmt"
+	"os"
+
+	"github.com/agentum-cloud/z0"
+)
 
 // A CatalogueOption changes what [Decisions] wires.
 type CatalogueOption func(*options)
@@ -16,14 +21,15 @@ type options struct {
 	seedFile       string
 }
 
+// WithSeedFile names the file of the first permission tables of the app's own resources, read at Decisions and given to [z0.WithSeed].
+// ponytail: a shim until its 7 example callers read the file and call z0.WithSeed (15.7 S04 item 2, next phase).
+func WithSeedFile(path string) CatalogueOption {
+	return func(o *options) { o.seedFile = path }
+}
+
 // WithOwners names the actor ids the first tables let manage the decision tables (see [z0.WithDecisionTables]).
 func WithOwners(ids ...string) CatalogueOption {
 	return func(o *options) { o.owners = append(o.owners, ids...) }
-}
-
-// WithSeedFile names the file of the first permission tables of the app's own resources (see [z0.WithDecisionTables]).
-func WithSeedFile(path string) CatalogueOption {
-	return func(o *options) { o.seedFile = path }
 }
 
 // WithScopes declares scopes no operation names, which a $request.scopes cell may then test (see [z0.WithDecisionTables]).
@@ -38,5 +44,13 @@ func Decisions(app []z0.Interface, opts ...CatalogueOption) ([]z0.Interface, []z
 	for _, f := range opts {
 		f(&o)
 	}
-	return app, []z0.Option{z0.WithDecisionTables(o.owners, o.seedFile, o.scopes...)}, nil
+	wired := []z0.Option{z0.WithDecisionTables(o.owners, o.scopes...)}
+	if o.seedFile != "" {
+		seed, err := os.ReadFile(o.seedFile)
+		if err != nil {
+			return nil, nil, fmt.Errorf("policy: the seed file: %w", err)
+		}
+		wired = append(wired, z0.WithSeed(seed))
+	}
+	return app, wired, nil
 }

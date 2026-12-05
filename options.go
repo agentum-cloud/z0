@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,7 +16,6 @@ import (
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -50,11 +48,9 @@ type config struct {
 	storage        Storage                    // WithStorage; nil for the default of the store
 	rules          func(resource string) Rule // WithRules
 	rulesGiven     int                        // how many times WithRules was given
-	startup        func(context.Context, pgx.Tx) error
-	force          func(ctx context.Context, tx pgx.Tx, version, reason string) (OperatorEntry, error) // WithForceActivate
-	decisions      dec.Options                                                                         // WithDecisionTables
-	judge          *dec.Judge                                                                          // core's judge, set at assembly
-	decisionsErr   error                                                                               // a scope name WithDecisionTables refuses
+	decisions      dec.Options                // WithDecisionTables, WithSeed
+	judge          *dec.Judge                 // core's judge, set at assembly
+	decisionsErr   error                      // a scope name WithDecisionTables refuses
 }
 
 // plurals lists the URL names of the resources that have no Policy (and so no rule from a source), in the order given.
@@ -84,7 +80,7 @@ func (c config) extra(rs []model.Resource) []model.Table {
 	if len(c.handlers) > 0 {
 		ts = append(ts, model.OutboxTable)
 	}
-	if _, ok := c.settingsResource(rs); ok || c.force != nil || c.decisions.Tables { // WithDecisionTables gives force-activate
+	if _, ok := c.settingsResource(rs); ok || c.decisions.Tables { // WithDecisionTables gives force-activate
 		ts = append(ts, model.OperatorLogTable)
 	}
 	if model.HasFile(rs) {
