@@ -243,15 +243,21 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		errs = append(errs, w.at("", fmt.Sprintf("resource %q: Fields() returned no field and Edges() no edge", r.Name)))
 	}
 	if ix, ok := v.(interface{ Indexes() []Index }); ok {
-		for _, x := range ix.Indexes() {
-			if x.plain {
-				r.Plain = append(r.Plain, x.names)
-			} else {
-				r.Uniques = append(r.Uniques, x.names)
-			}
-		}
+		r.Uniques, r.Plain = splitIndexes(ix.Indexes())
 	}
 	return r, w, errors.Join(errs...)
+}
+
+// splitIndexes is the names of the unique tuples and of the plain ones of xs.
+func splitIndexes(xs []Index) (uniques, plain [][]string) {
+	for _, x := range xs {
+		if x.plain {
+			plain = append(plain, x.names)
+		} else {
+			uniques = append(uniques, x.names)
+		}
+	}
+	return uniques, plain
 }
 
 // optionalMethods lists the optional methods of a schema with the signature each must have: one with another signature,
