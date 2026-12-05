@@ -1,0 +1,153 @@
+[
+  {
+    "name": "settings-approval-setting",
+    "resource": "setting",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "person-decides",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "confirm",
+                  "reject"
+                ]
+              },
+              {
+                "field": "$actor.direct",
+                "eq": true
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "not-a-person-decides",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "confirm",
+                  "reject"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "ne": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "not-direct-decides",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "confirm",
+                  "reject"
+                ]
+              },
+              {
+                "field": "$actor.direct",
+                "ne": true
+              }
+            ]
+          }
+        },
+        {
+          "key": "hide",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "redacted",
+                "eq": true
+              },
+              {
+                "field": "$request.scopes",
+                "lacks": "settings:reveal"
+              }
+            ]
+          }
+        },
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$request.scopes",
+                "has": "settings:read"
+              }
+            ]
+          }
+        },
+        {
+          "key": "write",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "create",
+                  "update",
+                  "patch",
+                  "delete",
+                  "restore"
+                ]
+              },
+              {
+                "field": "$request.scopes",
+                "has": "settings:update"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]
