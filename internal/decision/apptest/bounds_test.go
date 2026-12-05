@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -119,16 +120,22 @@ func TestBoundsARowCountsForTheActionsItMayHoldFor(t *testing.T) {
 	}
 }
 
-// 15.7 S10: a permission table has no row limit (its size is bounded per action and by the bytes of a document); a value table keeps 64.
+// 15.7 S10: a permission table has no row limit (its size is bounded per action and by the bytes of a document, not by the 256 members
+// the reader once took of a list); a value table keeps 64.
 func TestBoundsAPermissionTableHasNoRowLimit(t *testing.T) {
 	item := itemCatalogue(t)
 	var perm, value []string
+	for i := range 1000 {
+		perm = append(perm, rowJSON(fmt.Sprintf("r%d", i), "allow", `{"field":"$request.action","eq":"get"}`))
+	}
 	for i := range 65 {
-		perm = append(perm, rowJSON(fmt.Sprintf("r%d", i), "allow", fmt.Sprintf(`{"field":"amount","gt":%d}`, i)))
 		value = append(value, fmt.Sprintf(`{"key":"r%d","then":{"n":%d}}`, i, i))
 	}
+	if doc := tableJSON("", perm...); len(doc) >= condition.MaxBytes {
+		t.Fatalf("1,000 small rows take %d bytes", len(doc))
+	}
 	if err := checkOnly(item, "item", tableJSON("", perm...)); err != nil {
-		t.Fatalf("65 rows of a permission table: %v", err)
+		t.Fatalf("1,000 rows of a permission table: %v", err)
 	}
 	_, err := decision.CheckDecisionTable(item, "", []byte(`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"rows":[`+strings.Join(value, ",")+`]}`))
 	if err == nil || !strings.Contains(err.Error(), "at most 64 rows") {

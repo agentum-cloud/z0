@@ -28,7 +28,7 @@ const (
 	MaxBytes      = 256 << 10 // the most bytes of a document, checked before any decoding
 	MaxRawDepth   = 40        // the most levels of arrays and objects of a document, the top one counted
 	MaxMembers    = 16        // the most members of one object read: z0's grammar has at most four
-	MaxArray      = 256       // the most elements of a list read: an in holds 200, a group 64
+	MaxArray      = 256       // the most elements of a list read: an in holds 200, a group 64; the rows of a table read by Read only by MaxBytes
 	MaxStringLen  = 1024      // the most bytes of a string value or a name
 	MaxNumberLen  = 1000      // the most bytes of a number as written (numeric holds 1,000 digits)
 	MaxFaults     = 100       // faults one document reports
@@ -111,8 +111,9 @@ type seg struct {
 
 // faults collects the faults of one document; path is the position being read, kept as segments and written out only by add.
 type faults struct {
-	list []Fault
-	path []seg
+	list  []Fault
+	path  []seg
+	table bool // read by Read: the top "rows" list is bounded by MaxBytes only
 }
 
 func (f *faults) push(name string) { f.path = append(f.path, seg{name: name, key: true}) }
@@ -216,11 +217,12 @@ func (k JSONKind) String() string {
 }
 
 // Read reads one JSON document of data under the bounds of a condition (MaxBytes, MaxRawDepth, MaxMembers, MaxArray, MaxStringLen,
-// MaxNumberLen), the one reader of a document of z0 (a condition, a decision table): a tree with the members in document order. A
+// MaxNumberLen), the one reader of a document of z0 (a condition, a decision table): a tree with the members in document order. The
+// "rows" of the top object are bounded by MaxBytes alone: a permission table has no row limit (a value table counts its own). A
 // repeated member is a fault at the second, whose value is skipped, and the reading goes on; ok is false for a document that is not
 // JSON or passes a bound, and then there is no tree.
 func Read(data []byte) (v JSON, fs []Fault, ok bool) {
-	var f faults
+	f := faults{table: true}
 	v, ok = readDoc(data, &f)
 	return v, f.list, ok
 }
@@ -333,8 +335,9 @@ func readObject(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
 
 func readArray(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
 	out := JSON{Kind: ArrayValue}
+	rows := f.table && len(f.path) == 1 && f.path[0].key && f.path[0].name == "rows"
 	for d.PeekKind() != ']' {
-		if len(out.Elems) >= MaxArray {
+		if len(out.Elems) >= MaxArray && !rows {
 			f.add(FaultListTooLong, "a list has more than %d members", MaxArray)
 			return JSON{}, false // refused: no more of it is read
 		}
