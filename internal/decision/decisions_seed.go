@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // seedTables are the first permission tables of the three resources of [Decisions]; "@owners" stands for the ids of [WithOwners].
@@ -79,11 +81,11 @@ func (j *Judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason st
 func putInForce(ctx context.Context, tx pgx.Tx, name, resource, table, reason string) error {
 	var id string
 	var old *string
-	err := tx.QueryRow(ctx, `SELECT id::text, active_version_id FROM decisions WHERE resource = $1 AND deleted_at IS NULL FOR UPDATE`, resource).Scan(&id, &old)
+	err := tx.QueryRow(ctx, `SELECT id::text, active_version_id FROM decisions WHERE resource = $1 AND `+model.LiveSQL+` FOR UPDATE`, resource).Scan(&id, &old)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = tx.QueryRow(ctx, `INSERT INTO decisions (id, version, created_at, updated_at, created_kind, name, resource)
 			VALUES (gen_random_uuid(), 1, now(), now(), 'system',
-			CASE WHEN EXISTS (SELECT 1 FROM decisions WHERE name = $1 AND deleted_at IS NULL) THEN left($1, 54) || '-' || left(gen_random_uuid()::text, 8) ELSE $1 END,
+			CASE WHEN EXISTS (SELECT 1 FROM decisions WHERE name = $1 AND `+model.LiveSQL+`) THEN left($1, 54) || '-' || left(gen_random_uuid()::text, 8) ELSE $1 END,
 			$2) RETURNING id::text`, name, resource).Scan(&id)
 	}
 	if err != nil {

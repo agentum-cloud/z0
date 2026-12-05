@@ -301,7 +301,7 @@ func (j *Judge) Start(ctx context.Context, tx pgx.Tx) error {
 		return err
 	}
 	rows, err := tx.Query(ctx, `SELECT d.resource, v."table"::text FROM decisions d JOIN decision_versions v ON v.id::text = d.active_version_id::text
-		WHERE d.resource IS NOT NULL AND d.deleted_at IS NULL AND v.deleted_at IS NULL ORDER BY d.resource`)
+		WHERE d.resource IS NOT NULL AND d.`+model.LiveSQL+` AND v.`+model.LiveSQL+` ORDER BY d.resource`)
 	if err != nil {
 		return err
 	}

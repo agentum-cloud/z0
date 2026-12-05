@@ -218,7 +218,7 @@ func TestConditionFieldsAreWhatAConditionReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []FieldInfo{
-		{Name: "id", Kind: "ref"}, {Name: "created_at", Kind: "time"}, {Name: "updated_at", Kind: "time"},
+		{Name: "id", Kind: "ref"}, {Name: "version", Kind: "int"}, {Name: "created_at", Kind: "time"}, {Name: "updated_at", Kind: "time"},
 		{Name: "created_by", Kind: "string"}, {Name: "updated_by", Kind: "string"},
 		{Name: "created_kind", Kind: "string"}, {Name: "created_via", Kind: "string"},
 		{Name: "state", Kind: "string", Enum: true}, {Name: "price", Kind: "decimal", Scale: 2}, {Name: "extra", Kind: "json"},

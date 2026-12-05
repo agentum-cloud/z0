@@ -19,7 +19,7 @@ func vocabularyResource() Resource {
 func TestTheVocabularyListsTheFieldsAWhereAccepts(t *testing.T) {
 	r := vocabularyResource()
 	sample := map[string]any{"id": someID, "created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:04:05Z", "created_by": "a", "updated_by": "a", "created_kind": "person", "created_via": "a",
-		"title": "x", "team": "a", "owner_id": someID, "pages": 3, "public": true}
+		"version": 2, "title": "x", "team": "a", "owner_id": someID, "pages": 3, "public": true}
 	listed := map[string]FieldVocab{}
 	for _, v := range r.Vocabulary() {
 		listed[v.Name] = v
@@ -67,6 +67,24 @@ func TestTheVocabularyListsTheFieldsAWhereAccepts(t *testing.T) {
 	}
 	if listed["team"].Kind != "string" || !slices.Equal(listed["team"].Enum, []string{"a", "b"}) {
 		t.Errorf("team: %+v", listed["team"])
+	}
+}
+
+// TestTheVocabularyListsVersion: a Where and a row may compare the version of a record (an approval is bound to the version its approver
+// read), so the vocabulary, and so the catalogue and a table's save check, list it as an int with an order; a JSON field is listed with no
+// comparison.
+func TestTheVocabularyListsVersion(t *testing.T) {
+	r := vocabularyResource()
+	r.Fields = append(r.Fields, Field{Name: "extra", Type: JSON, Optional: true})
+	listed := map[string]FieldVocab{}
+	for _, v := range r.Vocabulary() {
+		listed[v.Name] = v
+	}
+	if v := listed["version"]; v.Kind != "int" || !slices.Equal(v.Cmps, []string{"eq", "gt", "gte", "lt", "lte"}) {
+		t.Errorf("version: %+v, want an int with an order", v)
+	}
+	if v, ok := listed["extra"]; !ok || v.Kind != "json" || len(v.Cmps) != 0 {
+		t.Errorf("a JSON field: %+v, %v, want listed with no comparison", v, ok)
 	}
 }
 

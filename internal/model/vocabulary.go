@@ -30,7 +30,7 @@ type FieldVocab struct {
 // Vocabulary lists the fields a Where of r accepts (every declared field but a Secret, and the system columns), each with the
 // comparisons [Resource.fieldCmp] allows.
 func (r Resource) Vocabulary() []FieldVocab {
-	names := []string{"id", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via"}
+	names := []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via"}
 	for _, f := range r.Fields {
 		names = append(names, f.Name)
 	}
