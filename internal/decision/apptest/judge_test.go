@@ -19,15 +19,16 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // ruledApp is an app of the decision tables under the real judge. While open is set every request is let through: the only way to put the first
 // tables in force until the seed.
 type ruledApp struct {
 	decisionsAPI
-	j    *judge
+	j    *decision.Judge
 	open *atomic.Bool
-	ask  *atomic.Pointer[func(context.Context)] // run by GET /ask inside the app: where a test asks z0.Allowed
+	ask  *atomic.Field[func(context.Context)] // run by GET /ask inside the app: where a test asks z0.Allowed
 }
 
 func newJudged(t *testing.T) ruledApp { t.Helper(); return newJudgedBy(t, verify) }
@@ -35,12 +36,12 @@ func newJudged(t *testing.T) ruledApp { t.Helper(); return newJudgedBy(t, verify
 func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principal, error), more ...z0.Interface) ruledApp {
 	t.Helper()
 	resetCatalogue()
-	schemas, _, err := Decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
+	schemas, _, err := decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}
 	j, open := newJudge(schemas), &atomic.Bool{}
-	ask := &atomic.Pointer[func(context.Context)]{}
+	ask := &atomic.Field[func(context.Context)]{}
 	routes := func(next http.Handler) http.Handler {
 		h := j.routes(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -138,7 +139,7 @@ func TestActivateJudgedByActive(t *testing.T) {
 	a.want(403, "PATCH", allowAll, `{"status":"active"}`, `"decision":"tables-access"`) // the raw patch is the same move
 	cursed := a.draft(tables, "cursed", permTable("", row("all", "allow", actionIn(versionActions))))
 	a.want(403, "POST", cursed+"/activate", "", `"row":"never-the-cursed"`)
-	if got := a.inForce(tables); got != seed || a.status(allowAll) != StatusDraft {
+	if got := a.inForce(tables); got != seed || a.status(allowAll) != decision.StatusDraft {
 		t.Fatalf("a refused activation changed what is in force: %s", got)
 	}
 
@@ -158,13 +159,13 @@ func TestActivateJudgedByActive(t *testing.T) {
 	// the next one replaces it: the old one is retired, and may be activated again
 	second := a.draft(refunds, "blessed", permTable("", row("none", "allow", actionIn(`"list"`))))
 	a.want(200, "POST", second+"/activate", "")
-	if a.inForce(refunds) != second || a.status(first) != StatusRetired {
+	if a.inForce(refunds) != second || a.status(first) != decision.StatusRetired {
 		t.Fatalf("in force %s, the old one %s", a.inForce(refunds), a.status(first))
 	}
 	a.want(403, "POST", "/refunds", `{"amount":5}`, `"decision":"refunds-access"`, `"row":"default"`)
 	a.want(200, "POST", first+"/activate", "")
 	a.want(201, "POST", "/refunds", `{"amount":5}`)
-	if a.status(second) != StatusRetired {
+	if a.status(second) != decision.StatusRetired {
 		t.Fatal("not retired")
 	}
 
@@ -175,7 +176,7 @@ func TestActivateJudgedByActive(t *testing.T) {
 	// a new table of versions is judged by the current one, and rules the next activation only after it is in force
 	next := a.draft(tables, "blessed", permTable("", row("editors", "allow", actionIn(`"get","list","create","patch"`))))
 	a.want(200, "POST", next+"/activate", "")
-	if a.inForce(tables) != next || a.status(seed) != StatusRetired {
+	if a.inForce(tables) != next || a.status(seed) != decision.StatusRetired {
 		t.Fatal("the table of versions was not replaced")
 	}
 	a.want(403, "POST", a.draft(refunds, "blessed", permTable("", anyRow))+"/activate", "")
@@ -269,7 +270,7 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 func TestNoTableClosed(t *testing.T) {
 	resetCatalogue()
 	t.Cleanup(resetCatalogue)
-	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}, openToAll{}})
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, openToAll{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +343,7 @@ func TestStaleReferenceCloses(t *testing.T) {
 		t.Fatalf("%d lines, want one: %s", n, logs)
 	}
 	a.want(422, "POST", waiting+"/activate", "", "amount")
-	if a.inForce(refunds) != inForce || a.status(waiting) != StatusDraft {
+	if a.inForce(refunds) != inForce || a.status(waiting) != decision.StatusDraft {
 		t.Fatal("a stale version was activated")
 	}
 }
@@ -361,7 +362,7 @@ func TestStaleReferenceClosesAtStart(t *testing.T) {
 	}
 	resetCatalogue()
 	t.Cleanup(resetCatalogue)
-	schemas, opts, err := Decisions(nil)
+	schemas, opts, err := decisions(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

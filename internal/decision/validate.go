@@ -91,7 +91,7 @@ func checkAtom(f *faults, cat App, res model.Resource, a map[string]any, ptr str
 	case "$request.token":
 		domain = TokenKinds
 	case "$request.scopes":
-		domain = cat.scopeNames()
+		domain = cat.ScopeNames()
 	case "$request.amr": // an open string: core names no method of a login (docs/deferred.md)
 		return
 	default:

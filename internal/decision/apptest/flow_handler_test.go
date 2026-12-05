@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // FlowRun and FlowStep are fixtures of the resources of contrib/flow of the same names (a module of contrib/ may not import another).
@@ -39,11 +40,11 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 	if err := json.Unmarshal(b, &entries); err != nil {
 		t.Fatal(err)
 	}
-	cat, err := NewCatalogue([]z0.Interface{FlowRun{}, FlowStep{}, FlowTask{}})
+	cat, err := appOf([]z0.Interface{FlowRun{}, FlowStep{}, FlowTask{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tables := map[string]Table{}
+	tables := map[string]decision.Table{}
 	for _, e := range entries {
 		if r := e.Resource; r == "flow_run" || r == "flow_step" || r == "flow_task" {
 			tables[r] = checked(t, cat, r, string(e.Table))
@@ -75,11 +76,11 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 			"an internal request, no handler": {z0.Request{Resource: res, Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}, false},
 		} {
 			d := tables[res]
-			a, err := d.eval(cat, nil, c.req, Credential{}, nil)
+			a, err := d.Eval(cat, nil, c.req, decision.Credential{}, nil)
 			if err != nil || a.Allow != c.want {
 				t.Errorf("%s, %s: %v %v, want %v", res, name, a.Allow, err, c.want)
 			}
-			_, tr, err := compile(cat, cat[res], d).decide(c.req, Credential{})
+			_, tr, err := decision.Compile(cat, cat.Resources[res], d).Decide(c.req, decision.Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}

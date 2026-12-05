@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // The reference below is written from the statement of the request sources alone, not from
@@ -67,7 +68,7 @@ func sDrawCell(rng *rand.Rand, scopes []string) sCell {
 		col, dom := "kind", sKinds
 		return sDrawDom(rng, col, dom)
 	case 2, 3:
-		return sDrawDom(rng, "token", TokenKinds)
+		return sDrawDom(rng, "token", decision.TokenKinds)
 	case 4:
 		v := rng.IntN(2) == 0
 		return sCell{"present", fmt.Sprintf(`{"field":"$actor.present","eq":%v}`, v), func(p sPrin, _ string) *bool { return sBool((p.id != nil) == v) }}
@@ -230,14 +231,14 @@ func (c sPrinCase) prin() sPrin {
 		sc = []string{}
 	}
 	p.scopes = &sc
-	if slices.Contains(TokenKinds, c.tk) {
+	if slices.Contains(decision.TokenKinds, c.tk) {
 		p.token = sStr(c.tk)
 	}
 	return p
 }
 
-func (c sPrinCase) credential() Credential {
-	return Credential{Held: true, Kind: c.tk, Scopes: c.scopes}
+func (c sPrinCase) credential() decision.Credential {
+	return decision.Credential{Held: true, Kind: c.tk, Scopes: c.scopes}
 }
 
 func (c sPrinCase) request(op z0.Op) z0.Request {
@@ -257,7 +258,7 @@ func sosReq(p sPrin, op z0.Op) z0.Request {
 
 func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 	rng := rand.New(rand.NewPCG(seed, 11))
-	pool := sPool(rng, itemCatalogue(t).Scopes(), 36)
+	pool := sPool(rng, itemCatalogue(t).ScopeNames(), 36)
 	byID := map[string]sPrinCase{}
 	for _, c := range pool {
 		byID[c.id] = c
@@ -278,7 +279,7 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 		creators[i] = "ann"
 	}
 	w.seed(creators, bodies)
-	scopes := w.cat.Scopes()
+	scopes := w.cat.ScopeNames()
 	one := w.recs[0]["id"].(string)
 
 	anon := sPrin{kind: "", anonymous: true, name: "visitor"}
@@ -315,7 +316,7 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 				code, _ := w.call(pc.id, "GET", path, "")
 				verdict(fmt.Sprintf("%+v %s", pc, action), code == 200, sPasses(rows, pc.prin(), action), "HTTP")
 				// the evaluator and the compiled decision, on the same principal
-				ans, err := d.eval(w.cat, nil, pc.request(op), pc.credential(), nil)
+				ans, err := d.Eval(w.cat, nil, pc.request(op), pc.credential(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -323,12 +324,12 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 			}
 			// no sign-in at all: never over HTTP
 			for _, p := range append([]sPrin{anon}, sNoSignIn...) {
-				ans, err := d.eval(w.cat, nil, sosReq(p, op), Credential{}, nil)
+				ans, err := d.Eval(w.cat, nil, sosReq(p, op), decision.Credential{}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				verdict(p.name+" "+action, ans.Allow, sPasses(rows, p, action), "Eval")
-				_, tr, err := c.decide(sosReq(p, op), Credential{})
+				_, tr, err := c.Decide(sosReq(p, op), decision.Credential{})
 				if err != nil {
 					t.Fatal(err)
 				}

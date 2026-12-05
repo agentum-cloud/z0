@@ -49,8 +49,8 @@ func AppOf(rs []model.Resource, scopes ...string) App {
 	return a
 }
 
-// scopeNames are the scopes a $request.scopes cell may name, sorted: those of every resource, and the module's.
-func (a App) scopeNames() []string {
+// ScopeNames are the scopes a $request.scopes cell may name, sorted: those of every resource, and the module's.
+func (a App) ScopeNames() []string {
 	out := slices.Clone(a.Scopes)
 	for _, r := range a.Resources {
 		out = append(out, r.ScopeNames()...)
@@ -206,7 +206,7 @@ func PlanOf(cat App, resource string, raw []byte) *Plan {
 // stored record outside the scope are refused here; a record that is not stored (a create, the record a write leaves, a restore) is
 // core's to refuse, and it asks for the row then (z0.Explain).
 func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential) (model.Decision, error) {
-	f, all, ok, _, err := p.scope(req, cr)
+	f, all, ok, _, err := p.Scope(req, cr)
 	if err != nil {
 		return model.Deny(), err
 	}
@@ -256,7 +256,7 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
 // allow row is true, one of them that cannot be judged; else the default. A row on the record is judged by holds (nil: no record).
 func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, err error) {
-	as, ds, _, _, err := p.gather(req, cr)
+	as, ds, _, _, err := p.Gather(req, cr)
 	if err != nil {
 		return "", "", err
 	}

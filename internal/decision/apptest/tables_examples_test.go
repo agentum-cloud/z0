@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // tableRecord declares the record fields the example rows test, for z0.Match.
@@ -35,7 +36,7 @@ type tableCase struct {
 	writers              []z0.Author // who wrote the record; a row on them needs it known
 }
 
-func (c tableCase) answer(t *testing.T, p *plan) bool {
+func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler, Internal: c.internal, Writers: c.writers}
@@ -48,8 +49,8 @@ func (c tableCase) answer(t *testing.T, p *plan) bool {
 	default:
 		req.Move = c.move
 	}
-	cr := Credential{Held: c.kind != "", Scopes: strings.Fields(c.scopes), AMR: strings.Fields(c.amr), AuthTime: at.Add(-c.age)}
-	f, all, ok, _, err := p.scope(req, cr)
+	cr := decision.Credential{Held: c.kind != "", Scopes: strings.Fields(c.scopes), AMR: strings.Fields(c.amr), AuthTime: at.Add(-c.age)}
+	f, all, ok, _, err := p.Scope(req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +71,9 @@ func (c tableCase) answer(t *testing.T, p *plan) bool {
 // passes the save check of its resource and answers its cases.
 func TestExampleTables(t *testing.T) {
 	cat := exampleCatalogue("order", "invoice")
-	invoice := cat["invoice"]
+	invoice := cat.Resources["invoice"]
 	invoice.Actions = append(invoice.Actions, "pay")
-	cat["invoice"] = invoice
+	cat.Resources["invoice"] = invoice
 
 	mine, theirs := map[string]any{"created_by": "ann"}, map[string]any{"created_by": "bob"}
 	high, low := map[string]any{"high_impact": true}, map[string]any{"high_impact": false}
@@ -161,15 +162,15 @@ func TestExampleTables(t *testing.T) {
 		if err := json.Unmarshal(raw, &entries); err != nil {
 			t.Fatal(err)
 		}
-		plans := map[string]*plan{}
+		plans := map[string]*decision.Plan{}
 		for _, e := range entries {
-			tb, err := checkDecisionTable(cat, e.Resource, e.Table)
+			tb, err := decision.CheckDecisionTable(cat, e.Resource, e.Table)
 			if err != nil {
 				t.Fatalf("%s %s: %v", name, e.Name, err)
 			}
-			p := compile(cat, cat[e.Resource], tb.Table)
-			if p.closed != "" && len(tb.Rows) > 0 {
-				t.Fatalf("%s %s: closed: %s", name, e.Name, p.closed)
+			p := decision.Compile(cat, cat.Resources[e.Resource], tb.Table)
+			if p.Closed != "" && len(tb.Rows) > 0 {
+				t.Fatalf("%s %s: closed: %s", name, e.Name, p.Closed)
 			}
 			plans[e.Resource] = p
 		}
@@ -180,7 +181,7 @@ func TestExampleTables(t *testing.T) {
 				t.Fatalf("%s: no table of %s", name, c.resource)
 			}
 			asked[c.resource] = true
-			if got := p.closed == "" && c.answer(t, p); got != c.allow {
+			if got := p.Closed == "" && c.answer(t, p); got != c.allow {
 				t.Errorf("%s case %d %+v: allowed %v", name, i, c, got)
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // FlowVersion and FlowTask are fixtures of the resources of contrib/flow (a module of contrib/ may not import another, tests included): the fields
@@ -60,7 +61,7 @@ func (FlowVersion) Hook() z0.Hook {
 				return err
 			}
 			for _, r := range rows {
-				if err := z0.WriterFrom(ctx).Patch("flow_version", str(r, "id"), map[string]any{"status": "retired"}); err != nil {
+				if err := z0.WriterFrom(ctx).Patch("flow_version", decision.Str(r, "id"), map[string]any{"status": "retired"}); err != nil {
 					return err
 				}
 			}

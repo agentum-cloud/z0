@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // tableJSON is one table of the format, as a version holds it; extra is the members it adds before the rows. A pseudo atom
@@ -101,8 +103,8 @@ const (
 func TestCompileNoMatchDeniesAndADenyBeatsAnAllowInAnyOrder(t *testing.T) {
 	w := seeded(t)
 	c := w.install(tableJSON("", rowJSON("get", "allow", `{"field":"$request.action","eq":"get"}`)))
-	if c.closed != "" {
-		t.Fatalf("one plan for the table: %v", c.closed)
+	if c.Closed != "" {
+		t.Fatalf("one plan for the table: %v", c.Closed)
 	}
 	same(t, "no allow row for list", w.visible("bob"), "403")
 	w.install("")
@@ -142,13 +144,18 @@ func TestCompileTheActorIdWithNoActorIsFolded(t *testing.T) {
 	same(t, "a visitor", w.visible(""), "403")
 }
 
-func catalogueWith(w *world, edit func(*Resource)) Catalogue {
-	cat := maps.Clone(w.cat)
-	r := cat["item"]
-	r.Fields = maps.Clone(r.Fields)
+func catalogueWith(w *world, edit func(*model.Resource)) decision.App {
+	cat := decision.App{Resources: maps.Clone(w.cat.Resources), Scopes: w.cat.Scopes}
+	r := cat.Resources["item"]
+	r.Fields = slices.Clone(r.Fields)
 	edit(&r)
-	cat["item"] = r
+	cat.Resources["item"] = r
 	return cat
+}
+
+// without drops the field name of r.
+func without(r *model.Resource, name string) {
+	r.Fields = slices.DeleteFunc(r.Fields, func(f model.Field) bool { return f.Name == name })
 }
 
 // ne is the <> of the store, never an in over the domain of a catalogue: a record whose value the running catalogue no longer lists is
@@ -158,10 +165,9 @@ func TestCompileNeIsNotExpandedOverACatalogue(t *testing.T) {
 	doc := tableJSON("", rowJSON("all", "allow", listAll), rowJSON("not-open", "deny", listAll+`,{"field":"status","ne":"open"}`))
 	w.install(doc)
 	same(t, "running domain new, open, closed", w.visible("ann"), "b")
-	old := catalogueWith(w, func(r *Resource) {
-		f := r.Fields["status"]
-		f.Enum = []string{"new", "open"}
-		r.Fields["status"] = f
+	old := catalogueWith(w, func(r *model.Resource) {
+		i := slices.IndexFunc(r.Fields, func(f model.Field) bool { return f.Name == "status" })
+		r.Fields[i].Enum = []string{"new", "open"}
 	})
 	w.installIn(old, doc)
 	same(t, "a domain without closed", w.visible("ann"), "b")
@@ -171,7 +177,7 @@ func TestCompileNeIsNotExpandedOverACatalogue(t *testing.T) {
 // allow row on it matches nothing: nothing is let through for want of the field.
 func TestCompileAFieldTheCatalogueLostClosesTheResource(t *testing.T) {
 	w := seeded(t)
-	lost := catalogueWith(w, func(r *Resource) { delete(r.Fields, "status") })
+	lost := catalogueWith(w, func(r *model.Resource) { without(r, "status") })
 	denyRow := rowJSON("closed", "deny", listAll+`,{"field":"status","eq":"closed"}`)
 	allowRow := rowJSON("new", "allow", listAll+`,{"field":"status","eq":"new"}`)
 	for name, doc := range map[string]string{
@@ -195,7 +201,7 @@ func TestCompileAFieldTheCatalogueLostClosesTheResource(t *testing.T) {
 		"an unknown resource": {"nothing", tableJSON("", rowJSON("all", "allow", listAll))},
 		"an unknown action":   {"item", tableJSON("", rowJSON("all", "allow", `{"field":"$request.action","eq":"explode"}`))},
 	} {
-		if c := planOf(w.cat, doc.res, []byte(doc.table)); c.closed == "" {
+		if c := decision.PlanOf(w.cat, doc.res, []byte(doc.table)); c.Closed == "" {
 			t.Fatalf("%s: no health line", name)
 		}
 	}
@@ -206,19 +212,19 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 	w := seeded(t)
 	doc := checked(t, w.cat, "item", tableJSON("",
 		rowJSON("k2", "allow", anyList), rowJSON("k1", "allow", listAll), rowJSON("agent", "deny", `{"field":"$request.kind","eq":"agent"}`)))
-	c := compile(w.cat, w.cat["item"], doc)
+	c := decision.Compile(w.cat, w.cat.Resources["item"], doc)
 	person := z0.Request{Resource: "item", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson}
 	bot := z0.Request{Resource: "item", Op: z0.OpList, Actor: "bot", Kind: z0.KindAgent}
-	if _, tr, _ := c.decide(person, Credential{}); !slices.Equal(tr.Allow, []string{"k1", "k2"}) || len(tr.Deny) != 0 {
+	if _, tr, _ := c.Decide(person, decision.Credential{}); !slices.Equal(tr.Allow, []string{"k1", "k2"}) || len(tr.Deny) != 0 {
 		t.Fatalf("%+v", tr)
 	}
-	if _, tr, _ := c.decide(bot, Credential{}); !slices.Equal(tr.Deny, []string{"agent"}) {
+	if _, tr, _ := c.Decide(bot, decision.Credential{}); !slices.Equal(tr.Deny, []string{"agent"}) {
 		t.Fatalf("%+v", tr)
 	}
-	if a, err := doc.eval(w.cat, nil, person, Credential{}, nil); err != nil || !a.Allow || !slices.Equal(a.Rows, []string{"k1", "k2"}) {
+	if a, err := doc.Eval(w.cat, nil, person, decision.Credential{}, nil); err != nil || !a.Allow || !slices.Equal(a.Rows, []string{"k1", "k2"}) {
 		t.Fatalf("%+v %v", a, err)
 	}
-	if a, err := doc.eval(w.cat, nil, bot, Credential{}, nil); err != nil || a.Allow || !slices.Equal(a.Rows, []string{"agent"}) {
+	if a, err := doc.Eval(w.cat, nil, bot, decision.Credential{}, nil); err != nil || a.Allow || !slices.Equal(a.Rows, []string{"agent"}) {
 		t.Fatalf("%+v %v", a, err)
 	}
 }
@@ -226,12 +232,12 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 // The writers are judged in Go, on a write of a resource that keeps writers: an empty writers set fires the deny row.
 func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 	cat := catalogue(t)
-	doc := func(denyWhen string) Table {
+	doc := func(denyWhen string) decision.Table {
 		return checked(t, cat, "order", tableJSON("",
 			rowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`), rowJSON("self", "deny", denyWhen)))
 	}
 	d := doc(`{"field":"$request.action","eq":"pay"},{"any":[{"field":"$request.writers","has":{"ref":"$actor.writer"}},{"field":"$request.writers","has":{"ref":"$actor.writer_via"}}]}`)
-	c := compile(cat, cat["order"], d)
+	c := decision.Compile(cat, cat.Resources["order"], d)
 	if len(healthOf(c)) != 0 {
 		t.Fatal(healthOf(c))
 	}
@@ -245,20 +251,20 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 		"no recorded writer":           pay("mona", ""),
 		"no requester":                 {Resource: "order", Op: z0.OpUpdate, Move: "pay", Writers: []z0.Author{{Actor: "clara"}}},
 	} {
-		a, err := d.eval(cat, nil, r, Credential{}, nil)
-		_, tr, err2 := c.decide(r, Credential{})
+		a, err := d.Eval(cat, nil, r, decision.Credential{}, nil)
+		_, tr, err2 := c.Decide(r, decision.Credential{})
 		if err != nil || err2 != nil || a.Allow || !slices.Equal(a.Rows, []string{"self"}) || !slices.Equal(tr.Deny, []string{"self"}) {
 			t.Fatalf("%s: %+v %+v %v %v", name, a, tr, err, err2)
 		}
 	}
 	ok := pay("mona", "", z0.Author{Actor: "clara"})
-	if a, _ := d.eval(cat, nil, ok, Credential{}, nil); !a.Allow || !slices.Equal(a.Rows, []string{"ok"}) {
+	if a, _ := d.Eval(cat, nil, ok, decision.Credential{}, nil); !a.Allow || !slices.Equal(a.Rows, []string{"ok"}) {
 		t.Fatalf("another writer: %+v", a)
 	}
-	if _, tr, _ := c.decide(ok, Credential{}); len(tr.Deny) != 0 || !slices.Equal(tr.Allow, []string{"ok"}) {
+	if _, tr, _ := c.Decide(ok, decision.Credential{}); len(tr.Deny) != 0 || !slices.Equal(tr.Allow, []string{"ok"}) {
 		t.Fatalf("%+v", tr)
 	}
-	if a, _ := d.eval(cat, nil, z0.Request{Resource: "order", Op: z0.OpGet, Actor: "mona"}, Credential{}, map[string]any{}); !a.Allow {
+	if a, _ := d.Eval(cat, nil, z0.Request{Resource: "order", Op: z0.OpGet, Actor: "mona"}, decision.Credential{}, map[string]any{}); !a.Allow {
 		t.Fatalf("a read carries no writers and the row does not fire: %+v", a)
 	}
 }
@@ -266,12 +272,12 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 // a count of related records in an allow row; a table that compiles past the bounds closes the resource.
 func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
 	cat := catalogue(t)
-	build := func(effect string) *plan {
-		return planOf(cat, "order", []byte(tableJSON("",
+	build := func(effect string) *decision.Plan {
+		return decision.PlanOf(cat, "order", []byte(tableJSON("",
 			rowJSON("r", effect, `{"field":"$request.action","eq":"list"},{"exists":"membership.order_id","where":[{"field":"role","eq":"admin"}]}`))))
 	}
 	c := build("allow")
-	_, tr, err := c.decide(z0.Request{Resource: "order", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson}, Credential{})
+	_, tr, err := c.Decide(z0.Request{Resource: "order", Op: z0.OpList, Actor: "ann", Kind: z0.KindPerson}, decision.Credential{})
 	if len(healthOf(c)) != 0 || err != nil || !slices.Equal(tr.Allow, []string{"r"}) {
 		t.Fatalf("exists on an allow row: %v %+v %v", healthOf(c), tr, err)
 	}
@@ -280,7 +286,7 @@ func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
 		rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listAll))
 	}
 	many := tableJSON("", rows...)
-	if c := planOf(w0(t).cat, "item", []byte(many)); len(healthOf(c)) == 0 {
+	if c := decision.PlanOf(w0(t).cat, "item", []byte(many)); len(healthOf(c)) == 0 {
 		t.Fatal("40 rows compile to more than 64 conditions")
 	}
 }
@@ -293,7 +299,7 @@ func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 	doc := checked(t, w.cat, "item", tableJSON("",
 		rowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`),
 		rowJSON("z", "deny", `{"field":"$request.action","eq":"delete"}`), rowJSON("a", "deny", `{"field":"$request.action","eq":"delete"}`)))
-	c := compile(w.cat, w.cat["item"], doc)
+	c := decision.Compile(w.cat, w.cat.Resources["item"], doc)
 	old := map[string]any{"id": "x", "label": "a", "amount": json.Number("1")}
 	patch := func(label string, amount json.Number) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpPatch, Actor: "ann", Kind: z0.KindPerson, Old: old, New: map[string]any{"id": "x", "label": label, "amount": amount}}
@@ -307,13 +313,13 @@ func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 		"both":                         {patch("b", "2"), nil},
 		"a patch that changes nothing": {patch("a", "1"), []string{"label-only"}},
 	} {
-		_, tr, err := c.decide(r.req, Credential{})
-		a, err2 := doc.eval(w.cat, nil, r.req, Credential{}, r.req.New)
+		_, tr, err := c.Decide(r.req, decision.Credential{})
+		a, err2 := doc.Eval(w.cat, nil, r.req, decision.Credential{}, r.req.New)
 		if err != nil || err2 != nil || !slices.Equal(tr.Allow, r.allow) || a.Allow != (r.allow != nil) {
 			t.Fatalf("%s: %+v %+v %v %v", name, tr, a, err, err2)
 		}
 	}
-	if _, tr, _ := c.decide(z0.Request{Resource: "item", Op: z0.OpDelete, Actor: "ann", Kind: z0.KindPerson}, Credential{}); !slices.Equal(tr.Deny, []string{"a", "z"}) {
+	if _, tr, _ := c.Decide(z0.Request{Resource: "item", Op: z0.OpDelete, Actor: "ann", Kind: z0.KindPerson}, decision.Credential{}); !slices.Equal(tr.Deny, []string{"a", "z"}) {
 		t.Fatalf("the keys come in order: %v", tr.Deny)
 	}
 }
@@ -335,7 +341,7 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 	patch := func(old, new map[string]any) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpPatch, Actor: "ann", Kind: z0.KindPerson, Old: old, New: new}
 	}
-	c := compile(w.cat, w.cat["item"], doc)
+	c := decision.Compile(w.cat, w.cat.Resources["item"], doc)
 	for name, req := range map[string]struct {
 		r     z0.Request
 		allow bool
@@ -346,19 +352,19 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 		"a differently cased key":   {patch(map[string]any{"id": "x", "label": "a", "Label": "1"}, map[string]any{"id": "x", "label": "a", "Label": "2"}), false},
 		"a stamp of z0's own":       {patch(map[string]any{"id": "x", "label": "a", "version": 1}, map[string]any{"id": "x", "label": "b", "version": 2}), true},
 	} {
-		_, tr, err := c.decide(req.r, Credential{})
-		a, err2 := doc.eval(w.cat, nil, req.r, Credential{}, req.r.New)
+		_, tr, err := c.Decide(req.r, decision.Credential{})
+		a, err2 := doc.Eval(w.cat, nil, req.r, decision.Credential{}, req.r.New)
 		if err != nil || err2 != nil || (len(tr.Allow) == 1) != req.allow || a.Allow != req.allow {
 			t.Fatalf("%s: %+v %+v %v %v", name, tr, a, err, err2)
 		}
 	}
 	// a catalogue that lost `amount`: a write that changes it is a key no row names
-	lost := catalogueWith(w, func(r *Resource) { delete(r.Fields, "amount") })
+	lost := catalogueWith(w, func(r *model.Resource) { without(r, "amount") })
 	req := patch(old, map[string]any{"id": "x", "label": "a", "amount": json.Number("2")})
-	if _, tr, _ := compile(lost, lost["item"], doc).decide(req, Credential{}); len(tr.Allow) != 0 {
+	if _, tr, _ := decision.Compile(lost, lost.Resources["item"], doc).Decide(req, decision.Credential{}); len(tr.Allow) != 0 {
 		t.Fatalf("a changed field the catalogue lost matched a row that lists fields: %+v", tr)
 	}
-	if a, _ := doc.eval(lost, nil, req, Credential{}, req.New); a.Allow {
+	if a, _ := doc.Eval(lost, nil, req, decision.Credential{}, req.New); a.Allow {
 		t.Fatalf("Eval: %+v", a)
 	}
 }
@@ -366,8 +372,8 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 // Check and compile count the conditions of a scope with ONE function: what the check accepts is not closed at run time, and a document one
 // condition over is refused by both. A between is two conditions, an exists is itself and its where.
 func TestCompileTheBoundsAreCountedOnceByCheckAndCompile(t *testing.T) {
-	both := func(cat Catalogue, res, doc string) ([]string, error) {
-		return healthOf(planOf(cat, res, []byte(doc))), checkOnly(cat, res, doc)
+	both := func(cat decision.App, res, doc string) ([]string, error) {
+		return healthOf(decision.PlanOf(cat, res, []byte(doc))), checkOnly(cat, res, doc)
 	}
 	item := itemCatalogue(t)
 	between := rowJSON("b", "allow", `{"field":"amount","gte":1},{"field":"amount","lte":2}`)
@@ -418,8 +424,8 @@ func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 		"NULL":        {nil, true, false},
 	} {
 		rec := map[string]any{"amount": c.amount}
-		a, err := deny.eval(cat, nil, req, Credential{}, rec)
-		b, err2 := allow.eval(cat, nil, req, Credential{}, rec)
+		a, err := deny.Eval(cat, nil, req, decision.Credential{}, rec)
+		b, err2 := allow.Eval(cat, nil, req, decision.Credential{}, rec)
 		if err != nil || err2 != nil || a.Allow == c.denied || b.Allow != c.ok {
 			t.Fatalf("%s: deny doc %+v, allow doc %+v %v %v", name, a, b, err, err2)
 		}
@@ -427,8 +433,8 @@ func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 	// a value of another shape is no record of the store: an error and no answer, as z0.Match gives
 	for _, v := range []any{uint16(9), float64(9), math.NaN(), "nine", true, []any{}, struct{}{}} {
 		rec := map[string]any{"amount": v}
-		a, err := deny.eval(cat, nil, req, Credential{}, rec)
-		b, err2 := allow.eval(cat, nil, req, Credential{}, rec)
+		a, err := deny.Eval(cat, nil, req, decision.Credential{}, rec)
+		b, err2 := allow.Eval(cat, nil, req, decision.Credential{}, rec)
 		if err == nil || err2 == nil || a.Allow || b.Allow {
 			t.Fatalf("%T %v: deny doc %+v, allow doc %+v %v %v", v, v, a, b, err, err2)
 		}
@@ -445,7 +451,7 @@ func TestCompileTheWhereOfAnAggregateInputIsCountedAllTheWayDown(t *testing.T) {
 		return tableJSON("", rows...)
 	}
 	both := func(text string) ([]string, error) {
-		return healthOf(planOf(cat, "order", []byte(text))), checkOnly(cat, "order", text)
+		return healthOf(decision.PlanOf(cat, "order", []byte(text))), checkOnly(cat, "order", text)
 	}
 	list := `{"field":"$request.action","eq":"list"}`
 	// an input is inlined at every row that reads it: the bound is reached by rows, not by the 64 nodes core allows the inputs of a table

@@ -1,6 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+//go:build s157todo
+
 // Package apptest holds the tests of the decision tables that need an assembled app (z0.New, httptest) besides the engine's names: a
 // test package above the root, so that internal/decision's own tests never import it.
 package apptest

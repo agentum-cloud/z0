@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // Locker holds a Secret field, to say what a reference to it is told.
@@ -30,14 +31,14 @@ func nestedMember(inner string) string {
 {"exists":{"resource":"seat","where":[` + inner + `]}}]}`
 }
 
-func validateNote(t *testing.T, cat Catalogue, resource, when string) error {
+func validateNote(t *testing.T, cat decision.App, resource, when string) error {
 	t.Helper()
 	// a nested exists is refused when the table is read: there is no exists node, and an aggregate holds no aggregate
 	return checkOnly(cat, resource, tableJSON("", rowJSON("r", "allow", when)))
 }
 
 func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func recDeny(_ context.Context, _ z0.Reader, _ z0.Request) (z0.Decision, error) 
 }
 
 func TestRecordsAReferenceToASecretFieldIsToldItIsSecret(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Locker{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Locker{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,23 +106,23 @@ func TestRecordsAReferenceToASecretFieldIsToldItIsSecret(t *testing.T) {
 }
 
 func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc := func(effect, who string) string {
 		return tableJSON("", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},`+who))
 	}
-	build := func(effect, who string) *plan {
+	build := func(effect, who string) *decision.Plan {
 		t.Helper()
-		c := planOf(cat, "note", []byte(doc(effect, who)))
+		c := decision.PlanOf(cat, "note", []byte(doc(effect, who)))
 		if len(healthOf(c)) != 0 {
 			t.Fatalf("health %v", healthOf(c))
 		}
 		return c
 	}
-	allowed := func(c *plan, actor string) bool {
-		d, _, err := c.decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: actor, Kind: z0.KindPerson}, Credential{})
+	allowed := func(c *decision.Plan, actor string) bool {
+		d, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Actor: actor, Kind: z0.KindPerson}, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +135,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 		}
 	}
 	// a deny row on the list fires on its members, and on no actor (NULL fires a deny row), beside an allow row that admits every get
-	deny := planOf(cat, "note", []byte(tableJSON("",
+	deny := decision.PlanOf(cat, "note", []byte(tableJSON("",
 		rowJSON("open", "allow", `{"field":"$request.action","eq":"get"}`), rowJSON("closed", "deny", `{"field":"$actor.id","in":["mona"]}`))))
 	if len(healthOf(deny)) != 0 {
 		t.Fatalf("health %v", healthOf(deny))
@@ -164,13 +165,13 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 }
 
 func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, eq := range []string{"true", "false"} {
-		c := planOf(cat, "note", []byte(tableJSON("", rowJSON("r", "allow", `{"field":"$actor.direct","eq":`+eq+`}`))))
-		got, _, err := c.decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindSystem}, Credential{})
+		c := decision.PlanOf(cat, "note", []byte(tableJSON("", rowJSON("r", "allow", `{"field":"$actor.direct","eq":`+eq+`}`))))
+		got, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindSystem}, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // seededApp is the app of the decision tables over PostgreSQL as an operator starts it: the real judge and the seed, nothing let past them.
@@ -42,7 +43,7 @@ func newSeeded(t *testing.T, owners ...string) seededApp {
 // start runs one more instance of the app on the database.
 func (a seededApp) start(owners ...string) string {
 	a.t.Helper()
-	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}}, WithOwners(owners...))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners(owners...))
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -336,7 +337,7 @@ func TestDecisionsForceActivate(t *testing.T) {
 	force := func(version string, owners ...string) (z0.OperatorEntry, error) {
 		t.Helper()
 		var o catalogueOptions
-		WithOwners(owners...)(&o)
+		withOwners(owners...)(&o)
 		j := newJudge(nil)
 		j.owners = o.owners
 		var e z0.OperatorEntry
@@ -349,11 +350,11 @@ func TestDecisionsForceActivate(t *testing.T) {
 	if _, err := force("3", "ann"); err == nil {
 		t.Error("a version was accepted")
 	}
-	if _, err := force(seedVersion); err == nil {
+	if _, err := force(decision.SeedVersion); err == nil {
 		t.Error("the tables were put back for no owner")
 	}
-	e, err := force(seedVersion, "ann")
-	if err != nil || e.Action != "policy.force_activate" || e.Key != seedVersion || e.NewDigest == "" {
+	e, err := force(decision.SeedVersion, "ann")
+	if err != nil || e.Action != "policy.force_activate" || e.Key != decision.SeedVersion || e.NewDigest == "" {
 		t.Fatalf("force: %+v %v", e, err)
 	}
 	a.want(201, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow)))
@@ -371,7 +372,7 @@ func TestForceActivateWithTheNameTaken(t *testing.T) {
 	j := newJudge(nil)
 	j.owners = []string{"ann"}
 	err := pgx.BeginTxFunc(context.Background(), a.db, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
-		_, err := j.force(context.Background(), tx, seedVersion, "the table was deleted")
+		_, err := j.force(context.Background(), tx, decision.SeedVersion, "the table was deleted")
 		return err
 	})
 	if err != nil {
@@ -392,7 +393,7 @@ func TestSeedFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}}, WithSeedFile(file))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeedFile(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +420,7 @@ func TestSeedFile(t *testing.T) {
 // startSeeded is start with a seed file of the app.
 func (a seededApp) startSeeded(file string, owners ...string) string {
 	a.t.Helper()
-	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}}, WithOwners(owners...), WithSeedFile(file))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withOwners(owners...), withSeedFile(file))
 	if err != nil {
 		a.t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // mine is the exists of the actor's own seat in the record's team that satisfies more.
@@ -23,7 +24,7 @@ func mine(more string) string {
 
 func (w *world) rows(res string, rows ...string) {
 	w.t.Helper()
-	c := planOf(w.cat, res, []byte(tableJSON("", rows...)))
+	c := decision.PlanOf(w.cat, res, []byte(tableJSON("", rows...)))
 	if len(healthOf(c)) != 0 {
 		w.t.Fatalf("health: %v", healthOf(c))
 	}
@@ -72,7 +73,7 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 				if req.Op == z0.OpPatch {
 					r := req
 					r.Op = z0.OpGet
-					a, err := d.eval(w.cat, rd, r, Credential{}, req.Old)
+					a, err := d.Eval(w.cat, rd, r, decision.Credential{}, req.Old)
 					if err != nil {
 						return z0.Deny(), fmt.Errorf("eval: %v", err)
 					}

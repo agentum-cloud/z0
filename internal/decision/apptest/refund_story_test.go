@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // refund_story: a row reads an input computed from the data (the draft's approvals of a refund: here, the items of the same owner), and a
@@ -107,7 +109,7 @@ func TestBoundsFaultCountsNodesAggregatesAndDepth(t *testing.T) {
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s: %v, want a fault with %q", name, err, c.want)
 		}
-		if h := healthOf(planOf(cat, "item", []byte(c.doc))); (len(h) == 0) != (c.want == "") {
+		if h := healthOf(decision.PlanOf(cat, "item", []byte(c.doc))); (len(h) == 0) != (c.want == "") {
 			t.Errorf("%s: compile health %v disagrees with the check", name, h)
 		}
 	}

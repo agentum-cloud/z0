@@ -48,7 +48,7 @@ func Compile(cat App, res model.Resource, t Table) *Plan {
 // Decide answers one request: the scope the request leaves open. What reads the request alone ($request, $actor, the writers) is judged
 // here, once; what reads the record is the filter of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
 func (p *Plan) Decide(req model.Request, cr Credential) (model.Decision, Trace, error) {
-	f, all, ok, tr, err := p.scope(req, cr)
+	f, all, ok, tr, err := p.Scope(req, cr)
 	switch {
 	case err != nil || !ok:
 		return model.Deny(), tr, err
@@ -58,10 +58,10 @@ func (p *Plan) Decide(req model.Request, cr Credential) (model.Decision, Trace, 
 	return model.Allow(f), tr, nil
 }
 
-// scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
+// Scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
 // every record, else f is what a record must satisfy.
-func (p *Plan) scope(req model.Request, cr Credential) (f model.Cond, all, ok bool, tr Trace, err error) {
-	as, ds, changed, tr, err := p.gather(req, cr)
+func (p *Plan) Scope(req model.Request, cr Credential) (f model.Cond, all, ok bool, tr Trace, err error) {
+	as, ds, changed, tr, err := p.Gather(req, cr)
 	if err != nil {
 		return model.Cond{}, false, false, tr, err
 	}
@@ -171,9 +171,9 @@ func (p *Plan) certain(f Facts, r planRow, tree any, fires bool) bool {
 	return v == model.TriTrue || fires && v == model.TriUnknown // a NULL never lets an allow row hold; on a deny row it fires
 }
 
-// gather is the allow rows and the deny rows that may hold for the request, each as the filter its record leaves, the fields the write
+// Gather is the allow rows and the deny rows that may hold for the request, each as the filter its record leaves, the fields the write
 // changes, and the trace.
-func (p *Plan) gather(req model.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
+func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}

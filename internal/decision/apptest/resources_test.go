@@ -73,24 +73,24 @@ func TestDocumentOneCatalogueForAProcess(t *testing.T) {
 	resetCatalogue()
 	t.Cleanup(resetCatalogue)
 	one, two := []z0.Interface{Order{}}, []z0.Interface{Order{}, Tag{}}
-	if _, _, err := Decisions(one); err != nil {
+	if _, _, err := decisions(one); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Decisions(one); err != nil {
+	if _, _, err := decisions(one); err != nil {
 		t.Fatalf("the same schemas are the same catalogue: %v", err)
 	}
-	if _, _, err := Decisions(two); err == nil {
+	if _, _, err := decisions(two); err == nil {
 		t.Fatal("another app's schemas replaced the catalogue the first is checked against")
 	}
 }
 
 func TestDocumentTheCatalogueIsTheAppsNotAGlobal(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Order{}, Tag{}})
+	cat, err := appOf([]z0.Interface{Order{}, Tag{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := cat["order"]
-	if !o.Writers || cat["tag"].Writers || o.Fields["status"].Enum[1] != "paid" || o.Fields["created_by"].Kind != "string" || o.Fields["price"].Scale != 2 {
+	o := cat.Resources["order"]
+	if !o.Writers || cat.Resources["tag"].Writers || o.Fields["status"].Enum[1] != "paid" || o.Fields["created_by"].Kind != "string" || o.Fields["price"].Scale != 2 {
 		t.Fatalf("%+v", o)
 	}
 	for _, a := range []string{"read", "create", "pay", "update"} {

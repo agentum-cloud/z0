@@ -53,7 +53,7 @@ func newFlowTables(t *testing.T, without ...string) *fwApp {
 	t.Setenv("Z0_SCHEMA_CHECK", "warn")
 	resetCatalogue()
 	t.Cleanup(resetCatalogue)
-	schemas, opts, err := Decisions([]z0.Interface{FlowVersion{}, FlowTask{}}, WithOwners("ann"), WithSeedFile(file))
+	schemas, opts, err := decisions([]z0.Interface{FlowVersion{}, FlowTask{}}, withOwners("ann"), withSeedFile(file))
 	if err != nil {
 		t.Fatal(err)
 	}

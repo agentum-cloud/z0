@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // $request.handler is a value for every request, "" for one through no handler, never NULL: a deny row on the flow handler does not fire for a
@@ -18,14 +19,14 @@ func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
 	doc := tableJSON("",
 		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))
 	person := z0.Request{Resource: "item", Op: z0.OpCreate, Actor: "mona", Kind: z0.KindPerson}
-	if !srcAllow(t, doc, person, Credential{}) {
+	if !srcAllow(t, doc, person, decision.Credential{}) {
 		t.Error("evaluator: a deny row on the flow handler refuses a person")
 	}
-	if refuses(planOf(itemCatalogue(t), "item", []byte(doc)), person) {
+	if refuses(decision.PlanOf(itemCatalogue(t), "item", []byte(doc)), person) {
 		t.Error("refuses: a deny row on the flow handler refuses a person outright")
 	}
 	flow := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true, Handler: "flow"}
-	if srcAllow(t, doc, flow, Credential{}) {
+	if srcAllow(t, doc, flow, decision.Credential{}) {
 		t.Error("evaluator: the deny row on the flow handler lets the flow handler through")
 	}
 }
@@ -35,9 +36,9 @@ func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
 // another handler, with a record whose field is "" and one that has none.
 func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	cat := itemCatalogue(t)
-	compiled := func(doc string) (*plan, Table) {
+	compiled := func(doc string) (*decision.Plan, decision.Table) {
 		d := checked(t, cat, "item", doc)
-		return compile(cat, cat["item"], d), d
+		return decision.Compile(cat, cat.Resources["item"], d), d
 	}
 	via := func(h string) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpGet, Actor: "mona", Kind: z0.KindPerson, Internal: h != "", Handler: h}
@@ -47,7 +48,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	}
 	base := tableJSON("", rowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`))
 	baseC, _ := compiled(base)
-	baseDec, _, err := baseC.decide(via(""), Credential{})
+	baseDec, _, err := baseC.Decide(via(""), decision.Credential{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,11 +56,11 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		doc := tableJSON("", rowJSON("any", "allow", `{"field":"$request.action","in":["get"]}`), rowJSON("deny", "deny", deny))
 		c, d := compiled(doc)
 		for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
-			a, err := d.eval(cat, nil, via(h), Credential{}, nil)
+			a, err := d.Eval(cat, nil, via(h), decision.Credential{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			dec, _, err := c.decide(via(h), Credential{})
+			dec, _, err := c.Decide(via(h), decision.Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +80,7 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 	neverC, _ := compiled(never)
 	for _, rec := range []map[string]any{{"owner": ""}, {}, {"owner": "flow"}, {"owner": "other"}} {
 		for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
-			a, err := refD.eval(cat, nil, via(h), Credential{}, rec)
+			a, err := refD.Eval(cat, nil, via(h), decision.Credential{}, rec)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,16 +90,16 @@ func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
 		}
 	}
 	for who, h := range map[string]string{"no handler": "", "flow": "flow", "another": "other"} {
-		got, _, err := refC.decide(via(h), Credential{})
+		got, _, err := refC.Decide(via(h), decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var want z0.Decision
 		switch h {
 		case "flow":
-			want, _, _ = byNameC.decide(via(h), Credential{})
+			want, _, _ = byNameC.Decide(via(h), decision.Credential{})
 		case "":
-			want, _, _ = neverC.decide(via(h), Credential{})
+			want, _, _ = neverC.Decide(via(h), decision.Credential{})
 		default:
 			continue // another handler: the row is for "other" then, the same shape as for "flow"
 		}

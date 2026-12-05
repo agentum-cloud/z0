@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // The resources of the list tests (testdata/lists.sql): a folder tree by a self edge, a team tree by a join resource, the shares that name
@@ -169,7 +170,7 @@ func (d listsData) judged() {
 // A document that reads values and path is checked against the catalogue and compiled, and the rule judges a list, a get and a create
 // alike on the memory store (Go) and on PostgreSQL (SQL); Eval, the reference a case is run by, says the same of every record.
 func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
-	cat, err := NewCatalogue(listSchemas())
+	cat, err := appOf(listSchemas())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 				recRules.Store(res, z0.Rule(recAllow))
 			}
 			d := seedLists(&world{t: t, url: ts.URL, cat: cat})
-			c := compile(cat, cat["paper"], doc)
+			c := decision.Compile(cat, cat.Resources["paper"], doc)
 			if len(healthOf(c)) != 0 {
 				t.Fatal(healthOf(c))
 			}
@@ -206,7 +207,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 					}
 					evaled = nil
 					for _, rec := range recs {
-						a, err := doc.eval(cat, rd, req, Credential{}, rec)
+						a, err := doc.Eval(cat, rd, req, decision.Credential{}, rec)
 						if err != nil {
 							return z0.Deny(), fmt.Errorf("eval: %v", err)
 						}
@@ -227,7 +228,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 
 // values and path count against the bound of the reads of other records, and read no unknown resource.
 func TestListsAreBoundedAndDeclared(t *testing.T) {
-	cat, err := NewCatalogue(listSchemas())
+	cat, err := appOf(listSchemas())
 	if err != nil {
 		t.Fatal(err)
 	}

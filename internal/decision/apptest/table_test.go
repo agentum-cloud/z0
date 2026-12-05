@@ -11,11 +11,12 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
-func tableCatalogue() Catalogue {
+func tableCatalogue() decision.App {
 	field := func(name, kind string, enum ...string) Field { return Field{Name: name, Kind: kind, Enum: enum} }
-	return Catalogue{
+	return decision.App{
 		"refund": {Name: "refund", Actions: []string{"get", "list", "update", "patch", "approve"}, Fields: map[string]Field{
 			"id": field("id", "ref"), "version": field("version", "int"), "amount": field("amount", "int"), "note": field("note", "string"), "title": field("title", "string"),
 			"status": field("status", "string", "new", "paid")}},
@@ -36,7 +37,7 @@ func table(inputs, rows string) string {
 		`"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}`
 }
 
-func parsed(t *testing.T, s string) Table {
+func parsed(t *testing.T, s string) decision.Table {
 	t.Helper()
 	return checked(t, tableCatalogue(), "refund", s)
 }
@@ -48,7 +49,7 @@ func TestPrioSpec(t *testing.T) {
 		{"key":"small","when":{"field":"amount","lte":500},"then":{"effect":"allow","fields":["title"]}},
 		{"key":"paid","when":{"all":[{"field":"$old.status","eq":"paid"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"deny"}}`))
 	cat := tableCatalogue()
-	c := compile(cat, cat["refund"], d)
+	c := decision.Compile(cat, cat.Resources["refund"], d)
 	patch := func(status string, changed ...string) z0.Request {
 		old, new := map[string]any{"status": status}, map[string]any{"status": status}
 		for _, name := range changed {
@@ -68,11 +69,11 @@ func TestPrioSpec(t *testing.T) {
 		{patch("new", "amount"), "100", false},
 		{patch("paid", "note"), "100", false},
 	} {
-		a, err := d.eval(cat, nil, x.req, Credential{}, map[string]any{"amount": json.Number(x.amount)})
+		a, err := d.Eval(cat, nil, x.req, decision.Credential{}, map[string]any{"amount": json.Number(x.amount)})
 		if err != nil || a.Allow != x.want {
 			t.Fatalf("%v %s: %+v %v, want %v", x.req.New, x.amount, a, err, x.want)
 		}
-		f, all, ok, _, err := c.scope(x.req, Credential{})
+		f, all, ok, _, err := c.scope(x.req, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +94,7 @@ func TestDecideSpec(t *testing.T) {
 	approvals := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[
 		{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`
 	d := parsed(t, table(approvals, `{"key":"large","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.approvals","gte":2}]},"then":{"effect":"allow"}}`))
-	if c := compile(tableCatalogue(), tableCatalogue()["refund"], d); len(healthOf(c)) != 0 {
+	if c := decision.Compile(tableCatalogue(), tableCatalogue()["refund"], d); len(healthOf(c)) != 0 {
 		t.Fatal(healthOf(c))
 	}
 	for name, doc := range map[string]string{

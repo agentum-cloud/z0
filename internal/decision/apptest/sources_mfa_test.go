@@ -13,22 +13,23 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // allowedBy is the answer of the reference evaluator for the request with the credential of the principal, and the compiled decision, which
 // must be the same: these documents read the request alone.
-func allowedBy(t *testing.T, d Table, cat Catalogue, req z0.Request, p *z0.Principal) bool {
+func allowedBy(t *testing.T, d decision.Table, cat decision.App, req z0.Request, p *z0.Principal) bool {
 	t.Helper()
-	var cr Credential
+	var cr decision.Credential
 	if p != nil {
-		cr = credentialOf(*p)
+		cr = decision.CredentialOf(*p)
 		req.Actor, req.Via, req.Kind = p.Actor, p.Via, p.Kind
 	}
-	a, err := d.eval(cat, nil, req, cr, nil)
+	a, err := d.Eval(cat, nil, req, cr, nil)
 	if err != nil {
 		t.Fatalf("eval: %v", err)
 	}
-	_, tr, err := compile(cat, cat[d.Resource], d).decide(req, cr)
+	_, tr, err := decision.Compile(cat, cat.Resources[d.Resource], d).Decide(req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 		t.Fatal(err, len(entries))
 	}
 	cat := exampleCatalogue()
-	cat["invoice"] = Resource{Name: "invoice", Actions: []string{"read", "get", "list", "pay"}, Fields: cat["item"].Fields}
+	cat.Resources["invoice"] = Resource{Name: "invoice", Actions: []string{"read", "get", "list", "pay"}, Fields: cat.Resources["item"].Fields}
 	d := checked(t, cat, entries[0].Resource, string(entries[0].Table))
 	now := time.Now()
 	fresh := now.Add(-time.Minute)
@@ -90,7 +91,7 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 // T18: the two sources are NULL when the token says nothing, a NULL denies and never allows, and a method that is none is refused at save.
 func TestSourcesAMRAndAuthAge(t *testing.T) {
 	cat := itemCatalogue(t)
-	parse := func(doc string) Table {
+	parse := func(doc string) decision.Table {
 		t.Helper()
 		return checked(t, cat, "item", doc)
 	}

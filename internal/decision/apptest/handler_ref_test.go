@@ -8,13 +8,15 @@ package apptest
 import (
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // The reference $request.handler is NULL for no handler wherever it stands, an aggregate's where too, and the name it is bound under is no
 // document's to say.
 func TestTheBoundNameOfTheHandlerReference(t *testing.T) {
 	in := []byte(`[{"name":"n","value":{"count":{"resource":"item","where":{"field":"owner","eq":{"ref":"$request.handler"}}}}}]`)
-	if got := string(boundRefs(in)); !strings.Contains(got, `"$request.handler_ref"`) || strings.Contains(got, `"$request.handler"`) {
+	if got := string(decision.BoundRefs(in)); !strings.Contains(got, `"$request.handler_ref"`) || strings.Contains(got, `"$request.handler"`) {
 		t.Errorf("an aggregate's where keeps the reference: %s", got)
 	}
 	cat := itemCatalogue(t)

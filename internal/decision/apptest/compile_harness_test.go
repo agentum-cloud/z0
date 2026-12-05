@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 )
 
@@ -46,7 +47,7 @@ func itemVerify(_ context.Context, tok string) (z0.Principal, error) {
 type world struct {
 	t    *testing.T
 	url  string
-	cat  Catalogue
+	cat  decision.App
 	recs []map[string]any // the records as the store holds them (Record form)
 }
 
@@ -69,7 +70,7 @@ func newWorldWith(t *testing.T, store string, verify z0.Verifier) *world {
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	cat, err := NewCatalogue([]z0.Interface{fixture.Item{}})
+	cat, err := appOf([]z0.Interface{fixture.Item{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,31 +173,40 @@ func (w *world) fetch(tok string) []map[string]any {
 }
 
 // install compiles the table of the fixture resource against the catalogue and makes its plan the rule of the resource.
-func (w *world) install(doc string) *plan { return w.installIn(w.cat, doc) }
+func (w *world) install(doc string) *decision.Plan { return w.installIn(w.cat, doc) }
 
 // installIn is install against another catalogue than the running one (a release that changed or lost a field).
-func (w *world) installIn(cat Catalogue, doc string) *plan {
+func (w *world) installIn(cat decision.App, doc string) *decision.Plan {
 	w.t.Helper()
-	c := planOf(cat, "item", []byte(doc))
+	c := decision.PlanOf(cat, "item", []byte(doc))
 	fixture.Set(ruleOf(c))
 	return c
 }
 
 // ruleOf is the rule of a plan, as the judge asks it: a closed plan denies every request.
-func ruleOf(p *plan) z0.Rule {
+func ruleOf(p *decision.Plan) z0.Rule {
 	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if p.closed != "" {
+		if p.Closed != "" {
 			return z0.Deny(), nil
 		}
-		d, _, err := p.decide(req, CredentialFrom(ctx))
+		d, _, err := p.Decide(req, credentialFrom(ctx))
 		return d, err
 	}
 }
 
+// credentialFrom is the credential of the principal of ctx, as the root's judge reads it; the zero Credential without one.
+func credentialFrom(ctx context.Context) decision.Credential {
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok {
+		return decision.Credential{}
+	}
+	return decision.CredentialOf(p.Scopes, p.Claims)
+}
+
 // checked is the table raw of res as the save check reads it; a fault fails the test.
-func checked(t *testing.T, cat Catalogue, res, raw string) Table {
+func checked(t *testing.T, cat decision.App, res, raw string) decision.Table {
 	t.Helper()
-	d, err := checkDecisionTable(cat, res, []byte(raw))
+	d, err := decision.CheckDecisionTable(cat, res, []byte(raw))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, raw)
 	}
@@ -204,17 +214,17 @@ func checked(t *testing.T, cat Catalogue, res, raw string) Table {
 }
 
 // checkOnly is the fault of the save check of the table raw of res, nil for none.
-func checkOnly(cat Catalogue, res, raw string) error {
-	_, err := checkDecisionTable(cat, res, []byte(raw))
+func checkOnly(cat decision.App, res, raw string) error {
+	_, err := decision.CheckDecisionTable(cat, res, []byte(raw))
 	return err
 }
 
 // healthOf is the health line of a plan: none when it is open.
-func healthOf(p *plan) []string {
-	if p.closed == "" {
+func healthOf(p *decision.Plan) []string {
+	if p.Closed == "" {
 		return nil
 	}
-	return []string{"closed: " + p.closed}
+	return []string{"closed: " + p.Closed}
 }
 
 // visible is the labels of the records a caller lists, sorted; a refused list is ["403"].
@@ -241,9 +251,9 @@ func (w *world) visible(tok string) []string {
 	return ls
 }
 
-func itemCatalogue(t *testing.T) Catalogue {
+func itemCatalogue(t *testing.T) decision.App {
 	t.Helper()
-	cat, err := NewCatalogue([]z0.Interface{fixture.Item{}})
+	cat, err := appOf([]z0.Interface{fixture.Item{}})
 	if err != nil {
 		t.Fatal(err)
 	}

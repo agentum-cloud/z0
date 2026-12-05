@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 )
 
@@ -231,9 +233,9 @@ func propAgrees(t *testing.T, store string, trials int) {
 		ts := randomTable(rng)
 		doc := render(ts)
 		if err := checkOnly(w.cat, "item", doc); err != nil { // the save would refuse it: counted, with the first fault, never silent
-			var e *Error
+			var e *condition.Error
 			errors.As(err, &e)
-			skipped[e.Faults[0].Code+" at "+e.Faults[0].Pointer[strings.LastIndex(e.Faults[0].Pointer, "/")+1:]]++
+			skipped[e.Faults[0].Code+" at "+e.Faults[0].Field[strings.LastIndex(e.Faults[0].Field, "/")+1:]]++
 			continue
 		}
 		used++
@@ -250,7 +252,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 				var want []string
 				for _, rec := range w.recs {
 					req := z0.Request{Resource: "item", Op: z0.OpList, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
-					a, err := ed.eval(w.cat, nil, req, Credential{}, rec)
+					a, err := ed.Eval(w.cat, nil, req, decision.Credential{}, rec)
 					if err != nil {
 						t.Fatalf("trial %d: %v", trial, err)
 					}
@@ -271,7 +273,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 				if trial%5 == 0 && order == 0 {
 					for _, rec := range w.recs {
 						req := z0.Request{Resource: "item", Op: z0.OpGet, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
-						a, _ := ed.eval(w.cat, nil, req, Credential{}, rec)
+						a, _ := ed.Eval(w.cat, nil, req, decision.Credential{}, rec)
 						if code, _ := w.call(tok, "GET", "/items/"+rec["id"].(string), ""); (code == 200) != a.Allow {
 							t.Fatalf("trial %d: a get of %v as %q answers %d, Eval allows %v\n%s", trial, rec["label"], tok, code, a.Allow, text)
 						}
@@ -320,7 +322,7 @@ func (it *item) wrote(tok string, set map[string]any) {
 
 // create makes a record with every request allowed (a record of its own, so a write that deletes it spoils no other), then puts the
 // compiled rule back.
-func (w *world) create(rng *rand.Rand, c *plan) *item {
+func (w *world) create(rng *rand.Rand, c *decision.Plan) *item {
 	w.t.Helper()
 	_, bodies := randomRecords(rng, 1)
 	cr := []string{"ann", "bob", "cat", "bot"}[rng.IntN(4)]
@@ -341,7 +343,7 @@ func (w *world) create(rng *rand.Rand, c *plan) *item {
 
 // writesAgree asks the rule of a patch, a move, a delete and a batch of a patch, as each person, agent and service, on records of their own,
 // and compares the answer with Eval: a write is allowed when the rows allow the record before it and the record it leaves.
-func (w *world) writesAgree(rng *rand.Rand, ed Table, c *plan, tally *writeTally, trial int, text string) {
+func (w *world) writesAgree(rng *rand.Rand, ed decision.Table, c *decision.Plan, tally *writeTally, trial int, text string) {
 	w.t.Helper()
 	merge := []string{"Content-Type", "application/merge-patch+json"}
 	for _, tok := range []string{"ann", "bob", "cat", "bot", "svc"} {
@@ -359,7 +361,7 @@ func (w *world) writesAgree(rng *rand.Rand, ed Table, c *plan, tally *writeTally
 				if rec == nil {
 					continue
 				}
-				a, err := ed.eval(w.cat, nil, req, Credential{}, rec)
+				a, err := ed.Eval(w.cat, nil, req, decision.Credential{}, rec)
 				if err != nil {
 					w.t.Fatalf("trial %d: %v", trial, err)
 				}

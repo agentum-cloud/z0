@@ -40,7 +40,7 @@ type decisionsAPI struct {
 func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 	t.Helper()
 	resetCatalogue()
-	schemas, _, err := Decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
+	schemas, _, err := decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}

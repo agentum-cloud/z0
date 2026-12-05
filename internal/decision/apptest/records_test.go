@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // Note and Seat: a note of a team is read and written by the active seats of that team, the rule of the team read of a document.
@@ -88,7 +89,7 @@ func newRecWorld(t *testing.T, store string) *world {
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,9 +102,9 @@ func newRecWorld(t *testing.T, store string) *world {
 const teamRow = `{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","publish"]},{"exists":"seat","where":[
 {"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}},{"field":"active","eq":true}]}`
 
-func (w *world) installNotes(rows ...string) *plan {
+func (w *world) installNotes(rows ...string) *decision.Plan {
 	w.t.Helper()
-	c := planOf(w.cat, "note", []byte(tableJSON("", rows...)))
+	c := decision.PlanOf(w.cat, "note", []byte(tableJSON("", rows...)))
 	if len(healthOf(c)) != 0 {
 		w.t.Fatalf("health: %v", healthOf(c))
 	}
@@ -320,19 +321,19 @@ func TestRecordsTheExistsReadsOnTheTransactionOfTheWrite(t *testing.T) {
 }
 
 func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := func(effect, when string) *plan {
-		c := planOf(cat, "note", []byte(tableJSON("", rowJSON("r", effect, when))))
+	build := func(effect, when string) *decision.Plan {
+		c := decision.PlanOf(cat, "note", []byte(tableJSON("", rowJSON("r", effect, when))))
 		if len(healthOf(c)) != 0 {
 			t.Fatalf("health %v", healthOf(c))
 		}
 		return c
 	}
-	allow := func(c *plan, req z0.Request) bool {
-		d, _, err := c.decide(req, Credential{})
+	allow := func(c *decision.Plan, req z0.Request) bool {
+		d, _, err := c.Decide(req, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -358,14 +359,14 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 	}
 	// a deny row on "not direct" fires on no actor too (NULL fires a deny)
 	deny := build("deny", `{"field":"$actor.direct","eq":false}`)
-	d, _, _ := deny.decide(z0.Request{Resource: "note", Op: z0.OpGet}, Credential{})
+	d, _, _ := deny.Decide(z0.Request{Resource: "note", Op: z0.OpGet}, decision.Credential{})
 	if reflect.DeepEqual(d, z0.Allow()) {
 		t.Error("a deny row on direct eq false lets the request with no actor through")
 	}
 }
 
 func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +389,7 @@ func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T)
 }
 
 func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,14 +414,14 @@ func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
 }
 
 func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
-	cat, err := NewCatalogue([]z0.Interface{Note{}, Seat{}})
+	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := checked(t, cat, "note", tableJSON("", rowJSON("members", "allow", teamRow)))
 	req := z0.Request{Resource: "note", Op: z0.OpList, Actor: "mona", Kind: z0.KindPerson}
-	a, _, _ := compile(cat, cat["note"], d).decide(req, Credential{})
-	b, _, _ := compile(cat, cat["note"], d).decide(req, Credential{})
+	a, _, _ := decision.Compile(cat, cat.Resources["note"], d).Decide(req, decision.Credential{})
+	b, _, _ := decision.Compile(cat, cat.Resources["note"], d).Decide(req, decision.Credential{})
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("two compiles of one document differ")
 	}
@@ -428,7 +429,7 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 
 // the relations instance: the related record is the one the record names (id = $record.<ref>), and a second condition holds the same value on both
 func TestRecordsAnExistsMayNameTheRelatedRecordByTheReferenceOfTheRecord(t *testing.T) {
-	if c := planOf(catalogue(t), "membership", []byte(tableJSON("",
+	if c := decision.PlanOf(catalogue(t), "membership", []byte(tableJSON("",
 		rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"order","where":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))); len(healthOf(c)) != 0 {
 		t.Fatalf("the reference of the record: %v", healthOf(c))
 	}

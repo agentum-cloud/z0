@@ -5,10 +5,14 @@
 
 package apptest
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/agentum-cloud/z0/internal/decision"
+)
 
 // exampleCatalogue is a catalogue the examples are checked against: hand built, with the resources of each example's own words.
-func exampleCatalogue(extra ...string) Catalogue {
+func exampleCatalogue(extra ...string) decision.App {
 	std := []string{"read", "get", "list", "create", "update", "patch", "delete", "restore"}
 	f := func(name, kind string, sys bool) Field { return Field{Name: name, Kind: kind, System: sys} }
 	res := func(name string, actions []string, fields ...Field) Resource {
@@ -27,7 +31,7 @@ func exampleCatalogue(extra ...string) Catalogue {
 		}
 		return r
 	}
-	cat := Catalogue{
+	cat := decision.App{
 		"item":            res("item", nil),
 		"note":            res("note", nil),
 		"project":         res("project", nil, f("team_id", "string", false)),
@@ -43,7 +47,7 @@ func exampleCatalogue(extra ...string) Catalogue {
 		"flow_trigger":    res("flow_trigger", nil),
 	}
 	for _, n := range extra {
-		cat[n] = res(n, nil)
+		cat.Resources[n] = res(n, nil)
 	}
 	return cat
 }

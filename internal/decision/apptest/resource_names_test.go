@@ -36,12 +36,12 @@ func TestDocumentCatalogueNamesResourcesAsCoreDoes(t *testing.T) {
 		a.want(201, "POST", p, `{"label":"x"}`, `"label"`)
 		a.want(200, "GET", p, "")
 	}
-	cat, err := NewCatalogue([]z0.Interface{S3Bucket{}, HTTPLog{}, APIKey{}})
+	cat, err := appOf([]z0.Interface{S3Bucket{}, HTTPLog{}, APIKey{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"s3bucket", "http_log", "api_key"} {
-		if _, ok := cat[n]; !ok {
+		if _, ok := cat.Resources[n]; !ok {
 			t.Fatalf("no resource %q in %v", n, cat)
 		}
 	}

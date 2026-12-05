@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // onlyTables is a reader that has one decision and one version and fails the test at any other read.
@@ -47,7 +48,7 @@ func (r onlyTables) List(resource string, _ int, _ ...z0.Filter) ([]map[string]a
 func TestEvaluateDraftReadsNothing(t *testing.T) {
 	resetCatalogue()
 	t.Cleanup(resetCatalogue)
-	schemas, _, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}, Folder{}})
+	schemas, _, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Folder{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,11 +66,11 @@ func TestEvaluateDraftReadsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	rd := onlyTables{t, map[string]any{"id": "d1", "name": "refunds", "resource": "refund"},
-		map[string]any{"id": "v1", "decision_id": "d1", "status": StatusDraft, "table": doc}}
+		map[string]any{"id": "v1", "decision_id": "d1", "status": decision.StatusDraft, "table": doc}}
 	const id, other = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	run := func(inputs string) (int, map[string]any) {
 		t.Helper()
-		ev := &evaluation{id: "d1"}
+		ev := &decision.Evaluation{id: "d1"}
 		d := json.NewDecoder(strings.NewReader(`{"version_id":"v1","action":"delete","record":{"id":"` + id + `","amount":100},"inputs":` + inputs + `}`))
 		d.UseNumber()
 		if err := d.Decode(&ev.body); err != nil {
@@ -366,7 +367,7 @@ func TestEvaluateRefusalNamesTheRow(t *testing.T) {
 func TestEvaluateIsInTheOpenAPI(t *testing.T) {
 	resetCatalogue()
 	t.Cleanup(resetCatalogue)
-	schemas, opts, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}}) // the options of an app, as it wires them
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}) // the options of an app, as it wires them
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +407,7 @@ func TestEvaluateIsInTheOpenAPI(t *testing.T) {
 	}
 	slices.Sort(named)
 	var read []string
-	for f := range reflect.TypeFor[evaluateBody]().Fields() {
+	for f := range reflect.TypeFor[decision.EvaluateBody]().Fields() {
 		read = append(read, f.Tag.Get("json"))
 	}
 	slices.Sort(read)
