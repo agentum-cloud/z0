@@ -5,6 +5,7 @@ package apptest
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -97,8 +98,8 @@ const mfaACR = "http://schemas.openid.net/pape/policies/2007/06/multi-factor"
 
 var (
 	everyAction = row("all", "allow", actionIn(crud))
-	needMFA  = row("mfa", "deny", `{"field":"$request.amr","lacks":"mfa"}`)
-	fresh    = row("fresh", "allow", `{"field":"$request.auth_age","lte":300}`)
+	needMFA     = row("mfa", "deny", `{"field":"$request.amr","lacks":"mfa"}`)
+	fresh       = row("fresh", "allow", `{"field":"$request.auth_age","lte":300}`)
 )
 
 // 15.7 S18, the laws of Z0laws StepUp over HTTP on both stores, for a row on the request alone: challenge_iff_lift (a refusal the
@@ -148,7 +149,17 @@ func TestStepUpARowOnTheRecordFiltersAndAWriteIsChallenged(t *testing.T) {
 
 			a.rules(row("small", "allow", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","lte":100}]}`),
 				row("big", "allow", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","gt":100},{"field":"$request.amr","has":"mfa"}]}`),
-				row("edit", "allow", `{"all":[`+actionIn(`"patch","update"`)+`,{"field":"$request.amr","has":"mfa"}]}`))
+				row("edit", "allow", `{"all":[`+actionIn(`"create","patch","update"`)+`,{"field":"$request.amr","has":"mfa"}]}`))
+			// the controls keep the button of a refusal the re-ask lifts, on the record and on the collection
+			for _, c := range []struct{ path, control string }{{"/refunds/" + small, "patch"}, {"/refunds", "create"}} {
+				code, got, _ := send(t, "pwd", "GET", a.url+c.path, "", "Accept", "application/vnd.z0+json")
+				var doc struct {
+					Controls map[string]any `json:"_controls"`
+				}
+				if err := json.Unmarshal([]byte(got), &doc); err != nil || code != 200 || doc.Controls[c.control] == nil {
+					t.Fatalf("pwd GET %s: no control %s: %d %s", c.path, c.control, code, got)
+				}
+			}
 			if items := a.by("pwd", 200, "GET", "/refunds", "")["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != small {
 				t.Fatalf("pwd lists %v, want the small one", items)
 			}
