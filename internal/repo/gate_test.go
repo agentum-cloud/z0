@@ -83,7 +83,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		"gofmt . -l .", "go . vet ./...", "golangci-lint . run ./...", "deadcode . -test ./...",
 		"licenses . -check", "licenses . -check contrib/storage-s3",
 		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
-		"scan . --test", "go . test -race -count=1 ./...", "scan .",
+		"scan . --test", "go . test -race -count=1 -timeout 20m ./...", "scan .",
 	}
 	for _, m := range strings.Fields(gateModules) {
 		want = append(want, "go "+m+" vet ./...", "golangci-lint "+m+" run ./...")
@@ -92,7 +92,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		case "examples/identity":
 			want = append(want, "go "+m+" vet -tags e2e ./...", "golangci-lint "+m+" run --build-tags e2e ./...", "go "+m+" test -tags e2e -count=1 .")
 		default:
-			want = append(want, "go "+m+" test -race -count=1 ./...")
+			want = append(want, "go "+m+" test -race -count=1 -timeout 20m ./...")
 		}
 	}
 	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
