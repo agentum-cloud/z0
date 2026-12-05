@@ -209,8 +209,8 @@ matches no record that hides it (`?rank=3` finds none of them), a sort places su
 records of one value by id, on both stores), and a cursor made on such a record holds `null`, never the value. The mask is the same
 condition in the statement of the list and in the answer, so pages over hidden values return every record once. A page's byte bound
 weighs each record as masked, so how many records a page holds does not depend on a hidden value either. On PostgreSQL the list selects
-a hidden value as NULL, so it never leaves the database; were a mask condition not expressible in SQL, its field would be read and judged
-after, and the raw bytes of a page would stop it at four times the bound.
+a hidden value as NULL, so it never leaves the database; a mask condition not expressible in SQL hides its field on every record (fail
+closed: no value is read to be judged after).
 
 A row's condition may read a field that the row does not show: a row `rank eq 3` that shows only `title` lists exactly the records of
 rank 3, so the list tells the rank it hides. The mask hides values from the answer and from the client's filters, not what the rows'

@@ -10,6 +10,7 @@ package postgres
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -226,6 +227,18 @@ func (l *laterals) from() string {
 		return ""
 	}
 	return ` FROM (SELECT) AS "in 0"` + l.joins.String()
+}
+
+// mark is a function that puts l back as it is now: a compile that fails after it leaves no alias, join, CTE or name behind.
+func (l *laterals) mark() (undo func()) {
+	n, names, once, joins, ctes := l.n, maps.Clone(l.names), maps.Clone(l.once), l.joins.String(), l.ctes.String()
+	return func() {
+		l.n, l.names, l.once = n, names, once
+		l.joins.Reset()
+		l.joins.WriteString(joins)
+		l.ctes.Reset()
+		l.ctes.WriteString(ctes)
+	}
 }
 
 // with is the WITH that starts a statement, its CTEs, or "".

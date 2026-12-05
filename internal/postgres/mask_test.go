@@ -33,6 +33,27 @@ func TestMaskAHiddenValueIsNeverRead(t *testing.T) {
 	s := sacks(t, 12, 1<<20)
 	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 50, Answer: true,
 		Mask: map[string][]model.Where{"body": {{Field: "title", Type: model.String, Cmp: model.Eq, Value: "open"}}}}
+	recs, sent := listSack(t, s, q)
+	if sent > 2<<20 {
+		t.Errorf("the database sent %d bytes: the hidden bodies were read", sent)
+	}
+	shown := 0
+	for _, r := range recs {
+		if _, has := r["body"]; has {
+			shown++
+			if r["title"] != "open" {
+				t.Errorf("a closed sack shows its body")
+			}
+		}
+	}
+	if len(recs) != 12 || shown != 1 {
+		t.Errorf("%d records, %d bodies shown; want 12 and 1", len(recs), shown)
+	}
+}
+
+// listSack is the records of a list of sack under q, and the bytes the database sends for its statement.
+func listSack(t *testing.T, s *postgres.Store, q model.Query) ([]model.Record, int) {
+	t.Helper()
 	sent := 0
 	if err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
 		sql, args, err := s.ListSQLForTest(t.Context(), tx, "sack", q)
@@ -53,43 +74,55 @@ func TestMaskAHiddenValueIsNeverRead(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if sent > 2<<20 {
-		t.Errorf("the database sent %d bytes: the hidden bodies were read", sent)
-	}
 	var recs []model.Record
 	if err := s.View(t.Context(), func(tx model.Tx) (err error) { recs, err = tx.List("sack", q); return err }); err != nil {
 		t.Fatal(err)
 	}
-	shown := 0
+	return recs, sent
+}
+
+// A mask condition SQL cannot compile hides its field (fail closed): no raw value is read to be judged after. Ten bodies of 1 MiB under
+// a condition on a field with no column: every record listed, no body shown, none sent.
+func TestMaskAConditionSQLCannotCompileHidesTheField(t *testing.T) {
+	s := sacks(t, 10, 1<<20)
+	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 50, Answer: true,
+		Mask: map[string][]model.Where{"body": {{Field: "nope", Type: model.String, Cmp: model.Eq, Value: "open"}}}}
+	recs, sent := listSack(t, s, q)
+	if sent > 1<<20 {
+		t.Errorf("the database sent %d bytes: a body under a condition SQL cannot compile was read", sent)
+	}
+	if len(recs) != 10 {
+		t.Errorf("%d records, want 10", len(recs))
+	}
 	for _, r := range recs {
 		if _, has := r["body"]; has {
-			shown++
-			if r["title"] != "open" {
-				t.Errorf("a closed sack shows its body")
-			}
+			t.Errorf("a body is shown under a condition SQL cannot compile")
 		}
-	}
-	if len(recs) != 12 || shown != 1 {
-		t.Errorf("%d records, %d bodies shown; want 12 and 1", len(recs), shown)
 	}
 }
 
-// A mask condition SQL cannot compile loads the raw value, judged in Go after the read, and the raw bytes loaded stop the page at
-// 4 x model.PageBytes: ten hidden bodies of 4 MiB do not all load.
-func TestMaskAConditionSQLCannotCompileCapsTheRawBytes(t *testing.T) {
-	s := sacks(t, 10, 4<<20)
-	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 50, Answer: true,
-		Mask: map[string][]model.Where{"body": {{Field: "nope", Type: model.String, Cmp: model.Eq, Value: "open"}}}}
-	var recs []model.Record
-	if err := s.View(t.Context(), func(tx model.Tx) (err error) { recs, err = tx.List("sack", q); return err }); err != nil {
-		t.Fatal(err)
-	}
-	if len(recs) < 2 || len(recs) >= 10 {
-		t.Errorf("%d records, want the page stopped by the raw cap", len(recs))
+// A failed compile leaves nothing behind: the mask of body reads an aggregate (a CTE, read twice so shared, with its own parameter) and
+// then a field with no column; the mask of title reads the same aggregate after it and must get its own CTE and parameters.
+func TestMaskAFailedCompileLeavesNoState(t *testing.T) {
+	s := sacks(t, 3, 10)
+	open := &model.Expr{Op: model.ExprAgg, Agg: model.AggCount, Resource: "sack",
+		Where: []model.Where{{Field: "title", Type: model.String, Cmp: model.Eq, Value: "open"}}}
+	one := &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "1"}
+	some := model.Where{Left: open, Cmp: model.Gte, Value: one}
+	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 50, Answer: true, Mask: map[string][]model.Where{
+		"body":  {some, {Field: "nope", Type: model.String, Cmp: model.Eq, Value: "x"}},
+		"title": {some},
+	}}
+	recs, _ := listSack(t, s, q)
+	if len(recs) != 3 {
+		t.Fatalf("%d records, want 3", len(recs))
 	}
 	for _, r := range recs {
 		if _, has := r["body"]; has {
-			t.Errorf("a body is shown under a condition that does not hold")
+			t.Errorf("a body is shown under a condition SQL cannot compile")
+		}
+		if _, has := r["title"]; !has {
+			t.Errorf("a title is hidden: the count of open sacks is 1")
 		}
 	}
 }

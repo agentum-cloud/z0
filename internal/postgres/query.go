@@ -23,8 +23,7 @@ func tooMany(args []any) error {
 
 // rows reads the rows of a query into records (without their Secret fields when hide), up to the one that takes them over model.PageBytes (a page needs no more).
 // The query's last columns are one boolean for each of masked, whether that field is shown: a hidden field is left out of its record (the
-// query selected it as NULL), and one whose shown is NULL (its condition is not SQL, judged after the read) is not weighed, but its raw
-// bytes stop the page at 4 x model.PageBytes.
+// query selected it as NULL), so the page is weighed as masked.
 func (t *table) rows(ctx context.Context, q db, hide bool, masked []string, sql string, args ...any) ([]model.Record, error) {
 	if err := tooMany(args); err != nil {
 		return nil, err
@@ -35,7 +34,7 @@ func (t *table) rows(ctx context.Context, q db, hide bool, masked []string, sql 
 	}
 	defer rows.Close()
 	var out []model.Record
-	size, raw := 0, 0
+	size := 0
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
@@ -46,18 +45,14 @@ func (t *table) rows(ctx context.Context, q db, hide bool, masked []string, sql 
 		if hide { // an answer's page is weighed without its Secret fields
 			rec = model.Hide(t.r, rec)
 		}
-		out = append(out, rec)
-		raw += model.RecordSize(rec)
-		unjudged := 0
 		for i, name := range masked {
-			if v, has := rec[name]; has && shown[i] == nil {
-				unjudged += model.RecordSize(model.Record{name: v})
-			} else if has && shown[i] != true {
+			if shown[i] != true {
 				delete(rec, name)
 			}
 		}
-		size += model.RecordSize(rec) - unjudged
-		if (size > model.PageBytes || raw > 4*model.PageBytes) && len(out) > 1 {
+		out = append(out, rec)
+		size += model.RecordSize(rec)
+		if size > model.PageBytes && len(out) > 1 {
 			break
 		}
 	}
@@ -233,19 +228,17 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		}
 	}
 	sel := t.sel
-	var unjudged []string
 	if len(masked) > 0 { // a masked field is NULL where it is hidden, so its value never leaves the database; then whether it is shown (rows)
 		cols := slices.Clone(t.all)
 		for _, name := range masked {
-			bound := len(args)
-			shown, err := tx.s.conds(t, "", outerRef{root: t}, []model.Where{{Cmp: model.All, Sub: q.Mask[name]}}, arg, n, false)
-			if err != nil { // not SQL: the raw value, judged after the read; rows caps the raw bytes of the page
+			bound, undo := len(args), n.mark()
+			on := "FALSE" // a condition SQL cannot compile hides its field (fail closed), and leaves no parameter, join or CTE behind
+			if shown, err := tx.s.conds(t, "", outerRef{root: t}, []model.Where{{Cmp: model.All, Sub: q.Mask[name]}}, arg, n, false); err == nil {
+				on = "(" + shown[0] + ") IS TRUE"
+			} else {
 				args = args[:bound]
-				unjudged = append(unjudged, name)
-				cols = append(cols, "NULL::boolean")
-				continue
+				undo()
 			}
-			on := "(" + shown[0] + ") IS TRUE"
 			if i := slices.IndexFunc(t.r.Columns(), func(c model.Column) bool { return c.Name == name }); i >= 0 {
 				cols[i] = "CASE WHEN " + on + " THEN " + cols[i] + " END"
 			}
@@ -260,19 +253,6 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	// NULL sorts last ascending and first descending (the default of PostgreSQL), as memstore does
 	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, arg(q.Limit))
 	recs, err := t.rows(tx.ctx, tx.q, q.Answer, masked, sql, args...)
-	for _, name := range unjudged {
-		// ponytail: judged on the record without the fields SQL hid, so a condition that reads one of them hides more than a get; judge
-		// it on the raw record when such a condition exists (none known: a mask condition is a scope's, which compiles)
-		for _, rec := range recs {
-			if err != nil {
-				break
-			}
-			var in bool
-			if in, err = model.Matches(tx, q.Mask[name], rec); !in {
-				delete(rec, name)
-			}
-		}
-	}
 	if recs == nil {
 		recs = []model.Record{}
 	}
