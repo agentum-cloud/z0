@@ -183,10 +183,7 @@ func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
 	if !reflect.DeepEqual(got["amr"], []any{"pwd", "otp", "mfa"}) || got["acr"] != acrMFA || got["auth_time"] != float64(login) {
 		t.Errorf("after a refresh: %v, login at %d", got, login)
 	}
-	key, d, err := newToken(prefixKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	key, d := newToken(prefixKey)
 	exec(t, pool, `WITH k AS (INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, prefix, scopes, audience)
 		VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, 'z0k_ffffff', 'notes:read', $2) RETURNING id)
 		INSERT INTO identity.key_digest (digest, key_id, kind) SELECT $3, id, 'agent' FROM k`, ann, rsA, d)

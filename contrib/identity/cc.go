@@ -26,14 +26,10 @@ func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f
 		return
 	}
 	ctx := r.Context()
-	family, err := newUUID()
-	if err != nil {
-		unavailable(w, err)
-		return
-	}
+	family := newUUID()
 	var p pair
 	var refused string
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
 		p, refused = pair{}, ""
 		// the client and the actor are read HERE: a delete or a disable that commits after this read makes the transaction run again
 		cur, ok, e := m.client(ctx, tx, c.id)
@@ -70,10 +66,7 @@ func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f
 			aud = res
 		}
 		ttl := m.accessTTL(ctx)
-		token, digest, e := newToken(prefixAccess)
-		if e != nil {
-			return e
-		}
+		token, digest := newToken(prefixAccess)
 		_, e = tx.Exec(ctx, insAccess, digest, family, cur.actor, scopes, []string{aud}, nil, []string{}, ttl.Seconds(), string(kind), "", cur.id, "")
 		p = pair{access: token, expiresIn: ttl, scopes: scopes}
 		return e

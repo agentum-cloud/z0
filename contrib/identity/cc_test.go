@@ -42,11 +42,7 @@ func machine(t *testing.T, m *Module, edit func(*ClientSpec)) (cfx, string) {
 
 func newID(t *testing.T) string {
 	t.Helper()
-	id, err := newUUID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
+	return newUUID()
 }
 
 // ccAsk is the grant with the secret in the Basic header.

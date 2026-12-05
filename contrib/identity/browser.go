@@ -74,14 +74,8 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 // after the commit.
 func (m *Module) newBrowser(r *http.Request) (write func(tx pgx.Tx, actor string, amr []string) error, set func(http.ResponseWriter), err error) {
 	ctx := r.Context()
-	tok, d, err := newToken(prefixBrowser)
-	if err != nil {
-		return nil, nil, err
-	}
-	fam, err := newUUID()
-	if err != nil {
-		return nil, nil, err
-	}
+	tok, d := newToken(prefixBrowser)
+	fam := newUUID()
 	abs := m.prov.browserAbsolute.Get(ctx)
 	old, _ := r.Cookie(cookieSession)
 	write = func(tx pgx.Tx, actor string, amr []string) error {

@@ -407,14 +407,8 @@ func (m *Module) finish(w http.ResponseWriter, r *http.Request, id string, bs bs
 // issueCode consumes the request and inserts the code in ONE transaction (a replay of the finished login finds the request consumed and gets
 // no second code). It reads the client, the grant and the session again in that transaction, never what /authorize read.
 func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc string, err error) {
-	tok, digest, err := newToken(prefixCode)
-	if err != nil {
-		return "", err
-	}
-	fam, err := newUUID()
-	if err != nil {
-		return "", err
-	}
+	tok, digest := newToken(prefixCode)
+	fam := newUUID()
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		loc = ""
 		var a areq

@@ -292,10 +292,7 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 			ref = &refusal{status: http.StatusConflict, code: "key_limit", detail: "the user has too many keys: delete one"}
 			return nil
 		}
-		key, digest, e := newToken(prefixKey)
-		if e != nil {
-			return e
-		}
+		key, digest := newToken(prefixKey)
 		out.key = key
 		return tx.QueryRow(ctx, `WITH k AS (
 			INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, expires_at, minted_by_family, kind)

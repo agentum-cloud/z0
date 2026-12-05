@@ -88,14 +88,10 @@ func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secre
 	if err := checkPostLogout(postLogout, s.Method == authNone); err != nil {
 		return "", "", err
 	}
-	if id, err = randomID(24); err != nil {
-		return "", "", err
-	}
+	id = randomID(24)
 	var digest *string
 	if s.Method != authNone {
-		if secret, err = randomID(32); err != nil {
-			return "", "", err
-		}
+		secret = randomID(32)
 		d := secretDigestP + hex.EncodeToString(digestOf(secret))
 		digest = &d
 	}
@@ -147,9 +143,7 @@ func RotateClientSecret(ctx context.Context, pool *pgxpool.Pool, id string, over
 	if overlap < 0 {
 		return "", errors.New("identity: the overlap is not negative")
 	}
-	if secret, err = randomID(32); err != nil {
-		return "", err
-	}
+	secret = randomID(32)
 	// the right sides read the row as it was: secret_previous takes the secret this statement replaces
 	tag, err := operatorWrite(ctx, pool, `UPDATE oauth_clients SET version = version + 1, updated_at = now(), updated_by = $1, secret = $3,
 		secret_previous = CASE WHEN $4::float8 > 0 THEN secret END,

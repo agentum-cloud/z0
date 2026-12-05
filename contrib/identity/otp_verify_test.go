@@ -357,8 +357,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	// changes
 	id1 := signed(t, m, "u1@example.com", goodPassword, true)
 	id2 := signed(t, m, "u2@example.com", goodPassword, true)
-	fam1, _ := newUUID()
-	fam2, _ := newUUID()
+	fam1, fam2 := newUUID(), newUUID()
 	var chs [2]challenge
 	for i, a := range [][2]string{{id1, fam1}, {id2, fam2}} {
 		chs[i], _ = newChallenge(8)

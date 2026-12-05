@@ -74,7 +74,7 @@ func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
 	if merr != nil {
 		t.Fatal(merr)
 	}
-	id, _ := randomID(24)
+	id := randomID(24)
 	if _, err := m.insertDynamic(context.Background(), z0.Principal{Actor: "anonymous"}, "test", map[string]any{"client_id": id, "owner": ""}, rm); err != nil {
 		t.Fatal(err)
 	}

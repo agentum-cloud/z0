@@ -68,11 +68,7 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 		registerError(w, http.StatusBadRequest, merr.code, merr.desc)
 		return
 	}
-	id, err := randomID(24)
-	if err != nil {
-		registerError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "try again later")
-		return
-	}
+	id := randomID(24)
 	redirects := make([]any, len(rm.redirects))
 	for i, u := range rm.redirects {
 		redirects[i] = u

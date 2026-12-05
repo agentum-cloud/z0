@@ -73,7 +73,7 @@ func newClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 	if edit != nil {
 		edit(&o)
 	}
-	id, _ := randomID(12)
+	id := randomID(12)
 	secret := ""
 	if o.secret != "" {
 		secret = secretDigestP + hex.EncodeToString(digestOf(o.secret))
@@ -133,7 +133,7 @@ func pkce() (verifier, challenge string) {
 	for i := range b {
 		b[i] = byte(i*7 + 3)
 	}
-	t, _, _ := newToken("")
+	t, _ := newToken("")
 	verifier = t
 	d := sha256.Sum256([]byte(verifier))
 	return verifier, base64.RawURLEncoding.EncodeToString(d[:])
@@ -748,7 +748,7 @@ func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) 
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND revoked_at IS NULL`, uid, c.id).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
-	fam, _ := newUUID()
+	fam := newUUID()
 	g := grant{family: fam, actor: uid, scopes: []string{"notes:read", "notes:write", "offline_access"}, aud: []string{apiRes}, amr: []string{"pwd"}, kind: "person", via: c.id, client: c.id, grantID: gid}
 	var p pair
 	if err := m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) { p, e = m.insertPair(context.Background(), tx, g, g.aud); return e }); err != nil {

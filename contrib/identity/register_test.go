@@ -26,7 +26,7 @@ func dynamicClient(t *testing.T, m *Module, name string, redirects ...string) cf
 	if merr != nil {
 		t.Fatal(merr)
 	}
-	id, _ := randomID(24)
+	id := randomID(24)
 	if _, err := m.insertDynamic(context.Background(), z0.Principal{Actor: "anonymous"}, "test", map[string]any{"client_id": id, "owner": ""}, rm); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *tes
 	m.reg.dcrMax.Default = 3
 	add := func(requester string) (string, error) {
 		rm, _ := m.checkMeta(map[string]any{"redirect_uris": []any{cb}, "client_name": "Notes"}, false)
-		id, _ := randomID(24)
+		id := randomID(24)
 		_, err := m.insertDynamic(context.Background(), z0.Principal{Actor: "anonymous"}, requester, map[string]any{"client_id": id, "owner": ""}, rm)
 		return id, err
 	}
