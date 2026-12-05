@@ -28,6 +28,32 @@ type contending struct{ model.Store }
 
 func (contending) Do(context.Context, func(model.Tx) error) error { return model.ErrContention }
 
+// timingOut is a Store whose reads are cancelled by the database at its statement timeout.
+type timingOut struct{ model.Store }
+
+func (timingOut) View(context.Context, func(model.Tx) error) error {
+	return fmt.Errorf("%w: canceling statement due to statement timeout", model.ErrTimeout)
+}
+
+// A read the database cancelled at its timeout is 503 timeout with a Retry-After, never the 500 of an unknown error.
+func TestAReadThatTimedOutAnswers503Timeout(t *testing.T) {
+	h := mustHandler(t, timingOut{memstore.New(order)})
+	for _, path := range []string{"/orders", "/orders/" + someID} {
+		w := do(h, "GET", path, "")
+		var p struct {
+			Status int
+			Code   string
+		}
+		unmarshal(t, w.Body.Bytes(), &p)
+		if w.Code != 503 || p.Status != 503 || p.Code != "timeout" || w.Header().Get("Retry-After") == "" || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/problem+json") {
+			t.Errorf("GET %s: %d %s %v, want 503 timeout with Retry-After", path, w.Code, w.Body, w.Header())
+		}
+		if strings.Contains(w.Body.String(), "statement") {
+			t.Errorf("GET %s tells the client of the statement: %s", path, w.Body)
+		}
+	}
+}
+
 func TestTheProblemCodesHaveTheirStatuses(t *testing.T) {
 	for _, c := range []struct {
 		err    error

@@ -37,7 +37,7 @@ func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
 
 type pbWorld struct {
 	t                          *testing.T
-	fail                       error
+	fail, failRead             error
 	refuse, deny, scope, table atomic.Bool
 	ids                        map[string][]string
 	rs                         []model.Resource
@@ -54,6 +54,13 @@ func (s pbStore) Do(ctx context.Context, f func(model.Tx) error) error {
 		return s.w.fail
 	}
 	return s.Store.Do(ctx, f)
+}
+
+func (s pbStore) View(ctx context.Context, f func(model.Tx) error) error {
+	if s.w.failRead != nil {
+		return s.w.failRead
+	}
+	return s.Store.View(ctx, f)
 }
 
 func newPbWorld(t *testing.T) *pbWorld {
@@ -214,6 +221,8 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 		w.fail = model.ErrContention
 	case "outcome_unknown":
 		w.fail = model.ErrOutcomeUnknown
+	case "timeout":
+		w.failRead = model.ErrTimeout
 	case "database_refused":
 		w.fail = &model.DatabaseRefusal{Msg: "no"}
 	case "hook_refused":
@@ -256,7 +265,7 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 
 func TestTheServerAnswersTheCodesOfARowAndOnlyThose(t *testing.T) {
 	candidates := []string{"invalid_body", "unsupported_media", "precondition_required", "precondition_failed", "invalid_header", "key_reused", "contention",
-		"outcome_unknown", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
+		"outcome_unknown", "timeout", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
 	for _, res := range []string{"client", "deal", "tag"} {
 		for _, row := range model.Catalogue(newPbWorld(t).resource(res)) {
 			for _, code := range candidates {
@@ -293,6 +302,8 @@ func possible(res string, row model.Operation, code string) bool {
 		return row.Idempotent
 	case "contention", "outcome_unknown", "database_refused":
 		return row.Writes
+	case "timeout":
+		return row.Method == "GET"
 	case "hook_refused":
 		return row.Hooked
 	case "not_found":

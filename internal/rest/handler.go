@@ -523,13 +523,19 @@ func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
 	_, _ = w.Write(body)
 }
 
-// fail answers 500 and logs the error; the client learns nothing of it. The log
+// fail answers 500 and logs the error; the client learns nothing of it. A read that timed out is 503 timeout. The log
 // line has the resource, method and path, never the body or the query string,
 // which may hold personal data.
 // ponytail: the logger is slog.Default; add a Handler option when a caller needs another.
 func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err error) {
 	if errors.Is(err, model.ErrForbidden) {
 		h.forbidden(w, req, err)
+		return
+	}
+	if errors.Is(err, model.ErrTimeout) { // the database cancelled it: the client may try again, and the operator reads the log
+		slog.WarnContext(req.Context(), "z0: read timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
+		w.Header().Set("Retry-After", "1")
+		problem(w, http.StatusServiceUnavailable, codeTimeout, "the read took longer than the server allows; try again, or ask for less")
 		return
 	}
 	if _, ok := errors.AsType[*engine.MatchFailed](err); !ok && !errors.Is(err, context.Canceled) { // a Match failure is logged once, by the engine; a cancel: the client went away, nothing to look into

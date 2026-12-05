@@ -58,6 +58,8 @@ var (
 	ErrOutcomeUnknown = errors.New("z0: the outcome of the write is unknown")
 	// ErrNotFound is returned by Update for a record that is not there.
 	ErrNotFound = errors.New("z0: no such record")
+	// ErrTimeout is returned by View for a read that the database cancelled at its statement timeout; the API answers 503 timeout.
+	ErrTimeout = errors.New("z0: the read took longer than the timeout")
 	// ErrReadOnly is returned by a write in a View.
 	ErrReadOnly = errors.New("z0: write in a read-only transaction")
 )

@@ -46,7 +46,7 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	}
 
 	candidates := []string{"invalid_body", "unsupported_media", "precondition_required", "precondition_failed", "invalid_header", "key_reused", "contention",
-		"outcome_unknown", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
+		"outcome_unknown", "timeout", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
 	for _, res := range []string{"client", "deal", "tag"} {
 		for _, row := range model.Catalogue(newPbWorld(t).resource(res)) {
 			for _, code := range candidates {
@@ -138,7 +138,7 @@ func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 			retry[p.Code] = p.Retry
 		}
 	}
-	want := map[string]string{"contention": "same", "outcome_unknown": "same", "precondition_failed": "after_read", "stale_record": "after_read"}
+	want := map[string]string{"contention": "same", "outcome_unknown": "same", "timeout": "same", "precondition_failed": "after_read", "stale_record": "after_read"}
 	if fmt.Sprint(retry) != fmt.Sprint(want) {
 		t.Errorf("the rows that retry are %v, want %v", retry, want)
 	}
@@ -159,6 +159,16 @@ func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 		if r := w.serve("POST", "/clients", `{"name":"again"}`, h); r.Code != 201 {
 			t.Errorf("%s: the same request with the same key answered %d %s", code, r.Code, r.Body)
 		}
+	}
+
+	rd := newPbWorld(t) // a read that timed out is the same request again
+	rd.failRead = model.ErrTimeout
+	if got, _ := problemObserved(rd.serve("GET", "/clients", "", nil)); got != "timeout" {
+		t.Fatalf("the first read answered %q", got)
+	}
+	rd.failRead = nil
+	if r := rd.serve("GET", "/clients", "", nil); r.Code != 200 {
+		t.Errorf("the same read again answered %d %s", r.Code, r.Body)
 	}
 
 	w := newPbWorld(t)

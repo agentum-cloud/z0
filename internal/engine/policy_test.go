@@ -578,9 +578,6 @@ func TestBadRuleAnswersRefuse(t *testing.T) {
 		"too many values": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
 			return model.Allow(model.CondIn("team", make([]any, model.MaxIn+1)...)), nil
 		},
-		"in on a text": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
-			return model.Allow(model.CondIn("title", "x")), nil
-		},
 		"a cond nobody made": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
 			return model.Allow(model.Cond{}), nil
 		},

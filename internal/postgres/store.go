@@ -167,9 +167,13 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	opts.BeginQuery = withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
 		"set_config('jit', 'off', true)", "set_config('plan_cache_mode', 'force_custom_plan', true)",
 		fmt.Sprintf("set_config('statement_timeout', '%dms', true)", timeout.Milliseconds()))
-	return pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
 		return fn(&pgTx{ctx: ctx, s: s, q: tx})
 	})
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "57014" && ctx.Err() == nil { // the timeout above; a client that went away has no context
+		return fmt.Errorf("%w: %w", model.ErrTimeout, err)
+	}
+	return err
 }
 
 // withActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the

@@ -60,7 +60,8 @@ func TestEveryReadRunsWithNoJitCustomPlansAndAStatementTimeout(t *testing.T) {
 	}
 }
 
-// A statement past the timeout is cancelled by the database (57014), the error of a statement the client cancels.
+// A statement past the timeout is cancelled by the database (57014), and the read answers model.ErrTimeout, which wraps the database's
+// error; a read the client cancels is not one.
 func TestAReadPastTheTimeoutIsACancelledStatement(t *testing.T) {
 	rs := storetest.Resources()
 	s, err := postgres.New(t.Context(), newDB(t, rs), rs)
@@ -74,5 +75,18 @@ func TestAReadPastTheTimeoutIsACancelledStatement(t *testing.T) {
 	})
 	if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Code != "57014" {
 		t.Errorf("%v, want SQLSTATE 57014", err)
+	}
+	if !errors.Is(err, model.ErrTimeout) {
+		t.Errorf("%v is not model.ErrTimeout", err)
+	}
+	s.ListTimeout = nil // the default of 5 s: only the client's own deadline stops this read
+	gone, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	err = s.ViewForTest(gone, func(tx pgx.Tx) error {
+		_, err := tx.Exec(gone, `SELECT pg_sleep(2)`)
+		return err
+	})
+	if err == nil || errors.Is(err, model.ErrTimeout) {
+		t.Errorf("a read the client cancelled: %v, want an error that is no timeout", err)
 	}
 }
