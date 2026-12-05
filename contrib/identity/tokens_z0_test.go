@@ -104,7 +104,7 @@ func newAppRig(t *testing.T, edit func(*identity.Config), send identity.Sender, 
 	if appOpts == nil {
 		appOpts = ownSeed(noteTable)
 	}
-	app, err := z0.New(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer())), appOpts...)...)
+	app, err := z0.New(append(m.Resources(), Note{}), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer())), appOpts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

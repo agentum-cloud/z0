@@ -5,6 +5,9 @@ package identity_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,9 +50,9 @@ func tableOf(res, inputs string, rows ...string) string {
 	return `{"name":"` + res + `","resource":"` + res + `","table":` + rowsTable(inputs, rows...) + `}`
 }
 
-// seedOf seeds tables; the scopes the rows test are declared.
+// seedOf seeds tables, owned by ownerID; the scopes the rows test are declared.
 func seedOf(tables ...string) []z0.Option {
-	return []z0.Option{z0.WithDecisionTables(nil, "notes:read", "notes:write", "identity:keys"), z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
+	return []z0.Option{z0.WithDecisionTables([]string{ownerID}, "notes:read", "notes:write", "identity:keys"), z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
 }
 
 // userTable, keyTable and noteTable are the tables of ownRows.
@@ -64,18 +67,52 @@ func ownSeed(extra ...string) []z0.Option {
 	return seedOf(append([]string{userTable, keyTable}, extra...)...)
 }
 
-// setTable puts a new version of the table of res in force, as an activation does: the rows a test changes while it runs.
-func setTable(t *testing.T, pool *pgxpool.Pool, res, table string) {
-	t.Helper()
-	if _, err := pool.Exec(context.Background(), `
-		WITH d AS (SELECT id FROM decisions WHERE resource = $1 AND deleted_at IS NULL),
-		old AS (UPDATE decision_versions SET status = 'retired' WHERE decision_id = (SELECT id FROM d) AND status = 'active'),
-		v AS (INSERT INTO decision_versions (id, version, created_at, updated_at, "table", status, decision_id)
-			SELECT gen_random_uuid(), 1, now(), now(), $2::jsonb, 'active', id FROM d RETURNING id, decision_id)
-		UPDATE decisions SET active_version_id = v.id::text, version = decisions.version + 1, updated_at = now() FROM v WHERE decisions.id = v.decision_id`,
-		res, table); err != nil {
-		t.Fatal(err)
+// ownerID owns the decision tables of these tests and ownerToken is its bearer, which the rigs' verifiers take first (withOwner): the
+// rows a test changes while it runs are put in force through the API by their owner, as an app's are.
+const ownerID, ownerToken = "00000000-0000-4000-8000-00000000000a", "the-owner-of-the-tables"
+
+// withOwner is verify that also takes ownerToken for ownerID, a person.
+func withOwner(verify z0.Verifier) z0.Verifier {
+	return func(ctx context.Context, tok string) (z0.Principal, error) {
+		if tok == ownerToken {
+			return z0.Principal{Actor: ownerID, Kind: z0.KindPerson, Audience: []string{resource}}, nil
+		}
+		return verify(ctx, tok)
 	}
+}
+
+// setTable puts a new version of the table of res in force through the API of the app at url: the owner adds it and activates it.
+func setTable(t *testing.T, url, res, table string) {
+	t.Helper()
+	call := func(method, path, body string, want int) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest(method, url+path, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		if strings.HasSuffix(path, "/activate") {
+			req.Header.Set("If-Match", `"1"`) // the new version, as created
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != want {
+			t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, b)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(b, &out)
+		return out
+	}
+	ds, _ := call("GET", "/decisions?resource="+res, "", 200)["items"].([]any)
+	if len(ds) != 1 {
+		t.Fatalf("the decision of %s: %v", res, ds)
+	}
+	d, _ := ds[0].(map[string]any)["id"].(string)
+	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+table+`}`, 201)["id"].(string)
+	call("POST", "/decision_versions/"+v+"/activate", "", 200)
 }
 
 // flag and value are switches of a test's rows: a Store puts the rows they choose in force (sync, once the app runs; before, the seed reads them).
@@ -108,6 +145,15 @@ func (f *value) Store(v any) {
 func breakTable(t *testing.T, pool *pgxpool.Pool, res string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `UPDATE decisions SET active_version_id = gen_random_uuid()::text WHERE resource = $1`, res); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mendTable points the table of res back at its active version, so that the next version can be activated.
+func mendTable(t *testing.T, pool *pgxpool.Pool, res string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `UPDATE decisions d SET active_version_id = v.id::text FROM decision_versions v
+		WHERE d.resource = $1 AND v.decision_id = d.id AND v.status = 'active'`, res); err != nil {
 		t.Fatal(err)
 	}
 }

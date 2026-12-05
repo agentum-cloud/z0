@@ -73,8 +73,8 @@ func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	rows := &keyRows{pool: pool}
-	rows.create.Store(true)
+	rows := &keyRows{}
+	rows.create.Store(true) // before seed: the seed reads it
 	app, err := z0.New(append(m.Resources(), Note{}, SettingRow{}),
 		append(append(m.Options(), z0.WithPool(pool), z0.WithSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer())), rows.seed(t, noteTable)...)...)
 	if err != nil {

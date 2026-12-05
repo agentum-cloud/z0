@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -64,14 +62,15 @@ func (k *keyRules) tables() (user, key string) {
 	return rowsTable("", users...), rowsTable("", keys...)
 }
 
-// seed is the option of the tables the flags say, and puts them in force at each change of a flag once the app runs on pool.
-func (k *keyRules) seed(t *testing.T, pool **pgxpool.Pool, extra ...string) []z0.Option {
+// seed is the option of the tables the flags say, and puts them in force at each change of a flag once the app of r runs.
+func (k *keyRules) seed(t *testing.T, r **tokRig, extra ...string) []z0.Option {
 	sync := func() {
 		user, key := k.tables()
-		setTable(t, *pool, "user", user)
-		setTable(t, *pool, "api_key", key)
+		setTable(t, (*r).srv.URL, "user", user)
+		mendTable(t, (*r).pool, "api_key") // after a fail
+		setTable(t, (*r).srv.URL, "api_key", key)
 		if k.fail.Load() { // the rows cannot be read
-			breakTable(t, *pool, "api_key")
+			breakTable(t, (*r).pool, "api_key")
 		}
 	}
 	for _, f := range []*flag{&k.agents, &k.denyAll, &k.fail, &k.allowWrites, &k.allowAll, &k.allowMint} {
@@ -87,9 +86,8 @@ var noRules = []z0.Option{}
 // keyRig is newAppRig on the tables of k; the rig counts the creates of a key asked of the rows (k.asked) and runs k.onJudge at the next one.
 func keyRig(t *testing.T, k *keyRules, send identity.Sender, appOpts ...z0.Option) *tokRig {
 	t.Helper()
-	var pool *pgxpool.Pool
-	r := newAppRig(t, nil, send, append(k.seed(t, &pool, noteTable), appOpts...))
-	pool = r.pool
+	var r *tokRig
+	r = newAppRig(t, nil, send, append(k.seed(t, &r, noteTable), appOpts...))
 	r.m.Spy(func(req z0.Request, _ z0.Principal) {
 		if req.Resource == "api_key" {
 			k.asked.Add(1)

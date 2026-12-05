@@ -47,7 +47,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	t.Cleanup(m.Close)
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
-	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())),
+	app, err := z0.New(m.Resources(), append(append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
 		ownSeed(tableOf("oauth_grant", ""), tableOf("oauth_client", ""))...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 		if !ok {
 			tb = rowsTable("")
 		}
-		setTable(t, pool, "oauth_client", tb)
+		setTable(t, r.srv.URL, "oauth_client", tb)
 	}
 	t.Cleanup(app.Close)
 	r.srv = httptest.NewServer(app)

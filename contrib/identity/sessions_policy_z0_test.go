@@ -23,9 +23,9 @@ func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
 	r.say = func(yes bool) { // the grants' rows: one that allows every action, or none
 		say.Store(yes)
 		if yes {
-			setTable(t, r.pool, "oauth_grant", rowsTable("", allowAllRow))
+			setTable(t, r.srv.URL, "oauth_grant", rowsTable("", allowAllRow))
 		} else {
-			setTable(t, r.pool, "oauth_grant", rowsTable(""))
+			setTable(t, r.srv.URL, "oauth_grant", rowsTable(""))
 		}
 	}
 	return r

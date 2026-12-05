@@ -13,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -22,7 +20,7 @@ import (
 // keyRows is the rows of a test that rule the signing keys: reads are allowed, and each of create, rotate, retire as its flag says.
 type keyRows struct {
 	create, rotate, retire flag
-	pool                   *pgxpool.Pool // of the app, once it runs
+	url                    string // of the app, once it runs
 }
 
 // table is the table of signing_key the flags say.
@@ -38,7 +36,7 @@ func (k *keyRows) table() string {
 
 // seed is the option of the tables of the app, and puts the table of signing_key in force at each change of a flag once the app runs.
 func (k *keyRows) seed(t *testing.T, extra ...string) []z0.Option {
-	sync := func() { setTable(t, k.pool, "signing_key", k.table()) }
+	sync := func() { setTable(t, k.url, "signing_key", k.table()) }
 	k.create.sync, k.rotate.sync, k.retire.sync = sync, sync, sync
 	return ownSeed(append(extra, `{"name":"signing_key","resource":"signing_key","table":`+k.table()+`}`)...)
 }
@@ -49,7 +47,7 @@ func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
 	_, _ = rand.Read(kek)
 	rows := &keyRows{}
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, rows.seed(t, noteTable), identity.WithKeyEncryptionKey(kek))
-	rows.pool = r.pool
+	rows.url = r.srv.URL
 	_, tk := r.user(t, "ann@example.com")
 	return r, rows, s(tk, "access_token")
 }
