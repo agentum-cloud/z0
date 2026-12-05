@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,10 +19,6 @@ func (Plain) Fields() []Field {
 
 func (Plain) Moves() []Move {
 	return []Move{MoveTo("pay", "status", "paid").From("new"), MoveTo("ship", "status", "shipped").From("paid")}
-}
-
-func (Plain) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
 }
 
 var goldenTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)

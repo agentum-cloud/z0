@@ -17,17 +17,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 type Dept struct{ Schema }
 
 func (Dept) Fields() []Field { return []Field{String("name").MaxLen(50).Optional()} }
-func (Dept) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
-func (Dept) Edges() []Edge { return []Edge{To("parent", Dept{}).Optional()} }
+func (Dept) Edges() []Edge   { return []Edge{To("parent", Dept{}).Optional()} }
 
 // A write that sets a self edge past z0.policy.path_depth is a 422 chain_too_deep that names the field and no number (the caller may not
 // read the records above the parent: K and a depth would measure them), by POST, PUT and PATCH, and the setting is what the check reads.
@@ -102,15 +98,7 @@ func TestTwoMovesThatTogetherPassTheDepthAreNotBothKept(t *testing.T) {
 func pgServer(t *testing.T, schemas []Interface, k string, tr pgx.QueryTracer) *httptest.Server {
 	t.Helper()
 	url := scratch(t)
-	rs, err := resources(schemas)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ddl, err := migrate.DDL(rs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, url, ddl)
+	exec(t, url, seededDDL(t, schemas))
 	t.Setenv("Z0_STORE", "")
 	t.Setenv("DATABASE_URL", url)
 	opts := []Option{WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": k})}
@@ -140,7 +128,6 @@ func pgServer(t *testing.T, schemas []Interface, k string, tr pgx.QueryTracer) *
 type DeptLink struct{ Schema }
 
 func (DeptLink) Fields() []Field { return nil }
-func (DeptLink) Policy() Rule    { return Dept{}.Policy() }
 func (DeptLink) Edges() []Edge {
 	return []Edge{To("child", Dept{}), To("parent", Dept{}).Ref("child_links")}
 }
@@ -150,7 +137,6 @@ func (DeptLink) Indexes() []Index { return []Index{Unique("child", "parent")} }
 type Transfer struct{ Schema }
 
 func (Transfer) Fields() []Field { return nil }
-func (Transfer) Policy() Rule    { return Dept{}.Policy() }
 func (Transfer) Edges() []Edge   { return []Edge{To("from", Dept{}), To("to", Dept{}).Ref("incoming")} }
 
 var linkSchemas = []Interface{Dept{}, DeptLink{}, Transfer{}}

@@ -30,13 +30,6 @@ func (Forgetful) Hook() Hook {
 	return func(context.Context, Request, map[string]any) error { return nil }
 }
 
-func (Stamped) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
-func (Forgetful) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
-
 type HookSetNoHook struct{ Schema }
 
 func (HookSetNoHook) Fields() []Field { return []Field{String("serial").HookSet()} }

@@ -17,7 +17,8 @@ var allowed = map[reflect.Type]bool{}
 func init() {
 	for _, s := range []Interface{Order{}, Voucher{}, VoucherLine{}, Tuned{}, Gauge{}, Driver{}, Counter{}, Chit{}, Berth{}, Sku{}, Shipment{},
 		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
-		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{}} {
+		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
+		Plain{}, Stamped{}, Forgetful{}, Docket{}, Dept{}, DeptLink{}, Transfer{}} {
 		allowed[reflect.TypeOf(s)] = true
 	}
 }
@@ -47,17 +48,35 @@ func allowAllSeed(schemas []Interface) []Option {
 	return allowTables(schemas...)
 }
 
+// allowRow is the row that lets every request through.
+const allowRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+
 // allowTables seeds an allow-all table for each of schemas, and no other.
 func allowTables(schemas ...Interface) []Option {
-	var tables []map[string]any
+	var ts []table
 	for _, s := range schemas {
-		r, _, err := resourceOf(s)
+		ts = append(ts, table{s, "[" + allowRow + "]"})
+	}
+	return seedTables(ts...)
+}
+
+// table is the rows of the table of one resource, a JSON array (PRIORITY: a deny row that fires wins; no row, deny).
+type table struct {
+	of   Interface
+	rows string
+}
+
+// seedTables seeds the tables ts, and no other: the port of a test's Go rule (S24 to S26) says the same rule as rows.
+func seedTables(ts ...table) []Option {
+	var tables []map[string]any
+	for _, t := range ts {
+		r, _, err := resourceOf(t.of)
 		if err != nil {
 			return nil
 		}
 		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": map[string]any{
 			"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}}, "default": map[string]any{"effect": "deny"},
-			"rows": []any{map[string]any{"key": "all", "when": map[string]any{"field": "$request.action", "ne": nil}, "then": map[string]any{"effect": "allow"}}}}})
+			"rows": json.RawMessage(t.rows)}})
 	}
 	b, _ := json.Marshal(tables)
 	return []Option{WithSeed(b)} // no owner: the decision resources stay closed, as in an app with no table
