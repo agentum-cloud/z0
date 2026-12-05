@@ -109,7 +109,7 @@ func guardReads(rs []model.Resource) []model.Resource {
 				return model.Deny(), err
 			}
 			if ok, more := model.ScopeOf(gd); ok {
-				return model.Allow(append(conds, more...)...), nil
+				return model.Mask(model.Allow(append(conds, more...)...), model.MaskOf(d)), nil
 			}
 			return model.Deny(), nil
 		}

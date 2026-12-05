@@ -141,7 +141,7 @@ func TestDocumentNamesAreThoseOfTheRunningCatalogue(t *testing.T) {
 		"a kind":               {replace(`"ne":"person"`, `"ne":"robot"`), decision.FaultBadValue, "/rows/2/when"},
 		"a value of an enum":   {replace(`{"field":"$request.kind","ne":"person"}`, `{"field":"$request.kind","eq":"person"},{"field":"status","in":["shipped"]}`), decision.FaultBadValue, "/rows/2/when"},
 		"a field to patch":     {replace(`"fields":["note"]`, `"fields":["nothing"]`), decision.FaultUnknownName, "/rows/1/then/fields/0"},
-		"a system field patch": {replace(`"fields":["note"]`, `"fields":["created_by"]`), decision.FaultUnknownName, "/rows/1/then/fields/0"},
+		"a system field patch": {replace(`"fields":["note"]`, `"fields":["created_at"]`), decision.FaultUnknownName, "/rows/1/then/fields/0"}, // a stamp may be listed (S19)
 	} {
 		t.Run(name, func(t *testing.T) { refused(t, c.doc, cat, c.code, c.ptr) })
 	}

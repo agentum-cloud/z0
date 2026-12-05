@@ -46,8 +46,11 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	for j, r := range t.Rows {
 		rp := fmt.Sprintf("%s/rows/%d", tp, j)
 		for k, name := range r.Then.Fields {
+			if name == "created_by" || name == "updated_by" { // a read may show or hide a stamp; a write never counts one changed (addChanged)
+				continue
+			}
 			if fl, ok := res.Field(name); !ok || fl.Secret || isSystem(name) {
-				f.add(fmt.Sprintf("%s/then/fields/%d", rp, k), FaultUnknownName, "%q is no field of %s a patch may set", name, t.Resource)
+				f.add(fmt.Sprintf("%s/then/fields/%d", rp, k), FaultUnknownName, "%q is no field of %s a row may give", name, t.Resource)
 			}
 		}
 		if r.When == nil {

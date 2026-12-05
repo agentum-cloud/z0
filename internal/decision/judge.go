@@ -207,12 +207,19 @@ func PlanOf(cat App, resource string, raw []byte) *Plan {
 // stored record outside the scope are refused here; a record that is not stored (a create, the record a write leaves, a restore) is
 // core's to refuse, and it asks for the row then (z0.Explain).
 func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential) (model.Decision, error) {
-	f, all, ok, _, err := p.Scope(req, cr)
+	as, ds, changed, _, err := p.Gather(req, cr)
 	if err != nil {
 		return model.Deny(), err
 	}
+	f, all, ok, _ := scopeOf(as, ds, changed)
+	var mask map[string]model.Cond
+	if ok {
+		if mask, err = p.mask(req, cr, as, ds); err != nil {
+			return model.Deny(), err
+		}
+	}
 	if ok && all {
-		return model.Allow(), nil
+		return model.Mask(model.Allow(), mask), nil
 	}
 	id := ""
 	if req.Op != model.OpRestore { // the Reader lists live records only
@@ -237,7 +244,7 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 			}
 		}
 		if stored {
-			return model.Explain(model.Allow(f), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+			return model.Explain(model.Mask(model.Allow(f), mask), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
 				row, code, err := p.refusal(req, cr, holds)
 				return in.refuse(row, code), err
 			}), nil
@@ -252,6 +259,48 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 		return model.Deny(), err
 	}
 	return in.refuse(row, code), nil
+}
+
+// mask is the field mask of the answer of req (draft §6), what a get of the record shows, whatever the operation: a record shows the
+// union of the fields of the get's allow rows true on it (every field when one of them lists none), and none outside the get's scope. A
+// field's condition is the scope of the get's rows that give it, with its deny rows; a field shown wherever the scope is is left out of the
+// mask of a get, whose record is in that scope. as and ds are the rows Gather gave req. The fields are the declared ones and the stamps
+// created_by and updated_by.
+func (p *Plan) mask(req model.Request, cr Credential, as, ds []match) (map[string]model.Cond, error) {
+	get := req.Op == model.OpGet
+	if !get { // a list and a write show what a get would
+		g := req
+		g.Op, g.Move, g.Old, g.New, g.Writers, g.IncludeDeleted = model.OpGet, "", nil, nil, nil, false
+		var err error
+		if as, ds, _, _, err = p.Gather(g, cr); err != nil {
+			return nil, err
+		}
+	}
+	names := []string{"created_by", "updated_by"}
+	for _, f := range p.res.Fields {
+		names = append(names, f.Name)
+	}
+	var out map[string]model.Cond
+	for _, name := range names {
+		by := slices.DeleteFunc(slices.Clone(as), func(m match) bool {
+			return m.row.then.HasFields && !slices.Contains(m.row.then.Fields, name)
+		})
+		if get && len(by) == len(as) {
+			continue
+		}
+		c, all, ok, _ := scopeOf(by, ds, nil)
+		switch {
+		case all:
+			continue
+		case !ok:
+			c = model.CondAny()
+		}
+		if out == nil {
+			out = map[string]model.Cond{}
+		}
+		out[name] = c
+	}
+	return out, nil
 }
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no

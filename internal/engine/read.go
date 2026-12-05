@@ -27,13 +27,19 @@ func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDe
 // Offers) on the record and its targets, before a Secret is hidden.
 func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool, edges []model.Field, offers Offers) (rec model.Record, ok bool, emb Embedded, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		if rec, ok, err = get(ctx, tx, r, id, withDeleted); err != nil || !ok {
+		var shown map[string]model.Cond
+		if rec, ok, shown, err = getMask(ctx, tx, r, id, withDeleted); err != nil || !ok {
 			return err
 		}
 		p := newProber(tx, offers)
 		if err = p.records(ctx, r, []model.Record{rec}, false); err != nil {
 			return err
 		}
+		one := []model.Record{rec}
+		if err = mask(tx, r, one, shown); err != nil { // after the probe, which reads the record as stored; before embed: a masked edge expands nothing
+			return err
+		}
+		rec = one[0]
 		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges, p)
 		emb.Denied = p.result()
 		if err == nil {
@@ -46,14 +52,20 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 
 // get is Get in the transaction tx. It is also what "the actor can get this record" means to a write that is refused (see target).
 func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
+	rec, ok, _, err = getMask(ctx, tx, r, id, withDeleted)
+	return rec, ok, err
+}
+
+// getMask is get and the field mask of the decision that let the record be read.
+func getMask(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, shown map[string]model.Cond, err error) {
 	req := request(ctx, r, model.OpGet)
-	sc, err := scope(ctx, tx, r, req)
+	sc, shown, err := scopeMask(ctx, tx, r, req)
 	var refusal error
 	if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
 		refusal, err = err, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if withDeleted {
 		rec, ok, err = tx.Get(r.Name, id)
@@ -61,42 +73,42 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 		rec, ok, err = GetLive(tx, r.Name, id)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if ok && !model.IsLive(rec) {
 		req.IncludeDeleted = true
-		sc, err = scope(ctx, tx, r, req)
+		sc, shown, err = scopeMask(ctx, tx, r, req)
 		if _, refused := errors.AsType[*model.Refusal](err); refused {
 			if refusal != nil {
-				return nil, false, refusal
+				return nil, false, nil, refusal
 			}
-			return nil, false, nil
+			return nil, false, nil, nil
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		if refusal != nil {
 			in, err := model.Matches(tx, sc, rec)
 			if err != nil {
-				return nil, false, err
+				return nil, false, nil, err
 			}
 			if !in {
-				return nil, false, refusal
+				return nil, false, nil, refusal
 			}
 		}
 	} else if refusal != nil {
-		return nil, false, refusal
+		return nil, false, nil, refusal
 	}
 	if ok {
 		in, err := model.Matches(tx, sc, rec)
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		if !in {
 			rec, ok = nil, false
 		}
 	}
-	return rec, ok, nil
+	return rec, ok, shown, nil
 }
 
 // InvalidCursor is a cursor List cannot continue from.
@@ -117,7 +129,7 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 	err = s.View(ctx, func(tx model.Tx) (err error) {
 		req := request(ctx, r, model.OpList)
 		req.IncludeDeleted = q.IncludeDeleted
-		sc, err := scope(ctx, tx, r, req)
+		sc, shown, err := scopeMask(ctx, tx, r, req)
 		if err != nil {
 			return err
 		}
@@ -146,6 +158,9 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 			err = p.records(ctx, r, page, q.Answer)
 		}
 		if err != nil {
+			return err
+		}
+		if err = mask(tx, r, recs, shown); err != nil { // what a get of each record shows (the list's mask is the get's), before embed
 			return err
 		}
 		if len(edges) > 0 {

@@ -24,7 +24,15 @@ import (
 // or a scope that does not fit the resource. An error of the Reader (the database's, which may be retryable) is returned as
 // it is: it is not a refusal.
 func scope(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) ([]model.Where, error) {
-	return scopeWith(ctx, &reader{tx: tx, peers: r.Peers}, r, req)
+	fs, _, err := scopeMask(ctx, tx, r, req)
+	return fs, err
+}
+
+// scopeMask is scope and the field mask of the decision (model.MaskOf), which says what the answer of the request shows.
+func scopeMask(ctx context.Context, tx model.Tx, r model.Resource, req model.Request) ([]model.Where, map[string]model.Cond, error) {
+	rd := &reader{tx: tx, peers: r.Peers}
+	fs, err := scopeWith(ctx, rd, r, req)
+	return fs, rd.mask, err
 }
 
 // request is the model.Request of op on r for the actor and the instant of ctx: the one place a Request is made. A write sets
@@ -170,7 +178,7 @@ func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []m
 	return fs, nil
 }
 
-// ruleScope is scopeWith without the check of the token: what the rule of r allows.
+// ruleScope is scopeWith without the check of the token: what the rule of r allows. It keeps the field mask of the decision in rd.mask.
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
 	// before the rule: a rule that allows everyone opens no read for a visitor beyond Public; a visitor's write is the rule's (z0 closes a Go
 	// rule to it at assembly, so only a row of a permission table on $request.anonymous admits one)
@@ -196,6 +204,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	if err != nil {
 		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}
+	rd.mask = model.MaskOf(d)
 	return fs, nil
 }
 
@@ -223,9 +232,10 @@ func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (
 type reader struct {
 	tx       model.Tx
 	peers    map[string]model.Resource
-	dbErr    error // the first error of the transaction
-	memo     *memo // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
-	panicked *bool // set by a probe: whether a rule of the call has panicked (and been logged) already
+	dbErr    error                 // the first error of the transaction
+	memo     *memo                 // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
+	panicked *bool                 // set by a probe: whether a rule of the call has panicked (and been logged) already
+	mask     map[string]model.Cond // the field mask of the last decision that allowed (model.MaskOf): what the answer of the request shows
 }
 
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it.
@@ -426,16 +436,16 @@ func ReplayDelete(ctx context.Context, r model.Resource) error {
 }
 
 // canGet is what check A asks of a target: the filters of the get scope of the target's resource t, and whether t has one.
-// A refusal means the actor can get none of its records.
-func canGet(ctx context.Context, tx model.Tx, t model.Resource) ([]model.Where, bool, error) {
-	fs, err := scope(ctx, tx, t, request(ctx, t, model.OpGet))
+// A refusal means the actor can get none of its records. mask is the field mask of the get.
+func canGet(ctx context.Context, tx model.Tx, t model.Resource) (fs []model.Where, can bool, mask map[string]model.Cond, err error) {
+	fs, mask, err = scopeMask(ctx, tx, t, request(ctx, t, model.OpGet))
 	if ref, ok := errors.AsType[*model.Refusal](err); ok {
 		if ref.Cause != nil { // the actor never learns of it: the log is where a broken rule shows
 			slog.ErrorContext(ctx, "z0: policy error", "resource", t.Name, "error", ref.Cause)
 		}
-		return nil, false, nil
+		return nil, false, nil, nil
 	}
-	return fs, err == nil, err
+	return fs, err == nil, mask, err
 }
 
 // whyOut is why rec is outside the rule of r, when the decision that leaves it out says (model.Explain): nil when none does. Each rule

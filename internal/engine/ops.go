@@ -161,7 +161,8 @@ func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource,
 // commit is the one end of every write: the new record rec names only records the actor can see (not for a delete), and
 // is then stored (inserted for a create, else updated), the records it is a part of are bumped and its message enqueued. old is
 // the record as stored, nil for a create. The scope has been tested by then: by OpCreate for a create, by target for the others.
-func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp) (model.Record, error) {
+// shown is the field mask of the decision that allowed the write: the answer shows what a get of the record would.
+func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, shown map[string]model.Cond) (model.Record, error) {
 	if op != model.OpDelete {
 		if err := checkTargets(ctx, tx, r, rec); err != nil {
 			return nil, err
@@ -192,7 +193,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if err != nil {
 		return nil, err
 	}
-	out, err := answer(tx, r, rec) // the answer holds no Secret; the hook, the rule and the store had it
+	out, err := masked(tx, r, rec, shown) // the answer holds no Secret (the hook, the rule and the store had it) and no field a get hides
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +207,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		if cur, ok, err := tx.Get(r.Name, id); err != nil || !ok {
 			return nil, errors.Join(err, model.ErrNotFound)
 		} else {
-			out, err = answer(tx, r, cur)
+			out, err = masked(tx, r, cur, shown)
 			if err != nil {
 				return nil, err
 			}
@@ -237,7 +238,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		return nil, err
 	}
 	req.New = rec
-	sc, err := scope(ctx, tx, r, req)
+	sc, shown, err := scopeMask(ctx, tx, r, req)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +254,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
 		return nil, err
 	}
-	return commit(ctx, tx, r, model.OpCreate, nil, rec, by)
+	return commit(ctx, tx, r, model.OpCreate, nil, rec, by, shown)
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
@@ -262,7 +263,8 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 // the scope. A refusal, and a failure of mk or of the hook, on a record the actor cannot get are not found as well: the answer does not
 // tell a record the actor may not see from an absent id. "Can get" is what a GET of the record answers: a live record is
 // asked of the get scope, a deleted one of the get scope with IncludeDeleted. The rule is not asked about an absent id.
-func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, mk func(model.Record) (model.Record, error)) (old, rec model.Record, ok bool, err error) {
+// The rule is asked through rd, which keeps the field mask of its decision.
+func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, mk func(model.Record) (model.Record, error), rd *reader) (old, rec model.Record, ok bool, err error) {
 	if op == model.OpRestore {
 		old, ok, err = tx.Get(r.Name, id)
 	} else {
@@ -319,7 +321,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		}
 		req.Move = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
 	}
-	in, err := admits(ctx, &reader{tx: tx, peers: r.Peers}, r, req, old, rec)
+	in, err := admits(ctx, rd, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
 		return hide(err)
 	}
@@ -330,9 +332,11 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 }
 
 // finish is the one body of an update, a patch, a delete and a restore: the record, the hook and the rule (target), the If-Match test,
-// then end, what each does with the record it found and what target left of it (nil for a delete and a restore).
-func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record) (model.Record, bool, error)) (model.Record, bool, error) {
-	old, rec, ok, err := target(ctx, tx, r, op, id, mk)
+// then end, what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask
+// of the decision.
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error)) (model.Record, bool, error) {
+	rd := &reader{tx: tx, peers: r.Peers}
+	old, rec, ok, err := target(ctx, tx, r, op, id, mk, rd)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -344,13 +348,13 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 			return nil, false, err
 		}
 	}
-	return end(old, rec)
+	return end(old, rec, rd.mask)
 }
 
 // stored is the end of an update and a patch: the record target left is committed.
-func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by model.Stamp) func(old, rec model.Record) (model.Record, bool, error) {
-	return func(old, rec model.Record) (model.Record, bool, error) {
-		return done(commit(ctx, tx, r, op, old, rec, by))
+func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by model.Stamp) func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+	return func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+		return done(commit(ctx, tx, r, op, old, rec, by, shown))
 	}
 }
 
@@ -391,11 +395,11 @@ func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patc
 // OpDelete hides the live record id.
 func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
 		if err := checkNotNamed(tx, r, id); err != nil {
 			return nil, false, err
 		}
-		return done(commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by))
+		return done(commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by, shown))
 	})
 }
 
@@ -404,12 +408,12 @@ func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by 
 // is not tested against the scope: the actor has to see the deleted one.
 func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
 		if model.IsLive(old) {
-			out, err := answer(tx, r, old)
+			out, err := masked(tx, r, old, shown)
 			return out, err == nil, err
 		}
-		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by))
+		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by, shown))
 	})
 }
 

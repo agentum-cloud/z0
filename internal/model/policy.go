@@ -156,7 +156,17 @@ type Decision struct {
 	conds []Cond
 	why   *Why // of a Refuse
 	told  Explainer
+	mask  map[string]Cond // by field: the records the field is shown on; a field not in it is shown wherever the scope is
 }
+
+// Mask is d with the fields of mask shown only on a record that meets its condition (the field mask of a read, draft §6).
+func Mask(d Decision, mask map[string]Cond) Decision {
+	d.mask = mask
+	return d
+}
+
+// MaskOf is the field mask of d, nil when it masks nothing.
+func MaskOf(d Decision) map[string]Cond { return d.mask }
 
 // Why is what a refusal of a decision table says of itself: the table, the row that refused and the code, which the client sees, and
 // the version of the table, which only the log does.

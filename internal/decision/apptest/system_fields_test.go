@@ -13,12 +13,16 @@ import (
 )
 
 // Every system field of core is one the row check refuses in a list of fields and one the facts of a write never count as changed: the
-// two read model.SystemFields, so they cannot disagree.
+// two read model.SystemFields, so they cannot disagree. The stamps created_by and updated_by are the one exception of the row check (S19):
+// a row may list them so a read shows or hides them, and a write still never counts one changed.
 func TestEverySystemFieldIsTreatedAlikeByTheRowCheckAndTheFactsOfAWrite(t *testing.T) {
 	cat := itemCatalogue(t)
 	doc := checked(t, cat, "item", tableJSON("", rowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`)))
 	for _, s := range model.SystemFields {
-		if err := checkOnly(cat, "item", tableJSON("", rowJSON("r", "allow", listAll, `"fields":["`+s.Name+`"]`))); err == nil || !strings.Contains(err.Error(), s.Name) {
+		err := checkOnly(cat, "item", tableJSON("", rowJSON("r", "allow", listAll, `"fields":["`+s.Name+`"]`)))
+		if stamp := s.Name == "created_by" || s.Name == "updated_by"; stamp && err != nil {
+			t.Errorf("%s: a row may list a stamp: %v", s.Name, err)
+		} else if !stamp && (err == nil || !strings.Contains(err.Error(), s.Name)) {
 			t.Errorf("%s: a row lists it: %v", s.Name, err)
 		}
 		req := z0.Request{Resource: "item", Op: z0.OpPatch, Actor: "ann", Kind: z0.KindPerson,
