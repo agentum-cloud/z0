@@ -162,10 +162,11 @@ func TestOnlyTheCurrentProposerWithdraws(t *testing.T) {
 
 // A deny row on a listed move refuses it for who it names, a confirm and a reject, and the move of a person is not what it names. The
 // proposer's withdrawal is a row of the example, not a floor: this deny row leaves it out by a condition on `proposed_by`, and `proposed_by`
-// can be NULL, so the condition is "NULL or not the actor": a plain `ne` would be unknown on a NULL and lift the deny for everyone.
+// can be NULL. A NULL never lifts a deny row: an undetermined condition is a refusal. The `any[eq null, ne actor]` guard only turns that
+// undetermined refusal into a forbidden one that names the row.
 func TestADenyRowOnAListedMoveRefusesIt(t *testing.T) {
 	g := variant(t, func(tables []map[string]any) {
-		without(t, tables, "settings-access", "own-proposal-via") // the table is at its 64 conditions; no proposal here is made through an agent
+		without(t, tables, "settings-access", "own-proposal-via") // the table is at 59 conditions; the variant drops own-proposal-via (4) and adds 6, 61 under 64
 		with(t, tables, "settings-access", map[string]any{"key": "no-agent-decides", "then": map[string]any{"effect": "deny"}, "when": map[string]any{"all": []any{
 			map[string]any{"field": "$request.action", "in": []any{"confirm", "reject"}},
 			map[string]any{"field": "$request.kind", "eq": "agent"},
