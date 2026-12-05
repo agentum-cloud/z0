@@ -135,10 +135,5 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	if c.rules == nil {
 		c.rules = j.Rules
 	}
-	if c.decisions.Tables {
-		routes, docs := j.Wiring()
-		c.mw = append(c.mw, routes)
-		WithDocs(docs)(c)
-	}
 	return j.Hooks(rs)
 }

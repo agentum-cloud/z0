@@ -344,6 +344,41 @@ func TestEvaluateAVersionTheCallerCannotGet(t *testing.T) {
 	}
 }
 
+// 15.7 S05: evaluate is a row of core: the same answer on its route and as an op of /batch, and a control of the decision, which /mcp
+// runs; a refusal is core's 403.
+func TestEvaluateOnBatchAndMCP(t *testing.T) {
+	a := newJudged(t)
+	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
+	var d, v string
+	a.opened(func() {
+		d = a.decision("level", "")
+		v = strings.TrimPrefix(a.draft(d, "shown", `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`), "/decision_versions/")
+	})
+	body := `{"version_id":"` + v + `"}`
+	status, want := a.evaluated("ann", d, body)
+	if status != 200 || want["row"] != "default" {
+		t.Fatalf("the route: %d %v", status, want)
+	}
+	status, text, _ := send(t, "ann", "POST", a.url+"/batch", `{"operations":[{"resource":"decisions","op":"evaluate","id":"`+d+`","body":`+body+`}]}`)
+	var got struct {
+		Results []struct {
+			Status int
+			Record map[string]any
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &got); err != nil || status != 200 || len(got.Results) != 1 || got.Results[0].Status != 200 || !reflect.DeepEqual(got.Results[0].Record, want) {
+		t.Errorf("/batch: %d %s, want %v", status, text, want)
+	}
+	status, text, _ = send(t, "ann", "GET", a.url+"/decisions/"+d, "", "Accept", "application/vnd.z0+json")
+	if status != 200 || !strings.Contains(text, `"evaluate":{"href":`) || !strings.Contains(text, "/decisions/"+d+`/evaluate"`) {
+		t.Errorf("no control evaluate: %d %s", status, text)
+	}
+	status, _, _ = send(t, "bot", "POST", a.url+"/batch", `{"operations":[{"resource":"decisions","op":"evaluate","id":"`+d+`","body":`+body+`}]}`)
+	if status != 403 {
+		t.Errorf("/batch of who may not evaluate: %d", status)
+	}
+}
+
 // The 403 of who may not evaluate says what every refusal of a table says: the table of decision and its row.
 func TestEvaluateRefusalNamesTheRow(t *testing.T) {
 	a := newJudged(t)
@@ -376,6 +411,7 @@ func TestEvaluateIsInTheOpenAPI(t *testing.T) {
 	t.Cleanup(ts.Close)
 	status, text, _ := send(t, "ann", "GET", ts.URL+"/openapi.json", "")
 	var doc struct {
+		Security   json.RawMessage                       `json:"security"` // core's one requirement covers every operation, evaluate's too
 		Paths      map[string]map[string]json.RawMessage `json:"paths"`
 		Components struct {
 			Schemas map[string]json.RawMessage `json:"schemas"`
@@ -384,7 +420,7 @@ func TestEvaluateIsInTheOpenAPI(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &doc); err != nil || status != 200 {
 		t.Fatalf("/openapi.json: %d %v", status, err)
 	}
-	op := string(doc.Paths["/decisions/{id}/evaluate"]["post"])
+	op := string(doc.Security) + string(doc.Paths["/decisions/{id}/evaluate"]["post"])
 	for _, want := range []string{`"bearer"`, "decision_evaluate_in_force", "decision_evaluate_version", "decision_evaluation"} {
 		if !strings.Contains(op, want) {
 			t.Errorf("the operation lacks %s: %s", want, op)

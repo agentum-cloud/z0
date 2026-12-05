@@ -27,13 +27,14 @@ const (
 	ResApproval = "decision_approval"
 )
 
-// Hooks is rs with the hooks of the three decision resources; every other resource is left as it is.
+// Hooks is rs with the hooks of the three decision resources and evaluate on decision ([Judge.Read]); every other resource is left as
+// it is.
 func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 	out := make([]model.Resource, len(rs))
 	for i, r := range rs {
 		switch r.Name {
 		case ResDecision:
-			r.Hook = j.decisionHook
+			r.Hook, r.Reads = j.decisionHook, []model.ReadOp{j.Read()}
 		case ResVersion:
 			r.Hook = j.versionHook
 		case ResApproval:

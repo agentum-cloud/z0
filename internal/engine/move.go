@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -57,6 +58,38 @@ func edits(r model.Resource, m model.Move, old, rec model.Record) []string {
 		}
 	}
 	return out
+}
+
+// OpRead answers the read-only operation q of r on the live record id, in tx: the rule is asked for the move q.Name on the record
+// unchanged, with the refusal's row (a refusal of a record the caller cannot get is not found, as a write's), then q.Run answers. found
+// is false when there is no record it can be asked of. It writes nothing.
+func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, id string, body model.Record) (model.Record, bool, error) {
+	old, ok, err := GetLive(tx, r.Name, id)
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	rd := &reader{tx: tx, peers: r.Peers}
+	req := request(ctx, r, model.OpPatch)
+	req.Move = q.Name
+	in, err := admits(ctx, rd, r, req, old, old)
+	if err == nil && !in {
+		err = &model.Refusal{Resource: r.Name}
+	}
+	if _, refused := errors.AsType[*model.Refusal](err); refused {
+		_, can, gerr := get(ctx, tx, r, id, false) // what a GET of this record would return
+		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
+			gerr = nil
+		}
+		if gerr != nil || !can {
+			return nil, false, gerr
+		}
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	allowed := func(asked model.Request) error { return AllowedIn(ctx, tx, r.Peers, asked) }
+	rec, err := q.Run(ctx, rd, req, allowed, old, body)
+	return rec, err == nil, err
 }
 
 // OpMove makes the move m of r on the live record id: the Input fields of body and the value m ends in, as one patch that must be

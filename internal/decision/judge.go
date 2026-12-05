@@ -15,12 +15,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The codes of a refusal of [z0.Refuse], and the row it names when no row of the table refused.
-const (
-	codeForbidden    = "forbidden"
-	codeUndetermined = "undetermined"
-	rowDefault       = "default"
-)
+// rowDefault is the row a refusal names when no row of the table refused.
+const rowDefault = "default"
 
 // ErrUngoverned is what a Rule of the judge returns when no table is in force for its resource: the resource's own Policy then decides.
 var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
@@ -134,15 +130,6 @@ type compiledTable struct {
 // Rules is the rule of resource: the table in force judges; with none, [ErrUngoverned].
 func (j *Judge) Rules(resource string) model.Rule {
 	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if ev, ok := ctx.Value(evaluationKey{}).(*Evaluation); ok && resource == "decision" && req.Op == model.OpList { // the question of [judge.routes]
-			ev.ran = true
-			if ev.compute {
-				ev.err = j.run(ctx, rd, req, ev)
-			} else {
-				ev.err = j.find(rd, ev)
-			}
-			return model.Deny(), ev.err
-		}
 		if activationStep(req, req.New) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
@@ -157,26 +144,14 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case p.Closed != "":
 			return model.Deny(), nil
 		}
-		in.told, _ = ctx.Value(refusalKey{}).(*refusal)
 		return p.answer(rd, in, req, j.CredentialFrom(ctx))
 	}
 }
 
 // source is the decision table that judges a resource: its name and the id of its version in force.
-type source struct {
-	decision, version string
-	told              *refusal // nil but in a question of [judge.routes]: z0.Allowed says no row, so the table tells it here
-}
-
-// refusal is what the table said of the request it refused.
-type refusal struct{ decision, row, code, version string }
-
-type refusalKey struct{}
+type source struct{ decision, version string }
 
 func (s source) refuse(row, code string) model.Decision {
-	if s.told != nil {
-		*s.told = refusal{s.decision, row, code, s.version}
-	}
 	return model.Refuse(s.decision, row, code, s.version)
 }
 
@@ -305,28 +280,28 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	for _, m := range ds {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue {
-			return m.row.key, codeForbidden, err
+			return m.row.key, model.CodeRefused, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}
 	if unknown != "" {
-		return unknown, codeUndetermined, nil
+		return unknown, model.CodeUndetermined, nil
 	}
 	for _, m := range as {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue { // an allow row is true: what refuses is the fields it gives, or the new record
-			return rowDefault, codeForbidden, err
+			return rowDefault, model.CodeRefused, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
 		}
 	}
 	if unknown != "" {
-		return unknown, codeUndetermined, nil
+		return unknown, model.CodeUndetermined, nil
 	}
-	return rowDefault, codeForbidden, nil
+	return rowDefault, model.CodeRefused, nil
 }
 
 // untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed. It

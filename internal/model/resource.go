@@ -53,6 +53,8 @@ type Resource struct {
 	Moves []Move
 	// ScopeActions are the names a module asks the rule as a Move that changes no field: each has the scope "<plural>:<name>".
 	ScopeActions []string
+	// Queries are the read-only operations of the resource on one live record (core's evaluate of decision): each is a row of the catalogue.
+	Reads []ReadOp
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
 	Writers bool
 }

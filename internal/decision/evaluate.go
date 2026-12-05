@@ -4,12 +4,13 @@
 package decision
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	_ "embed" // evaluateDocs
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -38,15 +39,11 @@ type EvaluateBody struct {
 	Inputs    map[string]any `json:"inputs"`
 }
 
-// An Evaluation is one request of the route, computed by the rule of decision in the one snapshot of a question: it travels in the
-// context of that question, which no client can write.
+// An Evaluation is one evaluate of a decision, found and computed in one snapshot.
 type Evaluation struct {
 	id   string
 	body EvaluateBody
 
-	compute  bool // the second question: what find found, and the caller may be told of, is computed
-	ran      bool
-	err      error
 	decision map[string]any // nil: no such decision
 	resource string         // of record
 	record   map[string]any // the stored record evaluated, which the caller must be able to get
@@ -56,139 +53,84 @@ type Evaluation struct {
 	answer   map[string]any
 }
 
-type evaluationKey struct{}
-
-// routes serves evaluate in front of the app. The caller is judged by core: by the table of decision (the action evaluate on the decision)
-// as a get of the version a version_id names and, for a stored record, of that record. All that is asked before anything is computed.
-func (j *Judge) routes(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, found := strings.CutPrefix(r.URL.Path, "/decisions/")
-		id, named := strings.CutSuffix(id, "/evaluate")
-		if r.Method != http.MethodPost || !found || !named || id == "" || strings.Contains(id, "/") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if _, ok := j.core.Credential(r.Context()); !ok {
-			problem(w, http.StatusUnauthorized, "unauthorized", "evaluate needs a token", nil)
-			return
-		}
-		ev := &Evaluation{id: id}
-		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		d.UseNumber()
-		d.DisallowUnknownFields()
-		if err := d.Decode(&ev.body); err != nil || d.Decode(&struct{}{}) != io.EOF {
-			problem(w, http.StatusBadRequest, "invalid_body", "the body is one JSON object with the members of an evaluation", nil)
-			return
-		}
-		// ponytail: up to five snapshots (find, may evaluate, may get twice, compute); one needs a public reader outside a rule (15.7, in core)
-		if !j.asked(w, r, ev) {
-			return
-		}
-		if ev.decision == nil {
-			notFound(w)
-			return
-		}
-		why := &refusal{}
-		err := j.core.Allowed(context.WithValue(r.Context(), refusalKey{}, why), model.Request{Resource: "decision", Op: model.OpPatch, Move: "evaluate", Old: ev.decision, New: ev.decision})
-		if failed(w, err) {
-			return
-		}
-		if err != nil {
-			seen := j.core.Allowed(r.Context(), model.Request{Resource: "decision", Op: model.OpGet, Old: ev.decision})
-			switch {
-			case failed(w, seen):
-			case seen != nil:
-				notFound(w)
-			case j.core.InsufficientScope(w, r, err): // the rule allows; the token lacks decisions:evaluate
-			case why.decision != "": // a closed resource has no table to name
-				slog.WarnContext(r.Context(), "evaluate: refused", "decision", why.decision, "row", why.row, "version_id", why.version)
-				problem(w, http.StatusForbidden, why.code, "not allowed", map[string]any{"decision": why.decision, "row": why.row})
-			default:
-				problem(w, http.StatusForbidden, "forbidden", "not allowed", nil)
-			}
-			return
-		}
-		if ev.version != nil { // hidden from the caller, it answers as one that is not there
-			err = j.core.Allowed(r.Context(), model.Request{Resource: "decision_version", Op: model.OpGet, Old: ev.version})
-			if failed(w, err) {
-				return
-			}
-			if err != nil {
-				noVersion(ev)
-				write(w, ev.status, ev.answer)
-				return
-			}
-		}
-		if ev.record != nil {
-			err = j.core.Allowed(r.Context(), model.Request{Resource: ev.resource, Op: model.OpGet, Old: ev.record})
-			if failed(w, err) {
-				return
-			}
-			if err != nil {
-				notFound(w)
-				return
-			}
-		}
-		if ev.status == 0 { // the body fits what was found
-			ev.compute = true
-			if !j.asked(w, r, ev) {
-				return
-			}
-		}
-		write(w, ev.status, ev.answer)
-	})
+// Read is evaluate, core's read-only operation of decision: core asks the table of decision for the move evaluate on the decision first,
+// then the body is read, the version a version_id names and a stored record are asked as gets, and the table is computed, all in one
+// snapshot.
+func (j *Judge) Read() model.ReadOp {
+	var docs struct{ Body, Answer, Schemas map[string]any }
+	if err := json.Unmarshal(evaluateDocs, &docs); err != nil {
+		panic(err) // embedded
+	}
+	return model.ReadOp{Name: "evaluate", Summary: "Compute a decision table and write nothing", Body: docs.Body, Answer: docs.Answer, Schemas: docs.Schemas,
+		Run: j.evaluate}
 }
 
-// asked puts the question that finds or computes ev (see [judge.rules]); false: it failed and w has the answer.
-func (j *Judge) asked(w http.ResponseWriter, r *http.Request, ev *Evaluation) bool {
-	ev.ran = false
-	err := j.core.Allowed(context.WithValue(r.Context(), evaluationKey{}, ev), model.Request{Resource: "decision", Op: model.OpList})
-	switch {
-	case failed(w, err):
-	case !ev.ran:
-		problem(w, http.StatusForbidden, "forbidden", "not allowed", nil)
-	case ev.err != nil:
-		slog.ErrorContext(r.Context(), "evaluate failed", "error", ev.err)
-		problem(w, http.StatusInternalServerError, "internal_error", "the evaluation failed", nil)
-	default:
-		return true
+// evaluate is the Run of [Judge.Read].
+func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request, allowed func(model.Request) error, dec, raw model.Record) (model.Record, error) {
+	ev := &Evaluation{id: Str(dec, "id")}
+	b, err := json.Marshal(raw)
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	d.DisallowUnknownFields()
+	if err != nil || d.Decode(&ev.body) != nil {
+		return nil, &model.Answer{Status: http.StatusBadRequest, Code: "invalid_body", Detail: "the body is one JSON object with the members of an evaluation"}
 	}
-	return false
+	if err := j.find(rd, ev); err != nil {
+		return nil, err
+	}
+	if ev.decision == nil {
+		return nil, model.ErrNotFound
+	}
+	hidden := func(asked model.Request) (bool, error) {
+		err := allowed(asked)
+		if errors.Is(err, model.ErrForbidden) {
+			return true, nil
+		}
+		return false, err
+	}
+	if ev.version != nil { // hidden from the caller, it answers as one that is not there
+		if no, err := hidden(model.Request{Resource: ResVersion, Op: model.OpGet, Old: ev.version}); err != nil || no {
+			noVersion(ev)
+			return nil, cmp.Or(err, ev.problem())
+		}
+	}
+	if ev.record != nil {
+		if no, err := hidden(model.Request{Resource: ev.resource, Op: model.OpGet, Old: ev.record}); err != nil || no {
+			return nil, cmp.Or(err, model.ErrNotFound)
+		}
+	}
+	if ev.status == 0 { // the body fits what was found
+		if err := j.run(ctx, rd, req, ev); err != nil {
+			return nil, err
+		}
+	}
+	return ev.answer, ev.problem()
 }
 
-// failed answers a question that could not be asked: the database's error.
-func failed(w http.ResponseWriter, err error) bool {
-	if err == nil || errors.Is(err, model.ErrForbidden) {
-		return false
+// problem is ev's answer when it is not a 200, else nil.
+func (ev *Evaluation) problem() error {
+	if ev.status == http.StatusOK {
+		return nil
 	}
-	slog.Error("evaluate failed", "error", err)
-	problem(w, http.StatusInternalServerError, "internal_error", "the evaluation failed", nil)
-	return true
-}
-
-func write(w http.ResponseWriter, status int, body map[string]any) {
-	if status >= 400 {
-		w.Header().Set("Content-Type", "application/problem+json")
-	} else {
-		w.Header().Set("Content-Type", "application/json")
+	a := &model.Answer{Status: ev.status, Members: map[string]any{}}
+	for k, v := range ev.answer {
+		switch k {
+		case "code":
+			a.Code, _ = v.(string)
+		case "detail":
+			a.Detail, _ = v.(string)
+		case "status", "title":
+		default:
+			a.Members[k] = v
+		}
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body) // the client went away
+	return a
 }
 
 func problemBody(status int, code, detail string, more map[string]any) map[string]any {
 	b := map[string]any{"title": http.StatusText(status), "status": status, "code": code, "detail": detail}
 	maps.Copy(b, more)
 	return b
-}
-
-func problem(w http.ResponseWriter, status int, code, detail string, more map[string]any) {
-	write(w, status, problemBody(status, code, detail, more))
-}
-
-func notFound(w http.ResponseWriter) {
-	problem(w, http.StatusNotFound, "not_found", "no such record", nil)
 }
 
 func (ev *Evaluation) refuse(status int, code, format string, args ...any) {
@@ -207,7 +149,7 @@ func (ev *Evaluation) undetermined(row, version string) {
 	name := Str(ev.decision, "name")
 	slog.Warn("evaluate: undetermined", "decision", name, "row", row, "version_id", version)
 	ev.status = http.StatusUnprocessableEntity
-	ev.answer = problemBody(ev.status, codeUndetermined, "the table cannot be computed",
+	ev.answer = problemBody(ev.status, model.CodeUndetermined, "the table cannot be computed",
 		map[string]any{"decision": name, "row": row, "version_id": version})
 }
 

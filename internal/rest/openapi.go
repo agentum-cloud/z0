@@ -69,6 +69,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		schemas[r.Name] = model.Schema(r)
 		schemas[r.Name+"_patch"] = model.PatchSchema(r)
 		schemas[r.Name+"_create"] = model.CreateSchema(r)
+		for _, q := range r.Reads {
+			maps.Copy(schemas, q.Schemas)
+		}
 		for _, op := range operations(r) {
 			path := "/" + r.Plural + op.Path
 			item, ok := paths[path].(obj)
@@ -185,7 +188,7 @@ func specOperation(r model.Resource, op operation) obj {
 	if op.Result == model.ResultPage {
 		params = listParams(r)
 	}
-	if q := expandParam(r); q != nil && op.Result == model.ResultRecord && !op.Writes { // the get row
+	if q := expandParam(r); q != nil && op.Result == model.ResultRecord && !op.Writes && op.Read == nil { // the get row
 		params = append(params, q)
 	}
 	if op.Version {
@@ -213,6 +216,8 @@ func specOperation(r model.Resource, op operation) obj {
 			content[t] = obj{"schema": obj{"type": "string", "format": "binary"}}
 		}
 		o["requestBody"] = obj{"required": true, "content": content}
+	case model.BodyRead:
+		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": op.Read.Body}}}
 	case model.BodyMove:
 		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": model.MoveSchema(r, *op.Move)}}} // no body is the empty object
 	case model.BodyPatch: // a merge patch may be sent as plain JSON too
@@ -275,6 +280,10 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 	}
 	if op.Body == model.BodyFile {
 		resp["content"] = obj{"application/json": obj{"schema": fileSchema()}}
+		return resp
+	}
+	if op.Read != nil { // what it answers is its own, and no record
+		resp["content"] = obj{"application/json": obj{"schema": op.Read.Answer}}
 		return resp
 	}
 	switch op.Result {

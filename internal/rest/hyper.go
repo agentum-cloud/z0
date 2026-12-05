@@ -38,7 +38,7 @@ func link(href string) map[string]any { return map[string]any{"href": href} }
 // bodyType is the media type of the body an operation takes, "" for none.
 func bodyType(b model.BodyKind) string {
 	switch b {
-	case model.BodyRecord, model.BodyCreate, model.BodyMove:
+	case model.BodyRecord, model.BodyCreate, model.BodyMove, model.BodyRead:
 		return "application/json"
 	case model.BodyPatch:
 		return "application/merge-patch+json"
@@ -80,7 +80,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnRecord || !op.Writes && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
+		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}

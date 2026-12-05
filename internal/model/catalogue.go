@@ -4,6 +4,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -45,6 +46,35 @@ const (
 	BodyMove            // an object of the input fields of a move (and the field it ends in, for a MoveAny)
 	BodyBatch           // a list of operations
 	BodyFile            // the raw bytes of a file (an upload)
+	BodyRead            // the object a ReadOp reads
+)
+
+// A ReadOp is a read-only operation of a resource on one live record: POST /{plural}/{id}/{name} with a JSON object, judged as the move
+// Name on the record unchanged (a refusal of a record the caller cannot get is not found), then Run answers in the snapshot of the
+// request, or in the transaction of a batch, where it sees the earlier operations. It writes nothing; it is a control of the record, an op
+// of /batch and a path of OpenAPI.
+type ReadOp struct {
+	Name, Summary string
+	// Body and Answer are the OpenAPI schemas of the object read and of the answer; Schemas the components they name.
+	Body, Answer, Schemas map[string]any
+	// Run is the answer for rec: rd reads the snapshot, req is the request of the caller (actor, kind, instant, id), allowed asks a rule
+	// in the same snapshot as z0.Allowed does. An *Answer is answered as it is; any other error as a write's.
+	Run func(ctx context.Context, rd Reader, req Request, allowed func(Request) error, rec, body Record) (Record, error)
+}
+
+// An Answer is an answer of a ReadOp that is not its success: the status, the code, the detail and the members beside them.
+type Answer struct {
+	Status       int
+	Code, Detail string
+	Members      map[string]any
+}
+
+func (a *Answer) Error() string { return a.Code + ": " + a.Detail }
+
+// The codes of a refusal of a decision table ([Refuse]): a deny row, or one that cannot be computed.
+const (
+	CodeRefused      = "forbidden"
+	CodeUndetermined = "undetermined"
 )
 
 // ResultKind is what an operation answers with.
@@ -126,6 +156,7 @@ type Operation struct {
 	Hooked     bool // the Hook of the resource runs on its record: a refusal is a 422
 	Outcomes   []Outcome
 	Move       *Move  // the move this row is, nil for any other
+	Read       *ReadOp // the read-only operation this row is, nil for any other
 	Field      string // for an upload: the File field it is for
 
 	Effect Effect   // what it does to the world: read, write, high_impact (a move that carries HighImpact) or external (reserved)
@@ -155,6 +186,13 @@ func Catalogue(r Resource) []Operation {
 	for _, m := range r.Moves {
 		rows = append(rows, moveRow(r, m))
 	}
+	for _, q := range r.Reads {
+		rows = append(rows, Operation{
+			Name: q.Name, Op: OpPatch, ID: q.Name + "_" + r.Name, Method: "POST", Path: "/{id}/" + q.Name, Summary: q.Summary, On: OnRecord, Read: &q,
+			Needs: StateLive, Body: BodyRead, Result: ResultRecord, Success: 200, SuccessMsg: q.Name,
+			Outcomes: []Outcome{{404, TextNotFound, Always, "not_found"}},
+		})
+	}
 	for _, f := range r.FileFields() {
 		rows = append(rows, uploadRow(r, f), fileReadRow(r, f, "download"), fileReadRow(r, f, "open"))
 	}
@@ -165,6 +203,9 @@ func Catalogue(r Resource) []Operation {
 			edge = slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref && slices.Contains(o.Move.Input, f.Name) })
 			move = o.Move.Name
 			rows[i].From, rows[i].To = slices.Clone(o.Move.From), o.Move.To
+		}
+		if o.Read != nil {
+			move = o.Read.Name
 		}
 		rows[i].Scope = r.scopeFor(op, move)
 		if o.Body == BodyFile {

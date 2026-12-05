@@ -14,7 +14,6 @@ import (
 	"hash"
 	"log/slog"
 	"maps"
-	"net/http"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -27,12 +26,6 @@ var seedTables []byte
 
 // SeedVersion is what `policy force-activate` takes for a version: this engine only puts the seed's tables back.
 const SeedVersion = "seed"
-
-// Wiring is what the app serves of the decision tables until core does it itself: POST /decisions/{id}/evaluate and its entry in
-// /openapi.json.
-func (j *Judge) Wiring() (routes func(http.Handler) http.Handler, docs []byte) {
-	return j.routes, evaluateDocs
-}
 
 // Start seeds an app that has never had a decision (deleted ones count), and compiles every permission table in force, so that one the
 // deploy made invalid is said at start and not at its first request. It returns the resources no table in force rules, sorted.

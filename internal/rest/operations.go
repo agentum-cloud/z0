@@ -59,6 +59,13 @@ func operations(r model.Resource) []operation {
 // attach gives a catalogue row what runs it.
 func attach(o model.Operation) operation {
 	op := operation{Operation: o}
+	if q := o.Read; q != nil { // /batch runs it in its transaction, the route in one snapshot
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, _ model.Stamp, _ int64) (model.Record, bool, error) {
+			return engine.OpRead(ctx, tx, r, *q, id, body)
+		}
+		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.read(w, req, op) }
+		return op
+	}
 	if m := o.Move; m != nil {
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpMove(ctx, tx, r, *m, id, body, by, ifMatch)

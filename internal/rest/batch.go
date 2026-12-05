@@ -59,7 +59,7 @@ func (e *itemError) Unwrap() error { return e.err }
 // batchRows are the operations a batch may hold: every write of the table. What a batch operation needs (id, if_match, body),
 // answers with and does is read from its row, the same row the route runs.
 func batchRows(ops []operation) []operation {
-	return slices.DeleteFunc(slices.Clone(ops), func(op operation) bool { return !op.Writes })
+	return slices.DeleteFunc(slices.Clone(ops), func(op operation) bool { return !op.Writes && op.Read == nil })
 }
 
 // batchNames are the names of batchRows.
@@ -234,6 +234,9 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 			return op, "body must be an object", nil
 		}
 		op.body = model.Record(rec)
+		if row.Read != nil { // its own run reads it
+			return op, "", nil
+		}
 		if inv, ok := errors.AsType[*engine.Invalid](row.prepare(r, op.body)); ok {
 			return op, "", inv
 		}
@@ -292,6 +295,8 @@ func batchRequestBody(rs []model.Resource) obj {
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
 			case model.BodyMove:
 				props["body"] = model.MoveSchema(r, *row.Move)
+			case model.BodyRead:
+				props["body"] = row.Read.Body
 			}
 			if row.Body != model.BodyNone {
 				required = append(required, "body")

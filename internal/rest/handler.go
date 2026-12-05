@@ -308,9 +308,38 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 	}
 }
 
-// route is the handler of a row: its run, or its serve.
+// read serves a read-only row: its run in one snapshot, then its answer as it is.
+func (h resourceHandler) read(w http.ResponseWriter, req *http.Request, op operation) {
+	body, ok := readObject(w, req)
+	if !ok {
+		return
+	}
+	var rec model.Record
+	var found bool
+	err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
+		rec, found, err = op.run(req.Context(), tx, h.r, h.id(req), body, model.Stamp{}, 0)
+		return err
+	})
+	if err == nil && !found {
+		err = model.ErrNotFound
+	}
+	if status, code, detail, known := problemFor(err); known && !errors.Is(err, model.ErrForbidden) {
+		problem(w, status, code, detail)
+		return
+	}
+	if err != nil {
+		h.fail(w, req, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeBody(w, op.Success, "application/json", encode(rec))
+}
+
+// route is the handler of a row: its serve (a read-only row has both), or its run.
 func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 	switch {
+	case op.Read != nil:
+		return func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }, nil
 	case op.run != nil:
 		return h.run(op), nil
 	case op.serve != nil && (op.Body == model.BodyFile || op.Result == model.ResultFile) && h.files == nil:
@@ -530,6 +559,10 @@ func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
 func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err error) {
 	if errors.Is(err, model.ErrForbidden) {
 		h.forbidden(w, req, err)
+		return
+	}
+	if a, ok := errors.AsType[*model.Answer](err); ok { // a read-only operation's own answer
+		problemWith(w, a.Status, a.Code, a.Detail, a.Members)
 		return
 	}
 	if many, ok := errors.AsType[*model.TooManyParameters](err); ok { // the Store counted before it sent: the client's filter and the rule's scope together are too wide
