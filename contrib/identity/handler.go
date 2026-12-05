@@ -35,7 +35,7 @@ func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
 		return c, false
 	}
 	if !passwordSized(c.Password) {
-		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", passwordSizeRule, 0)
 		return c, false
 	}
 	return c, true
@@ -303,7 +303,7 @@ func (m *Module) docs() []byte {
 		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
 		"paths": map[string]any{
 			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
-			m.cfg.Prefix + "/otp":        opOf("Ask for an 8-digit code by mail, to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
+			m.cfg.Prefix + "/otp":        opOf("Ask for a code by mail (identity.otp.digits digits, 8 by default), to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
 			m.cfg.Prefix + "/otp/verify": verifyOp(),
 			m.cfg.Prefix + "/login":      op("Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
 			m.cfg.Prefix + "/login/mfa": opOf("The second step of a login: the challenge with a code of the authenticator or with a recovery code", "application/json",
@@ -315,13 +315,13 @@ func (m *Module) docs() []byte {
 		},
 		"components": map[string]any{"schemas": map[string]any{
 			"identity_credentials": map[string]any{"type": "object", "required": []string{"email", "password"}, "additionalProperties": false,
-				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "8 to 1024 bytes."}}},
+				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": minPassword, "maxLength": maxPassword, "description": passwordRule + " (the floor: identity.password.min_length may raise it for a new password)."}}},
 			"identity_challenge": map[string]any{"type": "object", "required": []string{"challenge", "expires_in"}, "properties": map[string]any{
 				"challenge": map[string]any{"type": "string", "description": "256 random bits, base64url: send it back with the code."}, "expires_in": map[string]any{"type": "integer", "description": "Seconds."}}},
 			"identity_otp_verify_request": map[string]any{"type": "object", "required": []string{"challenge", "email", "purpose", "code"}, "additionalProperties": false,
 				"properties": map[string]any{"challenge": str, "email": map[string]any{"type": "string", "maxLength": 254},
-					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": "^[0-9]{6,10}$"},
-					"password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "Required for a reset, refused for the others."}}},
+					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": otpPattern},
+					"password": map[string]any{"type": "string", "minLength": minPassword, "maxLength": maxPassword, "description": "Required for a reset, refused for the others."}}},
 			"identity_otp_request": map[string]any{"type": "object", "required": []string{"email", "purpose"}, "additionalProperties": false,
 				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset"}}}},
 			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},

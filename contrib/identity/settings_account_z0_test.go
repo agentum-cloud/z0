@@ -5,8 +5,10 @@ package identity_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,6 +185,57 @@ func TestOTPDigitsIsASetting(t *testing.T) {
 	}
 	if c, _ := r.prove(t, ch, "b@example.com", "verify", code, ""); c != 200 {
 		t.Errorf("verify a 6 digit code: %d", c)
+	}
+}
+
+// A code made at 8 digits is still good after identity.otp.digits is lowered to 6 (verify takes every length of the bounds), and the 400
+// of a code outside them names the bounds, not a number.
+func TestALoweredDigitsCutsNoPendingCode(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 20)
+	r := newStoredRig(t, nil, mails.send)
+	ch, code := r.signup(t, mails, "a@example.com", "correct horse battery")
+	if len(code) != 8 {
+		t.Fatalf("the default is 8 digits: %q", code)
+	}
+	r.set(t, "identity.otp.digits", "6")
+	settle()
+	if c, out := r.prove(t, ch, "a@example.com", "verify", "1234567", ""); c != 401 {
+		t.Fatalf("a wrong code of a length of the bounds is judged, not refused as malformed: %d %v", c, out)
+	}
+	if c, out := r.prove(t, ch, "a@example.com", "verify", "12345", ""); c != 400 || !strings.Contains(fmt.Sprint(out["detail"]), "6 to 10 digit") {
+		t.Fatalf("a 5 digit code is malformed and the text names the bounds: %d %v", c, out)
+	}
+	if c, out := r.prove(t, ch, "a@example.com", "verify", code, ""); c != 200 {
+		t.Errorf("the 8 digit code made before the change: %d %v", c, out)
+	}
+}
+
+// The OpenAPI document writes the bounds of the settings (a code of 6 to 10 digits, a password of at least the floor 8), never the value
+// running now.
+func TestTheDocumentWritesTheBoundsOfTheSettings(t *testing.T) {
+	t.Parallel()
+	r := newStoredRig(t, nil, nil)
+	r.set(t, "identity.otp.digits", "6")
+	r.set(t, "identity.password.min_length", "12")
+	settle()
+	_, tk := r.user(t, "ann@example.com")
+	c, doc, _ := r.do(t, "GET", "/openapi.json", s(tk, "access_token"), "")
+	if c != 200 {
+		t.Fatal(c)
+	}
+	b, _ := json.Marshal(doc["paths"])
+	b2, _ := json.Marshal(doc["components"])
+	text := string(b) + string(b2)
+	for _, bad := range []string{"8-digit", "[0-9]{8}", "8 to 1024"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("the document holds %q", bad)
+		}
+	}
+	for _, want := range []string{"[0-9]{6,10}", `"minLength":8`, "at least 8 characters"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the document lacks %q", want)
+		}
 	}
 }
 

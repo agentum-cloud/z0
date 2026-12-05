@@ -51,7 +51,17 @@ const (
 //go:embed passwords.txt
 var commonPasswords string
 
-const passwordRule = "the password must be at least 8 characters, at most 1024 bytes and not a common one" // the floor; the rule of the day is [Module.passwordRule]
+// passwordRuleFmt is the one text of the rule of a new password, with its floor (characters) and its ceiling (bytes); passwordSizeRule is the
+// text of a password presented to be matched, which only has the two sizes.
+const (
+	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes and not a common one"
+	passwordSizeFmt = "the password must be %d to %d bytes"
+)
+
+var (
+	passwordRule     = fmt.Sprintf(passwordRuleFmt, minPassword, maxPassword) // the floor; the rule of the day is [Module.passwordRule]
+	passwordSizeRule = fmt.Sprintf(passwordSizeFmt, minPassword, maxPassword)
+)
 
 // passwordSized bounds a password that is presented: nothing outside it matches a stored one. A stored password is not judged by the rules
 // of a new one, or a rule added later would lock its owner out.
@@ -195,5 +205,5 @@ func (m *Module) passwordOK(ctx context.Context, p string) bool {
 
 // passwordRule is the refusal text of passwordOK.
 func (m *Module) passwordRule(ctx context.Context) string {
-	return strings.Replace(passwordRule, "at least 8", "at least "+strconv.Itoa(m.acct.passwordMin.Get(ctx)), 1)
+	return fmt.Sprintf(passwordRuleFmt, m.acct.passwordMin.Get(ctx), maxPassword)
 }

@@ -67,7 +67,7 @@ type caller struct {
 // answers itself and returns false when it refuses. The throttle is counted before a hash; a stale caller with no password costs none.
 func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z0.Principal, tokenID, current string) (c caller, ok bool) {
 	if len(current) > maxPassword {
-		problem(w, http.StatusBadRequest, "invalid_record", "the password must be 8 to 1024 bytes", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", passwordSizeRule, 0)
 		return c, false
 	}
 	if !m.gate(w, r, kind, p.Actor, true) {
