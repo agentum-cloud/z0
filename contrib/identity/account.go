@@ -139,8 +139,8 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &b, "current and new") {
 		return
 	}
-	if !passwordOK(b.New) {
-		problem(w, http.StatusBadRequest, "invalid_record", passwordRule, 0)
+	if !m.passwordOK(r.Context(), b.New) {
+		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return
 	}
 	c, ok := m.reauth(w, r, "password", p, tokenID, b.Current)
@@ -220,7 +220,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	if !ok || !m.sendGate(w, r, key) {
 		return
 	}
-	ch, err := newChallenge()
+	ch, err := m.challenge(r.Context())
 	if err != nil {
 		busy(w, "no randomness", err)
 		return
@@ -244,7 +244,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 		return tx.QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at)
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
 			  now() + $5::float8 * interval '1 second'
-			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, otpTTL.Seconds(), fam, b.Email).Scan(&sent)
+			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), fam, b.Email).Scan(&sent)
 	})
 	switch {
 	case err != nil:
@@ -255,7 +255,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 		staleLogin(w)
 	default:
 		if sent {
-			m.mail(Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: otpTTL, Locale: locale(r)})
+			m.mail(Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 		}
 		ch.answer(w)
 	}

@@ -24,9 +24,9 @@ type Config struct {
 	Resource string
 	// Sender delivers a code by mail or any other channel; the module renders no mail. Nil: no code is sent.
 	Sender Sender
-	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404.
+	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404. It is the default of the setting identity.signup.open.
 	SignupOpen bool
-	// AllowUnverifiedLogin lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
+	// AllowUnverifiedLogin (the default of the setting identity.login.allow_unverified) lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
 	// wrong password, after the same throttle count and hash. Turn it on only when nothing trusts the email of a user: with SignupOpen,
 	// anyone can sign up with another person's address and a password of their own (an account pre-hijack), and an unverified
 	// login would hand them a token for an account that carries the victim's address.
@@ -54,7 +54,7 @@ const (
 	PurposeFactorLocked    = "factor_locked"
 )
 
-// Message is what the module hands to the [Sender]: for To, a Purpose and, for a verify or a reset, a Code of 8 digits valid for ExpiresIn,
+// Message is what the module hands to the [Sender]: for To, a Purpose and, for a verify or a reset, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
 // in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). Never log or store the Code.
 type Message struct {
 	To        string

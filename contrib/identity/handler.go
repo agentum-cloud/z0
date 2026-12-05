@@ -116,7 +116,7 @@ func hashFailed(w http.ResponseWriter, err error) {
 // a verify code through the Sender, a taken one a "account_exists" message to the address the user has (no code); the challenge row is made
 // in both cases, for a taken address with no user, so that nobody can use it.
 func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
-	if !m.cfg.SignupOpen {
+	if !m.acct.signupOpen.Get(r.Context()) {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
@@ -124,8 +124,8 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !passwordOK(c.Password) { // before the address is looked at: the answer says nothing about it
-		problem(w, http.StatusBadRequest, "invalid_record", passwordRule, 0)
+	if !m.passwordOK(r.Context(), c.Password) { // before the address is looked at: the answer says nothing about it
+		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return
 	}
 	key, err := EmailKey(c.Email)
@@ -141,7 +141,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		hashFailed(w, err)
 		return
 	}
-	ch, err := newChallenge()
+	ch, err := m.challenge(r.Context())
 	if err != nil {
 		busy(w, "no randomness", err)
 		return
@@ -149,7 +149,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	var made, taken *string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		made, taken = nil, nil
-		return tx.QueryRow(r.Context(), signupSQL, c.Email, key, hash, ch.id, ch.digest, otpTTL.Seconds()).Scan(&made, &taken)
+		return tx.QueryRow(r.Context(), signupSQL, c.Email, key, hash, ch.id, ch.digest, ch.ttl.Seconds()).Scan(&made, &taken)
 	})
 	if err != nil {
 		busy(w, "signup failed", err)
@@ -157,9 +157,9 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case made != nil:
-		m.mail(Message{To: c.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: otpTTL, Locale: locale(r)})
+		m.mail(Message{To: c.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	case taken != nil:
-		m.mail(Message{To: *taken, Purpose: PurposeAccountExists, ExpiresIn: otpTTL, Locale: locale(r)})
+		m.mail(Message{To: *taken, Purpose: PurposeAccountExists, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }
@@ -222,7 +222,7 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID str
 		}
 		return "", loginBusy, 0
 	}
-	if !real || !match || acct.DisabledAt != nil || (!m.cfg.AllowUnverifiedLogin && acct.EmailVerifiedAt == nil) {
+	if !real || !match || acct.DisabledAt != nil || (!m.acct.allowUnverified.Get(ctx) && acct.EmailVerifiedAt == nil) {
 		return "", loginRefused, 0
 	}
 	if rehash {
@@ -320,7 +320,7 @@ func (m *Module) docs() []byte {
 				"challenge": map[string]any{"type": "string", "description": "256 random bits, base64url: send it back with the code."}, "expires_in": map[string]any{"type": "integer", "description": "Seconds."}}},
 			"identity_otp_verify_request": map[string]any{"type": "object", "required": []string{"challenge", "email", "purpose", "code"}, "additionalProperties": false,
 				"properties": map[string]any{"challenge": str, "email": map[string]any{"type": "string", "maxLength": 254},
-					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": "^[0-9]{8}$"},
+					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": "^[0-9]{6,10}$"},
 					"password": map[string]any{"type": "string", "minLength": 8, "maxLength": 1024, "description": "Required for a reset, refused for the others."}}},
 			"identity_otp_request": map[string]any{"type": "object", "required": []string{"email", "purpose"}, "additionalProperties": false,
 				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset"}}}},

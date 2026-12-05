@@ -51,7 +51,7 @@ const (
 //go:embed passwords.txt
 var commonPasswords string
 
-const passwordRule = "the password must be at least 8 characters, at most 1024 bytes and not a common one"
+const passwordRule = "the password must be at least 8 characters, at most 1024 bytes and not a common one" // the floor; the rule of the day is [Module.passwordRule]
 
 // passwordSized bounds a password that is presented: nothing outside it matches a stored one. A stored password is not judged by the rules
 // of a new one, or a rule added later would lock its owner out.
@@ -59,8 +59,11 @@ func passwordSized(p string) bool { return len(p) >= minPassword && len(p) <= ma
 
 // passwordOK says p may become a password: at signup, change, reset and user add (ASVS V6.2.1, V6.2.4).
 // ponytail: one linear scan of 30 KB, far under the argon2 hash that follows it.
-func passwordOK(p string) bool {
-	return utf8.RuneCountInString(p) >= minPassword && len(p) <= maxPassword && !strings.Contains("\n"+commonPasswords, "\n"+strings.ToLower(p)+"\n")
+func passwordOK(p string) bool { return passwordAtLeast(p, minPassword) }
+
+// passwordAtLeast is passwordOK with a floor of its own.
+func passwordAtLeast(p string, floor int) bool {
+	return utf8.RuneCountInString(p) >= floor && len(p) <= maxPassword && !strings.Contains("\n"+commonPasswords, "\n"+strings.ToLower(p)+"\n")
 }
 
 var errBadHash = errors.New("identity: the stored hash is not an argon2id PHC string within the limits")
@@ -183,4 +186,14 @@ func (h *hasher) check(ctx context.Context, password, stored string) (ok, rehash
 	got := argon2.IDKey([]byte(password), p.salt, p.t, p.m, p.p, uint32(len(p.key))) // #nosec G115 -- parsePHC bounds len(p.key) to maxKey
 	ok = subtle.ConstantTimeCompare(got, p.key) == 1
 	return ok, ok && !p.current(), nil
+}
+
+// passwordOK says p may become a password under identity.password.min_length.
+func (m *Module) passwordOK(ctx context.Context, p string) bool {
+	return passwordAtLeast(p, m.acct.passwordMin.Get(ctx))
+}
+
+// passwordRule is the refusal text of passwordOK.
+func (m *Module) passwordRule(ctx context.Context) string {
+	return strings.Replace(passwordRule, "at least 8", "at least "+strconv.Itoa(m.acct.passwordMin.Get(ctx)), 1)
 }

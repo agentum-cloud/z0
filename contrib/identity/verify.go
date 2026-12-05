@@ -14,27 +14,30 @@ import (
 )
 
 // judgeable is a challenge o that a guess may be judged against ($1 its id, $2 the address, $3 the purpose): it exists, is not used, not
-// expired, has judged fewer than 3 guesses, is of this address and of EXACTLY this purpose, and, for a change, is of a session that still
+// expired, has judged fewer guesses than the parameter attempts (identity.otp.attempts), is of this address and of EXACTLY this purpose, and, for a change, is of a session that still
 // lives (the family has a row that is neither revoked nor expired).
-const judgeable = `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < 3
+func judgeable(attempts string) string {
+	return `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < ` + attempts + `
   AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND t.revoked_at IS NULL AND t.expires_at > now()))`
+}
 
 // lockSQL takes the row of the user of a judgeable challenge, before anything else (see deleteOpenCodes). A guess that cannot be judged
 // takes nothing, so the lock says nothing of who is known (ASVS V6.3.8). A change whose new address is taken (no user_id) takes the asker's
 // row (the family's), as one to a free address does.
 // ponytail: a live reset or verify challenge of no user has no row to take, so only a known one waits behind another writer of its user,
-// for at most 3 guesses a challenge; closing that needs a lock that is not a row, which the project's rules do not allow.
-const lockSQL = `
+// for at most identity.otp.attempts guesses a challenge; closing that needs a lock that is not a row, which the project's rules do not allow.
+// $4 is the attempts.
+var lockSQL = `
 SELECT FROM users WHERE id = (SELECT coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))
-  FROM identity.otp o WHERE ` + judgeable + `) FOR NO KEY UPDATE`
+  FROM identity.otp o WHERE ` + judgeable("$4::int") + `) FOR NO KEY UPDATE`
 
 // judgeSQL counts and judges a guess ($4 the digest of the code) in ONE statement: a judgeable challenge has its attempts counted and is
-// spent when the code is right. Of any number of guesses at once at most 3 are judged and at most one succeeds: they all update the one
+// spent when the code is right. Of any number of guesses at once at most identity.otp.attempts are judged and at most one succeeds: they all update the one
 // row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag and, for a
 // change, the new address as typed.
-const judgeSQL = `
+var judgeSQL = `
 UPDATE identity.otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
-WHERE ` + judgeable + `
+WHERE ` + judgeable("$5::int") + `
 RETURNING used_at IS NOT NULL, user_id::text, signup, address`
 
 type verifyBody struct {
@@ -70,12 +73,12 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	reset := b.Purpose == PurposeReset
 	switch {
 	case b.Purpose != PurposeVerify && !reset && b.Purpose != purposeChange,
-		len(b.Challenge) != 43, len(b.Code) != 8 || strings.Trim(b.Code, "0123456789") != "",
+		len(b.Challenge) != 43, len(b.Code) < minDigits || len(b.Code) > maxDigits || strings.Trim(b.Code, "0123456789") != "",
 		reset != (b.Password != nil):
-		problem(w, http.StatusBadRequest, "invalid_record", "the body is not what this route takes: a 43 character challenge, an 8 digit code, one of three purposes, a password for a reset only", 0)
+		problem(w, http.StatusBadRequest, "invalid_record", "the body is not what this route takes: a 43 character challenge, a 6 to 10 digit code, one of three purposes, a password for a reset only", 0)
 		return
-	case reset && !passwordOK(*b.Password): // before the code is judged: it stays good for a better password
-		problem(w, http.StatusBadRequest, "invalid_record", passwordRule, 0)
+	case reset && !m.passwordOK(r.Context(), *b.Password): // before the code is judged: it stays good for a better password
+		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return
 	}
 	key, err := EmailKey(b.Email)
@@ -99,14 +102,15 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		old    string
 		right  bool
 	)
+	attempts := m.acct.otpAttempts.Get(r.Context())
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		out, userID, old, right = refusedCode, "", "", false
 		var signup bool
 		var uid, typed *string
-		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose); e != nil { // first
+		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts); e != nil { // first
 			return e
 		}
-		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code)).Scan(&right, &uid, &signup, &typed)
+		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts).Scan(&right, &uid, &signup, &typed)
 		if errors.Is(e, pgx.ErrNoRows) {
 			right = false
 			return nil

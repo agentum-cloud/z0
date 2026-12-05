@@ -229,7 +229,7 @@ func TestVerifyEffects(t *testing.T) {
 
 	// a verify row of a user who is verified by now: the code is right and refused
 	rows := func(purpose, email string) (string, string) { // a challenge inserted as /otp would have, for a user at any state
-		ch, _ := newChallenge()
+		ch, _ := newChallenge(8)
 		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
 			VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`, ch.id, ch.digest, uid, email, purpose); err != nil {
 			t.Fatal(err)
@@ -361,7 +361,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	fam2, _ := newUUID()
 	var chs [2]challenge
 	for i, a := range [][2]string{{id1, fam1}, {id2, fam2}} {
-		chs[i], _ = newChallenge()
+		chs[i], _ = newChallenge(8)
 		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
 			VALUES (sha256($1::text::bytea), gen_random_uuid(), 'refresh', $2, $3, '{}', '{}', now(), '{pwd}', now() + interval '1 hour')`, "t"+a[0], a[1], a[0]); err != nil {
 			t.Fatal(err)
@@ -392,7 +392,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 func TestVerifyStoppedPool(t *testing.T) {
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
-	ch, _ := newChallenge()
+	ch, _ := newChallenge(8)
 	pool.Close()
 	if c, body := prove(m, "192.0.2.1:1", ch.text, "ann@example.com", "verify", ch.code); c != 503 {
 		t.Errorf("%d %s", c, body)
@@ -421,7 +421,7 @@ func TestVerifyDeadRowNeverCompletes(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	for i, purpose := range []string{"verify", "reset"} {
-		ch, _ := newChallenge()
+		ch, _ := newChallenge(8)
 		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
 			VALUES ($1, $2, NULL, 'ghost@example.com', $3, now() + interval '10 minutes')`, ch.id, ch.digest, purpose); err != nil {
 			t.Fatal(err)
@@ -454,7 +454,7 @@ func TestVerifyPurposesAreNeverInterchangeable(t *testing.T) {
 	}
 	var rows []row
 	for _, kind := range []string{"verify", "reset", "change"} {
-		ch, _ := newChallenge()
+		ch, _ := newChallenge(8)
 		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
 			VALUES ($1, $2, $3, 'ann@example.com', $4, gen_random_uuid(), now() + interval '10 minutes')`, ch.id, ch.digest, uid, kind); err != nil {
 			t.Fatal(err)

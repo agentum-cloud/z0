@@ -69,7 +69,7 @@ refused.** Accepting them needs NFC and a decision on punycode; it is left until
 argon2id, the OWASP floor `m=19456 t=2 p=1`, 16 bytes of salt, 32 of key, as a PHC string in `identity.password.hash`. The parameters are
 constants, not options. A stored hash is read with the parameters it carries, but only inside ceilings (memory 1 GiB, time 10,
 threads 16, salt and key sizes bounded): a hostile string is refused without being computed. A good login with a hash made with other
-parameters writes a new one (compare-and-swap, in a transaction of its own). A new password has at least 8 **characters**, at most 1024 bytes, no composition rule, and is not one of the 3000 most common ones.
+parameters writes a new one (compare-and-swap, in a transaction of its own). A new password has at least `identity.password.min_length` (8) **characters**, at most 1024 bytes, no composition rule, and is not one of the 3000 most common ones.
 The hash is made before any transaction (a retried transaction would repeat it), at most 8 at a time; a request that finds no free slot in a
 second answers 503. An unknown email, a user with no password and a disabled user verify a dummy hash: same answer, same time class.
 
@@ -178,7 +178,7 @@ The module renders no mail. It hands a `Message{To, Purpose, Code, ExpiresIn, Lo
 ```go
 Sender: func(ctx context.Context, m identity.Message) error {
 	switch m.Purpose {
-	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits, valid for m.ExpiresIn (10 minutes)
+	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits (identity.otp.digits), valid for m.ExpiresIn (10 minutes)
 		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
 	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged, identity.PurposeFactorLocked: // no code
@@ -194,7 +194,7 @@ time limit of a minute. The answer to the client never waits for it and never de
 code): a crash loses one mail and the user asks again. An application that wants more queues inside its `Sender`. At most 64 calls run
 at once; a message past that is dropped, and logged. With no `Sender` no code is sent. Never log or store `m.Code`.
 
-A code is 8 digits from `crypto/rand`, valid 10 minutes, bound to a 256-bit **challenge** that the client holds. The table keeps two
+A code is 8 digits (`identity.otp.digits`) from `crypto/rand`, valid 10 minutes (`identity.otp.ttl`), bound to a 256-bit **challenge** that the client holds. The table keeps two
 digests (SHA-256 of the challenge, SHA-256 of the challenge and the code): a dump of it is of no use. Sends are throttled before
 anything is made: a pair (email, address) 5 per hour, an email 20 per hour, an address 50 per 15 minutes, shared by `/signup`, `/otp`
 and `/email`, and the same for an address that has no user. A later send never cancels an earlier code.
