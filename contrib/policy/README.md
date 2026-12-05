@@ -79,10 +79,10 @@ permission table is never deleted (`keep-the-permission-tables`); only the creat
 a person or an agent approves (`people-and-agents-approve`), and only the creator of an approval withdraws it
 (`only-its-creator-withdraws`).
 
-**A second person.** To make an activation need one, add the input and the deny row of
+**Another actor.** To make an activation need another actor: a person, or an agent with its own id, add the input and the deny row of
 [testdata/examples/decisions-four-eyes.json](testdata/examples/decisions-four-eyes.json) to the table of `decision_version` and activate
 it. An approval then counts only for the content read, and only from another actor than the creator (the creator's agent is the same
-actor). Add it only when there is a second owner. Write such a condition as a **deny** row: a condition on an allow row is passed by any
+actor, while an agent that signs in as itself is another one). Add it only when there is a second owner. Write such a condition as a **deny** row: a condition on an allow row is passed by any
 other row that allows. The same file is what `TestSeedNoSelfApproval` runs.
 
 **The way back in.** `<app> policy force-activate -reason TEXT seed` puts the three first tables back in force as new versions, for the
@@ -91,7 +91,7 @@ owners of `WithOwners`, with a row of `z0_operator_log`; other tables stay. It n
 ## Evaluate
 
 `POST /decisions/{id}/evaluate` (with the decision tables of `policy.Decisions`; Experimental) computes a table and writes nothing. It
-needs a token; who may ask is a row of the permission table of `decision` with `$request.action` `evaluate` (a token whose scopes are
+needs a token: an anonymous request gets 401 whatever the rows say (not supported). Who may ask is a row of the permission table of `decision` with `$request.action` `evaluate` (a token whose scopes are
 checked needs `decisions:evaluate`, with `decision_versions:read` for a `version_id` and the read of the resource for a `record_id`;
 without `decisions:evaluate` the answer is the API's 403 `insufficient_scope` with its challenge). It is in `/openapi.json`, not on `/mcp` or `/batch`.
 
