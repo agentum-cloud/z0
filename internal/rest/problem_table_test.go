@@ -100,6 +100,8 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	note("a fault of the store", w.serve("POST", "/clients", `{"name":"x"}`, nil), "internal_error")
 	w.fail = model.ErrStale
 	note("a version named that is stale", w.serve("POST", "/clients", `{"name":"x"}`, nil), "stale_record")
+	w.fail = &model.TooDeep{Field: "parent_id", K: 64}
+	note("a write that passes K steps", w.serve("POST", "/clients", `{"name":"x"}`, nil), "chain_too_deep")
 	w.fail = nil
 	rec := httptest.NewRecorder()
 	Authentication(rec, 401, "")

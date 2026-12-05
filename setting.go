@@ -67,6 +67,15 @@ var pathDepth = &Setting[int]{
 	Doc: "The most steps a path of a condition walks from its start. A chain longer than this makes the list not computable: a deny row refuses and an allow row grants nothing.",
 }
 
+// withPathDepth is rs with K of the setting asked by every resource, for the check of a write that sets a self edge.
+func withPathDepth(rs []model.Resource) []model.Resource {
+	out := slices.Clone(rs)
+	for i := range out {
+		out[i].PathDepth = pathDepth.Get
+	}
+	return out
+}
+
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
 var coreSettings = []AnySetting{listTimeout, pathDepth}
 

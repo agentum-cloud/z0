@@ -37,6 +37,11 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	if !edges {
 		omit = append(omit, codeReferenced, model.CodeUnknownReference)
 	}
+	if !slices.ContainsFunc(rs, func(r model.Resource) bool {
+		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Type == model.Ref && f.Target == r.Name })
+	}) {
+		omit = append(omit, codeChainTooDeep)
+	}
 	if !cfg.bearer {
 		omit = append(omit, codeUnauthorized)
 	}

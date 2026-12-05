@@ -44,6 +44,7 @@ const (
 	codeContention         = "contention"            // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
 	codeTooManyParameters  = "too_many_parameters"   // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
+	codeChainTooDeep       = "chain_too_deep"        // a write that sets a self edge so that a chain would pass the K steps of a path (z0.policy.path_depth)
 	codeTimeout            = "timeout"               // a read the database cancelled at its statement timeout (z0.store.list_timeout): narrower, or later
 	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
 	codeUnauthorized       = "unauthorized"          // a request with no token, or one the verifier refused: only with WithAuth
@@ -88,6 +89,7 @@ var problemTable = []Problem{
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
 	{codeTimeout, 503, "same", "The read took longer than the server allows: send the same request again after the Retry-After, or narrow it (a filter, a smaller limit)."},
 	{codeTooManyParameters, 422, "no", "The read binds more values than one statement takes: narrow the lists of the filter, the detail names the count."},
+	{codeChainTooDeep, 422, "no", "Put the record higher in the tree, or ask the operator to raise z0.policy.path_depth: the detail names the field and the depth."},
 	{codeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
 	{codeUnauthorized, 401, "no", "Send a valid access token: Authorization: Bearer <token>."},
 	{codeInvalidHost, 403, "no", "Reach the service by an address it is configured to answer to."},
@@ -190,6 +192,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	var ref *engine.Referenced
 	var hr *engine.HookRefusal
 	var dr *model.DatabaseRefusal
+	var deep *model.TooDeep
 	switch {
 	case err == nil:
 	case errors.Is(err, model.ErrPreconditionFailed):
@@ -216,6 +219,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusUnprocessableEntity, codeHookRefused, hr.Msg, true
 	case errors.As(err, &dr):
 		return http.StatusUnprocessableEntity, codeDatabaseRefused, dr.Msg, true
+	case errors.As(err, &deep):
+		return http.StatusUnprocessableEntity, codeChainTooDeep, fmt.Sprintf("the record would be more than %d steps deep along %s: put it higher in the tree", deep.K, deep.Field), true
 	case errors.As(err, &inv):
 		return http.StatusBadRequest, cmp.Or(inv.Code, codeInvalidRecord), inv.Msg, true
 	}

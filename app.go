@@ -140,7 +140,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	rs = c.withRules(rs)
 	closedNote(rs, stderr)
-	rs = guardReads(closeUnruled(rs))
+	rs = withPathDepth(guardReads(closeUnruled(rs)))
 	ers := rs // the resources with the tables of the handlers, which only the API serves
 	if len(c.handlers) > 0 {
 		var err error
