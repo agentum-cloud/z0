@@ -1,0 +1,153 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build s157todo
+
+package apptest
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// A row on $request.internal admits the engine's own request and nothing else; the evaluator and the compiled decision agree (srcAllow).
+func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
+	doc := tableJSON("", rowJSON("engine", "allow", `{"field":"$request.internal","eq":true}`))
+	deny := tableJSON("", rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`))
+	system := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem}
+	internal := system
+	internal.Internal = true
+	for name, c := range map[string]struct {
+		doc  string
+		req  z0.Request
+		want bool
+	}{
+		"allow row, the engine's":      {doc, internal, true},
+		"allow row, the system":        {doc, system, false},
+		"allow row, a person":          {doc, mona, false},
+		"allow row, a visitor":         {doc, guest, false},
+		"deny row, the engine's":       {deny, internal, false},
+		"deny row, the same, not so":   {deny, system, true},
+		"allow row, a person's create": {doc, z0.Request{Resource: "item", Op: z0.OpCreate, Actor: "mona", Kind: z0.KindPerson}, false},
+	} {
+		if got := srcAllow(t, c.doc, c.req, Credential{}); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A deny row on $request.internal is one the request alone decides: it refuses the engine's own request whatever its token, and no other.
+func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T) {
+	c := planOf(itemCatalogue(t), "item", []byte(tableJSON("",
+		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`))))
+	engine := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}
+	if !refuses(c, engine) {
+		t.Error("an enforced deny row on $request.internal does not refuse the engine's request")
+	}
+	engine.Internal = false
+	if refuses(c, engine) {
+		t.Error("the deny row on $request.internal refuses a request that is not the engine's")
+	}
+}
+
+// A cell may compare a record's field with $request.internal, in the evaluator and in the compiled decision.
+func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
+	cat := itemCatalogue(t)
+	d := checked(t, cat, "item", tableJSON("", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"flag","eq":{"ref":"$request.internal"}}`)))
+	get := z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindSystem}
+	engine := get
+	engine.Internal = true
+	for name, c := range map[string]struct {
+		req  z0.Request
+		flag bool
+		want bool
+	}{"the engine's, a flagged record": {engine, true, true}, "the engine's, an unflagged one": {engine, false, false},
+		"not the engine's, a flagged record": {get, true, false}, "not the engine's, an unflagged one": {get, false, true}} {
+		a, err := d.eval(cat, nil, c.req, Credential{}, map[string]any{"flag": c.flag})
+		if err != nil || a.Allow != c.want {
+			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
+		}
+	}
+	// the compiled decision binds the reference: the two requests do not give the same filter
+	d1, _, err1 := compile(cat, cat["item"], d).decide(engine, Credential{})
+	d2, _, err2 := compile(cat, cat["item"], d).decide(get, Credential{})
+	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
+		t.Errorf("the compiled decision does not read $request.internal: %v %v %v", err1, err2, reflect.DeepEqual(d1, d2))
+	}
+}
+
+// A row on $request.handler names the handler whose api made the request: the evaluator and the compiled decision agree, a request through
+// another handler, an internal one that names none (never sent) and any other request are refused.
+func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
+	doc := tableJSON("", rowJSON("flow", "allow", `{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"flow"}`))
+	list := tableJSON("", rowJSON("some", "allow", `{"field":"$request.handler","in":["flow","audit"]}`))
+	via := func(h string) z0.Request {
+		return z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: h != "", Handler: h}
+	}
+	for name, c := range map[string]struct {
+		doc  string
+		req  z0.Request
+		want bool
+	}{
+		"eq, the named handler":      {doc, via("flow"), true},
+		"eq, another handler":        {doc, via("other"), false},
+		"eq, internal, no name":      {doc, z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}, false},
+		"eq, not through a handler":  {doc, via(""), false},
+		"eq, a person":               {doc, mona, false},
+		"in, the first":              {list, via("flow"), true},
+		"in, the second":             {list, via("audit"), true},
+		"in, another handler":        {list, via("other"), false},
+		"in, not through a handler":  {list, via(""), false},
+		"in, a person of that name?": {list, z0.Request{Resource: "item", Op: z0.OpGet, Actor: "flow", Kind: z0.KindPerson}, false},
+	} {
+		if got := srcAllow(t, c.doc, c.req, Credential{}); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A deny row on the handler is known to the request alone, as the internal one is: it refuses that handler's request outright.
+func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T) {
+	c := planOf(itemCatalogue(t), "item", []byte(tableJSON("",
+		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))))
+	req := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true, Handler: "flow"}
+	if !refuses(c, req) {
+		t.Error("an enforced deny row on $request.handler does not refuse that handler's request")
+	}
+	req.Handler = "audit"
+	if refuses(c, req) {
+		t.Error("the deny row on the handler flow refuses the handler audit")
+	}
+}
+
+// A cell may compare a record's field with $request.handler.
+func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
+	cat := itemCatalogue(t)
+	d := checked(t, cat, "item", tableJSON("", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$request.handler"}}`)))
+	get := func(h string) z0.Request {
+		return z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindSystem, Internal: h != "", Handler: h}
+	}
+	for name, c := range map[string]struct {
+		req   z0.Request
+		owner string
+		want  bool
+	}{"the handler owns it": {get("flow"), "flow", true}, "another owns it": {get("flow"), "other", false}, "no handler": {get(""), "flow", false}} {
+		a, err := d.eval(cat, nil, c.req, Credential{}, map[string]any{"owner": c.owner})
+		if err != nil || a.Allow != c.want {
+			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
+		}
+	}
+	d1, _, err1 := compile(cat, cat["item"], d).decide(get("flow"), Credential{})
+	d2, _, err2 := compile(cat, cat["item"], d).decide(get("other"), Credential{})
+	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
+		t.Errorf("the compiled decision does not read $request.handler: %v %v", err1, err2)
+	}
+}
+
+// refuses is whether the table denies the request outright: no row allows it, or a deny row fires on the request alone.
+func refuses(c *plan, req z0.Request) bool {
+	d, _, _ := c.decide(req, Credential{})
+	return reflect.DeepEqual(d, z0.Deny())
+}

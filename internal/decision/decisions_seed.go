@@ -26,8 +26,8 @@ import (
 //go:embed seeds/decisions.json
 var seedTables []byte
 
-// seedVersion is what `policy force-activate` takes for a version: this engine only puts the seed's tables back.
-const seedVersion = "seed"
+// SeedVersion is what `policy force-activate` takes for a version: this engine only puts the seed's tables back.
+const SeedVersion = "seed"
 
 // Entry is what `policy force-activate` reports for the operator log: the action, the key, and the digests before and after.
 type Entry struct{ Action, Key, OldDigest, NewDigest string }
@@ -66,7 +66,7 @@ func (j *Judge) putTables(ctx context.Context, tx pgx.Tx, file []byte, reason st
 			return "", fmt.Errorf("policy: the seed tables: each has a name and a resource of its own, not name %q resource %q", t.Name, t.Resource)
 		}
 		seen[t.Resource] = true
-		if _, err := checkDecisionTable(j.cat, t.Resource, t.Table); err != nil {
+		if _, err := CheckDecisionTable(j.cat, t.Resource, t.Table); err != nil {
 			return "", fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 		}
 		if err := putInForce(ctx, tx, t.Name, t.Resource, string(t.Table), reason); err != nil {
@@ -134,8 +134,8 @@ func (j *Judge) seed(ctx context.Context, tx pgx.Tx) error {
 // force is `policy force-activate -reason TEXT seed`, the way back in of the operator: the seed's three tables become new versions in
 // force, whatever is in force now. Other tables stay.
 func (j *Judge) force(ctx context.Context, tx pgx.Tx, version, reason string) (Entry, error) {
-	if version != seedVersion {
-		return Entry{}, fmt.Errorf("this engine puts the seed's tables back: the version is %q, not %q", seedVersion, version)
+	if version != SeedVersion {
+		return Entry{}, fmt.Errorf("this engine puts the seed's tables back: the version is %q, not %q", SeedVersion, version)
 	}
 	if len(j.owners) == 0 {
 		return Entry{}, errors.New("no owner is named (policy.WithOwners): the seed's tables would let nobody in")
@@ -145,5 +145,5 @@ func (j *Judge) force(ctx context.Context, tx pgx.Tx, version, reason string) (E
 		return Entry{}, err
 	}
 	slog.Warn("policy: force-activate put the seed's tables back in force; they are managed by: " + strings.Join(j.owners, ", "))
-	return Entry{Action: "policy.force_activate", Key: seedVersion, NewDigest: digest}, nil
+	return Entry{Action: "policy.force_activate", Key: SeedVersion, NewDigest: digest}, nil
 }

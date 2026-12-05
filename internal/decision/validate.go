@@ -22,10 +22,10 @@ const (
 )
 
 // checkTable is the check of the inputs and the rows of one table of res.
-func checkTable(f *faults, cat app, res model.Resource, t Table, tp string) {
-	env := withRelated(facts{}.env(res), cat, t.Inputs)
+func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
+	env := withRelated(Facts{}.env(res), cat, t.Inputs)
 	for _, rel := range aggregated(decoded(t.Inputs)) {
-		if _, ok := cat.rs[rel]; !ok {
+		if _, ok := cat.Resources[rel]; !ok {
 			f.add(tp+"/inputs", FaultUnknownName, "the app has no resource %q to read", rel)
 		}
 	}
@@ -71,7 +71,7 @@ func checkTable(f *faults, cat app, res model.Resource, t Table, tp string) {
 
 // checkAtom is what the shared check does not know: the closed domains and names of the app. A name outside them would leave a deny row
 // that never fires.
-func checkAtom(f *faults, cat app, res model.Resource, a map[string]any, ptr string) {
+func checkAtom(f *faults, cat App, res model.Resource, a map[string]any, ptr string) {
 	if _, ok := a["exists"]; ok {
 		f.add(ptr, FaultBadValue, "a row reads no other record: read it in an input")
 		return

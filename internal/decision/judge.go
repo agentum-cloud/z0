@@ -33,17 +33,26 @@ var Kinds = []string{"person", "agent", "service", "unknown", "system"}
 // of these (or none is claimed) has no kind to test.
 var TokenKinds = []string{"session", "access", "key", "oauth", "delegation", "run"}
 
-// app is what a table is checked against: the resources of the app that runs, by name, and the scopes a module declares that no
+// App is what a table is checked against: the resources of the app that runs, by name, and the scopes a module declares that no
 // operation names. It is read from core's resources, never kept per process.
-type app struct {
-	rs     map[string]model.Resource
-	scopes []string
+type App struct {
+	Resources map[string]model.Resource
+	Scopes    []string
+}
+
+// AppOf is the App of the resources rs and the module's scopes.
+func AppOf(rs []model.Resource, scopes ...string) App {
+	a := App{Resources: map[string]model.Resource{}, Scopes: scopes}
+	for _, r := range rs {
+		a.Resources[r.Name] = r
+	}
+	return a
 }
 
 // scopeNames are the scopes a $request.scopes cell may name, sorted: those of every resource, and the module's.
-func (a app) scopeNames() []string {
-	out := slices.Clone(a.scopes)
-	for _, r := range a.rs {
+func (a App) scopeNames() []string {
+	out := slices.Clone(a.Scopes)
+	for _, r := range a.Resources {
 		out = append(out, r.ScopeNames()...)
 	}
 	slices.Sort(out)
@@ -70,7 +79,7 @@ type Options struct {
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
 // request, decides; with none, [ErrUngoverned].
 type Judge struct {
-	cat      app
+	cat      App
 	core     Core
 	owners   []string
 	seedFile string
@@ -80,11 +89,7 @@ type Judge struct {
 
 // New is the judge of the resources rs of an app.
 func New(rs []model.Resource, core Core, o Options) *Judge {
-	j := &Judge{cat: app{rs: map[string]model.Resource{}, scopes: o.Scopes}, core: core, owners: o.Owners, seedFile: o.SeedFile}
-	for _, r := range rs {
-		j.cat.rs[r.Name] = r
-	}
-	return j
+	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, owners: o.Owners, seedFile: o.SeedFile}
 }
 
 // CredentialFrom is the credential of the request of ctx; the zero Credential without a principal.
@@ -97,13 +102,13 @@ func (j *Judge) CredentialFrom(ctx context.Context) Credential {
 // version: a transaction that activates and is then undone leaves a draft that may be edited under the same id and the same record version.
 type compiledTable struct {
 	raw  string
-	plan *plan
+	plan *Plan
 }
 
 // Rules is the rule of resource: the table in force judges; with none, [ErrUngoverned].
 func (j *Judge) Rules(resource string) model.Rule {
 	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if ev, ok := ctx.Value(evaluationKey{}).(*evaluation); ok && resource == "decision" && req.Op == model.OpList { // the question of [judge.routes]
+		if ev, ok := ctx.Value(evaluationKey{}).(*Evaluation); ok && resource == "decision" && req.Op == model.OpList { // the question of [judge.routes]
 			ev.ran = true
 			if ev.compute {
 				ev.err = j.run(ctx, rd, req, ev)
@@ -121,7 +126,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 			return model.Deny(), err
 		case p == nil: // no table in force: the resource's own Policy (the bridge, until the Go rules are gone)
 			return model.Deny(), ErrUngoverned
-		case p.closed != "":
+		case p.Closed != "":
 			return model.Deny(), nil
 		}
 		in.told, _ = ctx.Value(refusalKey{}).(*refusal)
@@ -148,12 +153,12 @@ func (s source) refuse(row, code string) model.Decision {
 }
 
 // inForce is the decision of resource and its version in force, compiled; a nil plan: there is none.
-func (j *Judge) inForce(rd model.Reader, resource string) (source, *plan, error) {
+func (j *Judge) inForce(rd model.Reader, resource string) (source, *Plan, error) {
 	ds, err := rd.List("decision", 1, model.CondEq("resource", resource))
 	if err != nil || len(ds) == 0 {
 		return source{}, nil, err
 	}
-	id := str(ds[0], "active_version_id")
+	id := Str(ds[0], "active_version_id")
 	if id == "" {
 		return source{}, nil, nil
 	}
@@ -161,12 +166,12 @@ func (j *Judge) inForce(rd model.Reader, resource string) (source, *plan, error)
 	if err != nil || !found || v["status"] != StatusActive || v["decision_id"] != ds[0]["id"] {
 		return source{}, nil, err
 	}
-	return source{decision: str(ds[0], "name"), version: id}, j.compiled(resource, v["table"]), nil
+	return source{decision: Str(ds[0], "name"), version: id}, j.compiled(resource, v["table"]), nil
 }
 
 // compiled is the plan of the table of resource against the running catalogue. A table that names what the catalogue lacks gives a closed
 // plan, said once on stderr.
-func (j *Judge) compiled(resource string, table any) *plan {
+func (j *Judge) compiled(resource string, table any) *Plan {
 	raw, err := json.Marshal(table)
 	if err != nil {
 		return nil
@@ -176,9 +181,9 @@ func (j *Judge) compiled(resource string, table any) *plan {
 	if c, ok := j.seen[resource]; ok && c.raw == string(raw) {
 		return c.plan
 	}
-	p := planOf(j.cat, resource, raw)
-	if p.closed != "" {
-		slog.Warn("closed, no rule: "+resource, "error", p.closed)
+	p := PlanOf(j.cat, resource, raw)
+	if p.Closed != "" {
+		slog.Warn("closed, no rule: "+resource, "error", p.Closed)
 	}
 	if j.seen == nil {
 		j.seen = map[string]compiledTable{}
@@ -187,20 +192,20 @@ func (j *Judge) compiled(resource string, table any) *plan {
 	return p
 }
 
-// planOf is the plan of the table raw of resource, checked once: a table the check refuses gives a closed plan with no rows, the faults
+// PlanOf is the plan of the table raw of resource, checked once: a table the check refuses gives a closed plan with no rows, the faults
 // its reason.
-func planOf(cat app, resource string, raw []byte) *plan {
-	t, err := checkDecisionTable(cat, resource, raw)
+func PlanOf(cat App, resource string, raw []byte) *Plan {
+	t, err := CheckDecisionTable(cat, resource, raw)
 	if err != nil {
-		return &plan{closed: resource + ": " + err.Error()}
+		return &Plan{Closed: resource + ": " + err.Error()}
 	}
-	return compile(cat, cat.rs[resource], t.Table)
+	return Compile(cat, cat.Resources[resource], t.Table)
 }
 
 // answer is the compiled scope of the request, and when it refuses, the row that did. What the request alone decides and a write of a
 // stored record outside the scope are refused here; a record that is not stored (a create, the record a write leaves, a restore) is
 // core's to refuse, and it asks for the row then (z0.Explain).
-func (p *plan) answer(rd model.Reader, in source, req model.Request, cr Credential) (model.Decision, error) {
+func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential) (model.Decision, error) {
 	f, all, ok, _, err := p.scope(req, cr)
 	if err != nil {
 		return model.Deny(), err
@@ -210,7 +215,7 @@ func (p *plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 	}
 	id := ""
 	if req.Op != model.OpRestore { // the Reader lists live records only
-		id = str(req.Old, "id")
+		id = Str(req.Old, "id")
 	}
 	if ok {
 		stored := true
@@ -250,7 +255,7 @@ func (p *plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 
 // refusal names the row that refused, in the order of the table: a deny row that is true; else one that cannot be judged; else, when no
 // allow row is true, one of them that cannot be judged; else the default. A row on the record is judged by holds (nil: no record).
-func (p *plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, err error) {
+func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, err error) {
 	as, ds, _, _, err := p.gather(req, cr)
 	if err != nil {
 		return "", "", err

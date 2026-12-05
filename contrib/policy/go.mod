@@ -2,10 +2,7 @@ module github.com/agentum-cloud/z0/contrib/policy
 
 go 1.27.4
 
-require (
-	github.com/agentum-cloud/z0 v0.4.0
-	github.com/jackc/pgx/v5 v5.13.0
-)
+require github.com/agentum-cloud/z0 v0.4.0
 
 require (
 	ariga.io/atlas v1.4.0 // indirect
@@ -19,6 +16,7 @@ require (
 	github.com/hashicorp/hcl/v2 v2.13.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
+	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/mitchellh/go-wordwrap v0.0.0-20150314170334-ad45545899c7 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.8.0 // indirect

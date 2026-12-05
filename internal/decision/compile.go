@@ -18,11 +18,11 @@ import (
 // A Trace says which rows an answer rests on: the allow and the deny rows the request alone does not rule out.
 type Trace struct{ Allow, Deny []string }
 
-type plan struct {
+type Plan struct {
 	res    model.Resource
-	cat    app
+	cat    App
 	rows   []planRow
-	closed string // why the resource answers Deny to every request
+	Closed string // why the resource answers Deny to every request
 }
 
 // planRow is a row as parsed once: its condition (none: every request), the same decoded, and the inputs of its table.
@@ -35,19 +35,19 @@ type planRow struct {
 	raw    json.RawMessage // the inputs
 }
 
-// compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
-// It reads no head and no store; compile of the same table and catalogue is the same plan.
-func compile(cat app, res model.Resource, t Table) *plan {
-	p := &plan{res: res, cat: cat}
+// Compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
+// It reads no head and no store; Compile of the same table and catalogue is the same plan.
+func Compile(cat App, res model.Resource, t Table) *Plan {
+	p := &Plan{res: res, cat: cat}
 	if err := p.parse(t); err != nil {
-		p.closed = res.Name + ": " + err.Error()
+		p.Closed = res.Name + ": " + err.Error()
 	}
 	return p
 }
 
-// decide answers one request: the scope the request leaves open. What reads the request alone ($request, $actor, the writers) is judged
+// Decide answers one request: the scope the request leaves open. What reads the request alone ($request, $actor, the writers) is judged
 // here, once; what reads the record is the filter of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
-func (p *plan) decide(req model.Request, cr Credential) (model.Decision, Trace, error) {
+func (p *Plan) Decide(req model.Request, cr Credential) (model.Decision, Trace, error) {
 	f, all, ok, tr, err := p.scope(req, cr)
 	switch {
 	case err != nil || !ok:
@@ -60,7 +60,7 @@ func (p *plan) decide(req model.Request, cr Credential) (model.Decision, Trace, 
 
 // scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
 // every record, else f is what a record must satisfy.
-func (p *plan) scope(req model.Request, cr Credential) (f model.Cond, all, ok bool, tr Trace, err error) {
+func (p *Plan) scope(req model.Request, cr Credential) (f model.Cond, all, ok bool, tr Trace, err error) {
 	as, ds, changed, tr, err := p.gather(req, cr)
 	if err != nil {
 		return model.Cond{}, false, false, tr, err
@@ -153,7 +153,7 @@ func permitted(as []match, changed []string) (f model.Cond, always, ok bool) {
 
 // certain walks the condition of a row knowing the request only. An atom the request does not decide counts as holding unless fires is
 // asked: a deny row fires for sure only through atoms that are known and not false, an allow row may match unless one is known false or NULL.
-func (p *plan) certain(f facts, r planRow, tree any, fires bool) bool {
+func (p *Plan) certain(f Facts, r planRow, tree any, fires bool) bool {
 	if tree == nil {
 		return true // no condition
 	}
@@ -173,11 +173,11 @@ func (p *plan) certain(f facts, r planRow, tree any, fires bool) bool {
 
 // gather is the allow rows and the deny rows that may hold for the request, each as the filter its record leaves, the fields the write
 // changes, and the trace.
-func (p *plan) gather(req model.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
+func (p *Plan) gather(req model.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}
-	fa := factsOf(req, cr)
+	fa := FactsOf(req, cr)
 	for i := range p.rows {
 		r := &p.rows[i]
 		m := match{row: r, always: true}
@@ -231,18 +231,18 @@ func union(rows []match) (model.Cond, bool) {
 }
 
 // parse reads the inputs and the conditions of the table, once.
-func (p *plan) parse(t Table) error {
+func (p *Plan) parse(t Table) error {
 	var inputs []condition.Input
 	if t.Inputs != nil {
 		var err error
-		if inputs, err = condition.ParseInputs(boundRefs(t.Inputs)); err != nil {
+		if inputs, err = condition.ParseInputs(BoundRefs(t.Inputs)); err != nil {
 			return err
 		}
 	}
 	for _, r := range t.Rows {
 		row := planRow{key: r.Key, then: r.Then, inputs: inputs, raw: t.Inputs, tree: decoded(r.When)}
 		if r.When != nil {
-			c, err := condition.ParseNode(boundRefs(r.When))
+			c, err := condition.ParseNode(BoundRefs(r.When))
 			if err != nil {
 				return err
 			}
@@ -255,7 +255,7 @@ func (p *plan) parse(t Table) error {
 
 // known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, internal, the handler or the
 // actor and its chain, against literals or references that are not NULL. ok is false for another one.
-func (p *plan) known(f facts, atom map[string]any) (v model.Tri, ok bool) {
+func (p *Plan) known(f Facts, atom map[string]any) (v model.Tri, ok bool) {
 	env := f.env(p.res)
 	have := func(ref string) bool {
 		slot, name, _ := strings.Cut(strings.TrimPrefix(ref, "$"), ".")
@@ -270,7 +270,7 @@ func (p *plan) known(f facts, atom map[string]any) (v model.Tri, ok bool) {
 	if err != nil {
 		return model.TriUnknown, false
 	}
-	b = boundRefs(b)
+	b = BoundRefs(b)
 	bound, _ := decoded(b).(map[string]any)
 	_, val := operator(bound)
 	refs, computed := refsOf(val)

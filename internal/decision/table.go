@@ -144,8 +144,8 @@ func decoded(raw json.RawMessage) (v any) {
 // it ([checkDecl] leaves it out).
 const handlerRef = "handler_ref"
 
-// boundRefs rewrites the references to $request.handler of a condition or of inputs to [handlerRef]; whatever is parsed to be bound passes it.
-func boundRefs(raw json.RawMessage) json.RawMessage {
+// BoundRefs rewrites the references to $request.handler of a condition or of inputs to [handlerRef]; whatever is parsed to be bound passes it.
+func BoundRefs(raw json.RawMessage) json.RawMessage {
 	found := false
 	var walk func(any)
 	walk = func(v any) {

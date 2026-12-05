@@ -47,9 +47,9 @@ const (
 	hitPriority = "PRIORITY"
 )
 
-// A decisionTable is the table JSON of a decision version. For a permission table (Resource set) the rows are those of [Table];
+// A DecisionTable is the table JSON of a decision version. For a permission table (Resource set) the rows are those of [Table];
 // for a value table Then is unused and Values holds what row i gives.
-type decisionTable struct {
+type DecisionTable struct {
 	Table
 	Hit     string
 	Params  map[string]string // the inputs the caller gives, by name, with their type; Inputs holds a zero literal in their place
@@ -67,10 +67,10 @@ type output struct {
 // zeros are the types a caller input or an output has, each with the literal that stands for one in the check.
 var zeros = map[string]any{"int": 0, "decimal": 0, "string": "", "bool": false}
 
-// checkDecisionTable reads the table JSON of a version of a decision and checks it against the catalogue: the permission table of
+// CheckDecisionTable reads the table JSON of a version of a decision and checks it against the catalogue: the permission table of
 // resource, or with resource "" a value table. Every fault is in the *[condition.Error].
-func checkDecisionTable(cat app, resource string, data []byte) (decisionTable, error) {
-	var t decisionTable
+func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, error) {
+	var t DecisionTable
 	if len(data) > MaxDocument {
 		var f faults
 		f.add("", FaultTooLong, "a table is at most %d bytes, this has %d", MaxDocument, len(data))
@@ -89,7 +89,7 @@ func checkDecisionTable(cat app, resource string, data []byte) (decisionTable, e
 	perm := resource != ""
 	if perm {
 		var ok bool
-		if res, ok = cat.rs[resource]; !ok {
+		if res, ok = cat.Resources[resource]; !ok {
 			f.add("", FaultUnknownName, "the app has no resource %q", resource)
 			return t, f.err()
 		}
@@ -144,7 +144,7 @@ func checkDecisionTable(cat app, resource string, data []byte) (decisionTable, e
 
 // readDecisionInputs reads the inputs: {"name","value"} computed from data as core reads them, or in a value table {"name","type"}
 // given by the caller, which is an input whose value is a literal.
-func readDecisionInputs(f *faults, o *obj, t *decisionTable, perm bool) {
+func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm bool) {
 	v, p, ok := o.get("inputs")
 	if !ok {
 		return
@@ -185,7 +185,7 @@ func readDecisionInputs(f *faults, o *obj, t *decisionTable, perm bool) {
 	t.Inputs, _ = json.Marshal(in)
 }
 
-func readValueOutputs(f *faults, o *obj, t *decisionTable) {
+func readValueOutputs(f *faults, o *obj, t *DecisionTable) {
 	v, p, ok := o.get("outputs")
 	if !ok || v.Kind != condition.ArrayValue || len(v.Elems) == 0 || len(v.Elems) > 16 {
 		f.add(p, FaultBadValue, `"outputs" is a list of 1 to 16 outputs`)
@@ -250,7 +250,7 @@ func readValues(f *faults, v condition.JSON, ptr string, outputs []output) map[s
 	return got
 }
 
-func readValueRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, t *decisionTable) {
+func readValueRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, t *DecisionTable) {
 	o := object(f, v, ptr)
 	if o == nil {
 		return

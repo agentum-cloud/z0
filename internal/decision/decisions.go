@@ -53,7 +53,7 @@ func (j *Judge) decisionHook(_ context.Context, req model.Request, rec map[strin
 		return errors.New("active_version_id is written only by the activation of a version")
 	}
 	if r, ok := rec["resource"].(string); ok && req.Old == nil {
-		if _, found := j.cat.rs[r]; !found {
+		if _, found := j.cat.Resources[r]; !found {
 			return fmt.Errorf("resource: the app has no resource %q", r)
 		}
 	}
@@ -123,7 +123,7 @@ func (j *Judge) checkVersion(ctx context.Context, rec map[string]any) (map[strin
 		return nil, err
 	}
 	resource, _ := dec["resource"].(string)
-	_, err = checkDecisionTable(j.cat, resource, raw)
+	_, err = CheckDecisionTable(j.cat, resource, raw)
 	return dec, err
 }
 
@@ -135,13 +135,13 @@ func (j *Judge) activateSteps(ctx context.Context, req model.Request, rec map[st
 		return err
 	}
 	w := model.WriterFrom(ctx)
-	id := str(req.Old, "id")
-	if old := str(dec, "active_version_id"); old != "" && old != id {
+	id := Str(req.Old, "id")
+	if old := Str(dec, "active_version_id"); old != "" && old != id {
 		if err := w.Patch(ResVersion, old, map[string]any{"status": StatusRetired}); err != nil {
 			return err
 		}
 	}
-	return w.Patch(ResDecision, str(dec, "id"), map[string]any{"active_version_id": id})
+	return w.Patch(ResDecision, Str(dec, "id"), map[string]any{"active_version_id": id})
 }
 
 // activationStep says whether req, which leaves rec, is a write an activation makes of itself: the pointer of its decision, or the
@@ -203,4 +203,4 @@ func (j *Judge) approvalHook(ctx context.Context, req model.Request, rec map[str
 	return nil
 }
 
-func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+func Str(m map[string]any, k string) string { s, _ := m[k].(string); return s }

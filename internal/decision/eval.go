@@ -46,10 +46,10 @@ func CredentialOf(scopes []string, claims map[string]any) Credential {
 	return cr
 }
 
-// facts are what a row may test of a request, read once: the action (the move, else the operation), the kind (never NULL: "" is unknown) and
+// Facts are what a row may test of a request, read once: the action (the move, else the operation), the kind (never NULL: "" is unknown) and
 // the actor id ("" is NULL), whether there is an actor, the ids of the requester and of every writer of the record (the actor and the agent
 // behind each), the chain of agents behind the actor, the kind and the scopes of the token, how and when its login was proven, and the fields a patch changes.
-type facts struct {
+type Facts struct {
 	action, kind, actor string
 	anonymous, present  bool
 	internal            bool   // the request is the engine's own bookkeeping: Request.Internal
@@ -66,8 +66,8 @@ type facts struct {
 	old, new            map[string]any // $old and $new: the record before and after the write
 }
 
-func factsOf(req model.Request, cr Credential) facts {
-	f := facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
+func FactsOf(req model.Request, cr Credential) Facts {
+	f := Facts{action: cmp.Or(req.Move, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, internal: req.Internal, handler: req.Handler, at: req.At,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = []string{req.Via}
@@ -106,7 +106,7 @@ func factsOf(req model.Request, cr Credential) facts {
 // stamps are what z0 sets itself on a record: a write never changes them by choosing, and no row names them.
 var stamps = []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via", "deleted_at", "deleted_by"}
 
-func (f *facts) addChanged(name string, req model.Request) {
+func (f *Facts) addChanged(name string, req model.Request) {
 	if slices.Contains(stamps, name) {
 		return
 	}
@@ -118,7 +118,7 @@ func (f *facts) addChanged(name string, req model.Request) {
 // env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
 // NULL. $old and $new are the record before and after the write; $actor.writer and
 // $actor.writer_via are the actor and the agent behind them, as $request.writers is asked for each.
-func (f facts) env(res model.Resource) condition.Env {
+func (f Facts) env(res model.Resource) condition.Env {
 	actor := map[string]any{"present": f.present}
 	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "internal": f.internal, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
 	if f.handler != "" {                                                                                                                  // the reference is NULL for none
@@ -169,47 +169,47 @@ func (f facts) env(res model.Resource) condition.Env {
 }
 
 // withRelated adds the declared fields of every resource the inputs aggregate.
-func withRelated(env condition.Env, cat app, inputs json.RawMessage) condition.Env {
+func withRelated(env condition.Env, cat App, inputs json.RawMessage) condition.Env {
 	for _, rel := range aggregated(decoded(inputs)) {
-		env.Slots[condition.ExistsSlot(rel)] = condition.Slot{Fields: FieldsOf(cat.rs[rel])}
+		env.Slots[condition.ExistsSlot(rel)] = condition.Slot{Fields: FieldsOf(cat.Resources[rel])}
 	}
 	return env
 }
 
-// A verdict is the answer of [Table.eval]: Allow, and the keys of the rows that decided (the allow rows that matched, or the deny rows
+// A Verdict is the answer of [Table.eval]: Allow, and the keys of the rows that decided (the allow rows that matched, or the deny rows
 // that fired).
-type verdict struct {
+type Verdict struct {
 	Allow bool
 	Rows  []string
 }
 
-// eval is the reference of the engine, the meaning the compiled plan must have: some allow row of the checked table t matches the
+// Eval is the reference of the engine, the meaning the compiled plan must have: some allow row of the checked table t matches the
 // request and the record, no deny row fires, and a patch changes only fields the matching allow rows give (all of them when one gives
 // no list). A condition on NULL is unknown: it fails an allow row and fires a deny row. rec is in the Record form, as a store gives it.
 // A row that reads an aggregate is judged on the stored record, which rd lists (rd may be nil when no row does). cr is the token of the
 // request (the zero Credential: none).
-func (t Table) eval(cat app, rd model.Reader, req model.Request, cr Credential, rec map[string]any) (verdict, error) {
-	var a verdict
-	res := cat.rs[t.Resource]
+func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, rec map[string]any) (Verdict, error) {
+	var a Verdict
+	res := cat.Resources[t.Resource]
 	if req.At.IsZero() { // as the compiled rule does
 		req.At = time.Now()
 	}
-	f := factsOf(req, cr)
+	f := FactsOf(req, cr)
 	var allows, denies []string
 	given, free := map[string]bool{}, false
 	env := withRelated(f.env(res), cat, t.Inputs)
 	env.Slots["record"] = condition.Slot{Fields: FieldsOf(res), Rec: rec} // the record in hand: its fields are constants
 	if t.Inputs != nil {
-		in, err := condition.ParseInputs(boundRefs(t.Inputs))
+		in, err := condition.ParseInputs(BoundRefs(t.Inputs))
 		if err != nil {
-			return verdict{}, err
+			return Verdict{}, err
 		}
 		env.Inputs = in
 	}
 	for _, r := range t.Rows {
 		v, err := rowTri(env, r.When, res.Name, rec, rd)
 		if err != nil {
-			return verdict{}, err
+			return Verdict{}, err
 		}
 		switch {
 		case r.Then.Effect == deny && v != model.TriFalse:
@@ -249,7 +249,7 @@ func rowTri(env condition.Env, when json.RawMessage, resource string, rec map[st
 	if err != nil {
 		return model.TriUnknown, err
 	}
-	cond, err := condition.ParseNode(boundRefs(b))
+	cond, err := condition.ParseNode(BoundRefs(b))
 	if err != nil {
 		return model.TriUnknown, err
 	}
