@@ -545,6 +545,18 @@
           "eq": {
            "ref": "$new.record_version"
           }
+         },
+         {
+          "any": [
+           {
+            "field": "redacted",
+            "eq": false
+           },
+           {
+            "field": "$request.scopes",
+            "has": "settings:reveal"
+           }
+          ]
          }
         ]
        }

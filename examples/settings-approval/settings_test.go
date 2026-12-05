@@ -212,6 +212,30 @@ func TestARedactedValueIsInvisibleWithoutTheRevealScope(t *testing.T) { redacted
 // own filter, which reads the declaration of now, stays in force under the engine, so the stamped column is not the only guard.
 func TestAStaleRedactedFlagHidesNothingLess(t *testing.T) { redactedIsInvisible(t, true) }
 
+// A caller who may not read a setting cannot tell by an approval whether it exists: the approval of a Redacted setting's current version, by a
+// caller without settings:reveal, is refused as the approval of an id that is not there is (the same row), and carol, who may read it, makes it.
+func TestAnApprovalOfARedactedSettingIsNoOracle(t *testing.T) {
+	g := newRig(t)
+	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)
+	if code != 201 {
+		t.Fatalf("carol stores it: %d %v", code, m)
+	}
+	id := m["id"].(string)
+	body := func(setting string, v int) (int, string) {
+		c, b, _ := g.do("bob", "POST", "/setting_approvals", fmt.Sprintf(`{"setting_id":%q,"record_version":%d}`, setting, v))
+		return c, b
+	}
+	cu, bu := body("00000000-0000-4000-8000-000000000000", 1)
+	refused(t, "an approval of an id that is not there", cu, bu, "stale-version")
+	for _, v := range []int{1, 2} { // the stored version is 1: alice cannot read it, so g.version would not tell
+		c, b := body(id, v)
+		refused(t, "an approval of a setting the caller cannot read", c, b, "stale-version")
+	}
+	if c, b := g.approve("carol", id, 1); c != 201 {
+		t.Errorf("carol, who may read it, approves it: %d %s", c, b)
+	}
+}
+
 func redactedIsInvisible(t *testing.T, stale bool) {
 	g := newRig(t)
 	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)
