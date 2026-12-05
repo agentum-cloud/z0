@@ -34,7 +34,7 @@ func connectionsOf(v map[string]any) map[string][2]string {
 
 // Publish stamps the connections the definition names, by name, with the id of the row and a hash of its adapter and non-secret config.
 func TestPublishStampsTheConnections(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	cid := h.connection("bank", "x", `{"url":"u"}`, "s1")
 	h.connection("mail", "y", `{}`, "s2")
 	two := strings.Replace(bank, `"name":"send"`, `"name":"send","connection":"mail"`, 1)
@@ -79,7 +79,7 @@ func TestAChangedConnectionRefusesActivateAndRenew(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h := start(t, true)
+			h := start(t)
 			cid := h.connection("bank", "x", `{"url":"u"}`, "s1")
 			fid := h.newFlow("f")
 			v := h.publish("ann", s(h.draft("ann", fid, bank), "id"))
@@ -108,7 +108,7 @@ func TestAChangedConnectionRefusesActivateAndRenew(t *testing.T) {
 
 // A new version taken from the changed state stamps the connections as they are then: adopt, publish and activate go through.
 func TestAdoptThenPublishStampsTheConnectionsAsTheyAreNow(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	cid := h.connection("bank", "x", `{"url":"u"}`, "s1")
 	v := h.publish("ann", s(h.draft("ann", h.newFlow("f"), bank), "id"))
 	h.must(200, "ann", "PATCH", "/flow_connections/"+cid, `{"adapter":"newer"}`)
@@ -134,7 +134,7 @@ func TestAdoptThenPublishStampsTheConnectionsAsTheyAreNow(t *testing.T) {
 // What a flow reads is stamped like what it calls: a wait for a resource puts its list in the allow-list and its scope in the scopes the publisher
 // holds, the trigger record is one get, and the module's own resources are not readable by a flow.
 func TestReadsAreStamped(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	wait := `{"schema":1,"nodes":[{"name":"w","kind":"wait","for":{"resource":"line","where":{"field":"qty","eq":1}},"timeout":"1h"},` +
 		`{"name":"a","kind":"call","after":["w"],"target":{"resource":"order","control":"ship"}}]}`
 	v := h.publish("ann", s(h.draft("ann", h.newFlow("f"), wait), "id"))
@@ -172,7 +172,7 @@ func (h harness) newTask() string {
 
 // resolve takes a reason, and the stamps are the principal's.
 func TestResolveNeedsAReason(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	id := h.newTask()
 	for _, body := range []string{`{}`, `{"reason":""}`, `{"reason":"   "}`} {
 		if c, m := h.call("ann", "POST", "/flow_tasks/"+id+"/resolve", body); c != 422 || !strings.Contains(fmt.Sprint(m), "reason_required") {
@@ -224,7 +224,7 @@ func authorsListed(v map[string]any) []string {
 // An adopter writes the copy alone, so the copy carries the authors of what it was copied from, and a copy of a copy carries the whole chain: the
 // policy engine counts them as writers of the copy, so the author of the content never activates the adopter's version.
 func TestAdoptKeepsTheAuthorsOfTheContentAcrossTheChain(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	v := h.publish("ann", s(h.draft("bot", fid, good), "id")) // ann's agent wrote the draft, ann published it
 	h.must(200, "bob", "POST", "/flow_versions/"+s(v, "id")+"/adopt", `{"adoption":"a"}`)

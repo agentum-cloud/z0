@@ -32,7 +32,7 @@ func TestOnlyTheModulesHandlerWritesRunsAndSteps(t *testing.T) {
 		strangerStep.Store(int32(step))
 		return nil
 	}}
-	h := startWith(t, true, z0.WithHandler(stranger))
+	h := startWith(t, z0.WithHandler(stranger))
 	vid := s(h.draft("ann", h.newFlow("f"), good), "id")
 
 	// a hook of the app writing a run through its Writer is no engine

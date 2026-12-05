@@ -30,7 +30,7 @@ func get(h harness, id string) map[string]any {
 
 // TestPublisherIsThePublishPrincipal: the AI writes the draft, Ana publishes as a person; then the AI publishes a second draft.
 func TestPublisherIsThePublishPrincipal(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	v := h.publish("ann", s(h.draft("bot", fid, good), "id"))
 	if s(v, "published_by") != "ann" || v["published_via"] != nil || s(v, "published_kind") != "person" || s(v, "published_token_kind") != "access" || s(v, "status") != "published" {
@@ -52,7 +52,7 @@ func TestPublisherIsThePublishPrincipal(t *testing.T) {
 
 // TestPublisherNeverFromBody: a body that names a stamp is refused on create, update, patch, publish, activate, and through /batch.
 func TestPublisherNeverFromBody(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	def, _ := json.Marshal(json.RawMessage(good))
 	forged := map[string]string{"published_by": `"root"`, "published_kind": `"person"`, "published_scopes": `["*"]`, "allow_list": `[]`, "scopes": `["*"]`, "high_impact": `false`, "digest": `"x"`, "authority_expires_at": `"2999-01-01T00:00:00Z"`, "adopted_from_id": `"` + fid + `"`, "published_via": `"x"`, "connections": `[]`, "adopted_from_authors": `[]`}
@@ -95,7 +95,7 @@ func TestPublisherNeverFromBody(t *testing.T) {
 
 // TestPublisherNeverChanged: after the publish every other write leaves the stamps byte-equal.
 func TestPublisherNeverChanged(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	id := s(h.draft("ann", fid, good), "id")
 	pub := h.publish("ann", id)
@@ -138,7 +138,7 @@ func list(m map[string]any, k string) []string {
 
 // TestAllowListComputed: the call targets and the compensation targets, sorted and unique.
 func TestAllowListComputed(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	def := `{"schema":1,"nodes":[
 	 {"name":"b","kind":"call","target":{"resource":"order","control":"ship"},"compensate":{"resource":"order","control":"update"}},
 	 {"name":"a","kind":"call","after":["b"],"target":{"resource":"order","control":"create"}},
@@ -157,7 +157,7 @@ func TestAllowListComputed(t *testing.T) {
 
 // TestHighImpactComputed: a high-impact target only in a compensation makes the version high impact; the author and a body never say it.
 func TestHighImpactComputed(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	def := `{"schema":1,"nodes":[{"name":"a","kind":"call","target":{"resource":"order","control":"ship"},"compensate":{"resource":"order","control":"pay"}}]}`
 	id := s(h.draft("ann", h.newFlow("f"), def), "id")
 	if v := get(h, id); v["high_impact"] != nil {
@@ -170,7 +170,7 @@ func TestHighImpactComputed(t *testing.T) {
 
 // TestScopesIntersected: the publisher holds only the read and the ship of orders; the allow-list needs ship and pay: the stored scopes are [orders:ship].
 func TestScopesIntersected(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	def := `{"schema":1,"nodes":[{"name":"a","kind":"call","target":{"resource":"order","control":"ship"},"compensate":{"resource":"order","control":"pay"}}]}`
 	id := s(h.draft("ann", h.newFlow("f"), def), "id")
 	h.must(200, "narrow", "GET", "/flow_versions/"+id, "")
@@ -185,7 +185,7 @@ func TestScopesIntersected(t *testing.T) {
 
 // TestActivateConfirmsTheDigestAndMovesTheHead: a wrong digest is refused; the right one makes the head; a second activation retires the first.
 func TestActivateConfirmsTheDigestAndMovesTheHead(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	a := h.publish("ann", s(h.draft("ann", fid, good), "id"))
 	b := h.publish("ann", s(h.draft("ann", fid, strings.Replace(good, `"max":3`, `"max":4`, 1)), "id"))
@@ -229,7 +229,7 @@ func TestActivateConfirmsTheDigestAndMovesTheHead(t *testing.T) {
 
 // TestStatusAndDeleteForgery: status moves only; publish twice, activate a draft, delete a published version and edit a definition are refused.
 func TestStatusAndDeleteForgery(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	id := s(h.draft("ann", fid, good), "id")
 	dg := s(get(h, id), "digest")
@@ -260,7 +260,7 @@ func TestStatusAndDeleteForgery(t *testing.T) {
 
 // TestRenew: the same actor renews with the token it now holds and the stored scopes narrow with it; another person is pointed to adopt.
 func TestRenew(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	v := h.publish("ann", s(h.draft("ann", fid, good), "id"))
 	id := s(v, "id")
@@ -298,7 +298,7 @@ func TestRenew(t *testing.T) {
 // TestAdopt: bob adopts ann's version: a new draft with ann's definition, which bob publishes with his own stamps. The version taken keeps every
 // stamp and its definition; only the flip of adoption (and the version and instant of the write) change.
 func TestAdopt(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	v := h.publish("ann", s(h.draft("ann", fid, good), "id"))
 	id := s(v, "id")
@@ -340,7 +340,7 @@ func TestAdopt(t *testing.T) {
 // TestFlowOwnResourcesAreNotTargets: a flow reaching the module's own resources (publish, activate, resolve, its runs, its connections) is a
 // deliberate non-feature: every control of them is refused as a call target and as a compensation, each at its pointer.
 func TestFlowOwnResourcesAreNotTargets(t *testing.T) {
-	start(t, true)
+	start(t)
 	moves := map[string][]string{"flow_version": {"publish", "activate", "adopt", "renew", "retire", "discard", "create", "patch", "delete"}, "flow_task": {"resolve", "create"},
 		"flow_connection": {"create", "patch"}, "flow_run": {"create"}, "flow_step": {"create"}, "flow": {"create", "patch"}, "flow_trigger": {"create"}}
 	for res, ctls := range moves {
@@ -362,9 +362,12 @@ func TestFlowOwnResourcesAreNotTargets(t *testing.T) {
 	}
 }
 
-// TestNoEngineRefuses: where nothing judges flow_version publish, activate, renew and adopt are refused by the closed rule: closed, never open.
-func TestNoEngineRefuses(t *testing.T) {
-	h := start(t, true)
+// TestFlowMoveWithNoRowRefused: a flow move is judged by the table of flow_version like any move: where no row of it admits the caller,
+// publish, activate, renew and adopt are refused (default deny): closed, never open. ann's full token has a row for everything; the
+// narrow token (ann too, the publisher, so no hook refuses first) only for what is not one of the four moves.
+func TestFlowMoveWithNoRowRefused(t *testing.T) {
+	h := startWith(t, z0.WithSeed(seedOf(map[string]string{"flow_version":`{"key":"full-token","then":{"effect":"allow"},"when":{"field":"$request.scopes","has":"flow_versions:create"}},` +
+		`{"key":"not-these-moves","then":{"effect":"allow"},"when":{"field":"$request.action","not_in":["publish","activate","renew","adopt"]}}`})))
 	fid := h.newFlow("f")
 	draft := s(h.draft("ann", fid, good), "id")
 	pub := h.publish("ann", s(h.draft("ann", fid, good), "id"))
@@ -372,19 +375,16 @@ func TestNoEngineRefuses(t *testing.T) {
 	if c, m := h.activate("ann", s(act, "id"), s(act, "digest")); c != 200 {
 		t.Fatal(c, m)
 	}
-	flowUngoverned.Store(true)
-	defer flowUngoverned.Store(false)
 	for _, c := range []struct{ move, id, body string }{
 		{"publish", draft, `{}`},
 		{"activate", s(pub, "id"), `{"confirm_digest":"` + s(pub, "digest") + `"}`},
 		{"renew", s(act, "id"), `{"renewal":"a"}`},
 		{"adopt", s(pub, "id"), `{"adoption":"a"}`},
 	} {
-		if code, m := h.call("ann", "POST", "/flow_versions/"+c.id+"/"+c.move, c.body); code != 403 {
+		if code, m := h.call("narrow", "POST", "/flow_versions/"+c.id+"/"+c.move, c.body); code != 403 {
 			t.Errorf("%s: %d %v", c.move, code, m)
 		}
 	}
-	flowUngoverned.Store(false)
 	if v := get(h, draft); s(v, "status") != "draft" {
 		t.Fatalf("%v", v)
 	}
@@ -395,7 +395,7 @@ func TestNoEngineRefuses(t *testing.T) {
 
 // TestUnknownConnectionAndItsSecret: a node names a connection of the store; its secret is never read back.
 func TestUnknownConnectionAndItsSecret(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	def := strings.Replace(good, `"name":"capture"`, `"name":"capture","connection":"bank"`, 1)
 	d, _ := json.Marshal(json.RawMessage(def))
@@ -425,7 +425,7 @@ func TestAnAppSchemaNamedFlowIsRefused(t *testing.T) {
 
 // TestFlowRunAndStepAreReadOnly: a client writes neither.
 func TestFlowRunAndStepAreReadOnly(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	vid := s(h.draft("ann", h.newFlow("f"), good), "id")
 	if c, m := h.call("ann", "POST", "/flow_runs", `{"flow_version_id":"`+vid+`","status":"pending","at":"2026-01-01T00:00:00Z"}`); c != 422 || !strings.Contains(fmt.Sprint(m), "not_available") {
 		t.Fatalf("%d %v", c, m)
@@ -434,7 +434,7 @@ func TestFlowRunAndStepAreReadOnly(t *testing.T) {
 
 // TestFlowTaskResolve: a person resolves a task; who and when are the request's, never the body's; a resolved task is not resolved twice.
 func TestFlowTaskResolve(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	h.kick(s(h.draft("ann", h.newFlow("f"), good), "id"))
 	items := h.must(200, "ann", "GET", "/flow_tasks", "")["items"].([]any)
 	if len(items) != 1 {
@@ -462,7 +462,7 @@ func TestFlowTaskResolve(t *testing.T) {
 
 // TestFlowNameAndDelete: a name is lower case words; a flow with a head is not deleted and says why; a flow without one is deleted.
 func TestFlowNameAndDelete(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	for _, n := range []string{"Bad", "a b", "1x", ""} {
 		if c, _ := h.call("ann", "POST", "/flows", `{"name":"`+n+`","title":"t"}`); c < 400 {
 			t.Errorf("flow named %q", n)
@@ -480,7 +480,7 @@ func TestFlowNameAndDelete(t *testing.T) {
 
 // TestAnotherResourcesWriterNeverSetsTheHead: a hook of an app resource that patches the head of a flow through its Writer is refused.
 func TestAnotherResourcesWriterNeverSetsTheHead(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	v := h.publish("ann", s(h.draft("ann", fid, good), "id"))
 	if c, m := h.call("ann", "POST", "/kicks", `{"name":"head:`+fid+`:`+s(v, "id")+`"}`); c < 400 {
@@ -493,7 +493,7 @@ func TestAnotherResourcesWriterNeverSetsTheHead(t *testing.T) {
 
 // TestFlowTriggerPrincipalIsNeverFromBody: the principal a trigger carries, and when it was set, are the server's.
 func TestFlowTriggerPrincipalIsNeverFromBody(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	vid := s(h.draft("ann", h.newFlow("f"), good), "id")
 	base := `"kind":"event","resource":"order","flow_version_id":"` + vid + `"`
 	for _, k := range []string{`"principal_actor":"root"`, `"principal_via":"x"`, `"principal_kind":"person"`, `"principal_token_kind":"key"`, `"principal_scopes":["*"]`, `"set_at":"2026-01-01T00:00:00Z"`, `"last_due":"2026-01-01T00:00:00Z"`} {
@@ -512,7 +512,7 @@ func TestFlowTriggerPrincipalIsNeverFromBody(t *testing.T) {
 // TestRenewNeverWidens: a renewal re-stamps the authority from the fresh request, and the scopes it keeps are the stored ones within what the
 // fresh token holds, never more: a scope the publisher regained after publishing does not join an active flow, however many renewals follow.
 func TestRenewNeverWidens(t *testing.T) {
-	h := start(t, true)
+	h := start(t)
 	fid := h.newFlow("f")
 	v := h.publish("narrow", s(h.draft("ann", fid, good), "id")) // published with a token that holds only orders:read and orders:ship
 	id := s(v, "id")

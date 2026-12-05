@@ -144,41 +144,45 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 	return p, nil
 }
 
-// flowUngoverned makes the source of rules answer that it does not rule flow_version (as with no engine for it): the closed rule refuses every write.
-var flowUngoverned, annDisabled atomic.Bool
+var annDisabled atomic.Bool
 
-var allow = func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
+// resources are the resources of the app the tests run: the app's own and the module's.
+var resources = []string{"order", "kick", "line", "flow", "flow_version", "flow_run", "flow_step", "flow_connection", "flow_task", "flow_trigger"}
+
+// seedOf is a seed of one permission table per resource: rows[resource] when given, else one row that allows everything.
+func seedOf(rows map[string]string) []byte {
+	var b strings.Builder
+	for i, r := range resources {
+		rs, ok := rows[r]
+		if !ok {
+			rs = `{"key":"all","then":{"effect":"allow"}}`
+		}
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"name":"` + r + `","resource":"` + r + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+			`"default":{"effect":"deny"},"rows":[` + rs + `]}}`)
+	}
+	return []byte("[" + b.String() + "]")
+}
 
 type harness struct {
 	t   *testing.T
 	app *z0.App
 }
 
-// start runs an app of the Order and the module over the memory store; governed says a source of rules rules it (as a policy engine does).
-func start(t *testing.T, governed bool) harness { return startWith(t, governed) }
+// start runs an app of the Order and the module over the memory store, every resource judged by a table that allows everything.
+func start(t *testing.T) harness { return startWith(t) }
 
-// startWith is start with more options of the app (a handler of the test).
-func startWith(t *testing.T, governed bool, more ...z0.Option) harness {
+// startWith is start with more options of the app (a handler of the test, a seed of its own).
+func startWith(t *testing.T, more ...z0.Option) harness {
 	t.Helper()
 	all, err := flow.Schemas(app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := append(flow.Options(), z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithHandler(engineHandler))
+	opts := append(flow.Options(), z0.InMemory(), z0.WithAuth(aud, verify, "https://idp.test"), z0.WithHandler(engineHandler), z0.WithSeed(seedOf(nil)))
 	opts = append(opts, more...)
-	if governed {
-		opts = append(opts, z0.WithRules(func(name string) z0.Rule {
-			if name != "flow_version" {
-				return allow
-			}
-			return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-				if flowUngoverned.Load() && req.Op != z0.OpGet { // the reads still pass: the test reads the record's ETag
-					return z0.Decision{}, z0.ErrUngoverned
-				}
-				return allow(ctx, rd, req)
-			}
-		}))
-	}
 	app, err := z0.New(all, opts...)
 	if err != nil {
 		t.Fatal(err)

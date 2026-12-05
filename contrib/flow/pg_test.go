@@ -61,7 +61,7 @@ func startPG(t *testing.T) harness {
 		t.Fatal(err)
 	}
 	a, err := z0.New(all, append(flow.Options(), z0.WithAuth(aud, verify, "https://idp.test"),
-		z0.WithRules(func(string) z0.Rule { return allow }))...)
+		z0.WithSeed(seedOf(nil)))...)
 	if err != nil {
 		t.Fatal(err)
 	}
