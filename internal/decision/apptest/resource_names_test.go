@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -49,7 +47,11 @@ func TestDocumentCatalogueNamesResourcesAsCoreDoes(t *testing.T) {
 
 // The judge finds the moves of a resource under the name a request carries (core's), not under one of its own.
 func TestDocumentJudgeKeepsMovesUnderCoreName(t *testing.T) {
-	if got := newJudge([]z0.Interface{APIKey{}}).moves["api_key"]; len(got) != 1 {
+	cat, err := appOf([]z0.Interface{APIKey{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cat.Resources["api_key"].Moves; len(got) != 1 {
 		t.Fatalf("moves of api_key: %v", got)
 	}
 }

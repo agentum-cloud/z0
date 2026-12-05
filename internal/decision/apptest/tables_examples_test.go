@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -70,10 +68,8 @@ func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 // TestExampleTables judges the documented example tables of testdata/tables (the tables of the old example documents, rows unchanged): each
 // passes the save check of its resource and answers its cases.
 func TestExampleTables(t *testing.T) {
-	cat := exampleCatalogue("order", "invoice")
-	invoice := cat.Resources["invoice"]
-	invoice.Actions = append(invoice.Actions, "pay")
-	cat.Resources["invoice"] = invoice
+	cat := exampleCatalogue("order")
+	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"})
 
 	mine, theirs := map[string]any{"created_by": "ann"}, map[string]any{"created_by": "bob"}
 	high, low := map[string]any{"high_impact": true}, map[string]any{"high_impact": false}

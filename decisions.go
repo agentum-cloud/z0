@@ -123,6 +123,9 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		},
 		InsufficientScope: WriteInsufficientScope,
 	}, c.decisions)
+	if dec.Assembled != nil {
+		dec.Assembled(j)
+	}
 	if c.rules == nil {
 		c.rules = j.Rules
 	}

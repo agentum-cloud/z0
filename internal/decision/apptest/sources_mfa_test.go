@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -22,7 +20,7 @@ func allowedBy(t *testing.T, d decision.Table, cat decision.App, req z0.Request,
 	t.Helper()
 	var cr decision.Credential
 	if p != nil {
-		cr = decision.CredentialOf(*p)
+		cr = decision.CredentialOf(p.Scopes, p.Claims)
 		req.Actor, req.Via, req.Kind = p.Actor, p.Via, p.Kind
 	}
 	a, err := d.Eval(cat, nil, req, cr, nil)
@@ -57,7 +55,7 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 		t.Fatal(err, len(entries))
 	}
 	cat := exampleCatalogue()
-	cat.Resources["invoice"] = Resource{Name: "invoice", Actions: []string{"read", "get", "list", "pay"}, Fields: cat.Resources["item"].Fields}
+	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"}, cat.Resources["item"].Fields...)
 	d := checked(t, cat, entries[0].Resource, string(entries[0].Table))
 	now := time.Now()
 	fresh := now.Add(-time.Minute)

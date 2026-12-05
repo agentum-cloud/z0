@@ -46,12 +46,15 @@ func (r onlyTables) List(resource string, _ int, _ ...z0.Filter) ([]map[string]a
 // A version that is not in force is computed from the body alone: aggregates, values and path included; an input the body lacks is
 // undetermined, never computed.
 func TestEvaluateDraftReadsNothing(t *testing.T) {
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
-	schemas, _, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Folder{}})
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Folder{}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	app, j, err := assemble(schemas, append(opts, z0.InMemory())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
 	mine := `{"field":"refund_id","eq":{"ref":"$record.id"}}`
 	table := permTable(`[
 		{"name":"approvals","value":{"count":{"resource":"refund_approval","where":`+mine+`}}},
@@ -70,20 +73,17 @@ func TestEvaluateDraftReadsNothing(t *testing.T) {
 	const id, other = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 	run := func(inputs string) (int, map[string]any) {
 		t.Helper()
-		ev := &decision.Evaluation{id: "d1"}
+		var body decision.EvaluateBody
 		d := json.NewDecoder(strings.NewReader(`{"version_id":"v1","action":"delete","record":{"id":"` + id + `","amount":100},"inputs":` + inputs + `}`))
 		d.UseNumber()
-		if err := d.Decode(&ev.body); err != nil {
+		if err := d.Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		j := newJudge(schemas)
-		if err := j.find(rd, ev); err != nil {
+		status, answer, err := j.Evaluate(context.Background(), rd, z0.Request{Actor: "ann", At: time.Now()}, "d1", body)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := j.run(context.Background(), rd, z0.Request{Actor: "ann", At: time.Now()}, ev); err != nil {
-			t.Fatal(err)
-		}
-		return ev.status, ev.answer
+		return status, answer
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	given := func(approvals, last, approved, above string) string {
@@ -365,8 +365,6 @@ func TestEvaluateRefusalNamesTheRow(t *testing.T) {
 
 // The owner of an app gets the endpoint from its /openapi.json: both request bodies and the answer, behind the token.
 func TestEvaluateIsInTheOpenAPI(t *testing.T) {
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}) // the options of an app, as it wires them
 	if err != nil {
 		t.Fatal(err)

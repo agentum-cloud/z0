@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -13,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,46 +27,44 @@ type ruledApp struct {
 	decisionsAPI
 	j    *decision.Judge
 	open *atomic.Bool
-	ask  *atomic.Field[func(context.Context)] // run by GET /ask inside the app: where a test asks z0.Allowed
+	ask  *atomic.Pointer[func(context.Context)] // run by GET /ask inside the app: where a test asks z0.Allowed
 }
 
 func newJudged(t *testing.T) ruledApp { t.Helper(); return newJudgedBy(t, verify) }
 
+// newJudgedBy is the app of Refund, RefundApproval and more under the judge the root builds, its rule behind the open switch.
 func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principal, error), more ...z0.Interface) ruledApp {
 	t.Helper()
-	resetCatalogue()
-	schemas, _, err := decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
+	schemas, opts, err := decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	j, open := newJudge(schemas), &atomic.Bool{}
-	ask := &atomic.Field[func(context.Context)]{}
-	routes := func(next http.Handler) http.Handler {
-		h := j.routes(next)
+	open, ask := &atomic.Bool{}, &atomic.Pointer[func(context.Context)]{}
+	asking := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if f := ask.Load(); f != nil && r.URL.Path == "/ask" {
 				(*f)(r.Context())
 				return
 			}
-			h.ServeHTTP(w, r)
+			next.ServeHTTP(w, r)
 		})
 	}
-	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(routes), z0.WithRules(func(resource string) z0.Rule {
-		rule := j.rules(resource)
-		return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-			if open.Load() {
-				return z0.Allow(), nil
+	var j *decision.Judge
+	app, j, err := assemble(schemas, append(opts, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(asking),
+		z0.WithRules(func(resource string) z0.Rule {
+			return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
+				if open.Load() {
+					return z0.Allow(), nil
+				}
+				return j.Rules(resource)(ctx, rd, req)
 			}
-			return rule(ctx, rd, req)
-		}
-	}))
+		}))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	t.Cleanup(resetCatalogue)
 	return ruledApp{decisionsAPI{t, ts.URL}, j, open, ask}
 }
 
@@ -268,8 +265,6 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 
 // no table, no operation: reads too, and whatever the Go Policy of a resource says.
 func TestNoTableClosed(t *testing.T) {
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, openToAll{}})
 	if err != nil {
 		t.Fatal(err)
@@ -300,20 +295,10 @@ func (openToAll) Policy() z0.Rule {
 
 // deploy takes a field out of the running catalogue, as a deploy that drops it would, and forgets what was compiled.
 func (a ruledApp) deploy(resource, field string) {
-	runningMu.Lock()
-	defer runningMu.Unlock()
-	fields := map[string]Field{}
-	for name, f := range running[resource].Fields {
-		if name != field {
-			fields[name] = f
-		}
-	}
-	r := running[resource]
-	r.Fields = fields
-	running[resource] = r
-	a.j.mu.Lock()
-	a.j.seen = nil
-	a.j.mu.Unlock()
+	r := a.j.App().Resources[resource]
+	r.Fields = slices.Clone(r.Fields)
+	without(&r, field)
+	a.j.Deploy(r)
 }
 
 func captureLog(t *testing.T) *bytes.Buffer {
@@ -360,8 +345,6 @@ func TestStaleReferenceClosesAtStart(t *testing.T) {
 	if _, err := db.Exec(ctx, `INSERT INTO decision_versions (id, version, created_at, updated_at, "table", status, decision_id) VALUES ($1, 1, now(), now(), $2::jsonb, 'active', $3)`, v, table, id); err != nil {
 		t.Fatal(err)
 	}
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
 	schemas, opts, err := decisions(nil)
 	if err != nil {
 		t.Fatal(err)

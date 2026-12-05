@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -13,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/decision"
 )
 
 // A caller with no right to create a version or an approval gets the rule's refusal, whatever the records the hook would have read say.
@@ -76,29 +73,16 @@ func TestEvaluateAsksBeforeItComputes(t *testing.T) {
 	}
 }
 
-// The draft contract types a $actor and $request slot as the judge does: from the one list of the facts.
-func TestSlotKindsAreTheFactsOwn(t *testing.T) {
-	e := &decision.Evaluator{res: Resource{Name: "value table"}}
-	env := decision.FactsOf(e.req, e.res, e.cr).env(e.res)
-	for _, slot := range []string{"actor", "request"} {
-		for _, f := range env.Slots[slot].Fields {
-			if got := e.kindOf(map[string]any{"ref": "$" + slot + "." + f.Name}, nil); got != f.Kind {
-				t.Errorf("$%s.%s: %s, the judge has %s", slot, f.Name, got, f.Kind)
-			}
-		}
-	}
-}
-
 // A declared action is in the catalogue with its scope for every schema, not for Decision alone.
 func TestCatalogueReadsScopeActions(t *testing.T) {
-	cat, err := appOf([]z0.Interface{Printed{}, Decision{}})
+	cat, err := appOf([]z0.Interface{Printed{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for resource, action := range map[string]string{"printed": "print", "decision": "evaluate"} {
 		r := cat.Resources[resource]
-		if !slices.Contains(r.Actions, action) || !slices.Contains(r.Scopes, map[string]string{"printed": "printeds", "decision": "decisions"}[resource]+":"+action) {
-			t.Errorf("%s: actions %v, scopes %v, want %s", resource, r.Actions, r.Scopes, action)
+		if !slices.Contains(r.ScopeActions, action) || !slices.Contains(r.ScopeNames(), map[string]string{"printed": "printeds", "decision": "decisions"}[resource]+":"+action) {
+			t.Errorf("%s: actions %v, scopes %v, want %s", resource, r.ScopeActions, r.ScopeNames(), action)
 		}
 	}
 }

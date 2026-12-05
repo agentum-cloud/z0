@@ -92,6 +92,31 @@ func New(rs []model.Resource, core Core, o Options) *Judge {
 	return &Judge{cat: AppOf(rs, o.Scopes...), core: core, owners: o.Owners, seedFile: o.SeedFile}
 }
 
+// Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
+// and the judge of an app it builds with z0.New, from the one source the root feeds, with no export of the root. Production leaves it nil.
+var Assembled func(*Judge)
+
+// App is what the judge checks a table against: the app's resources, core's three among them, and the module's scopes.
+func (j *Judge) App() App { return j.cat }
+
+// Deploy replaces a resource of the app the judge checks against, as a deploy that changes it would, and forgets what was compiled.
+func (j *Judge) Deploy(r model.Resource) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.cat.Resources[r.Name] = r
+	j.seen = nil
+}
+
+// Evaluate is POST /decisions/{id}/evaluate of body asked on rd as req, past the questions of who may ask it: its status and answer.
+func (j *Judge) Evaluate(ctx context.Context, rd model.Reader, req model.Request, id string, body EvaluateBody) (int, map[string]any, error) {
+	ev := &Evaluation{id: id, body: body}
+	if err := j.find(rd, ev); err != nil {
+		return 0, nil, err
+	}
+	err := j.run(ctx, rd, req, ev)
+	return ev.status, ev.answer, err
+}
+
 // CredentialFrom is the credential of the request of ctx; the zero Credential without a principal.
 func (j *Judge) CredentialFrom(ctx context.Context) Credential {
 	cr, _ := j.core.Credential(ctx)

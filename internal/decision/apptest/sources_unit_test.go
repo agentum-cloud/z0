@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -234,8 +232,8 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		if len(as)+len(ds) == 0 {
 			return z0.Filter{}, false
 		}
-		if m := append(as, ds...)[0]; !m.always {
-			return m.f, true
+		if f, always := append(as, ds...)[0].Filter(); !always {
+			return f, true
 		}
 		return z0.Filter{}, true
 	}
@@ -291,7 +289,7 @@ func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
 	if err := checkOnly(plain, "item", doc); err == nil || !strings.Contains(err.Error(), "settings:reveal") {
 		t.Fatalf("an undeclared scope is accepted: %v", err)
 	}
-	declared, err := appOf([]z0.Interface{fixture.Item{}}, withScopes("settings:reveal"))
+	declared, err := appOf([]z0.Interface{fixture.Item{}}, "settings:reveal")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,11 +301,11 @@ func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
 // A scope name that is not one word (empty, blank, with a space, over 255 bytes) is refused when the catalogue is built, not kept in it.
 func TestWithScopesRefusesABadName(t *testing.T) {
 	for name, sc := range map[string]string{"empty": "", "blank": "  ", "a space": "a b", "a tab": "a\tb", "too long": strings.Repeat("s", 256)} {
-		if _, err := appOf([]z0.Interface{fixture.Item{}}, withScopes("ok:read", sc)); err == nil {
+		if _, err := appOf([]z0.Interface{fixture.Item{}}, "ok:read", sc); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := appOf([]z0.Interface{fixture.Item{}}, withScopes("settings:reveal", strings.Repeat("s", 255))); err != nil {
+	if _, err := appOf([]z0.Interface{fixture.Item{}}, "settings:reveal", strings.Repeat("s", 255)); err != nil {
 		t.Errorf("a good name refused: %v", err)
 	}
 }

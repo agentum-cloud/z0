@@ -215,6 +215,9 @@ type match struct {
 	always bool
 }
 
+// Filter is what the row holds on: f, or every record when always.
+func (m match) Filter() (f model.Cond, always bool) { return m.f, m.always }
+
 // union is the OR of the rows; always is true when one holds for every record.
 func union(rows []match) (model.Cond, bool) {
 	var fs []model.Cond

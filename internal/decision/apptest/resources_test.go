@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -14,6 +12,9 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 const aud = "https://policy.test"
@@ -62,26 +63,14 @@ func send(t *testing.T, tok, method, url, body string, hdr ...string) (int, stri
 	return resp.StatusCode, string(b), resp.Header
 }
 
-// resetCatalogue forgets the catalogue the process registered: for a test of a process that has none.
-func resetCatalogue() {
-	runningMu.Lock()
-	running = nil
-	runningMu.Unlock()
-}
-
-func TestDocumentOneCatalogueForAProcess(t *testing.T) {
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
-	one, two := []z0.Interface{Order{}}, []z0.Interface{Order{}, Tag{}}
-	if _, _, err := decisions(one); err != nil {
-		t.Fatal(err)
+// field is what a condition reads of the field name of r (the zero Field for none).
+func field(r model.Resource, name string) condition.Field {
+	for _, f := range decision.FieldsOf(r) {
+		if f.Name == name {
+			return f
+		}
 	}
-	if _, _, err := decisions(one); err != nil {
-		t.Fatalf("the same schemas are the same catalogue: %v", err)
-	}
-	if _, _, err := decisions(two); err == nil {
-		t.Fatal("another app's schemas replaced the catalogue the first is checked against")
-	}
+	return condition.Field{}
 }
 
 func TestDocumentTheCatalogueIsTheAppsNotAGlobal(t *testing.T) {
@@ -90,12 +79,12 @@ func TestDocumentTheCatalogueIsTheAppsNotAGlobal(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := cat.Resources["order"]
-	if !o.Writers || cat.Resources["tag"].Writers || o.Fields["status"].Enum[1] != "paid" || o.Fields["created_by"].Kind != "string" || o.Fields["price"].Scale != 2 {
+	if st, _ := o.Field("status"); !o.Writers || cat.Resources["tag"].Writers || st.Enum[1] != "paid" || field(o, "created_by").Kind != "string" || field(o, "price").Scale != 2 {
 		t.Fatalf("%+v", o)
 	}
 	for _, a := range []string{"read", "create", "pay", "update"} {
-		if !slices.Contains(o.Actions, a) {
-			t.Fatalf("no action %s in %v", a, o.Actions)
+		if !slices.Contains(o.Actions(), a) {
+			t.Fatalf("no action %s in %v", a, o.Actions())
 		}
 	}
 }

@@ -33,8 +33,6 @@ type seededApp struct {
 func newSeeded(t *testing.T, owners ...string) seededApp {
 	t.Helper()
 	db := emptyPG(t, "testdata/schema_decisions.sql")
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
 	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
 	a.url = a.start(owners...)
 	return a
@@ -336,16 +334,12 @@ func TestDecisionsForceActivate(t *testing.T) {
 	a.want(403, "POST", "/decision_versions", versionOf(versions, permTable("", anyRow))) // locked out
 	force := func(version string, owners ...string) (z0.OperatorEntry, error) {
 		t.Helper()
-		var o catalogueOptions
-		withOwners(owners...)(&o)
-		j := newJudge(nil)
-		j.owners = o.owners
-		var e z0.OperatorEntry
+		var e decision.Entry
 		err := pgx.BeginTxFunc(context.Background(), a.db, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) (err error) {
-			e, err = j.force(context.Background(), tx, version, "locked out")
+			e, err = forceOf(t, owners...)(context.Background(), tx, version, "locked out")
 			return err
 		})
-		return e, err
+		return z0.OperatorEntry(e), err
 	}
 	if _, err := force("3", "ann"); err == nil {
 		t.Error("a version was accepted")
@@ -363,16 +357,27 @@ func TestDecisionsForceActivate(t *testing.T) {
 	}
 }
 
+// forceOf is the force-activate of the judge of an app with no schema of its own, for the owners.
+func forceOf(t *testing.T, owners ...string) func(ctx context.Context, tx pgx.Tx, version, reason string) (decision.Entry, error) {
+	t.Helper()
+	app, j, err := assemble(nil, z0.InMemory(), z0.WithDecisionTables(owners, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	_, force, _, _ := j.Wiring()
+	return force
+}
+
 // The way back works when a live decision already holds the name the seed would give the new permission table.
 func TestForceActivateWithTheNameTaken(t *testing.T) {
 	a := newSeeded(t, "ann")
 	name := a.text(`SELECT name FROM decisions WHERE resource = 'decision_version'`)
 	a.text(`UPDATE decisions SET deleted_at = now() WHERE resource = 'decision_version' RETURNING id::text`)
 	a.want(201, "POST", "/decisions", `{"name":"`+name+`"}`)
-	j := newJudge(nil)
-	j.owners = []string{"ann"}
+	force := forceOf(t, "ann")
 	err := pgx.BeginTxFunc(context.Background(), a.db, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
-		_, err := j.force(context.Background(), tx, decision.SeedVersion, "the table was deleted")
+		_, err := force(context.Background(), tx, decision.SeedVersion, "the table was deleted")
 		return err
 	})
 	if err != nil {
@@ -384,8 +389,6 @@ func TestForceActivateWithTheNameTaken(t *testing.T) {
 // TestSeedFile: the app's own first tables are put in force beside the module's, only while there is no decision, and a fault stops the start.
 func TestSeedFile(t *testing.T) {
 	db := emptyPG(t, "testdata/schema_decisions.sql")
-	resetCatalogue()
-	t.Cleanup(resetCatalogue)
 	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db}
 	file := filepath.Join(t.TempDir(), "seed.json")
 	write := func(rows string) {

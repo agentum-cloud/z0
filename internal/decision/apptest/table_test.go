@@ -1,8 +1,6 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build s157todo
-
 package apptest
 
 import (
@@ -12,17 +10,16 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 func tableCatalogue() decision.App {
-	field := func(name, kind string, enum ...string) Field { return Field{Name: name, Kind: kind, Enum: enum} }
-	return decision.App{
-		"refund": {Name: "refund", Actions: []string{"get", "list", "update", "patch", "approve"}, Fields: map[string]Field{
-			"id": field("id", "ref"), "version": field("version", "int"), "amount": field("amount", "int"), "note": field("note", "string"), "title": field("title", "string"),
-			"status": field("status", "string", "new", "paid")}},
-		"refund_approval": {Name: "refund_approval", Actions: []string{"create"}, Fields: map[string]Field{"refund_id": field("refund_id", "ref"),
-			"refund_version": field("refund_version", "int")}},
-	}
+	refund := model.Resource{Name: "refund", Plural: "refunds", Fields: []model.Field{fieldOf("amount", model.Int), fieldOf("note", model.String),
+		fieldOf("title", model.String), {Name: "status", Type: model.String, Enum: []string{"new", "paid"}}},
+		Moves: []model.Move{{Name: "approve", Field: "status", To: "paid", From: []string{"new"}}}}
+	approval := model.Resource{Name: "refund_approval", Plural: "refund_approvals", Fields: []model.Field{{Name: "refund_id", Type: model.Ref, Target: "refund"},
+		fieldOf("refund_version", model.Int)}}
+	return decision.AppOf([]model.Resource{refund, approval})
 }
 
 type refundSchema struct{ z0.Schema }
@@ -73,7 +70,7 @@ func TestPrioSpec(t *testing.T) {
 		if err != nil || a.Allow != x.want {
 			t.Fatalf("%v %s: %+v %v, want %v", x.req.New, x.amount, a, err, x.want)
 		}
-		f, all, ok, _, err := c.scope(x.req, decision.Credential{})
+		f, all, ok, _, err := c.Scope(x.req, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +91,7 @@ func TestDecideSpec(t *testing.T) {
 	approvals := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[
 		{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`
 	d := parsed(t, table(approvals, `{"key":"large","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.approvals","gte":2}]},"then":{"effect":"allow"}}`))
-	if c := decision.Compile(tableCatalogue(), tableCatalogue()["refund"], d); len(healthOf(c)) != 0 {
+	if c := decision.Compile(tableCatalogue(), tableCatalogue().Resources["refund"], d); len(healthOf(c)) != 0 {
 		t.Fatal(healthOf(c))
 	}
 	for name, doc := range map[string]string{

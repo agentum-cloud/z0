@@ -39,7 +39,6 @@ type decisionsAPI struct {
 
 func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 	t.Helper()
-	resetCatalogue()
 	schemas, _, err := decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +52,6 @@ func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	t.Cleanup(resetCatalogue)
 	return decisionsAPI{t, ts.URL}
 }
 
