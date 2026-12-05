@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,31 +27,112 @@ import (
 
 // SigningKey is the resource of the keys the module signs with (the table signing_keys). The API reads its public side: kid, alg,
 // public_jwk, status, not_before and retire_at, as the rows of the policy allow; private_enc, the private key sealed with the key
-// encryption key, is a Secret and is in no answer. No write comes through the API: the module makes and rotates the keys through its own
-// pool ([Module.AddNextKey], [Module.Rotate]) and the Hook refuses every other write.
+// encryption key, is a Secret and is in no answer. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
+// only) adds the next key, which the Hook makes and seals, and the move rotate (next to active) makes it the signing one and retires the
+// active key in the same transaction by a queued move retire, which the rows must allow too. The module also makes and rotates keys through
+// its own pool ([Module.AddNextKey], [Module.Rotate]), the operator's path outside the rows. Every other write is refused.
 //
 // A key is `next` (published in the JWKS, not yet signing), `active` (signs; one for each algorithm) or `retired` (in the JWKS until
 // retire_at, so that what it signed can still be verified, then dropped). A key goes next, active, retired and never back.
-type SigningKey struct{ z0.Schema }
+type SigningKey struct {
+	z0.Schema
+	m *Module // the module that signs: nil for a SigningKey listed by hand, which then refuses a create
+}
 
 // Fields: kid is the RFC 7638 thumbprint of the public key.
 func (SigningKey) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("kid").MaxLen(64).Unique().Comment("The id of the key: the thumbprint of its public key."),
+		z0.String("kid").MaxLen(64).Unique().HookSet().Comment("The id of the key: the thumbprint of its public key."),
 		z0.String("alg").MaxLen(10).Filter().Comment("RS256 or ES256."),
-		z0.JSON("public_jwk").Comment("The public key as a JWK: what the JWKS lists."),
-		z0.String("private_enc").MaxLen(4000).Secret().Comment("The private key, sealed with the key encryption key; never in an answer."),
-		z0.Enum("status").Values("next", "active", "retired").Default("next").Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
-		z0.Time("not_before").Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
+		z0.JSON("public_jwk").HookSet().Comment("The public key as a JWK: what the JWKS lists."),
+		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key, sealed with the key encryption key; never in an answer."),
+		z0.Enum("status").Values("next", "active", "retired").Default("next").Strict().Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
+		z0.Time("not_before").HookSet().Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
 		z0.Time("retire_at").Optional().Comment("Of a retired key: when it leaves the JWKS."),
 	}
 }
 
-// Hook refuses every write through the API: the module writes the keys through its own pool, which runs no Hook.
-func (SigningKey) Hook() z0.Hook {
-	return func(context.Context, z0.Request, map[string]any) error {
-		return errors.New("a signing key is made and rotated by the identity module, not through the API")
+// Moves: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone.
+func (SigningKey) Moves() []z0.Move {
+	return []z0.Move{
+		z0.MoveTo("rotate", "status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
+		z0.MoveTo("retire", "status", "retired").From("active").Comment("Retire the active key: only as the step of a rotate."),
 	}
+}
+
+// Hook judges the key life of the writes that come through the API; the module's own pool runs no Hook.
+func (s SigningKey) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		switch {
+		case req.Op == z0.OpCreate:
+			return s.addNext(ctx, req, rec)
+		case req.Move == "rotate":
+			return s.rotate(ctx, req, rec)
+		case req.Move == "retire":
+			if o := req.Outer; o == nil || o.Resource != req.Resource || o.Move != "rotate" || o.Old["alg"] != req.Old["alg"] {
+				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
+			}
+			return keepsKey(req, rec, "retire_at")
+		}
+		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")
+	}
+}
+
+// keepsKey refuses a write that changes anything of the key but status and the fields named in free.
+func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
+	for _, k := range []string{"kid", "alg", "public_jwk", "private_enc", "not_before", "retire_at"} {
+		if !slices.Contains(free, k) && fmt.Sprint(req.Old[k]) != fmt.Sprint(rec[k]) {
+			return fmt.Errorf("%s: a key never changes but by its life", k)
+		}
+	}
+	return nil
+}
+
+// addNext is the create: the body is {"alg"} alone; the key, its public JWK, its sealed private key and not_before are the module's.
+func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]any) error {
+	alg, _ := rec["alg"].(string)
+	switch {
+	case s.m == nil || !s.m.provider():
+		return errNoProvider
+	case !slices.Contains(s.m.algs(), alg):
+		return fmt.Errorf("alg: %s is not one of the signing algorithms of this module", alg)
+	case rec["status"] != "next" || rec["retire_at"] != nil:
+		return errors.New("a key is created next, with no retire_at")
+	}
+	row, err := s.m.newRow(alg, "next", 0)
+	if err != nil {
+		return err
+	}
+	var jwk map[string]any
+	if err := json.Unmarshal([]byte(row.jwk), &jwk); err != nil {
+		return err
+	}
+	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
+	rec["not_before"] = req.At.Add(s.m.keys.maxAge.Get(ctx)).UTC().Format(time.RFC3339Nano)
+	return nil
+}
+
+// rotate makes the next key active, no earlier than its not_before, and queues the retirement of the active key of its algorithm.
+func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]any) error {
+	if err := keepsKey(req, rec); err != nil {
+		return err
+	}
+	nb, err := time.Parse(time.RFC3339Nano, fmt.Sprint(req.Old["not_before"]))
+	if err != nil {
+		return err
+	}
+	if req.At.Before(nb) {
+		return ErrKeyNotPublished
+	}
+	if s.m == nil {
+		return errNoProvider
+	}
+	act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", req.Old["alg"]), z0.Eq("status", "active"))
+	if err != nil || len(act) == 0 {
+		return err
+	}
+	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{
+		"status": "retired", "retire_at": req.At.Add(s.m.keys.retired.Get(ctx)).UTC().Format(time.RFC3339Nano)})
 }
 
 // Errors of the key life.

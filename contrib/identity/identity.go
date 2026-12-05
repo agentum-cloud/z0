@@ -162,7 +162,7 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{}, SigningKey{}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthGrant{}}
 	}
 	return []z0.Interface{User{}, APIKey{}}
 }
