@@ -369,6 +369,9 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		p, status := a.admit(r.Context(), token, aud)
 		switch status {
 		case 0:
+			if r.URL.Path == mcpPath { // an MCP client acts at most as an agent, over HTTP as over stdio: a person who approves uses the API
+				p.Kind = model.NarrowKind(p.Kind, KindAgent)
+			}
 			next.ServeHTTP(w, stripped(r, a.into(rest.WithMetadata(r.Context(), meta), p)))
 		case http.StatusUnauthorized:
 			refuse(status, "invalid_token", "the access token is not accepted for this path")

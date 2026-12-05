@@ -135,6 +135,39 @@ func TestMCPCarriesTheKindOfTheToken(t *testing.T) {
 	}
 }
 
+// MCP over HTTP acts at most as an agent: a person's token is judged as an agent, as over stdio; an agent and a service keep theirs.
+func TestMCPKindAtMostAgent(t *testing.T) {
+	for tok, want := range map[string]Kind{"person": KindAgent, "agent": KindAgent, "service": KindService, "unknown": KindUnknown} {
+		asks := mcpCreateAsks(t, tok)
+		if len(asks) == 0 {
+			t.Errorf("%s: the rule was not asked", tok)
+		}
+		for _, k := range asks {
+			if k.Kind != want || k.Actor != "u-"+tok {
+				t.Errorf("%s: %+v, want the kind %q", tok, k, want)
+			}
+		}
+	}
+}
+
+// Allowed with the zero Principal asks as a visitor: a row on $request.anonymous admits it, a row on an actor named "anonymous" does not.
+func TestAllowedAsksAsAVisitor(t *testing.T) {
+	visitor := `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	named := `{"key":"named","when":{"all":[{"field":"$actor.id","eq":"anonymous"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
+	for row, want := range map[string]bool{visitor: true, named: false} {
+		a, err := New([]Interface{Mailing{}, Deal{}}, InMemory(), WithSeed(mailingSeed(row)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = Allowed(a.carry(t.Context()), ask, Principal{})
+		if (err == nil) != want {
+			t.Errorf("%s: %v, want allowed %v", row, err, want)
+		}
+		a.Close()
+	}
+}
+
 // mcpCreateAsks creates a deal over MCP with the token and returns what the rule was asked.
 func mcpCreateAsks(t *testing.T, tok string) []dealAsk {
 	t.Helper()

@@ -79,6 +79,54 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	return r
 }
 
+// newSeededRegRig is a regRig whose only permission table is the one row of oauth_client given (WithSeed), with no Go rule.
+func newSeededRegRig(t *testing.T, row string) *regRig {
+	t.Helper()
+	pool := identity.NewDB(t, nil)
+	// the seed logs to the operator log, which the module's own schema (testdata/schema.sql, an app without WithSeed) has not
+	if _, err := pool.Exec(context.Background(), `CREATE TABLE "z0_operator_log" ("id" uuid NOT NULL, "at" timestamptz NOT NULL, "actor" text NOT NULL,
+		"kind" text NOT NULL, "action" text NOT NULL, "key" text NOT NULL, "old_digest" text NULL, "new_digest" text NULL, "reason" text NOT NULL,
+		"request_id" text NULL, PRIMARY KEY ("id")); CREATE INDEX "z0_operator_log_at_idx" ON "z0_operator_log" ("at", "id")`); err != nil {
+		t.Fatal(err)
+	}
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	m, err := identity.New(context.Background(), pool, cfg, identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	m.SetRegistration(true, 100, 100)
+	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
+		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `]}}]`
+	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	r := &regRig{pool: pool, m: m, srv: httptest.NewServer(app)}
+	t.Cleanup(r.srv.Close)
+	return r
+}
+
+// A registration asks as a visitor (audit I7): a row on $actor.id "anonymous", which a real outside user could be, admits none; a row on
+// $request.anonymous admits it.
+func TestDCRAnonymous(t *testing.T) {
+	for name, c := range map[string]struct {
+		row  string
+		want int
+	}{
+		"$actor.id anonymous":     {`{"key":"anon","when":{"all":[{"field":"$actor.id","eq":"anonymous"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`, http.StatusForbidden},
+		"$request.anonymous true": {`{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`, http.StatusCreated},
+	} {
+		r := newSeededRegRig(t, c.row)
+		if st, out, _ := r.register(t, goodReg); st != c.want {
+			t.Errorf("%s: %d %v, want %d", name, st, out, c.want)
+		}
+	}
+}
+
 func (r *regRig) do(t *testing.T, method, path, ctype, body string, hdr ...string) (int, map[string]any, http.Header) {
 	t.Helper()
 	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
@@ -260,7 +308,7 @@ func TestARegistrationThatIsNotValidIsRefused(t *testing.T) {
 	}
 }
 
-// RFC7591-1.2, D6: the row sees who asks: always the actor anonymous of the kind unknown (z0 removes an Authorization header from a public route, so an
+// RFC7591-1.2, D6: the row sees who asks: always a visitor, no actor and the kind unknown (z0 removes an Authorization header from a public route, so an
 // initial access token cannot be carried: written non-support), and the record it would write: no trust, the agent ceiling, no owner.
 func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing.T) {
 	r := newRegRig(t, true, 100, 100)
@@ -270,7 +318,7 @@ func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing
 		if c, out, _ := r.register(t, goodReg, hdr...); c != http.StatusForbidden || out["error"] != "access_denied" {
 			t.Fatalf("a person-only row, %v: %d %v", hdr, c, out)
 		}
-		if q := r.last.Load(); q == nil || q.Kind != z0.KindUnknown || q.Actor != "anonymous" || q.Op != z0.OpCreate || q.Resource != "oauth_client" {
+		if q := r.last.Load(); q == nil || q.Kind != z0.KindUnknown || q.Actor != "" || !q.Anonymous || q.Op != z0.OpCreate || q.Resource != "oauth_client" {
 			t.Errorf("the row was asked %+v", q)
 		}
 	}

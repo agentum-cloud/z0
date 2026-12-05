@@ -34,7 +34,7 @@ func registerError(w http.ResponseWriter, status int, code, desc string) {
 // asks for nothing it may not have: PKCE is required, the ceiling is agent, it is not trusted, it has no secret, and nothing in the body can
 // say otherwise (those members are not read). RFC 7592 (reading, changing and deleting a client by its registration access token) is not
 // supported: the answer has no registration_access_token and no registration_client_uri. Who may register is a row of the policy (the create
-// of oauth_client): the caller is the actor "anonymous" of the kind unknown, which the shipped rows do not allow, and the rows see the record that
+// of oauth_client): the caller is a visitor (the zero z0.Principal: no actor, $request.anonymous true), which the shipped rows do not allow, and the rows see the record that
 // would be written, so an operator's row can judge its redirect addresses and name. An initial access token (RFC 7591 1.2) is not supported: z0
 // removes the Authorization header from a public route, so no registration carries a person; to restrict who registers, keep it off or write the row.
 func (m *Module) register(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +47,7 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 		registerError(w, http.StatusBadRequest, "invalid_client_metadata", "the body is JSON")
 		return
 	}
-	who := z0.Principal{Actor: "anonymous", Kind: z0.KindUnknown}
+	var who z0.Principal // a visitor: a real outside user may be called "anonymous", so no actor is invented (audit I7)
 	n, win := int(m.reg.dcrRate.Get(ctx)), m.thrSet.window.Get(ctx)
 	switch ok, retry, err := m.thr.pass(ctx, keyed{keyOf("register", m.addr(r)), rule{n, win}}); {
 	case err != nil:
@@ -140,7 +140,14 @@ func (m *Module) insertDynamic(ctx context.Context, who z0.Principal, requester 
 	if o, _ := rec["owner"].(string); o != "" {
 		owner = &o
 	}
-	by := who.Actor
+	var by, kind *string // a visitor has neither: NULL
+	if who.Actor != "" {
+		by = &who.Actor
+	}
+	if who.Kind != "" {
+		k := string(who.Kind)
+		kind = &k
+	}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		var n, mine int
 		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE r.requester = $1) FROM oauth_clients c LEFT JOIN identity.registration r ON r.client_id = c.client_id
@@ -173,7 +180,7 @@ func (m *Module) insertDynamic(ctx context.Context, who z0.Principal, requester 
 			kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, owner,
 			ceiling_set_by_kind, ceiling_set_by_actor, trusted_set_by_kind, trusted_set_by_actor, pkce_set_by_kind, pkce_set_by_actor, id_token_alg, post_logout_redirect_uris)
 			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $3, $4::jsonb, $5, 'agent', 'none', true, false, 'dynamic', $6, $7, $1, $7, $1, $7, $1, NULLIF($8, ''), $9::jsonb) RETURNING extract(epoch FROM created_at)::bigint`,
-			by, rec["client_id"], rm.name, string(rj), strings.Join(rm.scopes, " "), owner, string(who.Kind), rm.idAlg, jsonList(rm.postLogout)).Scan(&issued)
+			by, rec["client_id"], rm.name, string(rj), strings.Join(rm.scopes, " "), owner, kind, rm.idAlg, jsonList(rm.postLogout)).Scan(&issued)
 	})
 	return issued, err
 }
