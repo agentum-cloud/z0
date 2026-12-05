@@ -26,9 +26,12 @@ var scopes = []string{"settings:read", "settings:update", "settings:reveal"}
 
 // engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
 // decisions themselves, which the owners manage.
-func engine() ([]z0.Interface, []z0.Option, error) {
+func engine() ([]z0.Interface, []z0.Option, error) { return engineFrom("policy/seed.json") }
+
+// engineFrom is the engine with the tables of the file seed: the test of a variation of the rows puts its own.
+func engineFrom(seed string) ([]z0.Interface, []z0.Option, error) {
 	return policy.Decisions([]z0.Interface{settings.Setting{}, settings.SettingApproval{}}, policy.WithScopes(scopes...),
-		policy.WithOwners("alice", "bob"), policy.WithSeedFile("policy/seed.json"))
+		policy.WithOwners("alice", "bob"), policy.WithSeedFile(seed))
 }
 
 func main() {

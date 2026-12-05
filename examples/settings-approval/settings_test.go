@@ -24,10 +24,13 @@ type rig struct {
 	n   int
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { return newRigWith(t, "policy/seed.json") }
+
+// newRigWith is a rig whose first tables are the file seed.
+func newRigWith(t *testing.T, seed string) *rig {
 	t.Helper()
 	database(t)
-	all, opts, err := engine()
+	all, opts, err := engineFrom(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
