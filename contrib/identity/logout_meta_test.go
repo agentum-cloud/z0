@@ -109,7 +109,10 @@ func TestTheHintOfARetiredKeyHoldsOnlyInsideItsWindow_Spec_RFC8725_3_8(t *testin
 	if w := end(newAgent(t, m), "id_token_hint", idt, "post_logout_redirect_uri", out); w.Header().Get("Location") != out {
 		t.Fatalf("inside the window: %d %s", w.Code, w.Body)
 	}
+	// the test moves the instant itself, past the trigger that keeps it
+	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
 	exec(t, pool, `UPDATE signing_keys SET retire_at = now() - interval '1 second' WHERE status = 'retired'`)
+	exec(t, pool, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	if w := end(a, "id_token_hint", idt); w.Code != 400 || sessions(t, pool) != 1 {
 		t.Errorf("past the window: %d %s", w.Code, w.Body)
 	}

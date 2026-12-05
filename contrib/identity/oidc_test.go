@@ -511,7 +511,10 @@ func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
 	if w := try(ann, idt); !hasCode(w) {
 		t.Errorf("a hint of a key retired within its window: %d %v", w.Code, w.Header())
 	}
+	// the test moves the instant itself, past the trigger that keeps it
+	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
 	exec(t, pool, `UPDATE signing_keys SET retire_at = now() - interval '1 hour' WHERE status = 'retired'`)
+	exec(t, pool, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	if w := try(ann, idt); w.Code != 400 {
 		t.Errorf("a hint of a key retired past its window: %d %v", w.Code, w.Header())
 	}
