@@ -357,10 +357,10 @@ func TestDecisionsForceActivate(t *testing.T) {
 	}
 }
 
-// forceOf is the force-activate of the judge of an app with no schema of its own, for the owners.
+// forceOf is the force-activate of the judge of an app of refunds, for the owners.
 func forceOf(t *testing.T, owners ...string) func(ctx context.Context, tx pgx.Tx, version, reason string) (decision.Entry, error) {
 	t.Helper()
-	app, j, err := assemble(nil, z0.InMemory(), z0.WithDecisionTables(owners, ""))
+	app, j, err := assemble([]z0.Interface{Refund{}, RefundApproval{}}, z0.InMemory(), z0.WithDecisionTables(owners, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

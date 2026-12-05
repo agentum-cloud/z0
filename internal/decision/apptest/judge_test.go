@@ -263,7 +263,7 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 	a.want(403, "DELETE", "/refunds/"+big, "", `"row":"default"`)
 }
 
-// no table, no operation: reads too, and whatever the Go Policy of a resource says.
+// no table, no operation: reads too; a resource with a Go Policy and no table is judged by its Policy (the bridge).
 func TestNoTableClosed(t *testing.T) {
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, openToAll{}})
 	if err != nil {
@@ -277,10 +277,13 @@ func TestNoTableClosed(t *testing.T) {
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
 	a := decisionsAPI{t, ts.URL}
-	for r, body := range map[string]string{"/refunds": `{"amount":1}`, "/open_to_alls": `{}`, "/decisions": `{"name":"x"}`} {
+	for r, body := range map[string]string{"/refunds": `{"amount":1}`, "/decisions": `{"name":"x"}`} {
 		a.want(403, "GET", r, "")
 		a.want(403, "POST", r, body)
 	}
+	// the bridge until the Go rules are gone (S32): a resource with no table in force is judged by its own Policy
+	a.want(200, "GET", "/open_to_alls", "")
+	a.want(201, "POST", "/open_to_alls", `{}`)
 	a.want(403, "GET", "/decision_versions", "")
 	a.want(403, "GET", "/decision_approvals", "")
 }
@@ -345,7 +348,7 @@ func TestStaleReferenceClosesAtStart(t *testing.T) {
 	if _, err := db.Exec(ctx, `INSERT INTO decision_versions (id, version, created_at, updated_at, "table", status, decision_id) VALUES ($1, 1, now(), now(), $2::jsonb, 'active', $3)`, v, table, id); err != nil {
 		t.Fatal(err)
 	}
-	schemas, opts, err := decisions(nil)
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}) // an app has a schema of its own
 	if err != nil {
 		t.Fatal(err)
 	}
