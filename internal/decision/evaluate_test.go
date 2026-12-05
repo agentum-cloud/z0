@@ -7,6 +7,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -16,7 +17,7 @@ func TestSlotKindsAreTheFactsOwn(t *testing.T) {
 	env := FactsOf(e.req, e.cr).env(e.res)
 	for _, slot := range []string{"actor", "request"} {
 		for _, f := range env.Slots[slot].Fields {
-			if got := e.kindOf(map[string]any{"ref": "$" + slot + "." + f.Name}, nil); got != f.Kind {
+			if got := e.kindOf(condition.Value{Kind: condition.Ref, Slot: slot, Field: f.Name}, nil); got != f.Kind {
 				t.Errorf("$%s.%s: %s, the judge has %s", slot, f.Name, got, f.Kind)
 			}
 		}

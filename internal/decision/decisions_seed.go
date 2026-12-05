@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/wirejson"
 )
 
 // seedTables are the first permission tables of the three resources of core's decision tables; "@owners" stands for the owners' ids.
@@ -159,7 +160,11 @@ func putInForce(tx model.Tx, name, resource string, table json.RawMessage, reaso
 			}
 		}
 	}
-	v := model.StampCreate(model.Record{"table": decoded(table), "reason": reason, "status": StatusActive, "decision_id": Str(d, "id")}, by)
+	var doc any
+	if err := wirejson.Unmarshal(table, &doc); err != nil {
+		return err
+	}
+	v := model.StampCreate(model.Record{"table": doc, "reason": reason, "status": StatusActive, "decision_id": Str(d, "id")}, by)
 	if err := tx.Insert(ResVersion, v); err != nil {
 		return err
 	}

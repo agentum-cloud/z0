@@ -355,16 +355,26 @@ type Evaluator struct {
 	lists    map[string][]any  // the list inputs as given, which a row reads by in and not_in
 }
 
-// declared are the names of the inputs of the table, in order, and each with its value.
-func (e *Evaluator) declared() (names []string, values map[string]any) {
-	values = map[string]any{}
-	list, _ := decoded(e.t.Inputs).([]any)
-	for _, in := range list {
-		m, _ := in.(map[string]any)
-		name, _ := m["name"].(string)
-		names, values[name] = append(names, name), m["value"]
+// declared are the inputs of the table, in order, as written (no reference bound).
+func (e *Evaluator) declared() []condition.Input {
+	if e.t.Inputs == nil {
+		return nil
 	}
-	return names, values
+	in, _ := condition.ParseInputs(e.t.Inputs) // checked
+	return in
+}
+
+// literal is the condition value of a scalar of a body: a NULL for anything else, which no in and no input takes.
+func literal(v any) condition.Value {
+	switch x := v.(type) {
+	case json.Number:
+		return condition.Value{Kind: condition.Literal, Text: x.String()}
+	case string:
+		return condition.Value{Kind: condition.Literal, Text: x, Str: true}
+	case bool:
+		return condition.Value{Kind: condition.Literal, IsBool: true, Bool: x}
+	}
+	return condition.Value{Kind: condition.Nil}
 }
 
 // fitsParam says v is a value of the type of a caller input.
@@ -383,25 +393,22 @@ func fitsParam(typ string, v any) bool {
 
 // inputs prepares the inputs of the version in force: the caller gives exactly the inputs of the table that have a type.
 func (e *Evaluator) inputs(ev *Evaluation) bool {
-	names, values := e.declared()
+	list := e.declared()
 	for name := range ev.body.Inputs {
 		if _, ok := e.t.Params[name]; !ok {
 			ev.bad("inputs/%s: not an input the caller gives", name)
 			return false
 		}
 	}
-	list := []any{}
-	for _, name := range names {
-		value := values[name]
-		if typ, param := e.t.Params[name]; param {
-			v, given := ev.body.Inputs[name]
+	for i, in := range list {
+		if typ, param := e.t.Params[in.Name]; param {
+			v, given := ev.body.Inputs[in.Name]
 			if !given || !fitsParam(typ, v) {
-				ev.bad("inputs/%s: a %s is required", name, typ)
+				ev.bad("inputs/%s: a %s is required", in.Name, typ)
 				return false
 			}
-			value = v
+			list[i].Value = literal(v)
 		}
-		list = append(list, map[string]any{"name": name, "value": value})
 	}
 	if len(list) == 0 {
 		return true
@@ -419,9 +426,9 @@ func (e *Evaluator) inputs(ev *Evaluation) bool {
 
 // supplied puts every input of the table as the body gives it in place of the computed one: nothing is computed from data.
 func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
-	names, values := e.declared()
+	list := e.declared()
 	for name := range ev.body.Inputs {
-		if !slices.Contains(names, name) {
+		if !slices.ContainsFunc(list, func(in condition.Input) bool { return in.Name == name }) {
 			ev.bad("inputs/%s: not an input of the table", name)
 			return false
 		}
@@ -429,10 +436,11 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 	kinds := map[string]string{}
 	e.slot, e.lists = &condition.Slot{Rec: map[string]any{"z0_yes": true}}, map[string][]any{}
 	e.slot.Fields = []condition.Field{{Name: "z0_yes", Kind: "bool"}}
-	for _, name := range names {
+	for _, in := range list {
+		name := in.Name
 		typ, param := e.t.Params[name]
 		if !param {
-			typ = e.kindOf(values[name], kinds)
+			typ = e.kindOf(in.Value, kinds)
 		}
 		kinds[name] = typ
 		v, given := ev.body.Inputs[name]
@@ -483,50 +491,47 @@ func (e *Evaluator) readerOf(name string) string {
 }
 
 // kindOf is the kind of what the declared value of a computed input computes.
-func (e *Evaluator) kindOf(v any, kinds map[string]string) string {
+func (e *Evaluator) kindOf(v condition.Value, kinds map[string]string) string {
 	field := func(resource, name string) string {
 		if resource == "" {
 			return kindOf(e.res, name)
 		}
 		return kindOf(e.cat.Resources[resource], name)
 	}
-	switch x := v.(type) {
-	case bool:
-		return "bool"
-	case string:
-		return "string"
-	case map[string]any:
-		for k, a := range x {
-			m, _ := a.(map[string]any)
-			resource, _ := m["resource"].(string)
-			name, _ := m["field"].(string)
-			switch k {
-			case "ref":
-				slot, f, _ := strings.Cut(strings.TrimPrefix(fmt.Sprint(a), "$"), ".")
-				switch slot {
-				case "input":
-					return kinds[f]
-				case "actor", "request": // typed by the list the judge reads them with
-					for _, fi := range FactsOf(e.req, e.cr).env(e.res).Slots[slot].Fields {
-						if fi.Name == f {
-							return fi.Kind
-						}
-					}
-					return "string"
-				}
-				return field("", f)
-			case "now":
-				return "time"
-			case "count":
-				return "int"
-			case "min", "max":
-				return field(resource, name)
-			case "values":
-				return "[]" + field(resource, name)
-			case "path":
-				return "[]ref"
-			}
+	switch v.Kind {
+	case condition.Literal:
+		switch {
+		case v.IsBool:
+			return "bool"
+		case v.Str:
+			return "string"
 		}
+	case condition.Ref:
+		switch v.Slot {
+		case condition.InputSlot:
+			return kinds[v.Field]
+		case "actor", "request": // typed by the list the judge reads them with
+			for _, fi := range FactsOf(e.req, e.cr).env(e.res).Slots[v.Slot].Fields {
+				if fi.Name == v.Field {
+					return fi.Kind
+				}
+			}
+			return "string"
+		}
+		return field("", v.Field)
+	case condition.Now:
+		return "time"
+	case condition.Aggregate:
+		switch model.Agg(v.Fn) {
+		case model.AggCount:
+			return "int"
+		case model.AggMin, model.AggMax:
+			return field(v.Resource, v.Field)
+		}
+	case condition.Values:
+		return "[]" + field(v.Resource, v.Field)
+	case condition.Path:
+		return "[]ref"
 	}
 	return "decimal" // a number: a literal, arithmetic, sum, mean, median
 }
@@ -536,24 +541,23 @@ func (e *Evaluator) given(when json.RawMessage) json.RawMessage {
 	if len(e.lists) == 0 || when == nil {
 		return when
 	}
-	tree := decoded(when)
-	atoms(tree, func(a map[string]any) {
-		for _, op := range []string{"in", "not_in"} {
-			ref, _ := a[op].(map[string]any)
-			text, _ := ref["ref"].(string)
-			name, input := strings.CutPrefix(text, "$input.")
-			l, ok := e.lists[name]
-			switch {
-			case !input || !ok:
-			case len(l) > 0:
-				a[op] = l
-			default:
-				delete(a, op)
-				a["field"], a["eq"] = "$input.z0_yes", op == "not_in"
+	n, _ := condition.ParseNode(when) // checked
+	n.Atoms(func(a *condition.Node) {
+		if a.Op != model.In && a.Op != model.NotIn || len(a.Vals) != 1 || !a.Vals[0].List {
+			return
+		}
+		switch l, ok := e.lists[a.Vals[0].Field]; {
+		case !ok:
+		case len(l) > 0:
+			a.Vals = nil
+			for _, x := range l {
+				a.Vals = append(a.Vals, literal(x))
 			}
+		default:
+			*a = condition.Node{Field: "$input.z0_yes", Atom: condition.Atom{Op: model.Eq, Vals: []condition.Value{{Kind: condition.Literal, IsBool: true, Bool: a.Op == model.NotIn}}}}
 		}
 	})
-	b, _ := json.Marshal(tree) // a decoded value marshals
+	b, _ := n.MarshalJSON()
 	return b
 }
 

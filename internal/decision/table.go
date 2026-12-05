@@ -4,7 +4,6 @@
 package decision
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,19 +125,6 @@ func conditionFaults(f *faults, ptr string, err error) {
 	}
 }
 
-// decoded is the JSON of a condition or of inputs as Go values, the numbers as written; nil for none.
-func decoded(raw json.RawMessage) (v any) {
-	if raw == nil {
-		return nil
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if d.Decode(&v) != nil {
-		return nil // canonical bytes of a parsed value
-	}
-	return v
-}
-
 // handlerRef is the name the reference $request.handler is bound under, NULL for a request through no handler: the atom's own field is "" then, so
 // a deny row on one handler leaves a person alone, but a field compared with the reference matches nothing, never a stored "". No document names
 // it ([checkDecl] leaves it out).
@@ -177,22 +163,4 @@ func related(in []condition.Input) (out []string) {
 		})
 	}
 	return out
-}
-
-// atoms calls fn for every atom of a decoded condition; a node that is neither an all nor an any is one.
-// ponytail: the value table's evaluator (evaluate.go) still walks decoded JSON; the permission path walks condition.Node.
-func atoms(v any, fn func(atom map[string]any)) {
-	n, _ := v.(map[string]any)
-	if n == nil {
-		return
-	}
-	for _, group := range []string{"all", "any"} {
-		if kids, ok := n[group].([]any); ok {
-			for _, k := range kids {
-				atoms(k, fn)
-			}
-			return
-		}
-	}
-	fn(n)
 }
