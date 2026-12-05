@@ -301,6 +301,7 @@ func (size *scopeSize) add(nodes, aggs int) error {
 }
 
 // once is an aggregate or a list checked by build with a count of its own, which the tree's takes only the first time its Canon is met.
+// Its aggregates are the reads of its tree that name the record judged.
 func (size *scopeSize) once(build func(*scopeSize) (*Expr, error)) (*Expr, error) {
 	if size.seen == nil {
 		size.seen = map[string]bool{}
@@ -315,6 +316,9 @@ func (size *scopeSize) once(build func(*scopeSize) (*Expr, error)) (*Expr, error
 			return out, nil
 		}
 		size.seen[key] = true
+	}
+	if out.correlated() { // a read of nothing but the actor and the request is one InitPlan a statement: its nodes count, it is not one of the 16
+		own.aggs++
 	}
 	return out, size.add(own.nodes, own.aggs)
 }

@@ -91,6 +91,16 @@ func (e *Expr) Canon() string {
 	return string(b)
 }
 
+// correlated says e, a checked read, names the record judged, or reads an input that does (the input is in its tree): it runs once per record.
+func (e *Expr) correlated() bool {
+	found := false
+	WalkExprs([]Where{{Left: e}}, func(x *Expr) bool {
+		found = found || x.Op == ExprOuter
+		return !found
+	})
+	return found
+}
+
 // Read says e is a read of records: an aggregate or one of the two lists.
 func (e *Expr) Read() bool { return e.Op == ExprAgg || e.IsList() }
 
@@ -541,7 +551,7 @@ func (r Resource) checkAggregate(e *Expr, size *scopeSize) (*Expr, error) {
 	if !ok {
 		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
 	}
-	if err := size.add(1, 1); err != nil {
+	if err := size.add(1, 0); err != nil {
 		return nil, err
 	}
 	switch {
@@ -584,7 +594,7 @@ func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {
 	if !ok {
 		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
 	}
-	if err := size.add(1, 1); err != nil {
+	if err := size.add(1, 0); err != nil {
 		return nil, err
 	}
 	t.Peers = r.Peers

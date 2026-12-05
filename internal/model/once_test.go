@@ -57,9 +57,10 @@ func TestAReadInSeveralPlacesIsCountedAndAskedOnce(t *testing.T) {
 	one1, _ := size(1)
 	two, _ := size(2)
 	_, aggs := size(10)
-	// a row more is its All, its two comparisons and the literal, which is no read: the count and the list add nothing
-	if aggs != 2 || two-one1 != 4 {
-		t.Errorf("%d aggregates, want 2; a second row adds %d nodes, want 4", aggs, two-one1)
+	// a row more is its All, its two comparisons and the literal, which is no read: the count and the list add nothing; the list names no
+	// record, so only the count is one of the 16
+	if aggs != 1 || two-one1 != 4 {
+		t.Errorf("%d aggregates, want 1; a second row adds %d nodes, want 4", aggs, two-one1)
 	}
 	tx := &countingTx{}
 	for i, id := range []string{"x", "y"} {

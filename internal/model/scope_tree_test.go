@@ -53,6 +53,54 @@ func sharesOfLevel(n int) []Cond {
 	return cs
 }
 
+// otherLevels is n conditions that each count the shares of another level over the whole table: n reads that never name the record judged.
+func otherLevels(n int) []Cond {
+	cs := make([]Cond, n)
+	for i := range cs {
+		cs[i] = condExists("share", "", CondEq("level", 1000+i))
+	}
+	return cs
+}
+
+// A read counts against the 16 only when it names the record judged, or reads one that does: the others are one InitPlan a statement.
+func TestOnlyAReadCorrelatedWithTheRecordCountsAgainstTheAggregates(t *testing.T) {
+	if MaxScopeAggregates != 16 {
+		t.Fatalf("MaxScopeAggregates = %d, want 16", MaxScopeAggregates)
+	}
+	d := treeApp()
+	one := &Expr{Op: ExprLit, Type: Decimal, Value: "1"}
+	// a pair: a list of the doc's shares, and a count of the shares whose user is in it; the second only reads the first, and is correlated by it
+	pair := func(level int) Cond {
+		list := &Expr{Op: ExprValues, Field: "user_id", Resource: "share", Conds: []Cond{
+			CondExpr("doc_id", nil, Eq, &Expr{Op: ExprOuter, Field: "id"}), CondEq("level", level)}}
+		return CondExpr("", &Expr{Op: ExprAgg, Agg: AggCount, Resource: "share", Conds: []Cond{
+			CondExpr("user_id", nil, In, list), CondEq("level", level+1000)}}, Gte, one)
+	}
+	pairs := func(n int) []Cond {
+		cs := make([]Cond, n)
+		for i := range cs {
+			cs[i] = pair(i)
+		}
+		return cs
+	}
+	for name, c := range map[string]struct {
+		conds []Cond
+		fails string
+	}{
+		"16 correlated serve":                 {[]Cond{CondAny(sharesOfLevel(16)...)}, ""},
+		"a 17th correlated read refuses":      {[]Cond{CondAny(sharesOfLevel(17)...)}, "aggregates"},
+		"16 correlated and 17 uncorrelated":   {[]Cond{CondAny(append(sharesOfLevel(16), otherLevels(17)...)...)}, ""},
+		"uncorrelated reads alone never stop": {[]Cond{CondAny(otherLevels(40)...)}, ""},
+		"a read of a correlated list counts":  {[]Cond{CondAny(pairs(8)...)}, ""},
+		"a ninth pair is a 17th correlated":   {[]Cond{CondAny(pairs(9)...)}, "aggregates"},
+	} {
+		_, err := d.Scope(c.conds)
+		if c.fails == "" && err != nil || c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)) {
+			t.Errorf("%s: %v, want %q", name, err, c.fails)
+		}
+	}
+}
+
 func TestScopeOfATreeIsBoundedInDepthSizeAndAggregates(t *testing.T) {
 	d := treeApp()
 	many := func(n int) []Cond {
