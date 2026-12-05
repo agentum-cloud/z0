@@ -35,7 +35,8 @@ var ErrForbidden = model.ErrForbidden
 // The audience of p is not checked, as with [WithPrincipal]: the question never left the process, so there is no token of another service
 // to refuse; the caller vouches for p. Resource, Op, Move, Old, New and Writers say what is asked, in the
 // shape a real request of that operation has: a get, a delete and a restore name the stored record (Old), an update and a patch carry Old
-// and New, a create New only, a list neither; any other shape, and an Outer, are refused. An empty
+// and New, a create New only, a list neither; any other shape, and an Outer, are refused. A deleted record is asked about by a restore and
+// by a get that sets IncludeDeleted only; an id that is not stored at all is judged on the record given. An empty
 // or invalid Actor, a resource that does not exist or has no rule, a context that is not one of an app, and a rule that fails all refuse:
 // the answer is never yes by default: the errors are an error that matches [ErrForbidden] (the rules say no, or the question cannot be asked
 // as a real request), the database's error (the transaction may be run again by the Store) and the error of a Hook's context that has

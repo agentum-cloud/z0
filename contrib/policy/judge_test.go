@@ -6,8 +6,12 @@ package policy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,6 +25,7 @@ type ruledApp struct {
 	decisionsAPI
 	j    *judge
 	open *atomic.Bool
+	ask  *atomic.Pointer[func(context.Context)] // run by GET /ask inside the app: where a test asks z0.Allowed
 }
 
 func newJudged(t *testing.T) ruledApp { t.Helper(); return newJudgedBy(t, verify) }
@@ -33,7 +38,18 @@ func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principa
 		t.Fatal(err)
 	}
 	j, open := newJudge(schemas), &atomic.Bool{}
-	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(j.routes), z0.WithRules(func(resource string) z0.Rule {
+	ask := &atomic.Pointer[func(context.Context)]{}
+	routes := func(next http.Handler) http.Handler {
+		h := j.routes(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if f := ask.Load(); f != nil && r.URL.Path == "/ask" {
+				(*f)(r.Context())
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	app, err := z0.New(schemas, z0.InMemory(), z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(routes), z0.WithRules(func(resource string) z0.Rule {
 		rule := j.rules(resource)
 		return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 			if open.Load() {
@@ -49,7 +65,7 @@ func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principa
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
 	t.Cleanup(resetCatalogue)
-	return ruledApp{decisionsAPI{t, ts.URL}, j, open}
+	return ruledApp{decisionsAPI{t, ts.URL}, j, open, ask}
 }
 
 func row(key, effect, when string) string {
@@ -189,6 +205,62 @@ func TestRefusedRowOfAStoredRecord(t *testing.T) {
 	none := "/decision_versions/" + a.want(201, "POST", "/decision_versions", versionOf(d, levelTable))["id"].(string)
 	a.open.Store(false)
 	a.want(403, "PATCH", none, `{"reason":"x"}`, `"row":"frozen"`, `"code":"undetermined"`) // the reason is NULL: the deny row cannot be judged
+}
+
+// A record that is not stored is core's to judge by the rows, a stored one is judged as stored: what the caller says of it widens nothing.
+func TestAllowedOfARecordNotStored(t *testing.T) {
+	a := newJudged(t)
+	a.govern(permTable("", row("all", "allow", actionIn(versionActions))))
+	table := permTable("", row("see", "allow", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","lt":1000}]}`)+","+
+		row("small", "allow", `{"all":[`+actionIn(`"create","update","patch","delete"`)+`,{"field":"amount","lt":100}]}`))
+	a.open.Store(true)
+	a.want(200, "POST", a.draft(a.decision("refund-access", "refund"), "seed", table)+"/activate", "")
+	made := func(amount string) string {
+		return a.want(201, "POST", "/refunds", `{"amount":`+amount+`}`)["id"].(string)
+	}
+	small, big, gone := made("5"), made("500"), made("5")
+	a.want(204, "DELETE", "/refunds/"+gone, "")
+	a.open.Store(false)
+
+	const absent = "6f1c2c1e-9c0b-4a8e-9a43-0d6b3f7a1b2c"
+	rec := func(id string, amount int) map[string]any {
+		return map[string]any{"id": id, "amount": json.Number(strconv.Itoa(amount))}
+	}
+	cases := []struct {
+		name string
+		req  z0.Request
+		yes  bool
+	}{
+		{"delete, not stored, inside the row", z0.Request{Op: z0.OpDelete, Old: rec(absent, 5)}, true},
+		{"delete, not stored, outside the row", z0.Request{Op: z0.OpDelete, Old: rec(absent, 500)}, false},
+		{"delete, not stored, without the field", z0.Request{Op: z0.OpDelete, Old: map[string]any{"id": absent}}, false},
+		{"update, not stored, inside", z0.Request{Op: z0.OpUpdate, Old: rec(absent, 5), New: rec(absent, 6)}, true},
+		{"update, not stored, leaving the row", z0.Request{Op: z0.OpUpdate, Old: rec(absent, 5), New: rec(absent, 500)}, false},
+		{"delete, stored inside", z0.Request{Op: z0.OpDelete, Old: rec(small, 5)}, true},
+		{"delete, stored outside, claimed inside", z0.Request{Op: z0.OpDelete, Old: rec(big, 5)}, false},
+		{"delete, deleted, claimed inside", z0.Request{Op: z0.OpDelete, Old: rec(gone, 5)}, false},
+		{"update, deleted", z0.Request{Op: z0.OpUpdate, Old: rec(gone, 5), New: rec(gone, 6)}, false},
+		{"get with the deleted ones, deleted", z0.Request{Op: z0.OpGet, IncludeDeleted: true, Old: rec(gone, 5)}, false},
+	}
+	ask := func(ctx context.Context) {
+		for _, c := range cases {
+			c.req.Resource = "refund"
+			err := z0.Allowed(ctx, c.req, z0.Principal{Actor: "ann", Kind: z0.KindPerson})
+			if err != nil && !errors.Is(err, z0.ErrForbidden) || (err == nil) != c.yes {
+				t.Errorf("%s: %v, want yes=%v", c.name, err, c.yes)
+			}
+		}
+	}
+	a.ask.Store(&ask)
+	if code, body, _ := send(t, "ann", "GET", a.url+"/ask", ""); code != 200 {
+		t.Fatalf("ask: %d %s", code, body)
+	}
+	for _, id := range []string{absent, gone} {
+		if code, body, _ := send(t, "ann", "DELETE", a.url+"/refunds/"+id, "", "If-Match", `"1"`); code != 404 {
+			t.Errorf("a write of %s: %d %s", id, code, body)
+		}
+	}
+	a.want(403, "DELETE", "/refunds/"+big, "", `"row":"default"`)
 }
 
 // no table, no operation: reads too, and whatever the Go Policy of a resource says.

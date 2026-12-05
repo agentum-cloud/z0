@@ -150,6 +150,15 @@ func (p *plan) answer(rd z0.Reader, in source, req z0.Request, cr Credential) (z
 				return z0.Deny(), err
 			}
 			stored = len(found) > 0
+			// no record of that id at all (z0.Allowed of one not stored): core judges the record given, by f. The Reader lists live records
+			// only: core refuses a question about a deleted one, but for the deleted ones a get asks about, which stay refused here.
+			if !stored && !req.IncludeDeleted {
+				there, err := rd.List(req.Resource, 1, z0.Eq("id", id))
+				if err != nil {
+					return z0.Deny(), err
+				}
+				stored = len(there) == 0
+			}
 		}
 		if stored {
 			return z0.Explain(z0.Allow(f), func(holds func(z0.Filter) (bool, error)) (z0.Decision, error) {

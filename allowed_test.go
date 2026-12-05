@@ -221,21 +221,25 @@ func TestAllowedAnswersAsTheRealRequestWould(t *testing.T) {
 				_ = json.Unmarshal(w.Body.Bytes(), &rec)
 				id, tag = rec.ID, w.Header().Get("ETag")
 			}
-			verdictAsks() // forget the asks of the record made above
-			if op == OpCreate {
-				real = call(tok, "POST", "/verdicts", `{"body":"x"}`, "").Code
-			} else {
-				real = call(tok, "DELETE", "/verdicts/"+id, "", tag).Code
-			}
-			realAsks := verdictAsks()
 			rq := Request{Resource: "verdict", Op: op, ID: "x"}
 			if op == OpCreate {
 				rq.New = map[string]any{"body": "x"}
 			} else {
 				rq.Old = map[string]any{"body": "x", "id": id}
 			}
-			err := Allowed(f.app.carry(t.Context()), rq, p)
+			verdictAsks()                                   // forget the asks of the record made above
+			err := Allowed(f.app.carry(t.Context()), rq, p) // asked first: once deleted, the record is not found
 			ours := verdictAsks()
+			if op == OpCreate {
+				real = call(tok, "POST", "/verdicts", `{"body":"x"}`, "").Code
+			} else {
+				real = call(tok, "DELETE", "/verdicts/"+id, "", tag).Code
+			}
+			realAsks := verdictAsks()
+			if real == 204 && !errors.Is(Allowed(f.app.carry(t.Context()), rq, p), ErrForbidden) {
+				t.Errorf("%s: a deleted record can still be asked about", tok)
+			}
+			verdictAsks()
 			if refused := real == 403 || real == 404; refused != errors.Is(err, ErrForbidden) || real != 201 && real != 204 && !refused {
 				t.Errorf("%s %s: the real request answered %d, Allowed %v", tok, op, real, err)
 			}

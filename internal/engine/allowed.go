@@ -45,6 +45,17 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 		old = maps.Clone(old)
 		old[model.WritersField] = req.Writers
 	}
+	// a real request about a deleted record is not found, whatever the caller says of it: only a restore and a get of the deleted ones see it
+	if id, _ := old["id"].(string); id != "" && req.Op != model.OpRestore && !req.IncludeDeleted {
+		rec, ok, err := rd.tx.Get(r.Name, model.CanonicalID(id))
+		if err != nil {
+			rd.fail(err)
+			return err
+		}
+		if ok && !model.IsLive(rec) {
+			return &model.Refusal{Resource: r.Name}
+		}
+	}
 	in, err := admits(ctx, rd, r, asked, old, req.New)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {
 		return &model.Refusal{Resource: r.Name, Scopes: ref.Scopes}
