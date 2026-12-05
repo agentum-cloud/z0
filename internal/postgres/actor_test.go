@@ -84,7 +84,8 @@ func (c *setConfigs) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Tra
 }
 func (*setConfigs) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// An app that sets no actor pays no statement; one that does pays one per transaction inside its BEGIN (no round trip of its own), again on each run of a retried write.
+// An app that sets no actor pays no statement in a write; one that does pays one per transaction inside its BEGIN (no round trip of its own), again on each run of a retried write.
+// A read carries its own settings in its BEGIN (the actor rides the same statement), one statement and no round trip of its own.
 func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 	rs := storetest.Resources()
 	var seen setConfigs
@@ -93,16 +94,19 @@ func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 		t.Fatal(err)
 	}
 	none := func(pgx.Tx) error { return nil }
-	for _, ctx := range []context.Context{t.Context(), model.WithActor(t.Context(), model.Actor{})} {
-		if s.RunForTest(ctx, none) != nil || s.ViewForTest(ctx, none) != nil || s.Do(ctx, func(model.Tx) error { return nil }) != nil || seen.n.Load() != 0 {
-			t.Fatalf("with no actor: %d statements", seen.n.Load())
+	for i, ctx := range []context.Context{t.Context(), model.WithActor(t.Context(), model.Actor{})} {
+		if s.RunForTest(ctx, none) != nil || s.Do(ctx, func(model.Tx) error { return nil }) != nil || seen.n.Load() != int32(i) {
+			t.Fatalf("a write with no actor: %d statements", seen.n.Load())
+		}
+		if s.ViewForTest(ctx, none) != nil || seen.n.Load() != int32(i)+1 {
+			t.Fatalf("a read with no actor: %d statements, want its settings only", seen.n.Load())
 		}
 	}
 	alice := model.WithActor(t.Context(), model.Actor{ID: "alice"})
-	if err := s.RunForTest(alice, none); err != nil || seen.n.Load() != 1 {
+	if err := s.RunForTest(alice, none); err != nil || seen.n.Load() != 3 {
 		t.Errorf("a write: %v, %d statements", err, seen.n.Load())
 	}
-	if err := s.ViewForTest(alice, none); err != nil || seen.n.Load() != 2 {
+	if err := s.ViewForTest(alice, none); err != nil || seen.n.Load() != 4 {
 		t.Errorf("a read: %v, %d statements", err, seen.n.Load())
 	}
 	failed := false
@@ -112,7 +116,7 @@ func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 			return &pgconn.PgError{Code: "40001"}
 		}
 		return nil
-	}); err != nil || seen.n.Load() != 4 {
+	}); err != nil || seen.n.Load() != 6 {
 		t.Errorf("a write run twice: %v, %d statements", err, seen.n.Load())
 	}
 	if seen.apart.Load() != 0 {

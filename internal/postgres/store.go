@@ -32,7 +32,13 @@ const retryBudget = 2 * time.Second
 type Store struct {
 	pool   *pgxpool.Pool
 	tables map[string]*table // by resource name
+
+	// ListTimeout is the statement_timeout of every read, asked with the context of the request (a Live setting of the app); nil is DefaultListTimeout.
+	ListTimeout func(context.Context) time.Duration
 }
+
+// DefaultListTimeout is twice the worst bounded list measured (16 indexed laterals over 200,000 records: 2.29 s).
+const DefaultListTimeout = 5 * time.Second
 
 // Config parses a connection URL for a pool that works behind a pooler in transaction mode: the session carries no state, and a request
 // whose context ends cancels its statement and keeps the connection, where pgx by default closes it. The deploy rules are in the README,
@@ -152,7 +158,15 @@ func (s *Store) Raw(ctx context.Context, fn func(tx pgx.Tx, log func(model.Opera
 // Each read costs BEGIN, its statement and COMMIT. Only the memory Store is run twice by storetest.Rerun.
 func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	opts.BeginQuery = withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+	timeout := DefaultListTimeout
+	if s.ListTimeout != nil {
+		timeout = s.ListTimeout(ctx)
+	}
+	// no JIT (a compile that costs more than a bounded list), a plan for the values of this request (a cached generic plan misjudges a
+	// list bound to one actor), and a limit on the statement: a slow list holds a pool connection, so it slows the whole app
+	opts.BeginQuery = withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+		"set_config('jit', 'off', true)", "set_config('plan_cache_mode', 'force_custom_plan', true)",
+		fmt.Sprintf("set_config('statement_timeout', '%dms', true)", timeout.Milliseconds()))
 	return pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
 		return fn(&pgTx{ctx: ctx, s: s, q: tx})
 	})
@@ -161,14 +175,20 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 // withActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the
 // transaction (the third argument true), so it ends at COMMIT or ROLLBACK and is safe behind a pooler in transaction mode. It is context, not
 // a security boundary: any session can set it. The setting rides the BEGIN: pgx sends TxOptions.BeginQuery over the simple protocol, so
-// BEGIN and set_config are one round trip. A request with no actor gets the BEGIN as it is. A reader must write
+// BEGIN and set_config are one round trip. A request with no actor and no sets gets the BEGIN as it is. A reader must write
 // NULLIF(current_setting('z0.actor', true), ”), because the setting reads ” and not NULL on a connection that held it before.
-func withActor(ctx context.Context, begin string) string {
-	id := model.ActorFrom(ctx).ID
-	if id == "" {
+// sets are more set_config(..., true) calls for the same round trip (a read's own settings).
+func withActor(ctx context.Context, begin string, sets ...string) string {
+	if id := model.ActorFrom(ctx).ID; id != "" {
+		sets = append(sets, "set_config('z0.actor', "+quoteLiteral(id)+", true)")
+	}
+	if len(sets) == 0 {
 		return ""
 	}
-	return begin + "; SELECT set_config('z0.actor', " + quoteLiteral(id) + ", true) IS NULL" // a boolean back, not the id: a client_encoding that cannot spell it would fail the request
+	for i := range sets {
+		sets[i] += " IS NULL" // booleans back, not the values: a client_encoding that cannot spell the id would fail the request
+	}
+	return begin + "; SELECT " + strings.Join(sets, ", ")
 }
 
 // quoteLiteral writes s as an SQL expression that is the text s and nothing else: its bytes in hex, which the server turns back into
