@@ -14,7 +14,7 @@ import (
 // shown is kept on a record that meets its condition, and dropped from the others; a field not in shown is kept. shown is the mask of the
 // decision that allowed the read or the write (model.MaskOf), nil for none. A condition core cannot judge hides its field; conditions that
 // are the same filters are judged once a record.
-// The body is masked in Go after the read; the store's query has the filter, the sort and the weight of a page (maskQuery, maskOf).
+// A get is masked here, after the read; a list and an expand's targets are masked by the store (Query.Mask, maskQuery, maskOf).
 func mask(tx model.Tx, r model.Resource, recs []model.Record, shown map[string]model.Cond) error {
 	if len(shown) == 0 {
 		return nil
@@ -77,8 +77,8 @@ func shownWhere(r model.Resource, c model.Cond) []model.Where {
 
 // maskQuery makes the client's filters of q and its sort read a masked field as empty (draft §6): a filter on a field of shown holds
 // only where the field is shown (every Cmp of a client's filter is NULL on an empty field, so it is the filter of the masked value),
-// and the sort value is NULL where it is hidden (Query.SortMask). The cursor is then made of the masked record (mask), and the store
-// weighs the page with the mask (Query.Mask).
+// and the sort value is NULL where it is hidden (Query.SortMask). The store returns the records masked (Query.Mask), so the cursor is
+// made of the masked record.
 func maskQuery(r model.Resource, q *model.Query, shown map[string]model.Cond) {
 	if len(shown) == 0 {
 		return

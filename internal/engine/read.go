@@ -150,7 +150,8 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		if recs, err = tx.List(r.Name, q); err != nil {
 			return err
 		}
-		defer func() { // after embed and the probe, which read the records as stored
+		// the store masked the records (Query.Mask): what a get of each shows, the hidden values never read
+		defer func() { // after embed and the probe
 			model.HideAll(r, recs)
 			if err == nil {
 				err = withFileMeta(tx, r, recs)
@@ -162,9 +163,6 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 			err = p.records(ctx, r, page, q.Answer)
 		}
 		if err != nil {
-			return err
-		}
-		if err = mask(tx, r, recs, shown); err != nil { // what a get of each record shows (the list's mask is the get's), before embed
 			return err
 		}
 		if len(edges) > 0 {

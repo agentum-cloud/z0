@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -439,6 +440,18 @@ func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	if len(rows) > q.Limit {
 		rows = rows[:q.Limit]
+	}
+	for i, rec := range rows { // the field mask, judged on the record as stored: a copy without the fields hidden on it
+		for name, w := range q.Mask {
+			if in, err := model.Matches(tx, w, rec); err != nil {
+				return nil, err
+			} else if _, has := rows[i][name]; has && !in {
+				if len(rows[i]) == len(rec) { // not yet a copy
+					rows[i] = maps.Clone(rec)
+				}
+				delete(rows[i], name)
+			}
+		}
 	}
 	if rows == nil {
 		rows = []model.Record{}

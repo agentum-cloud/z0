@@ -117,6 +117,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 				sets = append(sets, fmt.Sprintf("%s = $%d", q, len(cols)))
 			}
 		}
+		t.all = all
 		t.sel = "SELECT " + strings.Join(all, ", ") + " FROM " + t.name
 		t.insert = "INSERT INTO " + t.name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ") RETURNING " + strings.Join(all, ", ")
 		t.update = "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + ` WHERE "id" = $1 RETURNING ` + strings.Join(all, ", ")

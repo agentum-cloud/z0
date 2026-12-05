@@ -15,6 +15,7 @@ type table struct {
 	cols    map[string]bool     // column names
 	unique  map[string][]string // unique index name to its columns
 	name    string              // quoted
+	all     []string            // the columns sel selects, in the order of r.Columns()
 	sel     string              // SELECT <columns> FROM <table>
 	insert  string              // INSERT of the columns z0 writes, RETURNING every column
 	update  string              // UPDATE: every column z0 writes but id, WHERE id = $1, RETURNING every column
