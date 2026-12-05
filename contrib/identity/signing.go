@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
@@ -109,21 +110,16 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	case rec["status"] != "next" || rec["retire_at"] != nil:
 		return errors.New("a key is created next, with no retire_at")
 	}
-	age, err := s.m.keys.maxAge.Committed(ctx) // the stored row in this transaction, as the JWKS announces it: not the snapshot, which lags
+	// The database sets not_before (the trigger of 20261216000000): the later of its now() plus the max-age the JWKS last announced and
+	// the horizon, in this transaction. What is proposed here, now plus the stored max-age read in this transaction, counts only while
+	// no sight is recorded yet.
+	age, err := s.m.keys.maxAge.Committed(ctx)
 	if err != nil {
 		return err
-	}
-	h, err := s.m.sight(ctx, age)
-	if err != nil {
-		return err
-	}
-	nb := req.At.Add(age)
-	if h != nil && h.After(nb) {
-		nb = *h
 	}
 	// One next key at a time is the deferred exclusion constraint signing_keys_one_live: a second create fails at its commit and core
 	// answers 409, as for any unique clash.
-	row, err := s.m.newRow(alg, "next", 0)
+	row, err := s.m.newRow(alg, "next")
 	if err != nil {
 		return err
 	}
@@ -132,21 +128,15 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		return err
 	}
 	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
-	rec["not_before"] = nb.UTC().Format(time.RFC3339Nano)
+	rec["not_before"] = req.At.Add(age).UTC().Format(time.RFC3339Nano)
 	return nil
 }
 
-// rotate makes the next key active, no earlier than its not_before, and queues the retirement of the active key of its algorithm.
+// rotate makes the next key active and queues the retirement of the active key of its algorithm. The database refuses the move before
+// the later of the key's not_before and the horizon, on its clock (the trigger of 20261216000000; the answer says ErrKeyNotPublished's words).
 func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]any) error {
 	if err := keepsKey(req, rec); err != nil {
 		return err
-	}
-	nb, err := time.Parse(time.RFC3339Nano, fmt.Sprint(req.Old["not_before"]))
-	if err != nil {
-		return err
-	}
-	if req.At.Before(nb) {
-		return ErrKeyNotPublished
 	}
 	if s.m == nil {
 		return errNoProvider
@@ -264,15 +254,12 @@ func gcm(key []byte) (cipher.AEAD, error) {
 func (m *Module) algs() []string { return m.opt.algs }
 
 // insertKey writes a new key row in tx. The private key is sealed before the transaction (it can run many times).
-type keyRow struct {
-	kid, alg, jwk, sealed, status string
-	publish                       time.Duration // how long after now the key may sign; the database's clock counts it, as it counts Rotate's
-}
+type keyRow struct{ kid, alg, jwk, sealed, status string }
 
 // generateKey draws a new private key; a test counts the draws through it.
 var generateKey = jose.Generate
 
-func (m *Module) newRow(alg, status string, publish time.Duration) (keyRow, error) {
+func (m *Module) newRow(alg, status string) (keyRow, error) {
 	p, err := generateKey(alg)
 	if err != nil {
 		return keyRow{}, err
@@ -289,11 +276,12 @@ func (m *Module) newRow(alg, status string, publish time.Duration) (keyRow, erro
 	if err != nil {
 		return keyRow{}, err
 	}
-	return keyRow{p.KID, alg, string(jwk), sealed, status, publish}, nil
+	return keyRow{p.KID, alg, string(jwk), sealed, status}, nil
 }
 
+// insertKey proposes now() as not_before: the trigger of 20261216000000 sets it (a next key after its sight in this transaction).
 const insertKey = `INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
-	VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, GREATEST(now() + $6 * interval '1 millisecond', $7::timestamptz))`
+	VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, now())`
 
 // ensureActive makes the first key of alg when there is none. Replicas that start together each make one in their own transaction, and the
 // unique index (one active key for each algorithm) lets one of them commit: the others find it on their retry and write nothing.
@@ -306,7 +294,7 @@ func (m *Module) ensureActive(ctx context.Context, alg string) error {
 	if err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) { ok, e = has(tx); return }); err != nil || ok {
 		return err
 	}
-	row, err := m.newRow(alg, "active", 0)
+	row, err := m.newRow(alg, "active")
 	if err != nil {
 		return err
 	}
@@ -314,7 +302,7 @@ func (m *Module) ensureActive(ctx context.Context, alg string) error {
 		if ok, err := has(tx); err != nil || ok {
 			return err
 		}
-		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds(), nil)
+		_, err := tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status)
 		return err
 	})
 }
@@ -322,10 +310,11 @@ func (m *Module) ensureActive(ctx context.Context, alg string) error {
 // horizon is the instant before which no next key may sign (nil: none), after it has seen the stored max-age as the JWKS is about to
 // announce it. A client may hold an answer for the max-age it announced, so a lowering of the setting frees a new key only when the
 // answers sent before it have expired: when the value seen differs from the last one seen, the horizon becomes the later of itself and now
-// plus the last value (a bound on the instant of the change, which is no later than now). Every JWKS answer, every create and every
-// rotate asks first, so an answer that announced a value is preceded by the sight of it. The first sight (the table is new) starts the
-// horizon at now plus the value seen: the answers sent before the table existed announced it too. The one row is written only when the
-// value changes. It runs in tx, the transaction of the key row it bounds.
+// plus the last value (a bound on the instant of the change, which is no later than now). Every JWKS answer asks first, in the transaction
+// that reads its keys, so an answer that announced a value is preceded by the sight of it; AddNextKey and Rotate ask too. The trigger of
+// signing_keys reads the row (the value last seen and the horizon) to give a next key its not_before and to hold a rotate. The first
+// sight (the table is new) starts the horizon at now plus the value seen: the answers sent before the table existed announced it too.
+// The one row is written only when the value changes. It runs in tx.
 func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (h *time.Time, err error) {
 	ms := age.Milliseconds()
 	var seen int64
@@ -337,12 +326,6 @@ func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (h *
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO identity.signing_horizon AS s (max_age_ms, horizon) VALUES ($1::bigint, now() + $1::bigint * interval '1 millisecond')
 		ON CONFLICT (id) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1::bigint RETURNING horizon`, ms).Scan(&h)
-	return h, err
-}
-
-// sight is horizon in a transaction of its own, for the paths that are not yet in the transaction of their key row (the Hook, the JWKS).
-func (m *Module) sight(ctx context.Context, age time.Duration) (h *time.Time, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) { h, e = m.horizon(ctx, tx, age); return })
 	return h, err
 }
 
@@ -359,16 +342,15 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	row, err := m.newRow(alg, "next", age)
+	row, err := m.newRow(alg, "next")
 	if err != nil {
 		return "", err
 	}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		h, err := m.horizon(ctx, tx, age)
-		if err != nil {
+		if _, err := m.horizon(ctx, tx, age); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status, row.publish.Milliseconds(), h)
+		_, err = tx.Exec(ctx, insertKey, row.kid, row.alg, row.jwk, row.sealed, row.status)
 		return err
 	})
 	if conflict(err) {
@@ -392,18 +374,14 @@ func (m *Module) Rotate(ctx context.Context, alg string) (string, error) {
 	}
 	var kid string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		h, err := m.horizon(ctx, tx, age) // a lowering since the key was made still holds it back
-		if err != nil {
+		if _, err := m.horizon(ctx, tx, age); err != nil { // the trigger holds the move until the later of not_before and the horizon
 			return err
 		}
-		var ready bool
-		switch err := tx.QueryRow(ctx, `SELECT kid, GREATEST(not_before, $2::timestamptz) <= now() FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg, h).Scan(&kid, &ready); {
+		switch err := tx.QueryRow(ctx, `SELECT kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&kid); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoNextKey
 		case err != nil:
 			return err
-		case !ready:
-			return ErrKeyNotPublished
 		}
 		if _, err := tx.Exec(ctx, `UPDATE signing_keys SET status = 'retired', retire_at = now() + $2 * interval '1 millisecond', version = version + 1, updated_at = now()
 			WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL`, alg, window.Milliseconds()); err != nil {
@@ -412,6 +390,9 @@ func (m *Module) Rotate(ctx context.Context, alg string) (string, error) {
 		_, err = tx.Exec(ctx, `UPDATE signing_keys SET status = 'active', version = version + 1, updated_at = now() WHERE kid = $1 AND status = 'next'`, kid)
 		return err
 	})
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error() {
+		return "", ErrKeyNotPublished
+	}
 	return kid, err
 }
 
@@ -456,30 +437,31 @@ func (m *Module) openKeys(ctx context.Context) error {
 }
 
 // Keys are the public keys of the JWKS now: the active and next ones, and the retired ones whose window has not ended.
-func (m *Module) Keys(ctx context.Context) ([]jose.Public, error) {
-	var out []jose.Public
-	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
-		out = out[:0]
-		rows, err := tx.Query(ctx, `SELECT kid, alg, public_jwk::text FROM signing_keys WHERE deleted_at IS NULL
-			AND (status IN ('active', 'next') OR (status = 'retired' AND retire_at > now())) ORDER BY created_at, kid`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var kid, alg, jwk string
-			if err := rows.Scan(&kid, &alg, &jwk); err != nil {
-				return err
-			}
-			k, err := jose.ParseJWK([]byte(jwk))
-			if err != nil || k.KID != kid || k.Alg != alg {
-				return fmt.Errorf("identity: the signing key %s has a public_jwk that is not its own", kid)
-			}
-			out = append(out, k)
-		}
-		return rows.Err()
-	})
+func (m *Module) Keys(ctx context.Context) (out []jose.Public, err error) {
+	err = m.serializable(ctx, true, func(tx pgx.Tx) (e error) { out, e = keysIn(ctx, tx); return })
 	return out, err
+}
+
+func keysIn(ctx context.Context, tx pgx.Tx) ([]jose.Public, error) {
+	rows, err := tx.Query(ctx, `SELECT kid, alg, public_jwk::text FROM signing_keys WHERE deleted_at IS NULL
+		AND (status IN ('active', 'next') OR (status = 'retired' AND retire_at > now())) ORDER BY created_at, kid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []jose.Public
+	for rows.Next() {
+		var kid, alg, jwk string
+		if err := rows.Scan(&kid, &alg, &jwk); err != nil {
+			return nil, err
+		}
+		k, err := jose.ParseJWK([]byte(jwk))
+		if err != nil || k.KID != kid || k.Alg != alg {
+			return nil, fmt.Errorf("identity: the signing key %s has a public_jwk that is not its own", kid)
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
 }
 
 // Sign makes the compact JWS of claims (JSON) with the active key of the first signing algorithm. typ is required and is the application's own
@@ -495,15 +477,21 @@ func (m *Module) Sign(ctx context.Context, claims []byte, typ string) (string, e
 	return m.signWith(ctx, m.algs()[0], claims, typ)
 }
 
-// jwks serves the public keys. A client may cache it for the setting identity.keys.jwks_max_age; the ETag is the digest of the body.
+// jwks serves the public keys. A client may cache it for the setting identity.keys.jwks_max_age; the ETag is the digest of the body. The
+// stored value (its one row, not this instance's snapshot) is seen before it is announced, a 304 included (the 304 renews the client's
+// answer for the max-age it gives), in the transaction that reads the keys: a key committed after that read waits for the value seen.
 func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {
-	keys, err := m.Keys(r.Context())
-	var age time.Duration
+	var keys []jose.Public
+	age, err := m.keys.maxAge.Committed(r.Context())
 	if err == nil {
-		age, err = m.keys.maxAge.Committed(r.Context()) // the stored value, which a key made now waits for: not this instance's snapshot
-		if err == nil {
-			_, err = m.sight(r.Context(), age) // the value is seen before it is announced
-		}
+		err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+			if _, err := m.horizon(r.Context(), tx, age); err != nil {
+				return err
+			}
+			var err error
+			keys, err = keysIn(r.Context(), tx)
+			return err
+		})
 	}
 	if err == nil {
 		var body []byte
