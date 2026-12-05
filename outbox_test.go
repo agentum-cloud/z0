@@ -107,7 +107,8 @@ func TestWithoutAHandlerThereIsNoOutboxTable(t *testing.T) {
 }
 
 func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
-	in, release := make(chan struct{}), make(chan struct{})
+	// in holds one: a handler that starts before the test waits on it is not lost (unbuffered, the send was dropped and both waited forever)
+	in, release := make(chan struct{}, 1), make(chan struct{})
 	defer close(release)
 	old := handlerGrace
 	handlerGrace = 100 * time.Millisecond
