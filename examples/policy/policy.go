@@ -37,4 +37,6 @@ func (Grant) Edges() []z0.Edge {
 }
 
 // Moves: revoke ends a grant and, through the rows, every grant made from it.
-func (Grant) Moves() []z0.Move { return []z0.Move{z0.MoveTo("revoke", "status", "revoked").From("active")} }
+func (Grant) Moves() []z0.Move {
+	return []z0.Move{z0.MoveTo("revoke", "status", "revoked").From("active")}
+}
