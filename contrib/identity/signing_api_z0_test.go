@@ -144,7 +144,7 @@ func TestTwoRotatesAndTwoCreatesAtOnceLeaveOneKey(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if !(codes[0] == 201 && codes[1] == 422 || codes[0] == 422 && codes[1] == 201) {
+	if codes[0]+codes[1] != 201+422 || codes[0] == codes[1] {
 		t.Fatalf("two creates: %v, want one 201 and one 422", codes)
 	}
 	var id string
@@ -162,7 +162,7 @@ func TestTwoRotatesAndTwoCreatesAtOnceLeaveOneKey(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if !(codes[0] == 200 && codes[1] >= 400 || codes[1] == 200 && codes[0] >= 400) {
+	if min(codes[0], codes[1]) != 200 || max(codes[0], codes[1]) < 400 {
 		t.Fatalf("two rotates: %v, want one 200 and one refusal", codes)
 	}
 	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'active'`); n != 1 {
