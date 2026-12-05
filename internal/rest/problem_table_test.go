@@ -106,6 +106,9 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Authentication(rec, 401, "")
 	note("the authentication of the root", rec, "unauthorized")
+	rec = httptest.NewRecorder()
+	StepUp(rec, httptest.NewRequest("GET", "/x", nil), "", 0)
+	note("a module's step-up (z0.WriteStepUp)", rec, "insufficient_user_authentication")
 
 	table := map[string]Problem{}
 	for _, p := range ProblemTable() {

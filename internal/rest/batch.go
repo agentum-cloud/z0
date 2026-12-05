@@ -322,6 +322,9 @@ func batchResult(rs []model.Resource) obj {
 	var names []string
 	var records []obj
 	for _, r := range rs {
+		if r.Unstored { // no operation and no record schema
+			continue
+		}
 		names = append(names, batchNames(operations(r))...)
 		records = append(records, obj{"$ref": "#/components/schemas/" + r.Name})
 		for _, q := range r.Reads { // a read-only op answers its own object, no record

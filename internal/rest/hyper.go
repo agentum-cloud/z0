@@ -245,9 +245,11 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 			problem(w, http.StatusNotAcceptable, codeNotAcceptable, "the entry of the service is only in "+mediaHyper)
 			return
 		}
-		items := make([]any, len(rs))
-		for i, r := range rs {
-			items[i] = map[string]any{"name": r.Name, "href": root + "/" + r.Plural}
+		items := []any{}
+		for _, r := range rs {
+			if !r.Unstored { // it has no route to link to
+				items = append(items, map[string]any{"name": r.Name, "href": root + "/" + r.Plural})
+			}
 		}
 		links["item"] = items
 		controls := map[string]any{"batch": map[string]any{"method": http.MethodPost, "href": root + "/batch", "type": "application/json"}}

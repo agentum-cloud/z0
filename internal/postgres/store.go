@@ -82,6 +82,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		}
 	}
 	for _, r := range rs {
+		if r.Unstored { // no table: only a question asks about it
+			continue
+		}
 		if err := s.needTable(ctx, r.Plural, fmt.Sprintf("resource %q", r.Name)); err != nil {
 			return nil, err
 		}

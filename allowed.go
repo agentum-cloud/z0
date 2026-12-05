@@ -75,6 +75,14 @@ func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) b
 	return true
 }
 
+// WriteStepUp answers r with the 401 insufficient_user_authentication of RFC 9470: the WWW-Authenticate challenge asks for a login of
+// acrValues ("" for none) at most maxAge seconds old (negative for none), naming the metadata document under WithAuth, with
+// Cache-Control: no-store and a problem that carries acr_values and max_age. r is the request being served. For a route a module
+// serves itself (Experimental).
+func WriteStepUp(w http.ResponseWriter, r *http.Request, acrValues string, maxAge int) {
+	rest.StepUp(w, r, acrValues, maxAge)
+}
+
 // ask is the Asker of the app outside a hook: the rules are asked in a read-only snapshot of the store.
 func (a *App) ask(ctx context.Context, req Request) error {
 	return a.store.View(ctx, func(tx model.Tx) error { return engine.AllowedIn(ctx, tx, a.peers, req) })

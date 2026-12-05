@@ -544,6 +544,8 @@ func WithoutMCP() Option
 
 func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) bool
 
+func WriteStepUp(w http.ResponseWriter, r *http.Request, acrValues string, maxAge int)
+
 type Writer = model.Writer
 
 type Writer interface {

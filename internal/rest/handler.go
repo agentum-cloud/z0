@@ -70,6 +70,9 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
 	for _, r := range rs {
+		if r.Unstored { // no route and no batch operation; still a peer, so a hook's question reaches it
+			continue
+		}
 		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, fieldDocs: model.FieldDocs(r, plurals), searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p

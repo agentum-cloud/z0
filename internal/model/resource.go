@@ -57,6 +57,9 @@ type Resource struct {
 	Reads []ReadOp
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
 	Writers bool
+	// Unstored says the resource has no table, no route, no OpenAPI path and so no /mcp reach: only a question (z0.Allowed) and the
+	// permission tables (its vocabulary) see it. With no table in force it is closed, as any resource.
+	Unstored bool
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.

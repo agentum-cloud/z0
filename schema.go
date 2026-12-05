@@ -20,8 +20,10 @@ import (
 // Schema is embedded in the struct that declares one resource; the struct's name is the resource's name. It declares fields with a
 // method Fields() []Field, may name its plural with Plural() string, and may declare references to other resources with
 // Edges() []Edge, unique constraints over several fields with Indexes() []Index, and a policy with Policy() Rule. A method
-// Writers() bool that returns true makes the table keep the set of actors that wrote each record (Request.Writers), and a method
-// Moves() []Move names the steps of its Enum fields (see [Move]).
+// Writers() bool that returns true makes the table keep the set of actors that wrote each record (Request.Writers), a method
+// Unstored() bool that returns true declares a resource with no table, no route, no OpenAPI path and no /mcp reach, asked only through
+// [Allowed] and judged by its permission table (none in force: closed), and a method Moves() []Move names the steps of its Enum
+// fields (see [Move]).
 //
 //	type Order struct{ z0.Schema }
 //
@@ -226,6 +228,9 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	if k, ok := v.(interface{ Writers() bool }); ok {
 		r.Writers = k.Writers()
 	}
+	if u, ok := v.(interface{ Unstored() bool }); ok {
+		r.Unstored = u.Unstored()
+	}
 	ms, merrs := moves(v, r.Name, w)
 	r.Moves, errs = ms, append(errs, merrs...)
 	r.ScopeActions = scopeActions(v)
@@ -286,6 +291,7 @@ var optionalMethods = []struct {
 	{"Public", "Public() []z0.Op", hasMethod[interface{ Public() []Op }]},
 	{"HighImpact", "HighImpact() []z0.Op", hasMethod[interface{ HighImpact() []Op }]},
 	{"Writers", "Writers() bool", hasMethod[interface{ Writers() bool }]},
+	{"Unstored", "Unstored() bool", hasMethod[interface{ Unstored() bool }]},
 	{"Comment", "Comment() string", hasMethod[interface{ Comment() string }]},
 	{"Moves", "Moves() []z0.Move", hasMethod[interface{ Moves() []Move }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},

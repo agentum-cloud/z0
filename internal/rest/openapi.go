@@ -43,7 +43,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		omit = append(omit, codeChainTooDeep)
 	}
 	if !cfg.bearer {
-		omit = append(omit, codeUnauthorized)
+		omit = append(omit, codeUnauthorized, codeStepUp)
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
 		omit = append(omit, codeHookRefused)
@@ -66,6 +66,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
+		if r.Unstored { // no path and no record schema
+			continue
+		}
 		schemas[r.Name] = model.Schema(r)
 		schemas[r.Name+"_patch"] = model.PatchSchema(r)
 		schemas[r.Name+"_create"] = model.CreateSchema(r)
@@ -145,7 +148,9 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 func bearerScheme(doc, paths obj, rs []model.Resource) {
 	var scopes []string
 	for _, r := range rs {
-		scopes = append(scopes, r.ScopeNames()...)
+		if !r.Unstored {
+			scopes = append(scopes, r.ScopeNames()...)
+		}
 	}
 	doc["security"] = []obj{{"bearer": []string{}}}
 	c := doc["components"].(obj)

@@ -309,6 +309,10 @@ client, and a rule or a hook reads it as `Request.Writers`
 ([policy.md](policy.md#separation-of-duties-the-writers-of-a-record), as `[]z0.Author`). A resource that does not ask has no column and pays nothing. An
 existing table that asks later gets the column from `migrate diff` (nullable). Its old rows keep NULL, the empty set: the set holds the writers from the opt-in on, so a rule that needs the history of old records must not rely on it; [policy.md](policy.md#separation-of-duties-the-writers-of-a-record) gives the statement that seeds it from `created_by` and `updated_by`. Experimental.
 
+A method `Unstored() bool` (Experimental) that returns true declares a resource with no table, no route, no OpenAPI path and no
+link of the entry (so `/mcp` cannot reach it): a module asks about it through `z0.Allowed`, and its permission table judges it (with
+none in force it is closed). The catalogue's vocabulary names it, so a row can be written for it.
+
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 
 A resource may have edges and no field: its `Fields()` returns nothing. A resource with neither is refused.

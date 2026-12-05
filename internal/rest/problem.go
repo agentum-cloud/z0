@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/engine"
@@ -21,36 +22,37 @@ import (
 // of the failure, and its code says which failure, in words that do not change:
 // a client can branch on the code, where the detail is a sentence for a person.
 const (
-	codeNoSuchPath         = "no_such_path"          // a path no resource has
-	codeMethodNotAllowed   = "method_not_allowed"    // a method the path does not take
-	codeInvalidQuery       = "invalid_query"         // a query parameter that is unknown, repeated or has a bad value
-	codeInvalidHeader      = "invalid_header"        // an If-Match, Content-Type or Idempotency-Key that cannot be used
-	codeUnsupportedMedia   = "unsupported_media"     // a body that is not JSON
-	codeBodyTooLarge       = "body_too_large"        // a body over the limit
-	codeNotAcceptable      = "not_acceptable"        // an Accept the entry of the service (GET /) cannot answer: it is only application/vnd.z0+json
-	codeInvalidBody        = "invalid_body"          // a body that is not one JSON object
-	codeInvalidRecord      = "invalid_record"        // a record whose fields do not pass their checks
-	codeInvalidBatch       = "invalid_batch"         // a batch that is not made as a batch is
-	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid: an item of the errors of an invalid_batch, with its own status
-	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
-	codeInsufficientScope  = "insufficient_scope"    // a request a rule refused because the token lacks scopes it names: only with WithAuth
-	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
-	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
-	codeUniqueConflict     = "unique_conflict"       // a value that a Unique field already has
-	codeStaleRecord        = "stale_record"          // a version of another record, named by the request, that is no longer its version (z0.ErrStale)
-	codeReferenced         = "referenced"            // a delete of a record that a live record names
-	codeContention         = "contention"            // writes that kept clashing; try again
-	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
-	codeTooManyParameters  = "too_many_parameters"   // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
-	codeChainTooDeep       = "chain_too_deep"        // a write that sets a self edge so that a chain would pass the K steps of a path (z0.policy.path_depth)
-	codeTimeout            = "timeout"               // a read the database cancelled at its statement timeout (z0.store.list_timeout): narrower, or later
-	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
-	codeUnauthorized       = "unauthorized"          // a request with no token, or one the verifier refused: only with WithAuth
-	codeInvalidHost        = "invalid_host"          // a Host that is neither an IP address, nor localhost, nor a name of Z0_ALLOWED_HOSTS
-	codeInvalidOrigin      = "invalid_origin"        // a write a browser sent from another origin
-	codeHookRefused        = "hook_refused"          // the hook of the resource refused the record
-	codeDatabaseRefused    = "database_refused"      // a CHECK or a trigger of the app refused the write
-	codeInternal           = "internal_error"        // the server's own fault
+	codeNoSuchPath         = "no_such_path"                     // a path no resource has
+	codeMethodNotAllowed   = "method_not_allowed"               // a method the path does not take
+	codeInvalidQuery       = "invalid_query"                    // a query parameter that is unknown, repeated or has a bad value
+	codeInvalidHeader      = "invalid_header"                   // an If-Match, Content-Type or Idempotency-Key that cannot be used
+	codeUnsupportedMedia   = "unsupported_media"                // a body that is not JSON
+	codeBodyTooLarge       = "body_too_large"                   // a body over the limit
+	codeNotAcceptable      = "not_acceptable"                   // an Accept the entry of the service (GET /) cannot answer: it is only application/vnd.z0+json
+	codeInvalidBody        = "invalid_body"                     // a body that is not one JSON object
+	codeInvalidRecord      = "invalid_record"                   // a record whose fields do not pass their checks
+	codeInvalidBatch       = "invalid_batch"                    // a batch that is not made as a batch is
+	codeInvalidOperation   = "invalid_operation"                // one operation of a batch that is not valid: an item of the errors of an invalid_batch, with its own status
+	codeNotFound           = "not_found"                        // a record that is not there (or is deleted)
+	codeInsufficientScope  = "insufficient_scope"               // a request a rule refused because the token lacks scopes it names: only with WithAuth
+	codePreconditionFailed = "precondition_failed"              // an If-Match that is not the version of the record
+	codePreconditionNeeded = "precondition_required"            // a write with no If-Match, or with *
+	codeUniqueConflict     = "unique_conflict"                  // a value that a Unique field already has
+	codeStaleRecord        = "stale_record"                     // a version of another record, named by the request, that is no longer its version (z0.ErrStale)
+	codeReferenced         = "referenced"                       // a delete of a record that a live record names
+	codeContention         = "contention"                       // writes that kept clashing; try again
+	codeOutcomeUnknown     = "outcome_unknown"                  // a write whose COMMIT was lost: it may or may not have happened
+	codeTooManyParameters  = "too_many_parameters"              // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
+	codeChainTooDeep       = "chain_too_deep"                   // a write that sets a self edge so that a chain would pass the K steps of a path (z0.policy.path_depth)
+	codeTimeout            = "timeout"                          // a read the database cancelled at its statement timeout (z0.store.list_timeout): narrower, or later
+	codeKeyReused          = "key_reused"                       // an Idempotency-Key used with a different request
+	codeUnauthorized       = "unauthorized"                     // a request with no token, or one the verifier refused: only with WithAuth
+	codeStepUp             = "insufficient_user_authentication" // a login too weak or too old for the request (RFC 9470): z0.WriteStepUp
+	codeInvalidHost        = "invalid_host"                     // a Host that is neither an IP address, nor localhost, nor a name of Z0_ALLOWED_HOSTS
+	codeInvalidOrigin      = "invalid_origin"                   // a write a browser sent from another origin
+	codeHookRefused        = "hook_refused"                     // the hook of the resource refused the record
+	codeDatabaseRefused    = "database_refused"                 // a CHECK or a trigger of the app refused the write
+	codeInternal           = "internal_error"                   // the server's own fault
 )
 
 // Problem is a row of the one table of problem codes: what the server answers with the code, and what a client does about it.
@@ -94,6 +96,7 @@ var problemTable = []Problem{
 	{codeChainTooDeep, 422, "no", "Put the record higher in the tree, or ask the operator to raise z0.policy.path_depth: the detail names the field."},
 	{codeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
 	{codeUnauthorized, 401, "no", "Send a valid access token: Authorization: Bearer <token>."},
+	{codeStepUp, 401, "no", "Sign in again as the challenge asks (acr_values, max_age), then send the request with the new token."},
 	{codeInvalidHost, 403, "no", "Reach the service by an address it is configured to answer to."},
 	{codeInvalidOrigin, 403, "no", "Send writes from the service's own origin, not from a page of another site."},
 	{codeHookRefused, 422, "no", "The app's own rule refused the record: change it as the detail says."},
@@ -280,6 +283,27 @@ func stepUp(w http.ResponseWriter, req *http.Request, scopes []string) map[strin
 // InsufficientScope answers 403 insufficient_scope for scopes, as a refusal of the API does.
 func InsufficientScope(w http.ResponseWriter, req *http.Request, scopes []string) {
 	problemWith(w, http.StatusForbidden, codeInsufficientScope, textInsufficientScope, stepUp(w, req, scopes))
+}
+
+// StepUp answers 401 insufficient_user_authentication (RFC 9470 section 3): the challenge asks for a login of acrValues (none when
+// "") at most maxAge seconds old (none when negative), and names the metadata document under WithAuth; the problem carries the same
+// as the members acr_values and max_age. A " or \ in acrValues is escaped (RFC 9110 quoted-pair).
+func StepUp(w http.ResponseWriter, req *http.Request, acrValues string, maxAge int) {
+	ch, extra := `Bearer error="`+codeStepUp+`"`, map[string]any{}
+	if acrValues != "" {
+		ch += `, acr_values="` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(acrValues) + `"`
+		extra["acr_values"] = acrValues
+	}
+	if maxAge >= 0 {
+		ch += `, max_age="` + strconv.Itoa(maxAge) + `"`
+		extra["max_age"] = maxAge
+	}
+	if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
+		ch += `, resource_metadata="` + m.url + `"`
+	}
+	w.Header().Set("WWW-Authenticate", ch)
+	w.Header().Set("Cache-Control", "no-store")
+	problemWith(w, http.StatusUnauthorized, codeStepUp, "the login is not strong or recent enough for this request: sign in again as the challenge asks", extra)
 }
 
 // forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule or a hook returned

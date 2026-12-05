@@ -55,12 +55,13 @@ type ForeignKey struct {
 	Cascade                bool // ON DELETE CASCADE instead of NO ACTION
 }
 
-// Tables is the Table of each resource of rs, with the foreign keys of its Ref fields.
+// Tables is the Table of each resource of rs that is not Unstored, with the foreign keys of its Ref fields.
 func Tables(rs []Resource) []Table {
 	plural := map[string]string{}
 	for _, r := range rs {
 		plural[r.Name] = r.Plural
 	}
+	rs = slices.DeleteFunc(slices.Clone(rs), func(r Resource) bool { return r.Unstored })
 	out := make([]Table, len(rs))
 	for i, r := range rs {
 		out[i] = r.Table()

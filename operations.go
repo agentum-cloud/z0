@@ -118,6 +118,9 @@ func operationsOf(rs []model.Resource) ([]Operation, error) {
 	}
 	var out []Operation
 	for _, r := range rs {
+		if r.Unstored { // no route: its vocabulary is in the catalogue's resources only
+			continue
+		}
 		for _, o := range model.Catalogue(r) {
 			out = append(out, publicOperation(&r, "/"+r.Plural+o.Path, o, nodes[o.ID]))
 		}
