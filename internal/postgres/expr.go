@@ -18,12 +18,13 @@ import (
 // Aggregate asks the database the same SQL a list inlines. The filters name no record judged: the caller has bound it.
 func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
 	var args []any
-	v, _, err := t.s.aggregate(&model.Expr{Op: model.ExprAgg, Resource: resource, Agg: g, Field: field, Where: filters}, nil, params(&args), &laterals{})
+	l := hoisting(filters) // the inputs the filters read twice are computed once here too
+	v, _, err := t.s.aggregate(&model.Expr{Op: model.ExprAgg, Resource: resource, Agg: g, Field: field, Where: filters}, nil, params(&args), l)
 	if err != nil {
 		return "", false, err
 	}
 	var out *string
-	if err := t.q.QueryRow(t.ctx, "SELECT trim_scale("+v+")::text", args...).Scan(&out); err != nil || out == nil {
+	if err := t.q.QueryRow(t.ctx, "SELECT trim_scale("+v+")::text"+l.from(), args...).Scan(&out); err != nil || out == nil {
 		return "", false, err
 	}
 	return *out, true, nil
@@ -32,12 +33,13 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 // Members asks the database for the list a filter inlines. e names no record judged: the caller has bound it.
 func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 	var args []any
-	q, ok, err := t.s.members(e, nil, params(&args), &laterals{})
+	l := hoisting([]model.Where{{Value: e}})
+	q, ok, err := t.s.members(e, nil, params(&args), l)
 	if err != nil {
 		return nil, false, err
 	}
 	var out any // NULL: the list cannot be computed, which the empty array is not
-	if err := t.q.QueryRow(t.ctx, "SELECT CASE WHEN "+ok+" THEN ARRAY("+q+") END", args...).Scan(&out); err != nil || out == nil {
+	if err := t.q.QueryRow(t.ctx, "SELECT CASE WHEN "+ok+" THEN ARRAY("+q+") END"+l.from(), args...).Scan(&out); err != nil || out == nil {
 		return nil, false, err
 	}
 	cols, isArray := out.([]any)
@@ -183,6 +185,14 @@ type laterals struct {
 	hoist map[string]bool
 	names map[string]string
 	joins strings.Builder
+}
+
+// from is the FROM of a statement that has no table of its own: one row for the laterals to join.
+func (l *laterals) from() string {
+	if l.joins.Len() == 0 {
+		return ""
+	}
+	return ` FROM (SELECT) AS "in 0"` + l.joins.String()
 }
 
 // hoisting is the laterals of a list: every aggregate and list that ws read in two places or more, correlated or not (a copy takes its

@@ -42,10 +42,28 @@ func (s *Store) ListSQLForTest(ctx context.Context, tx pgx.Tx, resource string, 
 	return r.sql, r.args, err
 }
 
+// ReadSQLForTest is the statement Aggregate (e an aggregate) or Members (e a list) runs for e.
+func (s *Store) ReadSQLForTest(ctx context.Context, tx pgx.Tx, e *model.Expr) (string, error) {
+	r := &recorder{db: tx}
+	t := &pgTx{ctx: ctx, s: s, q: r}
+	var err error
+	if e.Op == model.ExprAgg {
+		_, _, err = t.Aggregate(e.Resource, e.Agg, e.Field, e.Where)
+	} else {
+		_, _, err = t.Members(e)
+	}
+	return r.sql, err
+}
+
 type recorder struct {
 	db
 	sql  string
 	args []any
+}
+
+func (r *recorder) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	r.sql, r.args = sql, args
+	return r.db.QueryRow(ctx, sql, args...)
 }
 
 func (r *recorder) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {

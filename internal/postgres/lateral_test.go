@@ -136,3 +136,51 @@ func TestTheLargestTreeOfAScopeRunsOnPostgreSQL(t *testing.T) {
 		t.Errorf("%d parameters, %d records", n, len(got))
 	}
 }
+
+// A chain of inputs that each read the one before twice is counted linearly, so it must compile linearly on every path that asks the
+// database: the Aggregate and Members a Store answers (a get, a write, a path's seed) too, not only List. Inlined, each level doubles it.
+func TestAChainOfInputsCompilesLinearlyOnEveryPath(t *testing.T) {
+	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "n", Type: model.Int}}}
+	item.Peers = map[string]model.Resource{"item": item}
+	s := newStore(t, []model.Resource{item}).(*postgres.Store)
+	// level k is the count of the items whose n is level k-1, written as two comparisons that each read it
+	chain := func(levels int) *model.Expr {
+		e := &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "0"}
+		for range levels {
+			e = &model.Expr{Op: model.ExprAgg, Agg: model.AggCount, Resource: "item", Conds: []model.Cond{
+				model.CondExpr("n", nil, model.Gte, e), model.CondExpr("n", nil, model.Lte, e)}}
+		}
+		return e
+	}
+	check := func(levels int, cond func(*model.Expr) model.Cond) (e *model.Expr, sql string) {
+		ws, err := item.Scope([]model.Cond{cond(chain(levels))})
+		if err != nil {
+			t.Fatal(err) // a chain of 7 is 7 aggregates: within the bound, however many copies it would inline
+		}
+		if err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
+			e = ws[0].Left
+			if e == nil {
+				e, _ = ws[0].Value.(*model.Expr)
+			}
+			sql, err = s.ReadSQLForTest(t.Context(), tx, e)
+			return err
+		}); err != nil {
+			t.Fatalf("%v\n%.300s", err, sql)
+		}
+		return e, sql
+	}
+	zero := &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "0"}
+	for name, cond := range map[string]func(*model.Expr) model.Cond{
+		"Aggregate": func(e *model.Expr) model.Cond { return model.CondExpr("", e, model.Gte, zero) },
+		"Members": func(e *model.Expr) model.Cond {
+			return model.CondExpr("id", nil, model.In, &model.Expr{Op: model.ExprValues, Resource: "item", Field: "id", Conds: []model.Cond{
+				model.CondExpr("n", nil, model.Gte, e), model.CondExpr("n", nil, model.Lte, e)}})
+		},
+	} {
+		_, small := check(3, cond)
+		_, large := check(6, cond)
+		if len(large) > 3*len(small) || !strings.Contains(large, "CROSS JOIN LATERAL") {
+			t.Errorf("%s: 3 levels are %d bytes of SQL, 6 levels %d: not linear", name, len(small), len(large))
+		}
+	}
+}

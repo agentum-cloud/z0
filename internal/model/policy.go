@@ -495,15 +495,23 @@ func recordValue(t Type, v any) (any, bool) {
 // the engine uses this for the record it has in hand. An Exists asks tx, so tx may be nil only for filters that have none; the answer is
 // that of a List with the same filters, deleted records out.
 func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
-	if tx != nil { // one judgement of one record asks each read once
-		tx = &askOnce{Tx: tx, aggs: map[string]aggAnswer{}, lists: map[string]listAnswer{}}
-	}
+	tx = AskOnce(tx) // one judgement of one record asks each read once
 	for _, f := range fs {
 		if t, err := Eval(tx, f, rec); err != nil || t != TriTrue {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+// AskOnce is tx that answers an aggregate or a list asked again, by the same Canon, from the first time: for one judgement of one record,
+// or of the records of a read whose filters bind no field of them. nil stays nil.
+func AskOnce(tx Tx) Tx {
+	switch tx.(type) {
+	case nil, *askOnce:
+		return tx
+	}
+	return &askOnce{Tx: tx, aggs: map[string]aggAnswer{}, lists: map[string]listAnswer{}}
 }
 
 // askOnce is the Tx of one judgement: an aggregate or a list asked again, by the same Canon once the record is bound in it, is answered

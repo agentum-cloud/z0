@@ -236,12 +236,14 @@ func (tx *memTx) Aggregate(resource string, g model.Agg, field string, filters [
 // matching is the live records of t that satisfy every filter. Three values: one record neither TRUE nor FALSE and nothing can be
 // said of the set (Cond3 where_unknown_refuses), so ok is false.
 func (tx *memTx) matching(t *memTable, filters []model.Where) (rows []model.Record, ok bool, err error) {
+	// what the filters read of other records binds no field of the candidate (the record judged is bound in them), so it is asked once
+	asks := model.AskOnce(tx)
 	for _, id := range t.order {
 		rec := t.rows[id]
 		if !model.IsLive(rec) {
 			continue
 		}
-		switch in, err := model.Eval(tx, model.Where{Cmp: model.All, Sub: filters}, rec); {
+		switch in, err := model.Eval(asks, model.Where{Cmp: model.All, Sub: filters}, rec); {
 		case err != nil || in == model.TriUnknown:
 			return nil, false, err
 		case in == model.TriTrue:
