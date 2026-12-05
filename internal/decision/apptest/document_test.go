@@ -183,7 +183,7 @@ func TestDocumentBoundsAreRefusedAtSave(t *testing.T) {
 		return "[" + strings.Join(s, ",") + "]"
 	}
 	row := `{"key":"r%d","then":{"effect":"allow"}}`
-	refused(t, golden(n(65, row)), cat, decision.FaultTooMany, "/rows")
+	refused(t, golden(n(condition.MaxArray+1, row)), cat, condition.FaultListTooLong, "/rows") // S10: no row limit; a list of the document holds 256
 	// 20 rows of an all of the kind (unknown at save: NULL) and an any of 30 atoms: 1 + 20*33 = 661 conditions for get, past 327
 	wide := `{"key":"r%d","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},` + rushAny(30) + `]},"then":{"effect":"allow"}}`
 	refused(t, golden(n(20, wide)), cat, decision.FaultTooMany, "/rows")
