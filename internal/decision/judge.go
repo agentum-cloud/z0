@@ -346,7 +346,7 @@ func (j *Judge) Untabled(tx model.Tx) ([]string, error) {
 				if err != nil {
 					return nil, err
 				}
-				in = found && v["status"] == StatusActive && v["deleted_at"] == nil
+				in = found && v["status"] == StatusActive && model.IsLive(v)
 			}
 		}
 		if !in {
