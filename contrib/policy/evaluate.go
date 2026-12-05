@@ -522,18 +522,15 @@ func (e *evaluator) kindOf(v any, kinds map[string]string) string {
 			switch k {
 			case "ref":
 				slot, f, _ := strings.Cut(strings.TrimPrefix(fmt.Sprint(a), "$"), ".")
-				switch {
-				case slot == "input":
+				switch slot {
+				case "input":
 					return kinds[f]
-				case slot == "request" && f == "at":
-					return "time"
-				case slot == "request" && (f == "scopes" || f == "writers" || f == "amr"), slot == "actor" && f == "via":
-					return "[]string"
-				case slot == "request" && (f == "anonymous" || f == "internal"), slot == "actor" && (f == "present" || f == "direct"):
-					return "bool"
-				case slot == "request" && f == "auth_age":
-					return "int"
-				case slot == "request" || slot == "actor":
+				case "actor", "request": // typed by the list the judge reads them with
+					for _, fi := range factsOf(e.req, e.res, e.cr).env(e.res).Slots[slot].Fields {
+						if fi.Name == f {
+							return fi.Kind
+						}
+					}
 					return "string"
 				}
 				return field("", f)

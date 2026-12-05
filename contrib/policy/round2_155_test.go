@@ -69,3 +69,16 @@ func TestEvaluateAsksBeforeItComputes(t *testing.T) {
 		t.Errorf("the table was computed before the caller was asked:\n%s", log.String())
 	}
 }
+
+// The draft contract types a $actor and $request slot as the judge does: from the one list of the facts.
+func TestSlotKindsAreTheFactsOwn(t *testing.T) {
+	e := &evaluator{res: Resource{Name: "value table"}}
+	env := factsOf(e.req, e.res, e.cr).env(e.res)
+	for _, slot := range []string{"actor", "request"} {
+		for _, f := range env.Slots[slot].Fields {
+			if got := e.kindOf(map[string]any{"ref": "$" + slot + "." + f.Name}, nil); got != f.Kind {
+				t.Errorf("$%s.%s: %s, the judge has %s", slot, f.Name, got, f.Kind)
+			}
+		}
+	}
+}
