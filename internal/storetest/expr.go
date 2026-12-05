@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -152,6 +153,25 @@ func threeValuesOf(t *testing.T, s model.Store, rows map[string][]model.Record, 
 				ids[rec["id"].(string)] = true
 			}
 			return ids, err
+		}
+		// f beside itself reads every aggregate and list twice, which a Store may compute once (Cond3 lateral_agrees): the same lists
+		both := model.Where{Cmp: model.All, Sub: []model.Where{f, f}}
+		for _, g := range []model.Where{both, {Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All}, both}}} {
+			one := f
+			if g.Cmp == model.Unless {
+				one = model.Where{Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All}, f}}
+			}
+			want, err := listed(one)
+			if err != nil {
+				return err
+			}
+			got, err := listed(g)
+			if err != nil {
+				return err
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("%s: read twice the list is %v, read once %v", what, got, want)
+			}
 		}
 		yes, err := listed(f)
 		if err != nil {

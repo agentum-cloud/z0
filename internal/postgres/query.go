@@ -48,7 +48,7 @@ type outerRef struct {
 // a column of t; an Any is (a OR b) and FALSE for none, an All is (a AND b) and TRUE for none; an Exists is
 // EXISTS (SELECT 1 FROM <table> e WHERE e.<ref> = <outer>.id AND <live> AND ...), the live rows only, with its own filters; an Exists with no
 // ref has no join, and an Outer in it is e.<field> <op> <outer>.<name>. A comparison with an expression is exprCond.
-func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg func(any) string, n *int, inTree bool) ([]string, error) {
+func (s *Store) conds(t *table, alias string, up outerRef, fs []model.Where, arg func(any) string, n *laterals, inTree bool) ([]string, error) {
 	var out []string
 	for _, f := range fs {
 		if f.Left != nil || model.HasExpr(f.Value) {
@@ -173,8 +173,8 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if !q.IncludeDeleted {
 		where = append(where, model.LiveSQL)
 	}
-	n := 0
-	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, &n, false)
+	n := hoisting(q.Filters)
+	parts, err := tx.s.conds(t, "", outerRef{root: t}, q.Filters, arg, n, false)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 		}
 		where = append(where, fmt.Sprintf(`("%s", "id") %s (%s, %s)`, q.SortField, after, arg(v), arg(id)))
 	}
-	sql := t.sel
+	sql := t.sel + n.joins.String()
 	if len(where) > 0 {
 		sql += " WHERE " + strings.Join(where, " AND ")
 	}

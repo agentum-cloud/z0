@@ -135,8 +135,24 @@ func (w *listWorld) in(what, inputs, field, list string, rec model.Record, want 
 				return err
 			}
 			q.Filters = []model.Where{{Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All}, f}}}
-			no, err = tx.List("item", q)
-			return err
+			if no, err = tx.List("item", q); err != nil {
+				return err
+			}
+			// the same filter twice: every list is read twice, so computed once
+			for _, c := range []struct {
+				f    model.Where
+				want []model.Record
+			}{{f, yes}, {q.Filters[0], no}} {
+				q.Filters = []model.Where{c.f, c.f}
+				got, err := tx.List("item", q)
+				if err != nil {
+					return err
+				}
+				if !slices.EqualFunc(got, c.want, func(a, b model.Record) bool { return a["id"] == b["id"] }) {
+					w.t.Errorf("%s: read twice the list is %v, read once %v", what, got, c.want)
+				}
+			}
+			return nil
 		})
 		if err != nil {
 			w.t.Fatalf("%s %s: %v", what, op, err)
@@ -314,12 +330,17 @@ func valuesKinds(w *listWorld) {
 				}
 			}
 			q := newest()
-			q.Filters = []model.Where{f}
-			got, err := tx.List("item", q)
-			if len(got) != 1 || got[0]["id"] != hit["id"] {
-				w.t.Errorf("%s: the list is %v", field, got)
+			for _, filters := range [][]model.Where{{f}, {f, f}} { // twice, the list is computed once
+				q.Filters = filters
+				got, err := tx.List("item", q)
+				if err != nil {
+					return err
+				}
+				if len(got) != 1 || got[0]["id"] != hit["id"] {
+					w.t.Errorf("%s: the list of %d is %v", field, len(filters), got)
+				}
 			}
-			return err
+			return nil
 		})
 		if err != nil {
 			w.t.Fatalf("%s: %v", field, err)

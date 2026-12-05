@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // pc is one expected fault: the pointer and the code.
@@ -265,8 +267,9 @@ func TestHostileDocuments(t *testing.T) {
 	if len(got) > maxFaults || len(got) == 0 {
 		t.Errorf("a repeated member: %d faults", len(got))
 	}
-	many := `{"all":[` + strings.Repeat(`{"field":"a","eq":1},`, 70) + `{"field":"a","eq":1}]}`
-	if got := faultsOf(parseErr(many)); !slices.Equal(got, []pc{{"/all/63", FaultTooManyNodes}}) && !hasCode(got, FaultTooManyNodes) {
+	// a list holds MaxIn conditions at most, so the nodes past the bound are in two of them
+	half := `{"all":[` + strings.Repeat(`{"field":"a","eq":1},`, model.MaxIn-1) + `{"field":"a","eq":1}]}`
+	if got := faultsOf(parseErr(`{"all":[` + half + `,` + half + `]}`)); !hasCode(got, FaultTooManyNodes) {
 		t.Errorf("too many nodes: %v", got)
 	}
 	arr := `{"field":"a","in":[` + strings.Repeat(`1,`, 100000) + `1]}`

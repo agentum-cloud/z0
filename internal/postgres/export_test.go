@@ -34,3 +34,21 @@ func (s *Store) ViewForTest(ctx context.Context, fn func(tx pgx.Tx) error) error
 
 // QuoteLiteralForTest is quoteLiteral.
 func QuoteLiteralForTest(s string) string { return quoteLiteral(s) }
+
+// ListSQLForTest is the statement List runs for q inside tx, and its parameters.
+func (s *Store) ListSQLForTest(ctx context.Context, tx pgx.Tx, resource string, q model.Query) (string, []any, error) {
+	r := &recorder{db: tx}
+	_, err := (&pgTx{ctx: ctx, s: s, q: r}).List(resource, q)
+	return r.sql, r.args, err
+}
+
+type recorder struct {
+	db
+	sql  string
+	args []any
+}
+
+func (r *recorder) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	r.sql, r.args = sql, args
+	return r.db.Query(ctx, sql, args...)
+}

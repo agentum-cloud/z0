@@ -18,8 +18,7 @@ import (
 // Aggregate asks the database the same SQL a list inlines. The filters name no record judged: the caller has bound it.
 func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []model.Where) (string, bool, error) {
 	var args []any
-	n := 0
-	v, _, err := t.s.aggregate(&model.Expr{Op: model.ExprAgg, Resource: resource, Agg: g, Field: field, Where: filters}, nil, params(&args), &n)
+	v, _, err := t.s.aggregate(&model.Expr{Op: model.ExprAgg, Resource: resource, Agg: g, Field: field, Where: filters}, nil, params(&args), &laterals{})
 	if err != nil {
 		return "", false, err
 	}
@@ -33,8 +32,7 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 // Members asks the database for the list a filter inlines. e names no record judged: the caller has bound it.
 func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 	var args []any
-	n := 0
-	q, ok, err := t.s.members(e, nil, params(&args), &n)
+	q, ok, err := t.s.members(e, nil, params(&args), &laterals{})
 	if err != nil {
 		return nil, false, err
 	}
@@ -53,7 +51,7 @@ func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 }
 
 // exprCond is the SQL of a comparison with an expression on either side; a nil Left tests the column Field of t, named by alias.
-func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg func(any) string, n *int, inTree bool) (string, error) {
+func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg func(any) string, n *laterals, inTree bool) (string, error) {
 	cannot := fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)
 	null := f.Cmp == model.IsNull || f.Cmp == model.NotNull
 	base, neg := f.Cmp.Base()
@@ -131,9 +129,9 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 
 // expr is e as SQL: v its value, one operand that a cast or an operator may follow, and ok the condition that it can be computed. root is
 // the table of the record judged. Every parameter of ok is one of v too, so v may be used alone.
-// ponytail: an input is inlined at each use, and a CASE or a division writes it again; the bounds of a tree (MaxScopeNodes, MaxScopeExists)
-// are the only limit, and a text past PostgreSQL's 65535 parameters is an error (nothing listed). A CTE for each input if it is met.
-func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *int) (v, ok string, err error) {
+// An aggregate or a list read in two places or more is a lateral (see laterals); a CASE or a division still writes an operand again,
+// with the same parameters. The bounds of a tree (MaxScopeNodes, MaxScopeAggregates) keep a statement under 65535 parameters.
+func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok string, err error) {
 	switch e.Op {
 	case model.ExprFail:
 		return "NULL", "FALSE", nil
@@ -179,6 +177,58 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *int) (
 	return "", "", fmt.Errorf("postgres: cannot compute %q", e.Op)
 }
 
+// laterals is what one statement shares: the number of its last alias, the reads (by Canon) to compute once, and their joins.
+type laterals struct {
+	n     int
+	hoist map[string]bool
+	names map[string]string
+	joins strings.Builder
+}
+
+// hoisting is the laterals of a list: every aggregate and list that ws read in two places or more, correlated or not (a copy takes its
+// parameters again, past the bound of a scope). What is inside a read met again is not counted twice: it is compiled with the first.
+func hoisting(ws []model.Where) *laterals {
+	l := &laterals{hoist: map[string]bool{}, names: map[string]string{}}
+	seen := map[string]bool{}
+	model.WalkExprs(ws, func(e *model.Expr) bool {
+		if !e.Read() {
+			return true
+		}
+		key := e.Canon()
+		if key == "" || !seen[key] {
+			seen[key] = true
+			return true
+		}
+		l.hoist[key] = true
+		return false
+	})
+	return l
+}
+
+// read is the value v and the condition ok of the read e, as build writes them. A hoisted one is the columns of a lateral made at its
+// first use, after the laterals it reads: one row for each record (no FROM; OFFSET 0 keeps PostgreSQL from writing it back into each
+// use), Cond3 lateral_agrees. The names hold a space, which no table or field does.
+func (l *laterals) read(e *model.Expr, build func() (v, ok string, err error)) (v, ok string, err error) {
+	var key string
+	if len(l.hoist) > 0 {
+		key = e.Canon()
+	}
+	if !l.hoist[key] {
+		return build()
+	}
+	name := l.names[key]
+	if name == "" {
+		if v, ok, err = build(); err != nil {
+			return "", "", err
+		}
+		l.n++
+		name = fmt.Sprintf(`"in %d"`, l.n)
+		l.names[key] = name
+		l.joins.WriteString(" CROSS JOIN LATERAL (SELECT " + v + ` AS "in v", ` + ok + ` AS "in ok" OFFSET 0) AS ` + name)
+	}
+	return name + `."in v"`, name + `."in ok"`, nil
+}
+
 // both is a AND b.
 func both(a, b string) string {
 	switch {
@@ -198,9 +248,9 @@ func both(a, b string) string {
 // IS NULL too, and under an empty column of the record judged every record is read.
 // ponytail: a where with no such conjunct (a range, `in`, an `any`) is still read whole for each record judged, and
 // under SERIALIZABLE that read conflicts with any write of the table. Narrow by `in` too if it is met.
-func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) string, n *int) (a, from, guard string, err error) {
-	*n++
-	a = fmt.Sprintf("e%d", *n)
+func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) string, n *laterals) (a, from, guard string, err error) {
+	n.n++
+	a = fmt.Sprintf("e%d", n.n)
 	where := conjuncts(ws)
 	parts, err := s.conds(t, a, outerRef{root: root}, where, arg, n, true)
 	if err != nil {
@@ -234,7 +284,11 @@ func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) s
 }
 
 // aggregate is expr of an aggregate: a subquery on the records of its resource. It can be computed only if the guard of records holds.
-func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *int) (v, ok string, err error) {
+func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok string, err error) {
+	return n.read(e, func() (string, string, error) { return s.subquery(e, root, arg, n) })
+}
+
+func (s *Store) subquery(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok string, err error) {
 	t, err := s.table(e.Resource)
 	if err != nil {
 		return "", "", err
@@ -274,9 +328,21 @@ func (s *Store) aggregate(e *model.Expr, root *table, arg func(any) string, n *i
 
 // members is a values or path list as SQL (Cond3 SQ): q the subquery of its members, no NULL among them, and ok the condition that the
 // list can be computed. Over a list that cannot, q says nothing: it is never read as the empty one.
-// ponytail: a path is a recursive query run again at each use and for each row listed, about 0.1 ms a row inside an aggregate; a join
+// ponytail: a path is a recursive query run again for each row listed, about 0.1 ms a row inside an aggregate; a join
 // resource needs an index on its key column (declare Filter on the edge), else each step reads the whole table.
-func (s *Store) members(e *model.Expr, root *table, arg func(any) string, n *int) (q, ok string, err error) {
+func (s *Store) members(e *model.Expr, root *table, arg func(any) string, n *laterals) (q, ok string, err error) {
+	if !n.hoist[e.Canon()] {
+		return s.memberQuery(e, root, arg, n)
+	}
+	// in a lateral a list is an array, never NULL (over no member it is '{}'), read by its members (Cond3 SQ.outerL)
+	v, ok, err := n.read(e, func() (string, string, error) {
+		q, ok, err := s.memberQuery(e, root, arg, n)
+		return "ARRAY(" + q + ")", ok, err
+	})
+	return "SELECT unnest(" + v + ")", ok, err
+}
+
+func (s *Store) memberQuery(e *model.Expr, root *table, arg func(any) string, n *laterals) (q, ok string, err error) {
 	t, err := s.table(e.Resource)
 	if err != nil {
 		return "", "", err
@@ -316,8 +382,8 @@ func (s *Store) members(e *model.Expr, root *table, arg func(any) string, n *int
 		if err != nil {
 			return "", "", err
 		}
-		*n++
-		up := fmt.Sprintf(`"up %d"`, *n) // the space: no table is named so, the walked one included
+		n.n++
+		up := fmt.Sprintf(`"up %d"`, n.n) // the space: no table is named so, the walked one included
 		// UNION, never UNION ALL: that is what stops a cycle (Path.path_stops)
 		return "WITH RECURSIVE " + up + "(id) AS (SELECT x FROM (" + seeds + ") t(x) WHERE x IS NOT NULL UNION SELECT p.\"" + e.Field +
 			"\" FROM " + t.name + " AS p JOIN " + up + " ON p.\"" + key + "\" = " + up + ".id WHERE p.\"" + e.Field + "\" IS NOT NULL" + live +

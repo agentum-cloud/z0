@@ -107,8 +107,8 @@ func Gt(field string, v any) Filter { return model.CondCmp(field, model.Gt, v) }
 func Gte(field string, v any) Filter { return model.CondCmp(field, model.Gte, v) }
 
 // Any is the filter that at least one of fs holds (an OR); with none it holds for no record. It nests with [All]:
-// the tree of a scope has at most 4 levels, 64 conditions and 8 aggregates, and a rule that returns a larger one is refused (403,
-// logged once). There is no Not: a scope says what is allowed, never what is not.
+// the tree of a scope has at most 4 levels, 327 conditions and 8 aggregates (an aggregate or a list read in several places is
+// counted once), and a rule that returns a larger one is refused (403, logged once). There is no Not: a scope says what is allowed, never what is not.
 func Any(fs ...Filter) Filter { return model.CondAny(fs...) }
 
 // All is the filter that every one of fs holds (an AND); with none it holds for every record. It is the AND inside an [Any]: a

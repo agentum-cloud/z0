@@ -283,8 +283,40 @@ func (r Resource) Scope(conds []Cond) ([]Where, error) {
 // scopeSize is what a tree has used of its bounds.
 type scopeSize struct {
 	nodes, aggs int
-	root        *Resource // the record judged, which an ExprOuter reads at any depth
-	deny        bool      // inside the deny side of an Unless, which reads no data and does not nest
+	root        *Resource       // the record judged, which an ExprOuter reads at any depth
+	deny        bool            // inside the deny side of an Unless, which reads no data and does not nest
+	seen        map[string]bool // the Canon of every aggregate and list counted
+}
+
+// add counts nodes conditions and aggs aggregates of the tree against its bounds.
+func (size *scopeSize) add(nodes, aggs int) error {
+	size.nodes, size.aggs = size.nodes+nodes, size.aggs+aggs
+	switch {
+	case size.nodes > MaxScopeNodes:
+		return fmt.Errorf("the scope of %s has a tree of more than %d conditions", size.root.Name, MaxScopeNodes)
+	case size.aggs > MaxScopeAggregates:
+		return fmt.Errorf("the scope of %s has more than %d aggregates", size.root.Name, MaxScopeAggregates)
+	}
+	return nil
+}
+
+// once is an aggregate or a list checked by build with a count of its own, which the tree's takes only the first time its Canon is met.
+func (size *scopeSize) once(build func(*scopeSize) (*Expr, error)) (*Expr, error) {
+	if size.seen == nil {
+		size.seen = map[string]bool{}
+	}
+	own := &scopeSize{root: size.root, deny: size.deny, seen: size.seen}
+	out, err := build(own)
+	if err != nil {
+		return nil, err
+	}
+	if key := out.Canon(); key != "" {
+		if size.seen[key] {
+			return out, nil
+		}
+		size.seen[key] = true
+	}
+	return out, size.add(own.nodes, own.aggs)
 }
 
 func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, error) {
@@ -292,8 +324,8 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 	for _, c := range conds {
 		node := c.op == Any || c.op == All || c.op == Unless
 		if node || depth > 0 { // the conditions of a tree are counted; the filters of a flat AND, as before, are not
-			if size.nodes++; size.nodes > MaxScopeNodes {
-				return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
+			if err := size.add(1, 0); err != nil {
+				return nil, err
 			}
 		}
 		if c.left != nil || slices.ContainsFunc(c.vals, HasExpr) {
@@ -463,12 +495,57 @@ func recordValue(t Type, v any) (any, bool) {
 // the engine uses this for the record it has in hand. An Exists asks tx, so tx may be nil only for filters that have none; the answer is
 // that of a List with the same filters, deleted records out.
 func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
+	if tx != nil { // one judgement of one record asks each read once
+		tx = &askOnce{Tx: tx, aggs: map[string]aggAnswer{}, lists: map[string]listAnswer{}}
+	}
 	for _, f := range fs {
 		if t, err := Eval(tx, f, rec); err != nil || t != TriTrue {
 			return false, err
 		}
 	}
 	return true, nil
+}
+
+// askOnce is the Tx of one judgement: an aggregate or a list asked again, by the same Canon once the record is bound in it, is answered
+// from the first time.
+type askOnce struct {
+	Tx
+	aggs  map[string]aggAnswer
+	lists map[string]listAnswer
+}
+
+type aggAnswer struct {
+	v  string
+	ok bool
+}
+
+type listAnswer struct {
+	v  []any
+	ok bool
+}
+
+func (t *askOnce) Aggregate(resource string, g Agg, field string, filters []Where) (string, bool, error) {
+	key := (&Expr{Op: ExprAgg, Resource: resource, Agg: g, Field: field, Where: filters}).Canon()
+	if a, done := t.aggs[key]; done {
+		return a.v, a.ok, nil
+	}
+	v, ok, err := t.Tx.Aggregate(resource, g, field, filters)
+	if err == nil && key != "" {
+		t.aggs[key] = aggAnswer{v, ok}
+	}
+	return v, ok, err
+}
+
+func (t *askOnce) Members(e *Expr) ([]any, bool, error) {
+	key := e.Canon()
+	if a, done := t.lists[key]; done {
+		return a.v, a.ok, nil
+	}
+	v, ok, err := t.Tx.Members(e)
+	if err == nil && key != "" {
+		t.lists[key] = listAnswer{v, ok}
+	}
+	return v, ok, err
 }
 
 // Tri is a three-valued answer, as SQL's, in the order Kleene's logic gives: an Any is the greatest of its parts, an All the least.

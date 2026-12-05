@@ -4,12 +4,14 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"slices"
 	"strconv"
+	"unicode/utf8"
 )
 
 // ExprOp is the kind of an Expr.
@@ -76,6 +78,50 @@ func (e *Expr) MarshalJSON() ([]byte, error) {
 		Res   string  `json:"res,omitempty"`
 		Where []wire  `json:"where,omitempty"`
 	}{e.Op, Types[e.Type].Name, e.Value, e.Field, e.Key, e.Args, e.Agg, e.Resource, digestWire(e.Where)})
+}
+
+// Canon is the canonical encoding of a checked or bound e: two with one Canon are one value on one record in one snapshot, so an
+// aggregate or a list is counted, asked and compiled once for it. "" is never shared: an encoding that would not tell two values apart
+// (a string that is not UTF-8 is written as U+FFFD).
+func (e *Expr) Canon() string {
+	b, err := json.Marshal(e)
+	if err != nil || bytes.Contains(b, []byte(`\ufffd`)) || bytes.ContainsRune(b, utf8.RuneError) { // escaped or written, by the version of json
+		return ""
+	}
+	return string(b)
+}
+
+// Read says e is a read of records: an aggregate or one of the two lists.
+func (e *Expr) Read() bool { return e.Op == ExprAgg || e.IsList() }
+
+// WalkExprs calls f on every *Expr of ws, at any depth, each before what is inside it; false skips the inside.
+func WalkExprs(ws []Where, f func(*Expr) bool) {
+	var expr func(e *Expr)
+	var value func(v any)
+	expr = func(e *Expr) {
+		if e == nil || !f(e) {
+			return
+		}
+		for _, a := range e.Args {
+			expr(a)
+		}
+		WalkExprs(e.Where, f)
+	}
+	value = func(v any) {
+		switch x := v.(type) {
+		case *Expr:
+			expr(x)
+		case []any:
+			for _, y := range x {
+				value(y)
+			}
+		}
+	}
+	for _, w := range ws {
+		expr(w.Left)
+		value(w.Value)
+		WalkExprs(w.Sub, f)
+	}
 }
 
 // IsList says e is one of the two lists; nil is not.
@@ -437,13 +483,16 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 func (e *Expr) typed() bool { return e.Op != ExprFail && (e.Op != ExprLit || e.Value != nil) }
 
 // expr is e checked against r, the record judged, with the where of an aggregate turned into the filters of a Store. Every node counts
-// against the bound of the tree, an aggregate against that of aggregates: an expression used twice is counted twice.
+// against the bound of the tree, an aggregate against that of aggregates; an aggregate or a list met again, with all it reads, adds nothing.
 func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 	if e == nil {
 		return nil, fmt.Errorf("the scope of %s has no expression", r.Name)
 	}
-	if size.nodes++; size.nodes > MaxScopeNodes {
-		return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
+	if e.Op == ExprAgg {
+		return size.root.aggregate(e, size)
+	}
+	if err := size.add(1, 0); err != nil {
+		return nil, err
 	}
 	out := *e
 	out.Conds = nil
@@ -476,8 +525,6 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 			}
 			out.Args[i] = x
 		}
-	case ExprAgg:
-		return size.root.aggregate(e, size)
 	default:
 		return nil, fmt.Errorf("the scope of %s has an expression %q", r.Name, e.Op)
 	}
@@ -486,12 +533,16 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 
 // aggregate is expr of an aggregate, r being the record judged.
 func (r Resource) aggregate(e *Expr, size *scopeSize) (*Expr, error) {
+	return size.once(func(own *scopeSize) (*Expr, error) { return r.checkAggregate(e, own) })
+}
+
+func (r Resource) checkAggregate(e *Expr, size *scopeSize) (*Expr, error) {
 	t, ok := r.Peers[e.Resource]
 	if !ok {
 		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
 	}
-	if size.aggs++; size.aggs > MaxScopeAggregates {
-		return nil, fmt.Errorf("the scope of %s has more than %d aggregates", r.Name, MaxScopeAggregates)
+	if err := size.add(1, 1); err != nil {
+		return nil, err
 	}
 	switch {
 	case !slices.Contains(Aggs, e.Agg) || (e.Agg == AggCount) != (e.Field == ""):
@@ -525,15 +576,16 @@ func (r Resource) where(conds []Cond, size *scopeSize) ([]Where, error) {
 // list is expr of a list, which is read in two places only: the right of an in or not_in, and the from of a path. r is the record
 // judged. A list counts against the bound of aggregates.
 func (r Resource) list(e *Expr, size *scopeSize) (*Expr, error) {
-	if size.nodes++; size.nodes > MaxScopeNodes {
-		return nil, fmt.Errorf("the scope of %s has a tree of more than %d conditions", r.Name, MaxScopeNodes)
-	}
+	return size.once(func(own *scopeSize) (*Expr, error) { return r.checkList(e, own) })
+}
+
+func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {
 	t, ok := r.Peers[e.Resource]
 	if !ok {
 		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
 	}
-	if size.aggs++; size.aggs > MaxScopeAggregates {
-		return nil, fmt.Errorf("the scope of %s has more than %d aggregates", r.Name, MaxScopeAggregates)
+	if err := size.add(1, 1); err != nil {
+		return nil, err
 	}
 	t.Peers = r.Peers
 	if e.Op == ExprValues {

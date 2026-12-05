@@ -65,7 +65,7 @@ func TestUnlessRefusesAnUnlessOnTheDenySideAndCountsBothSides(t *testing.T) {
 		"depth in a deny":                    {CondUnless(a, nest(MaxScopeDepth)), "deeper"},
 		"depth at the bound":                 {CondUnless(nest(MaxScopeDepth-1), nest(MaxScopeDepth-1)), ""},
 		"a name that is no field, in a deny": {CondUnless(a, CondEq("nope", 1)), "not a field"},
-		"exists over the bound counts allow": {CondUnless(CondAny(slicesOf(MaxScopeAggregates+1, condExists("share", "doc_id"))...), a), "aggregates"},
+		"exists over the bound counts allow": {CondUnless(CondAny(sharesOfLevel(MaxScopeAggregates+1)...), a), "aggregates"},
 	} {
 		_, err := d.Scope([]Cond{c.cond})
 		switch {

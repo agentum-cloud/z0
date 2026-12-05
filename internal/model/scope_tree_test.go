@@ -44,6 +44,15 @@ func nest(n int) Cond {
 	return c
 }
 
+// sharesOfLevel is n conditions that each count the shares of another level: n different aggregates.
+func sharesOfLevel(n int) []Cond {
+	cs := make([]Cond, n)
+	for i := range cs {
+		cs[i] = condExists("share", "doc_id", CondEq("level", i))
+	}
+	return cs
+}
+
 func TestScopeOfATreeIsBoundedInDepthSizeAndAggregates(t *testing.T) {
 	d := treeApp()
 	many := func(n int) []Cond {
@@ -63,8 +72,8 @@ func TestScopeOfATreeIsBoundedInDepthSizeAndAggregates(t *testing.T) {
 		"nodes at the bound":          {[]Cond{CondAny(many(MaxScopeNodes - 1)...)}, ""},
 		"nodes over the bound":        {[]Cond{CondAny(many(MaxScopeNodes)...)}, "more than"}, // the Any is one more
 		"a flat AND beside a tree":    {append(many(100), CondAny(many(MaxScopeNodes-1)...)), ""},
-		"aggregates at the bound":     {[]Cond{CondAny(slicesOf(MaxScopeAggregates, condExists("share", "doc_id"))...)}, ""},
-		"aggregates over the bound":   {[]Cond{CondAny(slicesOf(MaxScopeAggregates+1, condExists("share", "doc_id"))...)}, "aggregates"},
+		"aggregates at the bound":     {[]Cond{CondAny(sharesOfLevel(MaxScopeAggregates)...)}, ""},
+		"aggregates over the bound":   {[]Cond{CondAny(sharesOfLevel(MaxScopeAggregates + 1)...)}, "aggregates"},
 		"an aggregate with a where":   {[]Cond{condExists("share", "doc_id", CondEq("level", 1))}, ""},
 		"unknown resource":            {[]Cond{condExists("nope", "doc_id")}, "not a resource"},
 		"unknown field":               {[]Cond{condExists("share", "nope")}, "not a field of share"},

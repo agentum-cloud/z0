@@ -80,11 +80,12 @@ func (c Cmp) Base() (row Cmp, neg bool) {
 
 // The bounds of a scope's tree (tuning, not promised): a flat OR of ANDs of the same rule grows past 65,000 terms against 52 nodes of
 // a tree, so a rule's tree is cut off at a depth and a size, and an aggregate is a read of the transaction (a write asks it of the record
-// in hand), so it is counted on its own.
+// in hand), so it is counted on its own. An aggregate or a list read in several places is counted once (Expr.Canon): it is asked and
+// compiled once. The size is what one statement can bind: 65,535 parameters, at most MaxIn for each node.
 const (
-	MaxScopeDepth      = 4  // nested Any, All and Unless
-	MaxScopeNodes      = 64 // every condition of the tree, leaves and nodes
-	MaxScopeAggregates = 8  // aggregates of the tree
+	MaxScopeDepth      = 4             // nested Any, All and Unless
+	MaxScopeNodes      = 65535 / MaxIn // every condition of the tree, leaves and nodes
+	MaxScopeAggregates = 8             // aggregates of the tree
 )
 
 // CmpInfo says what a Cmp means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of
