@@ -103,7 +103,7 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		name := z0.ResourceName(s) // the name of its operations: no second naming rule
 		rows, ok := byRes[name]
 		if !ok {
-			return nil, fmt.Errorf("policy: the resource of %s is not among the operations of the schemas", name)
+			return nil, fmt.Errorf("policy: the resource of %T is not among the operations of the schemas", s)
 		}
 		r := Resource{Name: name, Fields: map[string]Field{}, Actions: []string{"read"}}
 		if w, ok := any(s).(interface{ Writers() bool }); ok {

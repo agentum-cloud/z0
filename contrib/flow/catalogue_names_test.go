@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -35,5 +36,17 @@ func TestCatalogueNamesResourcesAsCoreDoes(t *testing.T) {
 		if len(c.fields[n]) == 0 {
 			t.Fatalf("no fields under %q: %v", n, c.fields)
 		}
+	}
+}
+
+// FLOWRun is core's flow_run, the module's FlowRun: the clash check of Schemas compares core names, not the spellings of a regex.
+type FLOWRun struct{ z0.Schema }
+
+func (FLOWRun) Fields() []z0.Field { return []z0.Field{z0.String("label")} }
+
+func TestSchemasRefusesAClashOfCoreNames(t *testing.T) {
+	_, err := Schemas([]z0.Interface{FLOWRun{}})
+	if err == nil || !strings.Contains(err.Error(), "flow_run") || !strings.Contains(err.Error(), "clash") {
+		t.Fatalf("want a clash on flow_run, got %v", err)
 	}
 }
