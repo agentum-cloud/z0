@@ -127,9 +127,7 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 		if w, ok := any(s).(interface{ Writers() bool }); ok {
 			r.Writers = w.Writers()
 		}
-		if t == reflect.TypeOf(Decision{}) { // POST /decisions/{id}/evaluate is no generated operation, and a row names it
-			r.Actions, r.Scopes = append(r.Actions, "evaluate"), append(r.Scopes, "decisions:evaluate")
-		}
+		plural := ""
 		enums := map[string][]string{}
 		required := map[string]bool{}
 		for _, o := range rows {
@@ -140,6 +138,7 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 				r.Scopes = append(r.Scopes, o.Scope)
 			}
 			if o.Name == "get" {
+				plural, _, _ = strings.Cut(o.Scope, ":")
 				var sch struct {
 					Properties map[string]struct {
 						Enum   []string `json:"enum"`
@@ -159,6 +158,12 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 						r.Fields[k] = Field{Name: k, Kind: "ref", System: k == "id", Required: k == "id"}
 					}
 				}
+			}
+		}
+		// a declared action is no generated operation (POST /decisions/{id}/evaluate), and a row names it
+		if a, ok := any(s).(interface{ ScopeActions() []string }); ok {
+			for _, action := range a.ScopeActions() {
+				r.Actions, r.Scopes = append(r.Actions, action), append(r.Scopes, plural+":"+action)
 			}
 		}
 		for _, k := range []string{"created_at", "updated_at"} {

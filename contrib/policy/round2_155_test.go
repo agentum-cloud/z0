@@ -6,8 +6,11 @@ package policy
 import (
 	"bytes"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // A caller with no right to create a version or an approval gets the rule's refusal, whatever the records the hook would have read say.
@@ -82,3 +85,22 @@ func TestSlotKindsAreTheFactsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A declared action is in the catalogue with its scope for every schema, not for Decision alone.
+func TestCatalogueReadsScopeActions(t *testing.T) {
+	cat, err := NewCatalogue([]z0.Interface{Printed{}, Decision{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for resource, action := range map[string]string{"printed": "print", "decision": "evaluate"} {
+		r := cat[resource]
+		if !slices.Contains(r.Actions, action) || !slices.Contains(r.Scopes, map[string]string{"printed": "printeds", "decision": "decisions"}[resource]+":"+action) {
+			t.Errorf("%s: actions %v, scopes %v, want %s", resource, r.Actions, r.Scopes, action)
+		}
+	}
+}
+
+type Printed struct{ z0.Schema }
+
+func (Printed) Fields() []z0.Field     { return []z0.Field{z0.String("title")} }
+func (Printed) ScopeActions() []string { return []string{"print"} }
