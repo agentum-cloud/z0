@@ -409,6 +409,8 @@ func (r Resource) fieldType(name string) (t Type, enum, ok bool) {
 		return Ref, false, true
 	case "created_at", "updated_at":
 		return Time, false, true
+	case "version": // an approval is bound to the content its approver saw: a count asks the version of the record approved
+		return Int, false, true
 	}
 	if IsStamp(name) { // stamped from the principal, never from the client
 		return String, false, true

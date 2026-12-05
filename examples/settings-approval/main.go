@@ -1,5 +1,5 @@
-// Command settings-approval serves the settings module under the policy engine: who proposes, confirms and reads a setting is data
-// (policy/seed.json, put in force at the first start), and the list of the high-impact keys is a member of that data.
+// Command settings-approval serves the settings module under the policy engine: who writes, proposes, approves, confirms and reads a
+// setting is data (policy/seed.json, the decision tables put in force at the first start), and so is the list of the keys that need approval.
 package main
 
 import (
@@ -12,28 +12,27 @@ import (
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
-// The settings of the app. Under the engine the document in force lists the keys a person must confirm (high_impact) and may only ADD to the
-// Go flag HighImpact: shop.api.page is high impact because policy/seed.json says so, shop.api.burst because its declaration does (the document
-// does not list it, and cannot lower it).
+// The settings of the app. Which of them a client may not write directly is the row "needs-approval" of policy/seed.json: shop.api.page and
+// shop.api.burst. Their value changes only by a proposal that a confirm applies once an approval of the version confirmed is counted.
 var (
 	page  = &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: 100, Live: true}
-	burst = &z0.Setting[int]{Key: "shop.api.burst", Default: 5, Min: 1, Max: 50, Live: true, HighImpact: true}
+	burst = &z0.Setting[int]{Key: "shop.api.burst", Default: 5, Min: 1, Max: 50, Live: true}
 	limit = &z0.Setting[int]{Key: "shop.api.max", Default: 50, Min: 1, Max: 500, Live: true}
 	hosts = &z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", "hosts-b-secret"}, Live: true, Redacted: true}
 )
 
-// keys are the keys the document may list: a typo in high_impact would leave a key not high impact, so the catalogue checks them.
-var keys = []string{"shop.api.page", "shop.api.burst", "shop.api.max", "shop.net.hosts"}
-
 // scopes are the scopes the rows of policy/seed.json test.
 var scopes = []string{"settings:read", "settings:update", "settings:reveal"}
 
-func schemas() ([]z0.Interface, error) {
-	return policy.Schemas([]z0.Interface{settings.Setting{}}, policy.WithScopes(scopes...), policy.WithSettingKeys(keys...))
+// engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
+// decisions themselves, which the owners manage.
+func engine() ([]z0.Interface, []z0.Option, error) {
+	return policy.Decisions([]z0.Interface{settings.Setting{}, settings.SettingApproval{}}, policy.WithScopes(scopes...),
+		policy.WithOwners("alice", "bob"), policy.WithSeedFile("policy/seed.json"))
 }
 
 func main() {
-	all, err := schemas()
+	all, opts, err := engine()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -41,10 +40,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "settings-approval: the policy is read from policy/seed.json at the first start, which the memory store does not run: use PostgreSQL (DATABASE_URL)")
 		os.Exit(2)
 	}
-	z0.Run(all, options()...)
+	z0.Run(all, options(opts)...)
 }
 
-// options is the engine, the settings module with the three settings, and the trial login.
-func options() []z0.Option {
-	return append(append(policy.Options(policy.WithPopulation(people)), settings.Options()...), z0.WithSettings(page, burst, limit, hosts), z0.WithAuth(audience, trialVerify, "https://idp.invalid"))
+// options is the engine, the settings module with the settings, and the trial login.
+func options(engine []z0.Option) []z0.Option {
+	return append(append(engine, settings.Options()...), z0.WithSettings(page, burst, limit, hosts), z0.WithAuth(audience, trialVerify, "https://idp.invalid"))
 }

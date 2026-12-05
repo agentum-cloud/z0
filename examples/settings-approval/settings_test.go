@@ -27,11 +27,11 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	database(t)
-	all, err := schemas()
+	all, opts, err := engine()
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(all, options()...)
+	app, err := z0.New(all, options(opts)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +82,46 @@ func (g *rig) set(tok, key, value string) (int, map[string]any) {
 	return code, m
 }
 
+// propose has tok propose value for key and answers the status and the record.
+func (g *rig) propose(tok, key, value string) (int, map[string]any) {
+	g.t.Helper()
+	code, body, _ := g.do(tok, "POST", "/settings", fmt.Sprintf(`{"key":%q,"proposal":"set","proposed_value":%q}`, key, value))
+	var m map[string]any
+	_ = json.Unmarshal([]byte(body), &m)
+	return code, m
+}
+
+// get is the record at path as alice reads it.
+func (g *rig) get(path string) map[string]any {
+	g.t.Helper()
+	_, body, _ := g.do("alice", "GET", path, "")
+	var m map[string]any
+	_ = json.Unmarshal([]byte(body), &m)
+	return m
+}
+
+// version is the version of the setting id now.
+func (g *rig) version(id string) int {
+	g.t.Helper()
+	v, _ := g.get("/settings/" + id)["version"].(float64)
+	return int(v)
+}
+
+// approve has tok approve version v of the setting id.
+func (g *rig) approve(tok, id string, v int) (int, string) {
+	g.t.Helper()
+	code, body, _ := g.do(tok, "POST", "/setting_approvals", fmt.Sprintf(`{"setting_id":%q,"record_version":%d}`, id, v))
+	return code, body
+}
+
+// mustApprove is an approval of the version in force that has to be accepted.
+func (g *rig) mustApprove(tok, id string) {
+	g.t.Helper()
+	if c, b := g.approve(tok, id, g.version(id)); c != 201 {
+		g.t.Fatalf("%s approves: %d %s", tok, c, b)
+	}
+}
+
 // patch is a write to a record with the ETag it has.
 func (g *rig) patch(tok, id, body string) int {
 	g.t.Helper()
@@ -104,14 +144,14 @@ func (g *rig) state(id string) (proposal, value string) {
 	return
 }
 
-// A low-impact key applies at once; a key the document lists as high impact is a proposal that a person other than who proposed it confirms
-// (the seed's meta rows say four eyes, and only a person).
+// A key no row lists applies at once; a listed key is a proposal that a person other than who proposed it approves and confirms (the rows
+// of the seed say four eyes, and only a person).
 func TestAHighImpactProposalIsConfirmedByASecondPerson(t *testing.T) {
 	g := newRig(t)
 	if code, m := g.set("alice", "shop.api.max", "100"); code != 201 || m["proposal"] != "none" || m["status"] != "active" {
 		t.Fatalf("a key that is not high impact: %d %v", code, m)
 	}
-	code, m := g.set("alice", "shop.api.page", "30")
+	code, m := g.propose("alice", "shop.api.page", "30")
 	if code != 201 || m["proposal"] != "set" || m["status"] == "active" {
 		t.Fatalf("a high-impact key: %d %v", code, m)
 	}
@@ -125,6 +165,7 @@ func TestAHighImpactProposalIsConfirmedByASecondPerson(t *testing.T) {
 	if p, v := g.state(id); p != "set" || v == "30" {
 		t.Fatalf("applied before it was confirmed: %s %q", p, v)
 	}
+	g.mustApprove("bob", id)
 	if c := g.confirm("bob", id, "30"); c != 200 {
 		t.Fatalf("a second person confirms: %d", c)
 	}
@@ -133,19 +174,11 @@ func TestAHighImpactProposalIsConfirmedByASecondPerson(t *testing.T) {
 	}
 }
 
-// The document only adds high-impact keys: shop.api.burst is high impact by its declaration and is not in the document, and stays a proposal.
-func TestTheDocumentCannotLowerWhatTheDeclarationSaysHighImpact(t *testing.T) {
-	g := newRig(t)
-	if code, m := g.set("alice", "shop.api.burst", "9"); code != 201 || m["proposal"] != "set" || m["status"] == "active" {
-		t.Fatalf("a key the declaration makes high impact and the document omits: %d %v", code, m)
-	}
-}
-
 // An AI proposes and a person confirms; the agent never confirms or rejects, alone or through a person's name, and the person who stands behind it
 // does not count as a second one.
 func TestAnAgentProposesAndAPersonConfirms(t *testing.T) {
 	g := newRig(t)
-	code, m := g.set("bot", "shop.api.page", "40")
+	code, m := g.propose("bot", "shop.api.page", "40")
 	if code != 201 || m["proposal"] != "set" {
 		t.Fatalf("the agent proposes: %d %v", code, m)
 	}
@@ -156,6 +189,10 @@ func TestAnAgentProposesAndAPersonConfirms(t *testing.T) {
 	if c := g.confirm("viabot", id, "40"); c != 403 { // alice through the agent that proposed is not a second party
 		t.Errorf("a person through the agent that proposed confirms: %d", c)
 	}
+	if c, b := g.approve("bot", id, g.version(id)); c != 403 {
+		t.Errorf("an agent approves: %d %s", c, b)
+	}
+	g.mustApprove("alice", id)
 	if c := g.confirm("alice", id, "40"); c != 200 {
 		t.Fatalf("a person confirms: %d", c)
 	}
