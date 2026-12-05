@@ -77,6 +77,8 @@ func specimenType(r model.Resource, name string) (model.Type, bool) {
 	switch name {
 	case "id":
 		return model.Ref, true
+	case "version":
+		return model.Int, true
 	case "created_at", "updated_at":
 		return model.Time, true
 	case "created_by", "updated_by", "created_kind", "created_via":
