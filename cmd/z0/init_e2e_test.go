@@ -90,8 +90,8 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 	}
 	const pkg = "github.com/agentum-cloud/z0"
 	gomod := fmt.Sprintf("module example.com/shop\n\ngo 1.27\n\nrequire (\n\t%s v0.0.0\n\t%s/contrib/policy v0.0.0\n)\n\nreplace %s => %s\n\nreplace %s/contrib/policy => %s/contrib/policy\n", pkg, pkg, pkg, root, pkg, root)
-	// go run needs the dependencies of the policy module in go.mod: a file that imports it lets tidy add them, and goes before init.
-	stub := "package main\n\nimport _ \"" + pkg + "/contrib/policy/cmd/z0policy\"\n\nfunc main() {}\n"
+	// the built app needs the dependencies of the policy module in go.mod: a file that imports it lets tidy add them, and goes before init.
+	stub := "package main\n\nimport _ \"" + pkg + "/contrib/policy\"\n\nfunc main() {}\n"
 	for name, content := range map[string]string{"go.mod": gomod, "go.sum": string(sum), "stub.go": stub} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
