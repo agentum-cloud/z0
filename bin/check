@@ -46,7 +46,14 @@ step() { now=$(date +%s); [ -z "$cur" ] || echo "  $cur: $((now - since))s"; cur
 trap 'step ""; echo "bin/check: $(($(date +%s) - t0))s in all"' EXIT
 if [ -n "$pkg" ]; then
 	[ -d "$pkg" ] || { echo "bin/check --pkg: $pkg is not a directory of this tree"; exit 2; }
-	pkg=${pkg%/}; m=$pkg
+	# resolve it against the tree: a directory outside it (or above it) has no go.mod of the tree to find
+	top=$(pwd -P); pkg=$(cd "$pkg" && pwd -P)
+	case $pkg in
+	"$top") pkg=. ;;
+	"$top"/*) pkg=${pkg#"$top"/} ;;
+	*) echo "bin/check --pkg: $pkg is outside the tree $top"; exit 2 ;;
+	esac
+	m=$pkg
 	until [ -f "$m/go.mod" ]; do m=$(dirname "$m"); done
 	if [ "$pkg" = "$m" ] && [ "$pkg" != . ]; then rel=./...; elif [ "$m" = . ]; then rel=./${pkg#./}; else rel=./${pkg#"$m"/}; fi
 	step "gofmt $pkg";          test -z "$(gofmt -l "$pkg")" || { gofmt -l "$pkg"; exit 1; }

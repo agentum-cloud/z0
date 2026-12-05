@@ -4,11 +4,13 @@
 package repo
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // stubGo stands for the go command of bin/check: `go env` names a directory, `go run ./internal/affected` prints the plan the test
@@ -23,6 +25,130 @@ esac
 exit 0
 `
 
+// gateModules are the nested modules of the tree that bin/check vets, lints or tests.
+const gateModules = "contrib/oidc contrib/identity contrib/settings contrib/storage-s3 contrib/policy contrib/flow examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/flow examples/memberships examples/relations examples/settings-approval"
+
+// stubLog is every tool of bin/check in the full-gate test: it logs "<tool> <directory relative to the tree, . for the root> <arguments>".
+const stubLog = `#!/bin/sh
+p=$(pwd); p=${p#"$ROOT"}; p=${p#/}
+echo "$(basename "$0") ${p:-.} $*" >>"$LOG.calls"
+[ "$(basename "$0") $1" != "go env" ] || echo "$STUBS"
+exit 0
+`
+
+// TestFullGateRunsEveryStep runs the real bin/check with no flag against stubs that log each call: the full gate must vet, lint and
+// test the root and each of the 14 nested modules, run deadcode, the licences and both scans, once each. A later edit of the module
+// list or of a step that drops one from the full gate fails here.
+func TestFullGateRunsEveryStep(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, stubs := t.TempDir(), t.TempDir()
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(base, name, body string) {
+		p := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(dir, "bin/check", string(script))
+	for _, tool := range []string{"licenses", "scan"} {
+		put(dir, "bin/"+tool, stubLog)
+	}
+	put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n")
+	put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n")
+	for _, m := range strings.Fields(gateModules) {
+		put(dir, m+"/go.mod", "module m\n")
+	}
+	for _, tool := range []string{"go", "gofmt", "golangci-lint", "deadcode"} {
+		put(stubs, tool, stubLog)
+	}
+	cmd := exec.Command("sh", "bin/check")
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "ROOT=" + root, "LOG=" + filepath.Join(dir, "log")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bin/check failed:\n%s", out)
+	}
+	want := []string{
+		"gofmt . -l .", "go . vet ./...", "golangci-lint . run ./...", "deadcode . -test ./...",
+		"licenses . -check", "licenses . -check contrib/storage-s3",
+		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
+		"scan . --test", "go . test -race -count=1 ./...", "scan .",
+	}
+	for _, m := range strings.Fields(gateModules) {
+		want = append(want, "go "+m+" vet ./...", "golangci-lint "+m+" run ./...")
+		switch m {
+		case "examples/oidc-keycloak": // built and vetted, never run
+		case "examples/identity":
+			want = append(want, "go "+m+" vet -tags e2e ./...", "golangci-lint "+m+" run --build-tags e2e ./...", "go "+m+" test -tags e2e -count=1 .")
+		default:
+			want = append(want, "go "+m+" test -race -count=1 ./...")
+		}
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
+	got := map[string]int{}
+	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		if !strings.HasPrefix(l, "go . env") { // go env GOCACHE is the free-disk check
+			got[strings.TrimSpace(l)]++
+		}
+	}
+	for _, w := range want {
+		if got[w] != 1 {
+			t.Errorf("the full gate ran %q %d times, want once", w, got[w])
+		}
+		delete(got, w)
+	}
+	for l, n := range got {
+		t.Errorf("the full gate ran %q %d times, which the test does not expect", l, n)
+	}
+}
+
+// TestPkgRefusesADirectoryOutsideTheTree: a directory outside the tree (or above it) is refused at once; it used to loop for ever
+// looking for a go.mod above /.
+func TestPkgRefusesADirectoryOutsideTheTree(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, stubs, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "go.mod": "module m\n"}, stubs: {"go": stubGo}} {
+		for name, body := range files {
+			p := filepath.Join(base, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, arg := range []string{outside, "..", "/"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, "sh", "bin/check", "--pkg", arg)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs}
+		out, err := cmd.CombinedOutput()
+		timedOut := ctx.Err() != nil
+		cancel()
+		if timedOut || err == nil || !strings.Contains(string(out), "is outside the tree") {
+			t.Errorf("--pkg %s: want an immediate refusal, got timeout=%v err=%v:\n%s", arg, timedOut, err, out)
+		}
+	}
+}
+
 // TestFastRunsTheTestOfEveryPlannedModule runs the real bin/check --fast in a scratch tree with stubs for the tools, and breaks the
 // test of one module: the gate must fail when the broken module is planned, whether it is the only one or one of three, and must
 // not fail (and must not run it) when it is not. This is the wiring between the plan and the tests of the modules, which the table
@@ -35,7 +161,7 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const all = "contrib/oidc contrib/identity contrib/settings contrib/storage-s3 contrib/policy contrib/flow examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/flow examples/memberships examples/relations examples/settings-approval"
+	all := gateModules
 	for _, c := range []struct {
 		name, planned, broken string
 		fails                 bool
