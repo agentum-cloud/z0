@@ -366,7 +366,8 @@ func ValidateAll(rs []Resource) error {
 	ps = append(ps, edgeProblems(rs)...)
 	ps = append(ps, schemaIDProblems(rs)...)
 	ps = append(ps, moveIDProblems(rs)...)
-	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
+	ps = append(ps, unstoredProblems(rs)...)
+	taken :=map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {
 		taken[r.Plural] = true
 	}
@@ -386,6 +387,45 @@ func ValidateAll(rs []Resource) error {
 		errs[i] = p
 	}
 	return errors.Join(errs...)
+}
+
+// unstoredProblems is one fault for each Unstored resource that needs a table or a route: the target of an edge, or one that declares
+// an edge, a file, Writers, Public reads or moves. The fault names them all.
+func unstoredProblems(rs []Resource) (ps []*Problem) {
+	for _, u := range rs {
+		if !u.Unstored {
+			continue
+		}
+		var what []string
+		for _, f := range u.Fields {
+			switch f.Type {
+			case Ref:
+				what = append(what, "edge "+EdgeName(f))
+			case File:
+				what = append(what, "file "+f.Name)
+			}
+		}
+		if u.Writers {
+			what = append(what, "Writers")
+		}
+		if len(u.Public) > 0 {
+			what = append(what, "Public")
+		}
+		for _, m := range u.Moves {
+			what = append(what, "move "+m.Name)
+		}
+		for _, r := range rs {
+			for _, f := range r.Fields {
+				if f.Type == Ref && f.Target == u.Name {
+					what = append(what, "the target of edge "+EdgeName(f)+" of "+r.Name)
+				}
+			}
+		}
+		if len(what) > 0 {
+			ps = append(ps, bad(u.Name, "", "resource %q is Unstored (no table, no route), so it cannot have: %s", u.Name, strings.Join(what, ", ")))
+		}
+	}
+	return ps
 }
 
 // schemaIDProblems finds the resources whose OpenAPI schemas would overwrite another's: every resource owns n, n_create and n_patch

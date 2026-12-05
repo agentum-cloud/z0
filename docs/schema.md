@@ -311,7 +311,8 @@ existing table that asks later gets the column from `migrate diff` (nullable). I
 
 A method `Unstored() bool` (Experimental) that returns true declares a resource with no table, no route, no OpenAPI path and no
 link of the entry (so `/mcp` cannot reach it): a module asks about it through `z0.Allowed`, and its permission table judges it (with
-none in force it is closed). The catalogue's vocabulary names it, so a row can be written for it.
+none in force it is closed). The catalogue's vocabulary names it, so a row can be written for it. It needs no table or route: `New`
+refuses one that is the target of an edge or declares an edge, a `File`, `Writers`, `Public` or `Moves`, with one fault naming them.
 
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 

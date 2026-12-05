@@ -95,6 +95,44 @@ func TestUnstoredHasNoTableNoRouteNoPath(t *testing.T) {
 	}
 }
 
+// Kiosk is Unstored but declares what needs a table or a route: an edge, a file, Writers, Public reads and a move.
+type Kiosk struct{ Schema }
+
+func (Kiosk) Fields() []Field {
+	return []Field{File("doc").MaxSize(1024).Accept("text/plain"), Enum("state").Values("a", "b").Default("a")}
+}
+func (Kiosk) Edges() []Edge  { return []Edge{To("mailing", Mailing{})} }
+func (Kiosk) Unstored() bool { return true }
+func (Kiosk) Writers() bool  { return true }
+func (Kiosk) Public() []Op   { return []Op{OpGet} }
+func (Kiosk) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+func (Kiosk) Moves() []Move { return []Move{MoveTo("close", "state", "b").From("a")} }
+
+// Stay has an edge to the Unstored Lobby, which has no table to refer to.
+type Stay struct{ Schema }
+
+func (Stay) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
+func (Stay) Edges() []Edge   { return []Edge{To("lobby", Lobby{})} }
+
+// New refuses an Unstored resource that is an edge's target or declares an edge, a file, Writers, Public reads or moves: one fault each,
+// naming all it declares.
+func TestUnstoredRefusesWhatNeedsATable(t *testing.T) {
+	_, err := New([]Interface{Kiosk{}, Mailing{}}, InMemory())
+	if err == nil || strings.Count(err.Error(), "Unstored") != 1 {
+		t.Fatalf("a kiosk: %v", err)
+	}
+	for _, s := range []string{"edge mailing", "file doc", "Writers", "Public", "move close"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("the fault does not name %s: %v", s, err)
+		}
+	}
+	if _, err := New([]Interface{Lobby{}, Stay{}}, InMemory()); err == nil || !strings.Contains(err.Error(), "edge lobby of stay") {
+		t.Errorf("an edge to a lobby: %v", err)
+	}
+}
+
 // A permission table judges an Unstored resource through z0.Allowed; with no table in force it is closed.
 func TestUnstoredIsJudgedByItsTable(t *testing.T) {
 	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
