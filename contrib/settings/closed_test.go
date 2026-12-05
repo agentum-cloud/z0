@@ -4,11 +4,16 @@
 package settings_test
 
 import (
+	"context"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
@@ -40,5 +45,53 @@ func TestWithNoPolicyTheSettingsAreClosed(t *testing.T) {
 	}
 	if get := maxPage.Get(t.Context()); get != 50 {
 		t.Errorf("the setting is %d, want the default", get)
+	}
+}
+
+// The same with an override and a pending proposal of a high-impact key in the database (put there by the operator's command and SQL): with no
+// rules at all, confirm, reject, a direct write, a delete and a restore are refused and the row stays. The control is an app whose own rule
+// admits everyone: its confirm applies, so the refusals above are the kernel's closed default and not a missing row.
+func TestWithNoRulesNothingChangesAnOverrideOrItsProposal(t *testing.T) {
+	newPG(t)
+	if code, out, errOut := force(t, "", "-reason", "seed", "shop.api.rate", "50"); code != 0 {
+		t.Fatalf("force: %d %q %q", code, out, errOut)
+	}
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(ctx) }()
+	if _, err := c.Exec(ctx, `UPDATE settings SET proposal = 'set', proposed_value = '60' WHERE key = 'shop.api.rate'`); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	var version int
+	if err := c.QueryRow(ctx, `SELECT id, version FROM settings WHERE key = 'shop.api.rate'`).Scan(&id, &version); err != nil {
+		t.Fatal(err)
+	}
+	etag := `"` + strconv.Itoa(version) + `.z0"`
+	closed := newHIWith(t, settings.Setting{}, settings.Options(), z0.WithRequestIDHeader())
+	roads := map[string][3]string{
+		"confirm":    {"PATCH", "/settings/" + id, `{"proposal":"none","proposed_value":"60"}`},
+		"reject":     {"PATCH", "/settings/" + id, `{"proposal":"rejected"}`},
+		"direct set": {"PATCH", "/settings/" + id, `{"value":"70"}`},
+		"delete":     {"DELETE", "/settings/" + id, ""},
+		"restore":    {"POST", "/settings/" + id + "/restore", ""},
+	}
+	for name, r := range roads {
+		for _, tok := range []string{"ann", "bob", "agent7"} {
+			if code, m := closed.call(tok, r[0], r[1], r[2], etag); code != 403 && code != 404 {
+				t.Errorf("%s as %s with no rules: %d %v", name, tok, code, m)
+			}
+		}
+	}
+	var value, proposal, proposed string
+	if err := c.QueryRow(ctx, `SELECT value, proposal, proposed_value FROM settings WHERE id = $1`, id).Scan(&value, &proposal, &proposed); err != nil || value != "50" || proposal != "set" || proposed != "60" {
+		t.Fatalf("the row changed: %q %q %q %v", value, proposal, proposed, err)
+	}
+	open := newHIWith(t, settings.Setting{}, ungovernedOptions(), z0.WithRequestIDHeader())
+	if code, m := open.call("ann", "PATCH", "/settings/"+id, roads["confirm"][2], etag); code != 200 {
+		t.Fatalf("the control, a confirm under a rule that admits everyone: %d %v", code, m)
 	}
 }

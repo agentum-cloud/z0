@@ -267,3 +267,47 @@ func TestForceCarriesNoApprovalOver(t *testing.T) {
 		t.Errorf("confirm of a proposal made after the force, on the approval made before it: %d", c)
 	}
 }
+
+// scalar is the first column of the first row of q, read from the database outside the API.
+func (g *rig) scalar(q string, args ...any) (v string) {
+	g.t.Helper()
+	c, err := pgx.Connect(context.Background(), os.Getenv("DATABASE_URL"))
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer func() { _ = c.Close(context.Background()) }()
+	if err := c.QueryRow(context.Background(), q, args...).Scan(&v); err != nil {
+		g.t.Fatal(err)
+	}
+	return v
+}
+
+// With no table in force for the settings, nothing of them is judged an allow: confirm, reject, a direct write of a listed key, a delete and
+// a restore are refused whoever asks, and the row stays as it was. The control is the same roads before the table is taken out of force.
+func TestNoTableInForceForSettingsRefusesEveryRoad(t *testing.T) {
+	g := newRig(t)
+	_, m := g.propose("alice", "shop.api.page", "30")
+	id := m["id"].(string)
+	g.mustApprove("bob", id)
+	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
+	before := g.scalar(`SELECT concat_ws('|', value, proposal, proposed_value, version) FROM settings WHERE id = $1`, id)
+	g.sql(`UPDATE decisions SET active_version_id = NULL WHERE resource = 'setting'`)
+	roads := map[string][3]string{
+		"confirm":    {"PATCH", "/settings/" + id, `{"proposal":"none","proposed_value":"30"}`},
+		"reject":     {"PATCH", "/settings/" + id, `{"proposal":"rejected"}`},
+		"direct set": {"PATCH", "/settings/" + id, `{"value":"60"}`},
+		"delete":     {"DELETE", "/settings/" + id, ""},
+		"restore":    {"POST", "/settings/" + id + "/restore", ""},
+		"create":     {"POST", "/settings", `{"key":"shop.api.burst","value":"9"}`},
+	}
+	for name, r := range roads {
+		for _, tok := range []string{"alice", "bob", "carol"} {
+			if c, b, _ := g.do(tok, r[0], r[1], r[2], "If-Match", h.Get("ETag")); c != 403 && c != 404 {
+				t.Errorf("%s as %s with no table in force: %d %s", name, tok, c, b)
+			}
+		}
+	}
+	if after := g.scalar(`SELECT concat_ws('|', value, proposal, proposed_value, version) FROM settings WHERE id = $1`, id); after != before {
+		t.Errorf("the row changed: %q, was %q", after, before)
+	}
+}
