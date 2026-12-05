@@ -289,6 +289,9 @@ func newConfig(opts []Option) config {
 	for _, o := range opts {
 		o(&c)
 	}
+	if len(c.settings) > 0 {
+		c.settings = append(slices.Clone(c.settings), coreSettings...)
+	}
 	return c
 }
 

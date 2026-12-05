@@ -557,6 +557,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, err
 	}
+	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
 	return s, closePool, nil
 }
 

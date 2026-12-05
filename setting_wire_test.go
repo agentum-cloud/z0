@@ -75,7 +75,7 @@ func TestOpenAPIListsTheSettings(t *testing.T) {
 	var doc struct {
 		S map[string]map[string]any `json:"x-z0-settings"`
 	}
-	if err := json.Unmarshal([]byte(b), &doc); err != nil || len(doc.S) != 4 {
+	if err := json.Unmarshal([]byte(b), &doc); err != nil || len(doc.S) != 5 { // the four and the list timeout of core
 		t.Fatalf("%v %v", err, doc.S)
 	}
 	d := fmt.Sprint(doc.S["t.api.wait"])

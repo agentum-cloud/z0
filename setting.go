@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
@@ -52,6 +53,15 @@ type Setting[T ~int | ~int64 | ~bool | ~string] struct {
 	Redacted bool   // an address, a host list or the like: no listing, error text or log line of z0 holds its value, default or allowed values; core keeps it from them, the settings module answers set or not set and checks the reveal scope for the value itself
 	Doc      string
 }
+
+// listTimeout is the statement_timeout of every read of the PostgreSQL store, a setting of core: it joins the settings an app registers.
+var listTimeout = &Setting[time.Duration]{
+	Key: "z0.store.list_timeout", Default: postgres.DefaultListTimeout, Min: 100 * time.Millisecond, Max: time.Minute, Live: true,
+	Doc: "How long one read may run in the database before it is cancelled; a slow read holds a connection the whole app shares.",
+}
+
+// coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
+var coreSettings = []AnySetting{listTimeout}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithSettings] takes it.
 type AnySetting interface{ decl() settingDecl }
@@ -169,7 +179,7 @@ func (s *Setting[T]) declFault() error {
 	switch {
 	case len(s.Key) > maxSettingKey || !settingKey.MatchString(s.Key):
 		return fmt.Errorf("setting %q: the key must be module.area.name, three words of [a-z][a-z0-9_]*, at most %d characters", s.Key, maxSettingKey)
-	case strings.HasPrefix(s.Key, "z0."):
+	case strings.HasPrefix(s.Key, "z0.") && !slices.Contains(coreSettings, AnySetting(s)):
 		return errors.New(who + "the first word z0 is core's")
 	}
 	switch s.kind() {

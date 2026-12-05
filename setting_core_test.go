@@ -1,0 +1,64 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/postgres"
+)
+
+// The timeout of a list is a setting of core, listed with the app's own, Live, bounded, and what the PostgreSQL store reads in every read.
+func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
+	_, ts := memoryApp(t, []Interface{Tuned{}}, WithSettings(sMax))
+	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
+	var doc struct {
+		S map[string]struct {
+			Default    int                            `json:"default"`
+			Schema     struct{ Minimum, Maximum int } `json:"schema"`
+			Live       bool                           `json:"live"`
+			HighImpact bool                           `json:"high_impact"`
+		} `json:"x-z0-settings"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); err != nil {
+		t.Fatal(err)
+	}
+	d, ok := doc.S["z0.store.list_timeout"]
+	if !ok || d.Default != 5000 || d.Schema.Minimum != 100 || d.Schema.Maximum != 60000 || !d.Live || d.HighImpact {
+		t.Errorf("z0.store.list_timeout: %v %+v", ok, d)
+	}
+}
+
+func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
+	url := scratch(t)
+	rs, err := resources([]Interface{Tuned{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := migrate.DDL(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, url, ddl)
+	t.Setenv("Z0_STORE", "")
+	t.Setenv("DATABASE_URL", url)
+	a, err := New([]Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"z0.store.list_timeout": "250"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	s, ok := a.store.(*postgres.Store)
+	if !ok || s.ListTimeout == nil {
+		t.Fatalf("the store %T has no hook for the list timeout", a.store)
+	}
+	if got := s.ListTimeout(a.carry(t.Context())); got != 250*time.Millisecond {
+		t.Errorf("the timeout of a request is %v, want the stored 250ms", got)
+	}
+	if got := s.ListTimeout(t.Context()); got != postgres.DefaultListTimeout {
+		t.Errorf("with no settings in the context %v, want the default", got)
+	}
+}
