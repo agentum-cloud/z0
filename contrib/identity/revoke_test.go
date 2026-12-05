@@ -630,7 +630,7 @@ func browserFamily(t *testing.T, pool *pgxpool.Pool) (family, user string) {
 }
 
 // Ending a session of the pages is asked of the rows of the policy as ending a grant is: a "no" ends nothing, a "yes" ends it, and the question names
-// the person, the kind of their sign-in and the session.
+// the person, the kind of their sign-in and that it is a session (never which: the answer is the same for every id).
 func TestEndingABrowserSessionIsAskedOfThePolicy(t *testing.T) {
 	m, pool, a, _, _ := twoClients(t)
 	rec := &recording{asker: m.consent.(*asker)}
@@ -646,7 +646,10 @@ func TestEndingABrowserSessionIsAskedOfThePolicy(t *testing.T) {
 	}
 	got, _ := rec.grant.Load().(map[string]any)
 	who, _ := rec.who.Load().(z0.Principal)
-	if rec.op.Load() != z0.OpDelete || got["id"] != fam || got["actor"] != ann || got["session"] != true || who.Actor != ann || who.Kind != z0.KindPerson {
+	if _, named := got["id"]; named { // the id the caller picked would make the answer an oracle for whether a session exists
+		t.Errorf("the policy was asked about the id %v of the session: the question is the same for every id", got["id"])
+	}
+	if rec.op.Load() != z0.OpDelete || got["actor"] != ann || got["session"] != true || who.Actor != ann || who.Kind != z0.KindPerson {
 		t.Errorf("the policy was asked %v about %v for %v", rec.op.Load(), got, who)
 	}
 	rec.say = true

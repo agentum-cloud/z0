@@ -157,9 +157,11 @@ func (m *Module) mayManage(ctx context.Context, who z0.Principal, op z0.Op, gran
 }
 
 // mayEnd is the question about ending a session of the person (the same rows as for their grants, the record being the session): the answer of the
-// rules for this person and this kind of sign-in, no for a refusal and for an error. The record has no client; "session" says what it is.
-func (m *Module) mayEnd(ctx context.Context, who z0.Principal, family string) bool {
-	return m.mayManage(ctx, who, z0.OpDelete, map[string]any{"id": family, "actor": who.Actor, "client_id": "", "session": true})
+// rules for this person and this kind of sign-in, no for a refusal and for an error. The record has no client; "session" says what it is, and it
+// has no id: the id is the caller's pick, and a rule that judges a record by an id says whether it exists (z0.Allowed), so the question is the
+// same for every id.
+func (m *Module) mayEnd(ctx context.Context, who z0.Principal) bool {
+	return m.mayManage(ctx, who, z0.OpDelete, map[string]any{"actor": who.Actor, "client_id": "", "session": true})
 }
 
 // appRoute serves GET {Prefix}/apps and DELETE {Prefix}/apps/{id}; it reports whether path is one of them.
@@ -386,7 +388,7 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusNotFound, "no such session")
 		return
 	}
-	if !m.mayEnd(ctx, m.who(bs), id) { // asked before the id is read: the answer is the same for every id
+	if !m.mayEnd(ctx, m.who(bs)) { // asked before the id is read: the question is the same for every id
 		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
 		return
 	}

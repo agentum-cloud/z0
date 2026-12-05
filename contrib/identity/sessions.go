@@ -163,7 +163,7 @@ func (m *Module) endSession(w http.ResponseWriter, r *http.Request, id string) {
 			busy(w, "the session could not be ended", err)
 			return
 		}
-		if browser && !m.mayEnd(ctx, p, id) {
+		if browser && !m.mayEnd(ctx, p) {
 			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you end a browser session", 0)
 			return
 		}
