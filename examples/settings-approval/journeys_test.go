@@ -160,13 +160,18 @@ func TestOnlyTheCurrentProposerWithdraws(t *testing.T) {
 	}
 }
 
-// A deny row on a listed move refuses it for who it names, a confirm and a reject, and the move of a person is not what it names; the
-// proposer's withdrawal is a row too, so the deny row refuses it as well.
+// A deny row on a listed move refuses it for who it names, a confirm and a reject, and the move of a person is not what it names. The
+// proposer's withdrawal is a row of the example, not a floor: this deny row leaves it out by a condition on `proposed_by`, and `proposed_by`
+// can be NULL, so the condition is "NULL or not the actor": a plain `ne` would be unknown on a NULL and lift the deny for everyone.
 func TestADenyRowOnAListedMoveRefusesIt(t *testing.T) {
 	g := variant(t, func(tables []map[string]any) {
+		without(t, tables, "settings-access", "own-proposal-via") // the table is at its 64 conditions; no proposal here is made through an agent
 		with(t, tables, "settings-access", map[string]any{"key": "no-agent-decides", "then": map[string]any{"effect": "deny"}, "when": map[string]any{"all": []any{
 			map[string]any{"field": "$request.action", "in": []any{"confirm", "reject"}},
-			map[string]any{"field": "$request.kind", "eq": "agent"}}}})
+			map[string]any{"field": "$request.kind", "eq": "agent"},
+			map[string]any{"any": []any{
+				map[string]any{"field": "$old.proposed_by", "eq": nil},
+				map[string]any{"field": "$old.proposed_by", "ne": map[string]any{"ref": "$actor.id"}}}}}}})
 	})
 	_, m := g.propose("alice", "shop.api.page", "30")
 	id := m["id"].(string)
@@ -182,12 +187,15 @@ func TestADenyRowOnAListedMoveRefusesIt(t *testing.T) {
 	if c := g.confirm("bob", id, "30"); c != 200 {
 		t.Errorf("a person is not what the deny row names: %d", c)
 	}
-	// The module's engine let the proposer withdraw past a deny row (the floor); with the rows alone a deny row wins, and the withdrawal is
-	// the allow row `proposer-withdraws`: a table that wants an agent to withdraw its own proposal does not deny the move to agents.
+	// The proposer's own withdrawal is the allow row `proposer-withdraws`, and the deny row above does not name it.
 	_, m = g.propose("bot", "shop.api.burst", "9")
-	_, _, h = g.do("alice", "GET", "/settings/"+m["id"].(string), "")
-	c, b, _ := g.do("bot", "PATCH", "/settings/"+m["id"].(string), `{"proposal":"rejected"}`, "If-Match", h.Get("ETag"))
-	refused(t, "the proposer's withdrawal under a deny row", c, b, "no-agent-decides")
+	bid := m["id"].(string)
+	if c := g.reject("bot", bid); c != 200 {
+		t.Errorf("the proposer withdraws under the deny row: %d", c)
+	}
+	if p, _ := g.state(bid); p != "rejected" {
+		t.Errorf("after the withdrawal: %s", p)
+	}
 }
 
 // A company of one: with no row that keeps the proposer from approving and confirming, the proposer does both, and the approval is still

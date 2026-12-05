@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -247,6 +248,8 @@ func TestForceCarriesNoApprovalOver(t *testing.T) {
 	_, m := g.propose("alice", "shop.api.page", "30")
 	id := m["id"].(string)
 	g.mustApprove("bob", id)
+	const logged = `SELECT count(*)::text FROM z0_operator_log WHERE reason = 'test'`
+	before := g.scalar(logged)
 	cmd := exec.Command(os.Args[0], "settings", "force", "-reason", "test", "shop.api.page", "70")
 	cmd.Env = append(os.Environ(), "SETTINGS_APP=1")
 	var out bytes.Buffer
@@ -256,6 +259,10 @@ func TestForceCarriesNoApprovalOver(t *testing.T) {
 	}
 	if p, v := g.state(id); p != "none" || v != "70" {
 		t.Fatalf("after the force: %s %q", p, v)
+	}
+	b, _ := strconv.Atoi(before)
+	if n := g.scalar(logged); n != strconv.Itoa(b+1) {
+		t.Errorf("the force leaves one operator log row with its reason: %s rows after %s", n, before)
 	}
 	if c := g.confirm("bob", id, "30"); c != 200 || g.value(id) != "70" { // nothing pending: the row stays as it is
 		t.Errorf("a confirm of what was approved before the force: %d, value %q", c, g.value(id))
