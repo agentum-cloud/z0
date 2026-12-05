@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 )
 
 const hypermedia = "application/vnd.z0+json"
@@ -19,15 +18,15 @@ const hypermedia = "application/vnd.z0+json"
 type client struct{ app *z0.App }
 
 // newClient is an app on a PostgreSQL of its own (skipped when none answers) with the policy of policy/seed.json: the memory store does not run the seed.
-// The persons of the seed are ann and bob, whom the engine counts as present.
+// ann and bob own the decisions.
 func newClient(t *testing.T) client {
 	t.Helper()
 	store := postgres(t)
-	schemas, err := policy.Schemas(all())
+	schemas, opts, err := engine()
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schemas, append([]z0.Option{store}, policy.Options(policy.WithPopulation(people))...)...)
+	app, err := z0.New(schemas, append([]z0.Option{store}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -17,7 +16,6 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/relations"
-	"github.com/agentum-cloud/z0/lifecycle"
 )
 
 // all are the resources of the example.
@@ -25,24 +23,24 @@ func all() []z0.Interface {
 	return []z0.Interface{relations.Customer{}, relations.Order{}, relations.Tag{}, relations.OrderTag{}, relations.Client{}, relations.Job{}}
 }
 
-// people are the persons the lock-out test of the seed counts: the two admins of the policy.
-func people(context.Context) ([]lifecycle.Present, error) {
-	return []lifecycle.Present{{Actor: "ann", Kind: z0.KindPerson}, {Actor: "bob", Kind: z0.KindPerson}}, nil
+// engine is the example with its policy: the tables of policy/seed.json, and ann and bob who manage the decisions.
+func engine() ([]z0.Interface, []z0.Option, error) {
+	return policy.Decisions(all(), policy.WithOwners("ann", "bob"), policy.WithSeedFile("policy/seed.json"))
 }
 
 // TestMain lets the test binary print the DDL of the example: the database of a test is made from it, as a team makes theirs.
 func TestMain(m *testing.M) {
 	if os.Getenv("RELATIONS_DDL") != "" {
-		schemas, err := policy.Schemas(all())
+		schemas, opts, err := engine()
 		if err != nil {
 			panic(err)
 		}
-		z0.Run(schemas, policy.Options(policy.WithPopulation(people))...) // prints the DDL for the argument "ddl" and exits
+		z0.Run(schemas, opts...) // prints the DDL for the argument "ddl" and exits
 	}
 	os.Exit(m.Run())
 }
 
-// postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the example and the SQL of the policy module, drops
+// postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the example, drops
 // it with the test, and returns the option that gives the app its pool; the test is skipped when none answers.
 func postgres(t *testing.T) z0.Option {
 	t.Helper()
@@ -88,14 +86,6 @@ func postgres(t *testing.T) z0.Option {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		t.Fatalf("apply the ddl: %v", err)
 	}
-	files, _ := fs.Glob(policy.Migrations(), "*.sql")
-	for _, f := range files {
-		sql, _ := fs.ReadFile(policy.Migrations(), f)
-		if _, err := c.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
-	}
-	t.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the module's SQL are not declarations of z0
 	pool, err := pgxpool.New(ctx, u.String())
 	if err != nil {
 		t.Fatal(err)
