@@ -33,8 +33,6 @@ const (
 	codeInvalidBatch       = "invalid_batch"         // a batch that is not made as a batch is
 	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid: an item of the errors of an invalid_batch, with its own status
 	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
-	codeForbidden          = "forbidden"             // a request a policy refused
-	codeUndetermined       = "undetermined"          // a request refused because the decision table could not be computed (z0.Refuse)
 	codeInsufficientScope  = "insufficient_scope"    // a request a rule refused because the token lacks scopes it names: only with WithAuth
 	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
 	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
@@ -81,8 +79,8 @@ var problemTable = []Problem{
 	{codeInvalidBatch, 400, "no", "Send a batch as the catalogue describes it: a list of operations, within the size limit."},
 	{codeInvalidOperation, 400, "no", "Correct the operation of the batch that the errors member names."},
 	{codeNotFound, 404, "no", "Use the id of a record that exists and is not deleted."},
-	{codeForbidden, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
-	{codeUndetermined, 403, "no", "The permission could not be computed: report the decision and row members to who owns the table."},
+	{model.CodeRefused, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
+	{model.CodeUndetermined, 403, "no", "The permission could not be computed: report the decision and row members to who owns the table."},
 	{codeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
 	{codePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
 	{codePreconditionNeeded, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
@@ -184,7 +182,7 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 // "unauthorized", 403 "forbidden" (a context made for a question of z0.Allowed), 400 "invalid_header" (the Authorization header), 405 "method_not_allowed" (a metadata path), 503 and 500 "internal_error". The caller sets WWW-Authenticate
 // and Cache-Control before.
 func Authentication(w http.ResponseWriter, status int, detail string) {
-	code := map[int]string{http.StatusForbidden: codeForbidden, http.StatusUnauthorized: codeUnauthorized, http.StatusBadRequest: codeInvalidHeader, http.StatusMethodNotAllowed: codeMethodNotAllowed}[status]
+	code := map[int]string{http.StatusForbidden: model.CodeRefused, http.StatusUnauthorized: codeUnauthorized, http.StatusBadRequest: codeInvalidHeader, http.StatusMethodNotAllowed: codeMethodNotAllowed}[status]
 	problem(w, status, cmp.Or(code, codeInternal), detail)
 }
 
@@ -214,7 +212,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case errors.Is(err, model.ErrOutcomeUnknown):
 		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrForbidden):
-		return http.StatusForbidden, codeForbidden, textForbidden, true
+		return http.StatusForbidden, model.CodeRefused, textForbidden, true
 	case errors.Is(err, model.ErrNotFound):
 		return http.StatusNotFound, codeNotFound, model.TextNotFound, true
 	case errors.As(err, &ref):
@@ -295,12 +293,12 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 		unauthenticated(w, req)
 		return
 	}
-	status, code, detail := http.StatusForbidden, codeForbidden, textForbidden
+	status, code, detail := http.StatusForbidden, model.CodeRefused, textForbidden
 	var extra map[string]any
 	ref, refused := errors.AsType[*model.Refusal](err)
 	if refused && ref.Why != nil {
-		if ref.Why.Code == codeUndetermined {
-			code = codeUndetermined
+		if ref.Why.Code == model.CodeUndetermined {
+			code = model.CodeUndetermined
 		}
 		extra = map[string]any{"decision": ref.Why.Decision, "row": ref.Why.Row}
 	}

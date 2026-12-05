@@ -54,7 +54,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		unauthenticated(w, req)
 		return
 	case a.ID == "":
-		problem(w, http.StatusForbidden, codeForbidden, textForbidden)
+		problem(w, http.StatusForbidden, model.CodeRefused, textForbidden)
 		return
 	}
 	ops := []model.Op{model.OpCreate, model.OpUpdate} // the operations the upload may stand for: with a token's scopes, those it holds

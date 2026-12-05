@@ -81,8 +81,7 @@ var coreSchemas = []Interface{decision{}, decisionVersion{}, decisionApproval{}}
 
 // WithDecisionTables wires what core does not yet do itself of the decision tables (Experimental, until contrib/policy is gone): at start,
 // while the app has never had a decision, the first tables of the three decision resources for the actor ids owners (empty ids are
-// dropped) and those of [WithSeed]; `policy force-activate -reason TEXT seed`, which puts the same tables back; POST
-// /decisions/{id}/evaluate; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
+// dropped) and those of [WithSeed]; `policy force-activate -reason TEXT seed`, which puts the same tables back; and scopes no operation names, which a $request.scopes cell may then test (one word of at most 255 bytes).
 func WithDecisionTables(owners []string, scopes ...string) Option {
 	return func(c *config) {
 		for _, id := range owners {
@@ -107,8 +106,8 @@ func WithSeed(data []byte) Option {
 	return func(c *config) { c.decisions.Seed, c.decisions.Tables = data, true }
 }
 
-// judged is rs with core's judge: the hooks of the three decision resources, and the judge as the rule source unless the app gives one
-// ([WithRules]); with [WithDecisionTables] also the evaluate route and its entry of the judge.
+// judged is rs with core's judge: the hooks of the three decision resources and the evaluate row of decision, and the judge as the rule
+// source unless the app gives one ([WithRules]).
 func (c *config) judged(rs []model.Resource) []model.Resource {
 	j := dec.New(rs, dec.Core{
 		Credential: func(ctx context.Context) (dec.Credential, bool) {
@@ -126,7 +125,6 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			req.Actor, req.Kind = "", ""
 			return Allowed(ctx, req, p)
 		},
-		InsufficientScope: WriteInsufficientScope,
 	}, c.decisions)
 	c.judge = j
 	if dec.Assembled != nil {

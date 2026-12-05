@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net/http"
 	"slices"
 	"sync"
 
@@ -55,12 +54,10 @@ func (a App) ScopeNames() []string {
 }
 
 // Core is what only the root knows of a request, which the judge asks: the credential of the token of ctx (ok false: no principal),
-// whether core's rules allow req as the principal of ctx (else as the actor and the kind of req), and the answer of a refusal for a
-// token that lacks a scope (true: it was written).
+// and whether core's rules allow req as the principal of ctx (else as the actor and the kind of req).
 type Core struct {
-	Credential        func(ctx context.Context) (Credential, bool)
-	Allowed           func(ctx context.Context, req model.Request) error
-	InsufficientScope func(w http.ResponseWriter, r *http.Request, err error) bool
+	Credential func(ctx context.Context) (Credential, bool)
+	Allowed    func(ctx context.Context, req model.Request) error
 }
 
 // Options are what the app gives the judge beyond its resources: whether it wires the decision tables, the ids the first tables let

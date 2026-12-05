@@ -155,9 +155,9 @@ type Operation struct {
 	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
 	Hooked     bool // the Hook of the resource runs on its record: a refusal is a 422
 	Outcomes   []Outcome
-	Move       *Move  // the move this row is, nil for any other
+	Move       *Move   // the move this row is, nil for any other
 	Read       *ReadOp // the read-only operation this row is, nil for any other
-	Field      string // for an upload: the File field it is for
+	Field      string  // for an upload: the File field it is for
 
 	Effect Effect   // what it does to the world: read, write, high_impact (a move that carries HighImpact) or external (reserved)
 	From   []string // for a move: the values of its field it can start from (empty for a move from any value)
@@ -190,7 +190,7 @@ func Catalogue(r Resource) []Operation {
 		rows = append(rows, Operation{
 			Name: q.Name, Op: OpPatch, ID: q.Name + "_" + r.Name, Method: "POST", Path: "/{id}/" + q.Name, Summary: q.Summary, On: OnRecord, Read: &q,
 			Needs: StateLive, Body: BodyRead, Result: ResultRecord, Success: 200, SuccessMsg: q.Name,
-			Outcomes: []Outcome{{404, TextNotFound, Always, "not_found"}},
+			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_body"}, {404, TextNotFound, Always, "not_found"}, {422, "the answer cannot be computed", Always, CodeUndetermined}},
 		})
 	}
 	for _, f := range r.FileFields() {

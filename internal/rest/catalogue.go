@@ -5,6 +5,7 @@ package rest
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -26,6 +27,9 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 	for _, r := range rs {
 		plurals[r.Name] = r.Plural
 		comps[r.Name], comps[r.Name+"_patch"], comps[r.Name+"_create"] = model.Schema(r), model.PatchSchema(r), model.CreateSchema(r)
+		for _, q := range r.Reads {
+			maps.Copy(comps, q.Schemas)
+		}
 	}
 	out := map[string]Node{}
 	for _, r := range rs {
@@ -42,11 +46,15 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 				in, n.Fields = comps[r.Name+"_patch"], docs
 			case model.BodyMove:
 				in, n.Fields = model.MoveSchema(r, *op.Move), model.MoveForm(docs, *op.Move)
+			case model.BodyRead:
+				in = op.Read.Body
 			}
-			switch op.Result {
-			case model.ResultRecord:
+			switch {
+			case op.Read != nil: // its own answer, no record
+				res = op.Read.Answer
+			case op.Result == model.ResultRecord:
 				res = comps[r.Name]
-			case model.ResultPage:
+			case op.Result == model.ResultPage:
 				res = pageSchema(comps[r.Name])
 			}
 			if op.Body == model.BodyFile {

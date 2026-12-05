@@ -324,6 +324,9 @@ func batchResult(rs []model.Resource) obj {
 	for _, r := range rs {
 		names = append(names, batchNames(operations(r))...)
 		records = append(records, obj{"$ref": "#/components/schemas/" + r.Name})
+		for _, q := range r.Reads { // a read-only op answers its own object, no record
+			records = append(records, q.Answer)
+		}
 	}
 	slices.Sort(names)
 	names = slices.Compact(names)

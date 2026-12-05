@@ -341,6 +341,78 @@
         ],
         "type": "object"
       },
+      "decision_evaluate_in_force": {
+        "additionalProperties": false,
+        "description": "The version in force on stored data: record_id and action for a permission table, inputs for a value table.",
+        "properties": {
+          "action": {
+            "description": "an operation or a move of the resource; not list, create or restore",
+            "type": "string"
+          },
+          "inputs": {
+            "description": "the inputs of a value table that have a type, all of them",
+            "type": "object"
+          },
+          "record_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "decision_evaluate_version": {
+        "additionalProperties": false,
+        "description": "A version on what the body gives, every input; no data is read. A value table takes version_id and inputs only.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "new": {
+            "type": "object"
+          },
+          "old": {
+            "type": "object"
+          },
+          "record": {
+            "type": "object"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id"
+        ],
+        "type": "object"
+      },
+      "decision_evaluation": {
+        "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default. A table that cannot be computed is a 422 undetermined, with decision, row and version_id; a body that does not fit, a 400 invalid_body.",
+        "properties": {
+          "effect": {
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "outputs": {
+            "type": "object"
+          },
+          "row": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id",
+          "row"
+        ],
+        "type": "object"
+      },
       "decision_patch": {
         "additionalProperties": false,
         "properties": {
@@ -1326,6 +1398,38 @@
                           "additionalProperties": false,
                           "properties": {
                             "body": {
+                              "oneOf": [
+                                {
+                                  "$ref": "#/components/schemas/decision_evaluate_in_force"
+                                },
+                                {
+                                  "$ref": "#/components/schemas/decision_evaluate_version"
+                                }
+                              ]
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "op": {
+                              "const": "evaluate"
+                            },
+                            "resource": {
+                              "const": "decisions"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
                               "$ref": "#/components/schemas/decision_version_create"
                             },
                             "op": {
@@ -1710,6 +1814,7 @@
                               "create",
                               "delete",
                               "discard",
+                              "evaluate",
                               "patch",
                               "pay",
                               "restore",
@@ -1726,6 +1831,9 @@
                               },
                               {
                                 "$ref": "#/components/schemas/decision"
+                              },
+                              {
+                                "$ref": "#/components/schemas/decision_evaluation"
                               },
                               {
                                 "$ref": "#/components/schemas/decision_version"
@@ -5540,6 +5648,121 @@
           }
         },
         "summary": "Update decision"
+      }
+    },
+    "/decisions/{id}/evaluate": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "evaluate_decision",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/decision_evaluate_in_force"
+                  },
+                  {
+                    "$ref": "#/components/schemas/decision_evaluate_version"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/decision_evaluation"
+                }
+              }
+            },
+            "description": "evaluate"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the answer cannot be computed"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Compute a decision table and write nothing"
       }
     },
     "/decisions/{id}/restore": {
