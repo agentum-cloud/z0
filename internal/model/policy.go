@@ -109,7 +109,8 @@ func CondTri(t Tri) Cond {
 	return Cond{op: Null}
 }
 
-func constOf(c Cond) (Tri, bool) {
+// ConstOf reads a bound condition that is TRUE, FALSE or NULL; ok is false for one a record decides.
+func ConstOf(c Cond) (Tri, bool) {
 	switch {
 	case c.op == Null:
 		return TriUnknown, true
@@ -130,7 +131,7 @@ func Fold(op Cmp, cs ...Cond) Cond {
 	var out []Cond
 	open := false // one of out is not a constant
 	for _, c := range cs {
-		t, ok := constOf(c)
+		t, ok := ConstOf(c)
 		switch {
 		case ok && t == zero:
 			return CondTri(zero)

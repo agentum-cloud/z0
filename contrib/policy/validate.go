@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
 )
 
 // MaxConditions, MaxAggregates and MaxDepth are the bounds of the scope one resource compiles to (a scope tree of core is 64
@@ -28,17 +28,17 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 			f.add(tp+"/inputs", FaultUnknownName, "the app has no resource %q to read", rel)
 		}
 	}
-	decl := z0.Decl{}
+	decl := map[string][]condition.Field{}
 	for name, s := range env.Slots {
 		decl[name] = s.Fields
 	}
-	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi z0.FieldInfo) bool { return fi.Name == handlerRef })
-	var inputs []z0.Input
+	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi condition.Field) bool { return fi.Name == handlerRef })
+	var inputs []condition.Input
 	if t.Inputs != nil {
 		var err error
-		if inputs, err = z0.ParseInputs(t.Inputs); err == nil {
-			var probe z0.Condition // the inputs are checked once, with a condition that reads none of them
-			if probe, err = z0.ParseCondition([]byte(`{"field":"$request.action","eq":"get"}`)); err == nil {
+		if inputs, err = condition.ParseInputs(t.Inputs); err == nil {
+			var probe condition.Node // the inputs are checked once, with a condition that reads none of them
+			if probe, err = condition.ParseNode([]byte(`{"field":"$request.action","eq":"get"}`)); err == nil {
 				err = probe.Check(decl, inputs...)
 			}
 		}
@@ -57,7 +57,7 @@ func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
 		if r.When == nil {
 			continue
 		}
-		c, err := z0.ParseCondition(r.When)
+		c, err := condition.ParseNode(r.When)
 		if err == nil {
 			err = c.Check(decl, inputs...)
 		}
@@ -91,8 +91,8 @@ func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr str
 		domain = TokenKinds
 	case "$request.scopes":
 		domain = cat.Scopes()
-	case "$request.amr":
-		domain = amrValues
+	case "$request.amr": // an open string: core names no method of a login (docs/deferred.md)
+		return
 	default:
 		name := strings.TrimPrefix(strings.TrimPrefix(field, "$old."), "$new.")
 		domain = res.Fields[name].Enum
@@ -107,7 +107,7 @@ func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr str
 	for _, v := range vals {
 		if s, ok := v.(string); ok && !slices.Contains(domain, s) {
 			code := FaultBadValue
-			if (op == "has" || op == "lacks") && field != "$request.amr" { // a method of amr is a value, a scope is a name of the app
+			if op == "has" || op == "lacks" { // a scope is a name of the app
 				code = FaultUnknownName
 			}
 			f.add(ptr, code, "%q is no value of %s (%s)", s, field, strings.Join(domain, ", "))
@@ -153,13 +153,13 @@ func b2i(b bool) int {
 }
 
 // fieldInfos are the fields of a resource as a condition is checked against them.
-func fieldInfos(r Resource) []z0.FieldInfo {
-	out := make([]z0.FieldInfo, 0, len(r.Fields))
+func fieldInfos(r Resource) []condition.Field {
+	out := make([]condition.Field, 0, len(r.Fields))
 	for _, fl := range r.Fields {
-		out = append(out, z0.FieldInfo{Name: fl.Name, Kind: fl.Kind, Enum: len(fl.Enum) > 0, Scale: fl.Scale, Target: fl.Target})
+		out = append(out, condition.Field{Name: fl.Name, Kind: fl.Kind, Enum: len(fl.Enum) > 0, Scale: fl.Scale, Target: fl.Target})
 	}
 	for _, name := range r.Secrets {
-		out = append(out, z0.FieldInfo{Name: name, Kind: "string", Secret: true})
+		out = append(out, condition.Field{Name: name, Kind: "string", Secret: true})
 	}
 	return out
 }

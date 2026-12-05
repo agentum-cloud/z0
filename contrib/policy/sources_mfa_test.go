@@ -142,11 +142,13 @@ func TestSourcesAMRAndAuthAge(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
+	if err := checkOnly(cat, "item", srcDoc(rowJSON("a", "allow", `{"field":"$request.amr","has":"hwk"}`))); err != nil {
+		t.Errorf("a method core does not name was refused: $request.amr is an open string: %v", err)
+	}
 	for name, when := range map[string]string{
-		"an unknown method": `{"field":"$request.amr","has":"hwk"}`,
-		"eq on the set":     `{"field":"$request.amr","eq":"mfa"}`,
-		"has on the age":    `{"field":"$request.auth_age","has":"mfa"}`,
-		"a string age":      `{"field":"$request.auth_age","lte":"soon"}`,
+		"eq on the set":  `{"field":"$request.amr","eq":"mfa"}`,
+		"has on the age": `{"field":"$request.auth_age","has":"mfa"}`,
+		"a string age":   `{"field":"$request.auth_age","lte":"soon"}`,
 	} {
 		err := checkOnly(cat, "item", srcDoc(rowJSON("a", "allow", when)))
 		if err == nil || !strings.Contains(err.Error(), "/rows/0/when") {

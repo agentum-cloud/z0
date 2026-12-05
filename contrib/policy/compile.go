@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // A Trace says which rows an answer rests on: the allow and the deny rows the request alone does not rule out.
@@ -28,9 +29,9 @@ type plan struct {
 type planRow struct {
 	key    string
 	then   Then
-	when   *z0.Condition
+	when   *condition.Node
 	tree   any
-	inputs []z0.Input
+	inputs []condition.Input
 	raw    json.RawMessage // the inputs
 }
 
@@ -46,53 +47,53 @@ func compile(cat Catalogue, res Resource, t Table) *plan {
 
 // decide answers one request: the scope the request leaves open. What reads the request alone ($request, $actor, the writers) is judged
 // here, once; what reads the record is the filter of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
-func (p *plan) decide(req z0.Request, cr Credential) (z0.Decision, Trace, error) {
+func (p *plan) decide(req model.Request, cr Credential) (model.Decision, Trace, error) {
 	f, all, ok, tr, err := p.scope(req, cr)
 	switch {
 	case err != nil || !ok:
-		return z0.Deny(), tr, err
+		return model.Deny(), tr, err
 	case all:
-		return z0.Allow(), tr, nil
+		return model.Allow(), tr, nil
 	}
-	return z0.Allow(f), tr, nil
+	return model.Allow(f), tr, nil
 }
 
 // scope is what decide allows, as a filter: ok is false for a refusal (no row allows, or a deny row fires on the request alone), all for
 // every record, else f is what a record must satisfy.
-func (p *plan) scope(req z0.Request, cr Credential) (f z0.Filter, all, ok bool, tr Trace, err error) {
+func (p *plan) scope(req model.Request, cr Credential) (f model.Cond, all, ok bool, tr Trace, err error) {
 	as, ds, changed, tr, err := p.gather(req, cr)
 	if err != nil {
-		return z0.Filter{}, false, false, tr, err
+		return model.Cond{}, false, false, tr, err
 	}
 	allowed, always, ok := permitted(as, changed)
 	if !ok {
 		tr.Allow = nil // the rows that may match give the fields the write changes to none: no row allows, as Eval says
 	}
 	if !ok || slices.ContainsFunc(ds, func(m match) bool { return m.always }) {
-		return z0.Filter{}, false, false, tr, nil // no row allows; or a deny row fires on the request alone
+		return model.Cond{}, false, false, tr, nil // no row allows; or a deny row fires on the request alone
 	}
 	if len(ds) == 0 {
 		return allowed, always, true, tr, nil
 	}
 	if always {
-		allowed = z0.All()
+		allowed = model.CondAll()
 	}
 	denied, _ := union(ds)
-	return z0.Unless(allowed, denied), false, true, tr, nil
+	return model.CondUnless(allowed, denied), false, true, tr, nil
 }
 
 // permitted is what the allow rows that may match give a write that changes the fields changed: a record is allowed when a row without
 // a list of fields matches it, or when each changed field is in the list of some row that matches it. ok is false when no record can be.
 // ponytail: rows of different lists on different record conditions repeat in the tree; past the bounds of a scope core refuses (closed).
-func permitted(as []match, changed []string) (f z0.Filter, always, ok bool) {
+func permitted(as []match, changed []string) (f model.Cond, always, ok bool) {
 	if len(as) == 0 {
-		return z0.Filter{}, false, false
+		return model.Cond{}, false, false
 	}
 	if len(changed) == 0 {
 		f, always = union(as)
 		return f, always, true
 	}
-	var alts, perField []z0.Filter
+	var alts, perField []model.Cond
 	var free []match
 	for _, m := range as {
 		if !m.row.then.HasFields {
@@ -127,27 +128,27 @@ func permitted(as []match, changed []string) (f z0.Filter, always, ok bool) {
 	if len(free) > 0 {
 		one, every := union(free)
 		if every {
-			return z0.Filter{}, true, true
+			return model.Cond{}, true, true
 		}
 		alts = append(alts, one)
 	}
 	if covered {
 		switch len(perField) {
 		case 0:
-			return z0.Filter{}, true, true
+			return model.Cond{}, true, true
 		case 1:
 			alts = append(alts, perField[0])
 		default:
-			alts = append(alts, z0.All(perField...))
+			alts = append(alts, model.CondAll(perField...))
 		}
 	}
 	switch len(alts) {
 	case 0:
-		return z0.Filter{}, false, false
+		return model.Cond{}, false, false
 	case 1:
 		return alts[0], false, true
 	}
-	return z0.Any(alts...), false, true
+	return model.CondAny(alts...), false, true
 }
 
 // certain walks the condition of a row knowing the request only. An atom the request does not decide counts as holding unless fires is
@@ -167,12 +168,12 @@ func (p *plan) certain(f facts, r planRow, tree any, fires bool) bool {
 	if !known {
 		return !fires
 	}
-	return v == triTrue || fires && v == triUnknown // a NULL never lets an allow row hold; on a deny row it fires
+	return v == model.TriTrue || fires && v == model.TriUnknown // a NULL never lets an allow row hold; on a deny row it fires
 }
 
 // gather is the allow rows and the deny rows that may hold for the request, each as the filter its record leaves, the fields the write
 // changes, and the trace.
-func (p *plan) gather(req z0.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
+func (p *plan) gather(req model.Request, cr Credential) (as, ds []match, changed []string, tr Trace, err error) {
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}
@@ -186,8 +187,8 @@ func (p *plan) gather(req z0.Request, cr Credential) (as, ds []match, changed []
 			if m.f, err = r.when.Bind(env); err != nil {
 				return nil, nil, nil, tr, err
 			}
-			v, constantly := constant(m.f)
-			m.always = constantly && (v == triTrue || v == triUnknown && r.then.Effect == deny)
+			v, constantly := model.ConstOf(m.f)
+			m.always = constantly && (v == model.TriTrue || v == model.TriUnknown && r.then.Effect == deny)
 			// never TRUE for this request: a constant that is not always, or an allow row with a NULL or FALSE atom of the request alone
 			// (the binder does not fold an all[] that holds a NULL)
 			if constantly && !m.always || !constantly && r.then.Effect == allow && !p.certain(fa, *r, r.tree, false) {
@@ -210,38 +211,38 @@ func (p *plan) gather(req z0.Request, cr Credential) (as, ds []match, changed []
 // match is a row that may hold: for every record (always), or for those that satisfy f.
 type match struct {
 	row    *planRow
-	f      z0.Filter
+	f      model.Cond
 	always bool
 }
 
 // union is the OR of the rows; always is true when one holds for every record.
-func union(rows []match) (z0.Filter, bool) {
-	var fs []z0.Filter
+func union(rows []match) (model.Cond, bool) {
+	var fs []model.Cond
 	for _, m := range rows {
 		if m.always {
-			return z0.Filter{}, true
+			return model.Cond{}, true
 		}
 		fs = append(fs, m.f)
 	}
 	if len(fs) == 1 {
 		return fs[0], false
 	}
-	return z0.Any(fs...), false
+	return model.CondAny(fs...), false
 }
 
 // parse reads the inputs and the conditions of the table, once.
 func (p *plan) parse(t Table) error {
-	var inputs []z0.Input
+	var inputs []condition.Input
 	if t.Inputs != nil {
 		var err error
-		if inputs, err = z0.ParseInputs(boundRefs(t.Inputs)); err != nil {
+		if inputs, err = condition.ParseInputs(boundRefs(t.Inputs)); err != nil {
 			return err
 		}
 	}
 	for _, r := range t.Rows {
 		row := planRow{key: r.Key, then: r.Then, inputs: inputs, raw: t.Inputs, tree: decoded(r.When)}
 		if r.When != nil {
-			c, err := z0.ParseCondition(boundRefs(r.When))
+			c, err := condition.ParseNode(boundRefs(r.When))
 			if err != nil {
 				return err
 			}
@@ -254,7 +255,7 @@ func (p *plan) parse(t Table) error {
 
 // known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, internal, the handler or the
 // actor and its chain, against literals or references that are not NULL. ok is false for another one.
-func (p *plan) known(f facts, atom map[string]any) (v tri, ok bool) {
+func (p *plan) known(f facts, atom map[string]any) (v model.Tri, ok bool) {
 	env := f.env(p.res)
 	have := func(ref string) bool {
 		slot, name, _ := strings.Cut(strings.TrimPrefix(ref, "$"), ".")
@@ -263,26 +264,26 @@ func (p *plan) known(f facts, atom map[string]any) (v tri, ok bool) {
 	field, _ := atom["field"].(string)
 	slot, name, _ := strings.Cut(strings.TrimPrefix(field, "$"), ".")
 	if !strings.HasPrefix(field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, name)) {
-		return triUnknown, false
+		return model.TriUnknown, false
 	}
 	b, err := json.Marshal(atom)
 	if err != nil {
-		return triUnknown, false
+		return model.TriUnknown, false
 	}
 	b = boundRefs(b)
 	bound, _ := decoded(b).(map[string]any)
 	_, val := operator(bound)
 	refs, computed := refsOf(val)
 	if computed || slices.ContainsFunc(refs, func(r string) bool { return !have(r) }) {
-		return triUnknown, false
+		return model.TriUnknown, false
 	}
-	cond, err := z0.ParseCondition(b)
+	cond, err := condition.ParseNode(b)
 	if err != nil {
-		return triUnknown, false
+		return model.TriUnknown, false
 	}
 	fl, err := cond.Bind(env)
 	if err != nil {
-		return triUnknown, false
+		return model.TriUnknown, false
 	}
-	return constant(fl)
+	return model.ConstOf(fl)
 }
