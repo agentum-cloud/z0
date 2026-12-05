@@ -95,7 +95,7 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 	}
 	issued, err := m.insertDynamic(ctx, who, keyOf("register", m.addr(r)), rec, rm)
 	if errors.Is(err, errRegistrationFull) || errors.Is(err, errRegistrationAddress) {
-		w.Header().Set("Retry-After", "3600")
+		w.Header().Set("Retry-After", "3600") // room comes only when a consent is withdrawn, at no time a setting knows: an hour, a guess
 		registerError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "the server keeps as many registered clients as it may")
 		return
 	}

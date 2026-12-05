@@ -237,7 +237,7 @@ func redirectTo(w http.ResponseWriter, path, id string) {
 
 func busyPage(w http.ResponseWriter, err error) {
 	slog.Error("identity: the provider could not decide", "error", err)
-	w.Header().Set("Retry-After", "5")
+	w.Header().Set("Retry-After", "5") // a database that could not answer: no setting knows when it will, so a short fixed wait
 	errorPage(w, http.StatusServiceUnavailable, "try again later")
 }
 

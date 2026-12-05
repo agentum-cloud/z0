@@ -78,7 +78,7 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request, f url.Valu
 	case clientErr:
 		unavailable(w, errors.New("the client could not be read"))
 	case clientUnavailable:
-		w.Header().Set("Retry-After", "30")
+		w.Header().Set("Retry-After", "30") // the client's own host did not answer: z0 cannot know when it will, so a fixed wait longer than a fetch
 		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
 	case clientMalformed:
 		oauthError(w, http.StatusBadRequest, "invalid_request")

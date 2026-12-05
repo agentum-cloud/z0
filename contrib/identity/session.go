@@ -199,7 +199,7 @@ func oauthError(w http.ResponseWriter, status int, code string) {
 
 func unavailable(w http.ResponseWriter, err error) {
 	slog.Error("identity: the token endpoint could not decide", "error", err)
-	w.Header().Set("Retry-After", "5")
+	w.Header().Set("Retry-After", "5") // a database that could not answer: no setting knows when it will, so a short fixed wait
 	oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
 }
 
