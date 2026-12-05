@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // An Ovr is the resource of the overrides, as contrib/settings declares it, with a hook that asks the registry about the key.
@@ -123,6 +126,64 @@ func TestThePollReadsEveryPageOfTheRows(t *testing.T) {
 	for i := range decls {
 		if _, ok := a.snap.value(fmt.Sprintf("t.bulk.k%03d", i), true); !ok {
 			t.Fatalf("row %d was not read", i)
+		}
+	}
+}
+
+// HidOvr is a resource of the overrides with the Bool redacted that contrib/settings keeps, open to every request.
+type HidOvr struct{ Schema }
+
+func (HidOvr) Fields() []Field {
+	return []Field{String("key").MaxLen(100).Unique(), String("value").MaxLen(100), Enum("status").Values("active", "off").Default("active"), Bool("redacted").Default(true)}
+}
+func (HidOvr) Policy() Rule {
+	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+}
+
+// At New, core stamps each row's redacted from the declaration of its key now (a qualified row by its base key): a row stored while the
+// key was open is redacted once a release marks the key Redacted or no longer declares it, and open again under a release that declares
+// it open.
+func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
+	u := scratch(t)
+	open := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a"}, Live: true}
+	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a"}, Live: true, Redacted: true}
+	schemas := []Interface{HidOvr{}}
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, WithSettingsResource("hid_ovrs")); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	exec(t, u, out.String())
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	release := func(decls ...AnySetting) *httptest.Server {
+		opts := []Option{WithPool(pool), WithSettingsResource("hid_ovrs")}
+		if len(decls) > 0 {
+			opts = append(opts, WithSettings(decls...))
+		}
+		a, err := New(schemas, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(a)
+		t.Cleanup(func() { ts.Close(); a.Close() })
+		return ts
+	}
+	c, b := send(t, "POST", release(open).URL+"/hid_ovrs", `{"key":"t.net.hosts@eu","value":"\"a\"","redacted":true}`, "")
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(b), &rec); c != 201 || err != nil {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	for i, step := range []struct {
+		decls []AnySetting
+		want  bool
+	}{{[]AnySetting{open}, false}, {[]AnySetting{hidden}, true}, {[]AnySetting{open}, false}, {nil, true}} {
+		c, b := send(t, "GET", release(step.decls...).URL+"/hid_ovrs/"+rec.ID, "", "")
+		var got struct{ Redacted bool }
+		if err := json.Unmarshal([]byte(b), &got); c != 200 || err != nil || got.Redacted != step.want {
+			t.Errorf("release %d: %d %s, want redacted %v", i, c, b, step.want)
 		}
 	}
 }

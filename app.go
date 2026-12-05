@@ -180,6 +180,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		closeStore()
 		return nil, wrongSetup(err)
 	}
+	if err := stampRedacted(ctx, c, store, ers, snap); err != nil {
+		closeStore()
+		return nil, err
+	}
 	h := api
 	if len(c.public) > 0 { // only a request marked by newApp reaches a public handler, whatever path a middleware sets
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

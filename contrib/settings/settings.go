@@ -3,7 +3,8 @@
 
 // Package settings stores the overrides of the settings an administrator edits (see docs/settings.md): one resource, Setting, that
 // core reads live (z0.WithSettingsResource), and SettingApproval, the records of who approved a proposal. They are ordinary resources, so
-// REST, hypermedia, MCP, the Rule, versions and the outbox come with them; the module holds Hooks and a ReadGuard and no SQL.
+// REST, hypermedia, MCP, the Rule, versions and the outbox come with them; the module holds Hooks and no SQL. Who reads a Redacted value
+// is a row of the policy on the field redacted, which core stamps at the start and the Hook at each write (docs/settings.md).
 package settings
 
 import (
@@ -42,7 +43,7 @@ func (Setting) Fields() []z0.Field {
 		z0.String("proposed_by").MaxLen(255).Optional().Comment("Who proposed it. Kept by the module."),
 		z0.String("proposed_via").MaxLen(255).Optional().Comment("The agent that proposed it for them. Kept by the module."),
 		z0.String("base").MaxLen(165).Optional().Filter().Comment("The key without its qualifier. Kept by the module: who sees a row follows the declaration of this key now."),
-		z0.Bool("redacted").Default(true).Comment("Whether the key is Redacted (or not declared) as of the last write of the row. Kept by the module, never by a client: a policy engine's reveal row reads it."),
+		z0.Bool("redacted").Default(true).Comment("Whether the key is Redacted (or not declared) now: stamped by core at each start and by the module at each write, never by a client. A policy's reveal row reads it."),
 	}
 }
 
@@ -191,45 +192,4 @@ func errLacks() error { return z0.InsufficientScope(updateScope, revealScope) }
 func lacks(ctx context.Context, key string) bool {
 	p, ok := z0.PrincipalFrom(ctx)
 	return !ok || slices.ContainsFunc(need(ctx, key), func(s string) bool { return !slices.Contains(p.Scopes, s) })
-}
-
-// ReadGuard is what a reader without the reveal scope may read, whatever rules the app or the policy gives it: only the rows of the keys this
-// release declares and does not mark Redacted, as it declares them now (never the copy stored in a row, which an older release stamped). A
-// caller with no principal reads nothing. It narrows the rules and allows nothing of its own: who may read the settings is the rows.
-func (Setting) ReadGuard() z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, _ z0.Request) (z0.Decision, error) {
-		p, ok := z0.PrincipalFrom(ctx)
-		if !ok {
-			return z0.Deny(), nil
-		}
-		if slices.Contains(p.Scopes, revealScope) {
-			return z0.Allow(), nil
-		}
-		f, err := visible(ctx)
-		if err != nil {
-			return z0.Decision{}, err
-		}
-		return z0.Allow(f), nil
-	}
-}
-
-// maxOpen is this module's own bound on the open keys of a reader's scope, one Eq each under an Any node: well inside the 327
-// conditions core allows a scope (docs/policy.md, "The ceiling of the core").
-const maxOpen = 60
-
-// visible is the scope of a reader without the reveal scope: the rows of the keys this release declares and does not mark Redacted, now.
-// A key it no longer declares is hidden (fail closed). A row is found by its base key, so a qualified row follows its key.
-func visible(ctx context.Context) (z0.Filter, error) {
-	var keys []z0.Filter
-	for _, d := range z0.DeclaredSettings(ctx) {
-		if !d.Redacted {
-			keys = append(keys, z0.Eq("base", d.Key)) // In is for ids, refs and enums only
-		}
-	}
-	// ponytail: a reader without reveal is served only while the release declares at most maxOpen open settings; more fails closed.
-	// Upgrade: a core scope that takes In on a String field.
-	if len(keys) > maxOpen {
-		return z0.Filter{}, fmt.Errorf("settings: %d open settings are more than a scope of a reader without %s holds (%d)", len(keys), revealScope, maxOpen)
-	}
-	return z0.Any(keys...), nil
 }

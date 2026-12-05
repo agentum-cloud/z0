@@ -130,10 +130,18 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 	}
 }
 
-// releaseHosts is an App of a release that declares the setting shop.net.hosts as mode says: "open", "redacted", or "" (not declared).
+// revealRows is a table of the policy of settings: the Q4 row (a get or a list of a redacted row needs settings:reveal), then every request
+// allowed.
+var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	`"default":{"effect":"deny"},"rows":[` +
+	`{"key":"redacted-needs-reveal","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}},` +
+	`{"key":"everyone","when":{"all":[{"field":"$request.action","in":["get","list","create","update","delete","restore"]}]},"then":{"effect":"allow"}}]}}]`)
+
+// releaseHosts is an App of a release that declares the setting shop.net.hosts as mode says: "open", "redacted", or "" (not declared), under
+// revealRows.
 func releaseHosts(t *testing.T, mode string) string {
 	t.Helper()
-	opts := append(ungovernedOptions(), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append(settings.Options(), z0.WithDecisionTables(nil, "settings:reveal"), z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, z0.WithSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}
@@ -147,8 +155,8 @@ func releaseHosts(t *testing.T, mode string) string {
 	return ts.URL
 }
 
-// The visibility of a value follows the declaration of the release that serves the read, never a copy stored in the row: a row written
-// when the key was open is hidden once a release marks it Redacted, and hidden when a release no longer declares the key.
+// The visibility of a value follows the declaration of the release that serves the read: a row written when the key was open is stamped
+// redacted at the start of a release that marks it Redacted, or no longer declares the key, and the Q4 row hides it.
 func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
 	newPG(t)
 	old := releaseHosts(t, "open")

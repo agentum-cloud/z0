@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -30,7 +31,9 @@ const settingsPage = 200
 // WithSettingsResource says the resource named name (its name or its plural) holds the overrides of the settings (Experimental): a
 // String `key` that is Unique, a String `value` (the JSON text of the value) and an Enum `status` with `active`. Core reads the
 // rows whose status is active, as itself with no rule, at the start and again every second, so a change of a Live setting applies on
-// every instance within a second. Core writes the resource only for `settings force`, the operator's command; a module that stores the values for the API does the rest (contrib/settings).
+// every instance within a second. Core writes the resource only for `settings force`, the operator's command, and, when it has a Bool
+// `redacted`, at each start to stamp it on every row (whether the key is Redacted or not declared now); a module that stores the values
+// for the API does the rest (contrib/settings).
 func WithSettingsResource(name string) Option { return func(c *config) { c.settingsRes = name } }
 
 // settingsResource is the resource named by [WithSettingsResource], false when the option is not given or names none.
@@ -73,6 +76,20 @@ func (c config) settingsResFault(rs []model.Resource) error {
 		errs = append(errs, fmt.Errorf("WithSettingsResource: %d settings are declared, at most %d: the table is reloaded every second", len(c.settings), maxSettingKeys))
 	}
 	return errors.Join(errs...)
+}
+
+// stampRedacted sets, when the resource of the overrides has a Bool field redacted (contrib/settings), each row's redacted to whether its
+// key is Redacted or not declared now (fail closed), in one write as the system (engine.StampRedacted): a reveal row reads it.
+func stampRedacted(ctx context.Context, c config, st model.Store, rs []model.Resource, snap *settingSnap) error {
+	r, ok := c.settingsResource(rs)
+	if f, has := r.Field("redacted"); !ok || !has || f.Type != model.Bool {
+		return nil
+	}
+	sctx := withSettings(model.WithRequestID(model.WithAt(ctx), model.NewID()), snap)
+	redacted := func(key string) bool { info, ok := LookupSetting(sctx, key); return !ok || info.Redacted }
+	return st.Do(sctx, func(tx model.Tx) error {
+		return engine.StampRedacted(sctx, tx, r, redacted, model.Stamp{At: model.AtFrom(sctx)})
+	})
 }
 
 // resSource reads the overrides from the resource of the store, as the system: no rule, live rows with status active.
