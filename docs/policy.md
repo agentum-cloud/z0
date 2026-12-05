@@ -202,7 +202,8 @@ of the get's allow rows true on it (a row with no `fields` gives every field; `c
 and a field shown by none is absent from the answer, never `null`. The id, the version and the other stamps are always shown. The mask
 is the get's on every read path: a list shows of each record what a get of it shows, an expanded edge is masked by its target's get (a
 hidden edge expands nothing), the answer of a write shows what a get of the record shows now, and an idempotent replay is masked by the
-get's rows at the replay, not by those of the first answer. A Go rule gives no mask.
+get's rows at the replay, not by those of the first answer. The controls of a hypermedia document are probed on the masked record, so a
+row whose condition reads a hidden field offers as if the field were empty. A Go rule gives no mask.
 
 A hidden field reads as empty wherever a client names it, so neither a filter, a sort nor a cursor tests its value: a filter on it
 matches no record that hides it (`?rank=3` finds none of them), a sort places such a record as NULL (last ascending, first descending,

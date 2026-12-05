@@ -24,22 +24,22 @@ func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDe
 }
 
 // GetExpand is Get with the targets of the edges, read in the same transaction (see embed), and with the probe of offers (see
-// Offers) on the record and its targets, before a Secret is hidden.
+// Offers) on the record and its targets, masked as a get shows them, before a Secret is hidden.
 func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool, edges []model.Field, offers Offers) (rec model.Record, ok bool, emb Embedded, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
 		var shown map[string]model.Cond
 		if rec, ok, shown, err = getMask(ctx, tx, r, id, withDeleted); err != nil || !ok {
 			return err
 		}
+		one := []model.Record{rec}
+		if err = mask(tx, r, one, shown); err != nil { // before the probe, which reads the masked record as a list's does (a control tells no hidden value), and before embed: a masked edge expands nothing
+			return err
+		}
+		rec = one[0]
 		p := newProber(tx, offers)
 		if err = p.records(ctx, r, []model.Record{rec}, false); err != nil {
 			return err
 		}
-		one := []model.Record{rec}
-		if err = mask(tx, r, one, shown); err != nil { // after the probe, which reads the record as stored; before embed: a masked edge expands nothing
-			return err
-		}
-		rec = one[0]
 		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges, p)
 		emb.Denied = p.result()
 		if err == nil {

@@ -169,6 +169,27 @@ func TestMaskWriteAnswer(t *testing.T) {
 	}
 }
 
+// The controls of a get are probed on the masked record, as a list's: a row that offers the update on a hidden note must not tell the
+// note by its control. The note is "secret" on both records; it is shown on the open one only, so only that one offers the update.
+func TestMaskGetControlsReadTheMaskedRecord(t *testing.T) {
+	edits := `{"key":"secret-edits","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"note","eq":"secret"}]},"then":{"effect":"allow"}}`
+	f := maskApp(t, personCreates, memoReaders, openNotes, edits)
+	closed, open := f.newNotice(t, "closed"), f.newNotice(t, "open")
+	for id, want := range map[string]bool{closed: false, open: true} {
+		w := f.do("GET", "/notices/"+id, append(bearerOf("person"), "Accept", "application/vnd.z0+json")...)
+		var d struct {
+			Controls map[string]any `json:"_controls"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &d) != nil {
+			t.Fatalf("%s: %d %s", id, w.Code, w.Body)
+		}
+		_, got := d.Controls["update"]
+		if got != want {
+			t.Errorf("%s: the update offered %v, want %v: %v", id, got, want, d.Controls)
+		}
+	}
+}
+
 // Keyring is a row of a Redacted value, judged by the Q4 row of S27: a get or a list of a redacted record by a token without settings:reveal
 // is denied.
 type Keyring struct{ Schema }
