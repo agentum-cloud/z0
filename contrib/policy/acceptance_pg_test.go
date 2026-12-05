@@ -358,3 +358,21 @@ func TestDecisionsForceActivate(t *testing.T) {
 		t.Errorf("active and retired: %s, want 3 4", got)
 	}
 }
+
+// The way back works when a live decision already holds the name the seed would give the new permission table.
+func TestForceActivateWithTheNameTaken(t *testing.T) {
+	a := newSeeded(t, "ann")
+	name := a.text(`SELECT name FROM decisions WHERE resource = 'decision_version'`)
+	a.text(`UPDATE decisions SET deleted_at = now() WHERE resource = 'decision_version' RETURNING id::text`)
+	a.want(201, "POST", "/decisions", `{"name":"`+name+`"}`)
+	j := newJudge(nil)
+	j.owners = []string{"ann"}
+	err := pgx.BeginTxFunc(context.Background(), a.db, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+		_, err := j.force(context.Background(), tx, seedVersion, "the table was deleted")
+		return err
+	})
+	if err != nil {
+		t.Fatalf("force: %v", err)
+	}
+	a.want(201, "POST", "/decision_versions", versionOf(a.decisionOf("decision_version"), permTable("", anyRow)))
+}
