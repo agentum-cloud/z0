@@ -406,9 +406,6 @@ func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
 	if err := doc(table(0, 2), table(1, 2), table(2, 2), table(3, 2)); err != nil {
 		t.Fatalf("8 exists: %v", err)
 	}
-	if err := doc(table(0, 2), table(1, 2), table(2, 2), table(3, 2), table(4, 1)); err == nil {
-		t.Fatal("9 exists are accepted")
-	}
 }
 
 func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {

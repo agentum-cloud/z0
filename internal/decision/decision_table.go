@@ -136,7 +136,11 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 		return t, f.err()
 	}
 	checkTable(&f, cat, res, t.Table, "")
-	if msg := boundsFault(res.Name, t.Table); msg != "" {
+	if !perm || len(f) > 0 {
+		// ponytail: a value table is not counted at save: each of its rows is its own read of core, refused at run time past the bounds
+		return t, f.err()
+	}
+	if msg := boundsFault(cat, res, t.Table); msg != "" {
 		f.add("/rows", FaultTooMany, "%s", msg)
 	}
 	return t, f.err()

@@ -12,15 +12,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// MaxConditions, MaxAggregates and MaxDepth are the bounds of the scope one resource compiles to (a scope tree of core is 64
-// conditions, 8 reads of other records and 4 levels at most): a table that can compile past them would answer 403 at run time, so it
-// is refused when saved.
-const (
-	MaxConditions = 64
-	MaxAggregates = 8
-	MaxDepth      = 4
-)
-
 // checkTable is the check of the inputs and the rows of one table of res.
 func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	env := withRelated(Facts{}.env(res), cat, t.Inputs)
@@ -116,41 +107,22 @@ func checkAtom(f *faults, cat App, res model.Resource, a map[string]any, ptr str
 	}
 }
 
-// boundsFault says why the rows of the table of a resource compile past the bounds of a scope tree, or "".
-func boundsFault(name string, t Table) string {
-	nodes, aggs, depth, denies, allows := 2, 0, 0, 0, 0
-	inputs := inputSizes(t.Inputs)
-	for _, r := range t.Rows {
-		when := decoded(r.When)
-		s := measure(when, inputs)
-		nodes, aggs = min(nodes+max(1, s.nodes), 1000), min(aggs+s.aggs, 1000) // the root of when is the row
-		d, _ := depthOf(when)
-		depth = max(depth, d)
-		if r.Then.Effect == deny {
-			denies++
-		} else {
-			allows++
+// boundsFault says why core refuses the scope of an action of res at its worst ([Plan.Worst]), naming the action, or "": what saves is
+// never refused at run time for its size. Every action of the closed domain is counted: the operations, the moves and the scope actions.
+func boundsFault(cat App, res model.Resource, t Table) string {
+	p := Compile(cat, res, t)
+	if p.Closed != "" {
+		return p.Closed
+	}
+	for _, a := range actions(res) {
+		if a == "read" { // the name of a case, never of a request
+			continue
+		}
+		if _, _, err := p.Worst(a); err != nil {
+			return fmt.Sprintf("the action %s: %v", a, err)
 		}
 	}
-	if depth > 0 {
-		depth += b2i(denies > 0) + b2i(allows > 1)
-	}
-	switch {
-	case nodes > MaxConditions:
-		return fmt.Sprintf("the rows of %s compile to %d conditions: at most %d", name, nodes, MaxConditions)
-	case aggs > MaxAggregates:
-		return fmt.Sprintf("the rows of %s read %d aggregates: at most %d", name, aggs, MaxAggregates)
-	case depth > MaxDepth:
-		return fmt.Sprintf("the rows of %s nest %d levels (Unless, Any and the groups of a row): at most %d", name, depth, MaxDepth)
-	}
 	return ""
-}
-
-func b2i(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // FieldsOf lists the fields of r as a condition reads them: its vocabulary (the system columns, then the declared fields and the edges;

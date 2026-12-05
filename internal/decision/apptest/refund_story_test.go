@@ -94,10 +94,11 @@ func TestBoundsFaultCountsNodesAggregatesAndDepth(t *testing.T) {
 		want string // "" for a table within the bounds
 	}{
 		"8 aggregates": {tableJSON(`"inputs":[`+strings.Join(inputs[:8], ",")+`],`, rowJSON("r", "allow", readAll(8))), ""},
-		"9 aggregates": {tableJSON(`"inputs":[`+strings.Join(inputs, ",")+`],`, rowJSON("r", "allow", readAll(9))), "9 aggregates"},
-		// a deny row is judged by Unless, which is one level more than the groups of its row
+		// nine copies of one read are one read of core (15.7 S08): one Canon
+		"9 aggregates": {tableJSON(`"inputs":[`+strings.Join(inputs, ",")+`],`, rowJSON("r", "allow", readAll(9))), ""},
+		// a deny row is judged by Unless, which is one level more than the groups of its row; with no allow row there is no scope at all
 		"depth 4": {tableJSON("", `{"key":"r","when":`+nest(3)+`,"then":{"effect":"deny"}}`), ""},
-		"depth 5": {tableJSON("", `{"key":"r","when":`+nest(4)+`,"then":{"effect":"deny"}}`), "nest"},
+		"depth 5": {tableJSON("", `{"key":"a","when":`+nest(1)+`,"then":{"effect":"allow"}}`, `{"key":"r","when":`+nest(4)+`,"then":{"effect":"deny"}}`), "nests"},
 		"a group over the depth of a scope is refused by the parser": {tableJSON("", `{"key":"r","when":`+nest(5)+`,"then":{"effect":"allow"}}`), "deeper"},
 	} {
 		err := checkOnly(cat, "item", c.doc)

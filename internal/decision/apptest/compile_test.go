@@ -367,44 +367,6 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 	}
 }
 
-// Check and compile count the conditions of a scope with ONE function: what the check accepts is not closed at run time, and a document one
-// condition over is refused by both. A between is two conditions, an exists is itself and its where.
-func TestCompileTheBoundsAreCountedOnceByCheckAndCompile(t *testing.T) {
-	both := func(cat decision.App, res, doc string) ([]string, error) {
-		return healthOf(decision.PlanOf(cat, res, []byte(doc))), checkOnly(cat, res, doc)
-	}
-	item := itemCatalogue(t)
-	between := rowJSON("b", "allow", `{"field":"amount","gte":1},{"field":"amount","lte":2}`)
-	var rows []string
-	for i := range 20 {
-		rows = append(rows, strings.Replace(between, `"key":"b"`, fmt.Sprintf(`"key":"b%d"`, i), 1))
-	}
-	// 2 + 20 rows of 1+2 + 1 row of 1+1 = 64
-	if health, err := both(item, "item", tableJSON("", append(rows, rowJSON("one", "allow", listAll))...)); err != nil || len(health) != 0 {
-		t.Fatalf("64 conditions are within the bound: %v %v", err, health)
-	}
-	// one row more: 66
-	health, err := both(item, "item", tableJSON("", append(rows, rowJSON("one", "allow", listAll), rowJSON("two", "allow", listAll))...))
-	if err == nil || !strings.Contains(err.Error(), "compile to 66 conditions") || len(health) != 1 || !strings.Contains(health[0], "66") {
-		t.Fatalf("66 are over: %v %v", err, health)
-	}
-	// a document of 4 rows of 11 between cells is 4*(1+22)+2 = 94 whichever way it is counted
-	cat := catalogue(t)
-	exists := func(n int) string {
-		var rs []string
-		for i := range n {
-			rs = append(rs, rowJSON(fmt.Sprintf("e%d", i), "allow", `{"field":"$request.action","eq":"list"},{"exists":"membership","where":[{"field":"role","eq":"admin"}]}`))
-		}
-		return tableJSON("", rs...)
-	}
-	if health, err := both(cat, "order", exists(8)); err != nil || len(health) != 0 { // 8 exists, 2 + 8*(1+1+2)
-		t.Fatalf("8 exists are within the bound: %v %v", err, health)
-	}
-	if health, err := both(cat, "order", exists(9)); err == nil || !strings.Contains(err.Error(), "9 aggregates") || len(health) != 1 {
-		t.Fatalf("9 exists are over: %v %v", err, health)
-	}
-}
-
 // Eval reads a record in the Record form, as the store gives it.
 func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 	cat := itemCatalogue(t)
@@ -436,52 +398,5 @@ func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 		if err == nil || err2 == nil || a.Allow || b.Allow {
 			t.Fatalf("%T %v: deny doc %+v, allow doc %+v %v %v", v, v, a, b, err, err2)
 		}
-	}
-}
-
-// The where of an aggregate input is counted all the way down, nested any and all included, by the same function the compile asks: what the
-// check accepts at the limit is accepted by both, one over is refused by both, and a nesting deeper than a scope tree takes is refused too.
-func TestCompileTheWhereOfAnAggregateInputIsCountedAllTheWayDown(t *testing.T) {
-	cat := catalogue(t)
-	atom := `{"field":"role","eq":"admin"}`
-	anyOf := func(n int) string { return `{"any":[` + strings.Repeat(atom+",", n-1) + atom + `]}` }
-	doc := func(rows ...string) string {
-		return tableJSON("", rows...)
-	}
-	both := func(text string) ([]string, error) {
-		return healthOf(decision.PlanOf(cat, "order", []byte(text))), checkOnly(cat, "order", text)
-	}
-	list := `{"field":"$request.action","eq":"list"}`
-	// an input is inlined at every row that reads it: the bound is reached by rows, not by the 64 nodes core allows the inputs of a table
-	read := `{"field":"$input.c","gte":1}`
-	rows := func(n, reads int) string {
-		in := `"inputs":[{"name":"c","value":{"count":{"resource":"membership","where":` + anyOf(n) + `}}}],`
-		var rs []string
-		for i := range reads {
-			rs = append(rs, rowJSON(fmt.Sprintf("r%d", i), "allow", list+","+read))
-		}
-		return tableJSON(in, rs...)
-	}
-	// 2 + per row (1 + its action atom 1 + its input atom 1 + the input: 1 + the count 1 + the any 1 + n atoms) = 2 + reads * (n + 6)
-	if health, err := both(rows(14, 3)); err != nil || len(health) != 0 {
-		t.Fatalf("62 conditions are within the bound: %v %v", err, health)
-	}
-	if health, err := both(rows(15, 3)); err == nil || !strings.Contains(err.Error(), "compile to 65 conditions") || len(health) != 1 {
-		t.Fatalf("65 are over: %v %v", err, health)
-	}
-	if health, err := both(rows(30, 3)); err == nil || !strings.Contains(err.Error(), "compile to 110 conditions") || len(health) != 1 {
-		t.Fatalf("three rows that read an input of 30 atoms are 110, not 7: %v %v", err, health)
-	}
-	// Unless, Any and All are the levels of a row: with a deny row and two allow rows the groups of a row take two, so a third group is five
-	own := `{"field":"status","eq":"new"}`
-	deep := func(inner string) string {
-		w := func(k string) string { return rowJSON(k, "allow", list+","+inner) }
-		return doc(w("r1"), w("r2"), rowJSON("d", "deny", `{"field":"$request.action","eq":"delete"}`))
-	}
-	if health, err := both(deep(`{"any":[` + own + `]}`)); err != nil || len(health) != 0 {
-		t.Fatalf("four levels: %v %v", err, health)
-	}
-	if health, err := both(deep(`{"any":[{"all":[` + own + `]}]}`)); err == nil || !strings.Contains(err.Error(), "nest 5 levels") || len(health) != 1 {
-		t.Fatalf("five levels: %v %v", err, health)
 	}
 }

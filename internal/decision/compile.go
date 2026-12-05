@@ -65,21 +65,79 @@ func (p *Plan) Scope(req model.Request, cr Credential) (f model.Cond, all, ok bo
 	if err != nil {
 		return model.Cond{}, false, false, tr, err
 	}
-	allowed, always, ok := permitted(as, changed)
-	if !ok {
+	f, all, ok, given := scopeOf(as, ds, changed)
+	if !given {
 		tr.Allow = nil // the rows that may match give the fields the write changes to none: no row allows, as Eval says
 	}
-	if !ok || slices.ContainsFunc(ds, func(m match) bool { return m.always }) {
-		return model.Cond{}, false, false, tr, nil // no row allows; or a deny row fires on the request alone
+	return f, all, ok, tr, nil
+}
+
+// scopeOf is the filter the rows that may hold leave a write that changes changed, as Scope gives it; given is false when the allow rows
+// give no record those fields.
+func scopeOf(as, ds []match, changed []string) (f model.Cond, all, ok, given bool) {
+	allowed, always, given := permitted(as, changed)
+	if !given || slices.ContainsFunc(ds, func(m match) bool { return m.always }) {
+		return model.Cond{}, false, false, given // no row allows; or a deny row fires on the request alone
 	}
 	if len(ds) == 0 {
-		return allowed, always, true, tr, nil
+		return allowed, always, true, true
 	}
 	if always {
 		allowed = model.CondAll()
 	}
 	denied, _ := union(ds)
-	return model.CondUnless(allowed, denied), false, true, tr, nil
+	return model.CondUnless(allowed, denied), false, true, true
+}
+
+// Worst is what the scope of a request that asks action costs at most, counted by core ([model.Resource.ScopeCount]): the rows bound as
+// Gather binds them with the action alone known and every other fact NULL (a row FALSE then is FALSE for every such request; a NULL keeps
+// at least the nodes a TRUE or a FALSE leaves, as they fold away), every row not FALSE kept, and an update or a patch that changes every
+// field the allow rows kept list (one copy of a row per distinct group). err is why core refuses that tree.
+func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
+	env := Facts{}.env(p.res)
+	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": action}}
+	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields}
+	var as, ds []match
+	var changed []string
+	for i := range p.rows {
+		r := &p.rows[i]
+		m := match{row: r, always: r.when == nil}
+		if r.when != nil {
+			if m.f, err = p.bind(env, r); err != nil {
+				return 0, 0, err
+			}
+			v, constant := model.ConstOf(m.f)
+			if constant && v == model.TriFalse {
+				continue
+			}
+			m.always = constant && v == model.TriTrue
+		}
+		if r.then.Effect == deny {
+			ds = append(ds, m)
+			continue
+		}
+		as = append(as, m)
+		if action == string(model.OpUpdate) || action == string(model.OpPatch) {
+			changed = append(changed, r.then.Fields...)
+		}
+	}
+	slices.Sort(changed)
+	f, all, ok, _ := scopeOf(as, ds, slices.Compact(changed))
+	if !ok || all {
+		return 0, 0, nil
+	}
+	res := p.res
+	if res.Peers == nil { // a resource read alone: its peers are the app's
+		res.Peers = p.cat.Resources
+	}
+	return res.ScopeCount([]model.Cond{f})
+}
+
+// bind is the condition of the row r bound in env, with the inputs of its table.
+func (p *Plan) bind(env condition.Env, r *planRow) (model.Cond, error) {
+	env = withRelated(env, p.cat, r.raw)
+	env.Inputs = r.inputs
+	return r.when.Bind(env)
 }
 
 // permitted is what the allow rows that may match give a write that changes the fields changed: a record is allowed when a row without
@@ -182,9 +240,7 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 		r := &p.rows[i]
 		m := match{row: r, always: true}
 		if r.when != nil {
-			env := withRelated(fa.env(p.res), p.cat, r.raw)
-			env.Inputs = r.inputs
-			if m.f, err = r.when.Bind(env); err != nil {
+			if m.f, err = p.bind(fa.env(p.res), r); err != nil {
 				return nil, nil, nil, tr, err
 			}
 			v, constantly := model.ConstOf(m.f)

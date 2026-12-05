@@ -217,15 +217,6 @@ func refsOf(v any) (refs []string, computed bool) {
 	return refs, computed
 }
 
-// requestOnly says the atom reads the request and the actor alone, so it folds to a constant when bound.
-func requestOnly(atom map[string]any) bool {
-	own := func(s string) bool { return strings.HasPrefix(s, "$request.") || strings.HasPrefix(s, "$actor.") }
-	field, _ := atom["field"].(string)
-	_, val := operator(atom)
-	refs, computed := refsOf(val)
-	return own(field) && !computed && !slices.ContainsFunc(refs, func(r string) bool { return !own(r) })
-}
-
 // aggregates are the members of an input that read other records: the aggregates and the two lists.
 var aggregates = []string{"count", "sum", "min", "max", "mean", "median", "values", "path"}
 
@@ -247,71 +238,4 @@ func aggregated(v any) (out []string) {
 		}
 	}
 	return out
-}
-
-// size is what a decoded condition or expression compiles to at most, with the inputs it reads inlined: nodes of the scope tree and
-// aggregates, both capped so that doubling inputs cannot overflow.
-// ponytail: an estimate that over-counts what folds away; core refuses an over-bound scope at run time anyway (closed).
-type size struct{ nodes, aggs int }
-
-func (s size) add(t size) size { return size{min(s.nodes+t.nodes, 1000), min(s.aggs+t.aggs, 1000)} }
-
-func measure(v any, inputs map[string]size) (out size) {
-	switch x := v.(type) {
-	case []any:
-		for _, e := range x {
-			out = out.add(measure(e, inputs))
-		}
-	case string:
-		if name, ok := strings.CutPrefix(x, "$input."); ok {
-			return inputs[name]
-		}
-	case map[string]any:
-		if _, atom := x["field"]; atom || x["all"] != nil || x["any"] != nil {
-			out.nodes = 1
-		}
-		for k, e := range x {
-			if slices.Contains(aggregates, k) {
-				out = out.add(size{1, 1})
-			}
-			if k == "+" || k == "-" || k == "*" || k == "/" {
-				out = out.add(size{nodes: 1})
-			}
-			out = out.add(measure(e, inputs))
-		}
-	}
-	return out
-}
-
-// inputSizes measures each input in order, each with those before it.
-func inputSizes(raw json.RawMessage) map[string]size {
-	out := map[string]size{}
-	list, _ := decoded(raw).([]any)
-	for _, e := range list {
-		m, _ := e.(map[string]any)
-		name, _ := m["name"].(string)
-		out[name] = size{nodes: 1}.add(measure(m["value"], out))
-	}
-	return out
-}
-
-// depthOf is how deep the groups of a condition nest once the request alone has folded away.
-func depthOf(v any) (depth int, kept bool) {
-	n, _ := v.(map[string]any)
-	if n == nil {
-		return 0, false
-	}
-	for _, group := range []string{"all", "any"} {
-		if kids, ok := n[group].([]any); ok {
-			for _, k := range kids {
-				d, keep := depthOf(k)
-				depth, kept = max(depth, d), kept || keep
-			}
-			if kept {
-				depth++
-			}
-			return depth, kept
-		}
-	}
-	return 0, !requestOnly(n)
 }

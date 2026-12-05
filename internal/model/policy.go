@@ -280,6 +280,14 @@ func (r Resource) Scope(conds []Cond) ([]Where, error) {
 	return r.scope(conds, 0, &scopeSize{root: &r})
 }
 
+// ScopeCount is what the scope of conds uses of the bounds of a tree, as Scope counts it: its conditions and its reads that name the
+// record judged; err is Scope's.
+func (r Resource) ScopeCount(conds []Cond) (nodes, aggs int, err error) {
+	size := &scopeSize{root: &r}
+	_, err = r.scope(conds, 0, size)
+	return size.nodes, size.aggs, err
+}
+
 // scopeSize is what a tree has used of its bounds.
 type scopeSize struct {
 	nodes, aggs int
