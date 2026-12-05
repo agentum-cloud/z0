@@ -23,9 +23,9 @@ import (
 
 // regRig is an app with the provider whose dynamic registration is on (or not) and whose policy row for creating a client is the test's.
 type regRig struct {
-	pool   *pgxpool.Pool
-	m      *identity.Module
-	srv    *httptest.Server
+	pool *pgxpool.Pool
+	m    *identity.Module
+	srv  *httptest.Server
 	mode atomic.Value // "": no row (refuses), "open": anyone signed in (a Go rule admits no visitor's write), "person": a person only
 }
 
