@@ -25,8 +25,7 @@ const (
 )
 
 var (
-	keyRe  = regexp.MustCompile(keyForm)
-	moveRe = regexp.MustCompile(moveForm)
+	keyRe = regexp.MustCompile(keyForm)
 )
 
 // A Document is the decision tables of an app read in one piece: what the tests and the start check hold many tables in. Schema is 1; every

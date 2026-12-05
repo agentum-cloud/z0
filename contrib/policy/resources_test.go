@@ -59,10 +59,6 @@ func send(t *testing.T, tok, method, url, body string, hdr ...string) (int, stri
 	return resp.StatusCode, string(b), resp.Header
 }
 
-func version(doc string) string {
-	return `{"title":"v","reason":"first","document":` + doc + `}`
-}
-
 // resetCatalogue forgets the catalogue the process registered: for a test of a process that has none.
 func resetCatalogue() {
 	runningMu.Lock()
@@ -100,9 +96,3 @@ func TestDocumentTheCatalogueIsTheAppsNotAGlobal(t *testing.T) {
 		}
 	}
 }
-
-const uuidZero = "00000000-0000-4000-8000-000000000001"
-
-// The principals of the matrix: a person with every scope, an AI with every scope, a person with an agent behind the token, a person with no
-// scope, a service, and a visitor with no token. With no meta document in force none of them may do anything to the four resources.
-var principals = []string{"ann", "bot", "viaann", "noscope", "svc", ""}

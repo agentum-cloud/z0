@@ -52,17 +52,3 @@ func emptyPG(t *testing.T, ddl string) *pgx.Conn {
 	t.Setenv("DATABASE_URL", u.String())
 	return d
 }
-
-func refusedBy(t *testing.T, c *pgx.Conn, what, sql string, args ...any) {
-	t.Helper()
-	if _, err := c.Exec(context.Background(), sql, args...); err == nil {
-		t.Fatalf("%s: the database let it through", what)
-	}
-}
-
-func okBy(t *testing.T, c *pgx.Conn, what, sql string, args ...any) {
-	t.Helper()
-	if _, err := c.Exec(context.Background(), sql, args...); err != nil {
-		t.Fatalf("%s: %v", what, err)
-	}
-}

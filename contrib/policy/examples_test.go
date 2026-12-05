@@ -5,10 +5,8 @@ package policy
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -78,36 +76,4 @@ func exampleCatalogue(extra ...string) Catalogue {
 		cat[n] = res(n, nil)
 	}
 	return cat
-}
-
-func tbl(key, resource, rows string) string {
-	return fmt.Sprintf(`{"key":%q,"resource":%q,"hit":"PRIORITY","outputs":%s,"rows":%s}`, key, resource, outputsJSON, rows)
-}
-
-func rowsDoc(tables ...string) string {
-	return `{"schema":1,"tables":[` + strings.Join(tables, ",") + `]}`
-}
-
-func orderDoc(rows ...string) string {
-	return rowsDoc(tbl("orders", "order", "["+strings.Join(rows, ",")+"]"))
-}
-
-func exampleRow(key, when, effect string) string {
-	return fmt.Sprintf(`{"key":%q,"when":{"all":[%s]},"then":{"effect":%q}}`, key, when, effect)
-}
-
-// edit changes the JSON of a document and parses it again.
-func edit(t *testing.T, b []byte, fn func(m map[string]any)) Document {
-	t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	fn(m)
-	out, _ := json.Marshal(m)
-	d, err := ParseDocument(out)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	return d
 }

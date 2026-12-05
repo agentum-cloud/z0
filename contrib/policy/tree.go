@@ -229,17 +229,6 @@ func (o *obj) str(name string, required bool, min, max int) string {
 	return v.s
 }
 
-func (o *obj) boolean(name string) bool {
-	v, p, ok := o.get(name)
-	if !ok {
-		return false
-	}
-	if v.k != kBool {
-		o.f.add(p, FaultWrongType, "a boolean is expected, not %s", v.k)
-	}
-	return v.b
-}
-
 // enum reads a string that is one of values ("" when absent).
 func (o *obj) enum(name string, required bool, values ...string) string {
 	s := o.str(name, required, 0, 64)
@@ -281,24 +270,4 @@ func (o *obj) strs(name string, required bool, limit, max int) ([]string, bool) 
 		}
 	}
 	return out, true
-}
-
-func (o *obj) integer(name string, required bool, min, max int) int {
-	v, p, ok := o.get(name)
-	if !ok {
-		if required {
-			o.f.add(p, FaultRequired, "%q is required", name)
-		}
-		return 0
-	}
-	if v.k != kNum {
-		o.f.add(p, FaultWrongType, "a number is expected, not %s", v.k)
-		return 0
-	}
-	n, err := v.n.Int64()
-	if err != nil || n < int64(min) || n > int64(max) {
-		o.f.add(p, FaultBadValue, "a whole number from %d to %d is expected", min, max)
-		return 0
-	}
-	return int(n)
 }

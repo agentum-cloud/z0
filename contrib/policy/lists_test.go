@@ -74,11 +74,6 @@ func paperTable() string {
 		rowJSON("locked", "deny", listsAct+`{"field":"$input.locked","gt":0}`))
 }
 
-// openTable allows every action of a test of the resource.
-func openTable(res string) string {
-	return tableJSON(res, "open_"+res, "", rowJSON("all", "allow", `{"field":"$request.action","in":["get","list","create","patch","delete"]}`))
-}
-
 type listsData struct {
 	w      *world
 	papers map[string]string // title -> id
