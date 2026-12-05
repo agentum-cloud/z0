@@ -190,6 +190,13 @@ func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
 	if got := about(t, m, rsa, key); got["active"] != true || got["acr"] != nil || got["amr"] != nil || got["auth_time"] != nil {
 		t.Errorf("a key: %v", got)
 	}
+	mc, _ := machine(t, m, nil) // nor is a client_credentials token
+	if st, out, _ = ccAsk(t, m, mc, url.Values{"resource": {rsA}}); st != 200 {
+		t.Fatalf("client_credentials %d %v", st, out)
+	}
+	if got := about(t, m, rsa, out["access_token"].(string)); got["active"] != true || got["acr"] != nil || got["amr"] != nil || got["auth_time"] != nil {
+		t.Errorf("a client_credentials token: %v", got)
+	}
 }
 
 func TestATokenForAResourceServer_Spec_RFC8707(t *testing.T) {

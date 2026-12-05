@@ -91,7 +91,7 @@ func (m *Module) introspect(w http.ResponseWriter, r *http.Request) {
 		if exp, ok := p.Claims["exp"]; ok {
 			out["exp"] = exp
 		}
-		if amr, ok := p.Claims["amr"].([]string); ok { // a login's token, not a key: what the login did and when (RFC 9470 7)
+		if amr, _ := p.Claims["amr"].([]string); len(amr) > 0 { // a login's token, not a key nor a client_credentials one (amr empty): what the login did and when (RFC 9470 7)
 			out["amr"], out["auth_time"] = amr, p.Claims["auth_time"]
 			if acr := acrOf(amr); acr != "" {
 				out["acr"] = acr
