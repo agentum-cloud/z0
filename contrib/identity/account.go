@@ -37,14 +37,28 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 // copies and never renews) is within keyLogin. found is false for a token that is revoked, expired, not the actor's or of a user who
 // is disabled or deleted.
 func callerToken(ctx context.Context, tx pgx.Tx, tokenID, actor string) (family string, fresh, found bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT t.family::text, t.auth_time > now() - $2::float8 * interval '1 second'
+	t, found, err := tokenOf(ctx, tx, tokenID, actor)
+	return t.family, t.fresh, found, err
+}
+
+// tokenRow is the caller's access token as tokenOf reads it: what callerToken answers, and its scopes and audiences (the mint keeps a
+// key within them).
+type tokenRow struct {
+	family           string
+	fresh            bool
+	scopes, audience []string
+}
+
+// tokenOf is the one read of the caller's access token behind callerToken and the mint.
+func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT t.family::text, t.auth_time > now() - $2::float8 * interval '1 second', t.scopes, t.audience
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, tokenID, keyLogin.Seconds(), actor).Scan(&family, &fresh)
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL`, tokenID, keyLogin.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, false, nil
+		return tokenRow{}, false, nil
 	}
-	return family, fresh, err == nil, err
+	return t, err == nil, err
 }
 
 func staleLogin(w http.ResponseWriter) {

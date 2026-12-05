@@ -136,19 +136,13 @@ func insufficient(w http.ResponseWriter, scope string) {
 // is the caller's: the body has no owner, and a member the route does not know is refused. The key's scopes and audiences are
 // within the caller's (403 for more, 400 `invalid_record` for a scope the module does not have). The key is in the answer once.
 func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	p, ok := z0.PrincipalFrom(r.Context())
-	tokenID, _ := p.Claims["token_id"].(string)
-	switch {
-	case !ok:
-		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
+	// bearer refuses a key (a key never makes a key, whoever the policy would let: its minter's chain is not recorded yet) and a client
+	// grant's token (a key made by it would outlive the consent: the keys scope is never given to a client, and its token makes none)
+	p, tokenID, ok := bearer(w, r)
+	if !ok {
 		return
-	case p.Claims["token_kind"] != "access" || tokenID == "": // a key never makes a key, whoever the policy would let (its minter's chain is not recorded yet)
-		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
-		return
-	case fromClient(p): // a key made by a grant's token would outlive the consent: the keys scope is never given to a client, and its token makes none
-		problem(w, http.StatusForbidden, "forbidden", "a token issued to an application does not make a key: sign in", 0)
-		return
-	case !slices.Contains(p.Scopes, keysScope):
+	}
+	if !slices.Contains(p.Scopes, keysScope) {
 		insufficient(w, keysScope)
 		return
 	}
@@ -250,42 +244,36 @@ type refusal struct {
 func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (out minted, ref *refusal, err error) {
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		out, ref = minted{}, nil
-		var actor, family string
-		var fresh bool
-		var scopes, aud []string
-		e := tx.QueryRow(ctx, `SELECT t.actor::text, t.scopes, t.audience, t.family::text, t.auth_time > now() - $2::float8 * interval '1 second'
-			FROM identity.token t JOIN users u ON u.id = t.actor
-			WHERE t.id = $1 AND t.kind = 'access' AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
-			tokenID, keyLogin.Seconds(), caller).Scan(&actor, &scopes, &aud, &family, &fresh)
-		if errors.Is(e, pgx.ErrNoRows) {
-			ref = &refusal{status: http.StatusUnauthorized, code: "invalid_token", detail: "the token is no longer valid"}
-			return nil
-		}
+		tok, found, e := tokenOf(ctx, tx, tokenID, caller)
 		if e != nil {
 			return e
 		}
-		if !slices.Contains(scopes, keysScope) {
+		if !found {
+			ref = &refusal{status: http.StatusUnauthorized, code: "invalid_token", detail: "the token is no longer valid"}
+			return nil
+		}
+		if !slices.Contains(tok.scopes, keysScope) {
 			ref = &refusal{scope: keysScope}
 			return nil
 		}
-		if !fresh { // a refresh copies auth_time and never makes it fresh: a stolen session cannot mint a key that outlives it
+		if !tok.fresh { // a refresh copies auth_time and never makes it fresh: a stolen session cannot mint a key that outlives it
 			ref = &refusal{status: http.StatusForbidden, code: "login_required", detail: "a key needs a login within the last 10 minutes: log in again"}
 			return nil
 		}
 		for _, s := range b.Scopes {
-			if !slices.Contains(scopes, s) {
+			if !slices.Contains(tok.scopes, s) {
 				ref = &refusal{scope: s}
 				return nil
 			}
 		}
 		for _, a := range b.Audience {
-			if !slices.Contains(aud, a) {
+			if !slices.Contains(tok.audience, a) {
 				ref = &refusal{status: http.StatusForbidden, code: "forbidden", detail: "the key would be for an audience the token is not for"}
 				return nil
 			}
 		}
 		var n int
-		if e = tx.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, actor).Scan(&n); e != nil {
+		if e = tx.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, caller).Scan(&n); e != nil {
 			return e
 		}
 		if n >= maxKeys {
@@ -299,7 +287,7 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $8, $9) RETURNING id, created_at)
 			, d AS (INSERT INTO identity.key_digest (digest, key_id, kind) SELECT $7, id, $9 FROM k)
 			SELECT id::text, created_at FROM k`,
-			actor, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), b.ExpiresAt, digest, family, b.Kind).Scan(&out.id, &out.created)
+			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), b.ExpiresAt, digest, tok.family, b.Kind).Scan(&out.id, &out.created)
 	})
 	return out, ref, err
 }
