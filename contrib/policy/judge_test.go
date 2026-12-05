@@ -30,10 +30,10 @@ type ruledApp struct {
 
 func newJudged(t *testing.T) ruledApp { t.Helper(); return newJudgedBy(t, verify) }
 
-func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principal, error)) ruledApp {
+func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principal, error), more ...z0.Interface) ruledApp {
 	t.Helper()
 	resetCatalogue()
-	schemas, _, err := Decisions([]z0.Interface{Refund{}, RefundApproval{}})
+	schemas, _, err := Decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
 	if err != nil {
 		t.Fatal(err)
 	}
