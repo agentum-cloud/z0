@@ -7,10 +7,16 @@
 # The tests that need it fail when none answers (Z0_REQUIRE_PG); a plain go test skips them.
 #
 #   bin/check                  the full gate: every static step, every test with -race, every module. The gate of every merge.
-#   bin/check --fast [<base>]  the loop between two full gates (base defaults to origin/develop): the same static steps, but the tests
-#                              of only the packages that changed since the base, those that import them, the packages whose tests
-#                              read the tree or run the go command, and the modules that import a changed package (internal/affected
-#                              plans it). It is partial and says so: never a merge gate.
+#   bin/check --fast [<base>]  the loop between two full gates (base defaults to origin/develop): vet and lint of only the planned packages
+#                              and modules, the tests of only the packages that changed since the base, those that import them, the
+#                              packages whose tests read the tree or run the go command, and the modules that import a changed package
+#                              (internal/affected plans it); gofmt, deadcode and the licences stay whole; no gosec and no govulncheck
+#                              (bin/scan). It is partial and says so: never a merge gate.
+#   bin/check --pkg <dir>      one package, before asking for the gate: gofmt, vet, golangci-lint and the race test of <dir> in the module
+#                              that holds it (a <dir> with a go.mod of its own is the whole module; "." is the root package alone).
+#
+# Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
+# the tests last, so a failure shows as early as it can. The first failure stops the gate.
 #
 # Every test runs fresh (-count=1), in both modes: Go's test cache does not see a PostgreSQL that changed, the clock, or code that a test
 # compiles through the go command (go build, go vet, go run), so a cached pass could hide a failure.
@@ -22,56 +28,90 @@ export Z0_REQUIRE_S3=1
 export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
-fast=0 base=origin/develop
+fast=0 base=origin/develop pkg=
 case "${1:-}" in
 "") ;;
 --fast) fast=1; base=${2:-origin/develop} ;;
-*) echo "usage: bin/check [--fast [<base>]]"; exit 2 ;;
+--pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
+*) echo "usage: bin/check [--fast [<base>] | --pkg <dir>]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free
 free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
 [ "$free" -ge 20 ] || { echo "bin/check: only $free GiB are free where the Go cache is ($(go env GOCACHE)); run go clean -cache"; exit 1; }
-echo "gofmt";         test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-echo "go vet";        go vet ./...
-echo "golangci-lint"; golangci-lint run ./...
-echo "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
-echo "licenses";      bin/licenses -check
-for m in storage-s3; do echo "licenses contrib/$m"; bin/licenses -check "contrib/$m"; done
-echo "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
+# step <name>: ends the step that runs (prints its seconds) and starts the next; step "" only ends it
+t0=$(date +%s) cur="" since=$(date +%s)
+step() { now=$(date +%s); [ -z "$cur" ] || echo "  $cur: $((now - since))s"; cur=$1 since=$now; [ -z "$1" ] || echo "$1"; }
+trap 'step ""; echo "bin/check: $(($(date +%s) - t0))s in all"' EXIT
+if [ -n "$pkg" ]; then
+	[ -d "$pkg" ] || { echo "bin/check --pkg: $pkg is not a directory of this tree"; exit 2; }
+	pkg=${pkg%/}; m=$pkg
+	until [ -f "$m/go.mod" ]; do m=$(dirname "$m"); done
+	if [ "$pkg" = "$m" ] && [ "$pkg" != . ]; then rel=./...; elif [ "$m" = . ]; then rel=./${pkg#./}; else rel=./${pkg#"$m"/}; fi
+	step "gofmt $pkg";          test -z "$(gofmt -l "$pkg")" || { gofmt -l "$pkg"; exit 1; }
+	step "go vet $m $rel";      (cd "$m" && go vet "$rel")
+	step "golangci-lint $m $rel"; (cd "$m" && golangci-lint run "$rel")
+	step "go test $m $rel";     (cd "$m" && go test -race -count=1 "$rel")
+	echo "bin/check --pkg $pkg: ok (one package: run bin/check --fast before asking for the gate)"
+	exit 0
+fi
+# fast: the plan first (it decides what every later step covers); pkgs are the planned packages of the root module, dirs their directories
 if [ "$fast" = 1 ]; then
+	step "plan"
 	plan=$(go run ./internal/affected "$base")
 	pkgs=$(echo "$plan" | awk '$1 == "run" && $2 == "pkg" {print $3}')
+	dirs=$(echo "$pkgs" | sed 's|^github.com/agentum-cloud/z0/*|./|')
 	echo "$plan" | awk '{k = $1 " " $2; sub(/^github.com\/agentum-cloud\/z0\/?/, "", $3); l[k] = l[k] " " ($3 == "" ? "." : $3)}
 		END {print "fast: ran packages:" l["run pkg"]; print "fast: skipped packages:" l["skip pkg"]; print "fast: ran modules:" l["run mod"]; print "fast: skipped modules:" l["skip mod"]}'
-	echo "go test (changed)"; [ -z "$pkgs" ] || go test -race -count=1 $pkgs
-else
-	echo "go test";       go test -race -count=1 ./...
 fi
-# the tests of a module run in the full gate and when --fast says the change reaches it; its vet and lint always run
+# the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
+# library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
+tmods="contrib/oidc contrib/identity contrib/settings contrib/storage-s3 contrib/policy contrib/flow examples/orders examples/outbox examples/flow examples/settings-approval examples/memberships examples/relations"
+# the full gate runs every module; --fast the planned ones, for vet, lint and tests alike
 wanted() { [ "$fast" = 0 ] && return 0; echo "$plan" | grep -qx "run mod $1"; }
-# each module of contrib/ is a module of its own (z0 must not depend on a JOSE library): ./... above does not reach them
-for m in oidc identity settings storage-s3 policy flow; do
-	echo "contrib/$m"; (cd "contrib/$m" && go vet ./... && golangci-lint run ./...)
-	if wanted "contrib/$m"; then (cd "contrib/$m" && go test -race -count=1 ./...); fi
-done
-# the example that runs against Keycloak is a module of its own too: built and vetted here, never run (e2e.sh needs docker)
-echo "examples/oidc-keycloak"; (cd examples/oidc-keycloak && go vet ./... && golangci-lint run ./...)
-# the examples whose policy is data are modules of their own too (they import contrib/policy): vetted, linted and tested here
-for e in orders outbox flow settings-approval memberships relations; do
-	echo "examples/$e"; (cd "examples/$e" && go vet ./... && golangci-lint run ./...)
-	if wanted "examples/$e"; then (cd "examples/$e" && go test -race -count=1 ./...); fi
-done
-# the identity example likewise; its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs here too
-echo "examples/identity"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
-if wanted examples/identity; then (cd examples/identity && go test -tags e2e -count=1 .); fi
+
+step "gofmt";         test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+if [ "$fast" = 1 ]; then
+	# the planned packages only; the whole root module is vetted and linted by the full gate
+	if [ -n "$dirs" ]; then
+		step "go vet (planned)";        go vet $dirs
+		step "golangci-lint (planned)"; golangci-lint run $dirs
+	fi
+else
+	step "go vet";        go vet ./...
+	step "golangci-lint"; golangci-lint run ./...
+fi
+step "deadcode";      out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
+step "licenses";      bin/licenses -check
+for m in storage-s3; do step "licenses contrib/$m"; bin/licenses -check "contrib/$m"; done
+step "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
 # the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
-echo "examples/identity migrations"
+step "examples/identity migrations"
 for f in contrib/identity/migrations/*.sql; do
 	b=${f##*/}
 	cmp "$f" examples/identity/z0/migrations/*_"${b#*_}"
 done
 [ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
-# gosec and govulncheck on every module; a scanner that did not really scan fails (bin/scan says how, and how to install them)
-echo "bin/scan"; bin/scan --test; bin/scan
+[ "$fast" = 1 ] || { step "bin/scan --test"; bin/scan --test; }
+# vet and lint of every module (all of them in the full gate), before any test
+for m in $tmods examples/oidc-keycloak; do
+	if wanted "$m"; then step "$m (vet, lint)"; (cd "$m" && go vet ./... && golangci-lint run ./...); fi
+done
+# the identity example: its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs with it
+if wanted examples/identity; then
+	step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
+fi
+# the tests, last: every static step above has passed
+if [ "$fast" = 1 ]; then
+	[ -z "$pkgs" ] || { step "go test (planned)"; go test -race -count=1 $pkgs; }
+else
+	step "go test"; go test -race -count=1 ./...
+fi
+for m in $tmods; do
+	if wanted "$m"; then step "$m (test)"; (cd "$m" && go test -race -count=1 ./...); fi
+done
+if wanted examples/identity; then step "examples/identity (test)"; (cd examples/identity && go test -tags e2e -count=1 .); fi
+# gosec and govulncheck on every module of the tree (every go.mod), only in the full gate; a scanner that did not really scan fails
+# (bin/scan says how, and how to install them)
+[ "$fast" = 1 ] || { step "bin/scan"; bin/scan; }
 if [ "$fast" = 1 ]; then echo "bin/check --fast: ok (partial: run bin/check before the merge)"; else echo "bin/check: ok"; fi

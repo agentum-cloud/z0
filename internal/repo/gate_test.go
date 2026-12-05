@@ -17,7 +17,8 @@ const stubGo = `#!/bin/sh
 case "$1" in
 env) echo "$STUBS" ;;
 run) [ "$2" = ./internal/affected ] && cat "$PLAN" ;;
-test) pwd >>"$LOG"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
+vet) pwd >>"$LOG.vet" ;;
+test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; echo "$Z0_REQUIRE_PG $Z0_TEST_PGBOUNCER" >>"$LOG.env"; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
 esac
 exit 0
 `
@@ -59,7 +60,7 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 			}
 			put(dir, "bin/check", string(script), 0o755)
 			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
-			put(dir, "bin/scan", "#!/bin/sh\n", 0o755)
+			put(dir, "bin/scan", "#!/bin/sh\necho ran >>\"$LOG.scan\"\n", 0o755)
 			put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
 			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
 			for _, m := range strings.Fields(all) {
@@ -105,6 +106,14 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 					}
 				}
 			}
+			// --fast vets only the planned modules (and the root) and never runs the scanners
+			vets, _ := os.ReadFile(filepath.Join(dir, "log.vet"))
+			if !c.fails && c.broken != "" && !strings.Contains(c.planned, c.broken) && strings.Contains(string(vets), "/"+c.broken+"\n") {
+				t.Errorf("%s was vetted, but it is not planned:\n%s", c.broken, vets)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "log.scan")); err == nil {
+				t.Errorf("bin/check --fast ran bin/scan")
+			}
 			log, _ := os.ReadFile(filepath.Join(dir, "log"))
 			if !c.fails {
 				for _, m := range strings.Fields(c.planned) {
@@ -117,5 +126,54 @@ func TestFastRunsTheTestOfEveryPlannedModule(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestPkgChecksOnePackageInItsModule runs the real bin/check --pkg with stubs: the test runs in the module that holds the directory, with
+// the path inside it; a directory with a go.mod of its own is its whole module.
+func TestPkgChecksOnePackageInItsModule(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ arg, wantDir, wantArg string }{
+		{"internal/rest", "", "./internal/rest"},
+		{"contrib/policy/internal/fixture", "/contrib/policy", "./internal/fixture"},
+		{"contrib/policy", "/contrib/policy", "./..."},
+	} {
+		dir, stubs := t.TempDir(), t.TempDir()
+		for name, body := range map[string]string{"bin/check": string(script), "go.mod": "module m\n", "contrib/policy/go.mod": "module p\n"} {
+			p := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, d := range []string{"internal/rest", "contrib/policy/internal/fixture"} {
+			if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, body := range map[string]string{"go": stubGo, "gofmt": "#!/bin/sh\n", "golangci-lint": "#!/bin/sh\n"} {
+			if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("sh", "bin/check", "--pkg", c.arg)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "BREAK=none"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("bin/check --pkg %s failed:\n%s", c.arg, out)
+		}
+		log, _ := os.ReadFile(filepath.Join(dir, "log"))
+		args, _ := os.ReadFile(filepath.Join(dir, "log.args"))
+		if !strings.HasSuffix(strings.TrimSpace(string(log)), c.wantDir) || !strings.HasSuffix(strings.TrimSpace(string(args)), c.wantArg) {
+			t.Errorf("--pkg %s: the test ran in %q with %q, want a path ending %q and an argument ending %q", c.arg, log, args, c.wantDir, c.wantArg)
+		}
 	}
 }
