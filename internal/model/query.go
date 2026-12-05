@@ -82,11 +82,12 @@ func (c Cmp) Base() (row Cmp, neg bool) {
 // a tree, so a rule's tree is cut off at a depth and a size, and a read of the transaction (a write asks it of the record in hand) that
 // names the record judged, or reads one that does, runs once per record, so it is counted on its own; a read of nothing but the actor
 // and the request is one InitPlan a statement and adds only its nodes. An aggregate or a list read in several places is counted once (Expr.Canon): it is asked and
-// compiled once. The size is what one statement can bind: 65,535 parameters, at most MaxIn for each node.
+// compiled once. The size is a cost bound, not derived from the 65,535 parameters of a statement: 327 nodes of a 200-value `in` plan in
+// 17 to 96 ms and cost 11 us a record (sql M5); the parameters of a whole statement are counted before it is sent (too_many_parameters).
 const (
-	MaxScopeDepth      = 4             // nested Any, All and Unless
-	MaxScopeNodes      = 65535 / MaxIn // every condition of the tree, leaves and nodes
-	MaxScopeAggregates = 16            // reads of the tree that name the record judged, or read one that does
+	MaxScopeDepth      = 4   // nested Any, All and Unless
+	MaxScopeNodes      = 327 // every condition of the tree, leaves and nodes
+	MaxScopeAggregates = 16  // reads of the tree that name the record judged, or read one that does
 )
 
 // CmpInfo says what a Cmp means: its SQL operator, the words of an OpenAPI description, and whether a Compare result c of

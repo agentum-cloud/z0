@@ -11,8 +11,19 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
+// tooMany refuses a statement that binds more parameters than PostgreSQL takes, before it is sent: the protocol's own error says no count.
+func tooMany(args []any) error {
+	if len(args) > model.MaxParameters {
+		return &model.TooManyParameters{N: len(args)}
+	}
+	return nil
+}
+
 // rows reads the rows of a query into records (without their Secret fields when hide), up to the one that takes them over model.PageBytes (a page needs no more).
 func (t *table) rows(ctx context.Context, q db, hide bool, sql string, args ...any) ([]model.Record, error) {
+	if err := tooMany(args); err != nil {
+		return nil, err
+	}
 	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

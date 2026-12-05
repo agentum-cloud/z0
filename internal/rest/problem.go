@@ -43,6 +43,7 @@ const (
 	codeReferenced         = "referenced"            // a delete of a record that a live record names
 	codeContention         = "contention"            // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
+	codeTooManyParameters  = "too_many_parameters"   // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
 	codeTimeout            = "timeout"               // a read the database cancelled at its statement timeout (z0.store.list_timeout): narrower, or later
 	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
 	codeUnauthorized       = "unauthorized"          // a request with no token, or one the verifier refused: only with WithAuth
@@ -86,6 +87,7 @@ var problemTable = []Problem{
 	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
 	{codeTimeout, 503, "same", "The read took longer than the server allows: send the same request again after the Retry-After, or narrow it (a filter, a smaller limit)."},
+	{codeTooManyParameters, 422, "no", "The read binds more values than one statement takes: narrow the lists of the filter, the detail names the count."},
 	{codeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
 	{codeUnauthorized, 401, "no", "Send a valid access token: Authorization: Bearer <token>."},
 	{codeInvalidHost, 403, "no", "Reach the service by an address it is configured to answer to."},

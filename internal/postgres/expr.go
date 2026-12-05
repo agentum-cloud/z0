@@ -23,6 +23,9 @@ func (t *pgTx) Aggregate(resource string, g model.Agg, field string, filters []m
 	if err != nil {
 		return "", false, err
 	}
+	if err := tooMany(args); err != nil {
+		return "", false, err
+	}
 	var out *string
 	if err := t.q.QueryRow(t.ctx, "SELECT trim_scale("+v+")::text"+l.from(), args...).Scan(&out); err != nil || out == nil {
 		return "", false, err
@@ -36,6 +39,9 @@ func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 	l := hoisting([]model.Where{{Value: e}})
 	q, ok, err := t.s.members(e, nil, params(&args), l)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := tooMany(args); err != nil {
 		return nil, false, err
 	}
 	var out any // NULL: the list cannot be computed, which the empty array is not
@@ -135,7 +141,7 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 // expr is e as SQL: v its value, one operand that a cast or an operator may follow, and ok the condition that it can be computed. root is
 // the table of the record judged. Every parameter of ok is one of v too, so v may be used alone.
 // An aggregate or a list read in two places or more is a lateral (see laterals); a CASE or a division still writes an operand again,
-// with the same parameters. The bounds of a tree (MaxScopeNodes, MaxScopeAggregates) keep a statement under 65535 parameters.
+// with the same parameters. The bounds of a tree (MaxScopeNodes, MaxScopeAggregates) are costs; the parameters of the statement are counted where it is sent.
 func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok string, err error) {
 	switch e.Op {
 	case model.ExprFail:

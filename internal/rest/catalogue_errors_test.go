@@ -223,6 +223,8 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 		w.fail = model.ErrOutcomeUnknown
 	case "timeout":
 		w.failRead = model.ErrTimeout
+	case "too_many_parameters":
+		w.failRead = &model.TooManyParameters{N: model.MaxParameters + 1}
 	case "database_refused":
 		w.fail = &model.DatabaseRefusal{Msg: "no"}
 	case "hook_refused":
@@ -265,7 +267,7 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 
 func TestTheServerAnswersTheCodesOfARowAndOnlyThose(t *testing.T) {
 	candidates := []string{"invalid_body", "unsupported_media", "precondition_required", "precondition_failed", "invalid_header", "key_reused", "contention",
-		"outcome_unknown", "timeout", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
+		"outcome_unknown", "timeout", "too_many_parameters", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
 	for _, res := range []string{"client", "deal", "tag"} {
 		for _, row := range model.Catalogue(newPbWorld(t).resource(res)) {
 			for _, code := range candidates {
@@ -302,7 +304,7 @@ func possible(res string, row model.Operation, code string) bool {
 		return row.Idempotent
 	case "contention", "outcome_unknown", "database_refused":
 		return row.Writes
-	case "timeout":
+	case "timeout", "too_many_parameters":
 		return row.Method == "GET"
 	case "hook_refused":
 		return row.Hooked

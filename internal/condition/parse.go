@@ -23,7 +23,7 @@ import (
 // The bounds of a document. A condition's tree is cut off at the depth and node counts of a scope (model.MaxScopeDepth,
 // MaxScopeNodes; the aggregates are bounded when the scope is built, model.MaxScopeAggregates: a condition that passes them is one
 // Resource.Scope accepts, which counts an aggregate or a list written several times once); a list holds at most MaxIn values, so a
-// tree binds at most MaxScopeNodes x MaxIn <= 65,535 parameters, what one PostgreSQL statement takes.
+// tree is bounded by cost (MaxScopeNodes is not a parameter count; the store counts the parameters of a statement before it sends it).
 const (
 	MaxBytes      = 256 << 10 // the most bytes of a document, checked before any decoding
 	MaxRawDepth   = 40        // the most levels of arrays and objects of a document, the top one counted

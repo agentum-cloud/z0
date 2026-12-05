@@ -8,6 +8,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -50,6 +51,17 @@ func (e *ConflictError) What() string {
 }
 func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
 func (e *ConflictError) Unwrap() error        { return e.Err }
+
+// MaxParameters is what one PostgreSQL statement can bind (the protocol counts them in 16 bits).
+const MaxParameters = 65535
+
+// TooManyParameters is returned by a read whose statement would bind N parameters, more than MaxParameters; the API answers 422
+// too_many_parameters. A Store counts them before it sends the statement.
+type TooManyParameters struct{ N int }
+
+func (e *TooManyParameters) Error() string {
+	return fmt.Sprintf("z0: the read binds %d parameters, more than the %d a statement takes", e.N, MaxParameters)
+}
 
 var (
 	// ErrContention is returned by Do when PostgreSQL kept refusing to serialize the transaction.

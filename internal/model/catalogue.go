@@ -195,8 +195,9 @@ func (op *Operation) describe(r Resource, edge bool) {
 			codes = append(codes, c...)
 		}
 	}
-	add(op.Method == "GET", "timeout") // a read the database cancelled at its statement timeout
-	add(op.Method == "GET", "invalid_query") // a list refuses a parameter it does not know; a get answers 200 to one, but ?expand=x is refused, an edge or not
+	add(op.Method == "GET", "too_many_parameters") // a filter and a scope that bind over 65,535 values together
+	add(op.Method == "GET", "timeout")             // a read the database cancelled at its statement timeout
+	add(op.Method == "GET", "invalid_query")       // a list refuses a parameter it does not know; a get answers 200 to one, but ?expand=x is refused, an edge or not
 	add(op.Body != BodyNone && op.Body != BodyFile, "invalid_body", "unsupported_media")
 	add(op.Version, "precondition_failed", "precondition_required")
 	add(op.Version || op.Idempotent, "invalid_header")

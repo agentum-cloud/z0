@@ -532,6 +532,10 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 		h.forbidden(w, req, err)
 		return
 	}
+	if many, ok := errors.AsType[*model.TooManyParameters](err); ok { // the Store counted before it sent: the client's filter and the rule's scope together are too wide
+		problem(w, http.StatusUnprocessableEntity, codeTooManyParameters, fmt.Sprintf("the read binds %d values, more than the %d one statement takes: narrow the lists of the filter", many.N, model.MaxParameters))
+		return
+	}
 	if errors.Is(err, model.ErrTimeout) { // the database cancelled it: the client may try again, and the operator reads the log
 		slog.WarnContext(req.Context(), "z0: read timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
 		w.Header().Set("Retry-After", "1")
