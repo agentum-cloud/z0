@@ -367,7 +367,7 @@ func ValidateAll(rs []Resource) error {
 	ps = append(ps, schemaIDProblems(rs)...)
 	ps = append(ps, moveIDProblems(rs)...)
 	ps = append(ps, unstoredProblems(rs)...)
-	taken :=map[string]bool{} // tables and indexes share one namespace in PostgreSQL
+	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {
 		taken[r.Plural] = true
 	}
