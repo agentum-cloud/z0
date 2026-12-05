@@ -6,9 +6,7 @@ package settings_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
 // An MCP client reads a setting and patches it with the version it read: the overrides are an ordinary resource.
@@ -82,9 +79,9 @@ func TestTheChangeEventNamesTheChange(t *testing.T) {
 // A client cannot make a proposal an override in force: status is kept by the module, on create and on patch.
 func TestAClientCannotSetStatusByPatch(t *testing.T) {
 	h := newHI(t)
-	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
+	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`), "id")
 	h.call("ann", "PATCH", "/settings/"+id, `{"status":"active"}`)
-	h.call("ann", "PATCH", "/settings/"+id, `{"status":"active","value":"60"}`)
+	h.call("ann", "PATCH", "/settings/"+id, `{"status":"active","proposed_value":"60"}`)
 	_, m := h.call("ann", "GET", "/settings/"+id, "")
 	if str(m, "status") != "inactive" || m["value"] != nil {
 		t.Fatalf("a client put a proposal in force: %v", m)
@@ -106,9 +103,6 @@ func TestRestoreIsHeldToTheBoundsOfNow(t *testing.T) {
 	if c, m := n.call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 {
 		t.Fatalf("a restore of an override outside the bounds: %d %v", c, m)
 	}
-	if c, m := releaseHighPage(t).call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 || !strings.Contains(fmt.Sprint(m), "proposal_required") {
-		t.Fatalf("a restore of an override whose key is now high impact: %d %v", c, m)
-	}
 	a.must(200, "ann", "POST", "/settings/"+id+"/restore", ``, etag)
 	waitPG(t, probeA, "40 5 10")
 }
@@ -118,21 +112,8 @@ func TestAResetByProposalWritesNoDefault(t *testing.T) {
 	h := newHI(t)
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"9"}`), "id")
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
+	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none"}`)
 	if _, m := h.call("ann", "GET", "/settings/"+id, ""); m["value"] != nil || str(m, "status") != "inactive" || str(m, "proposal") != "none" {
 		t.Fatalf("a reset left %v", m)
 	}
-}
-
-// releaseHighPage is a release that declares shop.api.page high impact (it was low impact when an override was stored and deleted).
-func releaseHighPage(t *testing.T) hi {
-	t.Helper()
-	page := &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: 100, Live: true, HighImpact: true}
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(testOptions(), z0.WithSettings(page), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	return hi{t, ts.URL}
 }

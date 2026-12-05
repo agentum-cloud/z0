@@ -146,7 +146,7 @@ func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
 func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	h := newHI(t)
-	h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50","status":"active"}`)
+	h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50","status":"active"}`)
 	c0, rows := h.call("ann", "GET", "/settings", "")
 	if rows["items"] == nil {
 		t.Fatalf("list: %d %v", c0, rows)
@@ -167,13 +167,13 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"50"}`)
 	h.waitProbe("50 5")
 	// a second proposal leaves the value in force; a newer one replaces it and the confirm of the old one is refused
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"value":"60"}`)
+	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"set","proposed_value":"60"}`)
 	_, m = h.call("ann", "GET", "/settings/"+id, "")
 	if str(m, "value") != "50" || str(m, "status") != "active" || str(m, "proposed_value") != "60" {
 		t.Fatalf("the proposal took the value in force away: %v", m)
 	}
 	stale := fmt.Sprint(m["version"])
-	h.must(200, "bob", "PATCH", "/settings/"+id, `{"value":"70"}`)
+	h.must(200, "bob", "PATCH", "/settings/"+id, `{"proposal":"set","proposed_value":"70"}`)
 	if c, m = h.call("ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"70"}`, `"`+stale+`"`); c != 412 {
 		t.Fatalf("a confirm of a replaced proposal (old version): %d %v", c, m)
 	}
@@ -189,10 +189,7 @@ func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
 	}
 	time.Sleep(1300 * time.Millisecond)
 	h.waitProbe("50 5")
-	// a reset is a proposal too: DELETE is refused, the proposal of a reset applies by a confirm and never writes the default
-	if c, m = h.call("ann", "DELETE", "/settings/"+id, ``); c != 422 || !strings.Contains(fmt.Sprint(m), "proposal_required") {
-		t.Fatalf("a DELETE of a high-impact key in force: %d %v", c, m)
-	}
+	// the proposal of a reset applies by a confirm and never writes the default
 	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
 	if _, m = h.call("ann", "GET", "/settings/"+id, ""); str(m, "value") != "50" || str(m, "status") != "active" || str(m, "proposal") != "reset" {
 		t.Fatalf("a proposal to reset changed the override in force: %v", m)

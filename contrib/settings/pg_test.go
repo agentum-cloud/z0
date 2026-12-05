@@ -116,7 +116,7 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 		t.Fatalf("the stale override is not listed with its row: %v", m)
 	}
 	// the confirm rechecks the bounds of the release that confirms: 50 was in bounds for a (100), not for n (30)
-	rid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
+	rid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`), "id")
 	if c, m := n.call("ann", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"50"}`); c != 422 {
 		t.Fatalf("a confirm outside the bounds of the release: %d %v", c, m)
 	}
