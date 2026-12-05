@@ -3,39 +3,7 @@
 
 package policy
 
-import (
-	"encoding/json"
-	"os"
-	"slices"
-	"testing"
-)
-
-// exampleDoc is the tables of a document of testdata/examples, plain JSON.
-func exampleDoc(t *testing.T, tables string) (Document, []byte) {
-	t.Helper()
-	read := func(name string) (m map[string]any) {
-		b, err := os.ReadFile("testdata/examples/" + name + ".json")
-		if err == nil {
-			err = json.Unmarshal(b, &m)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	m := read(tables)
-	delete(m, "meta") // a version of 15.5 has tables only
-	delete(m, "cases")
-	b, err := json.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := ParseDocument(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d, b
-}
+import "slices"
 
 // exampleCatalogue is a catalogue the examples are checked against: hand built, with the resources of each example's own words.
 func exampleCatalogue(extra ...string) Catalogue {

@@ -99,17 +99,13 @@ func newRecWorld(t *testing.T, store string) *world {
 const teamRow = `{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","publish"]},{"exists":"seat","where":[
 {"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"user","eq":{"ref":"$actor.id"}},{"field":"active","eq":true}]}`
 
-func (w *world) installNotes(rows ...string) *Compiled {
+func (w *world) installNotes(rows ...string) *plan {
 	w.t.Helper()
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rows...))))
-	if err != nil {
-		w.t.Fatal(err)
+	c := planOf(w.cat, "note", []byte(tableJSON("", rows...)))
+	if len(healthOf(c)) != 0 {
+		w.t.Fatalf("health: %v", healthOf(c))
 	}
-	c := Compile(d, w.cat)
-	if len(c.Health) != 0 {
-		w.t.Fatalf("health: %v", c.Health)
-	}
-	recRules.Store("note", c.Rules["note"])
+	recRules.Store("note", ruleOf(c))
 	return c
 }
 
@@ -326,19 +322,15 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := func(effect, when string) *Compiled {
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, when)))))
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := Compile(d, cat)
-		if len(c.Health) != 0 {
-			t.Fatalf("health %v", c.Health)
+	build := func(effect, when string) *plan {
+		c := planOf(cat, "note", []byte(tableJSON("", rowJSON("r", effect, when))))
+		if len(healthOf(c)) != 0 {
+			t.Fatalf("health %v", healthOf(c))
 		}
 		return c
 	}
-	allow := func(c *Compiled, req z0.Request) bool {
-		d, _, err := c.Decide(req)
+	allow := func(c *plan, req z0.Request) bool {
+		d, _, err := c.decide(req, Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -364,7 +356,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 	}
 	// a deny row on "not direct" fires on no actor too (NULL fires a deny)
 	deny := build("deny", `{"field":"$actor.direct","eq":false}`)
-	d, _, _ := deny.Decide(z0.Request{Resource: "note", Op: z0.OpGet})
+	d, _, _ := deny.decide(z0.Request{Resource: "note", Op: z0.OpGet}, Credential{})
 	if reflect.DeepEqual(d, z0.Allow()) {
 		t.Error("a deny row on direct eq false lets the request with no actor through")
 	}
@@ -377,10 +369,7 @@ func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T)
 	}
 	refuse := func(name, effect, when, want string) {
 		t.Helper()
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, when)))))
-		if err == nil {
-			err = d.Validate(cat)
-		}
+		err := checkOnly(cat, "note", tableJSON("", rowJSON("r", effect, when)))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -402,20 +391,16 @@ func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := `{"field":"team_id","eq":{"ref":"$record.team_id"}}`
-	table := func(i int, exists int) string {
+	table := func(i int, exists int) string { // a row of the one table
 		var when []string
 		when = append(when, `{"field":"$request.action","eq":"get"}`)
 		for range exists {
 			when = append(when, fmt.Sprintf(`{"exists":"seat","where":[%s]}`, ref))
 		}
-		return tableJSON("note", fmt.Sprintf("t%d", i), "", rowJSON("r", "allow", strings.Join(when, ",")))
+		return rowJSON(fmt.Sprintf("r%d", i), "allow", strings.Join(when, ","))
 	}
-	doc := func(tables ...string) error {
-		d, err := ParseDocument([]byte(itemDoc(tables...)))
-		if err != nil {
-			return err
-		}
-		return d.Validate(cat)
+	doc := func(rows ...string) error {
+		return checkOnly(cat, "note", tableJSON("", rows...))
 	}
 	if err := doc(table(0, 2), table(1, 2), table(2, 2), table(3, 2)); err != nil {
 		t.Fatalf("8 exists: %v", err)
@@ -430,13 +415,10 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("members", "allow", teamRow)))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := checked(t, cat, "note", tableJSON("", rowJSON("members", "allow", teamRow)))
 	req := z0.Request{Resource: "note", Op: z0.OpList, Actor: "mona", Kind: z0.KindPerson}
-	a, _, _ := Compile(d, cat).Decide(req)
-	b, _, _ := Compile(d, cat).Decide(req)
+	a, _, _ := compile(cat, cat["note"], d).decide(req, Credential{})
+	b, _, _ := compile(cat, cat["note"], d).decide(req, Credential{})
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("two compiles of one document differ")
 	}
@@ -444,12 +426,8 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 
 // the relations instance: the related record is the one the record names (id = $record.<ref>), and a second condition holds the same value on both
 func TestRecordsAnExistsMayNameTheRelatedRecordByTheReferenceOfTheRecord(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("membership", "t", "",
-		rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"order","where":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c := Compile(d, catalogue(t)); len(c.Health) != 0 {
-		t.Fatalf("the reference of the record: %v", c.Health)
+	if c := planOf(catalogue(t), "membership", []byte(tableJSON("",
+		rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"order","where":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))); len(healthOf(c)) != 0 {
+		t.Fatalf("the reference of the record: %v", healthOf(c))
 	}
 }

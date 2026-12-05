@@ -4,10 +4,8 @@
 package policy
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -18,14 +16,6 @@ import (
 
 // A Trace says which rows an answer rests on: the allow and the deny rows the request alone does not rule out.
 type Trace struct{ Allow, Deny []string }
-
-// Compiled is a version of the policy turned into one [z0.Rule] per resource it names. It is a value of the version: the version is
-// immutable, so is this, and it is kept by the id of the version ([Cache]).
-type Compiled struct {
-	Rules  map[string]z0.Rule
-	Health []string // a line for each closed resource
-	plans  map[string]*plan
-}
 
 type plan struct {
 	res    Resource
@@ -44,58 +34,18 @@ type planRow struct {
 	raw    json.RawMessage // the inputs
 }
 
-// Compile turns the tables of doc into the Rule of each resource they name. A resource a row of which names what the running catalogue
-// lacks (a resource, an action, a field removed or retyped), or that compiles past the bounds of a scope, is CLOSED: its Rule denies, and the
-// Health says why. It reads no head and no store; Compile of the same document and catalogue is the same Rules.
-func Compile(doc Document, cat Catalogue) *Compiled {
-	c := &Compiled{Rules: map[string]z0.Rule{}, plans: map[string]*plan{}}
-	names := map[string][]Table{}
-	for _, t := range doc.Tables {
-		names[t.Resource] = append(names[t.Resource], t)
+// compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
+// It reads no head and no store; compile of the same table and catalogue is the same plan.
+func compile(cat Catalogue, res Resource, t Table) *plan {
+	p := &plan{res: res, cat: cat}
+	if err := p.parse(t); err != nil {
+		p.closed = res.Name + ": " + err.Error()
 	}
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		p := &plan{res: cat[name], cat: cat}
-		if err := (Document{Schema: 1, Tables: names[name]}).Validate(cat); err != nil || p.res.Name == "" { // the bounds of a scope are in it
-			p.closed = closedReason(err, name)
-		} else if err := p.parse(names[name]); err != nil {
-			p.closed = name + ": " + err.Error()
-		}
-		if p.closed != "" {
-			c.Health = append(c.Health, "closed: "+p.closed)
-		}
-		c.plans[name] = p
-		c.Rules[name] = c.rule(name)
-	}
-	return c
+	return p
 }
 
-// Decide answers one request: Deny for a closed resource, else the scope the request leaves open. What reads the request alone ($request, $actor, the
-// writers) is judged here, once; what reads the record is the filter of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
-func (c *Compiled) Decide(req z0.Request) (z0.Decision, Trace, error) {
-	return c.DecideWith(req, Credential{})
-}
-
-// DecideWith is [Compiled.Decide] for a request whose token is cr (Decide is the request with no token). The sources of the token and the
-// chain are judged here, once, and never reach the store.
-func (c *Compiled) DecideWith(req z0.Request, cr Credential) (z0.Decision, Trace, error) {
-	p := c.plans[req.Resource]
-	if p == nil || p.closed != "" {
-		return z0.Deny(), Trace{}, nil
-	}
-	return p.decide(req, cr)
-}
-
-// Governs says whether the version has a table for the resource: a resource it names is ruled by it, one it does not is not.
-func (c *Compiled) Governs(resource string) bool { return c.plans[resource] != nil }
-
-func (c *Compiled) rule(name string) z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		req.Resource = name
-		d, _, err := c.DecideWith(req, CredentialFrom(ctx))
-		return d, err
-	}
-}
-
+// decide answers one request: the scope the request leaves open. What reads the request alone ($request, $actor, the writers) is judged
+// here, once; what reads the record is the filter of the scope, joined by z0.Unless so that a NULL on a deny cell denies.
 func (p *plan) decide(req z0.Request, cr Credential) (z0.Decision, Trace, error) {
 	f, all, ok, tr, err := p.scope(req, cr)
 	switch {
@@ -279,27 +229,25 @@ func union(rows []match) (z0.Filter, bool) {
 	return z0.Any(fs...), false
 }
 
-// parse reads the inputs and the conditions of the tables, once.
-func (p *plan) parse(tables []Table) error {
-	for _, t := range tables {
-		var inputs []z0.Input
-		if t.Inputs != nil {
-			var err error
-			if inputs, err = z0.ParseInputs(boundRefs(t.Inputs)); err != nil {
+// parse reads the inputs and the conditions of the table, once.
+func (p *plan) parse(t Table) error {
+	var inputs []z0.Input
+	if t.Inputs != nil {
+		var err error
+		if inputs, err = z0.ParseInputs(boundRefs(t.Inputs)); err != nil {
+			return err
+		}
+	}
+	for _, r := range t.Rows {
+		row := planRow{key: r.Key, then: r.Then, inputs: inputs, raw: t.Inputs, tree: decoded(r.When)}
+		if r.When != nil {
+			c, err := z0.ParseCondition(boundRefs(r.When))
+			if err != nil {
 				return err
 			}
+			row.when = &c
 		}
-		for _, r := range t.Rows {
-			row := planRow{key: r.Key, then: r.Then, inputs: inputs, raw: t.Inputs, tree: decoded(r.When)}
-			if r.When != nil {
-				c, err := z0.ParseCondition(boundRefs(r.When))
-				if err != nil {
-					return err
-				}
-				row.when = &c
-			}
-			p.rows = append(p.rows, row)
-		}
+		p.rows = append(p.rows, row)
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ package policy
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -25,29 +26,26 @@ func (FlowStep) Fields() []z0.Field { return []z0.Field{z0.String("node").MaxLen
 // $request.internal and $request.handler, for the actions of reading, creating and updating: no delete and no restore), so closed by default
 // does not bury its bookkeeping, and lets nobody else write them: not another handler, not the engine's request of no handler, not a client of any kind. The evaluator and the compiled decision say the same.
 func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T) {
-	_, b := exampleDoc(t, "flow-approval")
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
+	b, err := os.ReadFile("testdata/tables/flow-approval.json")
+	if err != nil {
 		t.Fatal(err)
 	}
-	var tables []any
-	for _, tb := range m["tables"].([]any) {
-		if r := tb.(map[string]any)["resource"]; r == "flow_run" || r == "flow_step" || r == "flow_task" {
-			tables = append(tables, tb)
-		}
+	var entries []struct {
+		Resource string
+		Table    json.RawMessage
 	}
-	m["tables"] = tables
-	doc, _ := json.Marshal(m)
-	d, err := ParseDocument(doc)
-	if err != nil {
+	if err := json.Unmarshal(b, &entries); err != nil {
 		t.Fatal(err)
 	}
 	cat, err := NewCatalogue([]z0.Interface{FlowRun{}, FlowStep{}, FlowTask{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Validate(cat); err != nil {
-		t.Fatal(err)
+	tables := map[string]Table{}
+	for _, e := range entries {
+		if r := e.Resource; r == "flow_run" || r == "flow_step" || r == "flow_task" {
+			tables[r] = checked(t, cat, r, string(e.Table))
+		}
 	}
 	via := func(res string, op z0.Op, handler string) z0.Request {
 		return z0.Request{Resource: res, Op: op, Kind: z0.KindSystem, Internal: handler != "", Handler: handler}
@@ -74,11 +72,12 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 			"a person updates":                {person(res, z0.OpUpdate), false},
 			"an internal request, no handler": {z0.Request{Resource: res, Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}, false},
 		} {
-			a, err := d.Eval(cat, nil, c.req, nil)
-			if err != nil || a.Closed != "" || a.Allow != c.want {
-				t.Errorf("%s, %s: %v %v closed %q, want %v", res, name, a.Allow, err, a.Closed, c.want)
+			d := tables[res]
+			a, err := d.eval(cat, nil, c.req, Credential{}, nil)
+			if err != nil || a.Allow != c.want {
+				t.Errorf("%s, %s: %v %v, want %v", res, name, a.Allow, err, c.want)
 			}
-			_, tr, err := Compile(d, cat).DecideWith(c.req, Credential{})
+			_, tr, err := compile(cat, cat[res], d).decide(c.req, Credential{})
 			if err != nil {
 				t.Fatal(err)
 			}

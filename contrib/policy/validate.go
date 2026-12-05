@@ -5,7 +5,6 @@ package policy
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -13,42 +12,13 @@ import (
 )
 
 // MaxConditions, MaxAggregates and MaxDepth are the bounds of the scope one resource compiles to (a scope tree of core is 64
-// conditions, 8 reads of other records and 4 levels at most): a document that can compile past them would answer 403 at run time, so it
+// conditions, 8 reads of other records and 4 levels at most): a table that can compile past them would answer 403 at run time, so it
 // is refused when saved.
 const (
 	MaxConditions = 64
 	MaxAggregates = 8
 	MaxDepth      = 4
 )
-
-// Validate judges the document against the running catalogue: every resource, action, kind, scope and field it names exists, a literal
-// is of the closed domain of what it is compared with, inputs and conditions pass the shared check of core, no aggregate reads a table of
-// this module, and the compiled scope of a resource stays within the bounds of a scope tree. Every fault is in the *[Error], each at its
-// pointer.
-func (d Document) Validate(cat Catalogue) error {
-	var f faults
-	perResource := map[string]int{}
-	byRes := map[string][]Table{}
-	for i, t := range d.Tables {
-		tp := fmt.Sprintf("/tables/%d", i)
-		res, ok := cat[t.Resource]
-		if !ok {
-			f.add(tp+"/resource", FaultUnknownName, "the app has no resource %q", t.Resource)
-			continue
-		}
-		if perResource[t.Resource]++; perResource[t.Resource] > MaxTables {
-			f.add(tp+"/resource", FaultTooMany, "at most %d tables for one resource", MaxTables)
-		}
-		byRes[t.Resource] = append(byRes[t.Resource], t)
-		checkTable(&f, cat, res, t, tp)
-	}
-	for _, name := range slices.Sorted(maps.Keys(byRes)) {
-		if msg := boundsFault(name, byRes[name]); msg != "" {
-			f.add("/tables", FaultTooMany, "%s", msg)
-		}
-	}
-	return f.err()
-}
 
 // checkTable is the check of the inputs and the rows of one table of res.
 func checkTable(f *faults, cat Catalogue, res Resource, t Table, tp string) {
@@ -145,22 +115,20 @@ func checkAtom(f *faults, cat Catalogue, res Resource, a map[string]any, ptr str
 	}
 }
 
-// boundsFault says why the rows of a resource compile past the bounds of a scope tree, or "". Check and compile both ask it.
-func boundsFault(name string, tables []Table) string {
+// boundsFault says why the rows of the table of a resource compile past the bounds of a scope tree, or "".
+func boundsFault(name string, t Table) string {
 	nodes, aggs, depth, denies, allows := 2, 0, 0, 0, 0
-	for _, t := range tables {
-		inputs := inputSizes(t.Inputs)
-		for _, r := range t.Rows {
-			when := decoded(r.When)
-			s := measure(when, inputs)
-			nodes, aggs = min(nodes+max(1, s.nodes), 1000), min(aggs+s.aggs, 1000) // the root of when is the row
-			d, _ := depthOf(when)
-			depth = max(depth, d)
-			if r.Then.Effect == deny {
-				denies++
-			} else {
-				allows++
-			}
+	inputs := inputSizes(t.Inputs)
+	for _, r := range t.Rows {
+		when := decoded(r.When)
+		s := measure(when, inputs)
+		nodes, aggs = min(nodes+max(1, s.nodes), 1000), min(aggs+s.aggs, 1000) // the root of when is the row
+		d, _ := depthOf(when)
+		depth = max(depth, d)
+		if r.Then.Effect == deny {
+			denies++
+		} else {
+			allows++
 		}
 	}
 	if depth > 0 {

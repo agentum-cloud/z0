@@ -40,46 +40,6 @@ type Then struct {
 	HasFields bool
 }
 
-func readTable(f *faults, v jv, ptr string, keys map[string]bool) (t Table) {
-	o := object(f, v, ptr)
-	if o == nil {
-		return
-	}
-	t.Key = key(o, f, keys)
-	t.Resource = o.str("resource", true, 1, 63)
-	o.enum("hit", true, "PRIORITY")
-	if iv, p, ok := o.get("inputs"); ok {
-		in, err := z0.ParseInputs(iv.bytes())
-		if err != nil {
-			conditionFaults(f, p, err)
-		} else if len(in) > 0 {
-			t.Inputs, _ = json.Marshal(in)
-		}
-	}
-	t.FieldsOutput = readOutputs(f, o)
-	if dv, p, ok := o.get("default"); ok {
-		if d := object(f, dv, p); d != nil {
-			d.enum("effect", true, deny)
-			d.done()
-		}
-	}
-	if rv, p, ok := o.get("rows"); !ok {
-		f.add(p, FaultRequired, `"rows" is required`)
-	} else if rv.k != kArr {
-		f.add(p, FaultWrongType, "an array is expected, not %s", rv.k)
-	} else {
-		if len(rv.arr) > MaxRows {
-			f.add(p, FaultTooMany, "at most %d rows are expected, not %d", MaxRows, len(rv.arr))
-		}
-		rk := map[string]bool{}
-		for i, r := range rv.arr {
-			t.Rows = append(t.Rows, readRow(f, r, fmt.Sprintf("%s/%d", p, i), rk, t.FieldsOutput))
-		}
-	}
-	o.done()
-	return t
-}
-
 // readOutputs reads the two outputs a permission table has: effect, whose values are deny then allow, and optionally the list fields.
 func readOutputs(f *faults, o *obj) (fields bool) {
 	v, p, ok := o.get("outputs")

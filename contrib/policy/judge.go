@@ -109,22 +109,25 @@ func (j *judge) compiled(resource string, table any) *plan {
 	if c, ok := j.seen[resource]; ok && c.raw == string(raw) {
 		return c.plan
 	}
-	cat := runningCatalogue()
-	p := &plan{closed: "no table"}
-	t, err := checkDecisionTable(cat, resource, raw)
-	if err == nil {
-		p = Compile(Document{Schema: 1, Tables: []Table{t.Table}}, cat).plans[resource]
-		if p.closed != "" {
-			slog.Warn("closed, no rule: "+resource, "error", p.closed)
-		}
-	} else {
-		slog.Warn("closed, no rule: "+resource, "error", err.Error())
+	p := planOf(runningCatalogue(), resource, raw)
+	if p.closed != "" {
+		slog.Warn("closed, no rule: "+resource, "error", p.closed)
 	}
 	if j.seen == nil {
 		j.seen = map[string]compiledTable{}
 	}
 	j.seen[resource] = compiledTable{string(raw), p}
 	return p
+}
+
+// planOf is the plan of the table raw of resource, checked once: a table the check refuses gives a closed plan with no rows, the faults
+// its reason.
+func planOf(cat Catalogue, resource string, raw []byte) *plan {
+	t, err := checkDecisionTable(cat, resource, raw)
+	if err != nil {
+		return &plan{closed: resource + ": " + err.Error()}
+	}
+	return compile(cat, cat[resource], t.Table)
 }
 
 // answer is the compiled scope of the request, and when it refuses, the row that did. What the request alone decides and a write of a

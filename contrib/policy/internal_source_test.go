@@ -12,8 +12,8 @@ import (
 
 // A row on $request.internal admits the engine's own request and nothing else; the evaluator and the compiled decision agree (srcAllow).
 func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
-	doc := itemDoc(tableJSON("item", "t0", "", rowJSON("engine", "allow", `{"field":"$request.internal","eq":true}`)))
-	deny := itemDoc(tableJSON("item", "t0", "", rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`)))
+	doc := tableJSON("", rowJSON("engine", "allow", `{"field":"$request.internal","eq":true}`))
+	deny := tableJSON("", rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`))
 	system := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem}
 	internal := system
 	internal.Internal = true
@@ -38,12 +38,8 @@ func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
 
 // A deny row on $request.internal is one the request alone decides: it refuses the engine's own request whatever its token, and no other.
 func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("item", "t0", "",
-		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`)))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := Compile(d, itemCatalogue(t))
+	c := planOf(itemCatalogue(t), "item", []byte(tableJSON("",
+		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`))))
 	engine := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}
 	if !refuses(c, engine) {
 		t.Error("an enforced deny row on $request.internal does not refuse the engine's request")
@@ -56,11 +52,8 @@ func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T)
 
 // A cell may compare a record's field with $request.internal, in the evaluator and in the compiled decision.
 func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"flag","eq":{"ref":"$request.internal"}}`)))))
-	if err != nil {
-		t.Fatal(err)
-	}
 	cat := itemCatalogue(t)
+	d := checked(t, cat, "item", tableJSON("", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"flag","eq":{"ref":"$request.internal"}}`)))
 	get := z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindSystem}
 	engine := get
 	engine.Internal = true
@@ -70,14 +63,14 @@ func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
 		want bool
 	}{"the engine's, a flagged record": {engine, true, true}, "the engine's, an unflagged one": {engine, false, false},
 		"not the engine's, a flagged record": {get, true, false}, "not the engine's, an unflagged one": {get, false, true}} {
-		a, err := d.EvalWith(cat, nil, c.req, Credential{}, map[string]any{"flag": c.flag})
+		a, err := d.eval(cat, nil, c.req, Credential{}, map[string]any{"flag": c.flag})
 		if err != nil || a.Allow != c.want {
 			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
 		}
 	}
 	// the compiled decision binds the reference: the two requests do not give the same filter
-	d1, _, err1 := Compile(d, cat).DecideWith(engine, Credential{})
-	d2, _, err2 := Compile(d, cat).DecideWith(get, Credential{})
+	d1, _, err1 := compile(cat, cat["item"], d).decide(engine, Credential{})
+	d2, _, err2 := compile(cat, cat["item"], d).decide(get, Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.internal: %v %v %v", err1, err2, reflect.DeepEqual(d1, d2))
 	}
@@ -86,8 +79,8 @@ func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
 // A row on $request.handler names the handler whose api made the request: the evaluator and the compiled decision agree, a request through
 // another handler, an internal one that names none (never sent) and any other request are refused.
 func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
-	doc := itemDoc(tableJSON("item", "t0", "", rowJSON("flow", "allow", `{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"flow"}`)))
-	list := itemDoc(tableJSON("item", "t0", "", rowJSON("some", "allow", `{"field":"$request.handler","in":["flow","audit"]}`)))
+	doc := tableJSON("", rowJSON("flow", "allow", `{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"flow"}`))
+	list := tableJSON("", rowJSON("some", "allow", `{"field":"$request.handler","in":["flow","audit"]}`))
 	via := func(h string) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: h != "", Handler: h}
 	}
@@ -115,12 +108,8 @@ func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
 
 // A deny row on the handler is known to the request alone, as the internal one is: it refuses that handler's request outright.
 func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(tableJSON("item", "t0", "",
-		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`)))))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := Compile(d, itemCatalogue(t))
+	c := planOf(itemCatalogue(t), "item", []byte(tableJSON("",
+		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))))
 	req := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true, Handler: "flow"}
 	if !refuses(c, req) {
 		t.Error("an enforced deny row on $request.handler does not refuse that handler's request")
@@ -133,11 +122,8 @@ func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T
 
 // A cell may compare a record's field with $request.handler.
 func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
-	d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$request.handler"}}`)))))
-	if err != nil {
-		t.Fatal(err)
-	}
 	cat := itemCatalogue(t)
+	d := checked(t, cat, "item", tableJSON("", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$request.handler"}}`)))
 	get := func(h string) z0.Request {
 		return z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindSystem, Internal: h != "", Handler: h}
 	}
@@ -146,20 +132,20 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 		owner string
 		want  bool
 	}{"the handler owns it": {get("flow"), "flow", true}, "another owns it": {get("flow"), "other", false}, "no handler": {get(""), "flow", false}} {
-		a, err := d.EvalWith(cat, nil, c.req, Credential{}, map[string]any{"owner": c.owner})
+		a, err := d.eval(cat, nil, c.req, Credential{}, map[string]any{"owner": c.owner})
 		if err != nil || a.Allow != c.want {
 			t.Errorf("%s: %v %v, want %v", name, a.Allow, err, c.want)
 		}
 	}
-	d1, _, err1 := Compile(d, cat).DecideWith(get("flow"), Credential{})
-	d2, _, err2 := Compile(d, cat).DecideWith(get("other"), Credential{})
+	d1, _, err1 := compile(cat, cat["item"], d).decide(get("flow"), Credential{})
+	d2, _, err2 := compile(cat, cat["item"], d).decide(get("other"), Credential{})
 	if err1 != nil || err2 != nil || reflect.DeepEqual(d1, d2) {
 		t.Errorf("the compiled decision does not read $request.handler: %v %v", err1, err2)
 	}
 }
 
 // refuses is whether the table denies the request outright: no row allows it, or a deny row fires on the request alone.
-func refuses(c *Compiled, req z0.Request) bool {
-	d, _, _ := c.Decide(req)
+func refuses(c *plan, req z0.Request) bool {
+	d, _, _ := c.decide(req, Credential{})
 	return reflect.DeepEqual(d, z0.Deny())
 }

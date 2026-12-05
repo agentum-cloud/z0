@@ -14,22 +14,19 @@ import (
 
 // srcDoc is a document of one table over the fixture with the request columns and the rows given.
 func srcDoc(rows ...string) string {
-	return itemDoc(tableJSON("item", "t0", "", rows...))
+	return tableJSON("", rows...)
 }
 
 func srcAllow(t *testing.T, doc string, req z0.Request, cr Credential) bool {
 	t.Helper()
-	d, err := ParseDocument([]byte(doc))
-	if err != nil {
-		t.Fatal(err)
-	}
 	cat := itemCatalogue(t)
-	a, err := d.EvalWith(cat, nil, req, cr, nil)
-	if err != nil || a.Closed != "" {
-		t.Fatalf("eval: %v closed %q\n%s", err, a.Closed, doc)
+	d := checked(t, cat, "item", doc)
+	a, err := d.eval(cat, nil, req, cr, nil)
+	if err != nil {
+		t.Fatalf("eval: %v\n%s", err, doc)
 	}
 	// the compiled decision says the same: a request-only document has no filter, so an allow row that matched and no deny row that fired
-	_, tr, err := Compile(d, cat).DecideWith(req, cr)
+	_, tr, err := compile(cat, cat["item"], d).decide(req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,13 +219,8 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 		if isDeny {
 			eff = "deny"
 		}
-		doc := itemDoc(tableJSON("item", "t0", "", rowJSON("r", eff, when)))
-		d, err := ParseDocument([]byte(doc))
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := Compile(d, itemCatalogue(t))
-		p := c.plans["item"]
+		doc := tableJSON("", rowJSON("r", eff, when))
+		p := planOf(itemCatalogue(t), "item", []byte(doc))
 		if p == nil || p.closed != "" {
 			t.Fatalf("closed: %v\n%s", p, doc)
 		}
@@ -276,11 +268,8 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 					eff = "deny"
 					rows = []string{rowJSON("ok", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", eff, cell+","+status)}
 				}
-				d, err := ParseDocument([]byte(srcDoc(rows...)))
-				if err != nil {
-					t.Fatal(err)
-				}
-				a, err := d.EvalWith(itemCatalogue(t), nil, guest, Credential{}, map[string]any{"status": rec})
+				d := checked(t, itemCatalogue(t), "item", srcDoc(rows...))
+				a, err := d.eval(itemCatalogue(t), nil, guest, Credential{}, map[string]any{"status": rec})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -295,19 +284,15 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 // A row naming a scope no operation and no module declares is refused at save; a module's scope declared to the catalogue is accepted.
 func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
 	doc := srcDoc(rowJSON("hide", "deny", `{"field":"$request.scopes","lacks":"settings:reveal"}`))
-	d, err := ParseDocument([]byte(doc))
-	if err != nil {
-		t.Fatal(err)
-	}
 	plain := itemCatalogue(t)
-	if err := d.Validate(plain); err == nil || !strings.Contains(err.Error(), "settings:reveal") {
+	if err := checkOnly(plain, "item", doc); err == nil || !strings.Contains(err.Error(), "settings:reveal") {
 		t.Fatalf("an undeclared scope is accepted: %v", err)
 	}
 	declared, err := NewCatalogue([]z0.Interface{fixture.Item{}}, WithScopes("settings:reveal"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Validate(declared); err != nil {
+	if err := checkOnly(declared, "item", doc); err != nil {
 		t.Fatalf("a declared scope is refused: %v", err)
 	}
 }
@@ -334,10 +319,7 @@ func TestSourcesRefuseWhatASetCannotSay(t *testing.T) {
 		"has, a list":             `{"field":"$request.scopes","has":["items:read"]}`,
 		"has, the empty constant": `{"field":"$request.scopes","has":""}`,
 	} {
-		d, err := ParseDocument([]byte(srcDoc(rowJSON("r", "allow", when))))
-		if err == nil {
-			err = d.Validate(itemCatalogue(t))
-		}
+		err := checkOnly(itemCatalogue(t), "item", srcDoc(rowJSON("r", "allow", when)))
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		}

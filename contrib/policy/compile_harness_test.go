@@ -169,23 +169,50 @@ func (w *world) fetch(tok string) []map[string]any {
 	return page.Items
 }
 
-// install compiles the document against the catalogue and makes its rule the rule of the fixture resource.
-func (w *world) install(doc string) *Compiled { return w.installIn(w.cat, doc) }
+// install compiles the table of the fixture resource against the catalogue and makes its plan the rule of the resource.
+func (w *world) install(doc string) *plan { return w.installIn(w.cat, doc) }
 
 // installIn is install against another catalogue than the running one (a release that changed or lost a field).
-func (w *world) installIn(cat Catalogue, doc string) *Compiled {
+func (w *world) installIn(cat Catalogue, doc string) *plan {
 	w.t.Helper()
-	d, err := ParseDocument([]byte(doc))
-	if err != nil {
-		w.t.Fatalf("%v\n%s", err, doc)
-	}
-	c := Compile(d, cat)
-	rule := c.Rules["item"]
-	if rule == nil { // no table names the resource: nothing allows
-		rule = func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Deny(), nil }
-	}
-	fixture.Set(rule)
+	c := planOf(cat, "item", []byte(doc))
+	fixture.Set(ruleOf(c))
 	return c
+}
+
+// ruleOf is the rule of a plan, as the judge asks it: a closed plan denies every request.
+func ruleOf(p *plan) z0.Rule {
+	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
+		if p.closed != "" {
+			return z0.Deny(), nil
+		}
+		d, _, err := p.decide(req, CredentialFrom(ctx))
+		return d, err
+	}
+}
+
+// checked is the table raw of res as the save check reads it; a fault fails the test.
+func checked(t *testing.T, cat Catalogue, res, raw string) Table {
+	t.Helper()
+	d, err := checkDecisionTable(cat, res, []byte(raw))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	return d.Table
+}
+
+// checkOnly is the fault of the save check of the table raw of res, nil for none.
+func checkOnly(cat Catalogue, res, raw string) error {
+	_, err := checkDecisionTable(cat, res, []byte(raw))
+	return err
+}
+
+// healthOf is the health line of a plan: none when it is open.
+func healthOf(p *plan) []string {
+	if p.closed == "" {
+		return nil
+	}
+	return []string{"closed: " + p.closed}
 }
 
 // visible is the labels of the records a caller lists, sorted; a refused list is ["403"].

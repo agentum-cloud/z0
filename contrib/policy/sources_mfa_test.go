@@ -15,18 +15,18 @@ import (
 
 // allowedBy is the answer of the reference evaluator for the request with the credential of the principal, and the compiled decision, which
 // must be the same: these documents read the request alone.
-func allowedBy(t *testing.T, d Document, cat Catalogue, req z0.Request, p *z0.Principal) bool {
+func allowedBy(t *testing.T, d Table, cat Catalogue, req z0.Request, p *z0.Principal) bool {
 	t.Helper()
 	var cr Credential
 	if p != nil {
 		cr = credentialOf(*p)
 		req.Actor, req.Via, req.Kind = p.Actor, p.Via, p.Kind
 	}
-	a, err := d.EvalWith(cat, nil, req, cr, nil)
-	if err != nil || a.Closed != "" {
-		t.Fatalf("eval: %v closed %q", err, a.Closed)
+	a, err := d.eval(cat, nil, req, cr, nil)
+	if err != nil {
+		t.Fatalf("eval: %v", err)
 	}
-	_, tr, err := Compile(d, cat).DecideWith(req, cr)
+	_, tr, err := compile(cat, cat[d.Resource], d).decide(req, cr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,28 +42,20 @@ func claimsOf(authAt time.Time, amr ...string) map[string]any {
 
 // T17: old 12.9, "a person confirmed", as a row of data.
 func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
-	b, err := os.ReadFile("testdata/examples/confirm-mfa.json")
+	b, err := os.ReadFile("testdata/tables/confirm-mfa.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
+	var entries []struct {
+		Resource string
+		Table    json.RawMessage
 	}
-	delete(m, "meta") // a version of 15.5 has tables only
-	delete(m, "cases")
-	if b, err = json.Marshal(m); err != nil {
-		t.Fatal(err)
-	}
-	d, err := ParseDocument(b)
-	if err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(b, &entries); err != nil || len(entries) != 1 {
+		t.Fatal(err, len(entries))
 	}
 	cat := exampleCatalogue()
 	cat["invoice"] = Resource{Name: "invoice", Actions: []string{"read", "get", "list", "pay"}, Fields: cat["item"].Fields}
-	if err := d.Validate(cat); err != nil {
-		t.Fatal(err)
-	}
+	d := checked(t, cat, entries[0].Resource, string(entries[0].Table))
 	now := time.Now()
 	fresh := now.Add(-time.Minute)
 	person := func(claims map[string]any) *z0.Principal {
@@ -96,13 +88,9 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 // T18: the two sources are NULL when the token says nothing, a NULL denies and never allows, and a method that is none is refused at save.
 func TestSourcesAMRAndAuthAge(t *testing.T) {
 	cat := itemCatalogue(t)
-	parse := func(doc string) Document {
+	parse := func(doc string) Table {
 		t.Helper()
-		d, err := ParseDocument([]byte(doc))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d
+		return checked(t, cat, "item", doc)
 	}
 	row := func(effect, when string) string { return rowJSON(effect, effect, when) }
 	ok := rowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`)
@@ -160,7 +148,7 @@ func TestSourcesAMRAndAuthAge(t *testing.T) {
 		"has on the age":    `{"field":"$request.auth_age","has":"mfa"}`,
 		"a string age":      `{"field":"$request.auth_age","lte":"soon"}`,
 	} {
-		err := parse(srcDoc(rowJSON("a", "allow", when))).Validate(cat)
+		err := checkOnly(cat, "item", srcDoc(rowJSON("a", "allow", when)))
 		if err == nil || !strings.Contains(err.Error(), "/rows/0/when") {
 			t.Errorf("%s was saved: %v", name, err)
 		}

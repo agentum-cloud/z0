@@ -68,10 +68,11 @@ const (
 )
 
 func paperTable() string {
-	return tableJSON("paper", "p", `"inputs":[`+strings.Join([]string{mineIn, myTeamsIn, teamsIn, upIn, lockedIn}, ",")+`],`,
+	return tableJSON(`"inputs":[`+strings.Join([]string{mineIn, myTeamsIn, teamsIn, upIn, lockedIn}, ",")+`],`,
 		rowJSON("folder", "allow", listsAct+`{"field":"folder_id","in":{"ref":"$input.mine"}}`),
 		rowJSON("team", "allow", listsAct+`{"field":"team_id","in":{"ref":"$input.teams"}}`),
 		rowJSON("locked", "deny", listsAct+`{"field":"$input.locked","gt":0}`))
+
 }
 
 type listsData struct {
@@ -170,13 +171,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := ParseDocument([]byte(itemDoc(paperTable())))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := doc.Validate(cat); err != nil {
-		t.Fatal(err)
-	}
+	doc := checked(t, cat, "paper", paperTable())
 	for _, store := range []string{"memory", "postgres"} {
 		t.Run(store, func(t *testing.T) {
 			opts := []z0.Option{z0.WithAuth(itemAud, recVerify, "https://idp.test")}
@@ -196,9 +191,9 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 				recRules.Store(res, z0.Rule(recAllow))
 			}
 			d := seedLists(&world{t: t, url: ts.URL, cat: cat})
-			c := Compile(doc, cat)
-			if len(c.Health) != 0 {
-				t.Fatal(c.Health)
+			c := compile(cat, cat["paper"], doc)
+			if len(healthOf(c)) != 0 {
+				t.Fatal(healthOf(c))
 			}
 			var evaled []string // what Eval allows, asked inside the transaction of each list
 			recRules.Store("paper", z0.Rule(func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
@@ -209,9 +204,9 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 					}
 					evaled = nil
 					for _, rec := range recs {
-						a, err := doc.Eval(cat, rd, req, rec)
-						if err != nil || a.Closed != "" {
-							return z0.Deny(), fmt.Errorf("eval: %v %s", err, a.Closed)
+						a, err := doc.eval(cat, rd, req, Credential{}, rec)
+						if err != nil {
+							return z0.Deny(), fmt.Errorf("eval: %v", err)
 						}
 						if a.Allow {
 							evaled = append(evaled, fmt.Sprint(rec["title"]))
@@ -219,7 +214,7 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 					}
 					slices.Sort(evaled)
 				}
-				return c.Rules["paper"](ctx, rd, req)
+				return ruleOf(c)(ctx, rd, req)
 			}))
 			d.sees("the reference", "ann", "mid", "open", "top")
 			same(t, "Eval", evaled, "mid", "open", "top")
@@ -236,11 +231,7 @@ func TestListsAreBoundedAndDeclared(t *testing.T) {
 	}
 	check := func(table, want string) {
 		t.Helper()
-		doc, err := ParseDocument([]byte(itemDoc(table)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := doc.Validate(cat); err == nil || !strings.Contains(err.Error(), want) {
+		if err := checkOnly(cat, "paper", table); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q: %v", want, err)
 		}
 	}
@@ -248,14 +239,15 @@ func TestListsAreBoundedAndDeclared(t *testing.T) {
 	for i := range 5 { // each row reads the path and the values it starts from
 		rows = append(rows, rowJSON(fmt.Sprintf("r%d", i), "allow", listsAct+`{"field":"team_id","in":{"ref":"$input.teams"}}`))
 	}
-	check(tableJSON("paper", "p", `"inputs":[`+myTeamsIn+`,`+teamsIn+`],`, rows...), "read 10 aggregates")
+	check(tableJSON(`"inputs":[`+myTeamsIn+`,`+teamsIn+`],`, rows...), "read 10 aggregates")
 	for res, want := range map[string]string{"nothing": "no resource"} {
 		for _, value := range []string{
 			`{"values":{"resource":"` + res + `","field":"id"}}`,
 			`{"path":{"resource":"` + res + `","edge":"parent_id","from":{"ref":"$record.folder_id"}}}`,
 		} {
-			check(tableJSON("paper", "p", `"inputs":[{"name":"x","value":`+value+`}],`,
-				rowJSON("r", "allow", listsAct+`{"field":"folder_id","in":{"ref":"$input.x"}}`)), want)
+			check(tableJSON(`"inputs":[{"name":"x","value":`+value+`}],`,
+				rowJSON("r", "allow", listsAct+`{"field":"folder_id","in":{"ref":"$input.x"}}`)),
+				want)
 		}
 	}
 }

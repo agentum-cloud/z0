@@ -17,11 +17,7 @@ func TestTheBoundNameOfTheHandlerReference(t *testing.T) {
 	}
 	cat := itemCatalogue(t)
 	for _, when := range []string{`{"field":"owner","eq":{"ref":"$request.handler_ref"}}`, `{"field":"$request.handler_ref","eq":"flow"}`} {
-		d, err := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("mine", "allow", when)))))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := d.Validate(cat); err == nil || !strings.Contains(err.Error(), "handler_ref") {
+		if err := checkOnly(cat, "item", tableJSON("", rowJSON("mine", "allow", when))); err == nil || !strings.Contains(err.Error(), "handler_ref") {
 			t.Errorf("%s: %v, want a fault naming handler_ref", when, err)
 		}
 	}

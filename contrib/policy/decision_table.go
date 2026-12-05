@@ -6,10 +6,69 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 
 	"github.com/agentum-cloud/z0"
 )
+
+// MaxDocument is the largest table, in bytes: one compile, one cache entry.
+const MaxDocument = 256 << 10
+
+// MaxRows is the most rows of a table. A table over it is refused when it is saved.
+const MaxRows = 64
+
+const (
+	allow, deny = "allow", "deny"
+	keyForm     = `^[a-z][a-z0-9_-]{0,63}$`
+)
+
+var keyRe = regexp.MustCompile(keyForm)
+
+// key reads the "key" member: a name of the form of keyRe, new among keys.
+func key(o *obj, f *faults, keys map[string]bool) string {
+	k := o.str("key", true, 1, 64)
+	_, p, _ := o.get("key")
+	switch {
+	case k == "":
+	case !keyRe.MatchString(k):
+		f.add(p, FaultBadValue, "a key is a lower-case letter, then lower-case letters, digits, - and _, at most 64 in all")
+	case keys[k]:
+		f.add(p, FaultDuplicateKey, "the key %q is used twice here", k)
+	}
+	keys[k] = true
+	return k
+}
+
+// bytes is the JSON of a value (the members in the order written).
+func (v jv) bytes() []byte {
+	b, _ := json.Marshal(v.any())
+	return b
+}
+
+func (v jv) any() any {
+	switch v.k {
+	case kObj:
+		m := make(map[string]any, len(v.mem))
+		for _, e := range v.mem {
+			m[e.name] = e.v.any()
+		}
+		return m
+	case kArr:
+		a := make([]any, len(v.arr))
+		for i, e := range v.arr {
+			a[i] = e.any()
+		}
+		return a
+	case kStr:
+		return v.s
+	case kNum:
+		return v.n
+	case kBool:
+		return v.b
+	}
+	return nil
+}
 
 // The hit policies of a decision table: the first row that matches, or the output value that ranks first.
 const (
@@ -105,7 +164,7 @@ func checkDecisionTable(cat Catalogue, resource string, data []byte) (decisionTa
 		return t, f.err()
 	}
 	checkTable(&f, cat, res, t.Table, "")
-	if msg := boundsFault(res.Name, []Table{t.Table}); msg != "" {
+	if msg := boundsFault(res.Name, t.Table); msg != "" {
 		f.add("/rows", FaultTooMany, "%s", msg)
 	}
 	return t, f.err()

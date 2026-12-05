@@ -393,10 +393,10 @@ func lDrawTables(rng *rand.Rand) []lTable {
 	return ts
 }
 
+// lRender writes the rows of the drawn tables as the one table of the resource: the tables of the model are a union of their rows.
 func lRender(ts []lTable, rowOrder func(n int) []int) string {
-	var tables []string
+	var rows []string
 	for i, t := range ts {
-		var rows []string
 		for _, j := range rowOrder(len(t.rows)) {
 			r := t.rows[j]
 			var when []string
@@ -409,9 +409,8 @@ func lRender(ts []lTable, rowOrder func(n int) []int) string {
 			}
 			rows = append(rows, rowJSON(fmt.Sprintf("r%d_%d", i, j), eff, strings.Join(when, ",")))
 		}
-		tables = append(tables, tableJSON("item", fmt.Sprintf("t%d", i), "", rows...))
 	}
-	return itemDoc(tables...)
+	return tableJSON("", rows...)
 }
 
 func identity(n int) []int {
@@ -452,19 +451,14 @@ func leanProp(t *testing.T, store string, seed uint64, trials int) {
 				rng.Shuffle(len(ts), func(a, b int) { ts[a], ts[b] = ts[b], ts[a] })
 			}
 			doc := lRender(ts, ro)
-			d, err := ParseDocument([]byte(doc))
-			if err != nil {
-				t.Fatalf("trial %d: decode: %v\n%s", trial, err, doc)
-			}
 			c := w.install(doc)
-			goClosed := len(c.Health) > 0
+			goClosed := len(healthOf(c)) > 0
 			if goClosed != !valid {
-				t.Errorf("trial %d: Go closed=%v (%v), Lean valid=%v\n%s", trial, goClosed, c.Health, valid, doc)
+				t.Errorf("trial %d: Go closed=%v (%v), Lean valid=%v\n%s", trial, goClosed, healthOf(c), valid, doc)
 			}
 			if !valid {
 				closed++
 			}
-			_ = d
 			for _, tok := range lToks {
 				q := lReq{action: "list", kind: lKind[tok], actor: tok, anon: tok == ""}
 				if tok != "" {

@@ -30,20 +30,13 @@ func table(inputs, rows string) string {
 	if inputs != "" {
 		inputs = `"inputs":` + inputs + `,`
 	}
-	return `{"schema":1,"tables":[{"key":"t","resource":"refund","hit":"PRIORITY",` + inputs +
-		`"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}]}`
+	return `{"hit":"PRIORITY",` + inputs +
+		`"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}`
 }
 
-func parsed(t *testing.T, s string) Document {
+func parsed(t *testing.T, s string) Table {
 	t.Helper()
-	d, err := ParseDocument([]byte(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := d.Validate(tableCatalogue()); err != nil {
-		t.Fatal(err)
-	}
-	return d
+	return checked(t, tableCatalogue(), "refund", s)
 }
 
 // prio_spec: deny wins, and the fields of every allow row that matches are joined.
@@ -53,7 +46,7 @@ func TestPrioSpec(t *testing.T) {
 		{"key":"small","when":{"field":"amount","lte":500},"then":{"effect":"allow","fields":["title"]}},
 		{"key":"paid","when":{"all":[{"field":"$old.status","eq":"paid"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"deny"}}`))
 	cat := tableCatalogue()
-	c := Compile(d, cat)
+	c := compile(cat, cat["refund"], d)
 	patch := func(status string, changed ...string) z0.Request {
 		old, new := map[string]any{"status": status}, map[string]any{"status": status}
 		for _, name := range changed {
@@ -73,11 +66,11 @@ func TestPrioSpec(t *testing.T) {
 		{patch("new", "amount"), "100", false},
 		{patch("paid", "note"), "100", false},
 	} {
-		a, err := d.Eval(cat, nil, x.req, map[string]any{"amount": json.Number(x.amount)})
+		a, err := d.eval(cat, nil, x.req, Credential{}, map[string]any{"amount": json.Number(x.amount)})
 		if err != nil || a.Allow != x.want {
 			t.Fatalf("%v %s: %+v %v, want %v", x.req.New, x.amount, a, err, x.want)
 		}
-		f, all, ok, _, err := c.plans["refund"].scope(x.req, Credential{})
+		f, all, ok, _, err := c.scope(x.req, Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,8 +91,8 @@ func TestDecideSpec(t *testing.T) {
 	approvals := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[
 		{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`
 	d := parsed(t, table(approvals, `{"key":"large","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.approvals","gte":2}]},"then":{"effect":"allow"}}`))
-	if c := Compile(d, tableCatalogue()); len(c.Health) != 0 {
-		t.Fatal(c.Health)
+	if c := compile(tableCatalogue(), tableCatalogue()["refund"], d); len(healthOf(c)) != 0 {
+		t.Fatal(healthOf(c))
 	}
 	for name, doc := range map[string]string{
 		"another hit":              strings.Replace(table("", ""), "PRIORITY", "FIRST", 1),
@@ -112,11 +105,7 @@ func TestDecideSpec(t *testing.T) {
 		"policy table in an input": table(strings.Replace(approvals, "refund_approval", "policy_version", 1), ""),
 		"no such field":            table("", `{"key":"a","when":{"field":"nope","eq":1},"then":{"effect":"allow"}}`),
 	} {
-		d, err := ParseDocument([]byte(doc))
-		if err == nil {
-			err = d.Validate(tableCatalogue())
-		}
-		if err == nil {
+		if err := checkOnly(tableCatalogue(), "refund", doc); err == nil {
 			t.Errorf("%s is accepted", name)
 		}
 	}

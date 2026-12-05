@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -218,66 +217,49 @@ func constant(f z0.Filter) (v tri, ok bool) {
 	return triUnknown, false
 }
 
-// An Answer is the verdict of [Document.Eval]: Allow, the keys of the rows that decided (the allow rows that matched, or the deny rows that
-// fired), and Closed, the reason the resource is closed (the catalogue lacks a name a row uses).
-type Answer struct {
-	Allow  bool
-	Rows   []string
-	Closed string
+// A verdict is the answer of [Table.eval]: Allow, and the keys of the rows that decided (the allow rows that matched, or the deny rows
+// that fired).
+type verdict struct {
+	Allow bool
+	Rows  []string
 }
 
-// Eval is the reference of the engine, the meaning the compiled [z0.Rule] must have: some allow row of a table of the resource matches
-// the request and the record, no deny row fires, and a patch changes only fields the matching allow rows give (all of them when one gives
+// eval is the reference of the engine, the meaning the compiled plan must have: some allow row of the checked table t matches the
+// request and the record, no deny row fires, and a patch changes only fields the matching allow rows give (all of them when one gives
 // no list). A condition on NULL is unknown: it fails an allow row and fires a deny row. rec is in the Record form, as a store gives it.
-// A row that reads an aggregate is judged on the stored record, which rd lists (rd may be nil when no row does).
-func (d Document) Eval(cat Catalogue, rd z0.Reader, req z0.Request, rec map[string]any) (Answer, error) {
-	return d.EvalWith(cat, rd, req, Credential{}, rec)
-}
-
-// EvalWith is [Document.Eval] for a request whose token is cr (Eval is the request with no token).
-func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Credential, rec map[string]any) (Answer, error) {
-	var a Answer
-	res := cat[req.Resource]
-	var tables []Table
-	for _, t := range d.Tables {
-		if t.Resource == req.Resource {
-			tables = append(tables, t)
-		}
-	}
-	if err := (Document{Schema: 1, Tables: tables}).Validate(cat); err != nil || res.Name == "" {
-		a.Closed = closedReason(err, req.Resource)
-		return a, nil
-	}
+// A row that reads an aggregate is judged on the stored record, which rd lists (rd may be nil when no row does). cr is the token of the
+// request (the zero Credential: none).
+func (t Table) eval(cat Catalogue, rd z0.Reader, req z0.Request, cr Credential, rec map[string]any) (verdict, error) {
+	var a verdict
+	res := cat[t.Resource]
 	if req.At.IsZero() { // as the compiled rule does
 		req.At = time.Now()
 	}
 	f := factsOf(req, res, cr)
 	var allows, denies []string
 	given, free := map[string]bool{}, false
-	for _, t := range tables {
-		env := withRelated(f.env(res), cat, t.Inputs)
-		env.Slots["record"] = z0.Slot{Fields: fieldInfos(res), Rec: rec} // the record in hand: its fields are constants
-		if t.Inputs != nil {
-			in, err := z0.ParseInputs(boundRefs(t.Inputs))
-			if err != nil {
-				return Answer{}, err
-			}
-			env.Inputs = in
+	env := withRelated(f.env(res), cat, t.Inputs)
+	env.Slots["record"] = z0.Slot{Fields: fieldInfos(res), Rec: rec} // the record in hand: its fields are constants
+	if t.Inputs != nil {
+		in, err := z0.ParseInputs(boundRefs(t.Inputs))
+		if err != nil {
+			return verdict{}, err
 		}
-		for _, r := range t.Rows {
-			v, err := rowTri(env, r.When, res.Name, rec, rd)
-			if err != nil {
-				return Answer{}, err
-			}
-			switch {
-			case r.Then.Effect == deny && v != triFalse:
-				denies = append(denies, r.Key)
-			case r.Then.Effect == allow && v == triTrue:
-				allows = append(allows, r.Key)
-				free = free || !r.Then.HasFields
-				for _, name := range r.Then.Fields {
-					given[name] = true
-				}
+		env.Inputs = in
+	}
+	for _, r := range t.Rows {
+		v, err := rowTri(env, r.When, res.Name, rec, rd)
+		if err != nil {
+			return verdict{}, err
+		}
+		switch {
+		case r.Then.Effect == deny && v != triFalse:
+			denies = append(denies, r.Key)
+		case r.Then.Effect == allow && v == triTrue:
+			allows = append(allows, r.Key)
+			free = free || !r.Then.HasFields
+			for _, name := range r.Then.Fields {
+				given[name] = true
 			}
 		}
 	}
@@ -290,13 +272,6 @@ func (d Document) EvalWith(cat Catalogue, rd z0.Reader, req z0.Request, cr Crede
 		a.Allow, a.Rows = true, allows
 	}
 	return a, nil
-}
-
-func closedReason(err error, resource string) string {
-	if e, ok := err.(*Error); ok && len(e.Faults) > 0 {
-		return fmt.Sprintf("%s: %s at %s", resource, e.Faults[0].Detail, e.Faults[0].Pointer)
-	}
-	return fmt.Sprintf("%s: the app has no such resource", resource)
 }
 
 // rowTri judges the condition of a row on the record in hand: a field of the record is read as "$record.f", so the bind folds to a

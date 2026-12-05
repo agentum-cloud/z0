@@ -20,36 +20,23 @@ import (
 	"github.com/agentum-cloud/z0/contrib/policy/internal/fixture"
 )
 
-// rtable and rrow are a random table and row, kept apart from their JSON so a trial can write the same tables in another order.
-type rtable struct {
-	extra string
-	rows  []rrow
-}
-
+// rrow is a random row of the one table of a trial, kept apart from its JSON so a trial can write the same rows in another order.
 type rrow struct {
 	effect, when string
 	extra        []string
 }
 
-func render(ts []rtable) string {
-	var tables []string
-	for i, t := range ts {
-		var rows []string
-		for j, r := range t.rows {
-			rows = append(rows, rowJSON(fmt.Sprintf("r%d_%d", i, j), r.effect, r.when, r.extra...))
-		}
-		tables = append(tables, tableJSON("item", fmt.Sprintf("t%d", i), t.extra, rows...))
+func render(rows []rrow) string {
+	var rs []string
+	for j, r := range rows {
+		rs = append(rs, rowJSON(fmt.Sprintf("r%d", j), r.effect, r.when, r.extra...))
 	}
-	return itemDoc(tables...)
+	return tableJSON("", rs...)
 }
 
-// shuffled writes the same rows in another order of rows and tables (a row keeps its place in the key: a key names a row, not its position).
-func shuffled(rng *rand.Rand, ts []rtable) []rtable {
-	out := make([]rtable, len(ts))
-	for i, t := range ts {
-		out[i] = rtable{extra: t.extra, rows: slices.Clone(t.rows)}
-		rng.Shuffle(len(out[i].rows), func(a, b int) { out[i].rows[a], out[i].rows[b] = out[i].rows[b], out[i].rows[a] })
-	}
+// shuffled writes the same rows in another order (a key names a row by its position).
+func shuffled(rng *rand.Rand, rows []rrow) []rrow {
+	out := slices.Clone(rows)
 	rng.Shuffle(len(out), func(a, b int) { out[a], out[b] = out[b], out[a] })
 	return out
 }
@@ -139,41 +126,38 @@ func cell(rng *rand.Rand, col string) string {
 	return fmt.Sprintf(`{"field":"created_by","in":%s}`, subset(rng, 3, "ann", "bob", "cat", "bot"))
 }
 
-func randomTables(rng *rand.Rand) []rtable {
+// randomTable draws the 1 to 12 rows of one table (a resource has one).
+func randomTable(rng *rand.Rand) []rrow {
 	cols := []string{"action", "action", "action", "kind", "anon", "actor", "status", "status", "amount", "flag", "owner", "by", "by", "writers"}
-	var ts []rtable
-	for range 1 + rng.IntN(3) {
-		t := rtable{}
-		for range 1 + rng.IntN(4) {
-			r := rrow{effect: "deny"}
-			if rng.IntN(100) < 55 {
-				r.effect = "allow"
-			}
-			var when, drawn []string
-			want := rng.IntN(4)
-			for _, i := range rng.Perm(len(cols)) { // a column once
-				if len(when) == want {
-					break
-				}
-				if c := cols[i]; !slices.Contains(drawn, c) {
-					drawn = append(drawn, c)
-					when = append(when, cell(rng, c))
-				}
-			}
-			if slices.Contains(drawn, "writers") { // the writers cell is for writes
-				when = slices.DeleteFunc(when, func(w string) bool { return strings.HasPrefix(w, `{"field":"$request.action"`) })
-				when = append(when, fmt.Sprintf(`{"field":"$request.action","in":%s}`, subset(rng, 3, "patch", "delete", "submit", "update")))
-			}
-			r.when = strings.Join(when, ",")
-			switch n := rng.IntN(100); {
-			case n < 32 && r.effect == "allow":
-				r.extra = []string{fmt.Sprintf(`"fields":[%q]`, []string{"label", "stage", "amount"}[rng.IntN(3)])}
-			}
-			t.rows = append(t.rows, r)
+	var rows []rrow
+	for range 1 + rng.IntN(12) {
+		r := rrow{effect: "deny"}
+		if rng.IntN(100) < 55 {
+			r.effect = "allow"
 		}
-		ts = append(ts, t)
+		var when, drawn []string
+		want := rng.IntN(4)
+		for _, i := range rng.Perm(len(cols)) { // a column once
+			if len(when) == want {
+				break
+			}
+			if c := cols[i]; !slices.Contains(drawn, c) {
+				drawn = append(drawn, c)
+				when = append(when, cell(rng, c))
+			}
+		}
+		if slices.Contains(drawn, "writers") { // the writers cell is for writes
+			when = slices.DeleteFunc(when, func(w string) bool { return strings.HasPrefix(w, `{"field":"$request.action"`) })
+			when = append(when, fmt.Sprintf(`{"field":"$request.action","in":%s}`, subset(rng, 3, "patch", "delete", "submit", "update")))
+		}
+		r.when = strings.Join(when, ",")
+		switch n := rng.IntN(100); {
+		case n < 32 && r.effect == "allow":
+			r.extra = []string{fmt.Sprintf(`"fields":[%q]`, []string{"label", "stage", "amount"}[rng.IntN(3)])}
+		}
+		rows = append(rows, r)
 	}
-	return ts
+	return rows
 }
 
 func randomRecords(rng *rand.Rand, n int) (creators, bodies []string) {
@@ -234,21 +218,17 @@ func propAgrees(t *testing.T, store string, trials int) {
 	used, mixed := 0, 0
 	skipped := map[string]int{}
 	wr := &writeTally{}
-	all := w.install(itemDoc(itemTable("t", rowJSON("all", "allow", ""))))
-	allDoc, _ := ParseDocument([]byte(itemDoc(itemTable("t", rowJSON("all", "allow", "")))))
+	all := w.install(tableJSON("", rowJSON("all", "allow", "")))
+	allDoc := checked(t, w.cat, "item", tableJSON("", rowJSON("all", "allow", "")))
 	w.writesAgree(rng, allDoc, all, wr, -1, "")
 	if wr.denied != 0 || wr.allowed == 0 {
 		t.Fatalf("a document that allows every request: %d writes allowed, %d denied", wr.allowed, wr.denied)
 	}
 	wr.allowed = 0
 	for trial := range trials {
-		ts := randomTables(rng)
+		ts := randomTable(rng)
 		doc := render(ts)
-		d, err := ParseDocument([]byte(doc))
-		if err != nil {
-			t.Fatalf("trial %d: %v\n%s", trial, err, doc)
-		}
-		if err := d.Validate(w.cat); err != nil { // the save would refuse it: counted, with the first fault, never silent
+		if err := checkOnly(w.cat, "item", doc); err != nil { // the save would refuse it: counted, with the first fault, never silent
 			var e *Error
 			errors.As(err, &e)
 			skipped[e.Faults[0].Code+" at "+e.Faults[0].Pointer[strings.LastIndex(e.Faults[0].Pointer, "/")+1:]]++
@@ -257,10 +237,10 @@ func propAgrees(t *testing.T, store string, trials int) {
 		used++
 		for order, text := range []string{doc, render(shuffled(rng, ts))} {
 			c := w.install(text)
-			if len(c.Health) != 0 {
-				t.Fatalf("trial %d: closed: %v\n%s", trial, c.Health, text)
+			if len(healthOf(c)) != 0 {
+				t.Fatalf("trial %d: closed: %v\n%s", trial, healthOf(c), text)
 			}
-			ed, _ := ParseDocument([]byte(text))
+			ed := checked(t, w.cat, "item", text)
 			if order == 0 && trial%2 == 0 {
 				w.writesAgree(rng, ed, c, wr, trial, text)
 			}
@@ -268,9 +248,9 @@ func propAgrees(t *testing.T, store string, trials int) {
 				var want []string
 				for _, rec := range w.recs {
 					req := z0.Request{Resource: "item", Op: z0.OpList, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
-					a, err := ed.Eval(w.cat, nil, req, rec)
-					if err != nil || a.Closed != "" {
-						t.Fatalf("trial %d: %v %q", trial, err, a.Closed)
+					a, err := ed.eval(w.cat, nil, req, Credential{}, rec)
+					if err != nil {
+						t.Fatalf("trial %d: %v", trial, err)
 					}
 					if a.Allow {
 						want = append(want, rec["id"].(string))
@@ -289,7 +269,7 @@ func propAgrees(t *testing.T, store string, trials int) {
 				if trial%5 == 0 && order == 0 {
 					for _, rec := range w.recs {
 						req := z0.Request{Resource: "item", Op: z0.OpGet, Actor: tok, Kind: kinds[tok], Anonymous: tok == "", At: time.Now()}
-						a, _ := ed.Eval(w.cat, nil, req, rec)
+						a, _ := ed.eval(w.cat, nil, req, Credential{}, rec)
 						if code, _ := w.call(tok, "GET", "/items/"+rec["id"].(string), ""); (code == 200) != a.Allow {
 							t.Fatalf("trial %d: a get of %v as %q answers %d, Eval allows %v\n%s", trial, rec["label"], tok, code, a.Allow, text)
 						}
@@ -338,13 +318,13 @@ func (it *item) wrote(tok string, set map[string]any) {
 
 // create makes a record with every request allowed (a record of its own, so a write that deletes it spoils no other), then puts the
 // compiled rule back.
-func (w *world) create(rng *rand.Rand, c *Compiled) *item {
+func (w *world) create(rng *rand.Rand, c *plan) *item {
 	w.t.Helper()
 	_, bodies := randomRecords(rng, 1)
 	cr := []string{"ann", "bob", "cat", "bot"}[rng.IntN(4)]
 	fixture.Set(allowAll)
 	code, out := w.call(cr, "POST", "/items", bodies[0])
-	fixture.Set(c.Rules["item"])
+	fixture.Set(ruleOf(c))
 	if code != 201 {
 		w.t.Fatalf("create: %d %s", code, out)
 	}
@@ -359,7 +339,7 @@ func (w *world) create(rng *rand.Rand, c *Compiled) *item {
 
 // writesAgree asks the rule of a patch, a move, a delete and a batch of a patch, as each person, agent and service, on records of their own,
 // and compares the answer with Eval: a write is allowed when the rows allow the record before it and the record it leaves.
-func (w *world) writesAgree(rng *rand.Rand, ed Document, c *Compiled, tally *writeTally, trial int, text string) {
+func (w *world) writesAgree(rng *rand.Rand, ed Table, c *plan, tally *writeTally, trial int, text string) {
 	w.t.Helper()
 	merge := []string{"Content-Type", "application/merge-patch+json"}
 	for _, tok := range []string{"ann", "bob", "cat", "bot", "svc"} {
@@ -377,9 +357,9 @@ func (w *world) writesAgree(rng *rand.Rand, ed Document, c *Compiled, tally *wri
 				if rec == nil {
 					continue
 				}
-				a, err := ed.Eval(w.cat, nil, req, rec)
-				if err != nil || a.Closed != "" {
-					w.t.Fatalf("trial %d: %v %q", trial, err, a.Closed)
+				a, err := ed.eval(w.cat, nil, req, Credential{}, rec)
+				if err != nil {
+					w.t.Fatalf("trial %d: %v", trial, err)
 				}
 				want = want && a.Allow
 			}

@@ -21,15 +21,11 @@ func mine(more string) string {
 
 func (w *world) rows(res string, rows ...string) {
 	w.t.Helper()
-	d, err := ParseDocument([]byte(itemDoc(tableJSON(res, "t", "", rows...))))
-	if err != nil {
-		w.t.Fatal(err)
+	c := planOf(w.cat, res, []byte(tableJSON("", rows...)))
+	if len(healthOf(c)) != 0 {
+		w.t.Fatalf("health: %v", healthOf(c))
 	}
-	c := Compile(d, w.cat)
-	if len(c.Health) != 0 {
-		w.t.Fatalf("health: %v", c.Health)
-	}
-	recRules.Store(res, c.Rules[res])
+	recRules.Store(res, ruleOf(c))
 }
 
 // sorted is what tok lists, by title in order of title.
@@ -68,18 +64,15 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 			}
 			// the reference evaluator, with the record in hand, answers the same: a value read from a record is not refused for its scale
 			see := rowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"field":"$actor.direct","eq":true},`+limit)
-			d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", see))))
-			if err != nil {
-				t.Fatal(err)
-			}
+			d := checked(t, w.cat, "note", tableJSON("", see))
 			evals := map[string]bool{}
 			recRules.Store("note", z0.Rule(func(_ context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
 				if req.Op == z0.OpPatch {
 					r := req
 					r.Op = z0.OpGet
-					a, err := d.Eval(w.cat, rd, r, req.Old)
-					if err != nil || a.Closed != "" {
-						return z0.Deny(), fmt.Errorf("eval: %v %s", err, a.Closed)
+					a, err := d.eval(w.cat, rd, r, Credential{}, req.Old)
+					if err != nil {
+						return z0.Deny(), fmt.Errorf("eval: %v", err)
 					}
 					evals[req.Old["title"].(string)] = a.Allow
 				}
@@ -155,10 +148,7 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 	w := newRecWorld(t, "memory")
 	refuse := func(name, effect, cond, want string) {
 		t.Helper()
-		d, err := ParseDocument([]byte(itemDoc(tableJSON("note", "t", "", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[`+cond+`]}`)))))
-		if err == nil {
-			err = d.Validate(w.cat)
-		}
+		err := checkOnly(w.cat, "note", tableJSON("", rowJSON("r", effect, `{"field":"$request.action","eq":"get"},{"exists":"seat","where":[`+cond+`]}`)))
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", name, err)
 		}

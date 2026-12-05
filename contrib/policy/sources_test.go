@@ -178,7 +178,7 @@ func sDrawDoc(rng *rand.Rand, scopes []string) (string, []sRow) {
 		rows = append(rows, r)
 		js = append(js, rowJSON("r"+strconv.Itoa(i), eff, strings.Join(when, ",")))
 	}
-	return itemDoc(tableJSON("item", "t0", "", js...)), rows
+	return tableJSON("", js...), rows
 }
 
 // sPool draws the principals the HTTP verifier knows: every kind (the empty one too), a direct actor and one through an agent, every
@@ -283,13 +283,10 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 	checks, allowed, refused := 0, 0, 0
 	for trial := range trials {
 		doc, rows := sDrawDoc(rng, scopes)
-		d, err := ParseDocument([]byte(doc))
-		if err != nil {
-			t.Fatalf("trial %d: %v\n%s", trial, err, doc)
-		}
+		d := checked(t, w.cat, "item", doc)
 		c := w.install(doc)
-		if len(c.Health) > 0 {
-			t.Fatalf("trial %d: closed %v\n%s", trial, c.Health, doc)
+		if len(healthOf(c)) > 0 {
+			t.Fatalf("trial %d: closed %v\n%s", trial, healthOf(c), doc)
 		}
 		verdict := func(who string, got, want bool, via string) {
 			t.Helper()
@@ -316,7 +313,7 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 				code, _ := w.call(pc.id, "GET", path, "")
 				verdict(fmt.Sprintf("%+v %s", pc, action), code == 200, sPasses(rows, pc.prin(), action), "HTTP")
 				// the evaluator and the compiled decision, on the same principal
-				ans, err := d.EvalWith(w.cat, nil, pc.request(op), pc.credential(), nil)
+				ans, err := d.eval(w.cat, nil, pc.request(op), pc.credential(), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -324,12 +321,12 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 			}
 			// no sign-in at all: never over HTTP
 			for _, p := range append([]sPrin{anon}, sNoSignIn...) {
-				ans, err := d.EvalWith(w.cat, nil, sosReq(p, op), Credential{}, nil)
+				ans, err := d.eval(w.cat, nil, sosReq(p, op), Credential{}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				verdict(p.name+" "+action, ans.Allow, sPasses(rows, p, action), "Eval")
-				_, tr, err := c.DecideWith(sosReq(p, op), Credential{})
+				_, tr, err := c.decide(sosReq(p, op), Credential{})
 				if err != nil {
 					t.Fatal(err)
 				}
