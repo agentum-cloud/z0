@@ -45,10 +45,10 @@ var (
 	access = decision.Credential{Held: true, Kind: "access", Scopes: []string{"items:read"}}
 )
 
-// ex_trial: the trial row is the one door for a request with no sign-in. The empty kind is unknown, so `ne system` holds for it; a present
+// ex_trial: the trial row is the one door for a request with no sign-in. The empty kind is unknown, so `eq unknown` holds for it; a present
 // actor never reaches the row, and neither does the visitor.
 func TestSourcesTheTrialRowAdmitsOnlyNoSignIn(t *testing.T) {
-	doc := srcDoc(rowJSON("trial", "allow", `{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false},{"field":"$request.kind","ne":"system"}`))
+	doc := srcDoc(rowJSON("trial", "allow", `{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false},{"field":"$request.kind","eq":"unknown"}`))
 	for name, c := range map[string]struct {
 		req  z0.Request
 		cr   decision.Credential
@@ -73,10 +73,10 @@ func TestSourcesAnUnknownKindRowAdmitsTheVisitor(t *testing.T) {
 		want [3]bool // visitor, no sign-in, a person
 	}{
 		"kind eq unknown":         {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{true, true, false}},
-		"kind ne system":          {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","ne":"system"}`)), [3]bool{true, true, true}},
+		"kind in every kind":      {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`)), [3]bool{true, true, true}},
 		"kind not person, signed": {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","ne":"person"},{"field":"$actor.present","eq":true}`)), [3]bool{false, false, false}},
 		"unknown but not a guest": {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","eq":"unknown"},{"field":"$request.anonymous","eq":false}`)), [3]bool{false, true, false}},
-		"a deny on unknown":       {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", "deny", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{false, false, true}},
+		"a deny on unknown":       {srcDoc(rowJSON("a", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", "deny", `{"field":"$request.kind","eq":"unknown"}`)), [3]bool{false, false, true}},
 	} {
 		for i, r := range []struct {
 			req z0.Request
@@ -158,7 +158,7 @@ func TestSourcesTheTokenKindIsNullOnlyWithoutOne(t *testing.T) {
 func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
 	lacks := srcDoc(rowJSON("a", "allow", `{"field":"$actor.via","lacks":"bot"}`))
 	has := srcDoc(rowJSON("a", "allow", `{"field":"$actor.via","has":"bot"}`))
-	denyLacks := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", "deny", `{"field":"$actor.via","lacks":"bot"}`))
+	denyLacks := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", "deny", `{"field":"$actor.via","lacks":"bot"}`))
 	for name, c := range map[string]struct {
 		doc  string
 		req  z0.Request
@@ -185,7 +185,7 @@ func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
 func TestSourcesPresentIsNeverNull(t *testing.T) {
 	absent := srcDoc(rowJSON("a", "allow", `{"field":"$actor.present","eq":false}`))
 	present := srcDoc(rowJSON("a", "allow", `{"field":"$actor.present","eq":true}`))
-	notPresent := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", "deny", `{"field":"$actor.present","eq":false}`))
+	notPresent := srcDoc(rowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", "deny", `{"field":"$actor.present","eq":false}`))
 	for name, c := range map[string]struct {
 		doc  string
 		req  z0.Request
@@ -210,7 +210,7 @@ func TestSourcesPresentIsNeverNull(t *testing.T) {
 func TestSourcesNeverReachTheStore(t *testing.T) {
 	cells := []string{
 		`{"field":"$request.token","eq":"access"}`, `{"field":"$request.token","ne":"key"}`, `{"field":"$request.scopes","has":"items:read"}`, `{"field":"$request.scopes","lacks":"items:read"}`,
-		`{"field":"$actor.via","lacks":"bot"}`, `{"field":"$actor.via","has":"bot"}`, `{"field":"$actor.present","eq":true}`, `{"field":"$request.kind","ne":"system"}`, `{"field":"$request.anonymous","eq":false}`,
+		`{"field":"$actor.via","lacks":"bot"}`, `{"field":"$actor.via","has":"bot"}`, `{"field":"$actor.present","eq":true}`, `{"field":"$request.kind","in":["person","agent","service","unknown"]}`, `{"field":"$request.anonymous","eq":false}`,
 	}
 	const status = `{"field":"status","eq":"open"}`
 	// atoms is the filter the row leaves for the store and whether the row is kept (it may match); a constant filter reaches no store.
@@ -267,7 +267,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 				eff, rows := "allow", []string{rowJSON("a", "allow", cell+","+status)}
 				if deny {
 					eff = "deny"
-					rows = []string{rowJSON("ok", "allow", `{"field":"$request.kind","ne":"system"}`), rowJSON("d", eff, cell+","+status)}
+					rows = []string{rowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), rowJSON("d", eff, cell+","+status)}
 				}
 				d := checked(t, itemCatalogue(t), "item", srcDoc(rows...))
 				a, err := d.Eval(itemCatalogue(t), nil, guest, decision.Credential{}, map[string]any{"status": rec})

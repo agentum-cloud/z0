@@ -26,9 +26,7 @@ type regRig struct {
 	pool   *pgxpool.Pool
 	m      *identity.Module
 	srv    *httptest.Server
-	mode   atomic.Value               // "": no row (refuses), "open": anyone, "person": a person only
-	last   atomic.Pointer[z0.Request] // what the row was asked
-	grants atomic.Bool                // the consent rows: a person gives and ends a grant of their own
+	mode atomic.Value // "": no row (refuses), "open": anyone signed in (a Go rule admits no visitor's write), "person": a person only
 }
 
 func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
@@ -45,19 +43,10 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	m.SetRegistration(on, rate, maxClients)
 	r := &regRig{pool: pool, m: m}
 	rules := func(res string) z0.Rule {
-		if res == "oauth_grant" {
-			return func(ctx context.Context, rd z0.Reader, req z0.Request) (z0.Decision, error) {
-				if r.grants.Load() {
-					return z0.Allow(), nil
-				}
-				return ownRules(res)(ctx, rd, req)
-			}
-		}
 		if res != "oauth_client" {
 			return ownRules(res)
 		}
 		return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-			r.last.Store(&req)
 			switch r.mode.Load() {
 			case "open":
 				return z0.Allow(), nil
@@ -79,8 +68,16 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	return r
 }
 
-// newSeededRegRig is a regRig whose only permission table is the one row of oauth_client given (WithSeed), with no Go rule.
-func newSeededRegRig(t *testing.T, row string) *regRig {
+// visitorRow admits a visitor's create: the open registration an operator writes (docs/identity.md).
+const visitorRow = `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+
+// grantsTable lets a signed-in actor give and end a grant (a consent), as the rig's grants switch does.
+const grantsTable = `{"name":"grants","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
+	`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[{"key":"signed","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}}]}}`
+
+// newSeededRegRig is a regRig with registration on, rate and maxClients its limits, whose permission tables are the one row of
+// oauth_client given and the tables more (WithSeed), with no Go rule: a visitor's write is admitted only by a row.
+func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...string) *regRig {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
 	// the seed logs to the operator log, which the module's own schema (testdata/schema.sql, an app without WithSeed) has not
@@ -97,9 +94,9 @@ func newSeededRegRig(t *testing.T, row string) *regRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	m.SetRegistration(true, 100, 100)
+	m.SetRegistration(true, rate, maxClients)
 	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
-		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `]}}]`
+		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
 	app, err := z0.New(m.Resources(), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)
 	if err != nil {
 		t.Fatal(err)
@@ -118,9 +115,9 @@ func TestDCRAnonymous(t *testing.T) {
 		want int
 	}{
 		"$actor.id anonymous":     {`{"key":"anon","when":{"all":[{"field":"$actor.id","eq":"anonymous"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`, http.StatusForbidden},
-		"$request.anonymous true": {`{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`, http.StatusCreated},
+		"$request.anonymous true": {visitorRow, http.StatusCreated},
 	} {
-		r := newSeededRegRig(t, c.row)
+		r := newSeededRegRig(t, 100, 100, c.row)
 		if st, out, _ := r.register(t, goodReg); st != c.want {
 			t.Errorf("%s: %d %v, want %d", name, st, out, c.want)
 		}
@@ -211,8 +208,7 @@ func TestRegistrationIsRefusedWhenNoRowAllowsIt_Spec_RFC7591_1_2(t *testing.T) {
 // RFC7591-3-1, 3-2, 3.2.1-1..3, RFC6749-10.1-1, RFC6819-5.2.3.3-1, MCP-auth-sec-9, D6: whatever the body says, the client is public, PKCE-bound, untrusted, below
 // the service ceiling; the answer carries what was registered and what the server gave and no management credential (RFC7592-all).
 func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.T) {
-	r := newRegRig(t, true, 100, 100)
-	r.mode.Store("open")
+	r := newSeededRegRig(t, 100, 100, visitorRow)
 	body := `{"redirect_uris":["https://app.example.com/cb","http://127.0.0.1:8123/cb"],"client_name":"Notes","grant_types":["authorization_code","refresh_token"],
 	  "response_types":["code"],"scope":"notes:read offline_access","trusted":true,"kind_ceiling":"service","pkce_required":false,"source":"static","client_id":"mine",
 	  "owner":"someone","id":"x","secret":"s","software_statement":"eyJ.x.y","software_id":"sw","logo_uri":"https://evil.example/l.png","client_uri":"https://evil.example",
@@ -255,8 +251,7 @@ func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.
 
 // RFC7591-2-1..2-6, 2.1-1, 3.2.2-1, 5-2, 5-3, 5-5, 5-7: what a registration refuses, with the code RFC 7591 3.2.2 gives, and writes nothing.
 func TestARegistrationThatIsNotValidIsRefused(t *testing.T) {
-	r := newRegRig(t, true, 1000, 100)
-	r.mode.Store("open")
+	r := newSeededRegRig(t, 1000, 100, visitorRow)
 	big := `{"redirect_uris":["https://app.example.com/cb"],"padding":"` + strings.Repeat("a", 9<<10) + `"}` // valid but for its size
 	type tc struct{ name, ctype, body, code string }
 	cases := []tc{
@@ -311,25 +306,28 @@ func TestARegistrationThatIsNotValidIsRefused(t *testing.T) {
 // RFC7591-1.2, D6: the row sees who asks: always a visitor, no actor and the kind unknown (z0 removes an Authorization header from a public route, so an
 // initial access token cannot be carried: written non-support), and the record it would write: no trust, the agent ceiling, no owner.
 func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing.T) {
-	r := newRegRig(t, true, 100, 100)
-	r.mode.Store("person")
+	person := `{"key":"person","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	r := newSeededRegRig(t, 100, 100, person)
 	_, tok := r.person(t, "ann@example.com")
-	for _, hdr := range [][]string{nil, {"Authorization", "Bearer " + tok}, {"Authorization", "Bearer nonsense"}} {
+	headers := [][]string{nil, {"Authorization", "Bearer " + tok}, {"Authorization", "Bearer nonsense"}}
+	for _, hdr := range headers {
 		if c, out, _ := r.register(t, goodReg, hdr...); c != http.StatusForbidden || out["error"] != "access_denied" {
 			t.Fatalf("a person-only row, %v: %d %v", hdr, c, out)
 		}
-		if q := r.last.Load(); q == nil || q.Kind != z0.KindUnknown || q.Actor != "" || !q.Anonymous || q.Op != z0.OpCreate || q.Resource != "oauth_client" {
-			t.Errorf("the row was asked %+v", q)
+	}
+	// the row admits only what it was asked: a visitor (no actor, the kind unknown) creating a client with no trust, the agent ceiling, no owner
+	seen := `{"key":"seen","when":{"all":[{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":true},` +
+		`{"field":"$request.action","eq":"create"},{"field":"trusted","eq":false},{"field":"kind_ceiling","eq":"agent"},{"field":"source","eq":"dynamic"},` +
+		`{"field":"owner","eq":""},{"field":"token_endpoint_auth_method","eq":"none"}]},"then":{"effect":"allow"}}`
+	r = newSeededRegRig(t, 100, 100, seen)
+	_, tok = r.person(t, "ann@example.com")
+	headers[1][1] = "Bearer " + tok
+	var out map[string]any
+	for _, hdr := range headers {
+		var c int
+		if c, out, _ = r.register(t, goodReg, hdr...); c != http.StatusCreated {
+			t.Fatalf("an operator's row that allows anonymous registration, %v: %d %v", hdr, c, out)
 		}
-	}
-	r.mode.Store("open")
-	c, out, _ := r.register(t, goodReg)
-	if c != http.StatusCreated {
-		t.Fatalf("an operator's row that allows anonymous registration: %d %v", c, out)
-	}
-	q := r.last.Load()
-	if q.New["trusted"] != false || q.New["kind_ceiling"] != "agent" || q.New["source"] != "dynamic" || q.New["owner"] != "" || q.New["token_endpoint_auth_method"] != "none" {
-		t.Errorf("the record the row saw: %+v", q.New)
 	}
 	var owner *string
 	if err := r.pool.QueryRow(context.Background(), `SELECT owner FROM oauth_clients WHERE client_id = $1`, out["client_id"]).Scan(&owner); err != nil || owner != nil {
@@ -340,8 +338,7 @@ func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing
 // RFC7591-5-5, ASVS V4.2.5: registrations are throttled per address and the number of dynamic clients is capped; a throttled or a full
 // answer writes nothing.
 func TestRegistrationsAreThrottledPerAddressAndCapped(t *testing.T) {
-	r := newRegRig(t, true, 2, 3)
-	r.mode.Store("open")
+	r := newSeededRegRig(t, 2, 3, visitorRow)
 	from := func(ip string) (int, map[string]any, http.Header) {
 		return r.register(t, goodReg, "X-Forwarded-For", ip)
 	}
@@ -364,8 +361,7 @@ func TestRegistrationsAreThrottledPerAddressAndCapped(t *testing.T) {
 // ASVS V4.2.5: the clients one address (an IPv6 /64, an IPv4 address) has made are limited too: past it that address's own oldest unused client goes, and
 // the clients of another address are left. Spec MCP-auth-sec-20 (a farmed registration).
 func TestOneAddressMayRegisterOnlySoManyClients(t *testing.T) {
-	r := newRegRig(t, true, 100, 100)
-	r.mode.Store("open")
+	r := newSeededRegRig(t, 100, 100, visitorRow)
 	r.m.SetRegistrationPerAddress(2)
 	made := func(ip string) string {
 		c, out, _ := r.register(t, goodReg, "X-Forwarded-For", ip)
@@ -393,8 +389,7 @@ func TestOneAddressMayRegisterOnlySoManyClients(t *testing.T) {
 // RFC7592-all: no management: the answer has no registration_access_token and no registration_client_uri, and no route reads, changes or
 // deletes a client by its id.
 func TestThereIsNoRegistrationManagement_Spec_RFC7592(t *testing.T) {
-	r := newRegRig(t, true, 100, 100)
-	r.mode.Store("open")
+	r := newSeededRegRig(t, 100, 100, visitorRow)
 	c, out, _ := r.register(t, goodReg)
 	if c != 201 || out["registration_access_token"] != nil || out["registration_client_uri"] != nil {
 		t.Fatalf("%d %v", c, out)
@@ -414,8 +409,7 @@ func TestThereIsNoRegistrationManagement_Spec_RFC7592(t *testing.T) {
 
 // A client that makes itself known never has the scope that makes keys: not in the answer and not in what is stored, whatever it asks for.
 func TestAClientMadeByItselfNeverHasTheScopeThatMakesKeys(t *testing.T) {
-	r := newRegRig(t, true, 100, 100)
-	r.mode.Store("open")
+	r := newSeededRegRig(t, 100, 100, visitorRow)
 	for _, scope := range []string{"", `,"scope":"notes:read identity:keys"`} {
 		c, out, _ := r.register(t, `{"redirect_uris":["https://app.example.com/cb"],"client_name":"Notes"`+scope+`}`)
 		if c != http.StatusCreated {

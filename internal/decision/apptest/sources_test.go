@@ -58,7 +58,7 @@ type sCell struct {
 
 func sBool(b bool) *bool { return &b }
 
-var sKinds = []string{"person", "agent", "service", "unknown", "system"}
+var sKinds = []string{"person", "agent", "service", "unknown"}
 
 func sDrawCell(rng *rand.Rand, scopes []string) sCell {
 	switch rng.IntN(8) {
@@ -246,7 +246,7 @@ func (c sPrinCase) request(op z0.Op) z0.Request {
 // sNoSignIn are the principals that never reach HTTP: no actor, no token and no visitor flag, with the kind a verifier left or one it named.
 var sNoSignIn = []sPrin{
 	{kind: "", name: "no sign-in"},
-	{kind: "system", name: "no sign-in, system"},
+	{kind: "service", name: "no sign-in, service"},
 	{kind: "person", name: "no sign-in, person"},
 }
 

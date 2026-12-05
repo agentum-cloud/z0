@@ -13,8 +13,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// A visitor reaches the rule of a resource only for the operations the resource names in Public, even when the rule allows
-// everyone; the rule sees Anonymous, and a signed-in actor is not held by Public.
+// A visitor reaches the rule of a resource for a read only when the resource names it in Public, even when the rule allows
+// everyone; a visitor's write is the rule's (z0 closes a Go rule to it at assembly, TestAGoRuleAdmitsNoVisitorWrite); the rule sees
+// Anonymous, and a signed-in actor is not held by Public.
 func TestAVisitorStopsAtPublicBeforeTheRule(t *testing.T) {
 	var seen []model.Request
 	post := model.Resource{Name: "post", Plural: "posts", Public: []model.Op{model.OpGet}, Fields: []model.Field{{Name: "t", Type: model.String, Optional: true}},
@@ -46,11 +47,11 @@ func TestAVisitorStopsAtPublicBeforeTheRule(t *testing.T) {
 		_, err := engine.OpCreate(visitor, tx, post, model.Record{"t": "y"}, model.Stamp{})
 		return err
 	})
-	if !errors.As(err, new(*model.Refusal)) {
-		t.Errorf("visitor create: %v", err)
+	if err != nil {
+		t.Errorf("visitor create, the rule allows it: %v", err)
 	}
-	if len(seen) != 0 {
-		t.Errorf("the rule was asked %d times for operations outside Public", len(seen))
+	if len(seen) != 1 || seen[0].Op != model.OpCreate || !seen[0].Anonymous {
+		t.Errorf("the rule saw %+v for operations outside Public, want only the create, with Anonymous", seen)
 	}
 	if _, _, err := engine.List(model.WithActor(t.Context(), model.Actor{ID: "ann"}), store, post, model.Query{SortField: "created_at", SortType: model.Time, Limit: 10}, ""); err != nil {
 		t.Errorf("a signed-in actor list: %v", err)

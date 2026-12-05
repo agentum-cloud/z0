@@ -172,7 +172,9 @@ func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []m
 
 // ruleScope is scopeWith without the check of the token: what the rule of r allows.
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
-	if req.Anonymous && !slices.Contains(r.Public, req.Op) { // before the rule: a rule that allows everyone opens nothing for a visitor
+	// before the rule: a rule that allows everyone opens no read for a visitor beyond Public; a visitor's write is the rule's (z0 closes a Go
+	// rule to it at assembly, so only a row of a permission table on $request.anonymous admits one)
+	if req.Anonymous && (req.Op == model.OpGet || req.Op == model.OpList) && !slices.Contains(r.Public, req.Op) {
 		return nil, &model.Refusal{Resource: r.Name}
 	}
 	if r.Policy == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures

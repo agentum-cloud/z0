@@ -65,9 +65,7 @@ func (c *miniClient) form(target string, f url.Values) (int, map[string]any) {
 // The whole sequence of an MCP-style client with nothing but HTTP: discovery, dynamic registration, authorization code with PKCE (login and consent in
 // a browser), token, refresh, revoke. A regression anywhere in the sequence fails here.
 func TestAnMCPStyleClientRunsTheWholeSequence_Spec_RFC8414_RFC7591_RFC7636_RFC6749_RFC7009(t *testing.T) {
-	r := newRegRig(t, true, 100, 100)
-	r.mode.Store("open")
-	r.grants.Store(true)
+	r := newSeededRegRig(t, 100, 100, visitorRow, grantsTable)
 	r.person(t, "ann@example.com")
 	c := &miniClient{t: t, base: r.srv.URL, cookies: map[string]string{}, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 

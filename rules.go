@@ -42,16 +42,22 @@ func closeUnruled(rs []model.Resource) []model.Resource {
 	return out
 }
 
-// withRules is rs with the Policy of every resource a source knows made of the source's Rule.
+// withRules is rs with the Policy of every resource a source knows made of the source's Rule. A rule written in Go (a Policy, a source an
+// app gives by WithRules) never admits a visitor's write: only a row of a permission table on $request.anonymous does (the engine keeps
+// the visitor's reads to Public).
 func (c config) withRules(rs []model.Resource) []model.Resource {
-	if c.rules == nil {
-		return rs
-	}
 	out := slices.Clone(rs)
 	for i := range out {
+		out[i].Policy = noVisitorWrite(out[i].Policy)
+		if c.rules == nil {
+			continue
+		}
 		own, src := out[i].Policy, c.rules(out[i].Name)
 		if src == nil {
 			continue
+		}
+		if c.rulesGiven > 0 { // the app's source, not core's judge
+			src = noVisitorWrite(src)
 		}
 		out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 			d, err := src(ctx, rd, req)
@@ -65,6 +71,19 @@ func (c config) withRules(rs []model.Resource) []model.Resource {
 		}
 	}
 	return out
+}
+
+// noVisitorWrite is the Go rule p refusing a visitor's every write before p is asked (nil stays nil: closed).
+func noVisitorWrite(p model.Rule) model.Rule {
+	if p == nil {
+		return nil
+	}
+	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		if req.Anonymous && req.Op != model.OpGet && req.Op != model.OpList {
+			return model.Deny(), nil
+		}
+		return p(ctx, rd, req)
+	}
 }
 
 // guardReads is rs with the ReadGuard of each resource that has one asked of every get and list after the rules (a source or the Policy, or the
