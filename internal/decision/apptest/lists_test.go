@@ -40,7 +40,16 @@ func (TeamLink) Fields() []z0.Field { return nil }
 func (TeamLink) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("child", Team{}), z0.To("parent", Team{}).Ref("child_links")}
 }
-func (TeamLink) Policy() z0.Rule { return recRule("team_link") }
+func (TeamLink) Indexes() []z0.Index { return []z0.Index{z0.Unique("child", "parent")} } // a path with a key walks a unique pair
+func (TeamLink) Policy() z0.Rule     { return recRule("team_link") }
+
+// Transfer has two edges to one resource and no unique pair: an event, which a path with a key may not walk.
+type Transfer struct{ z0.Schema }
+
+func (Transfer) Fields() []z0.Field { return nil }
+func (Transfer) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("from", Team{}), z0.To("to", Team{}).Ref("transfers_in")}
+}
 
 func (Share) Fields() []z0.Field { return []z0.Field{z0.String("who").MaxLen(20)} }
 func (Share) Edges() []z0.Edge {
@@ -253,5 +262,20 @@ func TestListsAreBoundedAndDeclared(t *testing.T) {
 				rowJSON("r", "allow", listsAct+`{"field":"folder_id","in":{"ref":"$input.x"}}`)),
 				want)
 		}
+	}
+	// 15.7 S11 (15.B S5): a path with a key walks only a resource that declares the unique pair of its key and edge, the pair the depth check
+	// of a write keeps within K; two edges with none (an event) are refused at save, naming the Unique to declare
+	withTransfer, err := appOf(append(listSchemas(), Transfer{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	via := `{"name":"via","value":{"path":{"resource":"transfer","key":"from_id","edge":"to_id","from":{"ref":"$input.my_teams"}}}}`
+	viaRow := rowJSON("via", "allow", listsAct+`{"field":"team_id","in":{"ref":"$input.via"}}`)
+	if err := checkOnly(withTransfer, "paper", tableJSON(`"inputs":[`+myTeamsIn+`,`+via+`],`, viaRow)); err == nil ||
+		!strings.Contains(err.Error(), `z0.Unique("from", "to")`) {
+		t.Errorf("a path over transfer, no unique pair: want refused naming z0.Unique(\"from\", \"to\"): %v", err)
+	}
+	if err := checkOnly(withTransfer, "paper", paperTable()); err != nil {
+		t.Errorf("a path over team_link, which declares Unique(child, parent): %v", err)
 	}
 }

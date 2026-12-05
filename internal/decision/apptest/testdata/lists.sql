@@ -137,6 +137,8 @@ CREATE INDEX "team_links_child_id_created_at_id_idx" ON "team_links" ("child_id"
 
 CREATE INDEX "team_links_parent_id_created_at_id_idx" ON "team_links" ("parent_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE UNIQUE INDEX "team_links_child_id_parent_id_key" ON "team_links" ("child_id", "parent_id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,

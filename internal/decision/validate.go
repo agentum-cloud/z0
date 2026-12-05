@@ -92,6 +92,14 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning) {
 	for i, in := range inputs {
 		v := in.Value
 		correlated[in.Name] = reads(v, correlated)
+		v.Each(func(x *condition.Value) {
+			if x.Kind == condition.Path && x.Key != "" && !joinPair(cat.Resources[x.Resource], x.Key, x.Field) {
+				edge := func(s string) string { return strings.TrimSuffix(s, "_id") }
+				f.add(fmt.Sprintf("%s/inputs/%d", tp, i), FaultKind, "a path with a key walks a resource that declares the unique pair of its "+
+					"key and edge, which a write keeps within the depth of a walk: declare z0.Unique(%q, %q) in Indexes() of %s",
+					edge(x.Key), edge(x.Field), x.Resource)
+			}
+		})
 		if v.Kind != condition.Aggregate && v.Kind != condition.Values {
 			continue
 		}
@@ -249,6 +257,15 @@ func nullable(r model.Resource, name string) bool {
 		}
 	}
 	return false
+}
+
+// joinPair says r declares the unique pair of the edges key and field, in either order: the pair whose links a write checks for depth
+// (engine checkDepth), so the walk of a path with that key stays within K.
+func joinPair(r model.Resource, key, field string) bool {
+	return slices.ContainsFunc(r.Uniques, func(u []string) bool {
+		c, p, ok := r.JoinPair(u)
+		return ok && (c == key && p == field || c == field && p == key)
+	})
 }
 
 // reads says v names the record judged ($record.f) or an input that does: a correlated read.
