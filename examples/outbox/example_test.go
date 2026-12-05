@@ -111,8 +111,8 @@ func TestATaskIsItsCreators(t *testing.T) {
 	}
 }
 
-// A person drafts a change of the policy (everyone reads tasks), another approves and activates it, and the answers change: the persons the seed
-// counts can change it once the app has a login that makes them persons (the package wires none; this test gives it one).
+// A person drafts a new version of a table (everyone reads tasks), another approves and activates it, and the answers change: the owners of the app
+// can change it once the app has a login that makes them persons (the package wires none; this test gives it one).
 func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 	base := newApp(t)
 	if c, out := call(t, base, "ann", "POST", "/tasks", `{"title":"write"}`); c != 201 {
@@ -125,21 +125,28 @@ func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(seed, &doc); err != nil {
+	type seeded struct {
+		Resource string
+		Table    map[string]any
+	}
+	var tables []seeded
+	if err := json.Unmarshal(seed, &tables); err != nil {
 		t.Fatal(err)
 	}
-	doc["tables"] = append(doc["tables"].([]any), map[string]any{"key": "everyone-reads-tasks", "resource": "task",
-		"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []any{"deny", "allow"}}}, "default": map[string]any{"effect": "deny"},
-		"rows": []any{map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}}}})
-	draft, _ := json.Marshal(map[string]any{"title": "everyone reads tasks", "reason": "a test", "document": doc})
-	c, out := call(t, base, "ann", "POST", "/policy_versions", string(draft))
+	table := tables[slices.IndexFunc(tables, func(e seeded) bool { return e.Resource == "task" })].Table
+	table["rows"] = append(table["rows"].([]any), map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}})
+	var found struct{ Items []struct{ ID string } }
+	if c, out := call(t, base, "ann", "GET", "/decisions?resource=task", ""); c != 200 || json.Unmarshal([]byte(out), &found) != nil || len(found.Items) != 1 {
+		t.Fatalf("the decision of task: %d %s", c, out)
+	}
+	draft, _ := json.Marshal(map[string]any{"decision_id": found.Items[0].ID, "reason": "a test", "table": table})
+	c, out := call(t, base, "ann", "POST", "/decision_versions", string(draft))
 	var v struct{ ID string }
 	if c != 201 || json.Unmarshal([]byte(out), &v) != nil {
 		t.Fatalf("draft: %d %s", c, out)
 	}
 	move := func(who, name string) int {
-		r, _ := http.NewRequest("GET", base+"/policy_versions/"+v.ID, nil)
+		r, _ := http.NewRequest("GET", base+"/decision_versions/"+v.ID, nil)
 		r.Header.Set("Authorization", "Bearer "+who)
 		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
@@ -147,10 +154,7 @@ func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 		body := `{}`
-		if name == "activate" {
-			body = `{"acknowledge":["widens"]}` // the test people widen what is read: the person who activates acknowledges it
-		}
-		req, _ := http.NewRequest("POST", base+"/policy_versions/"+v.ID+"/"+name, strings.NewReader(body))
+		req, _ := http.NewRequest("POST", base+"/decision_versions/"+v.ID+"/"+name, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+who)
 		req.Header.Set("If-Match", resp.Header.Get("ETag"))
@@ -161,10 +165,7 @@ func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 		_ = resp2.Body.Close()
 		return resp2.StatusCode
 	}
-	if c := move("ann", "check"); c != 200 {
-		t.Fatalf("check: %d", c)
-	}
-	if c, out := call(t, base, "bob", "POST", "/policy_approvals", `{"policy_version_id":"`+v.ID+`","reason":"read it"}`); c != 201 {
+	if c, out := call(t, base, "bob", "POST", "/decision_approvals", `{"decision_version_id":"`+v.ID+`","record_version":1,"reason":"read it"}`); c != 201 {
 		t.Fatalf("approve: %d %s", c, out)
 	}
 	if c := move("bob", "activate"); c != 200 {

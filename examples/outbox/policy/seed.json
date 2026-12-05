@@ -1,100 +1,9 @@
-{
-  "meta": {
-    "classes": {
-      "meta": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "narrows": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "ordinary": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      },
-      "widens": {
-        "apart": false,
-        "moves": [
-          "policy.approve",
-          "policy.activate",
-          "policy.acknowledge",
-          "settings.confirm",
-          "settings.reject",
-          "flow.publish",
-          "flow.activate",
-          "flow.retire",
-          "flow.discard",
-          "flow.adopt",
-          "flow.renew",
-          "flow.resolve"
-        ],
-        "need": 1
-      }
-    },
-    "person_only": [
-      "policy.approve",
-      "policy.activate",
-      "policy.acknowledge",
-      "settings.confirm",
-      "settings.reject",
-      "flow.resolve"
-    ],
-    "who": [
-      "ann",
-      "bob"
-    ]
-  },
-  "schema": 1,
-  "tables": [
-    {
-      "default": {
-        "effect": "deny"
-      },
+[
+  {
+    "name": "owner-only-task",
+    "resource": "task",
+    "table": {
       "hit": "PRIORITY",
-      "key": "owner-only-task",
       "outputs": [
         {
           "name": "effect",
@@ -104,7 +13,9 @@
           ]
         }
       ],
-      "resource": "task",
+      "default": {
+        "effect": "deny"
+      },
       "rows": [
         {
           "key": "own",
@@ -117,26 +28,7 @@
               "ref": "$actor.id"
             }
           }
-        }
-      ]
-    },
-    {
-      "default": {
-        "effect": "deny"
-      },
-      "hit": "PRIORITY",
-      "key": "handler",
-      "outputs": [
-        {
-          "name": "effect",
-          "values": [
-            "deny",
-            "allow"
-          ]
-        }
-      ],
-      "resource": "task",
-      "rows": [
+        },
         {
           "key": "bot",
           "then": {
@@ -149,5 +41,5 @@
         }
       ]
     }
-  ]
-}
+  }
+]

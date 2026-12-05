@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -15,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/policy"
 	"github.com/agentum-cloud/z0/examples/outbox"
 )
 
@@ -34,7 +32,7 @@ func TestMain(m *testing.M) {
 
 var errNoPostgres = errors.New("no PostgreSQL")
 
-// create makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the app and the SQL of the policy module, and
+// create makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the app, and
 // points DATABASE_URL at it. drop removes it.
 func create() (drop func(), err error) {
 	dsn := os.Getenv("Z0_TEST_PG")
@@ -76,15 +74,7 @@ func create() (drop func(), err error) {
 	if _, err := c.Exec(ctx, string(ddl)); err != nil {
 		return drop, fmt.Errorf("apply the ddl: %w", err)
 	}
-	files, _ := fs.Glob(policy.Migrations(), "*.sql")
-	for _, f := range files {
-		sql, _ := fs.ReadFile(policy.Migrations(), f)
-		if _, err := c.Exec(ctx, string(sql)); err != nil {
-			return drop, fmt.Errorf("%s: %w", f, err)
-		}
-	}
 	_ = os.Setenv("Z0_STORE", "")
-	_ = os.Setenv("Z0_SCHEMA_CHECK", "warn") // the two indexes of the module's SQL are not declarations of z0
 	_ = os.Setenv("DATABASE_URL", u.String())
 	return drop, nil
 }

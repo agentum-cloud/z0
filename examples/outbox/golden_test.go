@@ -26,8 +26,7 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 			scopes = append(scopes, r+":"+a)
 		}
 	}
-	scopes = append(scopes, "policy_versions:read", "policy_versions:create", "policy_versions:update", "policy_versions:check", "policy_versions:activate",
-		"policy_versions:discard", "policy_head:read", "policy_approvals:read", "policy_approvals:create", "policy_activations:read")
+	scopes = append(scopes, "decisions:read", "decision_versions:read", "decision_versions:create", "decision_versions:activate", "decision_approvals:create")
 	p := z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{aud}}
 	switch tok {
 	case "ann", "bob":
