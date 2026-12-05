@@ -4,7 +4,6 @@
 package oidc
 
 import (
-	"context"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -52,25 +51,21 @@ func TestKindClaim(t *testing.T) {
 	}
 }
 
-// Verdict is a resource whose Rule lets only a person write.
+// Verdict is a resource whose table lets only a person write.
 type Verdict struct{ z0.Schema }
 
 func (Verdict) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100)} }
-func (Verdict) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Op == z0.OpCreate && req.Kind != z0.KindPerson {
-			return z0.Deny(), nil
-		}
-		return z0.Allow(), nil
-	}
-}
+
+const verdictSeed = `[{"name":"verdicts","resource":"verdict","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"person-creates","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]}},
+ {"key":"the-rest","then":{"effect":"allow"},"when":{"field":"$request.action","ne":"create"}}]}}]`
 
 // End to end: the Rule sees Request.Kind of the claim, and a token that does not say is not a person.
 func TestKindClaimReachesTheRule(t *testing.T) {
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p, WithKindClaim("kind"))
-	app, err := z0.New([]z0.Interface{Verdict{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL))
+	app, err := z0.New([]z0.Interface{Verdict{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL), z0.WithSeed([]byte(verdictSeed)))
 	if err != nil {
 		t.Fatal(err)
 	}

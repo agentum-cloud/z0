@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,19 +21,10 @@ const resource = "https://api.example.com"
 type Note struct{ z0.Schema }
 
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100)} }
-func (Note) Policy() z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		p, ok := z0.PrincipalFrom(ctx)
-		need := "write"
-		if req.Op == z0.OpGet || req.Op == z0.OpList {
-			need = "read"
-		}
-		if !ok || !slices.Contains(p.Scopes, need) {
-			return z0.Deny(), nil
-		}
-		return z0.Allow(), nil
-	}
-}
+
+const noteSeed = `[{"name":"notes","resource":"note","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"read","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","has":"read"}]}},
+ {"key":"write","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","not_in":["get","list"]},{"field":"$request.scopes","has":"write"}]}}]}}]`
 
 func appOf(t *testing.T, p *provider) *z0.App {
 	t.Helper()
@@ -42,7 +32,8 @@ func appOf(t *testing.T, p *provider) *z0.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New([]z0.Interface{Note{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL))
+	app, err := z0.New([]z0.Interface{Note{}}, z0.InMemory(), z0.WithAuth(resource, v, p.srv.URL),
+		z0.WithDecisionTables(nil, "read", "write"), z0.WithSeed([]byte(noteSeed))) // scopes no operation names, so a row may test them
 	if err != nil {
 		t.Fatal(err)
 	}
