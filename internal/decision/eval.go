@@ -235,7 +235,7 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 	env := withRelated(f.env(res), cat, in)
 	env.Inputs = in
 	inHand(env, res, rec)
-	s, err := sortRows(t.Rows, func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) })
+	s, err := sortRows(forRequest(t.Rows, req), func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) })
 	if err != nil {
 		return Verdict{}, err
 	}
@@ -247,6 +247,39 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 		a.Allow, a.Rows = true, slices.Sorted(slices.Values(s.allowTrue))
 	}
 	return a, nil
+}
+
+// visitorWrite says req is a visitor's write: only an allow row whose condition reads $request.anonymous may admit it, so the opt-in is
+// in the data and a row written for any signed-in caller never opens writes to everyone (S15, lead ruling 2).
+func visitorWrite(req model.Request) bool {
+	return req.Anonymous && req.Op != model.OpGet && req.Op != model.OpList
+}
+
+// readsVisitor says the condition n (nil: none) reads $request.anonymous, as the field of an atom or a reference of a value.
+func readsVisitor(n *condition.Node) bool {
+	const ref = "$request.anonymous"
+	if n == nil {
+		return false
+	}
+	found := false
+	n.Atoms(func(a *condition.Node) { found = found || a.Field == ref })
+	n.EachValue(func(v *condition.Value) { found = found || v.Kind == condition.Ref && v.RefText() == ref })
+	return found
+}
+
+// forRequest are the rows of a table that may judge req: on a visitor's write, no allow row that does not read $request.anonymous (a
+// condition core cannot parse reads nothing).
+func forRequest(rows []Row, req model.Request) []Row {
+	if !visitorWrite(req) {
+		return rows
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(r Row) bool {
+		if r.Then.Effect != allow || r.When == nil {
+			return r.Then.Effect == allow
+		}
+		n, err := parseWhen(r.When)
+		return err != nil || !readsVisitor(&n)
+	})
 }
 
 // sorted are the keys of the rows of a permission table by what each answers on one record, in the order of the table: the deny rows that

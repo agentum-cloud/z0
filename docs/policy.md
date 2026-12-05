@@ -297,7 +297,8 @@ reads `PrincipalFrom` must say what a visitor is, which has none: the rule above
 the published post only and gets 404 for a draft, a visitor's write is 401, a bad token is 401, an author lists their own drafts too).
 A rule that must not serve a visitor returns `z0.Deny()` for `req.Anonymous`: the answer is 401 with the challenge.
 A visitor's write has no route (401); a module may ask one through `z0.Allowed` with the zero `Principal` (identity's dynamic registration does).
-Only a row of a permission table on `$request.anonymous` admits it: a rule written in Go (a `Policy()`, a `WithRules` source) is never asked
+Only an allow row whose condition reads `$request.anonymous` admits it (a row that does not mention visitors, even one with no condition,
+admits a signed-in caller and never a visitor's write, so the opt-in is visible in the data): a rule written in Go (a `Policy()`, a `WithRules` source) is never asked
 about a visitor's write and refuses it, and z0 ships no such row, so it stays closed until an operator writes one.
 
 ## Scopes

@@ -169,6 +169,30 @@ func TestAllowedAsksAsAVisitor(t *testing.T) {
 	}
 }
 
+// A visitor's write is admitted only by an allow row whose condition reads $request.anonymous (S15 lead ruling 2): a row that does not
+// mention visitors (none, or on the action) admits a signed-in person and refuses a visitor; a row on $request.anonymous admits the visitor.
+func TestAVisitorWriteNeedsARowOnVisitors(t *testing.T) {
+	everyone := `{"key":"everyone","then":{"effect":"allow"}}`
+	visitor := `{"key":"visitor","when":{"all":[{"field":"$request.anonymous","eq":true}]},"then":{"effect":"allow"}}`
+	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
+	for _, c := range []struct {
+		row            string
+		person, anyone bool
+	}{{everyone, true, false}, {anyoneCreates, true, false}, {visitor, false, true}} {
+		a, err := New([]Interface{Mailing{}, Deal{}}, InMemory(), WithSeed(mailingSeed(c.row)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Allowed(a.carry(t.Context()), ask, Principal{Actor: "ann", Kind: KindPerson}); (err == nil) != c.person {
+			t.Errorf("%s: a person's create: %v, want allowed %v", c.row, err, c.person)
+		}
+		if err := Allowed(a.carry(t.Context()), ask, Principal{}); (err == nil) != c.anyone {
+			t.Errorf("%s: a visitor's create: %v, want allowed %v", c.row, err, c.anyone)
+		}
+		a.Close()
+	}
+}
+
 // A Go rule that allows everyone admits no visitor's write (only a row of a table on $request.anonymous does); a signed-in actor's is admitted.
 func TestAGoRuleAdmitsNoVisitorWrite(t *testing.T) {
 	a, err := New([]Interface{Filer{}, Deal{}}, InMemory())

@@ -245,9 +245,12 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 	if req.At.IsZero() { // the handler sets it on every request; the binder needs an instant of its own
 		req.At = time.Now()
 	}
-	fa := FactsOf(req, cr)
+	fa, visitor := FactsOf(req, cr), visitorWrite(req)
 	for i := range p.rows {
 		r := &p.rows[i]
+		if visitor && r.then.Effect == allow && !readsVisitor(r.when) {
+			continue
+		}
 		m := match{row: r, always: true}
 		if r.when != nil {
 			if m.f, err = p.bind(fa.env(p.res), r); err != nil {

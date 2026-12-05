@@ -597,7 +597,7 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 		return map[string]any{"effect": deny}, row, true, nil
 	}
 	for _, rec := range records {
-		s, err := sortRows(e.t.Rows, func(r Row) (model.Tri, error) { return e.row(r, rec) })
+		s, err := sortRows(forRequest(e.t.Rows, e.req), func(r Row) (model.Tri, error) { return e.row(r, rec) })
 		if err != nil {
 			return nil, "", false, err
 		}
