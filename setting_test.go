@@ -85,13 +85,13 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 		{"key twice", `"t.api.max_page" is declared twice`, WithSettings(sMax, dup)},
 		{"same setting twice", "declared twice", WithSettings(sMax, sMax)},
 	} {
-		if _, err := New([]Interface{Memo{}}, InMemory(), c.opt); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New: %v", c.name, err)
 		}
 		for _, cmd := range [][]string{{"ddl"}, {"serve"}} {
 			var o, e syncBuffer
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			code := run(ctx, cmd, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, c.opt)
+			code := run(ctx, cmd, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
 			cancel()
 			if code != 2 || !strings.Contains(e.String(), c.want) {
 				t.Errorf("%s: %v: exit %d: %s", c.name, cmd, code, e.String())
@@ -103,11 +103,11 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 // Two modules that declare one key are refused, in two WithSettings calls as in one.
 func TestAKeyOfTwoModulesIsRefused(t *testing.T) {
 	dup := &Setting[int]{Key: "t.api.max_page", Default: 1, Min: 1, Max: 2}
-	_, err := New([]Interface{Memo{}}, InMemory(), WithSettings(sMax), WithSettings(dup))
+	_, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), WithSettings(sMax), WithSettings(dup))...)
 	if err == nil || !strings.Contains(err.Error(), "declared twice") || exitCode(err) != 2 {
 		t.Fatalf("%v", err)
 	}
-	if _, err := New([]Interface{Memo{}}, InMemory(), WithSettings(sMax, sDur, sOn, sTag, sFix)); err != nil {
+	if _, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), WithSettings(sMax, sDur, sOn, sTag, sFix))...); err != nil {
 		t.Fatalf("right declarations are refused: %v", err)
 	}
 }

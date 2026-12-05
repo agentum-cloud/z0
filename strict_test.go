@@ -122,13 +122,13 @@ func TestAStrictFieldIsRefusedAtStartWithoutItsParts(t *testing.T) {
 		"a Strict field must be an Enum": {String("s").Default("a").Strict(), nil},
 	} {
 		strictWrong, strictWrongMoves = []Field{tc.f}, tc.ms
-		_, err := New([]Interface{StrictWrong{}}, InMemory())
+		_, err := New([]Interface{StrictWrong{}}, append(allowAllSeed([]Interface{StrictWrong{}}), InMemory())...)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want an error with %q, got %v", want, err)
 		}
 	}
 	strictWrong, strictWrongMoves = []Field{Enum("s").Values("a", "b").Default("a").Strict()}, to
-	if a, err := New([]Interface{StrictWrong{}}, InMemory()); err != nil {
+	if a, err := New([]Interface{StrictWrong{}}, append(allowAllSeed([]Interface{StrictWrong{}}), InMemory())...); err != nil {
 		t.Errorf("a good Strict field: %v", err)
 	} else {
 		a.Close()

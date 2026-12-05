@@ -112,7 +112,7 @@ func (r *deadlineRecorder) SetWriteDeadline(t time.Time) error { r.writeDeadline
 func TestLimitsOfARequest(t *testing.T) {
 	var deadline time.Time
 	var ok bool
-	app, err := New([]Interface{Order{}}, InMemory())
+	app, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

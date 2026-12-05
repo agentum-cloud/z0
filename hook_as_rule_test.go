@@ -37,7 +37,7 @@ func (Vestibule) Policy() Rule {
 
 // A create Hook that returns ErrAsRule gets the answer of the rule, and is refused even where the rule would allow.
 func TestAHookRefusesAsTheRule(t *testing.T) {
-	a, err := New([]Interface{Vestibule{}}, InMemory())
+	a, err := New([]Interface{Vestibule{}}, append(allowAllSeed([]Interface{Vestibule{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

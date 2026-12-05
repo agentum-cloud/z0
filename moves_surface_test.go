@@ -112,7 +112,7 @@ func (Parcel) Policy() Rule {
 // TestAHiddenRecordNeverAnswersAboutItsState: a stranger who asks a move gets the 404 of an absent record whatever state the record
 // is in (never move_refused), and the owner learns the state only after the version.
 func TestAHiddenRecordNeverAnswersAboutItsState(t *testing.T) {
-	a, err := New([]Interface{Parcel{}}, InMemory())
+	a, err := New([]Interface{Parcel{}}, append(allowAllSeed([]Interface{Parcel{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func postgresApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *http
 	t.Helper()
 	u := scratch(t)
 	var out, errs syncBuffer // the DDL of the options too: a handler needs the outbox table
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
 	exec(t, u, out.String())
@@ -231,7 +231,7 @@ func postgresApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *http
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a, err := New(schemas, append([]Option{WithPool(pool)}, opts...)...)
+	a, err := New(schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool)}, opts...)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

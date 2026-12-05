@@ -407,7 +407,7 @@ func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), ddl); err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(folioSchemas, WithPool(pool))
+	a, err := New(folioSchemas, append(allowAllSeed(folioSchemas), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +588,7 @@ func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 
 // An agent name that is not text is refused like an actor that is not: it would fail the statement that stores the writers.
 func TestAnAgentThatIsNotTextIsRefused(t *testing.T) {
-	a, err := New(folioSchemas, InMemory())
+	a, err := New(folioSchemas, append(allowAllSeed(folioSchemas), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -787,7 +787,7 @@ func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), ddl); err != nil {
 		t.Fatal(err)
 	}
-	a, err := New(folioSchemas, WithPool(pool))
+	a, err := New(folioSchemas, append(allowAllSeed(folioSchemas), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -117,7 +117,7 @@ func TestThePathDepthIsASettingOfCore(t *testing.T) {
 
 func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 	t.Setenv("Z0_STORE", "memory")
-	a, err := New([]Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "3"}))
+	a, err := New([]Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "3"}))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 // Core registers its settings whether or not the app registers its own: an app with none still reads K from its source.
 func TestTheSettingsOfCoreNeedNoSettingOfTheApp(t *testing.T) {
 	t.Setenv("Z0_STORE", "memory")
-	a, err := New([]Interface{Tuned{}}, withSource(map[string]string{"z0.policy.path_depth": "3"}))
+	a, err := New([]Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), withSource(map[string]string{"z0.policy.path_depth": "3"}))...)
 	if err != nil {
 		t.Fatal(err)
 	}

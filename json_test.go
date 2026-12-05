@@ -48,7 +48,7 @@ func (Sheet) Hook() Hook {
 
 func jsonApp(t *testing.T) (do func(method, path, body string) (int, string)) {
 	t.Helper()
-	a, err := New([]Interface{Sheet{}}, InMemory(), withOpenRules())
+	a, err := New([]Interface{Sheet{}}, append(allowAllSeed([]Interface{Sheet{}}), InMemory(), withOpenRules())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestAHookPointsAtTheMemberItRefuses(t *testing.T) {
 
 // Through the MCP run tool a JSON value keeps its digits, and a repeated member name inside it is refused as on REST.
 func TestAJSONFieldThroughMCP(t *testing.T) {
-	a, err := New([]Interface{Sheet{}}, InMemory(), withOpenRules())
+	a, err := New([]Interface{Sheet{}}, append(allowAllSeed([]Interface{Sheet{}}), InMemory(), withOpenRules())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,13 +176,13 @@ func TestAJSONFieldInTheSurfaces(t *testing.T) {
 		func() *FieldBuilder { return JSON("d").Values("a") },
 	} {
 		jsonBadField = build()
-		if _, err := New([]Interface{jsonBad{}}, InMemory(), withOpenRules()); err == nil {
+		if _, err := New([]Interface{jsonBad{}}, append(allowAllSeed([]Interface{jsonBad{}}), InMemory(), withOpenRules())...); err == nil {
 			t.Errorf("the start must refuse a JSON field with this option")
 		}
 	}
 	for _, ok := range []*FieldBuilder{JSON("d").Optional().Immutable().Comment("c"), JSON("d").Secret().Comment("c")} {
 		jsonBadField = ok
-		if _, err := New([]Interface{jsonBad{}}, InMemory(), withOpenRules()); err != nil {
+		if _, err := New([]Interface{jsonBad{}}, append(allowAllSeed([]Interface{jsonBad{}}), InMemory(), withOpenRules())...); err != nil {
 			t.Errorf("Optional, Immutable, Secret and Comment are allowed: %v", err)
 		}
 	}

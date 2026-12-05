@@ -139,7 +139,7 @@ func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t 
 	u := applied(t)
 	h := WithHandler(th("h4", func(context.Context, http.Handler, Event) error { return nil }))
 	var o, e syncBuffer
-	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, h)
+	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h)...)
 	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox" is missing`) || !strings.Contains(e.String(), "ddl") {
 		t.Fatalf("%d %s", code, e.String())
 	}
@@ -149,7 +149,7 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 	u := scratch(t)
 	var o, e syncBuffer
 	nop := WithHandler(th("h5", func(context.Context, http.Handler, Event) error { return nil }))
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, nop); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), nop)...); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
@@ -164,7 +164,7 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 	t.Setenv("DATABASE_URL", u)
 	var urls []string
 	for range 2 {
-		a, err := New([]Interface{Order{}}, h, quick)
+		a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h, quick)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +204,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	u := scratch(t)
 	var o, e syncBuffer
 	nop := WithHandler(th("h7", func(context.Context, http.Handler, Event) error { return nil }))
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, nop); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), nop)...); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
@@ -217,11 +217,12 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	defer func() { tuneOutbox = oldTune }()
 	in, release := make(chan string, 1), make(chan struct{})
 	defer close(release)
-	a, err := New([]Interface{Order{}}, WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
 		in <- ev.ID
-		<-release // the runner "dies": its handler never ends
+		<-release
 		return nil
-	})))
+	})))...)
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +234,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	first := <-in
 	got := make(chan string, 1)
-	b, err := New([]Interface{Order{}}, WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil }))) // the same handler: the row is its
+	b, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))...) // the same handler: the row is its
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +255,7 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	h := WithHandler(th("h10", func(context.Context, http.Handler, Event) error { return nil }))
 	mig := func(opts []Option, args ...string) (int, string) {
 		var o, e syncBuffer
-		code := run(context.Background(), append([]string{"migrate"}, args...), g, nil, &o, &e, []Interface{Order{}}, opts...)
+		code := run(context.Background(), append([]string{"migrate"}, args...), g, nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		return code, o.String() + e.String()
 	}
 	if code, out := mig([]Option{h}, "diff", "-dir", dir, "a_create"); code != 0 {
@@ -278,7 +279,7 @@ func TestWithHandlerNilIsRefused(t *testing.T) {
 		"nil":          {WithHandler(th("h11", nil))},
 		"nil after ok": {WithHandler(th("h12", nop)), WithHandler(th("h13", nil))},
 	} {
-		if a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...); err == nil || exitCode(err) != 2 {
+		if a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...); err == nil || exitCode(err) != 2 {
 			if a != nil {
 				a.Close()
 			}
@@ -286,7 +287,7 @@ func TestWithHandlerNilIsRefused(t *testing.T) {
 		}
 		var o, e syncBuffer
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second) // a Run that accepts the setup serves until then
-		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opts...)
+		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
@@ -505,7 +506,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		for _, h := range hs {
 			opts = append(opts, WithHandler(h))
 		}
-		if a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...); err == nil || exitCode(err) != 2 {
+		if a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...); err == nil || exitCode(err) != 2 {
 			if a != nil {
 				a.Close()
 			}
@@ -513,28 +514,28 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		}
 		var o, e syncBuffer
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opts...)
+		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
 		}
 	}
 	for _, n := range []string{"a", "a_1", "a" + strings.Repeat("b", 39)} { // one character, digit and underscore, 40 characters
-		a, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: n, Func: nop}))
+		a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithHandler(Handler{Name: n, Func: nop}))...)
 		if err != nil {
 			t.Fatalf("the Name %q: %v", n, err)
 		}
 		a.Close()
 	}
-	_, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Func: nop}))
+	_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithHandler(Handler{Func: nop}))...)
 	if err == nil || !strings.Contains(err.Error(), "of handler 1 is required") {
 		t.Errorf("an empty Name: %v", err)
 	}
-	_, err = New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: "mail"}))
+	_, err = New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithHandler(Handler{Name: "mail"}))...)
 	if err == nil || !strings.Contains(err.Error(), `"mail"`) {
 		t.Errorf("a nil Func names its handler: %v", err)
 	}
-	_, err = New([]Interface{Order{}}, InMemory(), WithHandler(Handler{}))
+	_, err = New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithHandler(Handler{}))...)
 	if err == nil || !strings.Contains(err.Error(), "handler 1") {
 		t.Errorf("a nil Func without a Name names its position: %v", err)
 	}

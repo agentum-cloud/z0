@@ -155,7 +155,7 @@ func TestWithDocsDescribesAProtectedRoute(t *testing.T) {
 		t.Errorf("with no token: security %v", sec)
 	}
 	half := WithDocs([]byte(`{"paths": {"/x": {"get": {"security": [{"bearer": []}], "responses": {}}, "post": {"responses": {}}}}}`))
-	if _, err := New([]Interface{Order{}}, InMemory(), half); err == nil || !strings.Contains(err.Error(), `"/x" is not a path given to WithPublic`) {
+	if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), half)...); err == nil || !strings.Contains(err.Error(), `"/x" is not a path given to WithPublic`) {
 		t.Errorf("one operation without the requirement: %v", err)
 	}
 }
@@ -196,13 +196,13 @@ func TestWithDocsRefusesWhatIsNotRight(t *testing.T) {
 		"too deep":         {[]Option{pub, frag(strings.Repeat(`{"a":`, 20000) + "1" + strings.Repeat("}", 20000))}, "too deeply nested"},
 		"operation is not": {[]Option{pub, frag(`{"paths": {"/other": {"post": 3}}}`)}, `post "/other" is not an operation`},
 	} {
-		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, c.opts...)...)
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, c.opts...)...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "WithDocs") || exitCode(err) != 2 {
 			t.Errorf("%s: New: %v, want %q and exit 2", name, err, c.want)
 		}
 		for _, cmd := range []string{"serve", "mcp"} {
 			var e syncBuffer
-			if code := run(context.Background(), []string{cmd}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, c.opts...); code != 2 {
+			if code := run(context.Background(), []string{cmd}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...); code != 2 {
 				t.Errorf("%s: %s exits %d: %s", name, cmd, code, e.String())
 			}
 		}
@@ -217,7 +217,7 @@ func TestWithDocsRefusalTextIsStableAndOrderFree(t *testing.T) {
 	var first string
 	for i, opts := range [][]Option{{pub, f1, f2}, {f2, f1, pub}, {f1, pub, f2}, {f2, pub, f1}} {
 		for j := 0; j < 10; j++ {
-			_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
+			_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -260,7 +260,7 @@ func TestWithDocsDocumentFaultTextIsStable(t *testing.T) {
 		if i%2 == 1 {
 			opts = []Option{f2, f1, pub}
 		}
-		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
 		if err == nil || !strings.Contains(err.Error(), `schema "problem"`) {
 			t.Fatalf("%v", err)
 		}
@@ -277,7 +277,7 @@ func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 	f := WithDocs([]byte(`{"components": {"responses": {}, "parameters": {}, "securitySchemes": {}, "headers": {}, "examples": {}}}`))
 	var first string
 	for i := 0; i < 40; i++ {
-		_, err := New([]Interface{Order{}}, InMemory(), WithPublic(http.NotFoundHandler(), "/a"), f)
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithPublic(http.NotFoundHandler(), "/a"), f)...)
 		if err == nil || !strings.Contains(err.Error(), "components.examples") {
 			t.Fatalf("%v", err)
 		}
@@ -291,8 +291,9 @@ func TestWithDocsComponentsFaultTextIsStable(t *testing.T) {
 
 // A fault found twice is said once.
 func TestWithDocsSaysAFaultOnce(t *testing.T) {
-	_, err := New([]Interface{Order{}}, InMemory(), WithPublic(http.NotFoundHandler(), "/a"),
-		WithDocs([]byte(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/q"}, {"$ref": "#/components/schemas/q"}]}}}}`)))
+	_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithPublic(http.NotFoundHandler(), "/a"),
+		WithDocs([]byte(`{"components": {"schemas": {"t": {"allOf": [{"$ref": "#/components/schemas/q"}, {"$ref": "#/components/schemas/q"}]}}}}`)))...)
+
 	if err == nil || strings.Count(err.Error(), `"#/components/schemas/q"`) != 1 {
 		t.Errorf("%v", err)
 	}

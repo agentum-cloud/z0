@@ -172,7 +172,7 @@ func serveOf(t *testing.T, getenv func(string) string, schemas []Interface, opts
 	defer cancel()
 	var o, e syncBuffer
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, nil, getenv, nil, &o, &e, schemas, opts...) }()
+	go func() { done <- run(ctx, nil, getenv, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...) }()
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if strings.Contains(o.String(), "serving on") {
 			cancel()
@@ -353,7 +353,7 @@ func TestStartProbeIsNotRunByNewNorByStdioMCP(t *testing.T) {
 	}
 	for env, want := range map[string]int{"": 1, "alice": 0} {
 		var o, e syncBuffer
-		run(context.Background(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_ACTOR", env, "Z0_LISTEN", "0.0.0.0:0"), strings.NewReader(""), &o, &e, []Interface{ProbeOpen{}})
+		run(context.Background(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_ACTOR", env, "Z0_LISTEN", "0.0.0.0:0"), strings.NewReader(""), &o, &e, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...)
 		if got := strings.Count(e.String(), "records you create have no owner; set Z0_ACTOR"); got != want || strings.Contains(e.String(), "let a request with no user in") || o.String() != "" {
 			t.Errorf("Z0_ACTOR %q: %d times: %q %q", env, got, e.String(), o.String())
 		}

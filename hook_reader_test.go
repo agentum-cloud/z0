@@ -73,7 +73,7 @@ func cartServer(t *testing.T, pg bool) (string, *pgxpool.Pool) {
 			t.Fatal(err)
 		}
 	} else {
-		a, err := New([]Interface{Cart{}, CartLine{}}, InMemory())
+		a, err := New([]Interface{Cart{}, CartLine{}}, append(allowAllSeed([]Interface{Cart{}, CartLine{}}), InMemory())...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func (Spy) Hook() Hook {
 
 // A Reader a hook keeps answers an error after the hook has returned, and the Reader of a context that is no hook's answers one.
 func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
-	a, err := New([]Interface{Spy{}}, InMemory())
+	a, err := New([]Interface{Spy{}}, append(allowAllSeed([]Interface{Spy{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

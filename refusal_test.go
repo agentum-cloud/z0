@@ -57,7 +57,7 @@ func TestRefusalShape(t *testing.T) {
 	was := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
 	t.Cleanup(func() { slog.SetDefault(was) })
-	a, err := New([]Interface{Reliquary{}}, InMemory())
+	a, err := New([]Interface{Reliquary{}}, append(allowAllSeed([]Interface{Reliquary{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func (StaleSeal) Hook() Hook {
 }
 
 func TestAHookAnswersStaleRecord(t *testing.T) {
-	a, err := New([]Interface{StaleSeal{}}, InMemory())
+	a, err := New([]Interface{StaleSeal{}}, append(allowAllSeed([]Interface{StaleSeal{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func (StaleParcel) Hook() Hook {
 // A stale refusal is a refusal of the hook: on a record the actor cannot get it answers 404, and its text is cut.
 func TestAStaleRecordIsHiddenAndCapped(t *testing.T) {
 	actor := "ann"
-	a, err := New([]Interface{StaleParcel{}}, InMemory())
+	a, err := New([]Interface{StaleParcel{}}, append(allowAllSeed([]Interface{StaleParcel{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func (Hatbox) Policy() Rule {
 // What core refuses against a scope says why: a create, the new record of a write and a restore. A record the actor cannot get is 404.
 func TestAScopeRefusalSaysWhy(t *testing.T) {
 	actor := "ann"
-	a, err := New([]Interface{Hatbox{}}, InMemory())
+	a, err := New([]Interface{Hatbox{}}, append(allowAllSeed([]Interface{Hatbox{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

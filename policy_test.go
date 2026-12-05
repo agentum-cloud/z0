@@ -64,7 +64,7 @@ func asUser(a *App, user, method, path, body string, hdr ...string) (int, string
 }
 
 func TestAPolicyScopesByTheActorAndClosesTheRest(t *testing.T) {
-	a, err := New([]Interface{Doc{}, Member{}, Label{}}, InMemory())
+	a, err := New([]Interface{Doc{}, Member{}, Label{}}, append(allowAllSeed([]Interface{Doc{}, Member{}, Label{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func (Note2) Policy() Rule {
 
 // The delete a rule refuses is refused the same way on every surface: the resource path, POST /batch and the MCP run tool.
 func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
-	a, err := New([]Interface{Note2{}}, InMemory())
+	a, err := New([]Interface{Note2{}}, append(allowAllSeed([]Interface{Note2{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func idOf(t *testing.T, body string) string {
 
 func newPageApp(t *testing.T) *App {
 	t.Helper()
-	a, err := New([]Interface{Page{}, Remark{}}, InMemory())
+	a, err := New([]Interface{Page{}, Remark{}}, append(allowAllSeed([]Interface{Page{}, Remark{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

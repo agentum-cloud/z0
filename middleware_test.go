@@ -65,7 +65,7 @@ func mcpSessionAs(t *testing.T, url, user string) *mcp.ClientSession {
 
 func newMiddlewareApp(t *testing.T, opts ...Option) *App {
 	t.Helper()
-	a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +104,11 @@ func TestTwoMiddlewaresTheFirstGivenIsOutermost(t *testing.T) {
 }
 
 func TestWithMiddlewareNilIsRefused(t *testing.T) {
-	if _, err := New([]Interface{Order{}}, InMemory(), WithMiddleware(nil)); err == nil || exitCode(err) != 2 {
+	if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithMiddleware(nil))...); err == nil || exitCode(err) != 2 {
 		t.Errorf("New: %v", err)
 	}
 	var e strings.Builder
-	if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, WithMiddleware(nil)); code != 2 || !strings.Contains(e.String(), "WithMiddleware") {
+	if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithMiddleware(nil))...); code != 2 || !strings.Contains(e.String(), "WithMiddleware") {
 		t.Errorf("Run: exit %d %s", code, e.String())
 	}
 }

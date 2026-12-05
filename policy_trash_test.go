@@ -47,7 +47,7 @@ func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
 	defer pool.Close()
 	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
-			a, err := New([]Interface{Bin{}}, opt)
+			a, err := New([]Interface{Bin{}}, append(allowAllSeed([]Interface{Bin{}}), opt)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +114,7 @@ func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
 }
 
 func refusedGetSaysNothing(t *testing.T, opt Option) {
-	a, err := New([]Interface{Vault{}}, opt)
+	a, err := New([]Interface{Vault{}}, append(allowAllSeed([]Interface{Vault{}}), opt)...)
 	if err != nil {
 		t.Fatal(err)
 	}

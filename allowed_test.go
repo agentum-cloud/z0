@@ -365,7 +365,7 @@ func TestAllowedInAHandler(t *testing.T) {
 		}
 		return nil
 	}}
-	a, err := New([]Interface{Verdict{}, Portal{}}, InMemory(), WithHandler(h))
+	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), WithHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +514,7 @@ func TestAllowedFromSeveralGoroutinesOfAHook(t *testing.T) {
 
 // The MCP door, which reaches the API in this process, refuses the context of a question as well.
 func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
-	a, err := New([]Interface{Verdict{}, Portal{}}, InMemory())
+	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +554,7 @@ func TestTheContextOfAQuestionNeverActs(t *testing.T) {
 		apiCode.Store(int32(w.Code))
 		return nil
 	}}
-	a, err := New([]Interface{Verdict{}, Portal{}}, InMemory(), WithHandler(h))
+	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), InMemory(), WithHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -675,7 +675,7 @@ func TestAllowedFromARuleTakesNoSecondConnection(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), ddl); err != nil {
 		t.Fatal(err)
 	}
-	a, err := New([]Interface{Verdict{}, Portal{}}, WithPool(pool))
+	a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,7 +724,7 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 		"auth, no anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithMiddleware(probe), WithPublic(public, "/pub")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			a, err := New([]Interface{Verdict{}, Portal{}, Article{}}, append([]Option{InMemory()}, opts...)...)
+			a, err := New([]Interface{Verdict{}, Portal{}, Article{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}, Article{}}), append([]Option{InMemory()}, opts...)...)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -806,7 +806,7 @@ func TestAPublicPathSeesNoPrincipalOfTheContext(t *testing.T) {
 			opts = append(opts, WithAuth(authRes, verdictVerifier, "https://idp.example.com"))
 			paths = append(paths, "/healthz", "/_explorer", "/.well-known/oauth-protected-resource")
 		}
-		a, err := New([]Interface{Verdict{}, Portal{}}, opts...)
+		a, err := New([]Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), opts...)...)
 		if err != nil {
 			t.Fatal(err)
 		}

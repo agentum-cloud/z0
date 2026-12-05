@@ -61,7 +61,7 @@ func (GrantOrder) Policy() Rule {
 // A condition bound for an actor of region x lists, reads and refuses by the scope the existing compiler and check make of it: only
 // region x's orders come back, a region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
 func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
-	a, err := New([]Interface{GrantOrder{}}, InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))
+	a, err := New([]Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,7 @@ func (Contract) Fields() []Field {
 
 // The engine holds the field in /batch and in the MCP run tool as it does on the resource path: they share it.
 func TestAnImmutableFieldIsKeptInBatchAndMCP(t *testing.T) {
-	a, err := New([]Interface{Contract{}}, InMemory())
+	a, err := New([]Interface{Contract{}}, append(allowAllSeed([]Interface{Contract{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

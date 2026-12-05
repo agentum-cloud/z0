@@ -25,7 +25,7 @@ func stdioSession(t *testing.T, in string, opts ...Option) (out, errs string, co
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Order{}}, opts...)
+		done <- run(ctx, []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
@@ -69,13 +69,13 @@ func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
 		{"nil middleware", "WithMiddleware is given a nil function", WithMiddleware(nil)},
 		{"handler of no resource", `WithHandler names "nope", which is no resource of the app`, WithHandler(Handler{Name: "ok", Func: nop, Resources: []string{"nope"}})},
 	} {
-		if _, err := New([]Interface{Memo{}}, InMemory(), c.opt); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := New([]Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), InMemory(), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New: %v", c.name, err)
 		}
 		for _, cmd := range [][]string{{"ddl"}, {"mcp"}, {"serve"}, {"migrate", "check"}} {
 			var o, e syncBuffer
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			code := run(ctx, cmd, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, c.opt)
+			code := run(ctx, cmd, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
 			cancel()
 			if code != 2 || !strings.Contains(e.String(), c.want) {
 				t.Errorf("%s: %v: exit %d: %s", c.name, cmd, code, e.String())
@@ -91,7 +91,7 @@ func TestACheckRunsBeforeTheStoreIsOpened(t *testing.T) {
 	for _, cmd := range [][]string{{"mcp"}, {"serve"}, {"migrate", "check"}} {
 		var o, e syncBuffer
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		code := run(ctx, cmd, env, strings.NewReader(""), &o, &e, []Interface{Memo{}}, WithMiddleware(nil))
+		code := run(ctx, cmd, env, strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), WithMiddleware(nil))...)
 		cancel()
 		if code != 2 || !strings.Contains(e.String(), want) {
 			t.Errorf("%v: exit %d: %s", cmd, code, e.String())
@@ -129,7 +129,7 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Order{}})
+		done <- run(ctx, []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	}()
 	for end := time.Now().Add(10 * time.Second); n.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 	}
@@ -146,7 +146,7 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 // Close stops the purge of an App made by New.
 func TestCloseStopsThePurge(t *testing.T) {
 	n := countPurges(t)
-	a, err := New([]Interface{Order{}}, InMemory())
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestCloseWaitsForThePurge(t *testing.T) {
 		finished.Store(true)
 		return 0, nil
 	}
-	a, err := New([]Interface{Order{}}, InMemory())
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

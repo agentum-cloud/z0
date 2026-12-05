@@ -47,7 +47,7 @@ func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for _, names := range [][]string{{"nope"}, {"order", "nope"}, {"orders"}} { // the plural is no name either
 		opt := WithHandler(th("h2", nop, names...))
-		a, err := New([]Interface{Order{}}, InMemory(), opt)
+		a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), opt)...)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "WithHandler") {
 			if a != nil {
 				a.Close()
@@ -56,7 +56,7 @@ func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 		}
 		var o, e syncBuffer
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second) // a Run that accepts the setup serves until then
-		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opt)
+		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
 			t.Errorf("%v: Run exits %d: %q", names, code, e.String())

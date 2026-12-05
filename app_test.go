@@ -23,7 +23,7 @@ import (
 // memoryApp serves an App of the schemas with InMemory on a loopback httptest server.
 func memoryApp(t *testing.T, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
-	a, err := New(schemas, append([]Option{InMemory()}, opts...)...)
+	a, err := New(schemas, append(append([]Option{InMemory()}, allowAllSeed(schemas)...), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestTwoAppsInOneProcessKeepTheirOwnSchemasAndRecords(t *testing.T) {
 
 // A handler of the user's in front of the App names the actor; created_by comes out, and the Idempotency-Key is the actor's.
 func TestWithActorInAUserMiddlewareFillsCreatedBy(t *testing.T) {
-	a, err := New([]Interface{Order{}}, InMemory())
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestWithActorInAUserMiddlewareFillsCreatedBy(t *testing.T) {
 
 func TestNewReturnsTheProblemsAtOnceAndRunPrintsThemAndExits1(t *testing.T) {
 	bad := []Interface{nilField{}, badValues{}, bareEnum{}}
-	a, err := New(bad, InMemory())
+	a, err := New(bad, append(allowAllSeed(bad), InMemory())...)
 	if err == nil || a != nil {
 		t.Fatalf("%v %v", a, err)
 	}
@@ -253,7 +253,7 @@ func TestAllowedHosts(t *testing.T) {
 func TestAnAllowedHostThatIsNoExactNameIsRefused(t *testing.T) {
 	for _, bad := range []string{"*.example.com", "*", "api.example.com:8443", "https://api.example.com", "api.example.com/x", "a b.example.com", "user@x.com", "x.com?", "x.com#f", "100%", "a\nb.example.com", "[::1]", "bücher.example"} {
 		t.Setenv("Z0_ALLOWED_HOSTS", "ok.example.com,"+bad)
-		_, err := New([]Interface{Order{}}, InMemory())
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) || !strings.Contains(err.Error(), "exact") {
 			t.Errorf("%q: %v", bad, err)
 		}
@@ -279,7 +279,7 @@ func TestRunAcceptsTheAllowedHosts(t *testing.T) {
 // reaches it.
 func TestRebindingAppliesToANonLoopbackBind(t *testing.T) {
 	t.Setenv("Z0_ALLOWED_HOSTS", "api.example.com")
-	a, err := New([]Interface{Order{}}, InMemory())
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestCloseLeavesAGivenPoolOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	a, err := New([]Interface{Order{}}, WithPool(pool))
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestATrustedOriginMayWriteFromABrowser(t *testing.T) {
 func TestAMalformedTrustedOriginIsRefusedAtStart(t *testing.T) {
 	for _, bad := range []string{"*", "*.example.com", "app.example.com", "ftp://x.example.com", "https://x.example.com/path", "https://x.example.com/", "https://u@x.example.com", "https://x.example.com?q=1", "https://", "https://*.example.com", "HTTPS://app.example.com", "https://App.Example.com", "https://a.com:99999", "https://a.com:0", "https://a.com:", "https://a.com?", "https://a.com#", "https://a.com#x", "https://a.*.com"} {
 		t.Setenv("Z0_TRUSTED_ORIGINS", "https://ok.example.com,"+bad)
-		_, err := New([]Interface{Order{}}, InMemory())
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), strconv.Quote(bad)) {
 			t.Errorf("%q: %v", bad, err)
 		}

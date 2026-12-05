@@ -89,7 +89,7 @@ func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
 		"bad fields":       {[]Interface{BadOvr{}}, []Option{WithSettingsResource("bad_ovrs")}, "must be Unique"},
 		"no active":        {[]Interface{BadOvr{}}, []Option{WithSettingsResource("bad_ovrs")}, "Enum with the value active"},
 	} {
-		_, err := New(tc.rs, append(tc.opts, InMemory(), WithSettings(sMax))...)
+		_, err := New(tc.rs, append(allowAllSeed(tc.rs), append(tc.opts, InMemory(), WithSettings(sMax))...)...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -98,7 +98,7 @@ func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
 	for i := range maxSettingKeys + 1 {
 		many = append(many, &Setting[bool]{Key: "t.many." + strings.Repeat("a", 1) + string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676))})
 	}
-	if _, err := New([]Interface{Ovr{}}, InMemory(), WithSettings(many...), WithSettingsResource("ovrs")); err == nil || !strings.Contains(err.Error(), "at most 1000") {
+	if _, err := New([]Interface{Ovr{}}, append(allowAllSeed([]Interface{Ovr{}}), InMemory(), WithSettings(many...), WithSettingsResource("ovrs"))...); err == nil || !strings.Contains(err.Error(), "at most 1000") {
 		t.Errorf("1,001 settings: %v", err)
 	}
 }

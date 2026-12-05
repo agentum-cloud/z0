@@ -291,7 +291,7 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		"has another MoveAny":                {MoveAny("x", "s"), MoveAny("y", "s")},
 	} {
 		wrongMoves = ms
-		_, err := New([]Interface{Wrong{}}, InMemory())
+		_, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("moves %v: want an error with %q, got %v", ms, want, err)
 		}
@@ -299,12 +299,12 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 	// every action string and every route word is refused as a move's name
 	for _, name := range []string{"get", "list", "create", "update", "patch", "delete", "restore", "read", "search", "batch", "mcp", "healthz"} {
 		wrongMoves = []Move{MoveTo(name, "s", "b").From("a")}
-		if _, err := New([]Interface{Wrong{}}, InMemory()); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
+		if _, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
 			t.Errorf("a move named %q: %v", name, err)
 		}
 	}
 	wrongMoves = []Move{MoveTo("x", "s", "b").From("a"), MoveAny("y", "s").Input("n")}
-	if a, err := New([]Interface{Wrong{}}, InMemory()); err != nil {
+	if a, err := New([]Interface{Wrong{}}, append(allowAllSeed([]Interface{Wrong{}}), InMemory())...); err != nil {
 		t.Errorf("good moves: %v", err)
 	} else {
 		a.Close()
@@ -590,7 +590,7 @@ func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
 		"two resources":          {FooBarBaz{}, BarBaz{}}, // run_foo_bar_baz twice
 		"the list of a resource": {Listed{}},              // list_x_listed
 	} {
-		if _, err := New(schemas, InMemory()); err == nil || !strings.Contains(err.Error(), "is another operation's") {
+		if _, err := New(schemas, append(allowAllSeed(schemas), InMemory())...); err == nil || !strings.Contains(err.Error(), "is another operation's") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

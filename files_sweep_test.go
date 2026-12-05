@@ -16,7 +16,7 @@ func TestTheAppSweepsOldFilesAndCloseStopsIt(t *testing.T) {
 	old := purgeEvery
 	purgeEvery = 10 * time.Millisecond
 	t.Cleanup(func() { purgeEvery = old })
-	a, err := New([]Interface{Claim{}}, InMemory())
+	a, err := New([]Interface{Claim{}}, append(allowAllSeed([]Interface{Claim{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestTheAppSweepsOldFilesAndCloseStopsIt(t *testing.T) {
 	default:
 		t.Error("the sweep's channel is open after Close")
 	}
-	b, err := New([]Interface{Order{}}, InMemory())
+	b, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

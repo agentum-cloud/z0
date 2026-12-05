@@ -64,7 +64,7 @@ func (Job) Hook() Hook {
 
 // The hook runs in /batch and in the MCP run tool, as it does on the resource path: they call the same engine.
 func TestAHookRunsInBatchAndMCP(t *testing.T) {
-	a, err := New([]Interface{Hooked{}}, InMemory())
+	a, err := New([]Interface{Hooked{}}, append(allowAllSeed([]Interface{Hooked{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAHookRunsInBatchAndMCP(t *testing.T) {
 // An idempotent replay runs neither the hook nor the rule; a Check that fails on the record the hook left is a 400 where the actor
 // can get the record and a 404 where not.
 func TestAHookHasOneRunAndItsCheckIsHidden(t *testing.T) {
-	a, err := New([]Interface{Job{}}, InMemory())
+	a, err := New([]Interface{Job{}}, append(allowAllSeed([]Interface{Job{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,14 +140,14 @@ func TestAHookDeclarationFaults(t *testing.T) {
 		{wrongHook{}, `resource "wrong_hook": Hook is func(*z0.wrongHook) func() (receiver first), want func (wrongHook) Hook() z0.Hook`},
 		{nilHook{}, `resource "nil_hook": Hook() returned no hook`},
 	} {
-		if _, err := New([]Interface{c.s}, InMemory()); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := New([]Interface{c.s}, append(allowAllSeed([]Interface{c.s}), InMemory())...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%T: %v, want %q", c.s, err, c.want)
 		}
 	}
 }
 
 func TestTheOpenAPIOfAHookedResourceHasItsRefusal(t *testing.T) {
-	a, err := New([]Interface{Hooked{}}, InMemory())
+	a, err := New([]Interface{Hooked{}}, append(allowAllSeed([]Interface{Hooked{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

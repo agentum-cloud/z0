@@ -35,7 +35,7 @@ func (Ticket) Policy() Rule {
 }
 
 func TestRangesAndTheOwnerInAScope(t *testing.T) {
-	a, err := New([]Interface{Ticket{}}, InMemory())
+	a, err := New([]Interface{Ticket{}}, append(allowAllSeed([]Interface{Ticket{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

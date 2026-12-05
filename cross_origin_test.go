@@ -58,7 +58,7 @@ func TestWithCrossOriginLeavesItsExactPathsToTheirHandler(t *testing.T) {
 		t.Error(<-seen)
 	}
 	for _, path := range []string{"/orders", "/mcp", "/", "x", "/a/../b"} {
-		if _, err := New([]Interface{Order{}}, InMemory(), WithCrossOrigin(path)); err == nil || !strings.Contains(err.Error(), "WithCrossOrigin") {
+		if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithCrossOrigin(path))...); err == nil || !strings.Contains(err.Error(), "WithCrossOrigin") {
 			t.Errorf("%q: %v", path, err)
 		}
 	}

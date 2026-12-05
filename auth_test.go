@@ -144,7 +144,7 @@ func newAuthAt(t *testing.T, resource string, v Verifier, schemas []Interface, o
 	if v == nil {
 		v = verifier(f.calls)
 	}
-	c := newConfig(append([]Option{InMemory(), WithAuth(resource, v, "https://idp.example.com"), f.seen.inner()}, opts...))
+	c := newConfig(append(append([]Option{InMemory(), WithAuth(resource, v, "https://idp.example.com"), f.seen.inner()}, allowAllSeed(schemas)...), opts...))
 	a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), io.Discard, c)
 	if err != nil {
 		t.Fatal(err)
@@ -510,12 +510,12 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 		{"http port 80", []Option{WithAuth("http://localhost:80", ok, idp)}, "canonical"},
 		{"twice", []Option{WithAuth(authRes, ok, idp), WithAuth(authRes, ok, idp)}, "twice"},
 	} {
-		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, c.opts...)...)
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, c.opts...)...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) || exitCode(err) != 2 {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		var e syncBuffer
-		if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, c.opts...); code != 2 {
+		if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...); code != 2 {
 			t.Errorf("%s: Run exits %d: %s", c.name, code, e.String())
 		}
 	}
@@ -651,7 +651,7 @@ func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs
 	var calls atomic.Int32
 	opts = append([]Option{WithAuth(authRes, verifier(&calls), "https://idp.example.com")}, opts...)
 	go func() {
-		done <- run(ctx2, []string{"mcp"}, envOf(append([]string{"Z0_STORE", "memory"}, env...)...), pr, &o, &e, []Interface{Memo{}}, opts...)
+		done <- run(ctx2, []string{"mcp"}, envOf(append([]string{"Z0_STORE", "memory"}, env...)...), pr, &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), opts...)...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
@@ -744,8 +744,9 @@ func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
 	}
 	got.Store(0)
 	var o, e syncBuffer // the verifier runs once at the start, before the first line is read: an empty input ends the server
-	code := run(t.Context(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_TOKEN", "mcp"), strings.NewReader(""), &o, &e, []Interface{Memo{}},
-		append(opts, WithAuth(authRes, v, "https://idp.example.com"))...)
+	code := run(t.Context(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_TOKEN", "mcp"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}),
+		append(opts, WithAuth(authRes, v, "https://idp.example.com"))...)...)
+
 	if got.Load() != 7 {
 		t.Errorf("over stdio the verifier read %d, want 7 (exit %d: %s)", got.Load(), code, e.String())
 	}

@@ -124,7 +124,7 @@ func TestTheStdioSurfaceReadsTheSnapshotOfTheApp(t *testing.T) {
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		done <- run(t.Context(), []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Tuned{}}, WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))
+		done <- run(t.Context(), []string{"mcp"}, envOf("Z0_STORE", "memory"), pr, &o, &e, []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
 	for deadline := time.Now().Add(10 * time.Second); strings.Count(o.String(), "\n") < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {

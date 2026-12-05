@@ -127,13 +127,13 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 		"double slash":      {WithPublic(ok, "//healthz")},
 		"dot dot":           {WithPublic(ok, "/auth/../healthz")},
 	} {
-		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), append([]Option{InMemory()}, opts...)...)...)
 		if err == nil || !strings.Contains(err.Error(), "WithPublic") || exitCode(err) != 2 {
 			t.Errorf("%s: New: %v", name, err)
 		}
 		for _, cmd := range []string{"serve", "mcp"} {
 			var e syncBuffer
-			if code := run(context.Background(), []string{cmd}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, opts...); code != 2 {
+			if code := run(context.Background(), []string{cmd}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...); code != 2 {
 				t.Errorf("%s: %s exits %d: %s", name, cmd, code, e.String())
 			}
 		}
@@ -145,7 +145,7 @@ func TestWithPublicRefusalTextIsStable(t *testing.T) {
 	ok := http.NotFoundHandler()
 	var first string
 	for i := 0; i < 20; i++ {
-		_, err := New([]Interface{Order{}}, InMemory(), WithPublic(ok, "/orders", "/mcp", "x", "/"))
+		_, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithPublic(ok, "/orders", "/mcp", "x", "/"))...)
 		if err == nil {
 			t.Fatal("accepted")
 		}
@@ -329,7 +329,7 @@ func TestWithPublicMiddlewareThatPanicsNeverReachesTheHandler(t *testing.T) {
 	boom := WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic("boom") })
 	})
-	a, err := New([]Interface{Order{}}, InMemory(), boom, WithPublic(h, "/pub"))
+	a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), boom, WithPublic(h, "/pub"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly(t *testing.T) {
 			t.Errorf("%s rewritten to %s: %d %s, reached %v, saw %q", from, to, code, body, reached, got)
 		}
 	}
-	if _, err := New([]Interface{Order{}}, InMemory(), WithPublic(h, "/token"), WithPublicAuthorization("/orders")); err == nil || !strings.Contains(err.Error(), "WithPublicAuthorization") {
+	if _, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), InMemory(), WithPublic(h, "/token"), WithPublicAuthorization("/orders"))...); err == nil || !strings.Contains(err.Error(), "WithPublicAuthorization") {
 		t.Errorf("a path that is not public: %v", err)
 	}
 }

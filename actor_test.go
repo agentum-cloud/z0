@@ -23,7 +23,7 @@ func TestAnActorThatIsNotTextIsRefusedOnEveryStore(t *testing.T) {
 	defer pool.Close()
 	for name, opt := range map[string]Option{"memory": InMemory(), "postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
-			a, err := New([]Interface{Order{}}, opt)
+			a, err := New([]Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
 			if err != nil {
 				t.Fatal(err)
 			}

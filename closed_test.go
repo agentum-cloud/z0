@@ -159,7 +159,7 @@ func TestTwoRuleSourcesAreRefusedAtStart(t *testing.T) {
 		"one WithRules":   {[]Option{withOpenRules()}, false},
 		"WithRules twice": {[]Option{withOpenRules(), withOpenRules()}, true},
 	} {
-		a, err := New([]Interface{Bare{}}, append([]Option{InMemory()}, c.opts...)...)
+		a, err := New([]Interface{Bare{}}, append(allowAllSeed([]Interface{Bare{}}), append([]Option{InMemory()}, c.opts...)...)...)
 		if err == nil {
 			a.Close()
 		}
@@ -171,7 +171,7 @@ func TestTwoRuleSourcesAreRefusedAtStart(t *testing.T) {
 
 // TestAResourceWithoutARuleStaysClosedInAnAppWithOne: the runtime rule is unchanged: a resource with no rule answers 403.
 func TestAResourceWithoutARuleStaysClosedInAnAppWithOne(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Order{}, Bare{}})
+	_, ts := memoryApp(t, []Interface{Order{}, Bare{}}, allowTables(Order{})...)
 	if code, _, body := hdo(t, "GET", ts.URL+"/bares", ""); code != 403 || !strings.Contains(body, "forbidden") {
 		t.Errorf("a resource with no rule: %d %s", code, body)
 	}
@@ -193,10 +193,10 @@ func TestTheStartNamesTheClosedResources(t *testing.T) {
 		a.Close()
 		return e.String()
 	}
-	if got := start(nil, Order{}, Bare{}, Bare2{}); strings.Count(got, "z0: closed, no rule: bares, bare2s, decisions, decision_versions, decision_approvals\n") != 1 || strings.Count(got, "closed") != 1 {
+	if got := start(allowTables(Order{}), Order{}, Bare{}, Bare2{}); strings.Count(got, "z0: closed, no rule: bares, bare2s, decisions, decision_versions, decision_approvals\n") != 1 || strings.Count(got, "closed") != 1 {
 		t.Errorf("some without a rule: %q", got)
 	}
-	if got := start(nil, Order{}, Voucher{}); strings.Count(got, "z0: closed, no rule: decisions, decision_versions, decision_approvals\n") != 1 || strings.Count(got, "closed") != 1 {
+	if got := start(allowTables(Order{}, Voucher{}), Order{}, Voucher{}); strings.Count(got, "z0: closed, no rule: decisions, decision_versions, decision_approvals\n") != 1 || strings.Count(got, "closed") != 1 {
 		t.Errorf("every resource has a rule: %q", got)
 	}
 }
@@ -220,7 +220,7 @@ func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 	}
 	for _, c := range []struct{ text, plural string }{
 		{stderr([]Interface{Bare{}}), "invoices"},
-		{stderr([]Interface{Order{}, Bare{}}), "customers"},
+		{stderr([]Interface{Order{}, Bare{}}, allowTables(Order{})...), "customers"},
 	} {
 		text := strings.TrimSpace(c.text)
 		if c.plural != "" {
@@ -239,7 +239,7 @@ func (nilRule) Fields() []Field { return []Field{String("n").MaxLen(10)} }
 func (nilRule) Policy() Rule    { return nil }
 
 func TestAPolicyThatReturnsNoRuleIsRefused(t *testing.T) {
-	if _, err := New([]Interface{nilRule{}}, InMemory()); err == nil || !strings.Contains(err.Error(), "Policy() returned no rule") {
+	if _, err := New([]Interface{nilRule{}}, append(allowAllSeed([]Interface{nilRule{}}), InMemory())...); err == nil || !strings.Contains(err.Error(), "Policy() returned no rule") {
 		t.Errorf("%v", err)
 	}
 }

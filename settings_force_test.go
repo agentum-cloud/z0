@@ -30,7 +30,7 @@ func TestAHandlerHearsTheForceMove(t *testing.T) {
 	opts := []Option{WithSettings(sMax), WithSettingsResource("ovrs"), WithHandler(th("h9", s.handle, "ovr")), quick}
 	schemas := []Interface{Ovr{}}
 	var o, e syncBuffer
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, opts...); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
@@ -39,7 +39,7 @@ func TestAHandlerHearsTheForceMove(t *testing.T) {
 		t.Fatalf("force: %d %q %q", code, out, errs)
 	}
 	t.Setenv("DATABASE_URL", u)
-	a, err := New(schemas, opts...) // the app that starts later delivers what the command enqueued
+	a, err := New(schemas, append(allowAllSeed(schemas), opts...)...) // the app that starts later delivers what the command enqueued
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestSettingsForceRefusesAWrongSetupAndWritesNothing(t *testing.T) {
 	opts := []Option{WithSettings(sMax, sRed), WithSettingsResource("ovrs")}
 	schemas := []Interface{Ovr{}}
 	var o, e syncBuffer
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, opts...); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
@@ -143,7 +143,7 @@ func TestSettingsForceNeverPrintsARedactedValue(t *testing.T) {
 	opts := []Option{WithSettings(sRed), WithSettingsResource("ovrs")}
 	schemas := []Interface{Ovr{}}
 	var o, e syncBuffer
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, opts...); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
@@ -152,7 +152,7 @@ func TestSettingsForceNeverPrintsARedactedValue(t *testing.T) {
 		code int
 	}{{`"b.internal.example"` + "\n", 0}, {`"zzz.internal.example"`, 2}, {`not json zzz.internal.example`, 2}} {
 		var out, errs syncBuffer
-		code := run(context.Background(), []string{"settings", "force", "-reason", "rotate", "t.net.hosts", "-"}, envOf("DATABASE_URL", u), strings.NewReader(tc.in), &out, &errs, schemas, opts...)
+		code := run(context.Background(), []string{"settings", "force", "-reason", "rotate", "t.net.hosts", "-"}, envOf("DATABASE_URL", u), strings.NewReader(tc.in), &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...)
 		if all := out.String() + errs.String(); code != tc.code || strings.Contains(all, "internal.example") || strings.Contains(all, engine.Digest(strings.TrimSpace(tc.in))[:12]) {
 			t.Errorf("%q: exit %d, output %q", tc.in, code, all)
 		}
@@ -177,6 +177,6 @@ func TestSettingsForceNeverPrintsARedactedValue(t *testing.T) {
 func do2(t *testing.T, getenv func(string) string, schemas []Interface, opts []Option, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var o, e syncBuffer
-	code = run(context.Background(), args, getenv, nil, &o, &e, schemas, opts...)
+	code = run(context.Background(), args, getenv, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...)
 	return code, o.String(), e.String()
 }

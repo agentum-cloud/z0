@@ -51,7 +51,7 @@ func (HookSetOptional) Hook() Hook {
 // A HookSet field is filled by the Hook of a create: the body is not held to it before the hook, naming it is 400 generated, a hook that
 // leaves it out is the usual 400, a replace or a patch keeps it, and the declaration needs a Hook and no Optional.
 func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
-	a, err := New([]Interface{Stamped{}, Forgetful{}}, InMemory())
+	a, err := New([]Interface{Stamped{}, Forgetful{}}, append(allowAllSeed([]Interface{Stamped{}, Forgetful{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestAHookSetFieldIsFilledByTheHookOfACreate(t *testing.T) {
 		t.Errorf("replace naming another serial: %d %s, want 400 generated", c, b)
 	}
 	for _, s := range []Interface{HookSetNoHook{}, HookSetOptional{}} {
-		if _, err := New([]Interface{s}, InMemory()); err == nil || !strings.Contains(err.Error(), "HookSet") {
+		if _, err := New([]Interface{s}, append(allowAllSeed([]Interface{s}), InMemory())...); err == nil || !strings.Contains(err.Error(), "HookSet") {
 			t.Errorf("%T: %v, want a refusal that names HookSet", s, err)
 		}
 	}

@@ -52,7 +52,7 @@ func engineSource(name string) Rule {
 func engineApp(t *testing.T) (*App, []Option) {
 	t.Helper()
 	opts := []Option{InMemory(), WithRules(engineSource)}
-	a, err := New([]Interface{Alpha{}, Beta{}, Gamma{}, Delta{}}, opts...)
+	a, err := New([]Interface{Alpha{}, Beta{}, Gamma{}, Delta{}}, append(allowAllSeed([]Interface{Alpha{}, Beta{}, Gamma{}, Delta{}}), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,14 +113,14 @@ func TestEngineForceActivateCommand(t *testing.T) {
 		"a memory store":    {[]Option{stub, InMemory()}, []string{"-reason", "ops", "seed"}},
 		"no version at all": {[]Option{stub}, []string{"-reason", "ops"}},
 	} {
-		if code := run(context.Background(), append([]string{"policy", "force-activate"}, c.args...), envOf("DATABASE_URL", "postgres://nobody@127.0.0.1:1/x"), nil, &o, &e, schemas, c.opts...); code != 2 {
+		if code := run(context.Background(), append([]string{"policy", "force-activate"}, c.args...), envOf("DATABASE_URL", "postgres://nobody@127.0.0.1:1/x"), nil, &o, &e, schemas, append(allowAllSeed(schemas), c.opts...)...); code != 2 {
 			t.Errorf("%s: exit %d, want 2 (%s)", name, code, e.String())
 		}
 	}
 	u := scratch(t)
 	withLog := []Option{stub, quick}
 	var ddl, ee syncBuffer
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &ddl, &ee, schemas, withLog...); code != 0 {
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &ddl, &ee, schemas, append(allowAllSeed(schemas), withLog...)...); code != 0 {
 		t.Fatal(ee.String())
 	}
 	exec(t, u, ddl.String())

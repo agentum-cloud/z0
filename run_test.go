@@ -106,7 +106,11 @@ func do(t *testing.T, getenv func(string) string, schemas []Interface, args ...s
 	var o, e syncBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	code = run(ctx, args, getenv, nil, &o, &e, schemas)
+	var seed []Option
+	if len(args) == 0 || args[0] == "serve" || args[0] == "mcp" { // a command that serves has the tables of its resources; ddl and migrate print the schema alone
+		seed = allowAllSeed(schemas)
+	}
+	code = run(ctx, args, getenv, nil, &o, &e, schemas, seed...)
 	return code, o.String(), e.String()
 }
 
@@ -129,7 +133,7 @@ func start(t *testing.T, getenv func(string) string, schemas []Interface, opts .
 		}
 		return getenv(k)
 	}
-	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas, opts...) }()
+	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...) }()
 	t.Cleanup(func() { cancel() })
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if s := o.String(); strings.Contains(s, "serving on") {
@@ -173,11 +177,7 @@ func (a *app) post(t *testing.T, path, body string) int {
 func applied(t *testing.T) string {
 	t.Helper()
 	u := scratch(t)
-	code, ddl, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
-	if code != 0 {
-		t.Fatalf("ddl: %d", code)
-	}
-	exec(t, u, ddl)
+	exec(t, u, seededDDL(t, []Interface{Order{}}))
 	return u
 }
 
@@ -302,8 +302,7 @@ func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
 // A unique index is found by its columns and its predicate: a renamed one starts the app, a not partial one blocks even with warn.
 func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
 	u := scratch(t)
-	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
-	exec(t, u, ddl, `ALTER INDEX skus_code_key RENAME TO skus_code_unique`)
+	exec(t, u, seededDDL(t, []Interface{Sku{}}), `ALTER INDEX skus_code_key RENAME TO skus_code_unique`)
 	a := start(t, envOf("DATABASE_URL", u), []Interface{Sku{}})
 	if errs := a.stderr.String(); strings.Contains(errs, "skus_code") {
 		t.Errorf("a renamed index is a difference:\n%s", errs)
@@ -321,8 +320,7 @@ func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
 // in a schema earlier in the search_path, or no "public" in it, is refused, with warn too, and the schema is named.
 func TestASearchPathThatHidesATableIsRefused(t *testing.T) {
 	u := scratch(t)
-	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
-	exec(t, u, ddl, `CREATE SCHEMA decoy`, `CREATE TABLE decoy.skus (LIKE public.skus INCLUDING ALL)`, `CREATE SCHEMA elsewhere`)
+	exec(t, u, seededDDL(t, []Interface{Sku{}}), `CREATE SCHEMA decoy`, `CREATE TABLE decoy.skus (LIKE public.skus INCLUDING ALL)`, `CREATE SCHEMA elsewhere`)
 	with := func(path string) string {
 		return u + map[bool]string{true: "&", false: "?"}[strings.Contains(u, "?")] + "search_path=" + path
 	}

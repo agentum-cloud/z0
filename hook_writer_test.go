@@ -88,7 +88,7 @@ func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
 			t.Fatal(err)
 		}
 	} else {
-		a, err := New(schemas, InMemory())
+		a, err := New(schemas, append(allowAllSeed(schemas), InMemory())...)
 		if err != nil {
 			t.Fatal(err)
 		}

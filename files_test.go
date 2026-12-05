@@ -24,8 +24,6 @@ func (Claim) Fields() []Field {
 	return []Field{String("title").MaxLen(50), File("receipt").Optional().MaxSize(1 << 10).Accept("image/png")}
 }
 
-func (Claim) Policy() Rule { return allowAll }
-
 // spyStorage is a Storage that counts the files put into it.
 type spyStorage struct {
 	Storage

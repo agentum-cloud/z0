@@ -127,7 +127,7 @@ func pgServer(t *testing.T, schemas []Interface, k string, tr pgx.QueryTracer) *
 		t.Cleanup(pool.Close) // after the server's cleanup below
 		opts = append(opts, WithPool(pool))
 	}
-	a, err := New(schemas, opts...)
+	a, err := New(schemas, append(allowAllSeed(schemas), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

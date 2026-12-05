@@ -289,7 +289,7 @@ func inAHandler(t *testing.T, calls []apiCall) []int {
 		done <- codes
 		return nil
 	}}
-	a, err := New([]Interface{Deal{}}, InMemory(), WithHandler(h))
+	a, err := New([]Interface{Deal{}}, append(allowAllSeed([]Interface{Deal{}}), InMemory(), WithHandler(h))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestAWordThatIsNotAKindIsUnknown(t *testing.T) {
 
 // The public ServeHTTP reads no WithPrincipal: the request runs with no actor and no kind.
 func TestWithPrincipalIsIgnoredByServeHTTP(t *testing.T) {
-	a, err := New([]Interface{Deal{}}, InMemory())
+	a, err := New([]Interface{Deal{}}, append(allowAllSeed([]Interface{Deal{}}), InMemory())...)
 	if err != nil {
 		t.Fatal(err)
 	}

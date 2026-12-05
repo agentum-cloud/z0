@@ -34,7 +34,7 @@ func (Slipnote) Policy() Rule {
 // A get and a list give the same answer for every record: a deny that is an OR of two atoms keeps what is definitely not denied, and a
 // record whose deny field is empty is denied.
 func TestUnlessGetAndListAgreeOnEveryRecord(t *testing.T) {
-	a, err := New([]Interface{Slipnote{}}, InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))
+	a, err := New([]Interface{Slipnote{}}, append(allowAllSeed([]Interface{Slipnote{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}

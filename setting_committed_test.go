@@ -17,9 +17,6 @@ import (
 type Peek struct{ Schema }
 
 func (Peek) Fields() []Field { return []Field{String("tag").MaxLen(50).Optional()} }
-func (Peek) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Peek) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		v, err := sMax.Committed(ctx)

@@ -62,7 +62,7 @@ func (Share) Policy() Rule {
 
 func treeServer(t *testing.T) (do func(user, method, path, body string, hdr ...string) (int, string), url string) {
 	t.Helper()
-	a, err := New([]Interface{Folder{}, Share{}}, InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))
+	a, err := New([]Interface{Folder{}, Share{}}, append(allowAllSeed([]Interface{Folder{}, Share{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestAScopeBeyondTheBoundOrOffTheAppIsADenialThatLogsOnce(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(sink, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	a, err := New([]Interface{Bad{}}, InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))
+	a, err := New([]Interface{Bad{}}, append(allowAllSeed([]Interface{Bad{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func (Lister) Policy() Rule {
 }
 
 func TestAnExistsInAReaderListWorks(t *testing.T) {
-	a, err := New([]Interface{Folder{}, Share{}, Lister{}}, InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))
+	a, err := New([]Interface{Folder{}, Share{}, Lister{}}, append(allowAllSeed([]Interface{Folder{}, Share{}, Lister{}}), InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}

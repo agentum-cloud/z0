@@ -96,7 +96,7 @@ func mustOp(t *testing.T, ops []Operation, id string) Operation {
 
 func TestOperationsRefusesWhatNewRefuses(t *testing.T) {
 	bad := []Interface{Purchase{}, Purchase{}}
-	_, want := New(bad)
+	_, want := New(bad, allowAllSeed(bad)...)
 	_, got := Operations(bad)
 	if want == nil || got == nil || got.Error() != want.Error() {
 		t.Errorf("Operations: %v, New: %v", got, want)
