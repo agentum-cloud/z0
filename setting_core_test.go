@@ -129,3 +129,16 @@ func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 		t.Errorf("with no settings in the context K is %d, want the default", got)
 	}
 }
+
+// Core registers its settings whether or not the app registers its own: an app with none still reads K from its source.
+func TestTheSettingsOfCoreNeedNoSettingOfTheApp(t *testing.T) {
+	t.Setenv("Z0_STORE", "memory")
+	a, err := New([]Interface{Tuned{}}, withSource(map[string]string{"z0.policy.path_depth": "3"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	if got := pathDepth.Get(a.carry(t.Context())); got != 3 {
+		t.Errorf("K of a request of an app with no setting of its own is %d, want the stored 3", got)
+	}
+}

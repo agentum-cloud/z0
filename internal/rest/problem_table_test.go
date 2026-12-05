@@ -132,7 +132,7 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 }
 
 // The retry column: "same" is exactly the codes a request may meet once and then pass when sent again with its key, "after_read" the
-// one that passes after the record is read.
+// one that passes after the record is read, "later" the read that timed out: slow by its data, it is as slow again at once.
 func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 	retry := map[string]string{}
 	for _, p := range ProblemTable() {
@@ -140,12 +140,12 @@ func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 			retry[p.Code] = p.Retry
 		}
 	}
-	want := map[string]string{"contention": "same", "outcome_unknown": "same", "timeout": "same", "precondition_failed": "after_read", "stale_record": "after_read"}
+	want := map[string]string{"contention": "same", "outcome_unknown": "same", "timeout": "later", "precondition_failed": "after_read", "stale_record": "after_read"}
 	if fmt.Sprint(retry) != fmt.Sprint(want) {
 		t.Errorf("the rows that retry are %v, want %v", retry, want)
 	}
 	for _, p := range ProblemTable() {
-		if !slices.Contains([]string{"no", "same", "after_read"}, p.Retry) || p.Fix == "" {
+		if !slices.Contains([]string{"no", "same", "later", "after_read"}, p.Retry) || p.Fix == "" {
 			t.Errorf("%s: retry %q, fix %q", p.Code, p.Retry, p.Fix)
 		}
 	}
@@ -163,7 +163,7 @@ func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 		}
 	}
 
-	rd := newPbWorld(t) // a read that timed out is the same request again
+	rd := newPbWorld(t) // a read that timed out is the same request again, later
 	rd.failRead = model.ErrTimeout
 	if got, _ := problemObserved(rd.serve("GET", "/clients", "", nil)); got != "timeout" {
 		t.Fatalf("the first read answered %q", got)

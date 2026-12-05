@@ -30,13 +30,13 @@ n := MaxPage.Get(ctx) // 50 until an administrator stores another value
 
 ## The list of settings
 
-When the app registers settings, `/openapi.json` has one top-level member `x-z0-settings`: for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `scope` and `description`. It holds declarations only: never a stored value, never a value of the environment of the process. Like the rest of the document it is not open to a visitor.
+`/openapi.json` has one top-level member `x-z0-settings` (core's two keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `scope` and `description`. It holds declarations only: never a stored value, never a value of the environment of the process. Like the rest of the document it is not open to a visitor.
 
 ## The settings of core
 
 Core registers two, whether or not the app registers its own:
 
-- `z0.store.list_timeout`: how long one read may run in PostgreSQL before the database cancels it (`statement_timeout`; Live; default 5 s, 100 ms to 60 s). The read answers 503 `timeout` (`retry: same`); a read the client cancelled is not one.
+- `z0.store.list_timeout`: how long one read may run in PostgreSQL before the database cancels it (`statement_timeout`; Live; default 5 s, 100 ms to 60 s). The read answers 503 `timeout` (`Retry-After: 30`, `retry: later`: the same read would time out again at once); a read the client cancelled is not one.
 - `z0.policy.path_depth`: K, the most steps a `path` of a condition walks and a self edge may be deep (not Live, read at the start; default 64, 1 to 1024). A write that would push a chain past K is 422 `chain_too_deep`.
 
 The defaults are tuning, not promised ([stability](stability.md)).

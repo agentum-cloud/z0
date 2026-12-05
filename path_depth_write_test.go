@@ -22,8 +22,8 @@ func (Dept) Policy() Rule {
 }
 func (Dept) Edges() []Edge { return []Edge{To("parent", Dept{}).Optional()} }
 
-// A write that sets a self edge past z0.policy.path_depth is a 422 chain_too_deep that names the field and K, by POST, PUT and PATCH,
-// and the setting is what the check reads.
+// A write that sets a self edge past z0.policy.path_depth is a 422 chain_too_deep that names the field and no number (the caller may not
+// read the records above the parent: K and a depth would measure them), by POST, PUT and PATCH, and the setting is what the check reads.
 func TestAWriteThatPassesThePathDepthIsA422(t *testing.T) {
 	_, ts := memoryApp(t, []Interface{Dept{}}, WithSettings(sMax), withSource(map[string]string{"z0.policy.path_depth": "2"}))
 	make := func(parent string) (int, string, string) {
@@ -43,7 +43,9 @@ func TestAWriteThatPassesThePathDepthIsA422(t *testing.T) {
 		t.Fatalf("a chain of K steps: %d", c1)
 	}
 	code, body, _ := make(c)
-	if code != 422 || !strings.Contains(body, `"chain_too_deep"`) || !strings.Contains(body, "2 steps") || !strings.Contains(body, "parent_id") {
+	var p struct{ Detail string }
+	_ = json.Unmarshal([]byte(body), &p)
+	if code != 422 || !strings.Contains(body, `"chain_too_deep"`) || strings.ContainsAny(p.Detail, "0123456789") || !strings.Contains(p.Detail, "parent_id") {
 		t.Errorf("a create K + 1 steps down: %d %s", code, body)
 	}
 	_, _, d := make("")

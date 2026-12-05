@@ -538,8 +538,8 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 	}
 	if errors.Is(err, model.ErrTimeout) { // the database cancelled it: the client may try again, and the operator reads the log
 		slog.WarnContext(req.Context(), "z0: read timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
-		w.Header().Set("Retry-After", "1")
-		problem(w, http.StatusServiceUnavailable, codeTimeout, "the read took longer than the server allows; try again, or ask for less")
+		w.Header().Set("Retry-After", retryTimeout) // a read slow by its data is as slow at once: a later try, not the next second
+		problem(w, http.StatusServiceUnavailable, codeTimeout, "the read took longer than the server allows; ask for less, or try again later")
 		return
 	}
 	if _, ok := errors.AsType[*engine.MatchFailed](err); !ok && !errors.Is(err, context.Canceled) { // a Match failure is logged once, by the engine; a cancel: the client went away, nothing to look into

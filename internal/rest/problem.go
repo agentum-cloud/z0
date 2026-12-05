@@ -59,9 +59,13 @@ const (
 type Problem struct {
 	Code   string `json:"code"`
 	Status int    `json:"status"`
-	Retry  string `json:"retry"` // "no", "same" (send the same request again, with its Idempotency-Key) or "after_read" (read the record, then send)
+	Retry  string `json:"retry"` // "no", "same" (send the same request again, with its Idempotency-Key), "later" (narrow it, or send it after the Retry-After) or "after_read" (read the record, then send)
 	Fix    string `json:"fix"`   // one plain sentence for a person or an agent
 }
+
+// retryTimeout is the Retry-After of a 503 timeout, in seconds: six times the default z0.store.list_timeout, so a client that obeys
+// it keeps a connection busy a sixth of the time at most.
+const retryTimeout = "30"
 
 // problemTable is the one table of the codes z0 answers with: the OpenAPI document lists its codes, /catalogue.json serves it whole.
 var problemTable = []Problem{
@@ -87,9 +91,9 @@ var problemTable = []Problem{
 	{codeReferenced, 409, "no", "Delete or change the records that name this one first."},
 	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
-	{codeTimeout, 503, "same", "The read took longer than the server allows: send the same request again after the Retry-After, or narrow it (a filter, a smaller limit)."},
+	{codeTimeout, 503, "later", "The read took longer than the server allows: narrow it (a filter, a smaller limit), or send it again after the Retry-After."},
 	{codeTooManyParameters, 422, "no", "The read binds more values than one statement takes: narrow the lists of the filter, the detail names the count."},
-	{codeChainTooDeep, 422, "no", "Put the record higher in the tree, or ask the operator to raise z0.policy.path_depth: the detail names the field and the depth."},
+	{codeChainTooDeep, 422, "no", "Put the record higher in the tree, or ask the operator to raise z0.policy.path_depth: the detail names the field."},
 	{codeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
 	{codeUnauthorized, 401, "no", "Send a valid access token: Authorization: Bearer <token>."},
 	{codeInvalidHost, 403, "no", "Reach the service by an address it is configured to answer to."},
@@ -220,7 +224,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case errors.As(err, &dr):
 		return http.StatusUnprocessableEntity, codeDatabaseRefused, dr.Msg, true
 	case errors.As(err, &deep):
-		return http.StatusUnprocessableEntity, codeChainTooDeep, fmt.Sprintf("the record would be more than %d steps deep along %s: put it higher in the tree", deep.K, deep.Field), true
+		// the detail names neither K nor a depth: the caller may not read the records above the parent, and a number would measure them
+		return http.StatusUnprocessableEntity, codeChainTooDeep, "the chain of " + deep.Field + " would be too deep: put the record higher in the tree", true
 	case errors.As(err, &inv):
 		return http.StatusBadRequest, cmp.Or(inv.Code, codeInvalidRecord), inv.Msg, true
 	}

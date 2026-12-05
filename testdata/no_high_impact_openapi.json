@@ -2051,5 +2051,32 @@
     {
       "url": "/"
     }
-  ]
+  ],
+  "x-z0-settings": {
+    "z0.policy.path_depth": {
+      "default": 64,
+      "description": "The most steps a path of a condition walks from its start. A chain longer than this makes the list not computable: a deny row refuses and an allow row grants nothing.",
+      "live": false,
+      "redacted": false,
+      "schema": {
+        "maximum": 1024,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "scope": "settings:update"
+    },
+    "z0.store.list_timeout": {
+      "default": 5000,
+      "description": "How long one read may run in the database before it is cancelled; a slow read holds a connection the whole app shares.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "maximum": 60000,
+        "minimum": 100,
+        "type": "integer",
+        "x-z0-unit": "ms"
+      },
+      "scope": "settings:update"
+    }
+  }
 }

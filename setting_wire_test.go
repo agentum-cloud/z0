@@ -61,11 +61,14 @@ func TestWithoutSettingsAnAppAnswersTheDefaults(t *testing.T) {
 	if c, b := send(t, "POST", ts.URL+"/tuneds", `{}`, ""); c != 201 || !strings.Contains(b, `"tag":"50"`) {
 		t.Fatalf("%d %s", c, b)
 	}
-	if _, b := send(t, "GET", ts.URL+"/openapi.json", "", ""); strings.Contains(b, "x-z0-settings") {
-		t.Fatal("a document with no setting has the member")
+	var doc struct {
+		S map[string]any `json:"x-z0-settings"`
 	}
-	if strings.Contains(b.String(), "not registered") {
-		t.Fatalf("an app with no setting has a snapshot that complains: %s", b)
+	if _, b := send(t, "GET", ts.URL+"/openapi.json", "", ""); json.Unmarshal([]byte(b), &doc) != nil || len(doc.S) != 2 || doc.S["z0.policy.path_depth"] == nil || doc.S["z0.store.list_timeout"] == nil {
+		t.Fatalf("an app with no setting of its own lists %v, want the two of core", doc.S)
+	}
+	if !strings.Contains(b.String(), "not registered") { // core's are, so the app has a snapshot, which names a setting read but never registered
+		t.Fatalf("a setting read and not registered is not logged: %s", b)
 	}
 }
 
