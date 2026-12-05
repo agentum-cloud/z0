@@ -69,6 +69,10 @@ const (
 // "agent" and "service" give their kinds, any other word is [KindUnknown]. It never fails and never widens.
 func ParseKind(s string) Kind { return model.ParseKind(s) }
 
+// NarrowKind is k, or ceiling when ceiling ranks lower (Experimental): the one order of the kinds, for a module that lowers one (the kind of
+// a token to its client's ceiling). A word that is not person, agent or service, on either side, gives [KindUnknown]. It grants nothing.
+func NarrowKind(k, ceiling Kind) Kind { return model.NarrowKind(k, ceiling) }
+
 type principalKey struct{}
 
 // PrincipalFrom returns the [Principal] that the verifier of [WithAuth] gave the request ctx belongs to; false on a public path and

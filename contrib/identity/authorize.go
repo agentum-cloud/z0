@@ -289,7 +289,7 @@ func covers(ctx context.Context, q queryer, actor, client string, scopes, aud []
 		h := strings.Fields(have)
 		return !slices.ContainsFunc(need, func(s string) bool { return !slices.Contains(h, s) })
 	}
-	return sub(scopes, gs) && sub(aud, ga) && rank(z0.ParseKind(gk)) >= rank(kind), nil
+	return sub(scopes, gs) && sub(aud, ga) && z0.NarrowKind(kind, z0.ParseKind(gk)) == kind, nil
 }
 
 // proceed goes on with a request for the user of a live browser session: a code when a grant covers it (a trusted client gets its grant
@@ -320,7 +320,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		m.reask(w, r, id, a, c)
 		return
 	}
-	ok, err := covers(ctx, m.pool, bs.actor, c.id, a.scopes, a.audience, meet(z0.ParseKind(c.ceiling), bs.kind))
+	ok, err := covers(ctx, m.pool, bs.actor, c.id, a.scopes, a.audience, z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind))
 	if ok && !c.trusted && !identityProven(c, a.redirect) {
 		ok = false // RFC 8252 8.6: a public client on a loopback or private-use address could be any program: it is asked every time
 	}
@@ -459,8 +459,8 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 			return !slices.Contains(strings.Fields(gs), s) || !slices.Contains(c.scopes, s) || !slices.Contains(m.declaredScopes(), s)
 		})
 		aud := slices.DeleteFunc(slices.Clone(a.audience), func(s string) bool { return !slices.Contains(strings.Fields(ga), s) })
-		kind := meet(z0.ParseKind(c.ceiling), bs.kind)
-		if len(scopes) == 0 || len(aud) == 0 || rank(z0.ParseKind(gk)) < rank(kind) { // a ceiling raised since the consent asks the question again
+		kind := z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)
+		if len(scopes) == 0 || len(aud) == 0 || z0.NarrowKind(kind, z0.ParseKind(gk)) != kind { // a ceiling raised since the consent asks the question again
 			return errNoGrant
 		}
 		if _, e = tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
@@ -497,7 +497,7 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			ON CONFLICT (actor, client_id) WHERE revoked_at IS NULL AND deleted_at IS NULL DO UPDATE SET version = oauth_grants.version + 1, updated_at = now(), updated_by = $1, consent_kind = EXCLUDED.consent_kind,
 			  scopes = (SELECT string_agg(DISTINCT x, ' ') FROM unnest(string_to_array(oauth_grants.scopes, ' ') || string_to_array(EXCLUDED.scopes, ' ')) x),
 			  audience = (SELECT string_agg(DISTINCT x, ' ') FROM unnest(string_to_array(oauth_grants.audience, ' ') || string_to_array(EXCLUDED.audience, ' ')) x)`,
-			actor, clientID, strings.Join(scopes, " "), strings.Join(aud, " "), string(meet(z0.ParseKind(c.ceiling), bs.kind)))
+			actor, clientID, strings.Join(scopes, " "), strings.Join(aud, " "), string(z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)))
 		return e
 	})
 }
@@ -508,7 +508,7 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes []string) ([]string, error) {
 	var gs, gk string
 	err := m.pool.QueryRow(ctx, `SELECT scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND revoked_at IS NULL AND deleted_at IS NULL`, bs.actor, c.id).Scan(&gs, &gk)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && rank(z0.ParseKind(gk)) >= rank(meet(z0.ParseKind(c.ceiling), bs.kind))) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && z0.NarrowKind(z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind), z0.ParseKind(gk)) == z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)) {
 		return scopes, nil
 	}
 	if err != nil {

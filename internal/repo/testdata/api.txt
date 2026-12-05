@@ -320,6 +320,8 @@ func MoveAny(name, field string) Move
 
 func MoveTo(name, field, to string) Move
 
+func NarrowKind(k, ceiling Kind) Kind
+
 func New(schemas []Interface, opts ...Option) (*App, error)
 
 type Op = model.Op

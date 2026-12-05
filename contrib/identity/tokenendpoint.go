@@ -219,26 +219,6 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 	}
 }
 
-// rank orders the kinds a token may have; the kind of an issued token is the lower of the client's ceiling and the session's.
-func rank(k z0.Kind) int {
-	switch k {
-	case z0.KindPerson:
-		return 3
-	case z0.KindAgent:
-		return 2
-	case z0.KindService:
-		return 1
-	}
-	return 0
-}
-
-func meet(a, b z0.Kind) z0.Kind {
-	if rank(a) <= rank(b) {
-		return a
-	}
-	return b
-}
-
 // redeemSQL redeems a code by ONE statement, the binding in its WHERE: the code is live, unused, not revoked (a reset voids it), of the client
 // that authenticated, for the redirect address sent and for the challenge of S256(verifier). A request that does not match changes no row.
 const redeemSQL = `UPDATE identity.token t SET used_at = now()
@@ -314,7 +294,7 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		if e != nil {
 			return e
 		}
-		g.kind = string(meet(meet(z0.ParseKind(cur.ceiling), z0.ParseKind(kind)), z0.ParseKind(gk))) // the ceiling now, the session's kind and the kind consented at
+		g.kind = string(z0.NarrowKind(z0.NarrowKind(z0.ParseKind(cur.ceiling), z0.ParseKind(kind)), z0.ParseKind(gk))) // the ceiling now, the session's kind and the kind consented at
 		if z0.ParseKind(g.kind) == z0.KindUnknown {
 			return errRefused
 		}
@@ -399,7 +379,7 @@ func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (live bool
 	if err != nil {
 		return false, err
 	}
-	kind := meet(meet(z0.ParseKind(c.ceiling), z0.ParseKind(g.kind)), z0.ParseKind(gk))
+	kind := z0.NarrowKind(z0.NarrowKind(z0.ParseKind(c.ceiling), z0.ParseKind(g.kind)), z0.ParseKind(gk))
 	g.scopes = slices.DeleteFunc(g.scopes, func(s string) bool {
 		return s == keysScope || !slices.Contains(c.scopes, s) || !slices.Contains(m.declaredScopes(), s) || !slices.Contains(strings.Fields(gs), s)
 	})

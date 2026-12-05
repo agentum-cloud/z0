@@ -36,7 +36,7 @@ type consentAsker interface {
 type allowedConsent struct{}
 
 func (allowedConsent) MayConsent(ctx context.Context, bs bsession, c client, scopes, audience []string) (bool, error) {
-	who := z0.Principal{Actor: bs.actor, Kind: meet(bs.kind, z0.ParseKind(c.ceiling)), Claims: bs.claims()}
+	who := z0.Principal{Actor: bs.actor, Kind: z0.NarrowKind(bs.kind, z0.ParseKind(c.ceiling)), Claims: bs.claims()}
 	rec := map[string]any{"actor": bs.actor, "client_id": c.id, "scopes": strings.Join(scopes, " "), "audience": strings.Join(audience, " ")}
 	switch err := z0.Allowed(ctx, z0.Request{Resource: "oauth_grant", Op: z0.OpCreate, New: rec}, who); {
 	case err == nil:
