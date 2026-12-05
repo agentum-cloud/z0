@@ -4,11 +4,11 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"log"
 	"net/smtp"
 	"os"
-	"slices"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -33,64 +33,23 @@ type Note struct{ z0.Schema }
 // Fields lists the fields of a note.
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(1000)} }
 
-// Policy: the scope notes:read for a get and a list, notes:write for the rest (z0 never checks a scope itself), and only your own notes.
-// A login has every scope; a key has the ones it was made with.
-func (Note) Policy() z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		p, ok := z0.PrincipalFrom(ctx) // none on stdio: deny
-		if !ok || req.Actor == "" {
-			return z0.Deny(), nil
-		}
-		need := "notes:write"
-		if req.Op == z0.OpGet || req.Op == z0.OpList {
-			need = "notes:read"
-		}
-		if !slices.Contains(p.Scopes, need) {
-			return z0.Decision{}, z0.InsufficientScope(need)
-		}
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
-}
-
-// rules is what this app says about the module's two resources, as code (an app that wires contrib/policy says it as rows, rows of api_key
-// and owner-only rows of user; the module has no rule of its own, so without these two the users and the keys are closed): a user reads their own record
-// and nothing else; a user reads and lists their own keys and, with the scope identity:keys, renames or deletes one; the API makes none
-// (POST /auth/keys does, and asks this rule through a dry run of a create: a person's access token may make a key).
-func rules(resource string) z0.Rule {
-	switch resource {
-	case "user":
-		return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-			if req.Op == z0.OpGet && req.Actor != "" {
-				return z0.Allow(z0.Eq("id", req.Actor)), nil
-			}
-			return z0.Deny(), nil
-		}
-	case "api_key":
-		return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-			p, ok := z0.PrincipalFrom(ctx)
-			switch {
-			case req.Actor == "":
-				return z0.Deny(), nil
-			case req.Op == z0.OpGet || req.Op == z0.OpList:
-				return z0.Allow(z0.Eq("actor", req.Actor)), nil
-			case req.Op == z0.OpUpdate || req.Op == z0.OpPatch || req.Op == z0.OpDelete:
-				if !ok || !slices.Contains(p.Scopes, "identity:keys") {
-					return z0.Decision{}, z0.InsufficientScope("identity:keys")
-				}
-				return z0.Allow(z0.Eq("actor", req.Actor)), nil
-			case req.Op == z0.OpCreate && req.Kind == z0.KindPerson && req.Via == "" && p.Claims["token_kind"] == "access":
-				return z0.Allow(), nil
-			}
-			return z0.Deny(), nil
-		}
-	}
-	return nil
-}
+// seed is who may do what, as permission tables (seed.json; the module has no rule of its own, so without its tables the users and the
+// keys are closed): a note needs the scope notes:read for a get and a list, notes:write for the rest, and is only your own (a login has
+// every scope; a key has the ones it was made with); a user reads their own record and nothing else; a user reads and lists their own
+// keys and, with the scope identity:keys, renames or deletes one; the API makes none (POST /auth/keys does, and asks the table of
+// api_key through a create: a person's own access token may make a key).
+//
+//go:embed seed.json
+var seed []byte
 
 func main() {
 	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}}
+	tables := []z0.Option{
+		z0.WithDecisionTables(nil, "notes:write", "identity:keys"), // scopes no operation names, so a row may test them
+		z0.WithSeed(seed),
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
-		z0.Run(schemas) // they read the declarations only, and identity.New needs the tables they are about to make
+		z0.Run(schemas, tables...) // they read the declarations only, and identity.New needs the tables they are about to make
 		return
 	}
 	resource := env("Z0_RESOURCE", "http://localhost:8080") // the address clients use: the audience of the tokens
@@ -109,9 +68,8 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	z0.Run(schemas, append(id.Options(),
+	z0.Run(schemas, append(append(id.Options(), tables...),
 		z0.WithPool(pool),
-		z0.WithRules(rules),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),
 	)...)
 }

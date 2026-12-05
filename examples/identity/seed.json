@@ -1,0 +1,97 @@
+[
+  {
+    "name": "notes",
+    "resource": "note",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "read-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "$request.scopes", "has": "notes:read"},
+            {"field": "created_by", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "create",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$actor.present", "eq": true},
+            {"field": "$request.scopes", "has": "notes:write"}
+          ]}
+        },
+        {
+          "key": "write-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["update", "patch", "delete", "restore"]},
+            {"field": "$request.scopes", "has": "notes:write"},
+            {"field": "created_by", "eq": {"ref": "$actor.id"}}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "users",
+    "resource": "user",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "own-record",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "get"},
+            {"field": "id", "eq": {"ref": "$actor.id"}}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "api-keys",
+    "resource": "api_key",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "own-read",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "actor", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "own-change",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["update", "patch", "delete"]},
+            {"field": "$request.scopes", "has": "identity:keys"},
+            {"field": "actor", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "person-mints",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "$actor.direct", "eq": true},
+            {"field": "$request.token", "eq": "access"}
+          ]}
+        }
+      ]
+    }
+  }
+]
