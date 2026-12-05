@@ -138,7 +138,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
-	if c.rules == nil { // before the judge wraps every resource: the ones with no Policy are closed until a table is in force
+	if c.rules == nil && !c.decisionsGiven { // before the judge wraps every resource: with no Policy and no table seeded, closed
 		closedNote(rs, stderr)
 	}
 	rs = c.judged(rs)

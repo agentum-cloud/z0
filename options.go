@@ -84,7 +84,7 @@ func (c config) extra(rs []model.Resource) []model.Table {
 	if len(c.handlers) > 0 {
 		ts = append(ts, model.OutboxTable)
 	}
-	if _, ok := c.settingsResource(rs); ok || c.force != nil {
+	if _, ok := c.settingsResource(rs); ok || c.force != nil || c.decisionsGiven { // WithDecisionTables gives force-activate
 		ts = append(ts, model.OperatorLogTable)
 	}
 	if model.HasFile(rs) {
