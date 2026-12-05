@@ -31,7 +31,7 @@ const (
 	MaxArray      = 256       // the most elements of a list read: an in holds 200, a group 64
 	MaxStringLen  = 1024      // the most bytes of a string value or a name
 	MaxNumberLen  = 1000      // the most bytes of a number as written (numeric holds 1,000 digits)
-	maxFaults     = 100       // faults one document reports
+	MaxFaults     = 100       // faults one document reports
 	maxPointerLen = 1024      // the most bytes of a pointer in a fault
 	maxTokenLen   = 256       // the most bytes of one member name in a pointer
 )
@@ -118,7 +118,7 @@ type faults struct {
 func (f *faults) push(name string) { f.path = append(f.path, seg{name: name, key: true}) }
 func (f *faults) pushIdx(i int)    { f.path = append(f.path, seg{idx: i}) }
 func (f *faults) pop()             { f.path = f.path[:len(f.path)-1] }
-func (f *faults) full() bool       { return len(f.list) >= maxFaults }
+func (f *faults) full() bool       { return len(f.list) >= MaxFaults }
 
 var pointerEscape = strings.NewReplacer("~", "~0", "/", "~1")
 

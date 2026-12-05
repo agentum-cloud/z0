@@ -102,11 +102,18 @@ func FactsOf(req model.Request, cr Credential) Facts {
 	return f
 }
 
-// stamps are what z0 sets itself on a record: a write never changes them by choosing, and no row names them.
-var stamps = []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via", "deleted_at", "deleted_by"}
+// isSystem says name is a system field (model.SystemFields): z0 sets it itself, a write never changes it by choosing, and no row names it.
+func isSystem(name string) bool {
+	for _, s := range model.SystemFields {
+		if s.Name == name {
+			return true
+		}
+	}
+	return false
+}
 
 func (f *Facts) addChanged(name string, req model.Request) {
-	if slices.Contains(stamps, name) {
+	if isSystem(name) {
 		return
 	}
 	if !reflect.DeepEqual(req.Old[name], req.New[name]) {
@@ -174,8 +181,8 @@ func inHand(env condition.Env, res model.Resource, rec map[string]any) {
 }
 
 // withRelated adds the declared fields of every resource the inputs aggregate.
-func withRelated(env condition.Env, cat App, inputs json.RawMessage) condition.Env {
-	for _, rel := range aggregated(decoded(inputs)) {
+func withRelated(env condition.Env, cat App, inputs []condition.Input) condition.Env {
+	for _, rel := range related(inputs) {
 		env.Slots[condition.ExistsSlot(rel)] = condition.Slot{Fields: FieldsOf(cat.Resources[rel])}
 	}
 	return env
@@ -200,15 +207,16 @@ func (t Table) Eval(cat App, rd model.Reader, req model.Request, cr Credential, 
 		req.At = time.Now()
 	}
 	f := FactsOf(req, cr)
-	env := withRelated(f.env(res), cat, t.Inputs)
-	inHand(env, res, rec)
+	var in []condition.Input
 	if t.Inputs != nil {
-		in, err := condition.ParseInputs(BoundRefs(t.Inputs))
-		if err != nil {
+		var err error
+		if in, err = ParseInputs(t.Inputs); err != nil {
 			return Verdict{}, err
 		}
-		env.Inputs = in
 	}
+	env := withRelated(f.env(res), cat, in)
+	env.Inputs = in
+	inHand(env, res, rec)
 	s, err := sortRows(t.Rows, func(r Row) (model.Tri, error) { return rowTri(env, r.When, res.Name, rec, rd) })
 	if err != nil {
 		return Verdict{}, err
@@ -270,7 +278,7 @@ func rowTri(env condition.Env, when json.RawMessage, resource string, rec map[st
 	if when == nil {
 		return model.TriTrue, nil
 	}
-	cond, err := condition.ParseNode(BoundRefs(when))
+	cond, err := parseWhen(when)
 	if err != nil {
 		return model.TriUnknown, err
 	}

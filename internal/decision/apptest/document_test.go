@@ -187,7 +187,7 @@ func TestDocumentBoundsAreRefusedAtSave(t *testing.T) {
 	// 20 rows of an all of the kind (unknown at save: NULL) and an any of 30 atoms: 1 + 20*33 = 661 conditions for get, past 327
 	wide := `{"key":"r%d","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},` + rushAny(30) + `]},"then":{"effect":"allow"}}`
 	refused(t, golden(n(20, wide)), cat, decision.FaultTooMany, "/rows")
-	refused(t, replace(`"key":"own"`, `"key":"`+strings.Repeat("x", decision.MaxDocument)+`"`), cat, decision.FaultTooLong, "")
+	refused(t, replace(`"key":"own"`, `"key":"`+strings.Repeat("x", condition.MaxBytes)+`"`), cat, decision.FaultTooLong, "")
 }
 
 // Vault is a resource with a Secret field and a JSON field: a row may test neither.
@@ -267,15 +267,15 @@ func TestDocumentTheListOfFaultsIsBounded(t *testing.T) {
 	}
 	err := checkOnly(catalogue(t), "order", golden("["+strings.Join(rs, ",")+"]"))
 	var pe *condition.Error
-	if !errors.As(err, &pe) || len(pe.Faults) != decision.MaxFaults+1 || pe.Faults[decision.MaxFaults].Code != decision.FaultTooManyFaults {
-		t.Fatalf("%d faults, want %d and the marker: %v", len(pe.Faults), decision.MaxFaults+1, err)
+	if !errors.As(err, &pe) || len(pe.Faults) != condition.MaxFaults+1 || pe.Faults[condition.MaxFaults].Code != decision.FaultTooManyFaults {
+		t.Fatalf("%d faults, want %d and the marker: %v", len(pe.Faults), condition.MaxFaults+1, err)
 	}
 	var many []string
 	for range 4000 { // 130,000 faults of one flat array used to be listed whole
 		many = append(many, `{"x":1}`)
 	}
 	err = checkOnly(catalogue(t), "order", golden("["+strings.Join(many, ",")+"]"))
-	if !errors.As(err, &pe) || len(pe.Faults) > decision.MaxFaults+1 {
+	if !errors.As(err, &pe) || len(pe.Faults) > condition.MaxFaults+1 {
 		t.Fatalf("%d faults", len(pe.Faults))
 	}
 }

@@ -4,6 +4,7 @@
 package apptest
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -14,7 +15,12 @@ import (
 // document's to say.
 func TestTheBoundNameOfTheHandlerReference(t *testing.T) {
 	in := []byte(`[{"name":"n","value":{"count":{"resource":"item","where":{"field":"owner","eq":{"ref":"$request.handler"}}}}}]`)
-	if got := string(decision.BoundRefs(in)); !strings.Contains(got, `"$request.handler_ref"`) || strings.Contains(got, `"$request.handler"`) {
+	bound, err := decision.ParseInputs(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(bound)
+	if got := string(b); !strings.Contains(got, `"$request.handler_ref"`) || strings.Contains(got, `"$request.handler"`) {
 		t.Errorf("an aggregate's where keeps the reference: %s", got)
 	}
 	cat := itemCatalogue(t)

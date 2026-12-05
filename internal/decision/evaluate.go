@@ -330,7 +330,7 @@ func (j *Judge) stored(e *Evaluator, ev *Evaluation, resource string) []map[stri
 func (e *Evaluator) known(ev *Evaluation) bool {
 	for _, rec := range []map[string]any{ev.body.Record, ev.body.Old, ev.body.New} {
 		for k := range rec {
-			if _, ok := e.res.Field(k); !ok && !slices.Contains(stamps, k) && !strings.HasPrefix(k, "_") {
+			if _, ok := e.res.Field(k); !ok && !isSystem(k) && !strings.HasPrefix(k, "_") {
 				ev.bad("%q is not a field of %s", k, e.res.Name)
 				return false
 			}
@@ -408,7 +408,7 @@ func (e *Evaluator) inputs(ev *Evaluation) bool {
 	}
 	b, err := json.Marshal(list)
 	if err == nil {
-		e.computed, err = condition.ParseInputs(BoundRefs(b))
+		e.computed, err = ParseInputs(b)
 	}
 	if err != nil { // the table was checked: only a literal of the caller's can fail
 		ev.bad("%v", err)
@@ -470,10 +470,11 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 func (e *Evaluator) readerOf(name string) string {
 	for _, r := range e.t.Rows {
 		found := false
-		atoms(decoded(r.When), func(a map[string]any) {
-			b, _ := json.Marshal(a)
-			found = found || strings.Contains(string(b), `"$input.`+name+`"`)
-		})
+		if r.When != nil {
+			n, _ := condition.ParseNode(r.When) // checked
+			n.Atoms(func(a *condition.Node) { found = found || a.Field == "$input."+name })
+			n.EachValue(func(v *condition.Value) { found = found || v.Kind == condition.Ref && v.RefText() == "$input."+name })
+		}
 		if found {
 			return r.Key
 		}
@@ -567,7 +568,7 @@ func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
 	if e.slot != nil {
 		env.Slots["input"] = *e.slot
 	} else {
-		env = withRelated(env, e.cat, e.t.Inputs)
+		env = withRelated(env, e.cat, e.computed)
 		env.Inputs = e.computed
 	}
 	return rowTri(env, e.given(r.When), e.anchor, anchor, e.rd)

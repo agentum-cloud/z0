@@ -14,8 +14,16 @@ import (
 
 // checkTable is the check of the inputs and the rows of one table of res.
 func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
-	env := withRelated(Facts{}.env(res), cat, t.Inputs)
-	for _, rel := range aggregated(decoded(t.Inputs)) {
+	var inputs []condition.Input
+	if t.Inputs != nil {
+		var err error
+		if inputs, err = condition.ParseInputs(t.Inputs); err != nil {
+			conditionFaults(f, tp+"/inputs", err)
+			return
+		}
+	}
+	env := withRelated(Facts{}.env(res), cat, inputs)
+	for _, rel := range related(inputs) {
 		if _, ok := cat.Resources[rel]; !ok {
 			f.add(tp+"/inputs", FaultUnknownName, "the app has no resource %q to read", rel)
 		}
@@ -25,14 +33,10 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 		decl[name] = s.Fields
 	}
 	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi condition.Field) bool { return fi.Name == handlerRef })
-	var inputs []condition.Input
 	if t.Inputs != nil {
-		var err error
-		if inputs, err = condition.ParseInputs(t.Inputs); err == nil {
-			var probe condition.Node // the inputs are checked once, with a condition that reads none of them
-			if probe, err = condition.ParseNode([]byte(`{"field":"$request.action","eq":"get"}`)); err == nil {
-				err = probe.Check(decl, inputs...)
-			}
+		probe, err := condition.ParseNode([]byte(`{"field":"$request.action","eq":"get"}`)) // the inputs are checked once, with a condition that reads none of them
+		if err == nil {
+			err = probe.Check(decl, inputs...)
 		}
 		if err != nil {
 			conditionFaults(f, tp+"/inputs", err)
@@ -42,7 +46,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	for j, r := range t.Rows {
 		rp := fmt.Sprintf("%s/rows/%d", tp, j)
 		for k, name := range r.Then.Fields {
-			if fl, ok := res.Field(name); !ok || fl.Secret || slices.Contains(stamps, name) {
+			if fl, ok := res.Field(name); !ok || fl.Secret || isSystem(name) {
 				f.add(fmt.Sprintf("%s/then/fields/%d", rp, k), FaultUnknownName, "%q is no field of %s a patch may set", name, t.Resource)
 			}
 		}
@@ -56,21 +60,21 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 		if err != nil {
 			conditionFaults(f, rp+"/when", err)
 		}
-		atoms(decoded(r.When), func(a map[string]any) { checkAtom(f, cat, res, a, rp+"/when") })
+		c.Atoms(func(a *condition.Node) { checkAtom(f, cat, res, *a, rp+"/when") })
 	}
 }
 
 // checkAtom is what the shared check does not know: the closed domains and names of the app. A name outside them would leave a deny row
 // that never fires.
-func checkAtom(f *faults, cat App, res model.Resource, a map[string]any, ptr string) {
-	if _, ok := a["exists"]; ok {
-		f.add(ptr, FaultBadValue, "a row reads no other record: read it in an input")
-		return
+func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr string) {
+	field := a.Field
+	refs := []string{field}
+	for _, v := range a.Vals {
+		if v.Kind == condition.Ref {
+			refs = append(refs, v.RefText())
+		}
 	}
-	field, _ := a["field"].(string)
-	op, val := operator(a)
-	refs, _ := refsOf(val)
-	if !res.Writers && slices.Contains(append(refs, field), "$request.writers") {
+	if !res.Writers && slices.Contains(refs, "$request.writers") {
 		f.add(ptr, FaultUnknownName, "%s keeps no writers", res.Name)
 	}
 	var domain []string
@@ -92,17 +96,13 @@ func checkAtom(f *faults, cat App, res model.Resource, a map[string]any, ptr str
 	if domain == nil && field != "$request.scopes" {
 		return
 	}
-	vals, ok := val.([]any)
-	if !ok {
-		vals = []any{val}
-	}
-	for _, v := range vals {
-		if s, ok := v.(string); ok && !slices.Contains(domain, s) {
+	for _, v := range a.Vals {
+		if v.Kind == condition.Literal && v.Str && !slices.Contains(domain, v.Text) {
 			code := FaultBadValue
-			if op == "has" || op == "lacks" { // a scope is a name of the app
+			if a.Op == "has" || a.Op == "lacks" { // a scope is a name of the app
 				code = FaultUnknownName
 			}
-			f.add(ptr, code, "%q is no value of %s (%s)", s, field, strings.Join(domain, ", "))
+			f.add(ptr, code, "%q is no value of %s (%s)", v.Text, field, strings.Join(domain, ", "))
 		}
 	}
 }

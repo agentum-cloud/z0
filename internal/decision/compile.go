@@ -4,7 +4,6 @@
 package decision
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"sort"
@@ -25,14 +24,12 @@ type Plan struct {
 	Closed string // why the resource answers Deny to every request
 }
 
-// planRow is a row as parsed once: its condition (none: every request), the same decoded, and the inputs of its table.
+// planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
 type planRow struct {
 	key    string
 	then   Then
 	when   *condition.Node
-	tree   any
 	inputs []condition.Input
-	raw    json.RawMessage // the inputs
 }
 
 // Compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
@@ -150,7 +147,7 @@ func (p *Plan) Worst(action string) (nodes, aggs int, err error) {
 
 // bind is the condition of the row r bound in env, with the inputs of its table.
 func (p *Plan) bind(env condition.Env, r *planRow) (model.Cond, error) {
-	env = withRelated(env, p.cat, r.raw)
+	env = withRelated(env, p.cat, r.inputs)
 	env.Inputs = r.inputs
 	return r.when.Bind(env)
 }
@@ -226,18 +223,16 @@ func permitted(as []match, changed []string) (f model.Cond, always, ok bool) {
 
 // certain walks the condition of a row knowing the request only. An atom the request does not decide counts as holding unless fires is
 // asked: a deny row fires for sure only through atoms that are known and not false, an allow row may match unless one is known false or NULL.
-func (p *Plan) certain(f Facts, r planRow, tree any, fires bool) bool {
-	if tree == nil {
+func (p *Plan) certain(f Facts, n *condition.Node, fires bool) bool {
+	switch {
+	case n == nil:
 		return true // no condition
+	case n.Op == model.All:
+		return !slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return !p.certain(f, &k, fires) })
+	case n.Op == model.Any:
+		return slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return p.certain(f, &k, fires) })
 	}
-	n, _ := tree.(map[string]any)
-	if kids, ok := n["all"].([]any); ok {
-		return !slices.ContainsFunc(kids, func(k any) bool { return !p.certain(f, r, k, fires) })
-	}
-	if kids, ok := n["any"].([]any); ok {
-		return slices.ContainsFunc(kids, func(k any) bool { return p.certain(f, r, k, fires) })
-	}
-	v, known := p.known(f, n)
+	v, known := p.known(f, *n)
 	if !known {
 		return !fires
 	}
@@ -262,7 +257,7 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 			m.always = constantly && (v == model.TriTrue || v == model.TriUnknown && r.then.Effect == deny)
 			// never TRUE for this request: a constant that is not always, or an allow row with a NULL or FALSE atom of the request alone
 			// (the binder does not fold an all[] that holds a NULL)
-			if constantly && !m.always || !constantly && r.then.Effect == allow && !p.certain(fa, *r, r.tree, false) {
+			if constantly && !m.always || !constantly && r.then.Effect == allow && !p.certain(fa, r.when, false) {
 				continue
 			}
 		}
@@ -309,14 +304,14 @@ func (p *Plan) parse(t Table) error {
 	var inputs []condition.Input
 	if t.Inputs != nil {
 		var err error
-		if inputs, err = condition.ParseInputs(BoundRefs(t.Inputs)); err != nil {
+		if inputs, err = ParseInputs(t.Inputs); err != nil {
 			return err
 		}
 	}
 	for _, r := range t.Rows {
-		row := planRow{key: r.Key, then: r.Then, inputs: inputs, raw: t.Inputs, tree: decoded(r.When)}
+		row := planRow{key: r.Key, then: r.Then, inputs: inputs}
 		if r.When != nil {
-			c, err := condition.ParseNode(BoundRefs(r.When))
+			c, err := parseWhen(r.When)
 			if err != nil {
 				return err
 			}
@@ -329,33 +324,22 @@ func (p *Plan) parse(t Table) error {
 
 // known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, internal, the handler or the
 // actor and its chain, against literals or references that are not NULL. ok is false for another one.
-func (p *Plan) known(f Facts, atom map[string]any) (v model.Tri, ok bool) {
+func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
 	env := f.env(p.res)
-	have := func(ref string) bool {
-		slot, name, _ := strings.Cut(strings.TrimPrefix(ref, "$"), ".")
-		return (slot == "request" || slot == "actor") && env.Slots[slot].Rec[name] != nil
-	}
-	field, _ := atom["field"].(string)
-	slot, name, _ := strings.Cut(strings.TrimPrefix(field, "$"), ".")
-	if !strings.HasPrefix(field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, name)) {
+	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
+	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "internal", "handler", "token"}, name)) {
 		return model.TriUnknown, false
 	}
-	b, err := json.Marshal(atom)
-	if err != nil {
-		return model.TriUnknown, false
+	for _, x := range atom.Vals {
+		slot, name, _ := strings.Cut(strings.TrimPrefix(x.RefText(), "$"), ".")
+		switch {
+		case x.Kind == condition.Ref && ((slot != "request" && slot != "actor") || env.Slots[slot].Rec[name] == nil):
+			return model.TriUnknown, false // a reference the request leaves NULL, or to the record or an input
+		case x.Kind != condition.Ref && x.Kind != condition.Literal && x.Kind != condition.Nil:
+			return model.TriUnknown, false // computed: an arithmetic, an offset of now
+		}
 	}
-	b = BoundRefs(b)
-	bound, _ := decoded(b).(map[string]any)
-	_, val := operator(bound)
-	refs, computed := refsOf(val)
-	if computed || slices.ContainsFunc(refs, func(r string) bool { return !have(r) }) {
-		return model.TriUnknown, false
-	}
-	cond, err := condition.ParseNode(b)
-	if err != nil {
-		return model.TriUnknown, false
-	}
-	fl, err := cond.Bind(env)
+	fl, err := atom.Bind(env)
 	if err != nil {
 		return model.TriUnknown, false
 	}

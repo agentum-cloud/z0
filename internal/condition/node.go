@@ -63,6 +63,39 @@ type Node struct {
 	Subs  []Node
 }
 
+// Atoms calls fn for every atom of the condition, in order; the where of a read is not walked (its atoms test another record).
+func (n *Node) Atoms(fn func(atom *Node)) {
+	if n.Op != model.All && n.Op != model.Any {
+		fn(n)
+		return
+	}
+	for i := range n.Subs {
+		n.Subs[i].Atoms(fn)
+	}
+}
+
+// EachValue calls fn for every value of the condition: those of its atoms, and inside them the operands of an arithmetic and of a path and
+// the values of the where of a read.
+func (n *Node) EachValue(fn func(*Value)) {
+	for i := range n.Subs {
+		n.Subs[i].EachValue(fn)
+	}
+	for i := range n.Vals {
+		n.Vals[i].Each(fn)
+	}
+}
+
+// Each calls fn for v, then for every value inside it, as EachValue.
+func (v *Value) Each(fn func(*Value)) {
+	fn(v)
+	for i := range v.Args {
+		v.Args[i].Each(fn)
+	}
+	if v.Where != nil {
+		v.Where.EachValue(fn)
+	}
+}
+
 // The operators of a set, which only a slot holds ($request.writers): no filter of a Store has them.
 const (
 	has   = model.Cmp("has")

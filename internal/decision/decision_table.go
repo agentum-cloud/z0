@@ -13,9 +13,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// MaxDocument is the largest table, in bytes: one compile, one cache entry.
-const MaxDocument = 256 << 10
-
 // MaxRows is the most rows of a table. A table over it is refused when it is saved.
 const MaxRows = 64
 
@@ -71,9 +68,9 @@ var zeros = map[string]any{"int": 0, "decimal": 0, "string": "", "bool": false}
 // resource, or with resource "" a value table. Every fault is in the *[condition.Error].
 func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, error) {
 	var t DecisionTable
-	if len(data) > MaxDocument {
+	if len(data) > condition.MaxBytes { // the largest table: one compile, one cache entry
 		var f faults
-		f.add("", FaultTooLong, "a table is at most %d bytes, this has %d", MaxDocument, len(data))
+		f.add("", FaultTooLong, "a table is at most %d bytes, this has %d", condition.MaxBytes, len(data))
 		return t, f.err()
 	}
 	root, read, ok := condition.Read(data)

@@ -24,18 +24,15 @@ const (
 	FaultTooManyFaults = "too_many_faults"
 )
 
-// MaxFaults is how many faults a table's *condition.Error lists: a table with more has the last one say so, and nothing further is kept.
-const MaxFaults = 100
-
-// faults are the faults of one table, each at its JSON Pointer.
+// faults are the faults of one table, each at its JSON Pointer: at most condition.MaxFaults, then one that says so, and nothing further.
 type faults []condition.Fault
 
 func (f *faults) add(ptr, code, format string, args ...any) {
 	switch n := len(*f); {
-	case n < MaxFaults:
+	case n < condition.MaxFaults:
 		*f = append(*f, condition.Fault{Field: ptr, Code: code, Detail: fmt.Sprintf(format, args...)})
-	case n == MaxFaults:
-		*f = append(*f, condition.Fault{Code: FaultTooManyFaults, Detail: fmt.Sprintf("more than %d faults: the rest are not listed", MaxFaults)})
+	case n == condition.MaxFaults:
+		*f = append(*f, condition.Fault{Code: FaultTooManyFaults, Detail: fmt.Sprintf("more than %d faults: the rest are not listed", condition.MaxFaults)})
 	}
 }
 

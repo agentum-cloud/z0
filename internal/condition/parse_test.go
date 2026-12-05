@@ -264,7 +264,7 @@ func TestHostileDocuments(t *testing.T) {
 	}
 	members := `{` + strings.Repeat(`"k":1,`, 50000) + `"field":"a","eq":1}`
 	got := faultsOf(parseErr(members))
-	if len(got) > maxFaults || len(got) == 0 {
+	if len(got) > MaxFaults || len(got) == 0 {
 		t.Errorf("a repeated member: %d faults", len(got))
 	}
 	// a list holds MaxIn conditions at most, so the nodes past the bound are in two of them
@@ -278,7 +278,7 @@ func TestHostileDocuments(t *testing.T) {
 	}
 	// every fault list is capped
 	many2 := `{"all":[` + strings.Repeat(`{"x":1},`, 60) + `{"x":1}]}`
-	if got := faultsOf(parseErr(many2)); len(got) > maxFaults {
+	if got := faultsOf(parseErr(many2)); len(got) > MaxFaults {
 		t.Errorf("faults not capped: %d", len(got))
 	}
 }

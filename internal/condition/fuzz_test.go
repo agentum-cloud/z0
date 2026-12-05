@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-// checkFaults: an error of a parse is an *Error with one to maxFaults faults, each with a code and a detail, and a pointer that is "" or
+// checkFaults: an error of a parse is an *Error with one to MaxFaults faults, each with a code and a detail, and a pointer that is "" or
 // starts with / and is at most maxPointerLen bytes.
 func checkFaults(t *testing.T, data []byte, err error) {
 	t.Helper()
 	e, ok := err.(*Error)
-	if !ok || len(e.Faults) == 0 || len(e.Faults) > maxFaults {
+	if !ok || len(e.Faults) == 0 || len(e.Faults) > MaxFaults {
 		t.Fatalf("%q: error %#v", data, err)
 	}
 	for _, f := range e.Faults {

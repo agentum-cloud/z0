@@ -144,36 +144,43 @@ func decoded(raw json.RawMessage) (v any) {
 // it ([checkDecl] leaves it out).
 const handlerRef = "handler_ref"
 
-// BoundRefs rewrites the references to $request.handler of a condition or of inputs to [handlerRef]; whatever is parsed to be bound passes it.
-func BoundRefs(raw json.RawMessage) json.RawMessage {
-	found := false
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case []any:
-			for _, e := range x {
-				walk(e)
-			}
-		case map[string]any:
-			if x["ref"] == "$request.handler" {
-				x["ref"], found = "$request."+handlerRef, true
-				return
-			}
-			for _, e := range x {
-				walk(e)
-			}
-		}
+// boundRef rewrites a reference to $request.handler to [handlerRef]: whatever is parsed to be bound passes every value through it.
+func boundRef(v *condition.Value) {
+	if v.Kind == condition.Ref && v.Slot == "request" && v.Field == "handler" {
+		v.Field = handlerRef
 	}
-	v := decoded(raw)
-	walk(v)
-	if !found {
-		return raw
+}
+
+// parseWhen is the condition of a row, parsed to be bound.
+func parseWhen(raw json.RawMessage) (condition.Node, error) {
+	n, err := condition.ParseNode(raw)
+	n.EachValue(boundRef)
+	return n, err
+}
+
+// ParseInputs is the inputs of a table, parsed to be bound.
+func ParseInputs(raw json.RawMessage) ([]condition.Input, error) {
+	in, err := condition.ParseInputs(raw)
+	for i := range in {
+		in[i].Value.Each(boundRef)
 	}
-	b, _ := json.Marshal(v) // a decoded value marshals
-	return b
+	return in, err
+}
+
+// related lists the resources the reads of the inputs read: the aggregates and the two lists.
+func related(in []condition.Input) (out []string) {
+	for i := range in {
+		in[i].Value.Each(func(v *condition.Value) {
+			if v.Kind == condition.Aggregate || v.Kind == condition.Values || v.Kind == condition.Path {
+				out = append(out, v.Resource)
+			}
+		})
+	}
+	return out
 }
 
 // atoms calls fn for every atom of a decoded condition; a node that is neither an all nor an any is one.
+// ponytail: the value table's evaluator (evaluate.go) still walks decoded JSON; the permission path walks condition.Node.
 func atoms(v any, fn func(atom map[string]any)) {
 	n, _ := v.(map[string]any)
 	if n == nil {
@@ -188,54 +195,4 @@ func atoms(v any, fn func(atom map[string]any)) {
 		}
 	}
 	fn(n)
-}
-
-// operator is the operator and the value of an atom.
-func operator(atom map[string]any) (string, any) {
-	for k, v := range atom {
-		if k != "field" {
-			return k, v
-		}
-	}
-	return "", nil
-}
-
-// refsOf lists the references and says whether v computes something (arithmetic, an offset of now, an aggregate).
-func refsOf(v any) (refs []string, computed bool) {
-	switch x := v.(type) {
-	case []any:
-		for _, e := range x {
-			r, c := refsOf(e)
-			refs, computed = append(refs, r...), computed || c
-		}
-	case map[string]any:
-		if r, ok := x["ref"].(string); ok {
-			return []string{r}, false
-		}
-		return nil, true
-	}
-	return refs, computed
-}
-
-// aggregates are the members of an input that read other records: the aggregates and the two lists.
-var aggregates = []string{"count", "sum", "min", "max", "mean", "median", "values", "path"}
-
-// aggregated lists the resources the aggregates and the lists of decoded inputs read.
-func aggregated(v any) (out []string) {
-	switch x := v.(type) {
-	case []any:
-		for _, e := range x {
-			out = append(out, aggregated(e)...)
-		}
-	case map[string]any:
-		for k, e := range x {
-			if m, ok := e.(map[string]any); ok && slices.Contains(aggregates, k) {
-				if r, ok := m["resource"].(string); ok {
-					out = append(out, r)
-				}
-			}
-			out = append(out, aggregated(e)...)
-		}
-	}
-	return out
 }
