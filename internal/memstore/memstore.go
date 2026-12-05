@@ -284,26 +284,48 @@ func (tx *memTx) Members(e *model.Expr) ([]any, bool, error) {
 		}
 		return out, true, nil
 	case model.ExprPath:
-		return tx.path(t, e)
+		out, d, ok, err := tx.path(t, e)
+		return out, ok && d <= tx.k(), err
 	}
 	return nil, false, fmt.Errorf("memstore: %q is not a list", e.Op)
 }
 
-// path is the from of e and every ancestor of it, or every descendant when e.Down. It walks in rounds: an id first found K steps from the
-// start is the last, and one found at step K + 1 makes the list not computable (Path.pathK); a cycle stops. A self edge walks every
-// row, deleted ones too; a join resource (e.Key) the live link rows only.
-func (tx *memTx) path(t *memTable, e *model.Expr) ([]any, bool, error) {
+func (tx *memTx) Depth(e *model.Expr) (int, error) {
+	t, err := tx.s.table(e.Resource)
+	if err != nil {
+		return 0, err
+	}
+	if e.Op != model.ExprPath {
+		return 0, fmt.Errorf("memstore: %q is not a path", e.Op)
+	}
+	_, d, _, err := tx.path(t, e)
+	return d, err
+}
+
+// k is K, the most steps a path walks.
+func (tx *memTx) k() int {
+	if tx.s.depth != nil {
+		return tx.s.depth(tx.ctx)
+	}
+	return model.DefaultPathDepth
+}
+
+// path is the from of e and every ancestor of it, or every descendant when e.Down, and d the last round that found an id. It walks in
+// rounds: an id first found K steps from the start is the last, and one found at step K + 1 ends the walk with d = K + 1, the list not
+// computable (Path.pathK); a cycle stops. A self edge walks every row, deleted ones too; a join resource (e.Key) the live link rows only.
+// ok is false when the seeds cannot be computed.
+func (tx *memTx) path(t *memTable, e *model.Expr) (out []any, d int, ok bool, err error) {
 	var queue []any
 	if from := e.Args[0]; from.IsList() {
 		seeds, ok, err := tx.Members(from)
 		if err != nil || !ok {
-			return nil, false, err
+			return nil, 0, false, err
 		}
 		queue = seeds
 	} else {
 		v, ok, err := from.Compute(tx)
 		if err != nil || !ok {
-			return nil, false, err
+			return nil, 0, false, err
 		}
 		if v != nil {
 			queue = []any{v}
@@ -323,11 +345,9 @@ func (tx *memTx) path(t *memTable, e *model.Expr) ([]any, bool, error) {
 			next[c] = append(next[c], p)
 		}
 	}
-	k := model.DefaultPathDepth
-	if tx.s.depth != nil {
-		k = tx.s.depth(tx.ctx)
-	}
-	seen, out := map[any]bool{}, []any{}
+	k := tx.k()
+	seen := map[any]bool{}
+	out = []any{}
 	for _, v := range queue {
 		if !seen[v] {
 			seen[v] = true
@@ -344,12 +364,15 @@ func (tx *memTx) path(t *memTable, e *model.Expr) ([]any, bool, error) {
 				}
 			}
 		}
-		if round == k && len(found) > 0 {
-			return nil, false, nil
+		if len(found) > 0 {
+			d = round + 1
+		}
+		if d > k {
+			return nil, d, true, nil
 		}
 		out, queue = append(out, found...), found
 	}
-	return out, true, nil
+	return out, d, true, nil
 }
 
 func (tx *memTx) List(resource string, q model.Query) ([]model.Record, error) {

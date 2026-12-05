@@ -6,10 +6,13 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 )
@@ -187,4 +190,49 @@ func TestALinkThatPassesThePathDepthIsA422(t *testing.T) {
 
 func TestALinkThatPassesThePathDepthIsA422InPostgreSQL(t *testing.T) {
 	linksPastK(t, pgServer(t, linkSchemas, "2").URL)
+}
+
+// On 5,000 depts and 50,000 random links (K = 64) a link is checked by two level walks, one statement each, that read each link once: it
+// answers in under 50 ms (the Go walk of one List per level took 3 to 5 s), and a link under a chain of 64 is still refused. The fastest
+// of five links is timed, so a pause of the machine does not fail it (each walk reads all 50,000 links: about 20 ms when idle).
+func TestALinkOnADenseGraphIsCheckedFast(t *testing.T) {
+	ts := pgServer(t, linkSchemas, "64")
+	id := func(group, i int) string { return fmt.Sprintf("00000000-0000-4000-%d000-%012d", group, i) }
+	ins := `INSERT INTO %s (id, version, created_at, updated_at%s) SELECT %s, 1, now(), now()%s FROM generate_series(%d, %d) i`
+	uid := func(group, col string) string {
+		return `format('00000000-0000-4000-` + group + `000-%s', lpad((` + col + `)::int::text, 12, '0'))::uuid`
+	}
+	exec(t, os.Getenv("DATABASE_URL"),
+		fmt.Sprintf(ins, "depts", "", uid("8", "i"), "", 1, 5000),
+		fmt.Sprintf(ins, "depts", "", uid("9", "i"), "", 0, 64),
+		`INSERT INTO dept_links (id, version, created_at, updated_at, child_id, parent_id) SELECT gen_random_uuid(), 1, now(), now(), c, p
+		 FROM (SELECT `+uid("8", "(1 + floor(random() * 5000))")+` c, `+uid("8", "(1 + floor(random() * 5000))")+` p
+		       FROM generate_series(1, 50000)) l WHERE c <> p ON CONFLICT DO NOTHING`,
+		fmt.Sprintf(ins, "dept_links", ", child_id, parent_id", "gen_random_uuid()", ", "+uid("9", "i + 1")+", "+uid("9", "i"), 0, 63),
+		`ANALYZE depts, dept_links`)
+	link := func(child, parent string) int {
+		code, _ := send(t, "POST", ts.URL+"/dept_links", `{"child_id":"`+child+`","parent_id":"`+parent+`"}`, "")
+		return code
+	}
+	if code := link(id(8, 1), id(8, 2)); code != 201 { // warms the connection and the plans
+		t.Fatalf("a link on the dense graph: %d", code)
+	}
+	fastest := time.Hour
+	for i := range 5 {
+		start := time.Now()
+		if code := link(id(8, 10+i), id(8, 20+i)); code != 201 {
+			t.Fatalf("a link on the dense graph: %d", code)
+		}
+		fastest = min(fastest, time.Since(start))
+	}
+	t.Logf("the fastest of five links: %v", fastest)
+	if fastest >= 50*time.Millisecond {
+		t.Errorf("the fastest of five links on the dense graph took %v, want under 50 ms", fastest)
+	}
+	if code := link(id(9, 0), id(8, 3)); code != 422 { // c0 has 64 levels below it: 1 + 1 + 64 > 64
+		t.Errorf("a link above a chain of K: %d", code)
+	}
+	if code := link(id(8, 4), id(9, 64)); code != 422 { // 64 levels above c64
+		t.Errorf("a link under a chain of K: %d", code)
+	}
 }

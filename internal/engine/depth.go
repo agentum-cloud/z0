@@ -33,7 +33,11 @@ func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 		if f.Type != model.Ref || f.Target != r.Name || parent == "" || old != nil && old[f.Name] == parent {
 			continue
 		}
-		deep, err := tooDeep(tx, r.Name, f.Name, id, parent, k, old != nil)
+		var down *model.Expr
+		if old != nil {
+			down = pathFrom(r.Name, "", f.Name, id, true)
+		}
+		deep, err := tooDeep(tx, k, pathFrom(r.Name, "", f.Name, parent, false), down)
 		if err != nil {
 			return err
 		}
@@ -51,102 +55,33 @@ func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 		if c == "" || p == "" || old != nil && model.IsLive(old) && old[child] == c && old[parent] == p {
 			continue
 		}
-		up, err := height(tx, walk{r.Name, child, parent, false}, p, k-1)
-		if err == nil && up <= k-1 {
-			var down int
-			down, err = height(tx, walk{r.Name, parent, child, false}, c, k-1-up)
-			up += down
-		}
+		// U over the links from the parent up, H over the links from the child down: the down walk is the up walk with key and edge swapped
+		deep, err := tooDeep(tx, k, pathFrom(r.Name, child, parent, p, false), pathFrom(r.Name, parent, child, c, false))
 		if err != nil {
 			return err
 		}
-		if up > k-1 {
+		if deep {
 			return &model.TooDeep{Field: parent, K: k}
 		}
 	}
 	return nil
 }
 
-// tooDeep says that making parent the value of the edge of record id would pass K; moved is false for a record that is new, with no subtree.
-func tooDeep(tx model.Tx, resource, field, id, parent string, k int, moved bool) (bool, error) {
-	// the walk up from the parent: the store refuses it past K steps, and else its ids are the chain, one for each step (a cycle repeats none)
-	up, ok, err := tx.Members(pathFrom(resource, field, parent, false))
-	if err != nil || !ok {
-		return !ok, err
+// tooDeep says that U + 1 + H passes K, U the levels of the walk up and H of the walk down (nil: a new record, with no subtree). Each is
+// one statement of the level walk, which reads each link once and stops past K (Tx.Depth).
+// ponytail: a walk reads every link within K levels, the whole component of a connected graph (50,000 links: about 20 ms a walk); a table
+// of the closure when a write must not read that much.
+func tooDeep(tx model.Tx, k int, up, down *model.Expr) (bool, error) {
+	u, err := tx.Depth(up)
+	if err != nil || u+1 > k || down == nil {
+		return u+1 > k, err
 	}
-	seen := map[any]bool{}
-	for _, v := range up {
-		seen[v] = true
-	}
-	room := k - len(seen) // H may be this much: U + 1 + H <= K with U = len(seen) - 1
-	if room < 0 {
-		return true, nil
-	}
-	if !moved {
-		return false, nil
-	}
-	h, err := height(tx, walk{resource, field, "id", true}, id, room)
-	return h > room, err
+	h, err := tx.Depth(down)
+	return u+1+h > k, err
 }
 
-func pathFrom(resource, field, from string, down bool) *model.Expr {
-	return &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: resource, Field: field, Down: down,
+// pathFrom is the path of resource from the id from: key is the column of a row's own end ("" for a self edge: id), field the other end.
+func pathFrom(resource, key, field, from string, down bool) *model.Expr {
+	return &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: resource, Key: key, Field: field, Down: down,
 		Args: []*model.Expr{{Op: model.ExprLit, Type: model.Ref, Value: from}}}
-}
-
-// walk is one direction of a walk: a step reads the rows of resource whose match names an id of the level and takes their take.
-type walk struct {
-	resource, match, take string
-	deleted               bool // deleted rows are walked too (a self edge); a join resource walks live rows only
-}
-
-// height is the levels of the walk w from start, at most most + 1: more than most says the walk goes deeper than most. An id is
-// counted at its first level, so a cycle stops.
-func height(tx model.Tx, w walk, start string, most int) (int, error) {
-	seen := map[string]bool{start: true}
-	level := []string{start}
-	for h := 0; h <= most; h++ {
-		next, err := w.next(tx, level, seen)
-		if err != nil || len(next) == 0 {
-			return h, err
-		}
-		level = next
-	}
-	return most + 1, nil
-}
-
-// next is the ids one step from ids that are not in seen yet; they are added to it.
-// ponytail: one read for each level and each MaxLimit of its ids; a table of the closure when a subtree of 100,000 records is moved.
-func (w walk) next(tx model.Tx, ids []string, seen map[string]bool) ([]string, error) {
-	var out []string
-	for len(ids) > 0 {
-		n := min(len(ids), model.MaxLimit)
-		in := make([]any, n)
-		for i, id := range ids[:n] {
-			in[i] = id
-		}
-		ids = ids[n:]
-		q := model.Query{
-			Filters:   []model.Where{{Field: w.match, Type: model.Ref, Cmp: model.In, Value: in}},
-			SortField: "created_at", SortType: model.Time, Limit: model.MaxLimit, IncludeDeleted: w.deleted,
-		}
-		for {
-			rows, err := tx.List(w.resource, q)
-			if err != nil {
-				return nil, err
-			}
-			for _, rec := range rows {
-				if id, _ := rec[w.take].(string); id != "" && !seen[id] {
-					seen[id] = true
-					out = append(out, id)
-				}
-			}
-			if len(rows) < model.MaxLimit {
-				break
-			}
-			last := rows[len(rows)-1]
-			q.After = &model.Position{Value: last["created_at"], ID: last["id"].(string)}
-		}
-	}
-	return out, nil
 }

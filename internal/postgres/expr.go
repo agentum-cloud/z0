@@ -59,6 +59,25 @@ func (t *pgTx) Members(e *model.Expr) ([]any, bool, error) {
 	return cols, true, nil
 }
 
+// Depth asks the database for the round of the walk e that Members reads its members from.
+func (t *pgTx) Depth(e *model.Expr) (int, error) {
+	var args []any
+	l := hoisting(t.s.depth(t.ctx), []model.Where{{Value: e}})
+	if e.Op != model.ExprPath {
+		return 0, fmt.Errorf("postgres: %q is not a path", e.Op)
+	}
+	_, _, from, err := t.s.walk(e, nil, params(&args), l)
+	if err != nil {
+		return 0, err
+	}
+	if err := tooMany(args); err != nil {
+		return 0, err
+	}
+	var d int
+	err = t.q.QueryRow(t.ctx, l.with()+"SELECT (SELECT w.d"+from+")"+l.from(), args...).Scan(&d)
+	return d, err
+}
+
 // exprCond is the SQL of a comparison with an expression on either side; a nil Left tests the column Field of t, named by alias.
 func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg func(any) string, n *laterals, inTree bool) (string, error) {
 	cannot := fmt.Errorf("postgres: cannot filter %q by %q", f.Field, f.Cmp)

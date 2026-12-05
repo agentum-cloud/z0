@@ -141,6 +141,9 @@ type Tx interface {
 	// it; ok is false when it cannot be computed, which is not the empty list. A where is judged as in Aggregate; no NULL is a
 	// member. The order says nothing, and a value may be there twice.
 	Members(e *Expr) (vals []any, ok bool, err error)
+	// Depth is the levels of the walk of the ExprPath e (bound, as in Members): the last round of its level query that met a new id,
+	// 0 when none is met, K + 1 when the walk passes K. A write check reads the levels by it, not the members (Path.levelCTE_agrees).
+	Depth(e *Expr) (int, error)
 	// Insert stores a new record. A Unique clash with a live record, or an id that any record has (a
 	// deleted one too), is a *ConflictError.
 	Insert(resource string, rec Record) error
