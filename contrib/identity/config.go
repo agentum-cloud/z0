@@ -44,14 +44,19 @@ type Config struct {
 // The purposes of a [Message]. A code is for PurposeVerify (the address of a new user, or the new address of a change) and PurposeReset (a
 // forgotten password). The others carry no code: PurposeAccountExists tells the owner of an address that someone signed up with it,
 // PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
-// PurposeFactorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now.
+// PurposeFactorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
+// PurposeFactorRemoved that a second factor was turned on or removed, PurposeRecoveryCodeUsed that one of their recovery codes was spent
+// (NIST SP 800-63B-4 4.1.2.1, 4.2).
 const (
-	PurposeVerify          = "verify"
-	PurposeReset           = "reset"
-	PurposeAccountExists   = "account_exists"
-	PurposePasswordChanged = "password_changed"
-	PurposeEmailChanged    = "email_changed"
-	PurposeFactorLocked    = "factor_locked"
+	PurposeVerify           = "verify"
+	PurposeReset            = "reset"
+	PurposeAccountExists    = "account_exists"
+	PurposePasswordChanged  = "password_changed"
+	PurposeEmailChanged     = "email_changed"
+	PurposeFactorLocked     = "factor_locked"
+	PurposeFactorAdded      = "factor_added"
+	PurposeFactorRemoved    = "factor_removed"
+	PurposeRecoveryCodeUsed = "recovery_code_used"
 )
 
 // Message is what the module hands to the [Sender]: for To, a Purpose and, for a verify or a reset, a Code of identity.otp.digits digits (8) valid for ExpiresIn,

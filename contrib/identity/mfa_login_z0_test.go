@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 type mfaRig struct {
@@ -29,6 +31,9 @@ func enrolledUser(t *testing.T) *mfaRig {
 	<-mails // the mail of the signup
 	r.id, r.login = id, s(tk, "access_token")
 	r.secret, r.codes = r.confirmed(t, r.login)
+	if m := mails.next(t); m.Purpose != identity.PurposeFactorAdded || m.To != r.email || m.Code != "" {
+		t.Fatalf("the notice of the confirm: %q to %q", m.Purpose, m.To)
+	}
 	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
 	return r
 }

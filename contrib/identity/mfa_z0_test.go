@@ -9,6 +9,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
+	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -259,6 +261,58 @@ func TestMFARemove(t *testing.T) {
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[3]+`"}`, 204, "")
 	r.factor(t, tok, "none", 0)
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[4]+`"}`, 403, "invalid_code")
+}
+
+// A recovery code spent, a factor removed and a factor turned on (enrolledUser checks that one) are each told to the person once, with no
+// code (NIST SP 800-63B-4 4.1.2.1, 4.2); a factor removed with a recovery code tells both.
+func TestMFAChangesAreTold(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	told := func(want ...string) {
+		t.Helper()
+		var got []string
+		for range want {
+			m := r.mails.next(t)
+			if m.To != r.email || m.Code != "" {
+				t.Fatalf("a notice %q to %q with a code", m.Purpose, m.To)
+			}
+			got = append(got, m.Purpose)
+		}
+		r.mails.none(t, "one notice each")
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("notices %v, want %v", got, want)
+		}
+	}
+	r.second(t, r.password(t), "recovery_code", r.codes[0], 200)
+	told(identity.PurposeRecoveryCodeUsed)
+	r.remove(t, r.login, r.code(t, r.secret, 0), 204, "")
+	told(identity.PurposeFactorRemoved)
+	_, codes := r.confirmed(t, r.login)
+	told(identity.PurposeFactorAdded)
+	r.call(t, "DELETE", "/auth/mfa", r.login, `{"recovery_code":"`+codes[0]+`"}`, 204, "")
+	told(identity.PurposeFactorRemoved, identity.PurposeRecoveryCodeUsed)
+}
+
+// A Sender that fails undoes nothing: the factor is turned on and removed all the same.
+func TestMFANoticeFailureKeepsTheChange(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 10)
+	r := newMailRig(t, func(ctx context.Context, m identity.Message) error { _ = mails.send(ctx, m); return errors.New("down") }, newKEK())
+	_, tk := r.user(t, "ann@example.com")
+	tok := s(tk, "access_token")
+	_, codes := r.confirmed(t, tok)
+	r.factor(t, tok, "on", 10)
+	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[0]+`"}`, 204, "")
+	r.factor(t, tok, "none", 0)
+	sent := map[string]bool{}
+	for range 4 { // the signup, then the three notices
+		sent[mails.next(t).Purpose] = true
+	}
+	if !sent[identity.PurposeFactorAdded] || !sent[identity.PurposeFactorRemoved] || !sent[identity.PurposeRecoveryCodeUsed] {
+		t.Fatalf("sent %v", sent)
+	}
 }
 
 // The throttle counts a code before it is judged: past the limit the right code is refused too.

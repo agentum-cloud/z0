@@ -254,10 +254,11 @@ func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests [][]
 }
 
 // judged is what [Module.secondFactor] decided: ok when the code was accepted and spent; locked when a TOTP code was not judged because
-// the factor has too many failures; tell, the user's address, when this refusal is the one that reached the cap.
+// the factor has too many failures; tell, the user's address, when this refusal is the one that reached the cap; used, the user's address,
+// when the code accepted was a recovery code (told after the commit by [Module.tell]).
 type judged struct {
 	ok, locked bool
-	tell       string
+	tell, used string
 }
 
 // secondFactor judges a second factor of the user in tx: a recovery code when recovery is not empty, else a TOTP code of the confirmed
@@ -273,12 +274,17 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 			return judged{}, nil
 		}
 		d := sha256.Sum256([]byte(s))
-		tag, err := tx.Exec(ctx, `UPDATE identity.recovery SET used_at = now() WHERE user_id = $1 AND digest = $2 AND used_at IS NULL`, userID, d[:])
-		if err != nil || tag.RowsAffected() != 1 {
+		var email string
+		err := tx.QueryRow(ctx, `UPDATE identity.recovery r SET used_at = now() WHERE user_id = $1 AND digest = $2 AND used_at IS NULL
+			RETURNING (SELECT email FROM users u WHERE u.id = r.user_id)`, userID, d[:]).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return judged{}, nil
+		}
+		if err != nil {
 			return judged{}, err
 		}
 		_, err = tx.Exec(ctx, `UPDATE identity.mfa SET failures = 0 WHERE user_id = $1`, userID)
-		return judged{ok: err == nil}, err
+		return judged{ok: err == nil, used: email}, err
 	}
 	limit := m.thrSet.maxFailures.Get(ctx)
 	var locked bool
@@ -319,7 +325,14 @@ func (m *Module) tellLocked(r *http.Request, userID, email string) {
 		return
 	}
 	slog.Warn("identity: a second factor is locked: too many wrong codes", "event", "mfa_locked", "user", userID)
-	m.mail(Message{To: email, Purpose: PurposeFactorLocked, Locale: locale(r)})
+	m.tell(r, email, PurposeFactorLocked)
+}
+
+// tell hands the person at email a notice of purpose, with no code, after the commit that made it so; "" tells nothing.
+func (m *Module) tell(r *http.Request, email, purpose string) {
+	if email != "" {
+		m.mail(Message{To: email, Purpose: purpose, Locale: locale(r)})
+	}
 }
 
 // matchFactor reads the factor of the user that satisfies where (a constant) and compares code with the codes of its OWN secret at the
@@ -369,21 +382,27 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	var email string
 	if !m.factorTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, func(tx pgx.Tx) (*factorNo, error) {
 		step, ok, _, err := m.matchFactor(ctx, tx, p.Actor, b.Code, `confirmed_at IS NULL AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
 		if err != nil || !ok {
 			return factorBadCode, err
 		}
 		// last_step too: the code that confirms is not accepted again as a second step
-		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2`, p.Actor, step)
-		if err != nil || tag.RowsAffected() != 1 {
-			return factorBadCode, err
+		err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = now(), last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2
+			RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, p.Actor, step).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return factorBadCode, nil
+		}
+		if err != nil {
+			return nil, err
 		}
 		return nil, replaceRecovery(ctx, tx, p.Actor, digests)
 	}) {
 		return
 	}
 	m.thr.forgive(ctx, ids)
+	m.tell(r, email, PurposeFactorAdded)
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
 }
 
@@ -485,6 +504,8 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.thr.forgive(ctx, ids)
+	m.tell(r, c.email, PurposeFactorRemoved)
+	m.tell(r, judgment.used, PurposeRecoveryCodeUsed)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
