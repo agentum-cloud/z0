@@ -547,27 +547,5 @@ func TestCheckRunAnActivationThatCannotRetireTheHeadIsFlagged(t *testing.T) {
 	}
 }
 
-// Authorship follows an adoption: the copy an adopter makes lists only the adopter as its writer, so the authors of the content it was copied from
-// are kept in a list of the copy, and the activation is apart from them too: the author of the content cannot activate the adopter's copy, a third
-// person can, and the adopter cannot.
-func TestEngineFlowAnAdoptedCopyIsActivatedApartFromTheAuthorsOfItsSource(t *testing.T) {
-	a := newFlowApp(t, fwSeed(t, fwMeta(1, true, flowMoves...)))
-	// bob adopted what ann (and her agent bot) wrote; the copy is bob's draft that carries the authors of the source; it is low impact, so an agent may act on it
-	body := `{"definition":"d","high_impact":false,"adopted_from_authors":[{"actor":"ann"},{"actor":"cat","via":"bot"}]}`
-	code, m := a.call("bob", "POST", "/flow_versions", body)
-	if code != 201 {
-		t.Fatalf("the copy: %d %v", code, m)
-	}
-	path := "/flow_versions/" + m["id"].(string)
-	if c := a.move("bob", path, "publish", `{}`); c != 200 {
-		t.Fatalf("the adopter publishes: %d", c)
-	}
-	for _, c := range []struct {
-		tok  string
-		want int
-	}{{"ann", 403}, {"viaann", 403}, {"bob", 403}, {"viabob", 403}, {"cat", 403}, {"dviabot", 403}, {"dan", 200}} { // cat acted through bot: a writer; dan is a third person
-		if got := a.move(c.tok, path, "activate", `{}`); got != c.want {
-			t.Errorf("%s activates the copy: %d, want %d", c.tok, got, c.want)
-		}
-	}
-}
+// The adopted-copy journey (authorship follows an adoption) is not ported: contrib/flow's adopt move is deleted in story 15.8 (tools/briefs/plan-158.md);
+// if adopt returns, the source's authors become data the rows read (docs/deferred.md).
