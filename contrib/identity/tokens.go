@@ -35,13 +35,9 @@ func Owns(token string) bool {
 }
 
 // newToken makes a token of a prefix and its digest.
-func newToken(prefix string) (token string, digest []byte, err error) {
-	var b [32]byte
-	if _, err = rand.Read(b[:]); err != nil {
-		return "", nil, fmt.Errorf("identity: no randomness: %w", err)
-	}
-	token = prefix + base64.RawURLEncoding.EncodeToString(b[:])
-	return token, digestOf(token), nil
+func newToken(prefix string) (token string, digest []byte) {
+	token = prefix + randomID(32)
+	return token, digestOf(token)
 }
 
 // digestOf is sha256 of the whole token, its prefix included, so a body under another prefix is another token.

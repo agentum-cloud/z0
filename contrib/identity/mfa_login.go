@@ -33,17 +33,10 @@ func (pendingLogin) Error() string { return "identity: the login needs its secon
 // pendingStep is asked by every path that issues a login from a first factor, in the transaction that would issue it: for a user with a
 // confirmed factor it writes the pending row (amr is the first factor) and returns its challenge; for any other user it returns "".
 func (m *Module) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string) (challenge string, err error) {
-	tok, d, err := newToken(prefixPending)
-	if err != nil {
-		return "", err
-	}
-	fam, err := newUUID()
-	if err != nil {
-		return "", err
-	}
+	tok, d := newToken(prefixPending)
 	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
 		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person'
-		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND confirmed_at IS NOT NULL)`, d, fam, userID, amr, m.acct.pendingTTL.Get(ctx).Seconds())
+		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND confirmed_at IS NOT NULL)`, d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds())
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}
@@ -162,11 +155,7 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "invalid_record", "give code or recovery_code", 0)
 		return
 	}
-	fam, err := newUUID()
-	if err != nil {
-		busy(w, "no randomness", err)
-		return
-	}
+	fam := newUUID()
 	var p pair
 	_, st, wait, err := m.secondStep(r, b.Challenge, b.Code, b.Recovery, func(tx pgx.Tx, userID string, amr []string) (e error) {
 		g := grant{family: fam, actor: userID, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}

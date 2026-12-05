@@ -243,10 +243,7 @@ func busyPage(w http.ResponseWriter, err error) {
 
 // storeRequest keeps the request. window, when not nil, is the age in seconds past which a login does not answer it (not_before is now minus it).
 func (m *Module) storeRequest(ctx context.Context, a areq, window *float64) (id string, err error) {
-	id, err = randomID(32)
-	if err != nil {
-		return "", err
-	}
+	id = randomID(32)
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `INSERT INTO identity.auth_request (digest, client_id, redirect_uri, scopes, audience, code_challenge, state, nonce, expires_at,
 				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa)

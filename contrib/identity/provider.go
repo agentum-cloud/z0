@@ -202,10 +202,7 @@ func errorPage(w http.ResponseWriter, status int, msg string) { render(w, status
 // csrf sets a new double-submit token and returns it for the hidden field: the cookie is not sent by another site (SameSite=Strict, the
 // __Host- prefix) and the form field must equal it.
 func csrf(w http.ResponseWriter) string {
-	t, _, err := newToken("")
-	if err != nil {
-		return ""
-	}
+	t, _ := newToken("")
 	http.SetCookie(w, &http.Cookie{Name: cookieCSRF, Value: t, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 3600})
 	return t
 }

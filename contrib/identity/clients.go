@@ -101,11 +101,7 @@ func (o OAuthClient) Hook() z0.Hook {
 			}
 		}
 		if create {
-			id, err := randomID(24)
-			if err != nil {
-				return err
-			}
-			rec["client_id"], rec["owner"] = id, req.Actor
+			rec["client_id"], rec["owner"] = randomID(24), req.Actor
 			rec["source"] = sourceAPI // whatever the body says: static is the operator's alone (z0identity), dynamic is made by POST /register
 		}
 		// Three values widen a client past what any registrant should give it: trusted, pkce_required false and kind_ceiling person. No row of the
@@ -176,12 +172,11 @@ func elevating(f string, v any) bool {
 	return v == "person" // kind_ceiling
 }
 
-func randomID(n int) (string, error) {
+// randomID is n random bytes in base64url.
+func randomID(n int) string {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	_, _ = rand.Read(b) // never fails (Go 1.24)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 // checkRedirects holds the list to what an exact match can trust: one to ten absolute addresses, https (http for a loopback host), no

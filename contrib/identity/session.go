@@ -67,27 +67,21 @@ const (
 // insertPair writes the two rows in tx. aud is what the access token names.
 func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []string) (pair, error) {
 	ttl := m.capped(ctx, m.accessTTL(ctx), g.public, m.life.publicAccess) // read once: the row and expires_in agree
-	acc, accD, err := newToken(prefixAccess)
-	if err != nil {
-		return pair{}, err
-	}
+	acc, accD := newToken(prefixAccess)
 	accScopes := g.scopes
 	if g.narrowed != nil {
 		accScopes = g.narrowed
 	}
-	if _, err = tx.Exec(ctx, insAccess, accD, g.family, g.actor, accScopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID); err != nil {
+	if _, err := tx.Exec(ctx, insAccess, accD, g.family, g.actor, accScopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID); err != nil {
 		return pair{}, err
 	}
 	// A client's token comes with a refresh token only when the user consented to offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
 	if g.client != "" && !slices.Contains(g.scopes, "offline_access") {
 		return pair{acc, "", ttl, accScopes}, nil
 	}
-	ref, refD, err := newToken(prefixRefresh)
-	if err != nil {
-		return pair{}, err
-	}
+	ref, refD := newToken(prefixRefresh)
 	idle, abs := m.capped(ctx, m.refreshIdle(ctx), g.public, m.life.publicIdle), m.capped(ctx, m.refreshAbsolute(ctx), g.public, m.life.publicAbsolute)
-	if _, err = tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, idle.Seconds(), abs.Seconds(),
+	if _, err := tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, idle.Seconds(), abs.Seconds(),
 		g.kind, g.via, g.client, g.grantID); err != nil {
 		return pair{}, err
 	}
@@ -99,11 +93,7 @@ func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Re
 // loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "email") as the way in. amr is a
 // first factor: for a user with a second one it issues nothing and returns [pendingLogin].
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
-	fam, err := newUUID()
-	if err != nil {
-		return p, err
-	}
-	g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}, kind: string(z0.KindPerson)}
+	g := grant{family: newUUID(), actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{amr}, kind: string(z0.KindPerson)}
 	var challenge string
 	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
 		p = pair{}
@@ -120,13 +110,11 @@ func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err 
 }
 
 // newUUID is a UUID v4.
-func newUUID() (string, error) {
+func newUUID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
+	_, _ = rand.Read(b[:]) // never fails (Go 1.24)
 	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 var (
