@@ -222,8 +222,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 	key, digest := newToken(prefixKey)
 	k.key = key
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, minted_by_family, kind, digest)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $7, $8) RETURNING id::text`,
+		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, minted_by_family, kind, digest, minted_by_token)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $7, $8, '') RETURNING id::text`,
 			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tok.family, b.Kind, hex.EncodeToString(digest)).Scan(&k.id)
 	})
 	return k, ref, err

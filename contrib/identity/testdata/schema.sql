@@ -50,6 +50,7 @@ CREATE TABLE "api_keys" (
   "minted_by_family" text NULL,
   "kind" text NULL,
   "digest" text NOT NULL,
+  "minted_by_token" text NOT NULL,
   PRIMARY KEY ("id")
 );
 

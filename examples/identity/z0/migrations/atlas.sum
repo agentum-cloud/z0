@@ -1,4 +1,4 @@
-h1:c2/ezoG4WAGc4SpgGnWtMuvg99WjakvCuUv40ioHlSg=
+h1:8Tkv9UUWE6CsZRcYX36dAjmv4m7CMufAnozLoIZypKE=
 20261130020426_init.sql h1:g6n3x0fG0vvccMoBEU4qxtjpFpqyfOO6gy+YgqBCFUA=
 20261130100000_identity.sql h1:O10oQjq73mS5eGQ7mSIQxRMdl+eJu/Ahq2sjyn2DnWQ=
 20261130100001_identity_tokens.sql h1:Yvl4ZNoPR/VKz8ciz7CbAPsIabPLq0Yct36UovTUgbk=
@@ -37,4 +37,4 @@ h1:c2/ezoG4WAGc4SpgGnWtMuvg99WjakvCuUv40ioHlSg=
 20261221000000_decision_warnings.sql h1:V3P6D0z7dQ0aK8AFkc5vYrJ5rFA1O+R6Ni/oxbHFBbk=
 20261222000000_decision_approval_once.sql h1:etb6ZXA61jSDXvykkHwo8QAoy3W/f04mtH9RIp9oP7k=
 20261223000000_operator_log.sql h1:gzqIZuaMEGTwGy3phP+TH0nWmuAQqvduUHPv144OAjU=
-20261224000000_api_keys_digest.sql h1:hoMDJzxj/f/KxpMLhlI56be4Jw5VecrWzEVbLBhvNSg=
+20261224000000_api_keys_digest.sql h1:pfOcdJGvukIc8HG+9moFxPtzoeWNbpcQPw+NkJ0tOpY=

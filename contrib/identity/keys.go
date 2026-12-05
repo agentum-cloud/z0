@@ -45,17 +45,18 @@ func (APIKey) Fields() []z0.Field {
 		z0.String("minted_by_family").MaxLen(36).Optional().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
 		z0.String("kind").MaxLen(10).Optional().Comment("What the key was declared at its mint: agent or service; none for a key made before the kind existed."),
 		z0.String("digest").Secret().HookSet().Comment("The digest of the key at its mint, moved into identity.key_digest by a trigger: always empty here."),
+		z0.String("minted_by_token").Secret().HookSet().Comment("The minter's access token at the mint, which a trigger finds live or refuses the key: always empty here."),
 	}
 }
 
 // frozen are the members only the module writes.
 var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "last_used_at", "minted_by_family", "kind"}
 
-// minting marks the create of the mint (only this module sets it, a client cannot): the digest of the key, in hex, and the scopes of the
-// minter's access token as the mint read them.
+// minting marks the create of the mint (only this module sets it, a client cannot): the digest of the key, in hex, the id of the
+// minter's access token (the trigger reads it again in the write's transaction) and its scopes as the mint read them.
 type minting struct {
-	digest string
-	held   []string
+	digest, token string
+	held          []string
 }
 
 // mintingKey is the context key of a minting.
@@ -91,7 +92,7 @@ func (APIKey) Hook() z0.Hook {
 				return z0.InsufficientScope(s)
 			}
 		}
-		rec["digest"] = mk.digest
+		rec["digest"], rec["minted_by_token"] = mk.digest, mk.token
 		return nil
 	}
 }
@@ -187,7 +188,12 @@ func (m *Module) mint(w http.ResponseWriter, r *http.Request, next http.Handler)
 	if b.ExpiresAt != nil {
 		rec["expires_at"] = b.ExpiresAt
 	}
-	rr := create(r, next, rec, minting{digest: hex.EncodeToString(digest), held: tok.scopes})
+	rr := create(r, next, rec, minting{digest: hex.EncodeToString(digest), token: tokenID, held: tok.scopes})
+	var refused struct{ Detail string }
+	if rr.Code == http.StatusUnprocessableEntity && json.Unmarshal(rr.Body.Bytes(), &refused) == nil && refused.Detail == minterGone {
+		tokenGone(w) // the trigger found the minter's token changed since minter read it: as minter answers a token that is not there
+		return
+	}
 	if rr.Code != http.StatusCreated { // the engine's answer: the row that refused, the scope challenge, the 401
 		maps.Copy(w.Header(), rr.Header())
 		w.Header().Del("Location")
@@ -225,6 +231,9 @@ func create(r *http.Request, next http.Handler, rec map[string]any, mk minting) 
 	next.ServeHTTP(rr, q)
 	return rr
 }
+
+// minterGone is the refusal of the trigger api_keys_digest_move (migration 20261217000000) when the minter's token is no longer live.
+const minterGone = "identity: the minter's token is no longer valid"
 
 // refusal is an answer that is not an error of the server.
 type refusal struct {

@@ -367,8 +367,8 @@ func TestMintEscalation(t *testing.T) {
 	}
 	// at most 100 live keys
 	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read}' WHERE kind = 'access'`)
-	_, _ = r.pool.Exec(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, prefix, scopes, audience, digest)
-		SELECT gen_random_uuid(), 1, now(), now(), 'f', $1, 'z0k_ffffff', 'notes:read', $2, encode(sha256(gen_random_uuid()::text::bytea), 'hex') FROM generate_series(1, 200)`, id, resource)
+	_, _ = r.pool.Exec(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, prefix, scopes, audience, digest, minted_by_token)
+		SELECT gen_random_uuid(), 1, now(), now(), 'f', $1, 'z0k_ffffff', 'notes:read', $2, encode(sha256(gen_random_uuid()::text::bytea), 'hex'), '' FROM generate_series(1, 200)`, id, resource)
 	r.mint(t, acc, `{`+ok+`}`, 409)
 }
 
