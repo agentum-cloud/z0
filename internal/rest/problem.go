@@ -289,6 +289,13 @@ func InsufficientScope(w http.ResponseWriter, req *http.Request, scopes []string
 // "") at most maxAge seconds old (none when negative), and names the metadata document under WithAuth; the problem carries the same
 // as the members acr_values and max_age. A " or \ in acrValues is escaped (RFC 9110 quoted-pair).
 func StepUp(w http.ResponseWriter, req *http.Request, acrValues string, maxAge int) {
+	problemWith(w, http.StatusUnauthorized, codeStepUp, textStepUp, stepUpLogin(w, req, acrValues, maxAge))
+}
+
+const textStepUp = "the login is not strong or recent enough for this request: sign in again as the challenge asks"
+
+// stepUpLogin sets the challenge of [StepUp] and returns the members of the problem that name it.
+func stepUpLogin(w http.ResponseWriter, req *http.Request, acrValues string, maxAge int) map[string]any {
 	ch, extra := `Bearer error="`+codeStepUp+`"`, map[string]any{}
 	if acrValues != "" {
 		ch += `, acr_values="` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(acrValues) + `"`
@@ -303,7 +310,7 @@ func StepUp(w http.ResponseWriter, req *http.Request, acrValues string, maxAge i
 	}
 	w.Header().Set("WWW-Authenticate", ch)
 	w.Header().Set("Cache-Control", "no-store")
-	problemWith(w, http.StatusUnauthorized, codeStepUp, "the login is not strong or recent enough for this request: sign in again as the challenge asks", extra)
+	return extra
 }
 
 // forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule or a hook returned
@@ -325,6 +332,10 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 			code = model.CodeUndetermined
 		}
 		extra = map[string]any{"decision": ref.Why.Decision, "row": ref.Why.Row}
+		if ref.Why.StepUp { // the same table allows it with a stronger login (Z0laws StepUp): the 401 challenge, with the row
+			status, code, detail = http.StatusUnauthorized, codeStepUp, textStepUp
+			maps.Copy(extra, stepUpLogin(w, req, ref.Why.AcrValues, ref.Why.MaxAge))
+		}
 	}
 	if refused && len(ref.Scopes) > 0 {
 		code, detail, extra = codeInsufficientScope, textInsufficientScope, stepUp(w, req, ref.Scopes)

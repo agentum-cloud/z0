@@ -245,8 +245,7 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 		}
 		if stored {
 			return model.Explain(model.Mask(model.Allow(f), mask), func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
-				row, code, err := p.refusal(req, cr, holds)
-				return in.refuse(row, code), err
+				return p.refuse(in, req, cr, holds)
 			}), nil
 		}
 	}
@@ -254,11 +253,71 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 	if id != "" {
 		holds = onStored(rd, req.Resource, id)
 	}
+	return p.refuse(in, req, cr, holds)
+}
+
+// mfaACR is the acr_values a challenge asks for when amr `pwd otp mfa` lifts the refusal (OpenID PAPE multi-factor).
+const mfaACR = "http://schemas.openid.net/pape/policies/2007/06/multi-factor"
+
+// stepped is the amr of a login with a second factor, what the re-ask tries.
+var stepped = []string{"pwd", "otp", "mfa"}
+
+// refuse is the refusal of req (the row and the code, [Plan.refusal]), and the re-ask of Z0laws StepUp: a refusal `forbidden` of a token
+// whose amr is not empty (a key's is NULL, a client_credentials token's empty) is asked again of the same table, on the same record,
+// with one fact changed at a time: amr `pwd otp mfa`, then a login of age 0, then both. The first that allows makes the refusal the 401
+// challenge that asks for it; none: the plain 403. The re-ask only reads.
+func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (model.Decision, error) {
 	row, code, err := p.refusal(req, cr, holds)
 	if err != nil {
 		return model.Deny(), err
 	}
-	return in.refuse(row, code), nil
+	d := in.refuse(row, code)
+	if code != model.CodeRefused || len(cr.AMR) == 0 {
+		return d, nil
+	}
+	for _, t := range []struct{ acr, fresh bool }{{true, false}, {false, true}, {true, true}} {
+		up := cr
+		if t.acr {
+			up.AMR = stepped
+		}
+		if t.fresh {
+			up.AuthTime = req.At
+		}
+		lifts, err := p.allows(req, up, holds)
+		if err != nil {
+			return model.Deny(), err
+		}
+		if lifts {
+			w := model.WhyOf(d)
+			w.StepUp, w.MaxAge = true, -1
+			if t.acr {
+				w.AcrValues = mfaACR
+			}
+			if t.fresh {
+				w.MaxAge = 0
+			}
+			return d, nil
+		}
+	}
+	return d, nil
+}
+
+// allows says the table allows req by cr on the record holds judges (nil: none, a row on the record says nothing).
+func (p *Plan) allows(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (bool, error) {
+	as, ds, changed, _, err := p.Gather(req, cr)
+	if err != nil {
+		return false, err
+	}
+	f, all, ok, _ := scopeOf(as, ds, changed)
+	switch {
+	case !ok:
+		return false, nil
+	case all:
+		return true, nil
+	case holds == nil:
+		return false, nil
+	}
+	return holds(f)
 }
 
 // mask is the field mask of the answer of req (draft §6), what a get of the record shows, whatever the operation: a record shows the

@@ -169,8 +169,14 @@ func Mask(d Decision, mask map[string]Cond) Decision {
 func MaskOf(d Decision) map[string]Cond { return d.mask }
 
 // Why is what a refusal of a decision table says of itself: the table, the row that refused and the code, which the client sees, and
-// the version of the table, which only the log does.
-type Why struct{ Decision, Row, Code, Version string }
+// the version of the table, which only the log does. StepUp says the same table allows the request with a stronger login (the re-ask,
+// Z0laws StepUp): the answer is the 401 challenge of RFC 9470 that asks for AcrValues ("" for none) and MaxAge (negative for none).
+type Why struct {
+	Decision, Row, Code, Version string
+	StepUp                       bool
+	AcrValues                    string
+	MaxAge                       int
+}
 
 // Explainer is asked when core refuses a record the scope of a decision leaves out: holds says whether that record meets a condition,
 // and the answer is a Refuse.
@@ -193,7 +199,7 @@ func Deny() Decision { return Decision{} }
 
 // Refuse is a Deny that says why.
 func Refuse(decision, row, code, version string) Decision {
-	return Decision{why: &Why{decision, row, code, version}}
+	return Decision{why: &Why{Decision: decision, Row: row, Code: code, Version: version}}
 }
 
 // WhyOf is the reason of a Refuse, nil for every other decision.
