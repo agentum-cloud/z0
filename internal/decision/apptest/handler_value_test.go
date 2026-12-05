@@ -23,7 +23,7 @@ func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
 	if refuses(decision.PlanOf(itemCatalogue(t), "item", []byte(doc)), person) {
 		t.Error("refuses: a deny row on the flow handler refuses a person outright")
 	}
-	flow := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true, Handler: "flow"}
+	flow := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Internal: true, Handler: "flow"}
 	if srcAllow(t, doc, flow, decision.Credential{}) {
 		t.Error("evaluator: the deny row on the flow handler lets the flow handler through")
 	}

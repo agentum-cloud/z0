@@ -313,7 +313,7 @@ func WithActor(ctx context.Context, id string) context.Context {
 type handlerPrincipalKey struct{}
 
 // WithPrincipal returns a context for the request a handler of [WithHandler] sends through its api: the request runs as p (its Actor, Via,
-// Scopes and CheckScopes), not as the system, which has no actor and [KindSystem] (Experimental). Its kind is narrowed to [KindService] at most: a handler acting later for
+// Scopes and CheckScopes), not as the plain write-back, a service with no actor (Experimental). Its kind is narrowed to [KindService] at most: a handler acting later for
 // someone is a service, never a person, so it cannot approve. Its audience is not checked, since the request never left the process. Only
 // the api of a handler reads it: the public ServeHTTP of the App ignores it, so no request from the network, and no embedding app that
 // passes it, runs as p.
@@ -332,9 +332,9 @@ func WithoutInternal(ctx context.Context) context.Context {
 }
 
 // handlerAPI is api as the handler named name gets it: a request through it runs as the Principal of WithPrincipal, kind narrowed to a service,
-// when its context carries one, else as the actor of [WithActor], with its kind narrowed to a service too and no token of its own, else as the
-// system: no actor and [KindSystem]. Nothing outside the process can set it. Every request through it has Request.Internal set and
-// Request.Handler = name unless [WithoutInternal] was applied, and no other path sets them.
+// when its context carries one, else as the actor of [WithActor], with its kind narrowed to a service too and no token of its own, else as a
+// service with no actor, which a row tells by $request.handler (no request is z0 itself). Nothing outside the process can set it. Every request
+// through it has Request.Internal set and Request.Handler = name unless [WithoutInternal] was applied, and no other path sets them.
 func handlerAPI(api http.Handler, name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -346,8 +346,8 @@ func handlerAPI(api http.Handler, name string) http.Handler {
 		if p, ok := ctx.Value(handlerPrincipalKey{}).(Principal); ok {
 			p.Kind = model.NarrowKind(p.Kind, KindService)
 			ctx = authConfig{}.into(ctx, p)
-		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: z0's own work
-			ctx = model.WithActor(noPrincipal(ctx), model.Actor{Kind: KindSystem})
+		} else if a := model.ActorFrom(ctx); a.ID == "" { // no WithPrincipal and no WithActor: the handler's own write-back
+			ctx = model.WithActor(noPrincipal(ctx), model.Actor{Kind: KindService})
 		} else { // WithActor, or the context of an authenticated request: a service at most, and no token of that request
 			a.Kind, a.Anonymous = model.NarrowKind(a.Kind, KindService), false
 			ctx = model.WithActor(noPrincipal(ctx), a)

@@ -15,7 +15,7 @@ import (
 func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
 	doc := tableJSON("", rowJSON("engine", "allow", `{"field":"$request.internal","eq":true}`))
 	deny := tableJSON("", rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`))
-	system := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem}
+	system := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService}
 	internal := system
 	internal.Internal = true
 	for name, c := range map[string]struct {
@@ -41,7 +41,7 @@ func TestARowOnRequestInternalAdmitsOnlyTheEnginesOwnRequest(t *testing.T) {
 func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T) {
 	c := decision.PlanOf(itemCatalogue(t), "item", []byte(tableJSON("",
 		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_engine", "deny", `{"field":"$request.internal","eq":true}`))))
-	engine := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}
+	engine := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Internal: true}
 	if !refuses(c, engine) {
 		t.Error("an enforced deny row on $request.internal does not refuse the engine's request")
 	}
@@ -55,7 +55,7 @@ func TestADenyRowOnRequestInternalRefusesTheEnginesRequestOutright(t *testing.T)
 func TestARecordFieldCanBeComparedWithRequestInternal(t *testing.T) {
 	cat := itemCatalogue(t)
 	d := checked(t, cat, "item", tableJSON("", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"flag","eq":{"ref":"$request.internal"}}`)))
-	get := z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindSystem}
+	get := z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindService}
 	engine := get
 	engine.Internal = true
 	for name, c := range map[string]struct {
@@ -83,7 +83,7 @@ func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
 	doc := tableJSON("", rowJSON("flow", "allow", `{"field":"$request.internal","eq":true},{"field":"$request.handler","eq":"flow"}`))
 	list := tableJSON("", rowJSON("some", "allow", `{"field":"$request.handler","in":["flow","audit"]}`))
 	via := func(h string) z0.Request {
-		return z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: h != "", Handler: h}
+		return z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Internal: h != "", Handler: h}
 	}
 	for name, c := range map[string]struct {
 		doc  string
@@ -92,7 +92,7 @@ func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
 	}{
 		"eq, the named handler":      {doc, via("flow"), true},
 		"eq, another handler":        {doc, via("other"), false},
-		"eq, internal, no name":      {doc, z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}, false},
+		"eq, internal, no name":      {doc, z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Internal: true}, false},
 		"eq, not through a handler":  {doc, via(""), false},
 		"eq, a person":               {doc, mona, false},
 		"in, the first":              {list, via("flow"), true},
@@ -111,7 +111,7 @@ func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
 func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T) {
 	c := decision.PlanOf(itemCatalogue(t), "item", []byte(tableJSON("",
 		rowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), rowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))))
-	req := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true, Handler: "flow"}
+	req := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Internal: true, Handler: "flow"}
 	if !refuses(c, req) {
 		t.Error("an enforced deny row on $request.handler does not refuse that handler's request")
 	}
@@ -126,7 +126,7 @@ func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
 	cat := itemCatalogue(t)
 	d := checked(t, cat, "item", tableJSON("", rowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$request.handler"}}`)))
 	get := func(h string) z0.Request {
-		return z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindSystem, Internal: h != "", Handler: h}
+		return z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindService, Internal: h != "", Handler: h}
 	}
 	for name, c := range map[string]struct {
 		req   z0.Request

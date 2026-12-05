@@ -42,7 +42,7 @@ func RunCreatedKindVia(t *testing.T, mk func(t *testing.T, rs []model.Resource) 
 	person := by(model.Actor{ID: "ann", Kind: model.KindPerson})
 	agent := by(model.Actor{ID: "ann", Via: "bot", Kind: model.KindAgent})
 	service := by(model.Actor{ID: "cron", Kind: model.KindService})
-	system := by(model.Actor{Kind: model.KindSystem})
+	writeBack := by(model.Actor{Kind: model.KindService}) // a handler's write-back: a service with no actor
 	unknown := by(model.Actor{ID: "dee"})
 	// what the body claims is dropped, as created_by is
 	const body = `{"amount":1,"created_kind":"person","created_via":"forged"}`
@@ -52,7 +52,7 @@ func RunCreatedKindVia(t *testing.T, mk func(t *testing.T, rs []model.Resource) 
 		kind, via any
 	}{
 		"person": {person, "person", nil}, "agent": {agent, "agent", "bot"}, "service": {service, "service", nil},
-		"system": {system, "system", nil}, "unknown": {unknown, nil, nil},
+		"write-back": {writeBack, "service", nil}, "unknown": {unknown, nil, nil},
 	} {
 		r := mustCreate(t, c.h, "orders", body)
 		made[name] = r
@@ -86,7 +86,7 @@ func RunCreatedKindVia(t *testing.T, mk func(t *testing.T, rs []model.Resource) 
 		keeps("get", call(h, "GET", path, ""))
 	}
 
-	for actor, want := range map[string][]string{"persons": {"person", "service"}, "bots": {"agent"}} {
+	for actor, want := range map[string][]string{"persons": {"person", "service", "write-back"}, "bots": {"agent"}} {
 		reader := by(model.Actor{ID: actor})
 		var ids, wantIDs []string
 		for _, it := range anyItems(call(reader, "GET", "/orders", "").rec) {

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"slices"
 	"time"
@@ -32,17 +33,34 @@ type Credential struct {
 	AuthTime time.Time
 }
 
-// CredentialOf is the credential of a token of scopes and claims: the claims token_kind, amr (a []string) and auth_time (an int64, Unix
-// seconds). Those are the Go types contrib/identity sets: the claims of an outside token, decoded from JSON, have other types ([]any,
-// float64) and read as NULL.
+// CredentialOf is the credential of a token of scopes and claims: the claims token_kind, amr (a []string) and auth_time (Unix seconds: an
+// int64 as contrib/identity sets it, or a float64 or a json.Number as an outside issuer's claim decodes from JSON, a fraction dropped). An amr
+// of another Go type ([]any) reads as NULL, and so does an auth_time that is no instant.
 func CredentialOf(scopes []string, claims map[string]any) Credential {
 	cr := Credential{Held: true, Scopes: scopes}
 	cr.Kind, _ = claims["token_kind"].(string)
 	cr.AMR, _ = claims["amr"].([]string)
-	if t, ok := claims["auth_time"].(int64); ok {
-		cr.AuthTime = time.Unix(t, 0)
-	}
+	cr.AuthTime = unixOf(claims["auth_time"])
 	return cr
+}
+
+// unixOf is the instant of Unix seconds v, zero when v is none: NaN, an infinity and a value past ±2^62 seconds are none.
+func unixOf(v any) time.Time {
+	switch t := v.(type) {
+	case int64:
+		return time.Unix(t, 0)
+	case json.Number:
+		f, err := t.Float64()
+		if err != nil {
+			return time.Time{}
+		}
+		return unixOf(f)
+	case float64:
+		if math.Abs(t) < 1<<62 {
+			return time.Unix(int64(t), 0)
+		}
+	}
+	return time.Time{}
 }
 
 // Facts are what a row may test of a request, read once: the action (the move, else the operation), the kind (never NULL: "" is unknown) and

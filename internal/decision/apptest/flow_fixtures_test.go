@@ -99,7 +99,7 @@ func verifyFlow(_ context.Context, tok string) (z0.Principal, error) {
 	case "unk":
 		p.Kind = z0.KindUnknown
 	case "sys":
-		p.Kind = z0.KindSystem
+		p.Kind = z0.Kind("system")
 	default:
 		return z0.Principal{}, z0.ErrInvalidToken
 	}

@@ -32,7 +32,7 @@ type (
 	ProbeReads  struct{ Schema } // reads, ignores the error, then allows
 	ProbeRecord struct{ Schema } // allows a create by the record's name, then refuses a request with no user
 	ProbeAssert struct{ Schema } // the same, reading the name with a type assertion that panics when there is no record
-	ProbeSystem struct{ Schema } // lets only the system in
+	ProbeSystem struct{ Schema } // lets only a handler's write-back in: a service with no actor
 	ProbeFile   struct{ Schema } // has a File field and lets only a create in: the upload asks the rule for a create, so the probe names it
 )
 
@@ -71,7 +71,7 @@ func (ProbeFile) Policy() Rule {
 func (ProbeOpen) Policy() Rule { return allowAll }
 func (ProbeSystem) Policy() Rule {
 	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Kind == KindSystem {
+		if req.Kind == KindService && req.Actor == "" {
 			return Allow(), nil
 		}
 		return Deny(), nil
@@ -271,8 +271,8 @@ func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
 	}
 }
 
-// The probe asks as a request with no user and an unknown kind, never as the system: a rule that lets only the system in is closed, and
-// serve listens anywhere in silence (the system never arrives over the network).
+// The probe asks as a request with no user and an unknown kind, never as a handler's write-back: a rule that lets only a service with no
+// actor in is closed, and serve listens anywhere in silence (a handler's write-back never arrives over the network).
 func TestStartProbeNeverAsksAsTheSystem(t *testing.T) {
 	schemas := []Interface{ProbeSystem{}}
 	for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}} {

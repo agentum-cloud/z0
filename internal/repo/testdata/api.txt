@@ -290,8 +290,6 @@ const (
 	KindPerson  Kind = model.KindPerson
 	KindAgent   Kind = model.KindAgent
 	KindService Kind = model.KindService
-
-	KindSystem Kind = model.KindSystem
 )
 
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)

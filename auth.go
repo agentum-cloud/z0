@@ -53,8 +53,9 @@ type Verifier func(ctx context.Context, token string) (Principal, error)
 var ErrInvalidToken = errors.New("invalid token")
 
 // Kind is what kind of caller a [Principal] is (Experimental). z0 only ever lowers a kind: a person ranks above an agent, an agent above
-// a service, a service above unknown and system, which a token never has. A [Rule] reads it as [Request].Kind and decides who may do what; z0 knows only the kind the token
-// declares: it cannot tell a person from an AI client that holds the person's own token.
+// a service, a service above unknown. A [Rule] reads it as [Request].Kind and decides who may do what; z0 knows only the kind the token
+// declares: it cannot tell a person from an AI client that holds the person's own token. No request is z0 itself: a handler's write-back
+// without [WithPrincipal] is a service with no actor, which a row tells by $request.handler.
 type Kind = model.Kind
 
 const (
@@ -62,14 +63,10 @@ const (
 	KindPerson  Kind = model.KindPerson
 	KindAgent   Kind = model.KindAgent
 	KindService Kind = model.KindService
-	// KindSystem is the kind of a request z0 makes itself: a handler's write-back through its api without [WithPrincipal], and the mcp
-	// command over stdio with neither Z0_ACTOR nor WithAuth. Its actor is empty. A token never has it: a verifier's Principal with this
-	// kind is read as [KindUnknown], and [ParseKind] never returns it (Experimental).
-	KindSystem Kind = model.KindSystem
 )
 
 // ParseKind is the one reading of a kind from text, for a verifier that takes it from a claim or a column (Experimental): "person",
-// "agent" and "service" give their kinds, any other word, "system" included, is [KindUnknown]. It never fails and never widens.
+// "agent" and "service" give their kinds, any other word is [KindUnknown]. It never fails and never widens.
 func ParseKind(s string) Kind { return model.ParseKind(s) }
 
 type principalKey struct{}

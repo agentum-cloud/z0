@@ -169,7 +169,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 	}
 	for _, eq := range []string{"true", "false"} {
 		c := decision.PlanOf(cat, "note", []byte(tableJSON("", rowJSON("r", "allow", `{"field":"$actor.direct","eq":`+eq+`}`))))
-		got, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindSystem}, decision.Credential{})
+		got, _, err := c.Decide(z0.Request{Resource: "note", Op: z0.OpGet, Kind: z0.KindService}, decision.Credential{})
 		if err != nil {
 			t.Fatal(err)
 		}

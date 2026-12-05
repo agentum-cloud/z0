@@ -57,7 +57,7 @@ func TestSourcesTheTrialRowAdmitsOnlyNoSignIn(t *testing.T) {
 		"no sign-in":        {noSign, decision.Credential{}, true},
 		"a present person":  {mona, access, false},
 		"a visitor":         {guest, decision.Credential{}, false},
-		"no sign-in system": {z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindSystem}, decision.Credential{}, false},
+		"no sign-in system": {z0.Request{Resource: "item", Op: z0.OpGet, Kind: z0.KindService}, decision.Credential{}, false},
 	} {
 		if got := srcAllow(t, doc, c.req, c.cr); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

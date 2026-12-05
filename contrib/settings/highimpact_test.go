@@ -35,7 +35,7 @@ func verifyHI(_ context.Context, tok string) (z0.Principal, error) {
 	if !ok {
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	kind := map[string]z0.Kind{"agent7": z0.KindAgent, "agent7id": z0.KindAgent, "agentk": z0.KindAgent, "svc": z0.KindService, "unk": z0.KindUnknown, "sys": z0.KindSystem}[tok]
+	kind := map[string]z0.Kind{"agent7": z0.KindAgent, "agent7id": z0.KindAgent, "agentk": z0.KindAgent, "svc": z0.KindService, "unk": z0.KindUnknown, "sys": z0.Kind("system")}[tok]
 	if kind == z0.KindUnknown && tok != "unk" {
 		kind = z0.KindPerson
 	}

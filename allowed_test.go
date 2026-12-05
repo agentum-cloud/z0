@@ -128,7 +128,7 @@ func (Portal) Hook() Hook {
 		case "ann", "read": // a person who holds no scope of the outer token
 			p = Principal{Actor: "ann", Kind: KindPerson}
 		case "system":
-			p = Principal{Actor: "ann", Kind: KindSystem}
+			p = Principal{Actor: "ann", Kind: Kind("system")}
 		case "nest": // a write of the hook, whose own hook asks inside the chain
 			_, err := WriterFrom(ctx).Create("portal", map[string]any{"title": "inner"})
 			return err
@@ -186,7 +186,7 @@ func verdictPrincipal(tok string) (Principal, error) {
 		p.Kind, p.Via = KindPerson, "bot"
 	case "unknown":
 	case "system":
-		p.Kind = KindSystem
+		p.Kind = Kind("system")
 	default:
 		return Principal{}, ErrInvalidToken
 	}
@@ -266,7 +266,7 @@ func TestAllowedKeepsTheFloorAndNeverWidens(t *testing.T) {
 	ctx := f.app.carry(t.Context())
 	ask := Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "x"}}
 	for name, p := range map[string]Principal{
-		"system":        {Actor: "a", Kind: KindSystem},
+		"system":        {Actor: "a", Kind: Kind("system")},
 		"unknown":       {Actor: "a"},
 		"a made-up one": {Actor: "a", Kind: "admin"},
 		"empty actor":   {Kind: KindPerson},

@@ -49,7 +49,7 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 		}
 	}
 	via := func(res string, op z0.Op, handler string) z0.Request {
-		return z0.Request{Resource: res, Op: op, Kind: z0.KindSystem, Internal: handler != "", Handler: handler}
+		return z0.Request{Resource: res, Op: op, Kind: z0.KindService, Internal: handler != "", Handler: handler}
 	}
 	person := func(res string, op z0.Op) z0.Request {
 		return z0.Request{Resource: res, Op: op, Actor: "ann", Kind: z0.KindPerson}
@@ -71,7 +71,7 @@ func TestTheShippedFlowTemplateLetsTheModulesHandlerWriteItsOwnRows(t *testing.T
 			"a person creates":                {person(res, z0.OpCreate), false},
 			"a person reads":                  {person(res, z0.OpGet), true},
 			"a person updates":                {person(res, z0.OpUpdate), false},
-			"an internal request, no handler": {z0.Request{Resource: res, Op: z0.OpCreate, Kind: z0.KindSystem, Internal: true}, false},
+			"an internal request, no handler": {z0.Request{Resource: res, Op: z0.OpCreate, Kind: z0.KindService, Internal: true}, false},
 		} {
 			d := tables[res]
 			a, err := d.Eval(cat, nil, c.req, decision.Credential{}, nil)

@@ -188,8 +188,8 @@ func TestARequestThroughAHandlersAPIIsInternal(t *testing.T) {
 			reads++
 		case a.Actor == "pat" && a.Kind == KindService:
 			pat++ // the principal of WithPrincipal, narrowed to a service as before
-		case a.Actor == "" && a.Kind == KindSystem:
-			system++
+		case a.Actor == "" && a.Kind == KindService:
+			system++ // the handler's own write-back: a service with no actor
 		}
 	}
 	if system < 2 || pat < 1 || reads < 1 {

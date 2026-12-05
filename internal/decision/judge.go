@@ -20,8 +20,8 @@ const rowDefault = "default"
 // ErrUngoverned is what a Rule of the judge returns when no table is in force for its resource: the resource's own Policy then decides.
 var ErrUngoverned = errors.New("z0: no rule in force governs this resource")
 
-// Kinds are the kinds of a caller a row may test; "unknown" and "system" are never issued to a token but a row may name them.
-var Kinds = []string{"person", "agent", "service", "unknown", "system"}
+// Kinds are the kinds of a caller a row may test; "unknown" is never issued to a token but a row may name it. No request is z0 itself.
+var Kinds = []string{"person", "agent", "service", "unknown"}
 
 // TokenKinds are the kinds of a token a row may test ($request.token): a credential fact the verifier sets. A token whose kind is none
 // of these (or none is claimed) has no kind to test.

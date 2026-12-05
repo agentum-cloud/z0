@@ -13,7 +13,7 @@ application, and your rule reads it. The code below is `examples/memberships`, a
 - **Key**: a token a person mints for a script or an agent. It has the kind agent or service ([identity.md](identity.md)).
 - **Chain**: when an agent acts for a person, `Actor` is the person and `Via` is the agent (`req.Via`). The agent has the rights of
   the person, no more.
-- **Empty actor**: a request with no sign-in, or z0's own work (kind `z0.KindSystem`). Write `if req.Actor == "" { return z0.Deny(), nil }` first in every rule.
+- **Empty actor**: a request with no sign-in, or a handler's write-back without `WithPrincipal` (kind `z0.KindService`, told by `$request.handler`). Write `if req.Actor == "" { return z0.Deny(), nil }` first in every rule.
   `serve` refuses to listen outside loopback while a rule lets it in ([auth.md](auth.md), "A rule that lets a request with no user in").
 
 ## Roles are not in the core
