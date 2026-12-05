@@ -404,3 +404,19 @@ func TestAStepThatRanIsReadAndOneThatDidNotIsRefused(t *testing.T) {
 	_, err = n.Bind(e)
 	wantFault(t, err, "/gt/ref step_not_run")
 }
+
+// A list that holds a reference or a list input is not a list of plain strings: in and not_in over a string stay refused,
+// since a member can be NULL and x IN (..NULL..) is three-valued.
+func TestInOverAStringRefusesAMemberThatIsNotALiteral(t *testing.T) {
+	e := env(map[string]any{}, map[string]any{}, nil)
+	for doc, want := range map[string]string{
+		`{"field": "region", "in": ["A", {"ref": "$request.region"}]}`: "/in kind_mismatch",
+		`{"field": "region", "not_in": [{"ref": "$request.region"}]}`:  "/not_in kind_mismatch",
+	} {
+		n, err := ParseNode([]byte(doc))
+		if err != nil {
+			t.Fatalf("%s: %v", doc, err)
+		}
+		wantFault(t, n.Check(decl(e)), want)
+	}
+}

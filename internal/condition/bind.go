@@ -188,7 +188,7 @@ func (w *walker) atom(n Node, ctx string) model.Cond {
 	elem, set := strings.CutPrefix(fld.Kind, "[]")
 	t := typeOfKind[elem]
 	isNil := len(n.Vals) == 1 && n.Vals[0].Kind == Nil
-	if !w.allows(n.Op, fld, t, set, bound, isNil, false) {
+	if !w.allows(n.Op, fld, t, set, bound, isNil, computed(n)) {
 		return model.Cond{}
 	}
 	if isNil {
@@ -344,8 +344,9 @@ func (w *walker) tested(name, ctx string) (Field, bool) {
 
 // allows says whether the operator suits the field: the one table of the catalogue. fld is a set, or bound, for a $slot.f, and isNil is
 // the null of an eq or a ne, which every field takes. A list of a bound field is not a list of a Store: every kind takes it. A list of
-// literals takes a plain string too, as an any of eq does; a list input (listed) does not.
-func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, listed bool) bool {
+// literals takes a plain string too, as an any of eq does; a list that holds a reference, a null or any computed value, or a list
+// input, does not (notLiteral): such a member can be NULL, and x IN (..NULL..) is three-valued.
+func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, notLiteral bool) bool {
 	w.f.push(string(op))
 	defer w.f.pop()
 	stamp := model.IsStamp(f.Name)
@@ -357,7 +358,7 @@ func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, 
 		w.f.add(FaultKindMismatch, "has and lacks read a set, and a set takes no other comparison: %q", cut(f.Name, maxTokenLen))
 	case set:
 		return true
-	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp) && (listed || t != model.String):
+	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp) && (notLiteral || t != model.String):
 		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, a string, created_by, updated_by, created_kind or created_via, not %q", cut(f.Name, maxTokenLen))
 	case base != model.Eq && base != model.In && !model.Types[t].Ordered:
 		w.f.add(FaultKindMismatch, "only an int, a time, a date and a decimal have an order, not %q", cut(f.Name, maxTokenLen))
@@ -548,4 +549,9 @@ func scalar(t model.Type, v any) (string, bool) {
 		return x, t != model.Int && t != model.Bool
 	}
 	return "", false
+}
+
+// computed says a list operator of n has a member that is not a literal: a reference, a null, a computed value or a list input.
+func computed(n Node) bool {
+	return isList(n.Op) && slices.ContainsFunc(n.Vals, func(v Value) bool { return v.Kind != Literal })
 }

@@ -207,7 +207,7 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	isNil := len(n.Vals) == 1 && n.Vals[0].Kind == Nil
 	listed := isList(n.Op) && len(n.Vals) == 1 && n.Vals[0].List // the right side is a list input, not a list of values
 	if ok && (fld.Kind != "" || n.Op == has || n.Op == lacks) {
-		ok = w.allows(n.Op, fld, typeOfKind[fld.Kind], set, bound, isNil, listed)
+		ok = w.allows(n.Op, fld, typeOfKind[fld.Kind], set, bound, isNil, computed(n))
 	}
 	if !ok {
 		fld = Field{} // the values are still checked, so one document reports every fault
