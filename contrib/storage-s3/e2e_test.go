@@ -29,9 +29,9 @@ func (Doc) Fields() []z0.Field {
 	return []z0.Field{z0.String("title").MaxLen(50), z0.File("receipt").Optional().MaxSize(1 << 20).Accept("image/png")}
 }
 
-func (Doc) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
+// docSeed is the permission table of doc: one row that allows everything.
+var docSeed = []byte(`[{"name":"doc","resource":"doc","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	`"default":{"effect":"deny"},"rows":[{"key":"all","then":{"effect":"allow"}}]}}]`)
 
 // newPG makes a database of its own with the tables of Doc and points DATABASE_URL at it.
 func newPG(t *testing.T) {
@@ -74,7 +74,7 @@ func newPG(t *testing.T) {
 func appFilesInTheBucket(t *testing.T) {
 	s, name, c := newStorage(t)
 	newPG(t)
-	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithStorage(s))
+	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithStorage(s), z0.WithSeed(docSeed))
 	if err != nil {
 		t.Fatal(err)
 	}
