@@ -115,6 +115,54 @@ func TestAPathIsOneWalkInTheStatement(t *testing.T) {
 	}
 }
 
+// The depth cap of a walk is no filter on its work table: with one, PostgreSQL estimates the table at a third of its rows, hashes it, and
+// reads the walked table again at every step of every walk (twice the time of the uncapped walk on a list of 10,000 rows, P7). The plan
+// hashes the walked table, which a walk reads again as it is.
+func TestTheDepthCapOfAWalkLeavesTheJoinToHashTheTable(t *testing.T) {
+	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
+	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
+	var root string
+	for i := range 6 {
+		rec := model.NewRecord(model.Record{}, model.Stamp{})
+		if i > 0 {
+			rec["parent"] = root
+		}
+		root = rec["id"].(string)
+		if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("folder", rec) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RunForTest(t.Context(), func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), "ANALYZE folders"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	walk := &model.Expr{Op: model.ExprPath, Type: model.Ref, Resource: "folder", Field: "parent",
+		Args: []*model.Expr{{Op: model.ExprOuter, Type: model.Ref, Field: "parent"}}}
+	err := s.ViewForTest(t.Context(), func(tx pgx.Tx) error {
+		sql, args, err := s.ListSQLForTest(t.Context(), tx, "folder", model.Query{SortField: "created_at", SortType: model.Time, Limit: 100,
+			Filters: []model.Where{{Field: "id", Cmp: model.In, Value: walk}}})
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(t.Context(), "EXPLAIN "+sql, args...)
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for i, l := range lines[:len(lines)-1] {
+			if strings.Contains(l, "->  Hash ") && strings.Contains(lines[i+1], "WorkTable Scan") {
+				t.Errorf("the plan hashes the work table of the walk:\n%s", strings.Join(lines, "\n"))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // K of a path is what PathDepth says for the context of the read: a chain of K steps is computed, one of K + 1 is not, up and down, and a
 // cycle within K still is (Path.pathK_exact, pathK_cycle_stops).
 func TestAPathWalksKStepsAndNoMore(t *testing.T) {
