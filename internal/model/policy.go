@@ -429,8 +429,8 @@ func (r Resource) fieldCmp(name string, op Cmp) (Type, bool, error) {
 		return 0, false, fmt.Errorf("the scope names %s.%s, a JSON field: no comparison reads one", r.Name, name)
 	}
 	op, _ = op.Base()
-	if !Cmps[op].Allows(t, enum, IsStamp(name)) {
-		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, created_by, updated_by, created_kind and created_via can be", r.Name, name)
+	if !Cmps[op].AllowsInRule(t, enum, IsStamp(name)) {
+		return 0, false, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, a String, created_by, updated_by, created_kind and created_via can be", r.Name, name)
 	}
 	if slices.Contains(rangeOps, op) && !ordered(t) {
 		return 0, false, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, name, Cmps[op].Words)

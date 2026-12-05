@@ -51,8 +51,8 @@ func TestTheVocabularyListsTheFieldsAWhereAccepts(t *testing.T) {
 			t.Errorf("a scope naming %s was accepted", name)
 		}
 	}
-	// the comparisons are the type's: an order for a number and a time, none for a string or a bool, a list for an Enum, a Ref, id
-	for name, want := range map[string][]string{"pages": {"eq", "gt", "gte", "lt", "lte"}, "created_at": {"eq", "gt", "gte", "lt", "lte"}, "title": {"eq"},
+	// the comparisons are the type's: an order for a number and a time, none for a bool, a list for a String, an Enum, a Ref, id
+	for name, want := range map[string][]string{"pages": {"eq", "gt", "gte", "lt", "lte"}, "created_at": {"eq", "gt", "gte", "lt", "lte"}, "title": {"eq", "in"},
 		"public": {"eq"}, "team": {"eq", "in"}, "owner_id": {"eq", "in"}, "id": {"eq", "in"}, "created_by": {"eq", "in"}} {
 		if got := listed[name].Cmps; !slices.Equal(got, want) {
 			t.Errorf("%s: comparisons %v, want %v", name, got, want)

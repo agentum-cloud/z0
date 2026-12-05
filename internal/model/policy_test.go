@@ -25,7 +25,7 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 	fs, err := scopeFixture.Scope([]Cond{
 		CondEq("team", "a"), CondIn("owner_id", someID, "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"),
 		CondEq("pages", 3), CondEq("public", true), CondEq("created_at", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
-		CondEq("id", someID),
+		CondEq("id", someID), CondIn("title", "x", "y"), // a list of plain strings, as an Any of Eq
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +37,7 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 		{Field: "public", Type: Bool, Cmp: Eq, Value: true},
 		{Field: "created_at", Type: Time, Cmp: Eq, Value: "2026-01-02T03:04:05Z"},
 		{Field: "id", Type: Ref, Cmp: Eq, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
+		{Field: "title", Type: String, Cmp: In, Value: []any{"x", "y"}},
 	}
 	if len(fs) != len(want) {
 		t.Fatalf("%d filters, want %d: %v", len(fs), len(want), fs)
@@ -71,7 +72,6 @@ func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
 		"a time for a string":          CondEq("title", time.Now()),
 		"not a ref":                    CondEq("owner_id", "x"),
 		"a float for a string":         CondEq("team", 1.5),
-		"in on a text":                 CondIn("title", "x"),
 		"in on an int":                 CondIn("pages", 1),
 		"in with no value":             CondIn("team"),
 		"in over the cap":              CondIn("team", long...),

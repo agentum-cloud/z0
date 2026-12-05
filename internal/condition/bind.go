@@ -188,7 +188,7 @@ func (w *walker) atom(n Node, ctx string) model.Cond {
 	elem, set := strings.CutPrefix(fld.Kind, "[]")
 	t := typeOfKind[elem]
 	isNil := len(n.Vals) == 1 && n.Vals[0].Kind == Nil
-	if !w.allows(n.Op, fld, t, set, bound, isNil) {
+	if !w.allows(n.Op, fld, t, set, bound, isNil, false) {
 		return model.Cond{}
 	}
 	if isNil {
@@ -343,8 +343,9 @@ func (w *walker) tested(name, ctx string) (Field, bool) {
 }
 
 // allows says whether the operator suits the field: the one table of the catalogue. fld is a set, or bound, for a $slot.f, and isNil is
-// the null of an eq or a ne, which every field takes. A list of a bound field is not a list of a Store: every kind takes it.
-func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil bool) bool {
+// the null of an eq or a ne, which every field takes. A list of a bound field is not a list of a Store: every kind takes it. A list of
+// literals takes a plain string too, as an any of eq does; a list input (listed) does not.
+func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, listed bool) bool {
 	w.f.push(string(op))
 	defer w.f.pop()
 	stamp := model.IsStamp(f.Name)
@@ -356,8 +357,8 @@ func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil b
 		w.f.add(FaultKindMismatch, "has and lacks read a set, and a set takes no other comparison: %q", cut(f.Name, maxTokenLen))
 	case set:
 		return true
-	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp):
-		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, created_by, updated_by, created_kind or created_via, not %q", cut(f.Name, maxTokenLen))
+	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp) && (listed || t != model.String):
+		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, a string, created_by, updated_by, created_kind or created_via, not %q", cut(f.Name, maxTokenLen))
 	case base != model.Eq && base != model.In && !model.Types[t].Ordered:
 		w.f.add(FaultKindMismatch, "only an int, a time, a date and a decimal have an order, not %q", cut(f.Name, maxTokenLen))
 	default:

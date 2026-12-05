@@ -139,6 +139,34 @@ func TestFaultsPointAtTheMember(t *testing.T) {
 	}
 }
 
+// in and not_in over a literal list of a plain string are the any of eq and the all of ne over the same values, on every record; the
+// other kinds that have no list stay refused.
+func TestInOverPlainStringsIsTheAnyOfEq(t *testing.T) {
+	for _, rec := range []map[string]any{{"region": "A"}, {"region": "C"}, {"region": nil}, {}} {
+		for doc, as := range map[string]string{
+			`{"field": "region", "in": ["A", "B"]}`:     `{"any": [{"field": "region", "eq": "A"}, {"field": "region", "eq": "B"}]}`,
+			`{"field": "region", "not_in": ["A", "B"]}`: `{"all": [{"field": "region", "ne": "A"}, {"field": "region", "ne": "B"}]}`,
+		} {
+			e := env(map[string]any{}, map[string]any{}, nil)
+			got, err := judge(t, doc, e, rec)
+			if err != nil {
+				t.Fatalf("%s on %v: %v", doc, rec, err)
+			}
+			if want, err := judge(t, as, e, rec); err != nil || got != want {
+				t.Errorf("%s on %v is %v, the any is %v (%v)", doc, rec, got, want, err)
+			}
+		}
+	}
+	e := env(map[string]any{}, map[string]any{}, nil)
+	for _, doc := range []string{`{"field": "count", "in": [1, 2]}`, `{"field": "placed", "in": ["2026-01-01T00:00:00Z"]}`} {
+		n, err := ParseNode([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantFault(t, n.Check(decl(e)), "/in kind_mismatch")
+	}
+}
+
 // A Bind refuses on the values it finds, as an error of the run and never as a false: a step that did not run, a value of another
 // kind than the declaration says (a release may have changed a type), an object or a list, a Secret declared now, a decimal over
 // the scale.
