@@ -127,7 +127,7 @@ type compiledTable struct {
 // Rules is the rule of resource: the table in force judges; with none, [ErrUngoverned].
 func (j *Judge) Rules(resource string) model.Rule {
 	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
-		if activationStep(req, req.New) { // judged as the move it is a step of, which the table in force before it allowed
+		if activationStep(req) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
 		in, p, err := j.inForce(rd, resource)

@@ -38,6 +38,9 @@ func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
 		if first["decision"] == nil || first["row"] != "default" {
 			t.Errorf("%s: %v is not the refusal of the table", path, first)
 		}
+		if detail, _ := first["detail"].(string); first["code"] != "forbidden" || strings.Contains(detail, "no such") { // 15.7 S07: no Hook ran
+			t.Errorf("%s: %v is not the plain 403", path, first)
+		}
 	}
 	approval := func(id, v string) string { return `{"decision_version_id":"` + id + `","record_version":` + v + `}` }
 	same("/decision_approvals", approval(absent, "1"), approval(version, "1"), approval(version, "9"))

@@ -50,7 +50,7 @@ func (j *Judge) decisionHook(_ context.Context, req model.Request, rec map[strin
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
 		return nil
 	}
-	if rec["active_version_id"] != req.Old["active_version_id"] && !activationStep(req, rec) {
+	if rec["active_version_id"] != req.Old["active_version_id"] && !activationStep(req) {
 		return errors.New("active_version_id is written only by the activation of a version")
 	}
 	if r, ok := rec["resource"].(string); ok && req.Old == nil {
@@ -74,7 +74,7 @@ func (j *Judge) versionHook(ctx context.Context, req model.Request, rec map[stri
 	}
 	if req.Old != nil {
 		moved := rec["status"] != req.Old["status"]
-		if moved && rec["status"] == StatusRetired && !activationStep(req, rec) {
+		if moved && rec["status"] == StatusRetired && !activationStep(req) {
 			return errors.New("a version is retired by the activation of another, never by itself")
 		}
 		if moved || req.Old["status"] != StatusDraft { // what is judged for a move is what was stored: no move carries content
@@ -145,20 +145,12 @@ func (j *Judge) activateSteps(ctx context.Context, req model.Request, rec map[st
 	return w.Patch(ResDecision, Str(dec, "id"), map[string]any{"active_version_id": id})
 }
 
-// activationStep says whether req, which leaves rec, is a write an activation makes of itself: the pointer of its decision, or the
-// retirement of the version it replaces. Only the Hook of an activate asked by a client sets such an Outer.
-func activationStep(req model.Request, rec map[string]any) bool {
+// activationStep says whether req is a write an activation makes of itself (the pointer of its decision, the retirement of the version
+// it replaces), known by the move it is written under: its Outer is the activate of a version asked by a client, which only the Hook of
+// that move ([Judge.activateSteps]) writes under. The move was judged by the version in force; its steps are not judged again.
+func activationStep(req model.Request) bool {
 	o := req.Outer
-	if o == nil || o.Outer != nil || o.Resource != ResVersion || o.Move != "activate" || req.Old == nil {
-		return false
-	}
-	switch req.Resource {
-	case ResDecision:
-		return req.Op == model.OpPatch && req.Old["id"] == o.Old["decision_id"] && rec["active_version_id"] == o.Old["id"]
-	case ResVersion:
-		return req.Move == "retire" && req.Old["id"] != o.Old["id"] && req.Old["decision_id"] == o.Old["decision_id"]
-	}
-	return false
+	return o != nil && o.Outer == nil && o.Resource == ResVersion && o.Move == "activate"
 }
 
 func sameJSON(a, b any) bool {
