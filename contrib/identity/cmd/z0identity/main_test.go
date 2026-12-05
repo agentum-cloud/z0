@@ -212,8 +212,34 @@ func TestTheCommandsRunOnADatabase(t *testing.T) {
 	if err := db.QueryRow(ctx, `SELECT not_before > now() + interval '59 minutes' FROM signing_keys WHERE status = 'next' AND deleted_at IS NULL`).Scan(&late); err != nil || !late {
 		t.Errorf("the stored publish time is not taken: %v %v", late, err)
 	}
+	// The stored hour was a change of the setting: the horizon is an hour away, and no flag value but the operator's 0s frees a key before it.
 	drop()
-	step([]string{"key", "add-next", "--jwks-max-age", "0s"}, "", 0) // the flag, when given, wins
+	step([]string{"key", "add-next", "--jwks-max-age", "1m"}, "", 0) // the flag, when given, wins ...
+	if err := db.QueryRow(ctx, `SELECT not_before > now() + interval '55 minutes' FROM signing_keys WHERE status = 'next' AND deleted_at IS NULL`).Scan(&late); err != nil || !late {
+		t.Errorf("a lowering to one minute freed the key before the horizon: %v %v", late, err)
+	}
+	step([]string{"key", "rotate"}, "", 1) // ... but the horizon holds
+	drop()
+	// 0s is the operator's override: it needs a reason, and with no z0_operator_log (an app with no settings resource) it writes nothing.
+	step([]string{"key", "add-next", "--jwks-max-age", "0s"}, "", 1)
+	step([]string{"key", "add-next", "--jwks-max-age", "0s", "--reason", "conformance run"}, "", 1)
+	var h0 bool
+	if err := db.QueryRow(ctx, `SELECT horizon > now() + interval '55 minutes' AND max_age_ms = 60000 FROM identity.signing_horizon`).Scan(&h0); err != nil || !h0 {
+		t.Errorf("a refused override touched the horizon: %v %v", h0, err)
+	}
+	if _, err := db.Exec(ctx, `CREATE TABLE z0_operator_log (id uuid PRIMARY KEY, at timestamptz NOT NULL, actor text NOT NULL, kind text NOT NULL, action text NOT NULL, key text NOT NULL, old_digest text, new_digest text, reason text NOT NULL, request_id text)`); err != nil {
+		t.Fatal(err)
+	}
+	if out := step([]string{"key", "add-next", "--jwks-max-age", "0s", "--reason", "conformance run"}, "", 0); !strings.Contains(out, "horizon reset") || !strings.Contains(out, "refetch") {
+		t.Errorf("the override does not warn: %q", out)
+	}
+	var rows int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM z0_operator_log WHERE action = 'identity.horizon.reset' AND key = 'identity.keys.jwks_max_age' AND reason = 'conformance run' AND actor = 'operator' AND old_digest IS NULL AND new_digest IS NULL`).Scan(&rows); err != nil || rows != 1 {
+		t.Errorf("%d log rows, %v", rows, err)
+	}
+	if err := db.QueryRow(ctx, `SELECT max_age_ms = 0 AND (horizon IS NULL OR horizon <= now()) FROM identity.signing_horizon`).Scan(&h0); err != nil || !h0 {
+		t.Errorf("the horizon is not reset: %v %v", h0, err)
+	}
 	step([]string{"key", "rotate"}, "", 0)
 	signedAfter, err := app.Sign(ctx, []byte(`{}`), "at+jwt")
 	if err != nil {

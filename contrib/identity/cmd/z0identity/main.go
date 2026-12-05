@@ -7,6 +7,7 @@
 //	z0identity mfa reset --email ADDRESS (a person who lost the authenticator and the recovery codes)
 //	z0identity session end --email ADDRESS   (ends every login and browser session of a person; API keys stay)
 //	z0identity key add-next [--alg RS256|ES256]    (needs Z0_IDENTITY_KEK, the key encryption key, 64 hex digits, and Z0_IDENTITY_ISSUER)
+//	z0identity key add-next --jwks-max-age 0s --reason TEXT   (a conformance run: clears the horizon, see docs/identity.md; one row of z0_operator_log)
 //	z0identity key rotate [--alg RS256|ES256]
 //	z0identity kek rewrap    (needs Z0_IDENTITY_KEK, the new key encryption key; Z0_IDENTITY_KEK_PREVIOUS, the old ones, comma-separated)
 //	z0identity client add --name NAME --redirect URI [--redirect URI ...] --scope "a b" [--ceiling person|agent|service] [--confidential] [--auth none|client_secret_basic|client_secret_post] [--trusted] [--no-pkce] [--resource URI]
@@ -46,7 +47,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity session end --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next)]\n       z0identity kek rewrap\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
+const usage = "usage: z0identity user add --email ADDRESS --password-stdin\n       z0identity mfa reset --email ADDRESS\n       z0identity session end --email ADDRESS\n       z0identity key add-next|rotate [--alg RS256|ES256] [--jwks-max-age DURATION (add-next; 0s needs --reason TEXT)]\n       z0identity kek rewrap\n       z0identity client add --name NAME --redirect URI --scope SCOPES [--ceiling KIND] [--confidential] [--auth METHOD] [--trusted] [--no-pkce] [--post-logout-redirect URI] [--resource URI] [--actor USER_ID]\n       z0identity client secret --id CLIENT_ID [--overlap DURATION]\n       z0identity client set --id CLIENT_ID [--trusted=BOOL] [--no-pkce=BOOL] [--ceiling KIND] [--resource URI]"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
@@ -67,7 +68,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	fs.Var(&redirects, "redirect", "a redirect address of the client (repeat for more)")
 	var postLogout stringList
 	fs.Var(&postLogout, "post-logout-redirect", "a post logout redirect address of the client (repeat for more)")
-	jwksAge := fs.Duration("jwks-max-age", 10*time.Minute, "add-next: how long the new key is published before rotate may use it. Default: identity.keys.jwks_max_age as the table settings stores it, else 10m; give the application's own value when its code sets another. 0s is for a conformance run only")
+	jwksAge := fs.Duration("jwks-max-age", 10*time.Minute, "add-next: how long the new key is published before rotate may use it. Default: identity.keys.jwks_max_age as the table settings stores it, else 10m; give the application's own value when its code sets another. 0s is for a conformance run only: it clears the horizon of the signing keys and needs --reason")
+	reason := fs.String("reason", "", "add-next with --jwks-max-age 0s: why the horizon is cleared (written to z0_operator_log)")
 	name := fs.String("name", "", "the name of the client")
 	scope := fs.String("scope", "", "the scopes of the client, separated by spaces")
 	ceiling := fs.String("ceiling", "", "the kind ceiling of the client: person, agent or service")
@@ -146,6 +148,15 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if !has {
 		return fail("there is no active key of", *alg, ": the application makes the first one at its start (WithSigningAlgorithms)")
+	}
+	if cmd == "key add-next" && flagGiven(fs, "jwks-max-age") && *jwksAge == 0 { // the operator's override of the horizon
+		if *reason == "" {
+			return fail("--jwks-max-age 0s clears the horizon of the signing keys and needs --reason TEXT")
+		}
+		if err := resetHorizon(ctx, pool, *reason); err != nil {
+			return fail(err)
+		}
+		_, _ = fmt.Fprintln(stdout, "horizon reset: clients holding a JWKS answer older than this may fail to verify tokens until they refetch")
 	}
 	m, err := openModule(ctx, pool, cmd, fs, getenv("Z0_IDENTITY_ISSUER"), kek, previous, *alg, *jwksAge)
 	if err != nil {
@@ -291,9 +302,7 @@ func openModule(ctx context.Context, pool *pgxpool.Pool, cmd string, fs *flag.Fl
 // command has no settings store of its own, and a shorter time would let rotate sign while relying parties still cache the old keys.
 // ponytail: the table of contrib/settings by its usual name; under another name, give the flag.
 func storedJWKSAge(ctx context.Context, pool *pgxpool.Pool, fs *flag.FlagSet, age *time.Duration) error {
-	given := false
-	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "jwks-max-age" })
-	if given {
+	if flagGiven(fs, "jwks-max-age") {
 		return nil
 	}
 	var ms int64
@@ -307,6 +316,37 @@ func storedJWKSAge(ctx context.Context, pool *pgxpool.Pool, fs *flag.FlagSet, ag
 		return fmt.Errorf("reading the setting identity.keys.jwks_max_age (or give --jwks-max-age): %w", err)
 	}
 	return nil
+}
+
+// flagGiven is whether the command line named the flag.
+func flagGiven(fs *flag.FlagSet, name string) (given bool) {
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+	return given
+}
+
+// resetHorizon is the operator's override of the horizon (like policy force-activate, outside the module's API and its Hook): in one
+// SERIALIZABLE transaction it clears the stored horizon, records 0 as the max-age seen (so the add-next that follows is not read as a
+// lowering) and appends one row of z0_operator_log: the reason, no value. The table belongs to an app with a settings resource; without
+// it the override would leave no trace, so the command refuses and writes nothing.
+// ponytail: no retry on 40001, the operator runs the command again.
+func resetHorizon(ctx context.Context, pool *pgxpool.Pool, reason string) error {
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `INSERT INTO identity.signing_horizon (max_age_ms) VALUES (0) ON CONFLICT (id) DO UPDATE SET max_age_ms = 0, horizon = NULL`); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO z0_operator_log (id, at, actor, kind, action, key, reason) VALUES (gen_random_uuid(), now(), 'operator', 'system', 'identity.horizon.reset', 'identity.keys.jwks_max_age', $1)`, reason)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "42P01" {
+		return errors.New("the table z0_operator_log does not exist (the application has no settings resource): the horizon is not cleared, since it would leave no trace")
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // stringList is a flag that may be repeated.
