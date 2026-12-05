@@ -151,6 +151,59 @@ func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.R
 	return w
 }
 
+var mfaPage = regexp.MustCompile(`name="request" value="([^"]+)".*name="challenge" value="(z0mf_[^"]+)"`)
+
+// stepped answers the second-step page w with the current code of secret and follows the request to its code ("" when none came).
+func (a *agent) stepped(t *testing.T, pool *pgxpool.Pool, w *httptest.ResponseRecorder, secret []byte) string {
+	t.Helper()
+	f := mfaPage.FindStringSubmatch(w.Body.String())
+	if w.Code != 200 || f == nil {
+		t.Fatalf("no second step: %d %s", w.Code, w.Body)
+	}
+	if w = a.do("POST", "/mfa", url.Values{"request": {f[1]}, "csrf": {a.cookies[cookieCSRF]}, "challenge": {f[2]}, "code": {totpNow(t, pool, secret)}}); w.Code != 303 {
+		t.Fatalf("the second step: %d %s", w.Code, w.Body)
+	}
+	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
+		w = a.do("POST", "/consent", url.Values{"request": {f[1]}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}})
+	}
+	u, _ := url.Parse(w.Header().Get("Location"))
+	return u.Query().Get("code")
+}
+
+// RFC 9470 5 and 7, OIDC Core 3.1.2.1 and 2: acr_values holding the multi-factor URI makes a password session take the second step, and the ID token
+// says acr; a user with no factor, or only values the server cannot meet, get unmet_authentication_requirements; a password login says no acr.
+func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := oidcClient(t, pool, nil)
+	a := newAgent(t, m)
+	v, chal := pkce()
+	code, w := a.code(c, "ann@example.com", chal, "scope", "openid")
+	st, out, _ := a.token(exchange(code, v, c))
+	if st != 200 {
+		t.Fatalf("token %d %v %d", st, out, w.Code)
+	}
+	if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != nil {
+		t.Errorf("a password login says acr: %v", cl)
+	}
+	for name, acr := range map[string]string{"no factor": acrMFA, "a value not met": "urn:example:loa:high"} {
+		_, chal := pkce()
+		w := a.do("GET", authz(c, chal, "scope", "openid", "acr_values", acr), nil)
+		if u, _ := url.Parse(w.Header().Get("Location")); u == nil || u.Query().Get("error") != "unmet_authentication_requirements" || u.Query().Get("state") != "st-1" {
+			t.Errorf("%s: %d %v %s", name, w.Code, w.Header(), w.Body)
+		}
+	}
+	secret := factorOf(t, m, pool, uid, true) // the session was made before the factor: its amr is pwd
+	v, chal = pkce()
+	code = a.stepped(t, pool, a.do("GET", authz(c, chal, "scope", "openid", "acr_values", "urn:example:loa:high "+acrMFA), nil), secret)
+	if st, out, _ = a.token(exchange(code, v, c)); st != 200 {
+		t.Fatalf("token %d %v", st, out)
+	}
+	if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != acrMFA || !slices.Contains(cl["amr"].([]any), any("mfa")) {
+		t.Errorf("the ID token of the second step: %v", cl)
+	}
+}
+
 // pendingFor makes n pending rows of the user, as n right passwords would.
 func pendingFor(t *testing.T, m *Module, uid string, n int) (chs []string) {
 	t.Helper()

@@ -45,6 +45,7 @@ type areq struct {
 	notBefore               *time.Time // a login older than this is not used (prompt=login, max_age)
 	maxAge                  *int64     // max_age in seconds, judged again when the code is issued (never 0: that is prompt=login)
 	hintSub                 string     // the subject an id_token_hint names
+	mfa                     bool       // acr_values asks a multi-factor login (acrMFA)
 }
 
 // validB64 says s is n base64url characters, as a SHA-256 or a random id is.
@@ -182,7 +183,7 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := m.storeRequest(r.Context(), areq{client: c.id, redirect: ru, scopes: scopes, audience: aud, challenge: chal, state: state, nonce: q.Get("nonce"),
-		none: o.none, reconsent: o.consent, maxAge: o.maxAge, hintSub: o.hintSub}, o.window)
+		none: o.none, reconsent: o.consent, maxAge: o.maxAge, hintSub: o.hintSub, mfa: o.mfa}, o.window)
 	switch {
 	case err != nil:
 		busyPage(w, err)
@@ -248,20 +249,20 @@ func (m *Module) storeRequest(ctx context.Context, a areq, window *float64) (id 
 	}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `INSERT INTO identity.auth_request (digest, client_id, redirect_uri, scopes, audience, code_challenge, state, nonce, expires_at,
-				prompt_none, reconsent, not_before, max_age, hint_sub)
+				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa)
 			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), now() + $9::float8 * interval '1 second',
-				$10, $11, CASE WHEN $12::float8 IS NULL THEN NULL ELSE now() - $12::float8 * interval '1 second' END, $13, NULLIF($14, ''))`,
-			digestOf(id), a.client, a.redirect, a.scopes, a.audience, a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub)
+				$10, $11, CASE WHEN $12::float8 IS NULL THEN NULL ELSE now() - $12::float8 * interval '1 second' END, $13, NULLIF($14, ''), $15)`,
+			digestOf(id), a.client, a.redirect, a.scopes, a.audience, a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa)
 		return e
 	})
 	return id, err
 }
 
 // reqCols are the columns of a request and dest the places they are read into, for the two statements that read one.
-const reqCols = `client_id, redirect_uri, scopes, audience, coalesce(code_challenge, ''), coalesce(state, ''), coalesce(nonce, ''), prompt_none, reconsent, not_before, max_age, coalesce(hint_sub, '')`
+const reqCols = `client_id, redirect_uri, scopes, audience, coalesce(code_challenge, ''), coalesce(state, ''), coalesce(nonce, ''), prompt_none, reconsent, not_before, max_age, coalesce(hint_sub, ''), acr_mfa`
 
 func (a *areq) dest() []any {
-	return []any{&a.client, &a.redirect, &a.scopes, &a.audience, &a.challenge, &a.state, &a.nonce, &a.none, &a.reconsent, &a.notBefore, &a.maxAge, &a.hintSub}
+	return []any{&a.client, &a.redirect, &a.scopes, &a.audience, &a.challenge, &a.state, &a.nonce, &a.none, &a.reconsent, &a.notBefore, &a.maxAge, &a.hintSub, &a.mfa}
 }
 
 // peekRequest reads a live request without consuming it.
@@ -312,7 +313,13 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		return
 	}
-	if a.unfit(bs) { // the login is older than max_age or prompt=login allows, or it is not the user of the id_token_hint
+	lax := a
+	lax.mfa = false
+	switch {
+	case a.weak(bs) && !lax.unfit(bs) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
+		m.stepUp(w, r, id, a, c, bs)
+		return
+	case a.unfit(bs): // the login is older than max_age or prompt=login allows, not the user of the id_token_hint, or not multi-factor as acr_values asks
 		m.reask(w, r, id, a, c)
 		return
 	}
@@ -339,6 +346,24 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		ask()
 	default:
 		m.finish(w, r, id, bs, ask)
+	}
+}
+
+// stepUp answers a request that asks a multi-factor login (RFC 9470 5) of a password session: the second-step page, whose answer makes a new
+// session (mfaSubmit), or unmet_authentication_requirements for a user with no factor.
+func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession) {
+	var challenge string
+	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
+		challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr)
+		return e
+	})
+	switch {
+	case err != nil:
+		busyPage(w, err)
+	case challenge == "":
+		m.promptError(w, r, a, c, "unmet_authentication_requirements", true)
+	default:
+		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
 	}
 }
 

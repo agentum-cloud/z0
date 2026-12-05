@@ -41,7 +41,9 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 		// OpenID Connect Discovery 3 (rows OIDC-Disc-3-4, -3-9 to -3-14, -3-17, Core-8-1): every field true, the defaults that would claim too much written out
 		"userinfo_endpoint": `"https://id.example.com/userinfo"`, "subject_types_supported": `["public"]`, "id_token_signing_alg_values_supported": `["RS256"]`,
 		"response_modes_supported": `["query"]`, "claims_parameter_supported": `false`, "request_parameter_supported": `false`, "request_uri_parameter_supported": `false`,
-		"claims_supported": `["sub","iss","aud","exp","iat","auth_time","nonce","at_hash","amr","sid","email","email_verified"]`,
+		"claims_supported": `["sub","iss","aud","exp","iat","auth_time","nonce","at_hash","amr","acr","sid","email","email_verified"]`,
+		// RFC 9470 6.2, OIDC-Disc-3: the one acr a login can meet; a provider always has a KEK (New refuses an Issuer without one), which the factor needs
+		"acr_values_supported": `["http://schemas.openid.net/pape/policies/2007/06/multi-factor"]`,
 	}
 	for k, v := range want {
 		if b, _ := json.Marshal(doc[k]); string(b) != v {

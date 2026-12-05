@@ -29,7 +29,7 @@ import (
 )
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
-const newestMigration = "20261210000000_identity_kek_rewrap.sql"
+const newestMigration = "20261215000000_identity_acr.sql"
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -85,6 +85,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failures')
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'acr_mfa')
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_kind_check' AND convalidated),
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'kind')`).Scan(&migrated, &keyKind); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)

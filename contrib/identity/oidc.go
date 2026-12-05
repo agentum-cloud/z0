@@ -33,10 +33,12 @@ const (
 	// of an ID token accepts JWT or none). No other JWT the module signs has it: Sign refuses it, so an id_token_hint (read only with this typ and
 	// the claims at_hash and auth_time that every ID token here has) is never a token an application made (RFC 8725 3.12, mutually exclusive kinds).
 	jwtTyp = "JWT"
+	// acrMFA is the one acr the module says and meets (RFC 9470 5, OpenID PAPE): the login had two factors, its amr holds mfa.
+	acrMFA = "http://schemas.openid.net/pape/policies/2007/06/multi-factor"
 )
 
 // idToken is the claim set of an ID token: no claim of the user beyond sub (email and the rest are at /userinfo: RFC 7519 12), no azp (the
-// token has one audience), no acr (the module defines no assurance levels, so it says none), amr only what the login really did (RFC 8176 values, and email for a code of a mail).
+// token has one audience), amr only what the login really did (RFC 8176 values, and email for a code of a mail), acr only for a login of two factors (acrMFA).
 type idToken struct {
 	Iss      string   `json:"iss"`
 	Sub      string   `json:"sub"`
@@ -47,7 +49,16 @@ type idToken struct {
 	Nonce    string   `json:"nonce,omitempty"`
 	AtHash   string   `json:"at_hash"`
 	AMR      []string `json:"amr,omitempty"`
+	ACR      string   `json:"acr,omitempty"`
 	Sid      string   `json:"sid"`
+}
+
+// acrOf is the acr of a login whose methods are amr: acrMFA when it was multi-factor, none otherwise.
+func acrOf(amr []string) string {
+	if slices.Contains(amr, "mfa") {
+		return acrMFA
+	}
+	return ""
 }
 
 // sessionID is the sid of an ID token: one browser session, named by its user and the instant of its login to the microsecond (auth_time in
@@ -72,7 +83,7 @@ func atHash(access string) string {
 // idClaims makes the claims of the ID token of in. ttl is its lifetime.
 func idClaims(issuer string, in idInput, ttl time.Duration) ([]byte, error) {
 	return json.Marshal(idToken{Iss: issuer, Sub: in.sub, Aud: in.client, Exp: in.iat.Add(ttl).Unix(), Iat: in.iat.Unix(), AuthTime: in.authTime.Unix(),
-		Nonce: in.nonce, AtHash: atHash(in.access), AMR: in.amr, Sid: sessionID(in.sub, in.authTime)})
+		Nonce: in.nonce, AtHash: atHash(in.access), AMR: in.amr, ACR: acrOf(in.amr), Sid: sessionID(in.sub, in.authTime)})
 }
 
 // issueID signs the ID token of a code redemption with the algorithm of the client (RS256 when it registered none).
@@ -147,13 +158,14 @@ type openidReq struct {
 	window        *float64 // seconds: a login older than now minus this is not used (prompt=login and select_account: 0)
 	maxAge        *int64   // max_age in seconds, when it is more than 0 (0 is prompt=login: the window says it)
 	hintSub       string
+	mfa, unmet    bool // acr_values holds acrMFA; acr_values holds only values the module cannot meet (RFC 9470 5)
 }
 
-// readOpenID reads prompt, max_age, response_mode and id_token_hint of a request that holds the scope openid. desc is the reason the request is
-// invalid (invalid_request), empty when it is fine. login_hint, ui_locales, claims_locales, display, acr_values and claims are read by nobody:
+// readOpenID reads prompt, max_age, response_mode, acr_values and id_token_hint of a request that holds the scope openid. desc is the reason the
+// request is invalid (invalid_request), empty when it is fine. login_hint, ui_locales, claims_locales, display and claims are read by nobody:
 // Core 3.1.2.1 and 15.1 let a server ignore them, and claims_parameter_supported is false.
 func (m *Module) readOpenID(ctx context.Context, q url.Values, client string) (o openidReq, desc string) {
-	for _, k := range []string{"prompt", "max_age", "id_token_hint", "response_mode"} {
+	for _, k := range []string{"prompt", "max_age", "id_token_hint", "response_mode", "acr_values"} {
 		if len(q[k]) > 1 {
 			return o, k + " is sent twice"
 		}
@@ -198,6 +210,10 @@ func (m *Module) readOpenID(ctx context.Context, q url.Values, client string) (o
 			o.maxAge = &n
 		}
 	}
+	if acr := strings.Fields(q.Get("acr_values")); len(acr) > 0 {
+		o.mfa = slices.Contains(acr, acrMFA)
+		o.unmet = !o.mfa
+	}
 	if h := q.Get("id_token_hint"); h != "" {
 		keys, err := m.Keys(ctx)
 		if err != nil {
@@ -228,18 +244,25 @@ func (m *Module) openIDParams(w http.ResponseWriter, r *http.Request, q url.Valu
 			return o, false
 		}
 	}
-	if o.none && !live {
+	switch {
+	case o.unmet: // a provider always has a key encryption key (New), so the factor that meets acrMFA is always on
+		m.promptError(w, r, areq{redirect: q.Get("redirect_uri"), state: q.Get("state")}, c, "unmet_authentication_requirements", live)
+		return o, false
+	case o.none && !live:
 		m.promptError(w, r, areq{redirect: q.Get("redirect_uri"), state: q.Get("state")}, c, "login_required", false)
 		return o, false
 	}
 	return o, true
 }
 
-// unfit says the browser session cannot answer the request: its login is older than the request allows (prompt=login, max_age) or it is not
-// the user the id_token_hint names. Never a code for another user than the hint's.
+// unfit says the browser session cannot answer the request: its login is older than the request allows (prompt=login, max_age), it is not
+// the user the id_token_hint names, or it was not multi-factor and acr_values asks it (weak). Never a code for another user than the hint's.
 func (a areq) unfit(bs bsession) bool {
-	return (a.notBefore != nil && bs.authTime.Before(*a.notBefore)) || (a.hintSub != "" && a.hintSub != bs.actor)
+	return (a.notBefore != nil && bs.authTime.Before(*a.notBefore)) || (a.hintSub != "" && a.hintSub != bs.actor) || a.weak(bs)
 }
+
+// weak says the request asks a multi-factor login (acr_values) and the session's was not one.
+func (a areq) weak(bs bsession) bool { return a.mfa && acrOf(bs.amr) == "" }
 
 // promptError answers prompt=none (and a hint that names another user) with the error of OpenID Core 3.1.2.6 at the registered address, only for
 // a user who is signed in or a client the operator made (a static one) or trusts (RFC 9700 4.11.2: the issuer redirects automatically only to an

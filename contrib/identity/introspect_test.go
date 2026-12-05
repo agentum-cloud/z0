@@ -7,8 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -106,8 +106,8 @@ func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_an
 		t.Fatal(err)
 	}
 	want := map[string]any{"active": true, "scope": strings.Join(p.Scopes, " "), "client_id": c.id, "sub": ann, "aud": rsA, "iss": m.cfg.Issuer, "token_type": "Bearer",
-		"exp": float64(p.Claims["exp"].(int64))}
-	if !maps.Equal(got, want) {
+		"exp": float64(p.Claims["exp"].(int64)), "auth_time": float64(p.Claims["auth_time"].(int64)), "amr": []any{"pwd"}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v\nwant %v", got, want)
 	}
 	if st, out := askAt(t, m, url.Values{"token": {access}, "token_type_hint": {"refresh_token"}}, basic(a.id, a.secret)[1]); st != 200 || out["active"] != true { // 2.1-1
@@ -153,6 +153,45 @@ func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_an
 	exec(t, pool, `ALTER TABLE identity.token RENAME TO token_away`) // a database that cannot answer is never "inactive"
 	if st, out := askAt(t, m, url.Values{"token": {access}}, basic(a.id, a.secret)[1]); st != 503 || out["active"] != nil {
 		t.Errorf("no database: %d %v", st, out)
+	}
+}
+
+// RFC 9470 7, RFC 7662 2.2: an agent's token from a multi-factor consent login says amr, acr and the login's auth_time at /introspect, after a
+// refresh too; a key is no login and says neither.
+func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
+	m, pool, _ := pm(t)
+	ann := signed(t, m, "ann@example.com", goodPassword, true)
+	secret := factorOf(t, m, pool, ann, true)
+	c, rsa := newClient(t, pool, nil), rs(t, pool, rsA)
+	a := newAgent(t, m)
+	v, chal := pkce()
+	id := reqID(a.do("GET", authz(c, chal, "resource", rsA, "scope", "notes:read offline_access"), nil))
+	st, out, _ := a.token(exchange(a.stepped(t, pool, a.login(id, "ann@example.com", goodPassword), secret), v, c))
+	if st != 200 {
+		t.Fatalf("token %d %v", st, out)
+	}
+	refresh := out["refresh_token"].(string)
+	exec(t, pool, `UPDATE identity.token SET auth_time = auth_time - interval '1 hour' WHERE digest = $1`, digestOf(refresh)) // the login was an hour ago
+	var login int64
+	if err := pool.QueryRow(context.Background(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM identity.token WHERE digest = $1`, digestOf(refresh)).Scan(&login); err != nil {
+		t.Fatal(err)
+	}
+	if st, out, _ = a.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {c.id}}); st != 200 {
+		t.Fatalf("refresh %d %v", st, out)
+	}
+	got := about(t, m, rsa, out["access_token"].(string))
+	if !reflect.DeepEqual(got["amr"], []any{"pwd", "otp", "mfa"}) || got["acr"] != acrMFA || got["auth_time"] != float64(login) {
+		t.Errorf("after a refresh: %v, login at %d", got, login)
+	}
+	key, d, err := newToken(prefixKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `WITH k AS (INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, prefix, scopes, audience)
+		VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, 'z0k_ffffff', 'notes:read', $2) RETURNING id)
+		INSERT INTO identity.key_digest (digest, key_id, kind) SELECT $3, id, 'agent' FROM k`, ann, rsA, d)
+	if got := about(t, m, rsa, key); got["active"] != true || got["acr"] != nil || got["amr"] != nil || got["auth_time"] != nil {
+		t.Errorf("a key: %v", got)
 	}
 }
 

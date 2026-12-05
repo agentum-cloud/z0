@@ -31,7 +31,7 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	if _, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err == nil || !strings.Contains(err.Error(), "identity.Migrations()") {
 		t.Fatalf("New on the old schema: %v", err)
 	}
-	for _, f := range []string{"20261204000000_identity_provider.sql", "20261204000001_identity_token_grant_index.sql", "20261204000002_identity_oauth_grants_index.sql", "20261205000000_identity_client_metadata.sql", "20261206000000_identity_oidc.sql", "20261207000000_identity_logout.sql"} {
+	for _, f := range []string{"20261204000000_identity_provider.sql", "20261204000001_identity_token_grant_index.sql", "20261204000002_identity_oauth_grants_index.sql", "20261205000000_identity_client_metadata.sql", "20261206000000_identity_oidc.sql", "20261207000000_identity_logout.sql", "20261215000000_identity_acr.sql"} {
 		sql, err := fs.ReadFile(identity.Migrations(), f)
 		if err != nil {
 			t.Fatal(err)

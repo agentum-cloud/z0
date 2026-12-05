@@ -77,7 +77,9 @@ func (m *Module) metadata(ctx context.Context) []byte {
 		// OpenID Connect Discovery 3: the ID token is RS256 (and ES256 when the application added it), subjects are public (no pairwise), the code
 		// answer is in the query, and the claims, request and request_uri parameters are not supported. Only claims the module really emits are listed.
 		"userinfo_endpoint": origin + userinfoPath, "end_session_endpoint": origin + endSessionPath, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": m.algs(),
-		"response_modes_supported": []string{"query"}, "claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "at_hash", "amr", "sid", "email", "email_verified"},
+		"response_modes_supported": []string{"query"}, "claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "at_hash", "amr", "acr", "sid", "email", "email_verified"},
+		// RFC 9470 6.2: the one acr a login meets; a provider always has the key encryption key its factor needs (New refuses an Issuer without one)
+		"acr_values_supported":       []string{acrMFA},
 		"claims_parameter_supported": false, "request_parameter_supported": false, "request_uri_parameter_supported": false,
 	}
 	if m.reg.dcr.Get(ctx) {

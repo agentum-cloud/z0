@@ -321,7 +321,7 @@ func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 		}
 	}
 	// parameters that are ignored (OIDC-Core-3.1.2.1-5, -12, -14, -15, 5.5-1, 3.1.2.2-3): the flow is the same
-	for _, kv := range [][]string{{"display", "popup"}, {"ui_locales", "fr-CA fr en"}, {"claims_locales", "fr"}, {"login_hint", "a@b.example"}, {"acr_values", "1 2"}, {"claims", `{"id_token":{"sub":{"value":"someone-else"}}}`}, {"foo", "bar"}} {
+	for _, kv := range [][]string{{"display", "popup"}, {"ui_locales", "fr-CA fr en"}, {"claims_locales", "fr"}, {"login_hint", "a@b.example"}, {"claims", `{"id_token":{"sub":{"value":"someone-else"}}}`}, {"foo", "bar"}} {
 		w := b.do("GET", authz(trusted, chal, append(scope, kv...)...), nil)
 		if !strings.Contains(w.Header().Get("Location"), "code=") {
 			t.Errorf("%s is not ignored: %d %v", kv[0], w.Code, w.Header())
