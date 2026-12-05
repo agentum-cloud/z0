@@ -30,12 +30,13 @@ type tableCase struct {
 	scopes, amr          string
 	age                  time.Duration // since the login
 	record               map[string]any
+	writers              []z0.Author // who wrote the record; a row on them needs it known
 }
 
 func (c tableCase) answer(t *testing.T, p *plan) bool {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler, Internal: c.internal}
+	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler, Internal: c.internal, Writers: c.writers}
 	if c.kind == "" {
 		req.Actor, req.Anonymous = "", true
 	}
@@ -73,6 +74,7 @@ func TestExampleTables(t *testing.T) {
 
 	mine, theirs := map[string]any{"created_by": "ann"}, map[string]any{"created_by": "bob"}
 	high, low := map[string]any{"high_impact": true}, map[string]any{"high_impact": false}
+	bob := []z0.Author{{Actor: "bob"}}
 	hidden, shown := map[string]any{"redacted": true}, map[string]any{"redacted": false}
 	const rw, rwr = "settings:read settings:update", "settings:read settings:update settings:reveal"
 	for name, cases := range map[string][]tableCase{
@@ -104,8 +106,11 @@ func TestExampleTables(t *testing.T) {
 			{resource: "flow_version", move: "publish", kind: "agent", allow: true},
 			{resource: "flow_version", move: "update", kind: "person"},
 			{resource: "flow_version", move: "get", kind: "service"},
-			{resource: "flow_version", move: "activate", kind: "agent", record: low, allow: true},
-			{resource: "flow_version", move: "activate", kind: "agent", record: high},
+			{resource: "flow_version", move: "activate", kind: "agent", record: low, writers: bob, allow: true},
+			{resource: "flow_version", move: "activate", kind: "agent", record: high, writers: bob},
+			{resource: "flow_version", move: "activate", kind: "person", record: low, writers: []z0.Author{{Actor: "ann"}}},                         // the actor wrote it
+			{resource: "flow_version", move: "activate", kind: "person", via: "bot", record: low, writers: []z0.Author{{Actor: "bob", Via: "bot"}}}, // the agent they act through wrote it
+			{resource: "flow_version", move: "activate", kind: "person", record: low},                                                               // no writer is known: not decided, so refused
 			{resource: "flow_version", move: "adopt", kind: "person", record: high, allow: true},
 			{resource: "flow_version", move: "renew", kind: "person", via: "bot", record: high},
 			{resource: "flow", move: "create", kind: "agent", allow: true},
@@ -126,8 +131,7 @@ func TestExampleTables(t *testing.T) {
 			{resource: "flow_task", move: "update", kind: "service", handler: "flow", internal: true, allow: true},
 			{resource: "flow_task", move: "resolve", kind: "agent"},
 			{resource: "flow_task", move: "resolve", kind: "person", via: "bot"},
-			// no allow row: the old engine let a person resolve by its meta rows, which are not in a table
-			{resource: "flow_task", move: "resolve", kind: "person"},
+			{resource: "flow_task", move: "resolve", kind: "person", allow: true}, // the row person-resolves, which the meta rows of the old engine were
 		},
 		"settings-approval": {
 			{resource: "setting", move: "confirm", kind: "person", scopes: rw, record: shown, allow: true},

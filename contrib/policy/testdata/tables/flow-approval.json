@@ -100,6 +100,36 @@
               }
             ]
           }
+        },
+        {
+          "key": "apart-from-writers",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "activate"
+              },
+              {
+                "any": [
+                  {
+                    "field": "$request.writers",
+                    "has": {
+                      "ref": "$actor.writer"
+                    }
+                  },
+                  {
+                    "field": "$request.writers",
+                    "has": {
+                      "ref": "$actor.writer_via"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     }
@@ -477,6 +507,24 @@
                   "person",
                   "agent"
                 ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "person-resolves",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "resolve"
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
               }
             ]
           }

@@ -56,6 +56,9 @@ func exampleCatalogue(extra ...string) Catalogue {
 		if name == "setting" {
 			r.Scopes = []string{"settings:read", "settings:reveal", "settings:update"} // the module's scope, handed to the catalogue by WithScopes
 		}
+		if name == "flow_version" {
+			r.Writers = true // the module keeps who wrote a version: the row apart-from-writers reads them
+		}
 		if name == "api_key" {
 			r.Scopes = []string{"identity:keys"}
 		}
