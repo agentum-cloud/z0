@@ -54,7 +54,7 @@ func ForceSetting(ctx context.Context, tx model.Tx, r model.Resource, key, value
 	if _, ok := r.Field("redacted"); ok { // the module's flag that a policy engine's reveal row reads: the declaration as of this write
 		rec["redacted"] = redacted
 	}
-	for _, f := range []string{"proposed_value", "proposed_by", "proposed_via", "proposers"} {
+	for _, f := range []string{"proposed_value", "proposed_by", "proposed_via"} {
 		if _, ok := r.Field(f); ok {
 			rec[f] = nil
 		}
