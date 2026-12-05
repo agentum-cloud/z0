@@ -246,8 +246,7 @@ func newJudge(schemas []z0.Interface) *judge {
 	j := &judge{moves: map[string][]z0.Move{}}
 	for _, s := range schemas {
 		if m, ok := s.(interface{ Moves() []z0.Move }); ok {
-			_, name := typeAndName(s)
-			j.moves[name] = m.Moves()
+			j.moves[z0.ResourceName(s)] = m.Moves()
 		}
 	}
 	return j

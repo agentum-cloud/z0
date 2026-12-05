@@ -63,7 +63,7 @@ func Schemas(app []z0.Interface, opts ...Option) ([]z0.Interface, error) {
 	mine := []z0.Interface{Flow{}, FlowVersion{}, FlowRun{}, FlowStep{}, FlowConnection{}, FlowTask{}, FlowTrigger{}}
 	for _, a := range app {
 		for _, m := range mine {
-			if n := nameOf(a); n == nameOf(m) {
+			if n := z0.ResourceName(a); n == z0.ResourceName(m) {
 				return nil, fmt.Errorf("flow: the app has a schema named %s: the module's resource of that name would clash with it; rename yours", n)
 			}
 		}

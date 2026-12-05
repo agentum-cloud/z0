@@ -6,8 +6,6 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -78,19 +76,8 @@ func WithScopes(names ...string) CatalogueOption {
 	return func(o *catalogueOptions) { o.scopes = append(o.scopes, names...) }
 }
 
-var snake = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-
-// typeAndName is the type of a schema and the name of its resource (the snake case of the type).
-func typeAndName(s z0.Interface) (reflect.Type, string) {
-	t := reflect.TypeOf(s)
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return t, strings.ToLower(snake.ReplaceAllString(t.Name(), "${1}_${2}"))
-}
-
 // NewCatalogue reads the catalogue of the schemas an app runs, through the public z0.Operations and the fields the schemas declare: no
-// second list of what the app can do. A resource is named as z0 names it (the type's name in snake case).
+// second list of what the app can do. A resource is named as z0 names it ([z0.ResourceName]).
 func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, error) {
 	var o catalogueOptions
 	for _, f := range opts {
@@ -113,10 +100,10 @@ func NewCatalogue(schemas []z0.Interface, opts ...CatalogueOption) (Catalogue, e
 	}
 	cat := Catalogue{}
 	for _, s := range schemas {
-		t, name := typeAndName(s)
+		name := z0.ResourceName(s) // the name of its operations: no second naming rule
 		rows, ok := byRes[name]
 		if !ok {
-			return nil, fmt.Errorf("policy: the resource of %s is not among the operations of the schemas", t.Name())
+			return nil, fmt.Errorf("policy: the resource of %s is not among the operations of the schemas", name)
 		}
 		r := Resource{Name: name, Fields: map[string]Field{}, Actions: []string{"read"}}
 		if w, ok := any(s).(interface{ Writers() bool }); ok {

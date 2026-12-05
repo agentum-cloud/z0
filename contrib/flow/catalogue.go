@@ -6,8 +6,6 @@ package flow
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -19,17 +17,6 @@ import (
 type catalogue struct {
 	ops    map[string]z0.Operation
 	fields map[string][]z0.FieldInfo
-}
-
-var snakeCase = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-
-// nameOf is the name of the resource of a schema, as z0 makes it (a schema is a named type, as z0.New requires).
-func nameOf(s z0.Interface) string {
-	t := reflect.TypeOf(s)
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return strings.ToLower(snakeCase.ReplaceAllString(t.Name(), "${1}_${2}"))
 }
 
 func newCatalogue(schemas []z0.Interface) (*catalogue, error) {
@@ -61,7 +48,7 @@ func newCatalogue(schemas []z0.Interface) (*catalogue, error) {
 		}
 	}
 	for _, s := range schemas {
-		name := nameOf(s)
+		name := z0.ResourceName(s) // the name of its operations: no second naming rule
 		fs := append([]z0.FieldInfo(nil), refs[name]...)
 		slices.SortFunc(fs, func(a, b z0.FieldInfo) int { return strings.Compare(a.Name, b.Name) }) // a map made them: the catalogue is the same each time
 		for _, f := range s.Fields() {
