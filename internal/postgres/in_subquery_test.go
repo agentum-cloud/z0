@@ -137,7 +137,8 @@ func TestAReadNamingNoRecordIsComputedOncePerStatement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", c.name, err, sql)
 		}
-		if strings.Contains(sql, "LATERAL") || !strings.Contains(plan, "hashed SubPlan") {
+		// a read's lateral is `OFFSET 0) AS "in N"`; the walk's own LATERAL is one per round, inside the read
+		if strings.Contains(sql, `OFFSET 0) AS "in `) || !strings.Contains(plan, "hashed SubPlan") {
 			t.Errorf("%s: not one hashed read for the statement:\n%s\n%s", c.name, sql, plan)
 		}
 		slices.Sort(got)
@@ -148,7 +149,7 @@ func TestAReadNamingNoRecordIsComputedOncePerStatement(t *testing.T) {
 }
 
 // A path writes its recursive walk once, whatever reads it: its members and its condition of being computable come from one query
-// (Path.depthCTE_agrees), for a list asked of the database and for one filtering a list, a seed read of the record judged or not.
+// (Path.levelCTE_agrees), for a list asked of the database and for one filtering a list, a seed read of the record judged or not.
 func TestAPathIsOneWalkInTheStatement(t *testing.T) {
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	s := newStore(t, []model.Resource{folder}).(*postgres.Store)

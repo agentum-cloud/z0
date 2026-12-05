@@ -436,7 +436,7 @@ func (s *Store) memberQuery(e *model.Expr, root *table, arg func(any) string, n 
 }
 
 // walk is the members of a path as an array v and its condition ok of being computable, both columns of the one query from (Cond3 SQ;
-// Path.depthCTE_agrees): over no id v is '{}' and ok is true.
+// Path.levelCTE_agrees): over no id v is '{}' and ok is true.
 func (s *Store) walk(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok, from string, err error) {
 	t, err := s.table(e.Resource)
 	if err != nil {
@@ -467,14 +467,15 @@ func (s *Store) walk(e *model.Expr, root *table, arg func(any) string, n *latera
 	if e.Down {
 		edge, to = to, edge
 	}
-	// d is the steps from the start, capped at K + 1. UNION, never UNION ALL: with d it stops a cycle at K + 1 rows of an id (Path.path_stops).
-	// The cap is inside a CASE with the walked column: written alone (d <= K) it is a filter on the work table, which PostgreSQL then
-	// estimates at a third and hashes, reading the walked table again at every step (twice the time on a shallow tree); in a CASE it is
-	// a filter of the join, the same rows.
-	walk := "WITH RECURSIVE " + up + "(id, d) AS (SELECT x, 0 FROM (" + seeds + ") t(x) WHERE x IS NOT NULL UNION SELECT p.\"" + to + "\", " + up +
-		".d + 1 FROM " + t.name + " AS p JOIN " + up + " ON p.\"" + edge + "\" = " + up + ".id WHERE (CASE WHEN " + up + ".d <= " + k +
-		" THEN p.\"" + to + "\" END) IS NOT NULL" + live + ") SELECT id, min(d) AS d FROM " + up + " GROUP BY id"
-	// the members are the ids at most K steps away; the list cannot be computed when some id is K + 1 steps at best, never when a row
-	// of a cycle is (Path.depthCTE_agrees, depthCTE_maxd_breaks)
-	return "coalesce(array_agg(w.id) FILTER (WHERE w.d <= " + k + "), '{}')", both(ok, "coalesce(bool_and(w.d <= "+k+"), TRUE)"), " FROM (" + walk + ") AS w", nil
+	// The level query (Path.levelCTE_agrees): one row per round, f the ids first met in it, r every id met so far, d the round. A round
+	// extends the last row only (UNION ALL) and keeps of the next ids those not in r, as a set (EXCEPT, not EXCEPT ALL:
+	// level_except_breaks), so each id is extended once. The anchor is one row even with no seed; no next id ends the walk (array_agg of
+	// none is NULL). It stops after round K + 1, the guard and the flag with the same K (level_flag_round_breaks).
+	walk := "WITH RECURSIVE " + up + "(f, r, d) AS (SELECT a, a, 0 FROM (SELECT coalesce(array_agg(DISTINCT x), '{}') FROM (" + seeds +
+		") t(x) WHERE x IS NOT NULL) s(a) UNION ALL SELECT n.f, " + up + ".r || n.f, " + up + ".d + 1 FROM " + up +
+		" CROSS JOIN LATERAL (SELECT array_agg(y) FROM (SELECT p.\"" + to + "\" FROM " + t.name + " AS p WHERE p.\"" + edge + "\" = ANY(" + up +
+		".f) AND p.\"" + to + "\" IS NOT NULL" + live + " EXCEPT SELECT unnest(" + up + ".r)) z(y)) n(f) WHERE " + up + ".d <= " + k +
+		" AND n.f IS NOT NULL) SELECT r, d FROM " + up + " ORDER BY d DESC LIMIT 1"
+	// the last round: its r are the members when it is at most K, and the list cannot be computed when it is K + 1
+	return "(CASE WHEN w.d <= " + k + " THEN w.r END)", both(ok, "w.d <= "+k), " FROM (" + walk + ") AS w", nil
 }
